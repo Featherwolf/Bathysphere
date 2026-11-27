@@ -1,0 +1,24 @@
+[package]
+name = "bathys-steam"
+description = "Bathysphere L0 Steam integration (VDF, library, users, shortcuts, artwork, launch, running app) and the CDP client/injector used for L2/L3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-2.0-or-later"
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+crc32fast = "1.4"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

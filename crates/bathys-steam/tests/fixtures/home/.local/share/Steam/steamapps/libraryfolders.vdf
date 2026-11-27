@@ -1,0 +1,39 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"@HOME@/.local/share/Steam"
+		"label"		""
+		"contentid"		"6553478920012345678"
+		"totalsize"		"0"
+		"update_clean_bytes_tally"		"0"
+		"time_last_update_verified"		"1700000000"
+		"apps"
+		{
+			"228980"		"236502009"
+			"1091500"		"70000000000"
+			"620"		"12000000000"
+			"413150"		"0"
+		}
+	}
+	"1"
+	{
+		"path"		"@LIB2@"
+		"label"		"SD card"
+		"contentid"		"1234"
+		"totalsize"		"512000000000"
+		"apps"
+		{
+			"413150"		"750000000"
+		}
+	}
+	"2"
+	{
+		"path"		"@MISSING@"
+		"label"		"unplugged"
+		"apps"
+		{
+			"70"		"1"
+		}
+	}
+}

@@ -1,0 +1,22 @@
+"users"
+{
+	"76561198000000001"
+	{
+		"AccountName"		"deckuser"
+		"PersonaName"		"Deck \"Captain\" User"
+		"RememberPassword"		"1"
+		"WantsOfflineMode"		"0"
+		"SkipOfflineModeWarning"		"0"
+		"AllowAutoLogin"		"1"
+		"MostRecent"		"1"
+		"Timestamp"		"1700000000"
+	}
+	"76561197960277073"
+	{
+		"AccountName"		"second"
+		"PersonaName"		"Second Account"
+		"RememberPassword"		"1"
+		"MostRecent"		"0"
+		"Timestamp"		"1600000000"
+	}
+}

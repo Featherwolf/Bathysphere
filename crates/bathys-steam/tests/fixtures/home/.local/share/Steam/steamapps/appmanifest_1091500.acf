@@ -1,0 +1,17 @@
+// Comment lines and odd casing occur in hand-edited manifests.
+"AppState"
+{
+	"appid"		"1091500"
+	"Universe"		"1"
+	"name"		"Cyberpunk 2077"
+	"StateFlags"		"4"
+	"installdir"		"Cyberpunk 2077"
+	"LastUpdated"		"1700000500"
+	"LastPlayed"		"1700100000"
+	"SizeOnDisk"		"70000000000"
+	"buildid"		"13000001"
+	"UserConfig"
+	{
+		"language"		"english"
+	}
+}

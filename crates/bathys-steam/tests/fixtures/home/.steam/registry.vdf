@@ -1,0 +1,24 @@
+"Registry"
+{
+	"HKCU"
+	{
+		"Software"
+		{
+			"Valve"
+			{
+				"Steam"
+				{
+					"language"		"english"
+					"AutoLoginUser"		"deckuser"
+					"ActiveProcess"
+					{
+						"pid"		"4242"
+						"SteamClientDll"		"@HOME@/.local/share/Steam/ubuntu12_32/steamclient.so"
+						"ActiveUser"		"11345"
+						"Universe"		"Public"
+					}
+				}
+			}
+		}
+	}
+}

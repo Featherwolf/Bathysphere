@@ -1,0 +1,29 @@
+[package]
+name = "bathys-system"
+description = "Bathysphere hardware, system info and gamescope integration (steamos-manager client, sysinfo, gamescope atoms/action binding/looks, InputPlumber)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-2.0-or-later"
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+async-trait = "0.1"
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+x11rb = "0.14"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+bitflags = "2"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+wayland-server = "0.31"

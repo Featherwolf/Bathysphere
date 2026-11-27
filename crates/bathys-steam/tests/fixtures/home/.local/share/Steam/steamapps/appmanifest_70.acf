@@ -1,0 +1,11 @@
+"AppState"
+{
+	"appid"		"70"
+	"name"		"Half-Life"
+	"StateFlags"		"1026"
+	"installdir"		"Half-Life"
+	"LastUpdated"		"0"
+	"SizeOnDisk"		"0"
+	"BytesToDownload"		"500000000"
+	"BytesDownloaded"		"1000"
+}

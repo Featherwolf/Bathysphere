@@ -1,0 +1,25 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Third-party protocol descriptions in this directory
+===================================================
+
+gamescope-action-binding.xml and gamescope-control.xml are copied from the gamescope
+project (https://github.com/ValveSoftware/gamescope), directory protocol/, at commit
+eb458f7a1464639476b1e23cb468ac07c43dc062 (master, 2026-11-26; 28 commits after tag
+3.17.0). Apart from one leading XML comment naming their origin they are unmodified
+(upstream SHA-256 of the originals:
+  gamescope-action-binding.xml d48b3d8af7b081ea36e3bca11c2ee657b001dc12fb9425adbc9e4e6956236a88
+  gamescope-control.xml        f3d88f4643a38d39107c63dc5cb9d37ea12a30f0f53a5181935c4ab28bbb95ba).
+
+Both files carry their own licence in their <copyright> element: Copyright (c) 2024
+(action binding) and 2023 (control) Valve Corporation, under the MIT/Expat permission
+notice reproduced there. That notice must be kept with the files. gamescope's own
+source code is BSD-2-Clause; none of it is copied into this crate.
+
+Both protocols describe themselves as "a private Gamescope protocol. Regular Wayland
+clients must not use it." gamescope nevertheless exposes them to every client on its
+socket (no global filter), ships an example client (src/Apps/gamescope_hotkey_example.cpp)
+and gamescopectl. bathys-system binds them only behind a probe and a tested-version list
+(src/gamescope/version.rs).
+
+The Rust bindings are generated at compile time by wayland-scanner from these files.
