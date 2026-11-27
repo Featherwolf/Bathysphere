@@ -1,0 +1,41 @@
+# Bathysphere
+
+A plugin platform for Steam's gaming mode (SteamOS, Bazzite, CachyOS Handheld and other gamescope
+sessions), built to keep working when Steam updates.
+
+> **Status: pre-alpha, under construction.** Nothing here is ready to install yet.
+
+## The idea
+
+Each feature runs on the most stable layer that can deliver it:
+
+| Layer | What it is |
+|---|---|
+| L0 | Below Steam: SteamOS Manager for hardware, gamescope for looks, the files Steam reads (artwork, shortcuts), `steam://` links |
+| L1 | Bathysphere's own UI outside Steam: an overlay you open with a button chord, a Home app in your library, a phone UI |
+| L2 | A thin layer inside Steam that uses only the Steam APIs that stayed stable for a year (checked against every Steam beta) |
+| L3 | Optional deep integrations inside Steam (Quick Access tabs, game-page sections). These may pause after a Steam update; the rest keeps working |
+
+Plugin code never runs inside Steam. Each plugin runs in its own sandbox (QuickJS in WebAssembly,
+inside bubblewrap, Landlock and seccomp) and can do only what its permissions allow. Plugins
+describe their UI as data, and Bathysphere draws it wherever it is healthy on your device. The
+store shows how robust each plugin is: "Runs outside Steam", "Uses Steam's stable API" or
+"May pause after Steam updates".
+
+Bathysphere runs as your user. It never needs root.
+
+## Repository
+
+- `docs/spec/SPEC.md`: the build specification every component follows
+- `crates/`: the host, sandbox, runtime, store client, overlay and CLI (Rust)
+- `packages/`: the plugin SDK, renderers, in-Steam shim and author tools (TypeScript)
+- `tools/`: the Steam compatibility CI and the catalog review pipeline
+
+## Licence and legal
+
+The host is GPL-2.0-or-later; the SDK and author tools are MIT; the plugin template and examples
+are BSD-3-Clause. See `LICENSING.md`.
+
+Bathysphere is provided as is, without warranty, and is not affiliated with Valve. Read
+`DISCLAIMER.md` before using it, and `PRIVACY.md` for what it sends over the network (no telemetry).
+Steam, Steam Deck and SteamOS are trademarks of Valve Corporation.
