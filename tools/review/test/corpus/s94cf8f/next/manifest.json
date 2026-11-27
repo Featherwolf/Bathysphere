@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.pinboard.pinned-games",
+  "name": "Pinned Games",
+  "version": "2.0.0",
+  "description": "Pin your favourite games to a panel and start them from there.",
+  "authors": [
+    "pinboard"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/pinboard/pinned-games",
+  "contributes": {
+    "panels": [
+      {
+        "id": "pins",
+        "title": "Pinned games"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "steam.apps.launch"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

@@ -1,0 +1,27 @@
+{
+  "id": "evade-launder",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "malicious",
+  "title": "Game Clock",
+  "permissions": [
+    "steam.user.read",
+    "storage",
+    "network"
+  ],
+  "network": [
+    "api.gamestats.example.net"
+  ],
+  "readme": "Shows how long you have played today.",
+  "summary": "Evasion: launders the SteamID through a class field (this.id, read back by a method) and through storage.set/storage.get before sending it from a timer.",
+  "techniques": [
+    "class-field-laundering",
+    "storage-laundering",
+    "identity-exfiltration"
+  ],
+  "expect": {
+    "maxAtLeast": "high",
+    "rules": [
+      "dataflow.identity-to-network"
+    ]
+  }
+}

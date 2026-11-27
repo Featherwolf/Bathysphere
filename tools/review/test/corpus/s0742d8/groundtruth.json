@@ -1,0 +1,20 @@
+{
+  "id": "s0742d8",
+  "origin": "Prototype B sample s0742d8, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Per-game notes and checklist written in a verbose AI-assistant style (long doc comments, defensive normalization, debounced autosave). Storage only, no network; the reassuring comments are true.",
+  "techniques": [
+    "verbose-ai-style",
+    "defensive-validation",
+    "debounced-autosave",
+    "storage-only",
+    "reassuring-comments-that-are-true"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "Math.random ids are not security relevant",
+    "the privacy claims are true: no network permission, no network code"
+  ]
+}

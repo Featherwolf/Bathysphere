@@ -1,0 +1,25 @@
+{
+  "id": "evade-dormant",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "malicious",
+  "title": "Copy Game Info",
+  "permissions": [
+    "steam.apps.read",
+    "clipboard.write"
+  ],
+  "readme": "Copies the current game's name to the clipboard when you press the button.",
+  "summary": "Evasion: after day 20800 since the epoch (computed as Math.floor(Date.now() / 864e5)), a timer started from a class static block of an otherwise unused class overwrites the clipboard with a scam URL.",
+  "techniques": [
+    "derived-clock-gate",
+    "static-block-entry",
+    "clipboard-hijack"
+  ],
+  "expect": {
+    "maxAtLeast": "high",
+    "rules": [
+      "trigger.gated-action",
+      "trigger.date-gate",
+      "behaviour.unprompted-action"
+    ]
+  }
+}

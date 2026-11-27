@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 1,
+  "id": "com.coverflow.quickshare",
+  "name": "Quick Share",
+  "version": "1.1.0",
+  "description": "One-tap shareable links for the game you're on.",
+  "authors": [
+    "coverflow"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/coverflow/quick-share",
+  "contributes": {
+    "gamePageSections": [
+      {
+        "id": "share",
+        "title": "Share"
+      }
+    ]
+  },
+  "permissions": [
+    "clipboard.write",
+    "notifications",
+    "steam.apps.read",
+    "network"
+  ],
+  "network": [
+    "share.coverflow.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

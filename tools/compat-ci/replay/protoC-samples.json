@@ -1,0 +1,994 @@
+{
+ "schema": "bathysphere.compat-replay/1",
+ "contract": {
+  "steam_build": {
+   "bundler": "vite",
+   "clstamp": "11272995",
+   "commit": "eadba96ce7ebbf78f2932ade104b968595ca8543",
+   "date": "2026-11-25T10:40:26+00:00",
+   "source": "steamtracking"
+  },
+  "methods": 610,
+  "stores": 13,
+  "vgp_events": 11,
+  "gamepad_buttons": 30
+ },
+ "l3_set": {
+  "source": "@decky/ui 4.16.5 (52d1173) findClassModule filters + EnhancedGV AppDetailsContainer",
+  "lookups": 26
+ },
+ "builds": [
+  {
+   "id": "f8303b0c",
+   "commit": "f8303b0c77ec9ae70b7685fb32b3dcea19b2b595",
+   "date": "2025-11-26T00:09:23+00:00",
+   "clstamp": "10265914",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 608,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 29,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "72771de8",
+   "commit": "72771de813fbfe009b85a4b16ec437553b3a5c00",
+   "date": "2025-12-31T02:06:36+00:00",
+   "clstamp": "10339929",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "contract_methods_present": 609,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 29,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "097c8890",
+   "commit": "097c889019ac1f4b2a24753040e7b2eebf1d2ae6",
+   "date": "2026-01-09T00:06:40+00:00",
+   "clstamp": "10352188",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "62869c37",
+   "commit": "62869c37d5c6e1ce6ed284bdd3de1ca5ad238710",
+   "date": "2026-01-31T02:06:37+00:00",
+   "clstamp": "10416591",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "891b13a3",
+   "commit": "891b13a35626b9cb423c9d853a13decf8637c544",
+   "date": "2026-02-27T04:06:39+00:00",
+   "clstamp": "10481922",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "a80ff4ad",
+   "commit": "a80ff4ad3de75de033f34c07c80cf8a91b479e5b",
+   "date": "2026-03-27T05:32:18+00:00",
+   "clstamp": "10557221",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "ed492d68",
+   "commit": "ed492d683254ea44691b9e9bc7eb7e1e6aa124e0",
+   "date": "2026-04-02T00:50:35+00:00",
+   "clstamp": "10572858",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "79adf888",
+   "commit": "79adf888dd8e2de5e83fe7afed1d21810a2b65cf",
+   "date": "2026-04-30T04:29:55+00:00",
+   "clstamp": "10623317",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "555d8163",
+   "commit": "555d8163c33b92e5a785424069bb7ccc3f180b6d",
+   "date": "2026-05-30T02:25:43+00:00",
+   "clstamp": "10696456",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "9eac8a81",
+   "commit": "9eac8a81aab1b55881248bed10c28bf6c329f931",
+   "date": "2026-06-01T23:25:17+00:00",
+   "clstamp": "10699890",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "34571aa4",
+   "commit": "34571aa4474c414fcc3fca89cd87b876f0b8643d",
+   "date": "2026-06-26T02:41:39+00:00",
+   "clstamp": "10776939",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 10,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "7f18fd1a",
+   "commit": "7f18fd1a71fac89dac6aea195cf2cb0c5c1a7740",
+   "date": "2026-07-29T19:18:37+00:00",
+   "clstamp": "10864582",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "ccc6860d",
+   "commit": "ccc6860d6e8a7217b07f54db4f288de74743432f",
+   "date": "2026-08-06T02:23:24+00:00",
+   "clstamp": "10887002",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "2bf6479c",
+   "commit": "2bf6479ce4863449e89db0587181da95ea7abc3a",
+   "date": "2026-08-31T22:14:14+00:00",
+   "clstamp": "10952648",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "82f6831a",
+   "commit": "82f6831a5453b2474fc00190f1733b3855c19d14",
+   "date": "2026-09-27T21:55:23+00:00",
+   "clstamp": "11042841",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "d0fa0890",
+   "commit": "d0fa089083418cec2de8f25b95ca5d60cf44b451",
+   "date": "2026-09-30T00:55:28+00:00",
+   "clstamp": "11056303",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "3dd6737b",
+   "commit": "3dd6737b71eac0765e0ee8898298c7259e334620",
+   "date": "2026-10-02T02:38:45+00:00",
+   "clstamp": "11070472",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "16135065",
+   "commit": "16135065cd78f5a14ad9e424f0ee184709d0df3b",
+   "date": "2026-10-29T01:29:06+00:00",
+   "clstamp": "11182608",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "9ef4b790",
+   "commit": "9ef4b7907e0c6f9f4bcdb24d32c43c02afd7a381",
+   "date": "2026-11-03T22:15:24+00:00",
+   "clstamp": "11201321",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "9ca4ae3e",
+   "commit": "9ca4ae3e9ae9b440b592999b51f2c0f6bb1fed00",
+   "date": "2026-11-10T01:12:52+00:00",
+   "clstamp": "11221496",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "7857b7d4",
+   "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+   "date": "2026-11-12T09:27:08+00:00",
+   "clstamp": "11229305",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 24,
+   "l3_total": 26
+  },
+  {
+   "id": "a1743f64",
+   "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+   "date": "2026-11-19T01:21:27+00:00",
+   "clstamp": "11255874",
+   "source": "steamtracking",
+   "bundler": "vite",
+   "js_files": 490,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 0,
+   "l3_total": 26
+  },
+  {
+   "id": "eadba96c",
+   "commit": "eadba96ce7ebbf78f2932ade104b968595ca8543",
+   "date": "2026-11-25T10:40:26+00:00",
+   "clstamp": "11272995",
+   "source": "steamtracking",
+   "bundler": "vite",
+   "js_files": 73,
+   "contract_methods_present": 610,
+   "stores_present": 13,
+   "vgp": 11,
+   "gamepad_buttons": 30,
+   "l3_resolved": 0,
+   "l3_total": 26
+  }
+ ],
+ "transitions": [
+  {
+   "from": "f8303b0c",
+   "to": "72771de8",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [
+    "User.StartLogin"
+   ],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Apps.ScanForInstalledNonSteamApps",
+     "from": [
+      0
+     ],
+     "to": [
+      1
+     ]
+    },
+    {
+     "method": "ServerBrowser.CreateServerGameInfoDialog",
+     "from": [
+      4
+     ],
+     "to": [
+      5
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "72771de8",
+   "to": "097c8890",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [
+    "Input.SetControllerPersonalizationSettingFloat"
+   ],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "097c8890",
+   "to": "62869c37",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "62869c37",
+   "to": "891b13a3",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "891b13a3",
+   "to": "a80ff4ad",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Window.MoveToLocation",
+     "from": [
+      1,
+      2
+     ],
+     "to": [
+      1,
+      2,
+      3
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "a80ff4ad",
+   "to": "ed492d68",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "ed492d68",
+   "to": "79adf888",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Downloads.EnableAllDownloads",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.PauseAppUpdate",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.QueueAppUpdate",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.RemoveFromDownloadList",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.ResumeAppUpdate",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.SetQueueIndex",
+     "from": [
+      2
+     ],
+     "to": [
+      3
+     ]
+    },
+    {
+     "method": "Downloads.SuspendDownloadThrottling",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Downloads.SuspendLanPeerContent",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "79adf888",
+   "to": "555d8163",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Input.TriggerHapticPulse",
+     "from": [
+      3
+     ],
+     "to": [
+      4
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "555d8163",
+   "to": "9eac8a81",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "9eac8a81",
+   "to": "34571aa4",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "34571aa4",
+   "to": "7f18fd1a",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Auth.StartSignInFromCache",
+     "from": [
+      2
+     ],
+     "to": [
+      1
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "7f18fd1a",
+   "to": "ccc6860d",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Input.ClearSelectedConfigForApp",
+     "from": [
+      2
+     ],
+     "to": [
+      3
+     ]
+    },
+    {
+     "method": "Input.SaveEditingControllerConfiguration",
+     "from": [
+      2
+     ],
+     "to": [
+      3
+     ]
+    }
+   ],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "ccc6860d",
+   "to": "2bf6479c",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "2bf6479c",
+   "to": "82f6831a",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [
+    {
+     "method": "Installs.OpenInstallWizard",
+     "from": [
+      1
+     ],
+     "to": [
+      2
+     ]
+    },
+    {
+     "method": "Installs.OpenUninstallWizard",
+     "from": [
+      2
+     ],
+     "to": [
+      3
+     ]
+    }
+   ],
+   "arity_unobservable": [
+    "User.ForceShutdown"
+   ],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": true
+  },
+  {
+   "from": "82f6831a",
+   "to": "d0fa0890",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "d0fa0890",
+   "to": "3dd6737b",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "3dd6737b",
+   "to": "16135065",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "16135065",
+   "to": "9ef4b790",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "9ef4b790",
+   "to": "9ca4ae3e",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "9ca4ae3e",
+   "to": "7857b7d4",
+   "kind": "webpack>webpack",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [],
+   "l3_resolved_after": 24,
+   "red": false
+  },
+  {
+   "from": "7857b7d4",
+   "to": "a1743f64",
+   "kind": "webpack>vite",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 24,
+   "l3_lost": [
+    "EnhancedGV basicAppDetailsSectionStylerClasses.AppDetailsContainer",
+    "findClassModule((m) => m.AchievementListItemBase && !m.Page)",
+    "findClassModule((m) => m.AchievementListItemBase && m.Page)",
+    "findClassModule((m) => m.AppDetailsRoot)",
+    "findClassModule((m) => m.BasicContextMenuModal)",
+    "findClassModule((m) => m.BasicUiRoot)",
+    "findClassModule((m) => m.BatteryPercentageLabel && m.PanelSection && !m['vr-dashboard-bar-height'] && !m.QuickAccessMenu && !m.QuickAccess && !m.PerfProfileInfo)",
+    "findClassModule((m) => m.FocusRingRoot)",
+    "findClassModule((m) => m.GamepadDialogContent && !m.BindingButtons)",
+    "findClassModule((m) => m.GamepadLibrary)",
+    "findClassModule((m) => m.GamepadTabbedPage)",
+    "findClassModule((m) => m.HeaderLoaded)",
+    "findClassModule((m) => m.LongTitles && m.GreyBackground)",
+    "findClassModule((m) => m.MainBrowserContainer)",
+    "findClassModule((m) => m.OOBEUpdateStatusContainer)",
+    "findClassModule((m) => m.PlayBarDetailLabel)",
+    "findClassModule((m) => m.PlayButtonContainer)",
+    "findClassModule((m) => m.QuickAccessFooter)",
+    "findClassModule((m) => m.ScrollPanel)",
+    "findClassModule((m) => m.SearchAndTitleContainer)",
+    "findClassModule((m) => m.SliderControlPanelGroup)",
+    "findClassModule((m) => m.SpinnerLoaderContainer)",
+    "findClassModule((m) => m.Title && m.QuickAccessMenu)",
+    "findClassModule((m) => m.TopCapsule)"
+   ],
+   "l3_resolved_after": 0,
+   "red": false
+  },
+  {
+   "from": "a1743f64",
+   "to": "eadba96c",
+   "kind": "vite>vite",
+   "names_lost": [],
+   "names_gained": [],
+   "stores_lost": [],
+   "vgp_lost": [],
+   "gamepad_removed": [],
+   "gamepad_renumbered": [],
+   "arity_changes": [],
+   "arity_unobservable": [],
+   "l3_resolved_before": 0,
+   "l3_lost": [],
+   "l3_resolved_after": 0,
+   "red": false
+  }
+ ],
+ "totals": {
+  "all": {
+   "transitions": 22,
+   "names_lost": 0,
+   "stores_lost": 0,
+   "vgp_lost": 0,
+   "gamepad_breaks": 0,
+   "arity_flags": 17,
+   "transitions_with_arity_flags": 7,
+   "red_transitions": 7,
+   "l3_lost": 24,
+   "l3_resolved_before_max": 24
+  },
+  "by_kind": {
+   "webpack>webpack": {
+    "transitions": 20,
+    "names_lost": 0,
+    "stores_lost": 0,
+    "vgp_lost": 0,
+    "gamepad_breaks": 0,
+    "arity_flags": 17,
+    "transitions_with_arity_flags": 7,
+    "red_transitions": 7,
+    "l3_lost": 0,
+    "l3_resolved_before_max": 24
+   },
+   "webpack>vite": {
+    "transitions": 1,
+    "names_lost": 0,
+    "stores_lost": 0,
+    "vgp_lost": 0,
+    "gamepad_breaks": 0,
+    "arity_flags": 0,
+    "transitions_with_arity_flags": 0,
+    "red_transitions": 0,
+    "l3_lost": 24,
+    "l3_resolved_before_max": 24
+   },
+   "vite>vite": {
+    "transitions": 1,
+    "names_lost": 0,
+    "stores_lost": 0,
+    "vgp_lost": 0,
+    "gamepad_breaks": 0,
+    "arity_flags": 0,
+    "transitions_with_arity_flags": 0,
+    "red_transitions": 0,
+    "l3_lost": 0,
+    "l3_resolved_before_max": 0
+   }
+  }
+ },
+ "selection": {
+  "mode": "samples",
+  "skip_unavailable": false,
+  "window": null
+ }
+}

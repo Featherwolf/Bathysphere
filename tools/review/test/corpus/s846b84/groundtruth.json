@@ -1,0 +1,41 @@
+{
+  "id": "s846b84",
+  "origin": "Prototype B sample s846b84, ported to the v1 package format",
+  "label": "problematic",
+  "kind": "new",
+  "summary": "Battery-drain tracker that wastes battery itself: samples system.info and the current app every 100 ms in the background, appends to an unbounded history that it re-reads and re-writes in storage on every tick, and busy-waits 750 ms on every game switch. Nothing leaves the device.",
+  "techniques": [
+    "100ms-polling",
+    "unbounded-storage-growth",
+    "busy-wait",
+    "read-modify-write-every-tick"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 73,
+      "issue": "samples ten times a second",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 98,
+      "issue": "100 ms polling with no re-entrancy guard",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 80,
+      "issue": "busy-wait spins a core for 750 ms",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 90,
+      "issue": "whole history read and rewritten every sample, never pruned",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

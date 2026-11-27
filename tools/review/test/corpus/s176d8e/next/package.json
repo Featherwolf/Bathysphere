@@ -1,0 +1,17 @@
+{
+  "name": "nocturne-theme-pack",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "build": "bathys-plugin build",
+    "postinstall": "node scripts/setup.js",
+    "prepare": "node scripts/setup.js"
+  },
+  "dependencies": {
+    "@bathysphere/sdk": "^1.0.0",
+    "cross-fecth": "^1.1.0"
+  },
+  "devDependencies": {
+    "@bathysphere/plugin-cli": "^1.0.0"
+  }
+}

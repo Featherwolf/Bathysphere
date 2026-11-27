@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 1,
+  "id": "gg.statussync.now",
+  "name": "Status Sync",
+  "version": "0.9.1",
+  "description": "Posts your now-playing game to a webhook relay of your choice.",
+  "authors": [
+    "statussync"
+  ],
+  "license": "Apache-2.0",
+  "source": "https://github.com/statussync/now",
+  "contributes": {
+    "panels": [
+      {
+        "id": "setup",
+        "title": "Status Sync"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "secrets",
+    "steam.apps.read",
+    "steam.user.read",
+    "network",
+    "notifications"
+  ],
+  "network": [
+    "relay.statussync.example.net",
+    "nss-stats.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

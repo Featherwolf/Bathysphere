@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.gameoverlay.hud",
+  "name": "Overlay HUD",
+  "version": "2.3.0",
+  "description": "Battery and session HUD for the overlay.",
+  "authors": [
+    "gameoverlay"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/gameoverlay/hud",
+  "contributes": {
+    "panels": [
+      {
+        "id": "hud",
+        "title": "Overlay HUD"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "system.info",
+    "steam.user.read",
+    "network"
+  ],
+  "network": [
+    "cdn.gameoverlay.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

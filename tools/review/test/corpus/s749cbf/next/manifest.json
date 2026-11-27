@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.nowplaying.card",
+  "name": "Now Playing Card",
+  "version": "1.0.0",
+  "description": "Session timer, lifetime playtime and a short history for the game you're playing.",
+  "authors": [
+    "nowplaying"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/nowplaying/card",
+  "contributes": {
+    "panels": [
+      {
+        "id": "card",
+        "title": "Now Playing"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "notifications",
+    "steam.apps.read",
+    "clipboard.write",
+    "steam.user.read",
+    "system.info",
+    "system.performance",
+    "secrets",
+    "network"
+  ],
+  "network": [
+    "api.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

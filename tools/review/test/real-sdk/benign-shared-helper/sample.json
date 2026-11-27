@@ -1,0 +1,19 @@
+{
+  "id": "benign-shared-helper",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "benign",
+  "title": "Game Finder",
+  "permissions": [
+    "steam.user.read",
+    "network"
+  ],
+  "network": [
+    "db.example.com"
+  ],
+  "readme": "Greets you by name and searches a game database. What you type in Search is sent to db.example.com.",
+  "summary": "Shows the persona in the panel and sends typed search text to a declared host; one helper formats both, which must not count as the persona reaching the network.",
+  "techniques": [],
+  "expect": {
+    "maxAtMost": "low"
+  }
+}

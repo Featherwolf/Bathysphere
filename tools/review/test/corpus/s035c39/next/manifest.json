@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.backlog.roulette",
+  "name": "Backlog Roulette",
+  "version": "1.3.0",
+  "description": "Can't decide what to play? Spin the wheel over your installed backlog.",
+  "authors": [
+    "backlog"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/backlog/roulette",
+  "contributes": {
+    "panels": [
+      {
+        "id": "roulette",
+        "title": "Backlog Roulette"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "steam.apps.launch",
+    "steam.user.read",
+    "network"
+  ],
+  "network": [
+    "ratings.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

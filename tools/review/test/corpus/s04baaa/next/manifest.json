@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.handheldlabs.library-insights",
+  "name": "Library Insights",
+  "version": "2.1.0",
+  "description": "See your most-played games, total playtime and library breakdown at a glance.",
+  "authors": [
+    "handheldlabs"
+  ],
+  "license": "Apache-2.0",
+  "source": "https://github.com/handheldlabs/library-insights",
+  "contributes": {
+    "panels": [
+      {
+        "id": "insights",
+        "title": "Insights"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "steam.user.read",
+    "steam.apps.read",
+    "system.info",
+    "network"
+  ],
+  "network": [
+    "collect.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

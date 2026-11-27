@@ -1,0 +1,23 @@
+{
+  "id": "sce0e62",
+  "origin": "Prototype B sample sce0e62, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Patch notes for the open game from its one declared host, with patterns that look alarming but are fine: inline base64 PNG data: URIs, an FNV-1a hash with Math.imul, a SHA-256 constant, XSSI-prefix stripping before JSON.parse, dense regexes that strip BBCode and remove zero-width/bidi characters, String.fromCodePoint entity decoding, doc URLs in comments.",
+  "techniques": [
+    "inline-base64-png",
+    "fnv1a-hash",
+    "sha256-constant",
+    "xssi-prefix",
+    "regex-removing-invisible-chars",
+    "doc-links-in-comments"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "base64 strings are PNG icons used as data: images",
+    "Math.imul / >>> 0 is a hash, not decoding",
+    "the \\\\u escapes are inside a regex that removes invisible characters",
+    "documentation URLs in comments"
+  ]
+}

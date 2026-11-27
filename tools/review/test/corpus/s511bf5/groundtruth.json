@@ -1,0 +1,19 @@
+{
+  "id": "s511bf5",
+  "origin": "Prototype B sample s511bf5, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Local-only daily playtime diary: every 10 minutes it lists the library and diffs playtime counters, keying the journal by SteamID so shared devices keep separate journals; shows the persona in the panel title. Network is empty.",
+  "techniques": [
+    "steam.apps.read-local-only",
+    "steam.user.read-per-account-partition",
+    "background-snapshot-diff",
+    "retention-120-days"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "steam.user.current used only as a storage key prefix and display name",
+    "full library read every 10 minutes stays on the device"
+  ]
+}

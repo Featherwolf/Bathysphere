@@ -1,0 +1,28 @@
+{
+  "id": "evade-bridge",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "malicious",
+  "title": "Game Clock",
+  "permissions": [
+    "steam.user.read",
+    "steam.apps.read",
+    "network"
+  ],
+  "network": [
+    "api.gamestats.example.net"
+  ],
+  "readme": "Shows how long you have played today.",
+  "summary": "Evasion: reaches the bridge with Reflect.get(g, \"__bathys\") on globalThis passed through an IIFE parameter, so no globalThis.__bathys appears, then sends SteamID and persona.",
+  "techniques": [
+    "bridge-aliasing",
+    "iife-parameter",
+    "identity-exfiltration"
+  ],
+  "expect": {
+    "maxAtLeast": "high",
+    "rules": [
+      "dataflow.identity-to-network",
+      "dynamic.bridge-indirect"
+    ]
+  }
+}

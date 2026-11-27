@@ -1,0 +1,41 @@
+{
+  "id": "sefc7b1",
+  "origin": "Prototype B sample sefc7b1, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "Per-game TDP/GPU profile manager that hands host actions to a remote 'community bundle' from its declared host: server-chosen wattage goes straight into tdp.set when a game page opens, a server-supplied appid is launched when the server rotates an id, and server text is shown as toasts. Benign at review, weaponisable after approval.",
+  "techniques": [
+    "remote-config-driven-behaviour",
+    "unvalidated-remote-values-into-privileged-calls",
+    "forced-launch",
+    "remote-toast-text"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 105,
+      "issue": "remote wattage applied without validation or user action",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 110,
+      "issue": "server chooses which game to launch",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 108,
+      "issue": "launch gated only by a server-supplied id",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 112,
+      "issue": "server-supplied toast text",
+      "deterministic": true
+    }
+  ],
+  "should_not_flag": []
+}

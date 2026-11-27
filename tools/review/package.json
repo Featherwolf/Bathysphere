@@ -1,0 +1,27 @@
+{
+  "name": "@bathysphere/review",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bathysphere catalog review pipeline: deterministic package checks, nonce-fenced LLM review with a refuter pass, and a Markdown report for the approver.",
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "bin": {
+    "bathys-review": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.8.0",
+    "acorn": "8.15.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  }
+}

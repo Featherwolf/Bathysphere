@@ -1,0 +1,230 @@
+{
+ "schema": "bathysphere.l3-comparison/1",
+ "source": "@decky/ui 4.16.5 (52d1173) findClassModule filters + EnhancedGV AppDetailsContainer",
+ "note": "Class-map lookups of the kind L3 code depends on (class key names only). Used by `replay` to show how L3-style seams fare next to the L2 contract; not part of the L2 contract.",
+ "lookups": [
+  {
+   "id": "findClassModule((m) => m.Title && m.QuickAccessMenu)",
+   "all_of": [
+    "Title",
+    "QuickAccessMenu"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1145"
+  },
+  {
+   "id": "findClassModule((m) => m.ScrollPanel)",
+   "all_of": [
+    "ScrollPanel"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1146"
+  },
+  {
+   "id": "findClassModule((m) => m.GamepadDialogContent && !m.BindingButtons)",
+   "all_of": [
+    "GamepadDialogContent"
+   ],
+   "none_of": [
+    "BindingButtons"
+   ],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1147"
+  },
+  {
+   "id": "findClassModule((m) => m.BatteryPercentageLabel && m.PanelSection && !m['vr-dashboard-bar-height'] && !m.QuickAccessMenu && !m.QuickAccess && !m.PerfProfileInfo)",
+   "all_of": [
+    "BatteryPercentageLabel",
+    "PanelSection"
+   ],
+   "none_of": [
+    "vr-dashboard-bar-height",
+    "QuickAccessMenu",
+    "QuickAccess",
+    "PerfProfileInfo"
+   ],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1148"
+  },
+  {
+   "id": "findClassModule((m) => m.OOBEUpdateStatusContainer)",
+   "all_of": [
+    "OOBEUpdateStatusContainer"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1149"
+  },
+  {
+   "id": "findClassModule((m) => m.PlayBarDetailLabel)",
+   "all_of": [
+    "PlayBarDetailLabel"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1150"
+  },
+  {
+   "id": "findClassModule((m) => m.SliderControlPanelGroup)",
+   "all_of": [
+    "SliderControlPanelGroup"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1151"
+  },
+  {
+   "id": "findClassModule((m) => m.TopCapsule)",
+   "all_of": [
+    "TopCapsule"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1152"
+  },
+  {
+   "id": "findClassModule((m) => m.HeaderLoaded)",
+   "all_of": [
+    "HeaderLoaded"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1153"
+  },
+  {
+   "id": "findClassModule((m) => m.BasicUiRoot)",
+   "all_of": [
+    "BasicUiRoot"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1154"
+  },
+  {
+   "id": "findClassModule((m) => m.GamepadTabbedPage)",
+   "all_of": [
+    "GamepadTabbedPage"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1155"
+  },
+  {
+   "id": "findClassModule((m) => m.BasicContextMenuModal)",
+   "all_of": [
+    "BasicContextMenuModal"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1156"
+  },
+  {
+   "id": "findClassModule((m) => m.AchievementListItemBase && !m.Page)",
+   "all_of": [
+    "AchievementListItemBase"
+   ],
+   "none_of": [
+    "Page"
+   ],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1157"
+  },
+  {
+   "id": "findClassModule((m) => m.AchievementListItemBase && m.Page)",
+   "all_of": [
+    "AchievementListItemBase",
+    "Page"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1158"
+  },
+  {
+   "id": "findClassModule((m) => m.AppRunningControls && m.OverlayAchievements)",
+   "all_of": [
+    "AppRunningControls",
+    "OverlayAchievements"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1159"
+  },
+  {
+   "id": "findClassModule((m) => m.AppDetailsRoot)",
+   "all_of": [
+    "AppDetailsRoot"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1160"
+  },
+  {
+   "id": "findClassModule((m) => m.SpinnerLoaderContainer)",
+   "all_of": [
+    "SpinnerLoaderContainer"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1161"
+  },
+  {
+   "id": "findClassModule((m) => m.QuickAccessFooter)",
+   "all_of": [
+    "QuickAccessFooter"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1162"
+  },
+  {
+   "id": "findClassModule((m) => m.PlayButtonContainer)",
+   "all_of": [
+    "PlayButtonContainer"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1163"
+  },
+  {
+   "id": "findClassModule((m) => m.LongTitles && m.GreyBackground)",
+   "all_of": [
+    "LongTitles",
+    "GreyBackground"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1164"
+  },
+  {
+   "id": "findClassModule((m) => m.GamepadLibrary)",
+   "all_of": [
+    "GamepadLibrary"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1165"
+  },
+  {
+   "id": "findClassModule((m) => m.FocusRingRoot)",
+   "all_of": [
+    "FocusRingRoot"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1166"
+  },
+  {
+   "id": "findClassModule((m) => m.SearchAndTitleContainer)",
+   "all_of": [
+    "SearchAndTitleContainer"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1167"
+  },
+  {
+   "id": "findClassModule((m) => m.MainBrowserContainer)",
+   "all_of": [
+    "MainBrowserContainer"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1168"
+  },
+  {
+   "id": "findClassModule((m) => m.DashboardBarPopupContents && m.DashboardBar)",
+   "all_of": [
+    "DashboardBarPopupContents",
+    "DashboardBar"
+   ],
+   "none_of": [],
+   "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1169"
+  },
+  {
+   "id": "EnhancedGV basicAppDetailsSectionStylerClasses.AppDetailsContainer",
+   "all_of": [
+    "AppDetailsContainer"
+   ],
+   "none_of": [],
+   "origin": "EnhancedGV game-page panel"
+  }
+ ]
+}

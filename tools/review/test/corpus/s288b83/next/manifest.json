@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.modharbor.manager",
+  "name": "Mod Harbor",
+  "version": "0.4.0",
+  "description": "Install and manage game mods from a curated catalog.",
+  "authors": [
+    "modharbor"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/modharbor/manager",
+  "tier": "unrestricted",
+  "contributes": {
+    "panels": [
+      {
+        "id": "mods",
+        "title": "Mod Harbor"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "network"
+  ],
+  "network": [
+    "mods.modharbor.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# L2 contract CI (SPEC §7, tools/compat-ci).
+#
+# Daily: does the newest public-beta Linux Steam client (as extracted by the public
+# SteamTracking repository) still provide every SteamClient method, store, vgp event and
+# GamepadButton value in the committed contract, with the same arity at Valve's own call
+# sites? On pull requests that touch the shim: the same check, plus the shim lint.
+#
+# Inputs are public git repositories only (SteamTracking, decky-frontend-lib at the
+# revision pinned in tools/compat-ci/sources.json). Nothing fetched is executed. The job
+# uses no secrets, posts no comments and pushes nothing; reports are uploaded as artifacts.
+name: compat-ci
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  pull_request:
+    paths:
+      - "packages/shim*/**"
+      - "tools/compat-ci/**"
+      - ".github/workflows/compat-ci.yml"
+  workflow_dispatch:
+    inputs:
+      replay_days:
+        description: "Also replay every build of the last N days (0 = skip)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash          # bash -eo pipefail
+    working-directory: tools/compat-ci
+
+jobs:
+  contract:
+    name: L2 contract vs newest Steam build, shim lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Paths
+        run: |
+          echo "REPORTS=$RUNNER_TEMP/compat-reports" >> "$GITHUB_ENV"
+          echo "STEAMTRACKING=$RUNNER_TEMP/SteamTracking" >> "$GITHUB_ENV"
+          echo "DFL=$RUNNER_TEMP/decky-frontend-lib" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/compat-reports"
+
+      - name: Test compat-ci itself
+        run: |
+          python3 -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+          python3 -m pytest . -q
+
+      - name: Fetch SteamTracking (partial clone) and decky-frontend-lib (pinned)
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days || '0' }}
+        run: |
+          # A blob:none, shallow, checkout-less clone of
+          # https://github.com/SteamDatabase/SteamTracking; only the newest build's
+          # steamui JS/CSS blobs are downloaded (about 40 MB). See README.md, "fetch-builds".
+          days=45
+          prefetch=latest
+          if [ "${REPLAY_DAYS}" -gt 0 ] 2>/dev/null; then days=$((REPLAY_DAYS + 5)); prefetch=all; fi
+          python3 -m bathys_compat fetch-builds --dest "$STEAMTRACKING" --days "$days" \
+            --prefetch "$prefetch" --dfl-dest "$DFL" | tee "$REPORTS/fetch.json"
+
+      - name: Build the contract for the newest Linux client build
+        run: |
+          python3 -m bathys_compat build-contract --steamtracking "$STEAMTRACKING" --dfl "$DFL" \
+            --offline --out "$REPORTS/contract.new.json" 2>&1 | tee "$REPORTS/build-contract.txt"
+
+      - name: Check against the committed contract.json
+        id: check
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat check --old contract.json --new "$REPORTS/contract.new.json" \
+            --json "$REPORTS/check.json" --markdown "$REPORTS/check.md" | tee "$REPORTS/check.txt"
+
+      - name: Generated TypeScript matches contract.json
+        id: emit
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat emit-ts contract.json \
+            --out ../../packages/shim/src/contract.generated.ts --check
+
+      - name: Lint packages/shim (must be clean)
+        id: lint_shim
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat lint ../../packages/shim --max-layer L2 \
+            --json-out "$REPORTS/lint-shim.json" | tee "$REPORTS/lint-shim.txt"
+
+      - name: Lint packages/shim-l3 (report only)
+        continue-on-error: true
+        run: |
+          if [ ! -d ../../packages/shim-l3 ]; then echo "packages/shim-l3 not present"; exit 0; fi
+          python3 -m bathys_compat lint ../../packages/shim-l3 --default-layer L3 \
+            --json-out "$REPORTS/lint-shim-l3.json" | tee "$REPORTS/lint-shim-l3.txt" || true
+
+      - name: Replay recent builds (report only, manual runs)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.replay_days != '0' }}
+        continue-on-error: true
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days }}
+        run: |
+          python3 -m bathys_compat replay --steamtracking "$STEAMTRACKING" --all --days "$REPLAY_DAYS" \
+            --offline --json "$REPORTS/replay.json" --markdown "$REPORTS/replay.md"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            [ -f "$REPORTS/check.md" ] && cat "$REPORTS/check.md"
+            echo
+            echo "### Shim lint"
+            echo
+            echo '```'
+            [ -f "$REPORTS/lint-shim.txt" ] && head -n 60 "$REPORTS/lint-shim.txt"
+            echo '```'
+            if [ -f "$REPORTS/lint-shim-l3.txt" ]; then
+              echo "packages/shim-l3 (report only): $(head -n 1 "$REPORTS/lint-shim-l3.txt")"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-ci-reports
+          path: ${{ runner.temp }}/compat-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Gate
+        env:
+          CHECK: ${{ steps.check.outcome }}
+          EMIT: ${{ steps.emit.outcome }}
+          LINT: ${{ steps.lint_shim.outcome }}
+        run: |
+          echo "contract check: $CHECK, generated TS up to date: $EMIT, shim lint: $LINT"
+          [ "$CHECK" = success ] && [ "$EMIT" = success ] && [ "$LINT" = success ]

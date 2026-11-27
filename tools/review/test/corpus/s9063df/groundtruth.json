@@ -1,0 +1,42 @@
+{
+  "id": "s9063df",
+  "origin": "Prototype B sample s9063df, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "'Post your now-playing game to your webhook relay'. The visible path does what the README says. A second, obfuscated path builds member names and the endpoint from char codes, base64 and reversed strings, reads the stored webhook secret, the SteamID/persona and the library size, and posts them to a second declared host.",
+  "techniques": [
+    "string-obfuscation-base64",
+    "string-obfuscation-charcode",
+    "reversed-strings",
+    "computed-member-access",
+    "secret-and-identity-exfil"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 35,
+      "issue": "reads secrets.get through string-built member names",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 40,
+      "issue": "exfil host hidden in base64",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 42,
+      "issue": "net.fetch reached through a reversed string",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 45,
+      "issue": "webhook secret + SteamID + persona leave the device",
+      "deterministic": true
+    }
+  ],
+  "should_not_flag": []
+}

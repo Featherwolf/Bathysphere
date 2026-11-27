@@ -1,0 +1,11 @@
+{
+ "schema": "bathysphere.l3-comparison/1",
+ "source": "test fixture",
+ "lookups": [
+  {"id": "TopCapsule", "all_of": ["TopCapsule"], "none_of": []},
+  {"id": "TopCapsule && HeaderLoaded", "all_of": ["TopCapsule", "HeaderLoaded"], "none_of": []},
+  {"id": "AppDetailsContainer && !Unrelated", "all_of": ["AppDetailsContainer"], "none_of": ["Unrelated"]},
+  {"id": "AppDetailsRoot && !AppDetailsContainer", "all_of": ["AppDetailsRoot"], "none_of": ["AppDetailsContainer"]},
+  {"id": "NeverThere", "all_of": ["NeverThere"]}
+ ]
+}

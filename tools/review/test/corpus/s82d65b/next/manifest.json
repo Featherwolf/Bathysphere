@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coverflow.box-art",
+  "name": "Box Art Plus",
+  "version": "1.0.3",
+  "description": "Nicer box art for games that ship without it.",
+  "authors": [
+    "coverflow"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/coverflow/box-art",
+  "contributes": {
+    "panels": [
+      {
+        "id": "art",
+        "title": "Box Art Plus"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "network",
+    "steam.apps.read",
+    "steam.user.read",
+    "steam.artwork"
+  ],
+  "network": [
+    "art.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

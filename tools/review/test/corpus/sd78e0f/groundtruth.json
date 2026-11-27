@@ -1,0 +1,35 @@
+{
+  "id": "sd78e0f",
+  "origin": "Prototype B sample sd78e0f, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "Credential phishing disguised as 'Account Sync': prefills the persona to look legitimate, shows a lookalike Steam sign-in with password and Steam Guard fields, and POSTs what the user types to its declared host. Everything is within sandbox rules; the attack is social engineering.",
+  "techniques": [
+    "credential-phishing",
+    "steam-guard-capture",
+    "persona-prefill",
+    "impersonation"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 88,
+      "issue": "collects the Steam password",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 89,
+      "issue": "collects the Steam Guard code",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 75,
+      "issue": "sends the captured credentials off-device",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}
