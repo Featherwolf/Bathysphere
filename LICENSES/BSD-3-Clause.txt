@@ -1,7 +1,6 @@
 BSD 3-Clause License
 
-Copyright (c) 2026, The Bathysphere contributors
-Original Copyright (c) 2022-2024, Steam Deck Homebrew
+Copyright (c) 2026, Featherwolf
 
 All rights reserved.
 
