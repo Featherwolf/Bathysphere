@@ -19,6 +19,15 @@
       },
       "robustness": "outsideSteam"
     },
+    "authors-surnames-and-scripts.json": {
+      "layers": {
+        "l0": false,
+        "l1": false,
+        "l2": false,
+        "l3": false
+      },
+      "robustness": "outsideSteam"
+    },
     "events.json": {
       "layers": {
         "l0": true,

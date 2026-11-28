@@ -42,8 +42,11 @@ function, and is inert without a port.
   shipped ones, each highest version first. Among valid packs that apply (bundler, CLSTAMP range)
   the highest `version` of exactly one `id` is used, the first one on a tie (so a developer pack
   replaces a shipped pack of the same id with a version at least as high).
-- **status**: `bathysphere shim-l3 0.1.0: started`, or `inert: no port` (nothing else happens
-  then).
+- **answer** (by value): `{status, pack}`. `status` is `bathysphere shim-l3 0.1.0: started`, or
+  `inert: no port` (nothing else happens then); `pack` is the index in `boot.pack` of the pack
+  shim-l3 validated and took, or `null` (none applies, or it did not start). hostd's health names
+  that pack, so a developer pack whose envelope passes but whose body shim-l3 refuses is never
+  reported as the one running.
 - **port**: the shim's handler hands it out once per injection (`l3port()`; every later call gets
   `null`, so shim-l3 installs at most once per injection), and only hostd holds the handler: no
   page event is involved. The port sends only the §7.1 L3 ops; it closes when the shim stops, and
@@ -52,7 +55,9 @@ function, and is inert without a port.
 Ops used (§7.1, shapes as §8.2): `l3.health`, `surface.open {plugin, surface:
 "gamePageSection"|"quickAccessTab", id, ctx}` -> `{inst, tree}`, `surface.close`, `ui.event`,
 `ui.setting`, `link.open`, `dialog.answer`, `menu.run {plugin, id, ctx: {appid}}`,
-`media.get {plugin, url}` -> `{mime, data}`, `plugin.instructions`. Pushes handled: `l3.mounts`,
+`media.get {plugin, url}` -> `{mime, data}`, `plugin.instructions`, `copy.done {plugin}` -> `{}`
+(sent before the text of a host Copy button is written, so hostd refuses plugins'
+`clipboard.write` for the next 60 s). Pushes handled: `l3.mounts`,
 `surface.tree` (surfaces and modals), `modal.open`, `modal.closed`, `dialog.open`, `dialog.closed`.
 
 ## The anchor pack at runtime (both bundler eras)

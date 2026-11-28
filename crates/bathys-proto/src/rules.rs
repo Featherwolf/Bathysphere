@@ -441,6 +441,57 @@ pub fn is_reserved_name(name: &str) -> bool {
     r.contains(&reserved_form("bathysphere")) || r.contains(&reserved_form("valve")) || r.trim() == reserved_form("steam")
 }
 
+/// The words of an author's name for [`is_reserved_author`]: its skeleton (NFKC first) without
+/// combining marks and default-ignorable code points, split at every character that is not a
+/// letter or digit (each such run is a word: `ValVe`), and each run split again between letters
+/// and digits and before an uppercase letter that follows a lowercase one (`ValveSoftware`,
+/// `Valve2`). The skeleton comes first, so a look-alike capital (`vaIve`, `I` for `l`) does not
+/// start a word.
+fn author_words(s: &str) -> Vec<String> {
+    let clean: String = skeleton(&s.nfkc().collect::<String>())
+        .chars()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c) && !is_default_ignorable(*c))
+        .collect();
+    let mut out = Vec::new();
+    for run in clean.split(|c: char| !c.is_alphanumeric()).filter(|r| !r.is_empty()) {
+        out.push(run.to_owned());
+        let mut word = String::new();
+        let mut prev: Option<char> = None;
+        for c in run.chars() {
+            if let Some(p) = prev {
+                if (p.is_lowercase() && c.is_uppercase()) || p.is_alphabetic() != c.is_alphabetic() {
+                    out.push(std::mem::take(&mut word));
+                }
+            }
+            word.push(c);
+            prev = Some(c);
+        }
+        out.push(word);
+    }
+    out
+}
+
+/// Reserved `authors` entries (§3.2): after NFKC and case folding (look-alikes included, as for
+/// [`is_reserved_name`]) the entry contains `bathysphere`, is exactly `steam`, or has a word
+/// `valve` ([`author_words`]: `Valve Corporation`, `ValveSoftware`). Unlike a plugin name, an
+/// author may contain `valve` inside a word, as surnames do (`Valverde`, `Valvekar`).
+pub fn is_reserved_author(author: &str) -> bool {
+    let f = nfkc_casefold(author);
+    let r = reserved_form(author);
+    if f.contains("bathysphere") || f.trim() == "steam" || r.contains(&reserved_form("bathysphere")) || r.trim() == reserved_form("steam") {
+        return true;
+    }
+    let valve = reserved_form("valve");
+    author_words(author).iter().any(|w| nfkc_casefold(w) == "valve" || reserved_form(w) == valve)
+}
+
+/// Does every blank-separated word of an author's name meet the UTS #39 Highly Restrictive
+/// profile ([`is_highly_restrictive`], §3.2)? A person's name may use one script per word
+/// (`Иван Petrov`), but no word may mix scripts (`Аlice` with a Cyrillic `А`).
+pub fn is_highly_restrictive_words(s: &str) -> bool {
+    s.split_whitespace().all(is_highly_restrictive)
+}
+
 /// A code point's augmented Script_Extensions set (UTS #39 §5.1), or `None` for Common and
 /// Inherited, which go with every script.
 fn augmented_scripts(c: char) -> Option<Vec<u16>> {
@@ -736,6 +787,62 @@ mod tests {
             assert!(!is_reserved_name(ok), "{ok:?}");
         }
         assert_eq!(crate::confusable_tables::CONFUSABLES_VERSION, crate::unicode_tables::UNICODE_VERSION);
+    }
+
+    #[test]
+    fn reserved_authors() {
+        // Found while verifying the look-alike rule: surnames that contain `valve` are people's
+        // names, not Valve's.
+        for ok in [
+            "Carlos Valverde",
+            "Ana Valverde-Ruiz",
+            "Naveen Valvekar",
+            "Valvo",
+            "Steam Notes Team",
+            "Alice Example",
+            "\u{418}\u{432}\u{430}\u{43d} Petrov",
+        ] {
+            assert!(!is_reserved_author(ok), "{ok:?}");
+        }
+        for bad in [
+            "Valve",
+            "VALVE",
+            "ValVe",
+            "Valve Corporation",
+            "Valve Software",
+            "ValveSoftware",
+            "Valve2",
+            "Gabe @ Valve",
+            "Ana Valve-Ruiz",
+            "vaIve",         // capital I for l
+            "VaIveCorp",     // ... in a camel-case word
+            "Va1ve",         // digit one for l
+            "V\u{E0}lve",    // à
+            "Val\u{fe0f}ve", // a variation selector
+            "\u{475}alve",   // Cyrillic izhitsa for v
+            "steam",
+            " Steam ",
+            "\u{405}team", // Cyrillic Ѕ
+            "Bathysphere Team",
+            "TheBathysphereTeam",
+            "B\u{430}thysphere", // Cyrillic а
+        ] {
+            assert!(is_reserved_author(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn highly_restrictive_words() {
+        // One script per word: people's names may combine words in different scripts.
+        for ok in
+            ["\u{418}\u{432}\u{430}\u{43d} Petrov", "Mohammed \u{639}\u{644}\u{64a}", "Alice & \u{411}\u{43e}\u{431}", "山田 太郎", "Alice"]
+        {
+            assert!(is_highly_restrictive_words(ok), "{ok:?}");
+        }
+        assert!(!is_highly_restrictive("\u{418}\u{432}\u{430}\u{43d} Petrov"), "the whole entry mixes scripts");
+        for bad in ["\u{410}lice", "Al\u{456}ce Example", "Feather\u{432}olf"] {
+            assert!(!is_highly_restrictive_words(bad), "{bad:?}");
+        }
     }
 
     #[test]

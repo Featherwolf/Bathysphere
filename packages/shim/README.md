@@ -170,11 +170,11 @@ inert handler, gets `null`), so shim-l3 installs at most once per injection; `l3
 timed out. `port.send(op, p)` (no id) and `port.request(op, p)` (id; resolves `v`, rejects
 `{code, message}`) accept only the L3 ops of §7.1 (`l3.health`, `surface.open`, `surface.close`,
 `ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer`, `media.get`,
-`plugin.instructions`); the shim adds the nonce. `port.onMessage(fn)` receives every host push that
-is not `shim.call`/`shim.store`/`shim.internal` (`surface.tree` and `modal.open` up to 4 MiB).
-`port.onClose(fn)` runs when the shim stops. The binding name and nonce authenticate nothing
-(§7.1): code in `SharedJSContext` that hooks the realm's intrinsics can read the nonce, and hostd
-treats everything from the binding as untrusted either way.
+`plugin.instructions`, `copy.done`); the shim adds the nonce. `port.onMessage(fn)` receives every
+host push that is not `shim.call`/`shim.store`/`shim.internal` (`surface.tree` and `modal.open` up
+to 4 MiB). `port.onClose(fn)` runs when the shim stops. The binding name and nonce authenticate
+nothing (§7.1): code in `SharedJSContext` that hooks the realm's intrinsics can read the nonce, and
+hostd treats everything from the binding as untrusted either way.
 
 ## Tests
 

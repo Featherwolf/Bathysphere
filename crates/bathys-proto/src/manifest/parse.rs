@@ -699,6 +699,7 @@ fn json_type(v: &Value) -> &'static str {
 /// Why a `name` or author that mixes scripts is refused (UTS #39 Highly Restrictive, §3.2).
 const MIXED_SCRIPTS: &str =
     "mixes scripts: use one script (with Latin, Han, kana, Hangul or Bopomofo only in the CJK combinations of UTS #39's Highly Restrictive profile)";
+const MIXED_SCRIPTS_IN_A_WORD: &str = "a word mixes scripts: use one script per word (with Latin, Han, kana, Hangul or Bopomofo only in the CJK combinations of UTS #39's Highly Restrictive profile)";
 
 pub(super) fn parse_str(json: &str, rules: &Validation<'_>) -> Result<Manifest, ManifestError> {
     let syntax = |e: serde_json::Error| ManifestError {
@@ -824,14 +825,14 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
             for (i, item) in items.iter().enumerate() {
                 let ip = p.index(i);
                 if let Some(a) = c.text(&ip, item, 1, MAX_NAME_CHARS) {
-                    if rules::is_reserved_name(&a) {
+                    if rules::is_reserved_author(&a) {
                         c.push(
                             &ip,
                             IssueKind::Forbidden,
-                            "authors containing `Bathysphere` or `Valve`, or equal to `Steam` (look-alikes included), are reserved",
+                            "authors containing `Bathysphere` or the word `Valve`, or equal to `Steam` (look-alikes included), are reserved",
                         );
-                    } else if !rules::is_highly_restrictive(&a) {
-                        c.push(&ip, IssueKind::Forbidden, MIXED_SCRIPTS);
+                    } else if !rules::is_highly_restrictive_words(&a) {
+                        c.push(&ip, IssueKind::Forbidden, MIXED_SCRIPTS_IN_A_WORD);
                     } else {
                         authors.push(a);
                     }

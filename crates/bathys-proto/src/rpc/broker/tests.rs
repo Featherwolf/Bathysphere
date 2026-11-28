@@ -146,6 +146,20 @@ fn network() {
     assert_eq!(check_fetch_target(&m, &off, "https://pics.example.com/a.png").unwrap_err().code, ErrorCode::Eperm);
     assert!(check_fetch_target(&m, &on, "https://pics.example.com/a.png").is_ok());
     assert_eq!(check_fetch_target(&m, &on, "ftp://pics.example.com/").unwrap_err().code, ErrorCode::Einval);
+    // A toggle `settings` does not hold counts as its default: on when the default is true.
+    let defaults_on = crate::Manifest::parse(&m_json_with_default(true)).unwrap();
+    assert!(check_fetch_target(&defaults_on, &Map::new(), "https://pics.example.com/a.png").is_ok());
+    let mut stored_off = Map::new();
+    stored_off.insert("pics".into(), json!(false));
+    assert_eq!(check_fetch_target(&defaults_on, &stored_off, "https://pics.example.com/a.png").unwrap_err().code, ErrorCode::Eperm);
+}
+
+fn m_json_with_default(default: bool) -> String {
+    json!({"manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.0.0", "description": "Notes.",
+           "api": "^1.1", "main": "main.js", "permissions": ["network"],
+           "network": ["api.example.com", {"host": "pics.example.com", "reason": "Pictures", "when": "pics"}],
+           "settings": [{"key": "pics", "type": "toggle", "label": "Pictures", "default": default}]})
+    .to_string()
 }
 
 #[test]
@@ -193,6 +207,13 @@ fn system_methods() {
     // Fan: `manual` is a read-back only (another writer's duty): reported, never offered or set.
     res_ok("system.fan.get", json!({"mode": "manual", "modes": ["auto", "quiet", "max"]}));
     res_ok("system.fan.get", json!({"mode": "max", "modes": ["auto", "quiet", "max"], "reverted": "sleep"}));
+    // Found while verifying FAN-MANUAL-READ: the result type's own rules run on results too
+    // (`manual` is only read, never offered; modes and reverts are from the lists).
+    res_bad("system.fan.get", json!({"mode": "turbo", "modes": ["auto"]}));
+    res_bad("system.fan.get", json!({"mode": "auto", "modes": ["auto", "manual"]}));
+    res_bad("system.fan.get", json!({"mode": "auto", "modes": ["auto"], "reverted": "nope"}));
+    assert_eq!(normalize_result("system.fan.get", &json!({"mode": "turbo", "modes": ["auto"]})).unwrap_err().code, ErrorCode::Einternal);
+    res_bad("ui.modal.open", json!({"modalId": "x:3"}));
     let fan =
         |mode: &str, modes: &[&str]| Fan { mode: mode.into(), modes: modes.iter().map(|m| (*m).to_owned()).collect(), reverted: None };
     assert!(fan("manual", &["auto", "quiet", "max"]).validate().is_ok());

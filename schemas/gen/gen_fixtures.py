@@ -117,6 +117,9 @@ VALID_MANIFESTS = {
     ),
     "unicode-text": m(name="Notizen für Spiele ☕", description="多言語 — заметки"),
     "steam-in-name": m(name="Steam Notes"),
+    # An author is reserved by the word `Valve`, not by a surname that contains it, and each word of
+    # an author keeps to one script.
+    "authors-surnames-and-scripts": m(authors=["Carlos Valverde", "Naveen Valvekar", "\u0418\u0432\u0430\u043d Petrov"]),
 }
 
 INVALID_MANIFESTS = []
@@ -136,6 +139,8 @@ bad("id-not-reverse-dns", m(id="notes"), "/id", "pattern")
 bad("name-lookalike-reserved", m(name="B\u0430thysphere Tools"), "/name", "forbidden", "UTS #39 skeletons are Rust-only")
 bad("name-mixed-scripts", m(name="Notes \u0437\u0430\u043c\u0435\u0442\u043a\u0438"), "/name", "forbidden", "the Highly Restrictive profile is Rust-only")
 bad("author-reserved", m(authors=["Valve Corporation"]), "/authors/0", "forbidden", "the reserved-name rule is Rust-only")
+bad("author-reserved-camel-case", m(authors=["ValveSoftware"]), "/authors/0", "forbidden", "the reserved-name rule is Rust-only")
+bad("author-word-mixes-scripts", m(authors=["\u0418\u0432\u0430\u043d P\u0435trov"]), "/authors/0", "forbidden", "the Highly Restrictive profile is Rust-only")
 bad("id-reserved-for-the-host", m(id="io.github.featherwolf.bathysphere.home"), "/id", "forbidden", "reserved ids are Rust-only")
 bad("version-not-semver", m(version="1.0"), "/version", "semver")
 bad("api-excludes-1-1", m(api="~1.0"), "/api", "incompatible", "the schema cannot evaluate semver ranges")
@@ -501,7 +506,7 @@ INSTRUCTION_CASES = [
         ("cat log | grep bash", False, False),
         ("a || sh", False, False),
         ("a |& tee log.txt", False, False),
-        ("eval \"$x\"", False, True),
+        ("eval \"$x\"", True, True),
         ("echo $(id)", False, True),
         ("echo `id`", False, True),
         ("echo aGk= | base64 -d", False, True),
@@ -514,9 +519,63 @@ INSTRUCTION_CASES = [
         ("echo x > ${HOME}/.profile", False, True),
         ("echo x > ~/notes.txt", False, False),
         ("ls ~/.config", False, False),
+        # The rule's gaps found while verifying it: a wrapper's command, replacement strings,
+        # globs and brace expansion, command strings, other ways to the system bus, flatpak
+        # option values and aliases, and `--user` after `--`.
+        ("X=sudo; env $X reboot", True, False),
+        ("X=su; exec ${X}do reboot", True, False),
+        ("nice -n 10 $TOOL x", True, False),
+        ("timeout -s KILL 5 $TOOL x", True, False),
+        ("env -i FOO=1 -u BAR $TOOL", True, False),
+        ("printf s%sdo u | xargs -I{} {} reboot", True, False),
+        ("printf x | xargs -I % % reboot", True, False),
+        ("find /usr/bin -name 's?do' -exec {} reboot \\;", True, False),
+        ("cat commands.txt | parallel", True, False),
+        ("/usr/bin/su?o reboot", True, False),
+        ("s{u,}do reboot", True, False),
+        ("bash -c 'sudo reboot'", True, True),
+        ("sh -c \"systemctl reboot\"", True, True),
+        ("env -S 'sudo reboot'", True, False),
+        ("watch '$TOOL'", True, False),
+        ("eval 'systemctl reboot'", True, True),
+        ("alias s=sudo", True, False),
+        ("flock /tmp/l -c 'systemctl reboot'", True, True),
+        ("echo \"$(systemctl reboot)\"", True, True),
+        ("if $TOOL; then :; fi", True, False),
+        ("gdbus call -y -d org.freedesktop.login1 -o /org/freedesktop/login1 -m org.freedesktop.login1.Manager.Reboot true", True, False),
+        ("dbus-send --bus=unix:path=/run/dbus/system_bus_socket --dest=org.freedesktop.login1 /x y", True, False),
+        ("qdbus6 --system org.example.X", True, False),
+        ("flatpak --installation extra install org.example.App", True, False),
+        ("flatpak upgrade", True, False),
+        ("flatpak remove org.example.App", True, False),
+        ("flatpak remote-delete flathub", True, False),
+        ("systemctl stop x -- --user", True, False),
+        ("busctl tree org.freedesktop.login1", True, False),
+        # ... and what it must not refuse: substitutions in assignment values and redirection
+        # targets, `>|`, read-only flatpak remotes, wrappers and command strings that run a
+        # plain command.
+        ("KVER=`uname -r` make -C build", False, True),
+        ("STAMP=`date +%s`; echo $STAMP", False, True),
+        ("echo hi > `tty`", False, True),
+        ("make >| $OUT", False, False),
+        ("make 2>&1 | tee $LOG", False, False),
+        ("echo $(date) $HOME", False, True),
+        ("flatpak remote-ls flathub", False, False),
+        ("flatpak remote-info flathub org.example.App", False, False),
+        ("env FOO=1 make $TARGET", False, False),
+        ("command -v $TOOL", False, False),
+        ("xargs -I{} cp {} /tmp", False, False),
+        ("find . -name '*.log' -exec rm {} +", False, False),
+        ("sh -c 'make $TARGET'", False, True),
+        ("[ -f x ] && echo yes", False, False),
+        ("echo x >| ~/.bashrc", False, True),
+        ("echo x &> ~/.profile", False, True),
+        ("curl x | gamemoderun sh", False, True),
         ("echo 'unclosed", None, True),
         ("echo \"unclosed", None, True),
         ("echo trailing\\", None, True),
+        ("echo `id", None, True),
+        ("echo $(id", None, True),
     ]
 ]
 

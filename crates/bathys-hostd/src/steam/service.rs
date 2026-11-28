@@ -39,7 +39,9 @@ use bathys_steam::Steam;
 use crate::ctx::HostCtx;
 use crate::events::{Event, HostUiSource, Received};
 use crate::steam::apps::{self, HomeIds, Known};
-use crate::steam::cdp::{CdpLink, CdpLinkConfig, InjectionInfo, L3Start, LinkEvents, LinkStatus, LostReason, PackTaken};
+use crate::steam::cdp::{
+    CdpLink, CdpLinkConfig, InjectionInfo, L3Start, LinkEvents, LinkStatus, LostReason, PackTaken,
+};
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
 use crate::steam::shim::ShimLink;
@@ -658,7 +660,7 @@ impl Svc {
             return Err(format!("shim-l3 did not start ({status})"));
         }
         Ok(match start.pack {
-            PackTaken::Index(_) => l3::chosen(packs).cloned(), // REVERT-CHECK
+            PackTaken::Index(i) => packs.get(i).cloned(),
             PackTaken::None => None,
             PackTaken::Unknown => l3::chosen(packs).cloned(),
         })
@@ -885,7 +887,7 @@ impl Svc {
                     }
                     copies.push_back(now);
                 }
-                let _ = &svc; // REVERT-CHECK
+                svc.broker.note_host_copy();
                 Ok(json!({}))
             }
             op_names::PLUGIN_INSTRUCTIONS => {

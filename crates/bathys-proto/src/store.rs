@@ -179,6 +179,20 @@ fn invalid(field: impl Into<String>, reason: impl Into<String>) -> StoreError {
 }
 
 impl Catalog {
+    /// Parse and check `catalog.json`: UTF-8 JSON with no member named twice in one object
+    /// ([`crate::strict::find_duplicate_key`]), the [`Catalog`] shape, then [`Catalog::validate`].
+    pub fn parse(bytes: &[u8]) -> Result<Catalog, StoreError> {
+        let text = std::str::from_utf8(bytes).map_err(|_| invalid("catalog.json", "not UTF-8"))?;
+        match crate::strict::find_duplicate_key(text) {
+            Err(e) => return Err(invalid("catalog.json", e.to_string())),
+            Ok(Some(dup)) => return Err(invalid(dup.pointer, "member appears twice")),
+            Ok(None) => {}
+        }
+        let catalog: Catalog = serde_json::from_str(text).map_err(|e| invalid("catalog.json", e.to_string()))?;
+        catalog.validate()?;
+        Ok(catalog)
+    }
+
     /// Check version, unique ids, non-empty unique version lists.
     pub fn validate(&self) -> Result<(), StoreError> {
         if self.catalog_version != CATALOG_VERSION {
@@ -346,8 +360,7 @@ impl<'de> Deserialize<'de> for Revocations {
             #[serde(default)]
             providers: Vec<ProviderRevocation>,
         }
-        let m = <serde_json::Map<String, serde_json::Value> as Deserialize>::deserialize(d)?;
-        let raw: Raw = serde_json::from_value(serde_json::Value::Object(m)).map_err(serde::de::Error::custom)?;
+        let raw: Raw = crate::strict::deserialize_object(d)?;
         let r = Revocations { revoked: raw.revoked, providers: raw.providers };
         r.validate().map_err(serde::de::Error::custom)?;
         Ok(r)

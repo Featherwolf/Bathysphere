@@ -543,9 +543,11 @@ async fn leaving_the_game_page_ends_its_focus_body() {
     wait_layer(&ctx, false, &[LayerState::Ok, LayerState::Degraded]).await;
     let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
     let mut sub = ctx.subscribe("test");
-    let focus = |want: Option<u32>| move |e: &Event| match e {
-        Event::FocusChanged { ctx } if ctx.appid.map(|a| a.0) == want => Some(()),
-        _ => None,
+    let focus = |want: Option<u32>| {
+        move |e: &Event| match e {
+            Event::FocusChanged { ctx } if ctx.appid.map(|a| a.0) == want => Some(()),
+            _ => None,
+        }
     };
     step("event", page.eval("window.__double.event('app.started', {appid: 620})")).await;
     next_event(&mut sub, "focus on the running game", focus(Some(620))).await;
@@ -623,7 +625,8 @@ async fn a_host_copy_in_steam_starts_the_clipboard_lockout_body() {
     };
 
     // A plugin that is not mounted in Steam: refused, and no lockout.
-    let id = step("request", page.eval("window.__double.request('copy.done', {plugin: 'io.example.steam.writer'})")).await;
+    let id =
+        step("request", page.eval("window.__double.request('copy.done', {plugin: 'io.example.steam.writer'})")).await;
     assert_eq!(answer(id).await["e"]["code"], "EPERM");
     step("write", write("still allowed")).await.expect("a refused copy.done starts no lockout");
 
@@ -708,7 +711,11 @@ async fn health_names_the_pack_shim_l3_took_body() {
     }
     let resolver = health.l3.points.iter().find(|p| p.point == bathys_proto::api::L3Point::Resolver);
     let reason = resolver.and_then(|p| p.reason.as_deref()).unwrap_or_default();
-    assert!(resolver.is_some_and(|p| !p.ok) && reason.contains("cannot tell Steam's bundler"), "{:?}", health.l3.points);
+    assert!(
+        resolver.is_some_and(|p| !p.ok) && reason.contains("cannot tell Steam's bundler"),
+        "{:?}",
+        health.l3.points
+    );
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

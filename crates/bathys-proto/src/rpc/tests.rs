@@ -332,3 +332,21 @@ fn outcome_helpers() {
     assert!(spec_5_2().contains("at most 1,000 active timers per plugin") && MAX_ACTIVE_TIMERS == 1000);
     assert!(spec_5_2().contains("at most 10\ntrees/s") || spec_5_2().contains("at most 10 trees/s"));
 }
+
+/// The object-only types (`RpcError`, `FocusCtx`, `AppCtx`, `LayerFlags`) refuse a member named
+/// twice, as their derived decoders do; decoding through a `serde_json::Map` kept the last copy.
+#[test]
+fn object_only_types_refuse_repeated_members() {
+    let e = serde_json::from_str::<RpcError>(r#"{"code": "EPERM", "message": "a", "message": "b"}"#).unwrap_err();
+    assert!(e.to_string().contains("duplicate field `message`"), "{e}");
+    assert!(serde_json::from_str::<RpcError>(r#"["EPERM", "a"]"#).is_err(), "an array is not an object");
+    let ok: RpcError = serde_json::from_str(r#"{"code": "EPERM", "message": "a"}"#).unwrap();
+    assert_eq!(ok.code, ErrorCode::Eperm);
+    let flags = serde_json::to_string(&LayerFlags::default()).unwrap();
+    let first = flags.trim_start_matches('{').split(',').next().unwrap().to_owned();
+    let twice = flags.replacen('{', &format!("{{{first},"), 1);
+    assert!(serde_json::from_str::<LayerFlags>(&twice).is_err(), "{twice}");
+    assert!(serde_json::from_str::<LayerFlags>(&flags).is_ok());
+    // From a `Value` (already one copy per member) they still decode.
+    assert!(serde_json::from_value::<RpcError>(json!({"code": "EPERM", "message": "a"})).is_ok());
+}

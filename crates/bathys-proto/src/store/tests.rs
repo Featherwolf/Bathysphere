@@ -171,6 +171,45 @@ fn revocations() {
     assert!(Revocations::parse(twice.as_bytes()).unwrap_err().contains("/revoked/0/action"));
 }
 
+/// Found while verifying the strict decoders: decoding through a `serde_json::Map` kept the last
+/// copy of a repeated top-level member, so `{"revoked": [entry], "revoked": []}` revoked nothing.
+/// The plain serde path refuses it now, as the derived decoder before it did; arrays stay refused.
+#[test]
+fn revocations_refuse_a_repeated_member_on_the_plain_serde_path() {
+    let entry = r#"{"id": "a.b.c", "versions": "*", "reason": "malware", "action": "uninstall"}"#;
+    let twice = format!(r#"{{"revoked": [{entry}], "revoked": []}}"#);
+    let e = serde_json::from_str::<Revocations>(&twice).unwrap_err();
+    assert!(e.to_string().contains("duplicate field `revoked`"), "{e}");
+    assert!(Revocations::parse(twice.as_bytes()).is_err());
+    let providers_twice = r#"{"revoked": [], "providers": [], "providers": []}"#;
+    assert!(serde_json::from_str::<Revocations>(providers_twice).is_err());
+    assert!(serde_json::from_str::<Revocations>(&format!("[[{entry}], []]")).is_err(), "an array is not an object");
+    assert_eq!(serde_json::from_str::<Revocations>(&format!(r#"{{"revoked": [{entry}]}}"#)).unwrap().revoked.len(), 1);
+    // A JSON `Value` (already deduplicated) still decodes.
+    let v: serde_json::Value = serde_json::from_str(&format!(r#"{{"revoked": [{entry}]}}"#)).unwrap();
+    assert_eq!(serde_json::from_value::<Revocations>(v).unwrap().revoked.len(), 1);
+}
+
+#[test]
+fn catalog_parse_refuses_repeated_members() {
+    let entry = json!({"id": "a.b.c", "name": "N", "description": "D", "versions": [
+        {"version": "1.0.0", "api": "^1.1", "robustness": "outsideSteam"}
+    ]});
+    let ok = json!({"catalogVersion": 1, "plugins": [entry]}).to_string();
+    let c = Catalog::parse(ok.as_bytes()).unwrap();
+    assert_eq!(c.plugins.len(), 1);
+    // The derived decoder refuses a repeated field it reads; `parse` also refuses repeated
+    // members it would ignore or keep in a map.
+    let twice = ok.replacen("\"plugins\"", "\"plugins\":[],\"plugins\"", 1);
+    assert!(serde_json::from_str::<Catalog>(&twice).is_err());
+    assert!(matches!(Catalog::parse(twice.as_bytes()), Err(StoreError::Invalid { field, .. }) if field == "/plugins"));
+    let unknown_twice = ok.replacen("{\"catalogVersion\"", "{\"x\":1,\"x\":2,\"catalogVersion\"", 1);
+    assert!(serde_json::from_str::<Catalog>(&unknown_twice).is_ok(), "unknown members are ignored by the derive");
+    assert!(Catalog::parse(unknown_twice.as_bytes()).is_err());
+    assert!(Catalog::parse(b"\xff").is_err());
+    assert!(matches!(Catalog::parse(br#"{"catalogVersion": 2, "plugins": []}"#), Err(StoreError::CatalogVersion(2))));
+}
+
 fn manifest() -> Manifest {
     Manifest::from_value(&json!({
         "manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.2.0",
