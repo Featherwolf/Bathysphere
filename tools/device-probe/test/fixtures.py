@@ -462,7 +462,11 @@ def deck_webpack():
         "summary.landlockAbi": 10,
         "summary.tdpLimit1": True,
         "summary.mode": "desktop",
-        "summary.gamescopeVersion": "3.16.30.2",
+        # SPEC 10.1: a dotted four-part number is a version only under version, versionId, buildId,
+        # clientBuild or kernel, so the copy under summary.gamescopeVersion is redacted.
+        "gamescope.version": "3.16.30.2",
+        "summary.gamescopeVersion": "[ip]",
+        "gamescope.packageVersion": "[ip]-2",
         "summary.sandbox": "full",
         "summary.debugFlag": False,
         "summary.port8080": "none",

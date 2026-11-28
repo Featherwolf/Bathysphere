@@ -789,14 +789,19 @@ async fn exec(c: &mut Client, a: &Args, cmd: Cmd, paths: &Paths) -> Result<Done,
                     consent::digest(r)
                 ));
             }
-            t.push_str("Answer one with `bathys consent answer <id>` (or decline it with `bathys consent decline <id>`).\n");
+            t.push_str(
+                "Answer one with `bathys consent answer <id>` (or decline it with `bathys consent decline <id>`).\n",
+            );
             ok(t, Value::Array(json_list))
         }
         Cmd::ConsentAnswer(cid) => {
             let v = c.call(n::CONSENT_PENDING, empty).await?;
             let list: Vec<ConsentRequest> = typed(n::CONSENT_PENDING, v)?;
             let r = list.into_iter().find(|r| r.consent_id == cid).ok_or_else(|| {
-                Fail::new(EXIT_FAILED, format!("no consent request {} is waiting (see `bathys consent list`)", esc(&cid)))
+                Fail::new(
+                    EXIT_FAILED,
+                    format!("no consent request {} is waiting (see `bathys consent list`)", esc(&cid)),
+                )
             })?;
             let what = if r.update.is_some() { "updating" } else { "installing" };
             consent_flow(c, a, r, what, false).await
@@ -837,11 +842,11 @@ async fn plugin_settings_get(c: &mut Client, id: &str, key: Option<&str>) -> Res
     let defs = setting_defs(c, id).await?;
     let v = c.call(n::PLUGIN_SETTINGS_GET, json!({"id": id})).await?;
     let values = v.as_object().cloned().unwrap_or_default();
-    let value_of = |k: &str| {
-        values.get(k).cloned().or_else(|| defs.iter().find(|d| d.key() == k).map(SettingDef::default_value))
-    };
+    let value_of =
+        |k: &str| values.get(k).cloned().or_else(|| defs.iter().find(|d| d.key() == k).map(SettingDef::default_value));
     if let Some(k) = key {
-        let val = value_of(k).ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} has no setting `{}`", esc(id), esc(k))))?;
+        let val =
+            value_of(k).ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} has no setting `{}`", esc(id), esc(k))))?;
         return ok(format!("{}\n", scalar_setting(&val)), json!({ k: val }));
     }
     let mut keys: Vec<String> = defs.iter().map(|d| d.key().to_owned()).collect();
@@ -874,7 +879,8 @@ pub fn plugin_setting_value(def: &SettingDef, raw: &str) -> Result<Value, Fail> 
             bool_word(raw).ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} takes on or off", esc(def.key()))))?,
         ),
         SettingDef::Slider { .. } => {
-            let n: f64 = raw.trim().parse().map_err(|_| Fail::new(EXIT_USAGE, format!("{} takes a number", esc(def.key()))))?;
+            let n: f64 =
+                raw.trim().parse().map_err(|_| Fail::new(EXIT_USAGE, format!("{} takes a number", esc(def.key()))))?;
             serde_json::Number::from_f64(n)
                 .map(Value::Number)
                 .ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} takes a number", esc(def.key()))))?
@@ -963,7 +969,10 @@ fn safe_mode_offline(paths: &Paths, on: bool) -> Result<Done, Fail> {
 
 /// The "hostd is not running" message, with the command that starts its unit (§2).
 pub fn not_running(why: &str) -> String {
-    format!("hostd is not running ({why}); start it with `systemctl --user start {}`", bathys_proto::paths::SYSTEMD_UNIT)
+    format!(
+        "hostd is not running ({why}); start it with `systemctl --user start {}`",
+        bathys_proto::paths::SYSTEMD_UNIT
+    )
 }
 
 /// Run a hostd command.

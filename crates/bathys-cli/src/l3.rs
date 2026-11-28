@@ -90,7 +90,8 @@ pub fn check_envelope(bytes: &[u8]) -> Result<Envelope, String> {
 fn developer_mode(paths: &Paths) -> Result<bool, Fail> {
     let rt = crate::cmd::runtime()?;
     let from_hostd = rt.block_on(async {
-        let mut c = tokio::time::timeout(Duration::from_secs(3), Client::connect(&paths.socket_path())).await.ok()?.ok()?;
+        let mut c =
+            tokio::time::timeout(Duration::from_secs(3), Client::connect(&paths.socket_path())).await.ok()?.ok()?;
         let v = if c.trusted() { c.call(n::SETTINGS_GET, json!({})).await.ok() } else { None };
         c.close().await;
         v

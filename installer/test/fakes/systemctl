@@ -6,7 +6,8 @@
 # ExecStart), "calls" (every call), "env" (extra lines for show-environment, which win over the
 # caller's own values), "down" (when present, the manager does not answer) and "stop-nowait"
 # (when present, stop sends SIGTERM and returns at once). enable and disable make and remove the
-# WantedBy= link like systemd does; start runs ExecStart (with %h = $HOME) in the background.
+# WantedBy= link like systemd does; start copies the install manifest to "manifest-at-start" and
+# runs ExecStart (with %h = $HOME) in the background.
 # show-environment quotes values like systemd 255 does (KEY=$'...' for a value with a space or
 # a special character).
 
@@ -139,6 +140,15 @@ start | restart)
 		exit 5
 	fi
 	running && exit 0
+	# The install manifest as hostd finds it at its start ("manifest-at-start"; "none" when there
+	# is none): the scripts must not write it while hostd runs (they take no lock).
+	st=${XDG_STATE_HOME:-}
+	case $st in /*) ;; *) st=$HOME/.local/state ;; esac
+	if [ -f "$st/bathysphere/install-manifest.json" ]; then
+		cp -- "$st/bathysphere/install-manifest.json" "$S/manifest-at-start"
+	else
+		echo none >"$S/manifest-at-start"
+	fi
 	exe=$(sed -n 's/^ExecStart=//p' "$S/loaded")
 	case $exe in %h/*) exe="$HOME${exe#%h}" ;; esac
 	"$exe" </dev/null >/dev/null 2>&1 &

@@ -2467,11 +2467,36 @@ build_deny() {
 # part of a line is changed, so keys stay intact. Counts per category go to the file in -v cf.
 # shellcheck disable=SC2016 # an awk program, not shell
 REDACT_AWK='
+# Is the dotted quad M in 10/8, 100.64/10, 169.254/16, 172.16/12 or 192.168/16? Those are always
+# addresses, even where a version may stand (SPEC 10.1).
+function priv4(m,    o) {
+  split(m, o, "."); o[1] += 0; o[2] += 0
+  return o[1] == 10 || (o[1] == 100 && o[2] >= 64 && o[2] <= 127) || (o[1] == 169 && o[2] == 254) ||
+    (o[1] == 172 && o[2] >= 16 && o[2] <= 31) || (o[1] == 192 && o[2] == 168)
+}
+# ip4 M: replace this dotted quad? Not 127.0.0.1 or 0.0.0.0, and on a version line (vline) only
+# the private ranges.
 function ip4(m,    o, n, i) {
   if (m == "127.0.0.1" || m == "0.0.0.0") return 0
   n = split(m, o, ".")
   for (i = 1; i <= n; i++) if (length(o[i]) > 3 || o[i] + 0 > 255) return 0
+  if (vline && !priv4(m)) return 0
   return 1
+}
+# Is this line about a version (SPEC 10.1)? In JSON its key is one of VERSION_KEYS (exactly); in
+# text the last word of its label (the words before its first colon) is one, in any case. A value
+# in a JSON array is never one.
+function version_line(pre, line,    k, c, w, nw, j) {
+  if (kind == "json") {
+    if (pre == "") return 0
+    k = pre; sub(/^[ \t]*"/, "", k); sub(/": $/, "", k)
+    return (k in vkey)
+  }
+  c = index(line, ":"); if (c < 2) return 0
+  k = tolower(substr(line, 1, c - 1)); gsub(/[][()]/, " ", k)
+  nw = split(k, w, /[ \t]+/)
+  for (j = nw; j > 0; j--) if (w[j] != "") return (w[j] in vkeyl)
+  return 0
 }
 # Patterns use + and * only: mawk does not return the longest match for chains of ?.
 function rx(s, re, tag, rep, bound,    out, m, b, a, ok) {
@@ -2540,6 +2565,10 @@ BEGIN {
   IP6C = G "(:" G ")*::(" G "(:" G ")*)?"
   EMAIL = "[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)*\\.[A-Za-z][A-Za-z]+"
   home = ENVIRON["BP_HOME"]; user = ENVIRON["BP_USER"]; self = ENVIRON["BP_SELF"]
+  # SPEC 10.1 (bathys-proto doctor::VERSION_KEYS): a dotted four-part number is a version, not an
+  # address, only under these keys.
+  n = split("version versionId buildId clientBuild kernel", vk, " ")
+  for (i = 1; i <= n; i++) { vkey[vk[i]] = 1; vkeyl[tolower(vk[i])] = 1 }
   # Words that are never personal even when they are also a user name (the Deck user is "deck").
   n = split("deck steam steamdeck steamos valve user root admin home gamer player linux arch bazzite cachyos holo", cw, " ")
   for (i = 1; i <= n; i++) voc[cw[i]] = 1
@@ -2582,7 +2611,8 @@ BEGIN {
   line = rx(line, MACD, "mac", "[mac]", "")
   line = rx(line, UUID, "uuid", "[uuid]", "")
   line = rx(line, EMAIL, "email", "[email]", "")
-  if (tolower(pre line) !~ /version/) line = rx(line, IP4, "ip", "[ip]", "[0-9.]")
+  vline = version_line(pre, line)
+  line = rx(line, IP4, "ip", "[ip]", "[0-9.]")
   line = rx(line, IP6F, "ip", "[ip]", "")
   line = rx(line, IP6C, "ip", "[ip]", "[0-9A-Fa-f:]")
   line = rx(line, HEX32, "hex", "[hex]", "[0-9A-Za-z]")

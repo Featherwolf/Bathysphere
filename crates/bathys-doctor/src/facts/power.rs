@@ -280,6 +280,16 @@ pub(crate) fn phase_h(c: &mut Ctx<'_>) {
                "providerWouldAuthorize": l.provider_would_authorize})
     });
     c.f.s.logind_ok = logind.as_ref().filter(|l| l.present).map(|l| l.provider_would_authorize);
+    if c.f.s.logind_ok.is_none() {
+        let why = if !c.bus.available(BusKind::System) {
+            "no-system-bus"
+        } else if c.bus.name_has_owner(BusKind::System, bathys_system::logind::BUS_NAME) == Some(false) {
+            "not-running"
+        } else {
+            "no-answer"
+        };
+        c.f.s.logind_unknown = Some(why.to_owned());
+    }
     // id: uid and group names (group names come from packages, not from the person).
     let mut groups = Vec::new();
     if let Some(status) = fsx::read_small(&env.p("/proc/self/status"), 1 << 20) {

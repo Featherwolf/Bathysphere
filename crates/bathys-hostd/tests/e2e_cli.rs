@@ -153,18 +153,8 @@ impl World {
         let notify = UnixDatagram::bind(&notify_path).unwrap();
         chmod(&notify_path, 0o777);
         let stderr_path = root.join("hostd.stderr");
-        let mut w = World {
-            _base: base,
-            root,
-            uid,
-            home,
-            prefix,
-            user_home,
-            notify,
-            notify_path,
-            stderr_path,
-            hostd: None,
-        };
+        let mut w =
+            World { _base: base, root, uid, home, prefix, user_home, notify, notify_path, stderr_path, hostd: None };
         w.start();
         Some(w)
     }
@@ -485,8 +475,10 @@ fn the_cli_consent_prompt_on_a_terminal() {
     let (bpk, sha) = w.package("1.0.0", &["storage", "network", "notifications"]);
     let pkg = bpk.to_str().unwrap();
 
-    let (code, out) =
-        w.on_pty(&["install", "--file", pkg], &[("Input is ignored for one second.", "allow\n"), ("Type \"allow\"", "\n")]);
+    let (code, out) = w.on_pty(
+        &["install", "--file", pkg],
+        &[("Input is ignored for one second.", "allow\n"), ("Type \"allow\"", "\n")],
+    );
     assert_eq!(code, 4, "{out}");
     assert!(out.contains("not allowed: you chose \"Don't allow\""), "{out}");
     assert!(w.plugins().is_empty());

@@ -382,7 +382,16 @@ fn consent_list_answer_and_decline() {
     assert!(h.st().pending.contains_key(&cid));
     assert!(h.st().answers.is_empty());
     // With the pin: allowed, after the input delay.
-    let r = sb.run(&["consent", "answer", &cid, "--yes", "--accept-permissions", "network,notifications", "--accept-consent", &d]);
+    let r = sb.run(&[
+        "consent",
+        "answer",
+        &cid,
+        "--yes",
+        "--accept-permissions",
+        "network,notifications",
+        "--accept-consent",
+        &d,
+    ]);
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.out.contains("Allowed. hostd is installing Weather 2.0.0"), "{}", r.out);
     assert!(h.st().pending.is_empty());
@@ -810,8 +819,11 @@ fn doctor_prompts_on_a_terminal() {
     assert!(out.contains("== Summary ==") && out.contains("No report written."), "{out}");
     assert!(!sb.bh().join("reports").exists() || std::fs::read_dir(sb.bh().join("reports")).unwrap().count() == 0);
     // "y" writes the report.
-    let (code, out, _) =
-        on_pty(&sb, &["doctor", "--profile", "v0", "--report"], &[("Start? [y/N] ", "y\n"), ("Write it? [y/N] ", "y\n")]);
+    let (code, out, _) = on_pty(
+        &sb,
+        &["doctor", "--profile", "v0", "--report"],
+        &[("Start? [y/N] ", "y\n"), ("Write it? [y/N] ", "y\n")],
+    );
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("Report written: "), "{out}");
     assert_eq!(std::fs::read_dir(sb.bh().join("reports")).unwrap().count(), 1);

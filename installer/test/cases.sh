@@ -1248,6 +1248,10 @@ c_novdf() {
 	t_out "Added the \"Bathysphere\" shortcut"
 	jq -e --arg p "$t_cfg/shortcuts.vdf" 'map(select(.file == $p and .removeIf == "empty-steam-shortcuts")) | length == 1' \
 		"$T_MANIFEST" >/dev/null || t_fail "shortcuts.vdf is not recorded with its rule"
+	# install.sh takes no lock on the manifest, so it writes it only while hostd is stopped: the
+	# advance record of shortcuts.vdf is there when hostd starts.
+	jq -e --arg p "$t_cfg/shortcuts.vdf" 'map(select(.file == $p)) | length == 1' "$S/manifest-at-start" >/dev/null ||
+		t_fail "install.sh recorded shortcuts.vdf after hostd started"
 	t_run "$REL1/uninstall.sh"
 	t_rc 0 "uninstall"
 	t_out "Nothing left."

@@ -155,8 +155,8 @@ fn plan(root: &SteamRoot, account: u32, vdf: &Path) -> Result<Vec<Planned>, Fail
     } else {
         let b = shortcuts::backup_path(vdf);
         if absent(&b) {
-            let bytes =
-                std::fs::read(vdf).map_err(|e| Fail::new(EXIT_FAILED, format!("cannot read {}: {e}", vdf.display())))?;
+            let bytes = std::fs::read(vdf)
+                .map_err(|e| Fail::new(EXIT_FAILED, format!("cannot read {}: {e}", vdf.display())))?;
             out.push(Planned::Backup(b, bathys_doctor::archive::sha256_hex(&bytes)));
         }
     }
@@ -245,7 +245,9 @@ impl Recorder {
             match p {
                 Planned::Dir(d) => want.push((im::dir_entry(&self.form(d)?), self.variants(d), false)),
                 Planned::Vdf(f) => want.push((im::empty_shortcuts_entry(&self.form(f)?), self.variants(f), false)),
-                Planned::Backup(b, sha) => want.push((im::unchanged_entry(&self.form(b)?, sha), self.variants(b), true)),
+                Planned::Backup(b, sha) => {
+                    want.push((im::unchanged_entry(&self.form(b)?, sha), self.variants(b), true))
+                }
             }
         }
         let shortcut = shortcut.map(im::shortcut_entry);
@@ -290,19 +292,19 @@ impl Recorder {
         if made_backup {
             return Ok(());
         }
-        let stale: Vec<Value> =
-            added.iter().filter(|e| e.get("removeIf").and_then(Value::as_str) == Some(im::REMOVE_IF_UNCHANGED)).cloned().collect();
+        let stale: Vec<Value> = added
+            .iter()
+            .filter(|e| e.get("removeIf").and_then(Value::as_str) == Some(im::REMOVE_IF_UNCHANGED))
+            .cloned()
+            .collect();
         self.forget(&stale).map_err(|e| self.io_fail("the shortcuts file was written, but updating", e))
     }
 
     /// After a failed write: the entries added for paths that do not exist (and the shortcut
     /// entry) leave again. Best effort: the write's error is what the user sees.
     fn undo(&self, added: &[Value]) {
-        let gone: Vec<Value> = added
-            .iter()
-            .filter(|e| im::entry_path(e).is_none_or(|p| absent(Path::new(p))))
-            .cloned()
-            .collect();
+        let gone: Vec<Value> =
+            added.iter().filter(|e| im::entry_path(e).is_none_or(|p| absent(Path::new(p)))).cloned().collect();
         let _ = self.forget(&gone);
     }
 }
@@ -372,7 +374,8 @@ pub fn add(cx: &HomeCtx) -> Result<Done, Fail> {
             .unwrap_or_default()
     )
     .replace("\n\n", "\n");
-    let recorded: Vec<&Value> = added.iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))).collect();
+    let recorded: Vec<&Value> =
+        added.iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))).collect();
     Ok(Done {
         text,
         json: json!({"appid": w.appid, "gameId": w.game_id, "created": w.created, "changed": w.changed,
@@ -409,7 +412,8 @@ pub fn remove(cx: &HomeCtx) -> Result<Done, Fail> {
                 rec.settle(&added, w.as_ref().is_some_and(|w| w.backup.is_some()))?;
                 if let Some(w) = w {
                     removed.push(w);
-                    recorded.extend(added.into_iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))));
+                    recorded
+                        .extend(added.into_iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))));
                 }
             }
             Err(e) => {
@@ -474,14 +478,21 @@ mod tests {
         std::fs::create_dir_all(real_home.join(".steam")).unwrap();
         std::os::unix::fs::symlink(real_home.join(".local/share/Steam"), real_home.join(".steam/steam")).unwrap();
         let paths = ctx_paths(&home);
-        let cx = HomeCtx { paths: &paths, home: home.clone(), steam_running: false, hostd_running: false, account: None };
+        let cx =
+            HomeCtx { paths: &paths, home: home.clone(), steam_running: false, hostd_running: false, account: None };
         let root = bathys_steam::paths::discover(&home).unwrap();
         let rec = Recorder::new(&cx, &root);
         let vdf = root.shortcuts_vdf(7);
-        assert_eq!(rec.form(&vdf).unwrap(), home.join(".local/share/Steam/userdata/7/config/shortcuts.vdf").to_str().unwrap());
+        assert_eq!(
+            rec.form(&vdf).unwrap(),
+            home.join(".local/share/Steam/userdata/7/config/shortcuts.vdf").to_str().unwrap()
+        );
         let v = rec.variants(&vdf);
         assert!(v.contains(&vdf.to_str().unwrap().to_owned()), "{v:?}");
-        assert!(v.contains(&home.join(".steam/steam/userdata/7/config/shortcuts.vdf").to_str().unwrap().to_owned()), "{v:?}");
+        assert!(
+            v.contains(&home.join(".steam/steam/userdata/7/config/shortcuts.vdf").to_str().unwrap().to_owned()),
+            "{v:?}"
+        );
 
         // Steam on another drive, linked into the home folder.
         let t2 = tempfile::tempdir().unwrap();
@@ -491,7 +502,8 @@ mod tests {
         std::fs::create_dir_all(home2.join(".local/share")).unwrap();
         std::os::unix::fs::symlink(&drive, home2.join(".local/share/Steam")).unwrap();
         let paths2 = ctx_paths(&home2);
-        let cx2 = HomeCtx { paths: &paths2, home: home2.clone(), steam_running: false, hostd_running: false, account: None };
+        let cx2 =
+            HomeCtx { paths: &paths2, home: home2.clone(), steam_running: false, hostd_running: false, account: None };
         let root2 = bathys_steam::paths::discover(&home2).unwrap();
         let rec2 = Recorder::new(&cx2, &root2);
         assert_eq!(

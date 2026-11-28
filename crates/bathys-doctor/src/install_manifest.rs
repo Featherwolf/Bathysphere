@@ -227,8 +227,9 @@ pub fn edit<T>(path: &Path, mut f: impl FnMut(&mut Vec<Value>) -> T) -> std::io:
     }
     let _lock = lock(path)?;
     let text = read_text(path)?;
-    let (form, doc, old) = parse(&text)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "the install manifest is not in a known form"))?;
+    let (form, doc, old) = parse(&text).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "the install manifest is not in a known form")
+    })?;
     let mut new = old.clone();
     let t = f(&mut new);
     if new != old {

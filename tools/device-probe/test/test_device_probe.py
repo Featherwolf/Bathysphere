@@ -511,7 +511,11 @@ class Redaction(unittest.TestCase):
         f"uuid: {fixtures.UUID}",
         f"email: {fixtures.EMAIL}",
         f"ipv4: {fixtures.LAN_IP} but keep 127.0.0.1 and 0.0.0.0 and 1.2.3.4.5",
-        "gamescope version 3.16.30.2 stays (a version line)",
+        "gamescope version: 3.16.30.2 stays (its label ends in version)",
+        "Kernel: 6.1.2.3 stays",
+        "gamescope version: 192.168.7.7 and 10.4.4.4 and 100.64.0.9 and 169.254.3.3 and 172.16.9.9 go (private)",
+        "build note: version 3.16.30.9 goes (the label decides, not the word)",
+        "Package versions: steam 1.0.0.85-1 goes (only the keys of the list)",
         f"ipv6: {fixtures.IPV6} and 2001:db8:0:0:0:0:0:1 but keep ::1 and 12:34:56",
         "machine-id: 0123456789abcdef0123456789abcdef",
         "keep: VARIANT_ID=steamdeck, Steam Deck, steamdeck_stable, deck",
@@ -556,6 +560,9 @@ class Redaction(unittest.TestCase):
             "path": "/home/zorbuser/.steam/root",
             "steam": {"note": f"{fixtures.STEAMID} {fixtures.MAC}"},
             "packageVersion": "3.16.30.2-2",
+            "gamescope": {"version": "3.16.30.2", "kernel": "6.1.2.3", "clientBuild": "1.2.3.4",
+                          "versionNote": "8.8.4.4", "lan": {"version": "192.168.5.5"}},
+            "versions": ["1.0.0.85"],
             "zorbuser": "keys are never changed",
             "list": ["zorbs-deck", "Steam Deck"],
         }, indent=2) + "\n"
@@ -566,9 +573,10 @@ class Redaction(unittest.TestCase):
                         fixtures.ACCOUNT_ID, "/home/zorbuser/", "/var/home/zorbuser", "USER=zorbuser",
                         "hhd@zorbuser", fixtures.MAC, "AA-BB-CC-DD-EE-01", "zorbs-deck", "ZORBS-DECK", fixtures.UUID,
                         fixtures.EMAIL, fixtures.LAN_IP, fixtures.IPV6, "2001:db8", "0123456789abcdef0123456789abcdef",
-                        "plain zorbuser word"]:
+                        "plain zorbuser word", "192.168.7.7", "10.4.4.4", "100.64.0.9", "169.254.3.3", "172.16.9.9",
+                        "3.16.30.9", "1.0.0.85"]:
                 self.assertNotIn(bad, t, f"{shell}: {bad!r} survived")
-            for keep in ["127.0.0.1", "0.0.0.0", "1.2.3.4.5", "3.16.30.2", "::1", "12:34:56", "VARIANT_ID=steamdeck",
+            for keep in ["127.0.0.1", "0.0.0.0", "1.2.3.4.5", "3.16.30.2", "Kernel: 6.1.2.3", "::1", "12:34:56", "VARIANT_ID=steamdeck",
                          "Steam Deck", "steamdeck_stable", "/home/zorbuserx/keep", "~/.local/share/Steam",
                          "USER=<user>", "LOGNAME=<user>", "hhd@<user>.service", "[persona]", "[steamid]", "[mac]",
                          "[host]", "[uuid]", "[email]", "[ip]", "[hex]", "userdata/<account>", "[account]", "[user]"]:
@@ -577,7 +585,12 @@ class Redaction(unittest.TestCase):
             self.assertEqual(j["name"], "[persona]'s theme")
             self.assertEqual(j["path"], "~/.steam/root")
             self.assertEqual(j["steam"]["note"], "[steamid] [mac]")
-            self.assertEqual(j["packageVersion"], "3.16.30.2-2")
+            # SPEC 10.1: a dotted four-part number is a version only under version, versionId,
+            # buildId, clientBuild or kernel (bathys-proto VERSION_KEYS), never in the private ranges.
+            self.assertEqual(j["packageVersion"], "[ip]-2")
+            self.assertEqual(j["gamescope"], {"version": "3.16.30.2", "kernel": "6.1.2.3", "clientBuild": "1.2.3.4",
+                                              "versionNote": "[ip]", "lan": {"version": "[ip]"}})
+            self.assertEqual(j["versions"], ["[ip]"])
             self.assertIn("zorbuser", j)  # keys are left alone
             self.assertEqual(j["list"], ["[host]", "Steam Deck"])
             counts = dict(line.split() for line in out["counts"].split("\n") if line)

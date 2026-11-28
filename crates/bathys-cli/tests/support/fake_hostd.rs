@@ -308,10 +308,14 @@ impl State {
             },
             n::CONSENT_ANSWER => {
                 let cid = p["consentId"].as_str().unwrap_or_default();
-                let created = self.pending.get(cid).map(|x| x.3).ok_or((ErrorCode::Einval, format!("no consent {cid}")))?;
+                let created =
+                    self.pending.get(cid).map(|x| x.3).ok_or((ErrorCode::Einval, format!("no consent {cid}")))?;
                 if p["accept"] == true && created.elapsed() < INPUT_DELAY {
                     self.early_accepts += 1;
-                    return Err((ErrorCode::Ebusy, "the prompt ignores input for its first second; answer again".into()));
+                    return Err((
+                        ErrorCode::Ebusy,
+                        "the prompt ignores input for its first second; answer again".into(),
+                    ));
                 }
                 self.answers.push(p.clone());
                 let (_, m, source, _) = self.pending.remove(cid).expect("pending");

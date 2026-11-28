@@ -600,7 +600,11 @@ bs_i_had_root() {
 	done
 }
 
-bs_i_home() {
+# Before the unit starts: whether the Home shortcut is there already, and the advance records of
+# what `bathys home add` may write. This script writes the install manifest only while hostd is
+# stopped, because it does not take the lock hostd and bathys hold around their writes
+# (install-manifest.lock); a record written while hostd runs could lose one of hostd's.
+bs_i_home_record() {
 	BS_I_HOME=
 	BS_I_HOME_OUT=
 	BS_I_HOME_RC=0
@@ -611,14 +615,19 @@ bs_i_home() {
 		return 0
 	fi
 	bs_each_steam_root bs_i_had_root
-	bs_had=$BS_I_HOME_HAD
-	bs_fp=$BS_I_HOME_FP
+	BS_I_HOME_HAD0=$BS_I_HOME_HAD
+	BS_I_HOME_FP0=$BS_I_HOME_FP
 	bs_bk_add=
 	bs_each_steam_root bs_i_backup_root
 	if [ -n "$bs_bk_add" ]; then
 		bs_step
 		bs_manifest_write "$BS_MANIFEST" "$bs_bk_add" "" || exit 1
 	fi
+}
+
+bs_i_home() {
+	bs_had=${BS_I_HOME_HAD0:-0}
+	bs_fp=${BS_I_HOME_FP0:-}
 	if [ -z "$BS_I_HOME" ]; then
 		bs_step
 		BS_I_HOME_OUT=$("$BS_PREFIX/bin/bathys" home add 2>&1)
@@ -774,6 +783,7 @@ main() {
 	bs_i_mkdirs
 	bs_i_copy
 	bs_i_unit
+	bs_i_home_record
 	bs_i_systemd
 	bs_i_home
 	bs_i_summary

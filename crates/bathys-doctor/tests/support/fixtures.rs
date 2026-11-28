@@ -575,7 +575,11 @@ pub fn deck_webpack() -> Fixture {
         ("/summary/landlockAbi", json!(10)),
         ("/summary/tdpLimit1", json!(true)),
         ("/summary/mode", json!("desktop")),
-        ("/summary/gamescopeVersion", json!("3.16.30.2")),
+        ("/gamescope/version", json!("3.16.30.2")),
+        // §10.1: a dotted four-part number is a version only under a version key or in
+        // device.packages, so the copies under other keys are redacted.
+        ("/summary/gamescopeVersion", json!("[ip]")),
+        ("/gamescope/packageVersion", json!("[ip]-2")),
         ("/summary/sandbox", json!("full")),
         ("/summary/debugFlag", json!(false)),
         ("/summary/port8080", json!("none")),
@@ -976,7 +980,8 @@ pub fn oxp3_without_som() -> Fixture {
     fx.expect_notes =
         vec!["although Decky was removed", "listens beyond this device", "steamos-manager is not installed"];
     fx.forbid_notes = vec!["re-plan B10"];
-    fx.expect_status = vec![("K4", "fail"), ("L0-1", "na"), ("H3", "error")];
+    // Both buses are up but nothing owns org.freedesktop.login1: H3 is not this device's answer.
+    fx.expect_status = vec![("K4", "fail"), ("L0-1", "na"), ("H3", "na")];
     fx
 }
 

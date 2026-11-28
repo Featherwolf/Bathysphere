@@ -140,13 +140,17 @@ fn fixtures_kit_v0_and_v1() {
         }
         let parsed: bathys_proto::doctor::DoctorReport = serde_json::from_value(report.clone()).unwrap();
         assert!(parsed.issues().is_empty(), "{name}: {:?}", parsed.issues());
-        assert!(bathys_doctor::privacy_problems(&report, false).is_empty());
-        // proto's own check only objects to dotted versions (gamescope 3.16.30.2 and the like).
-        for p in bathys_proto::doctor::privacy_issues(&report, false) {
-            assert!(
-                p.contains("contains IP address") && (p.contains("packages") || p.contains("ersion")),
-                "{name}: {p}"
-            );
+        // proto's own check, unchanged (§10.1: dotted versions only under version keys and in
+        // device.packages), finds nothing in the report or in the facts log.
+        assert_eq!(bathys_proto::doctor::privacy_issues(&report, false), Vec::<String>::new(), "{name}");
+        assert_eq!(bathys_proto::doctor::privacy_issues(&facts, false), Vec::<String>::new(), "{name}");
+        // The versions stay where §10.1 lets them stand.
+        if let Some(v) = facts.pointer("/gamescope/version").and_then(Value::as_str) {
+            assert!(!v.contains("[ip]"), "{name}: {v}");
+            assert!(run.summary.contains(&format!("gamescope version: {v}")), "{name}: the summary keeps it");
+        }
+        for (pkg, v) in report["device"]["packages"].as_object().unwrap() {
+            assert!(!v.as_str().unwrap().contains("[ip]"), "{name}: {pkg} {v}");
         }
         assert_eq!(report["tester"]["profile"], profile);
         assert_eq!(report["runs"][0]["mode"], if fx.vars.contains_key("DISPLAY") { "gamemode" } else { "desktop" });
@@ -268,6 +272,43 @@ fn answers_and_refusals() {
     if let Some(errs) = schema_check("doctor-report.schema.json", &run.report_json()) {
         assert!(errs.is_empty(), "{errs:?}");
     }
+}
+
+#[test]
+fn kit_v0_uses_the_same_version_keys() {
+    // SPEC §10.1: kit v0 (tools/device-probe) and the doctor treat a dotted four-part number as a
+    // version under the same keys, bathys-proto's VERSION_KEYS.
+    let probe = std::fs::read_to_string(workspace().join("tools/device-probe/bathys-probe.sh")).unwrap();
+    let line = probe
+        .lines()
+        .find(|l| l.contains(", vk, \" \")"))
+        .expect("bathys-probe.sh splits its version keys into vk");
+    let list = line.split('"').nth(1).unwrap();
+    assert_eq!(list.split(' ').collect::<Vec<_>>(), bathys_proto::doctor::VERSION_KEYS);
+}
+
+#[test]
+fn h3_says_why_logind_was_not_asked() {
+    let result = |fx: Fixture| {
+        let (_dir, run, _, _) = run_fixture(fx, "v0");
+        let report: Value = serde_json::from_str(&run.report_json()).unwrap();
+        report["results"].as_array().unwrap().iter().find(|r| r["id"] == "H3").cloned().unwrap()
+    };
+    // No system bus at all (a container, a chroot): na with the reason, not an error.
+    let mut fx = fixtures::deck_webpack();
+    fx.bus.buses = vec![BusKind::Session];
+    fx.bus.logind = None;
+    let h3 = result(fx);
+    assert_eq!(h3["status"], "na", "{h3}");
+    assert!(h3["observed"].as_str().unwrap().contains("no system bus"), "{h3}");
+    assert_eq!(h3["data"]["unknown"], "no-system-bus");
+    // logind owns its name but gives no answer: that is an error.
+    let mut fx = fixtures::deck_webpack();
+    fx.bus = std::mem::take(&mut fx.bus).own(BusKind::System, "org.freedesktop.login1");
+    fx.bus.logind = None;
+    let h3 = result(fx);
+    assert_eq!(h3["status"], "error", "{h3}");
+    assert!(h3["observed"].as_str().unwrap().contains("did not answer"), "{h3}");
 }
 
 #[test]

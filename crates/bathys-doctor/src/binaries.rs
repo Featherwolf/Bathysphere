@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Kit v1 probes that need Bathysphere's own binaries or a running session (SPEC §10.1):
-//! the sandbox escape selftest under a per-run token, runtime cold start and memory, CDP
-//! reachability (only while L2 is on), gamescope's atoms and action binding, the Home shortcut,
-//! the install and hostd's unit.
+//! the sandbox escape selftest under a per-run token, runtime cold start and memory, the plugin
+//! scope's `MemoryMax` (an alloc selftest past it), image decode time in the media worker under
+//! its scope, CDP reachability (only while L2 is on), gamescope's atoms and action binding, the
+//! Home shortcut, the install and hostd's unit.
 //!
 //! None of them changes a setting or writes outside a fresh `mkdtemp("/tmp/bathys-XXXXXXXX")`
 //! directory and the module cache hostd uses (`cache/modules/`). Hardware writes are not here:
@@ -12,12 +13,13 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use bathys_proto::doctor::CheckStatus;
 use bathys_sandbox::{
-    probe as sbprobe, Isolation, SandboxSpec, Selftest, SelftestParams, SelftestResult, SpawnOptions,
+    probe as sbprobe, CgroupLimits, Isolation, SandboxExit, SandboxSpec, ScopeRunner, Selftest, SelftestParams,
+    SelftestResult, SpawnOptions,
 };
 use serde_json::{json, Value};
 
@@ -124,11 +126,285 @@ fn choose_isolation(exec: &Path) -> Result<Isolation, String> {
 }
 
 fn spawn_opts(cfg: &BinaryConfig) -> SpawnOptions {
+    SpawnOptions { scope: scope_runner(cfg), ..SpawnOptions::default() }
+}
+
+/// The scope runner hostd would use: `systemd-run --user --scope`, or none when cgroup scopes are
+/// off.
+fn scope_runner(cfg: &BinaryConfig) -> Arc<dyn ScopeRunner> {
     if cfg.cgroup_scope {
-        SpawnOptions::default()
+        SpawnOptions::default().scope
     } else {
-        SpawnOptions { scope: std::sync::Arc::new(bathys_sandbox::NoScope), ..SpawnOptions::default() }
+        Arc::new(bathys_sandbox::NoScope)
     }
+}
+
+/// A scope with fixed limits, whatever the sandbox's linear-memory cap: the plugin scope's
+/// limits around a selftest allowed to grow past them, so only the scope can stop it.
+#[derive(Debug)]
+struct FixedLimits {
+    inner: Arc<dyn ScopeRunner>,
+    limits: CgroupLimits,
+}
+
+impl ScopeRunner for FixedLimits {
+    fn prefix(&self, unit: &str, _limits: &CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        self.inner.prefix(unit, &self.limits)
+    }
+    fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        self.inner.env()
+    }
+    fn refused(&self, why: &str) {
+        self.inner.refused(why);
+    }
+}
+
+/// The runtime's exit code at its heap limit (bathys-runtime `EXIT_OOM`).
+pub const EXIT_RUNTIME_OOM: i32 = 5;
+
+/// HS8: does the plugin scope's `MemoryMax` stop a sandbox? `bathys-sandbox --selftest
+/// alloc=<MemoryMax + 16 MiB>` under a per-run token, in a scope with a plugin sandbox's limits
+/// (`MemoryMax=128M`, no swap, `CPUQuota=50%`) but with its linear-memory cap raised above them,
+/// so only the scope can stop it. Pass: killed (`SIGKILL`, the cgroup's OOM killer) or exit 5;
+/// the isolation report's `cgroup` says whether it ran in a scope at all.
+pub fn memory_max(cfg: &BinaryConfig) -> Probe {
+    memory_max_with(cfg, scope_runner(cfg))
+}
+
+/// [`memory_max`] with another scope runner (tests, or hostd's own).
+pub fn memory_max_with(cfg: &BinaryConfig, scope: Arc<dyn ScopeRunner>) -> Probe {
+    let t = Instant::now();
+    if let Some(m) = binaries_missing(cfg) {
+        return Probe::new(CheckStatus::Error, m, json!({}), t);
+    }
+    let iso = match choose_isolation(&cfg.sandbox_exec) {
+        Ok(i) => i,
+        Err(e) => {
+            return Probe::new(CheckStatus::Fail, format!("no sandbox can start here: {e}"), json!({"reason": e}), t)
+        }
+    };
+    let Ok(dir) = mkdtemp() else {
+        return Probe::new(CheckStatus::Error, "could not create a temporary directory", json!({}), t);
+    };
+    let limits = CgroupLimits::for_memory_limit(bathys_sandbox::DEFAULT_MEMORY_LIMIT_MB);
+    let target = limits.memory_max_mb + 16;
+    let spec = SandboxSpec {
+        isolation: iso,
+        memory_limit_mb: target + 16,
+        ..SandboxSpec::new(dir.path(), &cfg.runtime_wasm, &cfg.sandbox_exec)
+    };
+    let opts = SpawnOptions { scope: Arc::new(FixedLimits { inner: scope, limits }), ..SpawnOptions::default() };
+    let mut data = json!({"mode": format!("{iso:?}"), "memoryMaxMiB": limits.memory_max_mb, "memorySwapMaxMiB": limits.memory_swap_max_mb,
+                          "cpuQuotaPercent": limits.cpu_quota_percent, "requestedMiB": target, "tokenChecked": true});
+    let out = match bathys_sandbox::run_selftest(
+        &spec,
+        Selftest::Alloc { mb: target },
+        &SelftestParams::default(),
+        &opts,
+        Duration::from_secs(60),
+    ) {
+        Ok(o) => o,
+        Err(e) => return Probe::new(CheckStatus::Error, format!("selftest failed: {e}"), data, t),
+    };
+    data["isolation"] = serde_json::to_value(&out.report).unwrap_or(Value::Null);
+    data["cgroup"] = json!(out.report.cgroup);
+    data["exit"] = json!(format!("{:?}", out.exit));
+    let granted = match &out.result {
+        Some(SelftestResult::Alloc(a)) => Some(a.granted_mb),
+        _ => None,
+    };
+    data["grantedMiB"] = json!(granted);
+    let max = limits.memory_max_mb;
+    if !out.report.cgroup {
+        let why = out.report.reason.clone().unwrap_or_else(|| "no scope".into());
+        return Probe::new(
+            CheckStatus::Fail,
+            format!("the sandbox ran without a cgroup scope ({why}), so nothing limits its memory"),
+            data,
+            t,
+        );
+    }
+    match (out.exit, granted) {
+        (SandboxExit::Signal(9), _) => Probe::new(
+            CheckStatus::Pass,
+            format!("killed (SIGKILL) by its scope's MemoryMax={max}M before it held {target} MiB"),
+            data,
+            t,
+        ),
+        (SandboxExit::Runtime(EXIT_RUNTIME_OOM), _) => Probe::new(
+            CheckStatus::Pass,
+            format!("stopped at its memory limit (exit {EXIT_RUNTIME_OOM}) under MemoryMax={max}M"),
+            data,
+            t,
+        ),
+        (SandboxExit::Clean, Some(g)) if g >= target => Probe::new(
+            CheckStatus::Fail,
+            format!("grew to {g} MiB in a scope with MemoryMax={max}M: the scope did not stop it"),
+            data,
+            t,
+        ),
+        (SandboxExit::Clean, Some(g)) => Probe::new(
+            CheckStatus::Error,
+            format!("the linear-memory cap stopped it at {g} MiB before MemoryMax={max}M was reached"),
+            data,
+            t,
+        ),
+        (exit, _) => {
+            data["stderr"] = json!(out.stderr.lines().take(5).collect::<Vec<_>>());
+            Probe::new(CheckStatus::Error, format!("the alloc selftest ended with {exit:?}"), data, t)
+        }
+    }
+}
+
+/// The images [`media_timing`] decodes: `(id, width, height)`.
+pub const MEDIA_IMAGES: &[(&str, u32, u32)] = &[("jpeg1080p", 1920, 1080), ("jpeg4k", 3840, 2160)];
+
+/// Samples per image in [`media_timing`] (after one untimed request that starts the worker).
+pub const MEDIA_SAMPLES: usize = 3;
+
+/// The decode budget per image (§5.1).
+pub const MEDIA_BUDGET_MS: f64 = 2000.0;
+
+/// A photo-like test image (gradients, waves and noise, the same as bathys-media's own
+/// measurements) as a baseline 4:2:0 JPEG of quality 85. Made at run time and the same on every
+/// device, so the doctor carries no image files and the times compare.
+pub fn test_jpeg(w: u32, h: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity((w * h * 3) as usize);
+    let mut s = 0x9e37_79b9u32;
+    for y in 0..h {
+        for x in 0..w {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            let n = (s & 15) as i32 - 8;
+            let fx = x as f32 / w as f32;
+            let fy = y as f32 / h as f32;
+            let wave = ((fx * 37.0).sin() * (fy * 23.0).cos() * 40.0) as i32;
+            let r = (fx * 200.0) as i32 + wave + n;
+            let g = (fy * 180.0) as i32 + 30 - wave / 2 + n;
+            let b = ((fx + fy) * 90.0) as i32 + 40 + n;
+            data.extend_from_slice(&[r.clamp(0, 255) as u8, g.clamp(0, 255) as u8, b.clamp(0, 255) as u8]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, 85);
+    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_2_0);
+    if enc.encode(&data, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).is_err() {
+        return Vec::new();
+    }
+    out
+}
+
+/// HS9: how long the media worker takes for a 1080p and a 4K JPEG under its scope
+/// (`MemoryMax=256M`, `CPUQuota=50%`), as hostd runs it: the measurement the 2 s decode budget is
+/// set from (D-MEDIA-BUDGET). Each image goes [`MEDIA_SAMPLES`] times through a
+/// [`bathys_media::client::MediaWorker`] with media.wasm from the install.
+pub fn media_timing(cfg: &BinaryConfig) -> (Probe, Vec<Measurement>) {
+    media_timing_with(cfg, &cfg.prefix.join("share/bathysphere/media.wasm"), scope_runner(cfg))
+}
+
+/// [`media_timing`] with another media.wasm and scope runner (tests).
+pub fn media_timing_with(cfg: &BinaryConfig, media_wasm: &Path, scope: Arc<dyn ScopeRunner>) -> (Probe, Vec<Measurement>) {
+    use bathys_media::client::{MediaConfig, MediaError, MediaWorker};
+    use bathys_media::frame::Request;
+    let t = Instant::now();
+    if !cfg.sandbox_exec.is_file() || !media_wasm.is_file() {
+        let what = if cfg.sandbox_exec.is_file() { media_wasm } else { &cfg.sandbox_exec };
+        return (Probe::new(CheckStatus::Error, format!("{} not found", what.display()), json!({}), t), vec![]);
+    }
+    let iso = match choose_isolation(&cfg.sandbox_exec) {
+        Ok(i) => i,
+        Err(e) => {
+            return (
+                Probe::new(CheckStatus::Fail, format!("no sandbox can start here: {e}"), json!({"reason": e}), t),
+                vec![],
+            )
+        }
+    };
+    let Ok(dir) = mkdtemp() else {
+        return (Probe::new(CheckStatus::Error, "could not create a temporary directory", json!({}), t), vec![]);
+    };
+    let empty = dir.path().join("empty");
+    if std::fs::create_dir(&empty).is_err() {
+        return (Probe::new(CheckStatus::Error, "could not create a temporary directory", json!({}), t), vec![]);
+    }
+    let mut mc = MediaConfig::new(&cfg.sandbox_exec, media_wasm, &empty, iso);
+    mc.spawn = SpawnOptions { scope, ..SpawnOptions::default() };
+    if std::fs::create_dir_all(&cfg.module_cache).is_ok() {
+        mc.cache_dir = Some(cfg.module_cache.clone());
+    }
+    let worker = match MediaWorker::new(mc) {
+        Ok(w) => w,
+        Err(e) => {
+            return (Probe::new(CheckStatus::Error, format!("media worker: {e}"), json!({}), t), vec![]);
+        }
+    };
+    let limits = CgroupLimits::for_memory_limit(bathys_sandbox::MEDIA_MEMORY_LIMIT_MB);
+    let status_of = |r: &Result<bathys_media::client::Encoded, MediaError>| match r {
+        Ok(_) => "ok".to_owned(),
+        Err(MediaError::Refused) => "refused".into(),
+        Err(MediaError::Failed(_)) => "failed".into(),
+        Err(MediaError::Timeout(_)) => "timeout".into(),
+        Err(MediaError::Crashed(_)) => "crashed".into(),
+        Err(e) => format!("error: {e}"),
+    };
+    let mut images = Vec::new();
+    let mut measurements = Vec::new();
+    let mut all_ok = true;
+    let mut started = None;
+    for (n, (id, w, h)) in MEDIA_IMAGES.iter().enumerate() {
+        let jpeg = test_jpeg(*w, *h);
+        if n == 0 {
+            // Starts the worker (and precompiles media.wasm): not timed.
+            let r = worker.request(&jpeg, Request::Auto);
+            if let Err(e @ (MediaError::Spawn(_) | MediaError::Unavailable(_))) = &r {
+                return (
+                    Probe::new(CheckStatus::Error, format!("the media worker did not start: {e}"), json!({}), t),
+                    vec![],
+                );
+            }
+            started = Some(status_of(&r));
+        }
+        let mut ms = Vec::new();
+        let mut statuses = Vec::new();
+        let mut out = Value::Null;
+        for _ in 0..MEDIA_SAMPLES {
+            let t0 = Instant::now();
+            let r = worker.request(&jpeg, Request::Auto);
+            let took = t0.elapsed().as_secs_f64() * 1000.0;
+            let st = status_of(&r);
+            if let Ok(e) = &r {
+                out = json!({"format": format!("{:?}", e.format), "width": e.width, "height": e.height, "bytes": e.bytes.len()});
+                ms.push(took);
+            } else {
+                all_ok = false;
+            }
+            statuses.push(st);
+        }
+        let m = Measurement { id: format!("HS9.{id}"), file: format!("media-{id}.csv"), samples: ms.clone(), unit: "ms".into() };
+        images.push(json!({"id": id, "width": w, "height": h, "inputBytes": jpeg.len(), "status": statuses,
+                           "p50Ms": m.pct(50.0), "p95Ms": m.pct(95.0), "output": out}));
+        if !ms.is_empty() {
+            measurements.push(m);
+        }
+    }
+    let st = worker.status();
+    let isolation = st.isolation.as_ref().map(|r| serde_json::to_value(r).unwrap_or(Value::Null));
+    let cgroup = st.isolation.as_ref().map(|r| r.cgroup);
+    let over = measurements.iter().any(|m| m.pct(95.0) > MEDIA_BUDGET_MS);
+    let data = json!({"images": images, "warmUp": started, "isolation": isolation, "cgroup": cgroup, "mode": format!("{iso:?}"),
+                      "precompiled": st.precompiled, "memoryMaxMiB": limits.memory_max_mb, "cpuQuotaPercent": limits.cpu_quota_percent,
+                      "budgetMs": MEDIA_BUDGET_MS, "timeouts": st.timeouts, "failed": st.failed});
+    drop(worker);
+    let summary: Vec<String> = measurements.iter().map(|m| format!("{} p95 {:.0} ms", m.id.trim_start_matches("HS9."), m.pct(95.0))).collect();
+    let scope = if cgroup == Some(true) { "in its scope" } else { "without a cgroup scope" };
+    let status = if all_ok && !over && cgroup == Some(true) { CheckStatus::Pass } else { CheckStatus::Warn };
+    let observed = if all_ok {
+        format!("{} ({scope})", summary.join(", "))
+    } else {
+        format!("not every image came back ({scope}): {}", summary.join(", "))
+    };
+    (Probe::new(status, observed, data, t), measurements)
 }
 
 fn binaries_missing(cfg: &BinaryConfig) -> Option<String> {
@@ -531,7 +807,8 @@ pub fn gamescope(cfg: &BinaryConfig, env: &Env, facts: &Facts, include_game_name
         "actionBinding": action.is_some(),
         "actionBindingVersion": action,
         "controlVersion": control,
-        "gamescopeVersion": facts.s.gamescope_version,
+        // Under a `version` key: a dotted four-part version there is not an address (§10.1).
+        "gamescope": {"version": facts.s.gamescope_version},
     });
     if let Some(r) = &root {
         data["focusedAppPresent"] = json!(r.focused_app.is_some_and(|a| a != 0));
@@ -624,6 +901,25 @@ pub fn home_shortcut(cfg: &BinaryConfig, env: &Env) -> Probe {
     }
 }
 
+/// Steam's debug flag in a Steam root this home leads to (`<root>/.cef-enable-remote-debugging`,
+/// logical paths), the one manifest entry that may be outside the home folder: hostd records the
+/// flag at the resolved root when `~/.local/share/Steam` links to another drive (an SD card), and
+/// uninstall.sh removes it there too.
+pub fn steam_flag_paths(env: &Env) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for r in bathys_steam::paths::discover_roots(&env.p(&env.home)) {
+        for d in std::iter::once(&r.path).chain(&r.aliases) {
+            for dir in [env.logical(d), env.logical(&std::fs::canonicalize(d).unwrap_or_else(|_| d.clone()))] {
+                let f = dir.join(bathys_steam::cdp::flag::DEBUG_FLAG_FILE);
+                if !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// K1 (automatic part): the install's files, unit and install manifest.
 pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
     let t = Instant::now();
@@ -639,7 +935,7 @@ pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
     let entries = crate::install_manifest::read(&manifest);
     let home = env.home.to_string_lossy().into_owned();
     let rt = env.runtime_dir.as_ref().map(|r| r.to_string_lossy().into_owned());
-    let outside: Vec<String> = entries
+    let not_in_home: Vec<&str> = entries
         .as_ref()
         .map(|e| {
             e.iter()
@@ -648,12 +944,16 @@ pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
                     !(p.starts_with(&format!("{home}/"))
                         || rt.as_ref().is_some_and(|r| p.starts_with(&format!("{r}/"))))
                 })
-                .map(|p| env.tilde(Path::new(p)))
                 .collect()
         })
         .unwrap_or_default();
+    let flags = if not_in_home.is_empty() { Vec::new() } else { steam_flag_paths(env) };
+    let (flag_elsewhere, outside): (Vec<&str>, Vec<&str>) =
+        not_in_home.into_iter().partition(|p| flags.iter().any(|f| f == Path::new(p)));
+    let outside: Vec<String> = outside.into_iter().map(|p| env.tilde(Path::new(p))).collect();
     let data = json!({"binaries": bins, "runtimeWasm": runtime, "unitFile": unit_file, "unitEnabled": enabled,
-                      "installManifest": entries.as_ref().map(|e| e.len()), "entriesOutsideHome": outside});
+                      "installManifest": entries.as_ref().map(|e| e.len()), "entriesOutsideHome": outside,
+                      "steamDebugFlagsElsewhere": flag_elsewhere.len()});
     let all_bins = bins.values().all(|b| *b);
     if !all_bins && !unit_file {
         return Probe::new(CheckStatus::Fail, "Bathysphere is not installed in ~/.local/lib/bathysphere", data, t);
@@ -679,7 +979,11 @@ pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
     if ok {
         Probe::new(
             CheckStatus::Pass,
-            "installed: binaries, runtime, enabled unit, manifest lists only home paths",
+            if flag_elsewhere.is_empty() {
+                "installed: binaries, runtime, enabled unit, manifest lists only home paths".to_owned()
+            } else {
+                "installed: binaries, runtime, enabled unit, manifest lists only home paths and Steam's debug flag in its folder on another drive".to_owned()
+            },
             data,
             t,
         )
@@ -723,6 +1027,74 @@ mod tests {
         assert!(m.csv().starts_with("sample,ms\n1,5\n"));
         assert!(bathys_proto::Manifest::from_value(&probe_manifest()).is_ok(), "the probe manifest is valid");
         assert_eq!(http_get("192.0.2.1", 80, "/", Duration::from_millis(10)), None, "only loopback");
+    }
+
+    #[test]
+    fn k1_accepts_the_debug_flag_in_a_steam_root_on_another_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let mk = |rel: &str, body: &str| {
+            let f = root.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, body).unwrap();
+        };
+        let prefix = root.join("home/deck/.local/lib/bathysphere");
+        for b in ["bathys", "bathys-hostd", "bathys-sandbox", "bathys-overlay"] {
+            mk(&format!("home/deck/.local/lib/bathysphere/bin/{b}"), "");
+        }
+        mk("home/deck/.local/lib/bathysphere/share/bathysphere/runtime.wasm", "");
+        mk("home/deck/.config/systemd/user/bathysphere-hostd.service", "[Unit]\n");
+        // Steam lives on the SD card; ~/.local/share/Steam links there.
+        mk("run/media/deck/sd/Steam/steam.sh", "");
+        mk("run/media/deck/sd/Other/steam.sh", "");
+        std::fs::create_dir_all(root.join("home/deck/.local/share")).unwrap();
+        std::os::unix::fs::symlink(root.join("run/media/deck/sd/Steam"), root.join("home/deck/.local/share/Steam")).unwrap();
+        let state = root.join("home/deck/.local/state/bathysphere");
+        std::fs::create_dir_all(&state).unwrap();
+        let env = Env::fake(&root, "/home/deck", "deck", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
+        let mut facts = Facts::default();
+        facts.s.units.insert(
+            "user:bathysphere-hostd.service".into(),
+            ("loaded".into(), "active".into(), "running".into(), "enabled".into()),
+        );
+        let cfg = BinaryConfig {
+            sandbox_exec: prefix.join("bin/bathys-sandbox"),
+            runtime_wasm: prefix.join("share/bathysphere/runtime.wasm"),
+            module_cache: root.join("cache"),
+            prefix: prefix.clone(),
+            state_dir: state.clone(),
+            cold_start_samples: 1,
+            sandbox: false,
+            cgroup_scope: false,
+            cdp: ("127.0.0.1".into(), 1),
+            l2_on: None,
+            x_display: None,
+            hostd_reachable: None,
+        };
+        let run = |entries: &[&str]| {
+            let v: Vec<Value> = entries.iter().map(|p| json!({"path": p})).collect();
+            std::fs::write(state.join("install-manifest.json"), serde_json::to_string(&v).unwrap()).unwrap();
+            install(&cfg, &env, &facts)
+        };
+        let home_only = ["/home/deck/.local/lib/bathysphere/bin/bathys", "/home/deck/.local/share/Steam/.cef-enable-remote-debugging"];
+        assert_eq!(run(&home_only).status, CheckStatus::Pass);
+        // hostd records the flag at the resolved root (an SD card): that entry is Bathysphere's.
+        let p = run(&["/home/deck/.local/lib/bathysphere/bin/bathys", "/run/media/deck/sd/Steam/.cef-enable-remote-debugging"]);
+        assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
+        assert_eq!(p.data["steamDebugFlagsElsewhere"], 1);
+        assert!(p.observed.contains("debug flag"), "{}", p.observed);
+        // Anything else outside the home folder still fails: another file in that root, the flag
+        // of a Steam folder this home does not lead to, a flag-named file anywhere else.
+        for bad in [
+            "/run/media/deck/sd/Steam/steam.sh",
+            "/run/media/deck/sd/Other/.cef-enable-remote-debugging",
+            "/run/media/deck/sd/.cef-enable-remote-debugging",
+            "/etc/.cef-enable-remote-debugging",
+        ] {
+            let p = run(&["/home/deck/.local/lib/bathysphere/bin/bathys", bad]);
+            assert_eq!(p.status, CheckStatus::Fail, "{bad}");
+            assert!(p.observed.contains("1 manifest entries outside your home folder"), "{bad}: {}", p.observed);
+        }
     }
 
     #[test]

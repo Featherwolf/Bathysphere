@@ -254,7 +254,7 @@ impl Limiter {
         })
     }
 
-    /// Is there an activation [`Limits::consume_activation`] would accept, without consuming
+    /// Is there an activation [`Limiter::consume_activation`] would accept, without consuming
     /// it (§5.3 check order: peeked before the rate limits, consumed after them)?
     pub fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
         self.with(plugin, |l, now| l.fresh_activation(now, method, window_ms))

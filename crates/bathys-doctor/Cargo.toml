@@ -17,6 +17,10 @@ bathys-system = { path = "../bathys-system" }
 bathys-steam = { path = "../bathys-steam" }
 # The launcher and selftest runner only (no wasmtime), as hostd links it.
 bathys-sandbox = { path = "../bathys-sandbox", default-features = false }
+# The media worker's host client only (no decoders), as hostd links it: the image-timing probe.
+bathys-media = { path = "../bathys-media", default-features = false, features = ["client"] }
+# The image-timing probe's JPEGs are made at run time, so the doctor carries no image files.
+jpeg-encoder = "0.7.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

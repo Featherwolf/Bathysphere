@@ -149,7 +149,8 @@ pub fn render(r: &ConsentRequest) -> String {
             // A media host that is also a `when` network entry loads images only while that
             // toggle is on (§3.2, §6.4); the host's words, on their own line.
             if r.media.images.contains(h) {
-                if let Some(w) = r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref()) {
+                if let Some(w) = r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref())
+                {
                     line(format!("      Bathysphere loads its images only while the setting {} is on", quoted(w)));
                 }
             }

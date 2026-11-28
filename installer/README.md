@@ -81,12 +81,14 @@ they change how names and paths match, and starts with `CDPATH` empty.
    is copied to `.<name>.bathys-new` next to its target and renamed over it (a running Home keeps
    its old binary). Unchanged files are not rewritten. A symbolic link at a target (a recorded
    file someone replaced) is removed first, so `mv` never follows it into a folder.
-10. Writes the unit (exactly the SPEC §2 properties) the same way, runs `daemon-reload`, `enable`
-    and `start` (`--no-start`: enable only). Without systemd it prints the commands to run later.
-11. Records what `bathys home add` will write, in every account folder of every Steam root: for
-    an account without a shortcuts file, `shortcuts.vdf` itself as `{"file": ...,
-    "removeIf": "empty-steam-shortcuts"}` (and `config/` when it is missing). Then it runs
-    `bathys home add` (`--no-home` skips it), which records, before it writes them, the folders
+10. Writes the unit (exactly the SPEC §2 properties) the same way. Then, while hostd is still
+    stopped (this script takes no lock on the manifest, see below), records what `bathys home add`
+    will write, in every account folder of every Steam root: for an account without a shortcuts
+    file, `shortcuts.vdf` itself as `{"file": ..., "removeIf": "empty-steam-shortcuts"}` (and
+    `config/` when it is missing). `--no-home` skips this and step 12.
+11. Runs `daemon-reload`, `enable` and `start` (`--no-start`: enable only). Without systemd it
+    prints the commands to run later.
+12. Runs `bathys home add`, which records, before it writes them, the folders
     and files it creates that are not recorded yet (also when it runs later, on its own): a missing
     `userdata/`, `userdata/<account>/` or `config/`, a missing `shortcuts.vdf` (the same entry as
     above), and the backup it makes of an existing shortcuts file as `{"file":
@@ -289,7 +291,7 @@ also after a run of an earlier version that stopped half way), `linked_config`, 
 home, through the staging folder), `symlink_targets` (recorded files replaced by links to
 folders outside), `shell_options` (`SHELLOPTS`/`BASHOPTS`), `runtime_dir` (a foreign
 `XDG_RUNTIME_DIR`), `cli_interrupted` (bathys killed during `home add`), `reports_link`,
-`newline_entry`, `novdf` (an account without `shortcuts.vdf` or `config/`), `steam_elsewhere`
+`newline_entry`, `novdf` (an account without `shortcuts.vdf` or `config/`; recorded before hostd starts), `steam_elsewhere`
 (Steam linked to another drive), `type_change` (a file becomes a folder and back), `cdpath`,
 `verify_leftovers` (each kind of leftover alone), `slow_hostd` (hostd that exits a few seconds
 after SIGTERM), `kill_backup` (SIGKILL around `bathys home` with a backup of the user's), `home_present`
