@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# timestamp: re-sign timestamp.json every 6 hours (SPEC §9.1: the timestamp expires after 1 day, so
+# three runs can fail before clients see an expired, "frozen" catalog), and the snapshot when it
+# expires within 3 days. Only the online keys (snapshot, timestamp) are here, in the `online`
+# environment; they cannot change what packages, versions or revocations the catalog lists,
+# because those live in targets and plugins metadata, signed by keys only release.yml holds.
+#
+# It also watches the other expiries and fails a last job (so maintainers get the failure
+# notification) when targets, plugins or the root need a human: release.yml mode resign for
+# targets and plugins, a key ceremony for the root.
+#
+# GitHub disables scheduled workflows after 60 days without repository activity in public
+# repositories; README "Operations" says how to notice and what to do.
+name: timestamp
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: timestamp
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  refresh:
+    name: refresh timestamp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Holds TUF_SNAPSHOT_KEY and TUF_TIMESTAMP_KEY only; deployment branch main only; no
+    # reviewers (it runs unattended).
+    environment: online
+    permissions:
+      contents: write
+    outputs:
+      alarm: ${{ steps.expiry.outputs.alarm }}
+    steps:
+      - name: Only from the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::timestamp runs on $DEFAULT_BRANCH only"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: true
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Build bathys-catalog at the pinned commit
+        run: ci/setup-tools.sh --catalog >>"$GITHUB_ENV"
+
+      - name: Online keys
+        env:
+          TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
+          TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
+        run: ci/keys.sh "$RUNNER_TEMP/keys" snapshot timestamp
+
+      - name: Re-sign timestamp (and snapshot when due)
+        run: KEYS_DIR="$RUNNER_TEMP/keys" ci/with-published.sh catalog "Refresh timestamp" -- ci/catalog-op.sh timestamp
+
+      - name: Remove the keys
+        if: always()
+        run: ci/keys.sh --wipe "$RUNNER_TEMP/keys"
+
+      - name: Expiries
+        id: expiry
+        run: |
+          if ci/expiry-check.sh catalog; then echo "alarm=false" >>"$GITHUB_OUTPUT"; else echo "alarm=true" >>"$GITHUB_OUTPUT"; fi
+
+  deploy:
+    needs: refresh
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+
+  expiry-alarm:
+    name: a role needs a maintainer
+    needs: [refresh, deploy]
+    if: always() && needs.refresh.outputs.alarm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail so maintainers are notified
+        run: |
+          echo "::error::metadata expires soon: see the refresh job's Expiries step (README \"Operations\")"
+          exit 1

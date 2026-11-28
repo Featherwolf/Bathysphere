@@ -1,0 +1,11 @@
+{
+  "name": "dry-run-notes",
+  "version": "1.0.0",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "workspaces": ["tools/pack"],
+  "scripts": {
+    "build": "sh build.sh"
+  }
+}

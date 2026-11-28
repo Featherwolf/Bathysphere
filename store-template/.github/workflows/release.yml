@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# release: publish an approved submission (SPEC §9.3 "the release job builds again, compares
+# hashes, signs and publishes"; README "Release").
+#
+# Starts when a submission pull request is merged (a push to main that changes submissions/), or
+# by hand (workflow_dispatch) to publish a given submission file, to re-sign targets and plugins
+# before they expire (mode resign), or to change a published version's staged rollout.
+#
+#   plan      which submission; its trusted review (a maintainer-dispatched submission.yml run on
+#             main, for exactly these file bytes); nothing secret
+#   rebuild   the package again from source, in the same sandbox, in a job with no secret
+#   publish   environment `release`: waits for a maintainer's approval (required reviewers), then
+#             compares the rebuild with the reviewed package byte for byte, records the approver,
+#             signs with the targets/plugins keys (and the online snapshot/timestamp keys) and
+#             pushes the catalog to the `published` branch
+#   deploy    the hosting target (GitHub Pages or Cloudflare R2), then a live check
+#
+# The approver reads the trusted review's report.md (linked in the plan job's summary) before
+# approving. With two or more maintainers the `release` environment prevents self-review, so the
+# maintainer who merged is not the one who approves (GOVERNANCE.md).
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths: ["submissions/*.json"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "publish: a submission file; resign: targets and plugins metadata; rollout: change a version's rollout; rotate-plugins: make the environment's TUF_PLUGINS_KEY the plugins delegation key"
+        type: choice
+        options: [publish, resign, rollout, rotate-plugins]
+        default: publish
+      submission:
+        description: "publish: submissions/<id>.json"
+        required: false
+      allow_findings:
+        description: "publish: the trusted review has high or critical findings, or an LLM verdict of reject or needs-changes, that I read and accept"
+        type: boolean
+        default: false
+      rollout:
+        description: "publish (initial) or rollout: percent of devices offered the version, 0-100"
+        required: false
+        default: "100"
+      rollout_id:
+        description: "rollout: plugin id"
+        required: false
+      rollout_version:
+        description: "rollout: version"
+        required: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  BATHYS_SANDBOX: docker
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.what.outputs.mode }}
+      submission: ${{ steps.what.outputs.submission }}
+      id: ${{ steps.review.outputs.id }}
+      version: ${{ steps.review.outputs.version }}
+      review_run: ${{ steps.review.outputs.review_run }}
+      review_artifact: ${{ steps.review.outputs.review_artifact }}
+    steps:
+      - name: Only from the default branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::release runs on $DEFAULT_BRANCH only"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: What to do
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MODE: ${{ inputs.mode || 'publish' }}
+          INPUT_SUBMISSION: ${{ inputs.submission }}
+        run: |
+          path=""
+          if [ "$EVENT" = push ]; then
+            [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no previous commit"; exit 1; }
+            git fetch -q --no-tags --depth=1 origin "$BEFORE"
+            mapfile -d '' f < <(git diff --no-renames --name-status -z "$BEFORE" "$GITHUB_SHA" -- submissions/)
+            paths=()
+            for ((i = 0; i < ${#f[@]}; i += 2)); do
+              case "${f[i]}" in A | M) paths+=("${f[i + 1]}") ;; esac
+            done
+            if [ ${#paths[@]} -eq 0 ]; then
+              echo "mode=none" >>"$GITHUB_OUTPUT"
+              echo "No added or changed submission in this push; nothing to publish." >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ ${#paths[@]} -eq 1 ] ||
+              { echo "::error::this push changes ${#paths[@]} submissions; run release.yml by hand once per submission file"; exit 1; }
+            path="${paths[0]}"
+          elif [ "$MODE" = publish ]; then
+            path="$INPUT_SUBMISSION"
+          fi
+          echo "mode=$MODE" >>"$GITHUB_OUTPUT"
+          if [ "$MODE" = publish ]; then
+            [[ "$path" =~ ^submissions/[a-z0-9][a-z0-9.-]*\.json$ ]] && [ -f "$path" ] ||
+              { echo "::error::submission must be an existing submissions/<id>.json"; exit 1; }
+            sub="$(node ci/validate-submission.mjs "$path" --name "$path")"
+            echo "submission=$sub" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Find the trusted review of this submission file
+        id: review
+        if: steps.what.outputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION: ${{ steps.what.outputs.submission }}
+        run: |
+          id="$(jq -r .id <<<"$SUBMISSION")"
+          # Prints "<run id> <artifact name>" and sets the review_run and review_artifact outputs.
+          read -r run artifact < <(ci/gh-find-review.sh "$id" "$(jq -r .sha256 <<<"$SUBMISSION")" "$RUNNER_TEMP/reviewed")
+          version="$(jq -r .version "$RUNNER_TEMP/reviewed/review.json")"
+          { echo "id=$id"; echo "version=$version"; } >>"$GITHUB_OUTPUT"
+          {
+            echo "### Release $id $version"
+            echo ""
+            echo "- trusted review: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run, artifact $artifact (read report.md before approving)"
+            echo "- reviewed package sha256: \`$(jq -r .bpkSha256 "$RUNNER_TEMP/reviewed/review.json")\`"
+            echo "- source commit: \`$(jq -r .sourceCommit "$RUNNER_TEMP/reviewed/review.json")\`"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  rebuild:
+    name: rebuild from source
+    needs: plan
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Fetch the source at the submitted commit
+        env:
+          SUBMISSION: ${{ needs.plan.outputs.submission }}
+        run: ci/fetch-source.sh "$(jq -r .repo <<<"$SUBMISSION")" "$(jq -r .commit <<<"$SUBMISSION")" "$RUNNER_TEMP/src" >>"$GITHUB_ENV"
+
+      - name: Build (npm ci, then no network)
+        env:
+          SUBMISSION: ${{ needs.plan.outputs.submission }}
+        run: |
+          BUILD_CMD="$(jq -r .cmd <<<"$SUBMISSION")" \
+          SUBMISSION_ID="$(jq -r .id <<<"$SUBMISSION")" \
+          SOURCE_REPO="$(jq -r .repo <<<"$SUBMISSION")" \
+          SOURCE_COMMIT="$(jq -r .commit <<<"$SUBMISSION")" \
+          SUBMISSION_SHA256="$(jq -r .sha256 <<<"$SUBMISSION")" \
+            ci/sandbox-build.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/rebuilt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuilt
+          path: |
+            ${{ runner.temp }}/rebuilt/package.bpk
+            ${{ runner.temp }}/rebuilt/build.json
+            ${{ runner.temp }}/rebuilt/build.log
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: approve, sign and publish
+    needs: [plan, rebuild]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'none' &&
+      (needs.rebuild.result == 'success' || (needs.rebuild.result == 'skipped' && needs.plan.outputs.mode != 'publish'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Required reviewers (the maintainers), deployment branch main only, and with two or more
+    # maintainers "Prevent self-review". Holds TUF_TARGETS_KEY, TUF_PLUGINS_KEY,
+    # TUF_SNAPSHOT_KEY and TUF_TIMESTAMP_KEY (README "Keys and environments").
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The catalog itself; the only checkout that may push (to the published branch).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: true
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Who approved
+        id: approver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "login=$(ci/gh-approver.sh release)" >>"$GITHUB_OUTPUT"
+
+      - name: Build bathys-catalog at the pinned commit
+        run: ci/setup-tools.sh --catalog >>"$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.mode == 'publish'
+        with:
+          name: rebuilt
+          path: ${{ runner.temp }}/rebuilt
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.mode == 'publish'
+        with:
+          name: ${{ needs.plan.outputs.review_artifact }}
+          run-id: ${{ needs.plan.outputs.review_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reviewed
+
+      - name: The rebuild is the reviewed package
+        if: needs.plan.outputs.mode == 'publish'
+        env:
+          SUBMISSION: ${{ needs.plan.outputs.submission }}
+          ALLOW_FINDINGS: ${{ inputs.allow_findings && 'true' || 'false' }}
+        run: ci/compare-builds.sh "$RUNNER_TEMP/reviewed" "$RUNNER_TEMP/rebuilt"
+
+      - name: Signing keys
+        env:
+          TUF_TARGETS_KEY: ${{ secrets.TUF_TARGETS_KEY }}
+          TUF_PLUGINS_KEY: ${{ secrets.TUF_PLUGINS_KEY }}
+          TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
+          TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
+        run: ci/keys.sh "$RUNNER_TEMP/keys" targets plugins snapshot timestamp
+
+      - name: Publish the package
+        if: needs.plan.outputs.mode == 'publish'
+        env:
+          SUBMISSION: ${{ needs.plan.outputs.submission }}
+          APPROVED_BY: ${{ steps.approver.outputs.login }}
+          REPORT_TARGET: actions/runs/${{ needs.plan.outputs.review_run }}/${{ needs.plan.outputs.review_artifact }}
+          ROLLOUT: ${{ inputs.rollout || '100' }}
+          ALLOW_FINDINGS: ${{ inputs.allow_findings && 'true' || 'false' }}
+          ID: ${{ needs.plan.outputs.id }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          SOURCE_COMMIT="$(jq -r .commit <<<"$SUBMISSION")" RELEASE_DIR="$RUNNER_TEMP/rebuilt" \
+          REVIEW_CHECK="$RUNNER_TEMP/reviewed/check.json" KEYS_DIR="$RUNNER_TEMP/keys" \
+            ci/with-published.sh catalog "Publish $ID $VERSION (approved by $APPROVED_BY)" -- ci/catalog-op.sh add-package
+
+      - name: Re-sign targets and plugins
+        if: needs.plan.outputs.mode == 'resign'
+        env:
+          APPROVED_BY: ${{ steps.approver.outputs.login }}
+        run: KEYS_DIR="$RUNNER_TEMP/keys" ci/with-published.sh catalog "Re-sign targets and plugins (approved by $APPROVED_BY)" -- ci/catalog-op.sh resign
+
+      - name: Rotate the plugins delegation key
+        if: needs.plan.outputs.mode == 'rotate-plugins'
+        env:
+          APPROVED_BY: ${{ steps.approver.outputs.login }}
+        run: |
+          KEYS_DIR="$RUNNER_TEMP/keys" ci/with-published.sh catalog \
+            "Rotate the plugins delegation key (approved by $APPROVED_BY)" -- ci/catalog-op.sh rotate-plugins
+
+      - name: Change a rollout
+        if: needs.plan.outputs.mode == 'rollout'
+        env:
+          APPROVED_BY: ${{ steps.approver.outputs.login }}
+          ROLLOUT_ID: ${{ inputs.rollout_id }}
+          ROLLOUT_VERSION: ${{ inputs.rollout_version }}
+          ROLLOUT: ${{ inputs.rollout }}
+        run: |
+          KEYS_DIR="$RUNNER_TEMP/keys" ci/with-published.sh catalog \
+            "Rollout $ROLLOUT_ID $ROLLOUT_VERSION $ROLLOUT% (approved by $APPROVED_BY)" -- ci/catalog-op.sh rollout
+
+      - name: Remove the keys
+        if: always()
+        run: ci/keys.sh --wipe "$RUNNER_TEMP/keys"
+
+      - name: Expiry
+        run: ci/expiry-check.sh catalog || echo "::warning::a role expires soon (see the lines above)"
+
+  deploy:
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

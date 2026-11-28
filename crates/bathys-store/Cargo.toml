@@ -1,0 +1,68 @@
+[package]
+name = "bathys-store"
+description = "Bathysphere store: strict .bpk package reader and writer, installed-plugin store, TUF catalog client (tough), revocation, rollout; bin bathys-catalog (catalog admin)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license = "GPL-2.0-or-later"
+repository.workspace = true
+publish = false
+
+[features]
+default = ["client"]
+# The TUF client, the installed store's async API and bathys-catalog. Without it only the package
+# format (reader, writer, extraction) is built, which also compiles for wasm32-wasip1.
+client = [
+    "dep:tough",
+    "dep:tokio",
+    "dep:reqwest",
+    "dep:url",
+    "dep:async-trait",
+    "dep:futures-util",
+    "dep:aws-lc-rs",
+    "dep:pem",
+    "dep:jiff",
+    "dep:tracing",
+    "dep:rustix",
+    "dep:anyhow",
+]
+
+[[bin]]
+name = "bathys-catalog"
+path = "src/bin/bathys-catalog.rs"
+required-features = ["client"]
+
+[dependencies]
+bathys-proto = { path = "../bathys-proto" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+semver = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tempfile = { workspace = true }
+# Raw DEFLATE only (pure Rust miniz_oxide backend); the gzip framing is parsed by package::gzip so
+# that every member boundary, flag and trailer is checked.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1.4"
+
+# --- client feature ---
+# TUF client and metadata types. No `http` feature: package::transport supplies a transport that
+# enforces the catalogUrl rules (§4 Settings) on every request.
+tough = { version = "0.24", optional = true }
+tokio = { workspace = true, optional = true }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls", "stream"] }
+url = { version = "2.5", optional = true }
+async-trait = { version = "0.1", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["std"] }
+# Key generation and Ed25519 signing for bathys-catalog (the same crypto provider tough verifies with).
+aws-lc-rs = { version = "1", optional = true }
+pem = { version = "3", optional = true }
+jiff = { version = "0.2", optional = true }
+tracing = { workspace = true, optional = true }
+rustix = { version = "1", optional = true, default-features = false, features = ["fs", "std"] }
+anyhow = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

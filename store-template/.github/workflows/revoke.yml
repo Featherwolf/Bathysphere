@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# revoke: add a revocation to targets/index/revocations.json (SPEC §9.1, §4 Revocation). Plugin
+# revocations disable (or uninstall) the matching installed versions on every device at its next
+# catalog refresh and at start; provider revocations make hostd stop using a Hw1 provider version.
+# Revocations only ever add refusals; nothing here can widen what a device trusts.
+#
+# Started by hand (Actions > revoke > Run workflow). Runs in the `release` environment because
+# revocations.json is a targets target, signed with the targets key: a maintainer approves the
+# deployment like a release. In an emergency with two maintainers and self-review prevention on,
+# the second maintainer approves; README "Revoking" explains how to set up a faster path if that
+# is too slow.
+name: revoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "What to revoke"
+        type: choice
+        options: [plugin, provider]
+        default: plugin
+      target:
+        description: "Plugin id (io.example.plugin) or Hw1 ProviderName"
+        required: true
+      versions:
+        description: "Semver range of the revoked versions, e.g. <1.2.1 or >=1.0.0, <1.0.3 (pre-releases included)"
+        required: true
+      reason:
+        description: "Shown to users (one line, at most 300 characters)"
+        required: true
+      action:
+        description: "plugin: disable the installed versions, or uninstall them"
+        type: choice
+        options: [disable, uninstall]
+        default: disable
+
+permissions: {}
+
+concurrency:
+  group: revoke
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  revoke:
+    name: approve, sign and publish the revocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Only from the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::revoke runs on $DEFAULT_BRANCH only"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: true
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Who approved
+        id: approver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A revocation only narrows what devices run: the maintainer who started it may
+          # approve it (GitHub's own self-review setting on `release` still applies).
+          REQUIRE_SECOND_PERSON: "false"
+        run: echo "login=$(ci/gh-approver.sh release)" >>"$GITHUB_OUTPUT"
+
+      - name: Build bathys-catalog at the pinned commit
+        run: ci/setup-tools.sh --catalog >>"$GITHUB_ENV"
+
+      - name: Signing keys
+        env:
+          TUF_TARGETS_KEY: ${{ secrets.TUF_TARGETS_KEY }}
+          TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
+          TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
+        run: ci/keys.sh "$RUNNER_TEMP/keys" targets snapshot timestamp
+
+      - name: Revoke
+        env:
+          APPROVED_BY: ${{ steps.approver.outputs.login }}
+          REVOKE_KIND: ${{ inputs.kind }}
+          REVOKE_TARGET: ${{ inputs.target }}
+          REVOKE_VERSIONS: ${{ inputs.versions }}
+          REVOKE_REASON: ${{ inputs.reason }}
+          REVOKE_ACTION: ${{ inputs.action }}
+        run: |
+          KEYS_DIR="$RUNNER_TEMP/keys" ci/with-published.sh catalog \
+            "Revoke $REVOKE_KIND (approved by $APPROVED_BY)" -- ci/catalog-op.sh revoke
+
+      - name: Remove the keys
+        if: always()
+        run: ci/keys.sh --wipe "$RUNNER_TEMP/keys"
+
+  deploy:
+    needs: revoke
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

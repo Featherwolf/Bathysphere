@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The pipeline and its trust inputs need a maintainer's review (README "Repository settings").
+# Replace @catalog-maintainers with the maintainers' team or logins.
+/.github/           @catalog-maintainers
+/ci/                @catalog-maintainers
+/schemas/           @catalog-maintainers
+/tests/             @catalog-maintainers
+/maintainers.json   @catalog-maintainers
+/dry-run.sh         @catalog-maintainers

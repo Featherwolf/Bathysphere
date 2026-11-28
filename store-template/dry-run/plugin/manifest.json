@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "id": "io.example.dryrun.notes",
+  "name": "Dry Run Notes",
+  "version": "1.0.0",
+  "description": "A test plugin for the catalog pipeline's dry run: one panel that stores a note.",
+  "authors": ["catalog maintainers"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/example/dry-run-notes",
+  "api": "^1.1",
+  "main": "main.js",
+  "categories": ["utilities"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "Dry Run Notes" }]
+  },
+  "permissions": ["storage"]
+}
