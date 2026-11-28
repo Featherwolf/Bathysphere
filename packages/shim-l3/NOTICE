@@ -1,0 +1,87 @@
+@bathysphere/shim-l3
+Copyright (c) 2026 Featherwolf. Licensed under GPL-2.0-or-later (see LICENSE).
+
+This package contains code adapted from EnhancedGV
+(https://github.com/Featherwolf/EnhancedGV), used under the BSD 3-Clause License below:
+
+- src/navbridge.ts: the nav bridge: capturing the page's FocusNavNode and the React context that
+  provides it from a DOM element's fiber (fiber-first: the wrapper fiber with
+  `memoizedProps.node`, then the provider fiber whose value is that node), re-providing it around
+  host-owned content, the liveness check of a capture, and reading the visible game page's appid
+  from the nearest fiber carrying `overview` (EnhancedGV src/navBridge.ts).
+- src/reattach.ts: watching the child lists of the slot host's ancestors to notice a page
+  rebuild the moment it happens, and putting the same host (still mounted) back before the
+  anchor of the rebuilt page (EnhancedGV src/hostReattach.ts).
+- src/earlynav.ts: remembering focus moves on a freshly entered page and replaying a D-pad
+  press that crossed the not-yet-existing slot within the grace window (EnhancedGV
+  src/earlyNav.ts).
+- src/focusutil.ts and src/render/bridge.ts: focusing the first stop of host content through
+  real DOM focus, and centring a focused stop with an instant scrollIntoView, never smooth
+  (EnhancedGV src/focus.ts, focusFirstStop and CENTER_ON_FOCUS).
+- src/points/gamepage.ts: the isolated portal tier's rules: one host element of our own before
+  the visible AppDetailsContainer (only visible pages count, Steam keeps old pages mounted), never
+  patching the route's render or mutating Steam's DOM during its render (work deferred off the
+  render stack in a tapering retry burst), the 2 s rebuild grace, and re-rendering only when the
+  host or the captured node changed (EnhancedGV src/patchLibraryApp.tsx).
+
+The bundle dist/shim-l3.js also contains @bathysphere/renderer (MIT, Copyright (c) 2026
+Featherwolf; packages/renderer/LICENSE and packages/renderer/NOTICE, which carries its own
+EnhancedGV notice for the DASH player, the video ladder and the gallery model) and
+@bathysphere/sdk's tree validator (MIT, Copyright (c) 2026 The Bathysphere contributors;
+packages/sdk/LICENSE).
+
+----------------------------------------------------------------------------------------
+BSD 3-Clause License
+
+Copyright (c) 2026, Featherwolf
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+----------------------------------------------------------------------------------------
+@bathysphere/renderer (bundled into dist/shim-l3.js; @bathysphere/sdk is under the same terms with
+the copyright line "Copyright (c) 2026 The Bathysphere contributors"):
+
+MIT License
+
+Copyright (c) 2026 Featherwolf
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

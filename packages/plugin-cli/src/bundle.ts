@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Bundles a plugin into its one main module (SPEC §3.1, §5.2): one ES2023 module with no imports,
+ * JSX through `@bathysphere/sdk`, no dynamic `import()`, no Node built-ins. The runtime evaluates it
+ * as an ES module with no module loader, so everything must be inside.
+ *
+ * The output is not minified (tools/review treats minified bundles as obfuscation) and is
+ * deterministic: the same sources and dependencies give the same bytes, so the catalog's release
+ * job can rebuild a submission and compare hashes (§9.3). The source map is returned separately and
+ * never goes into the package.
+ */
+import { builtinModules, createRequire } from "node:module";
+import { dirname, join, relative } from "node:path";
+import { parse, type Node } from "acorn";
+import { build, type BuildFailure, type Message, type Metafile, type Plugin } from "esbuild";
+import type { Diagnostic } from "./diagnostics.js";
+
+export interface BundleOptions {
+  /** Absolute entry module. */
+  entry: string;
+  /** Project root (esbuild's working directory: paths in comments and the map are relative to it). */
+  root: string;
+  /** Package path of the main module (manifest `main`). */
+  main: string;
+  /** Where the source map will live (its `sources` are relative to this directory). */
+  mapDir: string;
+  /** Extra esbuild `define`s (e.g. for tests). */
+  define?: Record<string, string>;
+}
+
+export interface BundleInput {
+  path: string;
+  bytesInOutput: number;
+}
+
+export interface BundleResult {
+  ok: boolean;
+  code?: Buffer;
+  map?: string;
+  diagnostics: Diagnostic[];
+  /** The inputs that contribute bytes to the output, largest first. */
+  inputs: BundleInput[];
+  metafile?: Metafile;
+}
+
+const SDK_RE = /^@bathysphere\/sdk(\/.*)?$/;
+const BUILTINS = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]));
+
+function isBuiltin(spec: string): boolean {
+  if (spec.startsWith("node:")) return true;
+  const base = spec.split("/")[0]!;
+  return BUILTINS.has(spec) || (BUILTINS.has(base) && !spec.startsWith("@"));
+}
+
+function messageDiag(m: Message, severity: "error" | "warning", root: string, code: string): Diagnostic {
+  const d: Diagnostic = { severity, code, message: m.text };
+  if (m.location) {
+    d.file = m.location.file.startsWith("/") ? relative(root, m.location.file) : m.location.file;
+    d.line = m.location.line;
+    d.column = m.location.column + 1;
+  }
+  for (const n of m.notes ?? []) if (n.text) d.message += ` (${n.text})`;
+  return d;
+}
+
+/** The esbuild plugin that enforces the sandbox's module rules and finds the SDK. */
+function sandboxPlugin(diags: Diagnostic[]): Plugin {
+  return {
+    name: "bathysphere-sandbox",
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, async (args) => {
+        if (args.pluginData?.bathysSkip) return undefined;
+        if (args.kind === "dynamic-import") {
+          return { errors: [{ text: `dynamic import() of "${args.path}" is not available in the Bathysphere runtime (SPEC §5.2: no module loader); use a static import` }] };
+        }
+        if (args.kind === "entry-point") return undefined;
+        if (isBuiltin(args.path)) {
+          // A bare name like "events" may be an installed npm package (a polyfill); "node:" never is.
+          if (!args.path.startsWith("node:")) {
+            const r = await b.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: { bathysSkip: true } });
+            if (r.errors.length === 0 && /[\\/]node_modules[\\/]/.test(r.path)) return { path: r.path, sideEffects: r.sideEffects };
+          }
+          return { errors: [{ text: `"${args.path}" is a Node.js built-in module; plugins run in the Bathysphere sandbox, which has no Node APIs (SPEC §5.2 lists the globals it provides)` }] };
+        }
+        if (/^(https?|data|file):/.test(args.path)) {
+          return { errors: [{ text: `"${args.path}": URL imports are not supported; plugins are bundled from local files` }] };
+        }
+        return undefined;
+      });
+      // The SDK: the project's own copy, else bathys-plugin's (with a warning).
+      b.onResolve({ filter: SDK_RE }, async (args) => {
+        if (args.pluginData?.bathysSkip) return undefined;
+        const r = await b.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: { bathysSkip: true } });
+        if (r.errors.length === 0) return { path: r.path, external: r.external, namespace: r.namespace, sideEffects: r.sideEffects };
+        try {
+          const path = createRequire(import.meta.url).resolve(args.path);
+          if (!diags.some((d) => d.code === "build.sdk-fallback")) {
+            diags.push({ severity: "warning", code: "build.sdk-fallback", message: `the project does not install @bathysphere/sdk; using bathys-plugin's own copy (${dirname(path)}). Add it to package.json dependencies so builds are reproducible.` });
+          }
+          return { path };
+        } catch {
+          return undefined;
+        }
+      });
+    },
+  };
+}
+
+type AnyNode = Node & Record<string, unknown>;
+
+/** Globals the runtime does not provide (SPEC §5.2), reported when the bundle references them. */
+const UNAVAILABLE = new Map<string, string>([
+  ["process", "Node.js"],
+  ["Buffer", "Node.js"],
+  ["require", "CommonJS"],
+  ["module", "CommonJS"],
+  ["exports", "CommonJS"],
+  ["__dirname", "Node.js"],
+  ["__filename", "Node.js"],
+  ["global", "Node.js"],
+  ["setImmediate", "Node.js"],
+  ["window", "the browser"],
+  ["document", "the browser"],
+  ["navigator", "the browser"],
+  ["location", "the browser"],
+  ["localStorage", "the browser"],
+  ["sessionStorage", "the browser"],
+  ["XMLHttpRequest", "the browser"],
+  ["WebSocket", "the browser"],
+  ["Worker", "the browser"],
+  ["fetch", "the browser (use host.net.fetch)"],
+  ["Intl", "ECMA-402 (format dates and numbers with the `date` and `number` props, SPEC §6.2)"],
+  ["WebAssembly", "WebAssembly"],
+]);
+
+/**
+ * Checks the bundled module: it parses as ES2023, has no `import`/`export … from`/`import()`,
+ * no leftover `require`, and which unavailable globals it references (warnings; a `typeof X`
+ * check does not count).
+ */
+export function checkBundle(code: string, file: string): Diagnostic[] {
+  const diags: Diagnostic[] = [];
+  let program: AnyNode;
+  try {
+    program = parse(code, { ecmaVersion: 2023, sourceType: "module", locations: true }) as unknown as AnyNode;
+  } catch (e) {
+    const err = e as { message?: string; loc?: { line: number; column: number } };
+    diags.push({ severity: "error", code: "build.not-es2023", file, ...(err.loc ? { line: err.loc.line, column: err.loc.column + 1 } : {}), message: `the bundle is not an ES2023 module: ${err.message ?? String(e)}` });
+    return diags;
+  }
+  const declared = new Set<string>();
+  const refs: { name: string; node: AnyNode; call: boolean }[] = [];
+  const bind = (p: AnyNode | null | undefined) => {
+    if (!p) return;
+    if (p.type === "Identifier") declared.add(p.name as string);
+    else if (p.type === "ObjectPattern") for (const prop of p.properties as AnyNode[]) bind((prop.type === "RestElement" ? prop.argument : prop.value) as AnyNode);
+    else if (p.type === "ArrayPattern") for (const el of p.elements as (AnyNode | null)[]) bind(el);
+    else if (p.type === "RestElement") bind(p.argument as AnyNode);
+    else if (p.type === "AssignmentPattern") bind(p.left as AnyNode);
+  };
+  const at = (n: AnyNode) => {
+    const loc = n.loc as { start: { line: number; column: number } };
+    return { line: loc.start.line, column: loc.start.column + 1 };
+  };
+  const visit = (n: AnyNode, parent: AnyNode | undefined, key: string | undefined) => {
+    switch (n.type) {
+      case "ImportDeclaration":
+      case "ExportAllDeclaration":
+        diags.push({ severity: "error", code: "build.import", file, ...at(n), message: "the bundle still imports a module; the runtime has no module loader (SPEC §3.1: one module, no imports)" });
+        break;
+      case "ExportNamedDeclaration":
+        if (n.source) diags.push({ severity: "error", code: "build.import", file, ...at(n), message: "the bundle re-exports from another module; the runtime has no module loader" });
+        break;
+      case "ImportExpression":
+        diags.push({ severity: "error", code: "build.dynamic-import", file, ...at(n), message: "the bundle uses dynamic import(); the runtime has no module loader (SPEC §5.2)" });
+        break;
+      case "MetaProperty":
+        diags.push({ severity: "warning", code: "build.import-meta", file, ...at(n), message: "import.meta has no useful value in the Bathysphere runtime" });
+        break;
+      case "VariableDeclarator":
+        bind(n.id as AnyNode);
+        break;
+      case "FunctionDeclaration":
+      case "FunctionExpression":
+      case "ArrowFunctionExpression":
+        if (n.id) bind(n.id as AnyNode);
+        for (const p of n.params as AnyNode[]) bind(p);
+        break;
+      case "ClassDeclaration":
+      case "ClassExpression":
+        if (n.id) bind(n.id as AnyNode);
+        break;
+      case "CatchClause":
+        bind(n.param as AnyNode);
+        break;
+      case "Identifier": {
+        const name = n.name as string;
+        const isProp = parent && ((parent.type === "MemberExpression" && key === "property" && !parent.computed) || ((parent.type === "Property" || parent.type === "PropertyDefinition" || parent.type === "MethodDefinition") && key === "key" && !parent.computed));
+        const isLabel = parent && (parent.type === "LabeledStatement" || parent.type === "BreakStatement" || parent.type === "ContinueStatement");
+        const typeofGuard = parent?.type === "UnaryExpression" && parent.operator === "typeof";
+        if (!isProp && !isLabel && !typeofGuard) refs.push({ name, node: n, call: !!parent && (parent.type === "CallExpression" || parent.type === "NewExpression") && key === "callee" });
+        break;
+      }
+    }
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "loc" || k === "start" || k === "end") continue;
+      if (Array.isArray(v)) {
+        for (const x of v) if (x && typeof x === "object" && typeof (x as AnyNode).type === "string") visit(x as AnyNode, n, k);
+      } else if (v && typeof v === "object" && typeof (v as AnyNode).type === "string") visit(v as AnyNode, n, k);
+    }
+  };
+  visit(program, undefined, undefined);
+  if (/\bDynamic require of "/.test(code)) {
+    diags.push({ severity: "error", code: "build.require", file, message: "the bundle calls require() on a module esbuild could not bundle; the runtime has no CommonJS loader" });
+  }
+  const reported = new Set<string>();
+  for (const r of refs) {
+    if (declared.has(r.name) || reported.has(r.name)) continue;
+    const what = UNAVAILABLE.get(r.name);
+    let message: string | undefined;
+    if (what) message = `"${r.name}" (${what}) does not exist in the Bathysphere runtime; this code throws a ReferenceError when it runs`;
+    else if ((r.name === "eval" || r.name === "Function") && r.call) message = `${r.name}() is disabled in the Bathysphere runtime (no code from strings, SPEC §5.2)`;
+    if (!message) continue;
+    reported.add(r.name);
+    diags.push({ severity: "warning", code: "build.unavailable-global", file, ...at(r.node), message });
+  }
+  return diags;
+}
+
+/** Bundles `opts.entry`; never throws for build errors (they come back as diagnostics). */
+export async function bundle(opts: BundleOptions): Promise<BundleResult> {
+  const diags: Diagnostic[] = [];
+  const outfile = join(opts.mapDir, opts.main);
+  let result;
+  try {
+    result = await build({
+      entryPoints: [opts.entry],
+      absWorkingDir: opts.root,
+      outfile,
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "neutral",
+      target: "es2023",
+      mainFields: ["module", "main"],
+      conditions: ["module"],
+      resolveExtensions: [".tsx", ".ts", ".jsx", ".js", ".mjs", ".json"],
+      jsx: "automatic",
+      jsxImportSource: "@bathysphere/sdk",
+      charset: "utf8",
+      sourcemap: "external",
+      sourcesContent: true,
+      metafile: true,
+      treeShaking: true,
+      minify: false,
+      splitting: false,
+      logLevel: "silent",
+      ...(opts.define ? { define: opts.define } : {}),
+      plugins: [sandboxPlugin(diags)],
+    });
+  } catch (e) {
+    const f = e as BuildFailure;
+    for (const m of f.errors ?? []) diags.push(messageDiag(m, "error", opts.root, "build.esbuild"));
+    for (const m of f.warnings ?? []) diags.push(messageDiag(m, "warning", opts.root, "build.esbuild"));
+    if (!f.errors) diags.push({ severity: "error", code: "build.esbuild", message: e instanceof Error ? e.message : String(e) });
+    return { ok: false, diagnostics: diags, inputs: [] };
+  }
+  for (const m of result.warnings) diags.push(messageDiag(m, "warning", opts.root, "build.esbuild"));
+  const js = result.outputFiles.find((f) => f.path === outfile);
+  const map = result.outputFiles.find((f) => f.path === `${outfile}.map`);
+  if (!js) return { ok: false, diagnostics: [...diags, { severity: "error", code: "build.esbuild", message: "esbuild produced no output" }], inputs: [] };
+  const code = Buffer.from(js.contents);
+  diags.push(...checkBundle(js.text, opts.main));
+  const outMeta = result.metafile.outputs[relative(opts.root, outfile).split("\\").join("/")];
+  const inputs = Object.entries(outMeta?.inputs ?? {})
+    .map(([path, v]) => ({ path, bytesInOutput: v.bytesInOutput }))
+    .filter((i) => i.bytesInOutput > 0)
+    .sort((a, b) => b.bytesInOutput - a.bytesInOutput || a.path.localeCompare(b.path));
+  return { ok: !diags.some((d) => d.severity === "error"), code, ...(map ? { map: map.text } : {}), diagnostics: diags, inputs, metafile: result.metafile };
+}

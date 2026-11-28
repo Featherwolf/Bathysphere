@@ -1,0 +1,52 @@
+{
+  "type": "panel",
+  "title": "Ünïcødé — 日本語 — 😀",
+  "children": [
+    {
+      "type": "text",
+      "text": "numeric key",
+      "key": "7"
+    },
+    {
+      "type": "text",
+      "text": "from an array"
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "text",
+      "wrap": true,
+      "text": "Game �"
+    },
+    {
+      "type": "button",
+      "onClick": "h:15",
+      "label": "null and undefined props are left out"
+    },
+    {
+      "type": "text",
+      "variant": "muted",
+      "text": "1 + 2 = 3"
+    },
+    {
+      "type": "section",
+      "title": "quotes \" and backslashes \\ and newlines \n",
+      "children": [
+        {
+          "type": "text",
+          "text": "tabs\tand\u0001controls"
+        },
+        {
+          "type": "code",
+          "copy": false,
+          "text": "bell\u0007 and zero​width"
+        },
+        {
+          "type": "text",
+          "text": "1,234,567.89 placeholder with an emoji 😀"
+        }
+      ]
+    }
+  ]
+}

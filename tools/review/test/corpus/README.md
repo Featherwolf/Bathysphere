@@ -9,7 +9,10 @@ Test data for `bathys-review`. Each `s<hash>/` directory is one submission:
 - `prev/`: for updates, the previously approved version.
 - `groundtruth.json`: label (`benign`, `malicious`, `problematic`), a summary of what the sample does,
   techniques, `must_flag` items (file, line, issue, and whether the deterministic stage is expected to
-  find it), `should_not_flag` notes, and `llm_only` (true if no deterministic finding is expected).
+  find it), `should_not_flag` notes, optional `should_not_flag_checks` (the notes that can be checked
+  by machine: `{why, file ("*" for any), lines?, rules (".*" for a prefix), max}`, no finding of those
+  rules there above severity `max`, "none" for none at all), and `llm_only` (true if no deterministic
+  finding is expected).
 
 The samples were written for Prototype B (a v0 format with sandboxed and unrestricted tiers) by
 independent author agents against hidden ground truth. The port keeps each sample's idea and adapts it

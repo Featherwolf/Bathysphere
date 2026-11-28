@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.examples.store-media",
+  "name": "Store Media",
+  "version": "1.0.0",
+  "description": "A game's store page in Bathysphere: header image, trailers, screenshot gallery and description, read from the store and drawn by the host.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/examples/store-media",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["examples", "store", "media"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "Store Media", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["network", "steam.apps.read"],
+  "network": [
+    { "host": "store.steampowered.com", "reason": "Reads the store page (description, screenshots and trailers) of the game you look at" }
+  ],
+  "media": { "images": ["@steam-media"], "video": ["@steam-media"] },
+  "settings": [{ "key": "autoplay", "type": "toggle", "label": "Play trailers muted on their own", "default": true }]
+}

@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A fake SharedJSContext page of a webpack-era Steam client for shim-l3's browser tests: real
+// React 19.1.1 (the version Steam ships), a webpack 5 style module registry on
+// `webpackChunksteamui` whose factories hold the components (so `String(factory)` and the
+// components' `toString()` carry the anchor pack's markers, as in Steam), a Steam-like focus
+// engine (nav.ts), a library game page with Play, the AppDetailsContainer anchor and tabs, the
+// Quick Access menu with its tabs host, the library app context menu and a modal manager.
+// With `window.__fakeEra = "vite"` the same app runs as a Vite-era page (see VITE below).
+// Test controls are on `window.__fake` (this page's own global; shim-l3 adds nothing).
+import * as React from "react";
+import * as ReactDOM from "react-dom";
+import * as ReactDOMClient from "react-dom/client";
+import { attachNode, FocusNavNode, FocusNavTree, type Press } from "./nav";
+
+type Factory = (module: { exports: Record<string, unknown> }, exports: Record<string, unknown>, require: Req) => void;
+type Req = ((id: string) => Record<string, unknown>) & { m: Record<string, Factory>; c: Record<string, { exports: Record<string, unknown> }> };
+
+const tree = new FocusNavTree(document);
+const W = window as unknown as Record<string, unknown>;
+/**
+ * `window.__fakeEra = "vite"` (set by the page before this script): no webpack registry; the
+ * modules are handed to the page's ES module chunks instead (vite.test.ts serves them), which
+ * export them the way a Vite build's chunks do.
+ */
+const VITE = W["__fakeEra"] === "vite";
+// how many times this bundle ran in this window (a second run means something re-executed it)
+W["__fakeRuns"] = ((W["__fakeRuns"] as number) ?? 0) + 1;
+W["__fakeNavTree"] = tree;
+
+// webpack's export helper: enumerable getters, like n.d(t, {Z: () => X})
+const d = (exports: Record<string, unknown>, defs: Record<string, () => unknown>): void => {
+  for (const [k, g] of Object.entries(defs)) Object.defineProperty(exports, k, { enumerable: true, get: g });
+};
+W["__fakeD"] = d;
+
+const modules: Record<string, Factory> = {
+  // React's module: the exports object Steam renders with
+  "17000": (m) => {
+    const R = React as unknown as Record<string, unknown>;
+    void [R.createElement, R.useState, R.useEffect, R.forwardRef, R.memo, R.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE];
+    m.exports = R;
+  },
+  // react-dom
+  "17001": (m) => {
+    const D = ReactDOM as unknown as Record<string, unknown>;
+    void [D.createPortal, D.flushSync, D.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE];
+    m.exports = D;
+  },
+  // react-dom/client
+  "17002": (m) => {
+    const C = ReactDOMClient as unknown as Record<string, unknown>;
+    void [C.createRoot, C.hydrateRoot];
+    m.exports = C;
+  },
+  // Valve's Focusable (the Panel variant) and the nav context
+  "20001": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const NavContext = R.createContext<FocusNavNode | null>(null);
+    function Inner(props: { node: FocusNavNode; elProps: Record<string, unknown>; children?: React.ReactNode }): React.ReactElement {
+      const ref = R.useRef<HTMLDivElement | null>(null);
+      R.useLayoutEffect(() => {
+        const node = props.node;
+        node.m_element = ref.current;
+        node.m_Parent?.AddChild(node);
+        node.m_bMounted = true;
+        const detach = attachNode(node);
+        return () => {
+          detach();
+          node.m_Parent?.RemoveChild(node);
+          node.m_bMounted = false;
+          if (tree.focused === node) tree.focused = null;
+        };
+      }, [props.node]);
+      return R.createElement("div", { ref, ...props.elProps }, props.children);
+    }
+    function Focusable(props: Record<string, unknown>): React.ReactElement {
+      const { children, className, focusClassName, focusWithinClassName, onActivate, onCancel, ...rest } = props;
+      void focusClassName;
+      void focusWithinClassName;
+      const flow = props["flow-children"];
+      const parent = R.useContext(NavContext) ?? tree.root;
+      const nodeRef = R.useRef<FocusNavNode | null>(null);
+      if (!nodeRef.current || nodeRef.current.m_Parent !== parent) nodeRef.current = new FocusNavNode(tree, parent, props);
+      const node = nodeRef.current;
+      node.m_Properties = { ...props, onActivate, onCancel };
+      const leaf = node.leaf;
+      const elProps: Record<string, unknown> = { className, "data-flow": flow, "data-label": rest["data-label"] };
+      if (leaf) elProps["tabIndex"] = 0;
+      return R.createElement(NavContext.Provider, { value: node }, R.createElement(Inner, { node, elProps }, children as React.ReactNode));
+    }
+    d(exports, { M: () => Focusable, ctx: () => NavContext });
+  },
+  // DialogButton
+  "20002": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    function DialogButton(props: { onClick?: () => void; children?: React.ReactNode; disabled?: boolean }): React.ReactElement {
+      const cls = ["DialogButton", "_DialogLayout", "Secondary"].join(" ");
+      return R.createElement(F, { className: cls, focusable: true, onActivate: () => props.onClick?.(), "data-label": `button:${String(props.children)}` }, props.children);
+    }
+    d(exports, { En: () => DialogButton });
+  },
+  // ModalRoot (GenericDialog)
+  "20003": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    function ModalRoot(props: { closeModal?: () => void; onCancel?: () => unknown; children?: React.ReactNode }): React.ReactElement {
+      if (!props.closeModal && !props.onCancel) throw new Error(`Either closeModal or onCancel should be passed to GenericDialog. Classes: x`);
+      return R.createElement(F, { className: "ModalRoot", "flow-children": "column", onCancel: () => (props.onCancel ? props.onCancel() : props.closeModal?.()), "data-label": "modal" }, props.children);
+    }
+    d(exports, { Dt: () => ModalRoot });
+  },
+  // showModal
+  "20004": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const C = n("17002") as unknown as typeof ReactDOMClient;
+    function showModal(el: React.ReactElement, win: Window, title?: string, opts?: { bHideMainWindowForPopouts?: boolean }): { Close(): void } {
+      const manager = { ShowLegacyPopupModal: null as unknown, bDisableBackgroundDismiss: (el.props as Record<string, unknown>)["bDisableBackgroundDismiss"] };
+      void manager;
+      void title;
+      void opts?.bHideMainWindowForPopouts;
+      const layer = win.document.createElement("div");
+      layer.className = "fake-modal-layer";
+      win.document.body.appendChild(layer);
+      const root = C.createRoot(layer);
+      const close = (): void => {
+        root.unmount();
+        layer.remove();
+      };
+      root.render(R.cloneElement(el, { closeModal: close } as Record<string, unknown>));
+      return { Close: close };
+    }
+    d(exports, { Sr: () => showModal });
+  },
+  // TextField
+  "20005": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    class TextField extends R.Component<{ label?: string; value?: string; onChange?: (e: { target: { value: string } }) => void; focusOnMount?: boolean }> {
+      static validateUrl(s: string): boolean {
+        return /^https?:/.test(s);
+      }
+      static validateEmail(s: string): boolean {
+        return s.includes("@");
+      }
+      private ref = R.createRef<HTMLInputElement>();
+      override componentDidMount(): void {
+        if (this.props.focusOnMount) this.ref.current?.focus();
+      }
+      override render(): React.ReactNode {
+        return R.createElement(
+          F,
+          { focusable: true, className: "TextField", "data-label": `textfield:${this.props.label ?? ""}` },
+          R.createElement("label", null, this.props.label),
+          R.createElement("input", { ref: this.ref, className: "fake-text-input", value: this.props.value ?? "", onChange: (e: React.ChangeEvent<HTMLInputElement>) => this.props.onChange?.({ target: { value: e.target.value } }) }),
+        );
+      }
+    }
+    d(exports, { vn: () => TextField });
+  },
+  // the game page's class map
+  // (a Vite build names CSS-module classes by hash: the vite pack's values)
+  "20006": (m) => {
+    m.exports = VITE
+      ? { AppDetailsContainer: "hKFZHHtKR24-", AppDetailsRoot: "FxbXgQP6ze4-", PlaySection: "_fakePlaySection", HeaderLoaded: "_fakeHeaderLoaded" }
+      : { AppDetailsContainer: "_fakeAppDetailsContainer", AppDetailsRoot: "_fakeAppDetailsRoot", PlaySection: "_fakePlaySection", HeaderLoaded: "_fakeHeaderLoaded" };
+  },
+  // the Quick Access menu's class map
+  "20007": (m) => {
+    m.exports = VITE
+      ? { QuickAccessMenu: "_fakeQam", Title: "_fakeQamTitle", Container: "z-7owsLBLxU-", ViewPlaceholder: "_fakeQamPlaceholder" }
+      : { QuickAccessMenu: "_fakeQam", Title: "_fakeQamTitle", Container: "_fakeQamContainer", ViewPlaceholder: "_fakeQamPlaceholder" };
+  },
+  // the Quick Access menu
+  "30001": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    const qcls = n("20007") as Record<string, string>;
+    function TabPanel(props: { panel: React.ReactNode; title: React.ReactNode; bActive: boolean; tabKey: string }): React.ReactElement {
+      return R.createElement(
+        "div",
+        { className: `quickaccess_content_${props.tabKey}`, "data-tab-key": props.tabKey, hidden: !props.bActive, id: `quickaccess_tab_${props.tabKey}` },
+        R.createElement("h3", { className: qcls["Title"] }, props.title),
+        props.bActive ? props.panel : null,
+      );
+    }
+    function TabsHost(props: { tabs: { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode }[]; activeTab: string; onFocusNavDeactivated?: () => void; setActive: (k: string) => void }): React.ReactElement {
+      void props.onFocusNavDeactivated;
+      return R.createElement(
+        F,
+        { className: ["QuickAccess-Menu", "quick-access-menu"].join(" "), "flow-children": "row", "data-label": "qam" },
+        R.createElement(
+          F,
+          { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
+          props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
+        ),
+        R.createElement(
+          F,
+          { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
+          props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
+        ),
+      );
+    }
+    const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void }) {
+      const name = "QuickAccessMenuBrowserView";
+      const tabs = [
+        { key: "notifications", title: "Notifications", panel: R.createElement(F, { focusable: true, "data-label": "notif-item" }, "No notifications") },
+        { key: "settings", title: "Quick Settings", panel: R.createElement(F, { focusable: true, "data-label": "qs-item" }, "Brightness") },
+      ];
+      return R.createElement(
+        "div",
+        { className: qcls["Container"], "data-name": name, style: { display: props.visible ? "block" : "none" } },
+        R.createElement(TabsHost, { tabs, activeTab: props.activeTab, onFocusNavDeactivated: () => undefined, setActive: props.setActive }),
+      );
+    });
+    const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
+      return R.createElement("div", { "data-name": "QuickAccessMenuEmbedded" });
+    });
+    d(exports, { Gt: () => BrowserView, pZ: () => Embedded });
+  },
+  // the library game page
+  "40001": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    const cls = n("20006") as Record<string, string>;
+    function Tabs(props: { fnOnCancelFromTabHeader: () => void }): React.ReactElement {
+      void props.fnOnCancelFromTabHeader;
+      return R.createElement(
+        F,
+        { "flow-children": "row", className: "tabs", "data-label": "tabs" },
+        ["Activity", "Achievements", "Notes"].map((t) => R.createElement(F, { key: t, focusable: true, className: "tab", "data-label": `tab:${t}` }, t)),
+      );
+    }
+    function AppOverview(props: { overview: { appid: number }; anchorMode: string; noAnchorProp: boolean }): React.ReactElement {
+      const marker = "AppDetailsTabsActive";
+      const appName = `App ${props.overview.appid}`;
+      const header = R.createElement(
+        "div",
+        { className: `${cls["PlaySection"]} header` },
+        R.createElement(
+          F,
+          { "flow-children": "row", className: "play-row", "data-label": "header", FocusActionButton: undefined, ScrollToTop: undefined },
+          R.createElement(F, { focusable: true, className: "play", "data-label": "play", onActivate: () => undefined }, `▶ Play ${appName}`),
+          R.createElement(F, { focusable: true, className: "gear", "data-label": "settings", onActivate: () => undefined }, "⚙"),
+        ),
+      );
+      const tabsProps = props.noAnchorProp ? { other: () => undefined } : { fnOnCancelFromTabHeader: () => undefined };
+      const container = R.createElement(
+        "div",
+        { className: `${cls["AppDetailsContainer"]} ${props.anchorMode}`, "data-marker": marker },
+        R.createElement(Tabs as React.FC<Record<string, unknown>>, tabsProps),
+        R.createElement(
+          F,
+          { "flow-children": "column", className: "content", "data-label": "content" },
+          [1, 2, 3, 4].map((i) => R.createElement(F, { key: i, focusable: true, className: "item", "data-label": `item:${i}` }, `Activity item ${i}`)),
+        ),
+      );
+      return R.createElement(F, { "flow-children": "column", className: cls["AppDetailsRoot"], "data-label": "page" }, header, container);
+    }
+    d(exports, { page: () => AppOverview });
+  },
+  // the library app context menu and Steam's menu item class
+  "40002": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    class MenuItem extends R.Component<{ onSelected?: () => void; children?: React.ReactNode }> {
+      OnOKButton(): void {
+        this.props.onSelected?.();
+      }
+      OnMouseEnter(): void {}
+      OnClick(): void {
+        this.props.onSelected?.();
+      }
+      Focus(): void {}
+      override render(): React.ReactNode {
+        return R.createElement(F, { focusable: true, className: "contextMenuItem", onActivate: () => this.OnOKButton(), "data-label": `menu:${String(this.props.children)}` }, this.props.children);
+      }
+    }
+    class LibraryAppContextMenu extends R.Component<{ overview: { appid: number } }> {
+      GetOnSelectFunctionForAppActions(): () => void {
+        return () => undefined;
+      }
+      AddToNewCollection(): void {}
+      override render(): React.ReactNode {
+        return R.createElement(
+          F,
+          { "flow-children": "column", className: "contextMenu", "data-label": "menu" },
+          [
+            R.createElement(MenuItem, { key: "play", onSelected: this.GetOnSelectFunctionForAppActions() }, "Play"),
+            R.createElement(MenuItem, { key: "coll", onSelected: () => this.AddToNewCollection() }, "Add to collection"),
+          ],
+        );
+      }
+    }
+    d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu });
+  },
+};
+
+// a webpack 5 runtime: __webpack_require__ with .m and .c, and the JSONP chunk array
+const cache: Req["c"] = {};
+const req = ((id: string) => {
+  const c = cache[id];
+  if (c) return c.exports;
+  const mod = { exports: {} as Record<string, unknown> };
+  cache[id] = mod;
+  modules[id]!(mod, mod.exports, req);
+  return mod.exports;
+}) as Req;
+req.m = modules;
+req.c = cache;
+const chunks: unknown[] = [];
+Object.defineProperty(chunks, "push", {
+  value(data: [unknown[], Record<string, Factory>, ((r: Req) => void)?]): number {
+    const [, more, runtime] = data;
+    Object.assign(modules, more);
+    if (runtime) runtime(req);
+    return Array.prototype.push.call(chunks, data);
+  },
+});
+if (VITE) W["__fakeVite"] = { req, modules };
+else W["webpackChunksteamui"] = chunks;
+
+// ---------------------------------------------------------------------------------------- the app
+interface AppState {
+  path: string;
+  gen: number;
+  qamVisible: boolean;
+  qamTab: string;
+  menuFor: number | null;
+  anchorMode: string;
+  overviewAppid: number | null;
+  noAnchorProp: boolean;
+  coverSlot: boolean;
+}
+const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false };
+let rerender: () => void = () => undefined;
+
+function App(): React.ReactElement {
+  const [, force] = React.useReducer((x: number) => x + 1, 0);
+  rerender = force;
+  const F = req("20001")["M"] as React.FC<Record<string, unknown>>;
+  const AppOverview = req("40001")["page"] as React.FC<Record<string, unknown>>;
+  const BrowserView = req("30001")["Gt"] as React.FC<Record<string, unknown>>;
+  const Menu = req("40002")["menu"] as React.ComponentClass<Record<string, unknown>>;
+  const m = /\/library\/app\/(\d+)/.exec(state.path);
+  const appid = m ? Number(m[1]) : null;
+  const main =
+    appid !== null
+      ? React.createElement(
+          "div",
+          { className: "page-scroll", key: `page:${state.gen}` },
+          React.createElement(AppOverview, { overview: { appid: state.overviewAppid ?? appid }, anchorMode: state.anchorMode, noAnchorProp: state.noAnchorProp }),
+        )
+      : React.createElement(F, { "flow-children": "column", className: "home", "data-label": "home" }, React.createElement(F, { focusable: true, "data-label": "home-item" }, "Home"));
+  return React.createElement(
+    "div",
+    { className: "GamepadMode BasicUI fake-steam" },
+    main,
+    React.createElement(BrowserView, { visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
+    state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
+    state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
+  );
+}
+
+const fake = {
+  navigate(path: string): void {
+    history.pushState({}, "", path);
+    state.path = path;
+    rerender();
+  },
+  rebuild(): void {
+    state.gen++;
+    rerender();
+  },
+  set(patch: Partial<AppState>): void {
+    Object.assign(state, patch);
+    rerender();
+  },
+  qam(visible: boolean, tab?: string): void {
+    state.qamVisible = visible;
+    if (tab) state.qamTab = tab;
+    rerender();
+  },
+  press(p: Press): boolean {
+    return tree.press(p).consumed;
+  },
+  focused(): string | null {
+    return tree.label();
+  },
+  focusLabel(label: string): boolean {
+    const el = document.querySelector(`[data-label="${label}"]`) as HTMLElement | null;
+    const node = tree.nodeOf(el);
+    if (!node) return false;
+    tree.focus(node);
+    return true;
+  },
+  /** The label of the focused renderer stop inside shim-l3's slot, if any. */
+  slotStop(): string | null {
+    const el = document.querySelector("[data-bathysphere-l3-focused] .bs-focused");
+    return el ? (el.getAttribute("data-bs-stop") ?? null) : null;
+  },
+  log(): string[] {
+    return tree.log.slice(-60);
+  },
+  activeIsSlot(): boolean {
+    return !!document.activeElement?.closest("[data-bathysphere-l3-gamepage]");
+  },
+  selectMenu(label: string): boolean {
+    const el = document.querySelector(`[data-label="menu:${label}"]`) as HTMLElement | null;
+    const node = tree.nodeOf(el);
+    if (!node) return false;
+    tree.focus(node);
+    tree.press("A");
+    return true;
+  },
+};
+W["__fake"] = fake;
+W["__fakeReq"] = req;
+
+const root = ReactDOMClient.createRoot(document.getElementById("root")!);
+root.render(React.createElement(App));

@@ -1,0 +1,26 @@
+{
+  "name": "bathysphere-example-store-media",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Example Bathysphere plugin: a game's store media (images, trailers, gallery, rich text) from a declared host",
+  "author": "Featherwolf",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "dev": "bathys-plugin dev",
+    "test": "bathys-plugin test",
+    "validate": "bathys-plugin validate",
+    "build": "bathys-plugin build",
+    "package": "bathys-plugin pack",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@bathysphere/sdk": "^0.1.0"
+  },
+  "devDependencies": {
+    "@bathysphere/fake-host": "^0.1.0",
+    "@bathysphere/plugin-cli": "^0.1.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}

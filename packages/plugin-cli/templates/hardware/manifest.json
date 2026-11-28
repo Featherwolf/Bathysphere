@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "description": "{{description}}",
+  "authors": ["{{author}}"],
+  "license": "MIT",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["hardware"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "{{name}}", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["system.info", "system.performance"]
+}

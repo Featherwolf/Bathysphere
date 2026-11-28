@@ -136,7 +136,10 @@ describe("network", () => {
     const flow = r.findings.find((f) => f.rule === "dataflow.identity-to-network");
     assert.equal(flow?.severity, "high");
     assert.ok(r.dataFlows.some((d) => d.sink === "system.tdp.set" && d.sources.includes("net") && !d.userInitiated));
-    assert.ok(r.findings.some((f) => f.rule === "dataflow.remote-controls-action" && f.severity === "medium"));
+    // v1.1: hardware writes driven by a server have their own rule, high without a user action (§11).
+    assert.ok(r.findings.some((f) => f.rule === "dataflow.remote-controls-hardware" && f.severity === "high"));
+    const toast = pkgWith(`async function f() { const res = await host.net.fetch("https://api.example.com/m"); await host.toasts.show(JSON.parse(res.body).text); } f();`, ["api.example.com"]);
+    assert.ok(toast.findings.some((f) => f.rule === "dataflow.remote-controls-action" && f.severity === "medium"));
   });
 
   it("lowers severity when the README discloses what is sent", () => {

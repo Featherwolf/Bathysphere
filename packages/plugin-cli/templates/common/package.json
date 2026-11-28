@@ -1,0 +1,26 @@
+{
+  "name": "{{packageName}}",
+  "version": "0.1.0",
+  "private": true,
+  "description": "{{description}}",
+  "author": "{{author}}",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "validate": "bathys-plugin validate",
+    "build": "bathys-plugin build",
+    "dev": "bathys-plugin dev",
+    "test": "bathys-plugin test",
+    "package": "bathys-plugin pack",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@bathysphere/sdk": "{{sdkVersion}}"
+  },
+  "devDependencies": {
+    "@bathysphere/fake-host": "{{fakeHostVersion}}",
+    "@bathysphere/plugin-cli": "{{pluginCliVersion}}",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}

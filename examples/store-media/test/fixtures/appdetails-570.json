@@ -1,0 +1,112 @@
+{
+  "570": {
+    "success": true,
+    "data": {
+      "type": "game",
+      "name": "Dota 2",
+      "steam_appid": 570,
+      "is_free": true,
+      "detailed_description": "<h2 class=\"bb_tag\">Written for the tests</h2><p>This text was written for Bathysphere's example tests. Only its shape follows the store's answer.</p><img src=\"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/extras/feature.gif?t=1700000000\"><ul class=\"bb_ul\"><li>One list item</li><li>Another one</li></ul><p>A <a href=\"https://steamcommunity.com/linkfilter/?u=https%3A%2F%2Fexample.com\">link</a> and a script the host removes.</p><script>alert(1)</script>",
+      "about_the_game": "<p>The about text, used when the detailed description does not fit.</p>",
+      "short_description": "A short description &amp; an entity, written for the tests.",
+      "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg?t=1700000000",
+      "developers": [
+        "Example Studio"
+      ],
+      "publishers": [
+        "Example Publisher"
+      ],
+      "genres": [
+        {
+          "id": "1",
+          "description": "Action"
+        },
+        {
+          "id": "2",
+          "description": "Strategy"
+        },
+        {
+          "id": "37",
+          "description": "Free To Play"
+        }
+      ],
+      "categories": [
+        {
+          "id": 1,
+          "description": "Multi-player"
+        }
+      ],
+      "screenshots": [
+        {
+          "id": 0,
+          "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_0.600x338.jpg?t=1700000000",
+          "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_0.1920x1080.jpg?t=1700000000"
+        },
+        {
+          "id": 1,
+          "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.600x338.jpg?t=1700000000",
+          "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg?t=1700000000"
+        },
+        {
+          "id": 2,
+          "path_thumbnail": "https://images.example.com/ss_2.600x338.jpg",
+          "path_full": "https://images.example.com/ss_2.1920x1080.jpg"
+        },
+        {
+          "id": 3,
+          "path_thumbnail": "http://shared.akamai.steamstatic.com/ss_3.600x338.jpg",
+          "path_full": "http://shared.akamai.steamstatic.com/ss_3.1920x1080.jpg"
+        },
+        {
+          "id": 4,
+          "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_4.600x338.jpg?t=1700000000",
+          "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_4.1920x1080.jpg?t=1700000000"
+        }
+      ],
+      "movies": [
+        {
+          "id": 256692021,
+          "name": "Launch trailer",
+          "thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256692021/movie.293x165.jpg?t=1700000000",
+          "webm": {
+            "480": "https://video.akamai.steamstatic.com/store_trailers/256692021/movie480_vp9.webm?t=1700000000",
+            "max": "https://video.akamai.steamstatic.com/store_trailers/256692021/movie_max_vp9.webm?t=1700000000"
+          },
+          "mp4": {
+            "480": "https://video.akamai.steamstatic.com/store_trailers/256692021/movie480.mp4?t=1700000000",
+            "max": "https://video.akamai.steamstatic.com/store_trailers/256692021/movie_max.mp4?t=1700000000"
+          },
+          "highlight": true
+        },
+        {
+          "id": 257000001,
+          "name": "Season trailer",
+          "thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/257000001/movie_600x337.jpg?t=1700000000",
+          "dash_av1": "https://video.akamai.steamstatic.com/store_trailers/570/257000001/0a1b2c/1700000000/dash_av1.mpd?t=1700000000",
+          "dash_h264": "https://video.akamai.steamstatic.com/store_trailers/570/257000001/0a1b2c/1700000000/dash_h264.mpd?t=1700000000",
+          "hls_h264": "https://video.akamai.steamstatic.com/store_trailers/570/257000001/0a1b2c/1700000000/hls_264_master.m3u8?t=1700000000",
+          "highlight": false
+        },
+        {
+          "id": 257000002,
+          "name": "Elsewhere",
+          "thumbnail": "https://cdn.example.com/x.jpg",
+          "mp4": {
+            "max": "https://cdn.example.com/x.mp4"
+          }
+        }
+      ],
+      "release_date": {
+        "coming_soon": false,
+        "date": "9 Jul, 2013"
+      },
+      "metacritic": {
+        "score": 90,
+        "url": "https://www.metacritic.com/game/example"
+      },
+      "recommendations": {
+        "total": 1912345
+      }
+    }
+  }
+}

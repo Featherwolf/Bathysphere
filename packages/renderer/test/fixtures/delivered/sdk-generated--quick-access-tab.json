@@ -1,0 +1,38 @@
+{
+  "type": "panel",
+  "title": "Performance",
+  "children": [
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "id": "cpu",
+          "label": "CPU"
+        },
+        {
+          "id": "gpu",
+          "label": "GPU"
+        }
+      ],
+      "value": "cpu",
+      "onChange": "h:272",
+      "children": [
+        {
+          "type": "slider",
+          "label": "TDP",
+          "min": 3,
+          "max": 15,
+          "step": 1,
+          "value": 10,
+          "onChange": "h:273"
+        }
+      ],
+      "key": "tabs"
+    },
+    {
+      "type": "progress",
+      "value": 0.6666666666666666,
+      "label": "10 W"
+    }
+  ]
+}

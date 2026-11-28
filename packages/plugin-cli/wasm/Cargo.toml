@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+# bathys-proto's manifest validator compiled to wasm32-wasip1 for `bathys-plugin validate`
+# (SPEC §3.2: the CLI runs the proto validator compiled to wasm, not a JavaScript copy).
+# Built by packages/plugin-cli/scripts/build.mjs into dist/bathys-proto.wasm.
+#
+# Its own workspace: it is not a member of the repository's Cargo workspace (crates/*), so a plain
+# `cargo build` at the root never builds it, and its wasm release profile is its own.
+
+[package]
+name = "bathys-plugin-validator"
+description = "bathys-proto manifest validation exported to wasm for bathys-plugin"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["Featherwolf"]
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+bathys-proto = { path = "../../../crates/bathys-proto" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

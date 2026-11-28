@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Featherwolf
+# SPDX-License-Identifier: BSD-3-Clause
+dist/
+.test-out/
+*.bpk

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.examples.launch-env",
+  "name": "Launch Env",
+  "version": "1.0.0",
+  "description": "Turns an XeSS layer's switches on per game by writing declared variables and one argument into Steam's launch options, after you confirm. Installing the layer is a step you run yourself.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/examples/launch-env",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["examples", "launch-options"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "Launch Env", "icon": "assets/icon.png" }],
+    "instructions": [
+      {
+        "id": "install-layer",
+        "title": "Install the XeSS layer",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, download the layer's release and check its SHA-256. This example points at example.com; a real plugin names its own release and hash.",
+            "url": "https://example.com/xess-layer/xess-layer-1.0.0.tar.gz",
+            "sha256": "ce7511b23e4ef5239f579754712d67f5cea6a825f9d050b06f53ca741848dbad"
+          },
+          { "text": "Extract it, open Konsole in that folder and install it for your user only:", "command": "./install.sh --user" },
+          { "text": "Return to Game Mode. The layer does nothing until a game's launch options turn it on, which this plugin does per game." }
+        ]
+      },
+      {
+        "id": "check-vulkan",
+        "title": "Check your Vulkan driver",
+        "admin": false,
+        "steps": [{ "text": "In Desktop Mode, open Konsole and run:", "command": "vulkaninfo --summary" }]
+      },
+      {
+        "id": "install-vulkan-tools",
+        "title": "Install vulkan-tools (CachyOS, Arch)",
+        "admin": true,
+        "steps": [
+          {
+            "text": "vulkaninfo comes with vulkan-tools. On CachyOS or Arch, install it in Desktop Mode. This changes system packages and asks for your password.",
+            "command": "sudo pacman -S --needed vulkan-tools"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": ["steam.apps.read", "steam.apps.launchOptions"],
+  "launchOptions": {
+    "vars": [
+      { "name": "XESS", "values": "^(0|1)$" },
+      { "name": "XESS_FG", "values": "^(0|1)$" },
+      { "name": "XESS_LOG", "values": "^(0|1|2)$" }
+    ],
+    "args": [{ "value": "-dx12" }]
+  }
+}

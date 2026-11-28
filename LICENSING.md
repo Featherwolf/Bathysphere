@@ -7,8 +7,9 @@ any licence they like.
 | Path | Licence | Why |
 |---|---|---|
 | everything not listed below (`crates/`, `apps/`, `packages/shim`, `packages/shim-l3`, `tools/`, `installer/`, `store-template/`, `docs/`) | GPL-2.0-or-later (`LICENSES/GPL-2.0-or-later.txt`, also `LICENSE`) | The host. Same family as Decky Loader (GPL-2.0); "or later" keeps the option of GPL-3.0 compatibility. |
-| `packages/sdk`, `packages/renderer`, `packages/plugin-cli`, `packages/fake-host`, `packages/codemod`, `schemas/`, `crates/bathys-runtime`, `crates/bathys-proto` | MIT (`LICENSES/MIT.txt`) | Code that ends up inside, or builds, third-party plugins. The runtime evaluates a plugin's `main.js` in the same JavaScript context as its own prelude and bridge, and bathys-proto is compiled into the runtime, so both are MIT as well. A permissive licence means a plugin's own licence is the author's choice. |
+| `packages/sdk`, `packages/renderer`, `packages/plugin-cli`, `packages/fake-host`, `packages/codemod`, `schemas/`, `crates/bathys-runtime`, `crates/bathys-proto`, `tools/hw-conformance` | MIT (`LICENSES/MIT.txt`) | Code that ends up inside, or builds, third-party plugins. The runtime evaluates a plugin's `main.js` in the same JavaScript context as its own prelude and bridge, and bathys-proto is compiled into the runtime, so both are MIT as well. A permissive licence means a plugin's own licence is the author's choice. `tools/hw-conformance` is MIT so hardware provider authors can run and adapt it whatever their own licence. |
 | `template/`, `examples/` | BSD-3-Clause (`LICENSES/BSD-3-Clause.txt`) | Same licence as Decky's plugin template, so authors can start from it freely. |
+| `plugins/enhancedgv` | BSD-3-Clause (its own `LICENSE`) | The Bathysphere port of EnhancedGV keeps EnhancedGV's licence. |
 
 Every source file starts with an SPDX line, for example `// SPDX-License-Identifier: GPL-2.0-or-later`.
 A directory's `package.json` or `Cargo.toml` states the same licence.

@@ -5,40 +5,38 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { hostProblem, topLevelKeyCounts, validateManifest } from "../src/manifest.js";
 import { parseRange, parseSemver, satisfies } from "../src/semver.js";
 import { manifestJson, tmpDir } from "./helpers.js";
 
 const files = (extra: string[] = []) => new Map([["main.js", Buffer.from("")], ["assets/icon.png", Buffer.from("")], ...extra.map((e) => [e, Buffer.from("")] as [string, Buffer])]);
-const rules = (over: Record<string, unknown>, f = files()) => validateManifest(manifestJson(over), f, { schemaPath: null }).findings.map((x) => x.rule);
+const rules = (over: Record<string, unknown>, f = files()) => validateManifest(manifestJson(over), f, { schemaPath: null, protoWasm: null }).findings.map((x) => x.rule);
 
-// The example manifest from docs/spec/SPEC.md §3.2, with the paths it references present.
-const SPEC_EXAMPLE = {
-  manifestVersion: 1, id: "io.github.alice.battery-notes", name: "Battery Notes", version: "1.2.0", description: "Keep notes per game.",
-  authors: ["alice"], license: "MIT", source: "https://github.com/alice/battery-notes", api: "^1.0", main: "main.js", icon: "assets/icon.png",
-  categories: ["utilities"],
-  contributes: {
-    panels: [{ id: "main", title: "Battery Notes", icon: "assets/icon.png" }], gamePageSections: [{ id: "notes", title: "Notes" }],
-    quickAccessTabs: [{ id: "qam", title: "Battery Notes", icon: "assets/icon.png" }], libraryContextMenu: [{ id: "open-notes", label: "Notes…" }],
-    commands: [{ id: "toggle", title: "Toggle notes" }], background: false, themes: [{ id: "midnight", title: "Midnight", tokens: "assets/midnight.json" }],
-    looks: [{ id: "warm", title: "Warm", lut: "assets/warm.cube" }],
-  },
-  permissions: ["storage", "steam.apps.read", "network"], network: ["api.example.com"],
-  settings: [
-    { key: "showPlaytime", type: "toggle", label: "Show playtime", default: true },
-    { key: "fontSize", type: "slider", label: "Font size", min: 10, max: 24, step: 1, default: 14 },
-    { key: "mode", type: "select", label: "Mode", options: [{ value: "a", label: "A" }], default: "a" },
-    { key: "name", type: "text", label: "Name", default: "" },
-  ],
-};
+// The example manifest of docs/spec/SPEC.md §3.2 (v1.1: network objects, media, events, instructions,
+// no themes), as bathys-proto's generated fixture, with the paths it references present.
+const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../schemas/fixtures/manifests");
+const SPEC_EXAMPLE_PATH = path.join(FIXTURES, "valid", "spec-example.json");
 
 describe("manifest validation", () => {
-  it("accepts the SPEC §3.2 example and computes layers and robustness", () => {
-    const r = validateManifest(JSON.stringify(SPEC_EXAMPLE, null, 2), files(["assets/midnight.json", "assets/warm.cube"]), { schemaPath: null });
-    assert.deepEqual(r.findings, []);
+  it("accepts the SPEC §3.2 example and computes layers and robustness", { skip: fs.existsSync(SPEC_EXAMPLE_PATH) ? false : "schemas/fixtures not present" }, () => {
+    const r = validateManifest(fs.readFileSync(SPEC_EXAMPLE_PATH, "utf8"), files(["assets/warm.cube"]), { schemaPath: null, protoWasm: null });
+    // Exactly one advisory, on its own merits: app.started wakes the plugin on every game launch and the
+    // plugin may contact servers (a combination shown at consent, not a leak by itself; the data-flow
+    // rules judge what the code sends). Low: a pointer for the approver, as for any plugin with both.
+    assert.deepEqual(r.findings.map((f) => `${f.rule}:${f.severity}:${f.pointer}`), ["manifest.events-wakeups:low:/events"]);
     assert.equal(r.summary.valid, true);
-    assert.deepEqual(r.summary.layers, ["L0", "L1", "L3"]);
+    // L3 contributions imply L2 (shim-l3 needs the shim), as bathys-proto's declared_layers.
+    assert.deepEqual(r.summary.layers, ["L0", "L1", "L2", "L3"]);
     assert.equal(r.summary.robustness, "MayPause");
+    assert.deepEqual(r.summary.network, ["api.example.com", "sync.example.com"]);
+    assert.deepEqual(r.summary.networkEntries[1], { host: "sync.example.com", reason: "Sync notes between devices", when: "sync" });
+    assert.deepEqual(r.summary.events, ["app.started"]);
+    assert.deepEqual(r.summary.instructions.map((i) => [i.id, i.admin, i.steps.map((s) => s.runsCode)]), [["battery-report", false, [false]]]);
+  });
+
+  it("refuses contributes.themes, which v1.1 reserves", () => {
+    assert.ok(rules({ contributes: { themes: [{ id: "midnight", title: "Midnight", tokens: "assets/midnight.json" }] } }).includes("manifest.themes-reserved"));
   });
 
   it("reports each §3.2 rule", () => {

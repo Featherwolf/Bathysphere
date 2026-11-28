@@ -1,0 +1,63 @@
+{
+  "name": "@bathysphere/plugin-cli",
+  "version": "0.1.0",
+  "description": "bathys-plugin: create, validate, build, pack, dev and test Bathysphere plugins (host API 1.1)",
+  "license": "MIT",
+  "author": "Featherwolf",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "bathys-plugin": "./bin/bathys-plugin.js"
+  },
+  "files": [
+    "bin/*.js",
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "dist/**/*.css",
+    "dist/bathys-proto.wasm",
+    "dist/schemas/*.json",
+    "dist/template/**",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "bathysphere",
+    "steam-deck",
+    "gamescope",
+    "plugin",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Featherwolf/bathysphere",
+    "directory": "packages/plugin-cli"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node scripts/build.mjs && npm run typecheck && node scripts/build-tests.mjs && node --test --test-reporter=spec --test-concurrency=4 \".test-out/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "@bathysphere/fake-host": "0.1.0",
+    "@bathysphere/renderer": "0.1.0",
+    "@bathysphere/sdk": "0.1.0",
+    "acorn": "8.15.0",
+    "ajv": "8.20.0",
+    "esbuild": "^0.25.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}

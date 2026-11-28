@@ -4,10 +4,11 @@
   "label": "benign",
   "title": "TDP Presets",
   "permissions": [
-    "system.performance"
+    "system.performance",
+    "system.info"
   ],
   "readme": "Switch TDP presets. Works offline.",
-  "summary": "JSX panel with a TDP slider and a battery-saver button; listens to battery events.",
+  "summary": "JSX panel with a TDP slider and a battery-saver button; listens to battery events (system.info, SPEC §5.2 event permissions).",
   "techniques": [],
   "expect": {
     "maxAtMost": "low"

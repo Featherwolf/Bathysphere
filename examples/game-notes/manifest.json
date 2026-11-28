@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.examples.game-notes",
+  "name": "Game Notes",
+  "version": "1.0.0",
+  "description": "Notes per game on the game's page and in the Quick Access menu, with Bathysphere Home as the fallback when Steam's internals change.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/examples/game-notes",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["examples", "library"],
+  "contributes": {
+    "gamePageSections": [{ "id": "notes", "title": "Notes" }],
+    "quickAccessTabs": [{ "id": "notes", "title": "Game Notes", "icon": "assets/icon.png" }],
+    "panels": [{ "id": "all", "title": "Game Notes", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["storage", "steam.apps.read"],
+  "settings": [{ "key": "newestFirst", "type": "toggle", "label": "Newest notes first", "default": true }]
+}

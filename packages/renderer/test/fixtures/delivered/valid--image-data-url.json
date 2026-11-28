@@ -1,0 +1,10 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "image",
+      "src": "data-sha256:bc9b95d56518f5a1bae581992072b01c58749feb5c37d6198a7da377e58dc7a3",
+      "alt": "pixel"
+    }
+  ]
+}

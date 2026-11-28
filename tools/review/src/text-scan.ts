@@ -15,6 +15,8 @@ export interface TextScanOptions {
   manifestLicense?: string | null;
   /** Source files that run on the build machine (package.json scripts and what they call). */
   buildScript?: boolean;
+  /** Paths the manifest declares for reading (homeRead, systemRead, userUnits): mentioning them is expected (§3.2). */
+  declaredPaths?: readonly string[];
 }
 
 export interface UrlRef {
@@ -209,12 +211,14 @@ export function scanText(text: string, opts: TextScanOptions): { findings: RawFi
     if (isCode && opts.manifestLicense !== undefined && !licenseIsGpl && /\bSPDX-License-Identifier:\s*(A|L)?GPL|GNU (Affero |Lesser )?General Public License\b/.test(ln)) {
       add("medium", "text.gpl-in-non-gpl", "license", L, `GPL-licensed code in a plugin licensed "${opts.manifestLicense ?? "?"}"; the licence must be compatible`, ln);
     }
-    // --- sensitive paths
+    // --- sensitive paths. In the manifest, homeRead/systemRead/userUnits and instruction commands have
+    // their own structured checks (manifest.ts); a path the manifest declares for reading is expected.
     const sp = SENSITIVE_PATH_RE.exec(ln);
-    if (sp && (isCode || role === "manifest") && !(opts.regionAt && regionOf(sp.index) === "comment")) {
+    const declared = sp && (opts.declaredPaths ?? []).some((d) => { for (let i = ln.indexOf(d); i !== -1; i = ln.indexOf(d, i + 1)) if (sp.index + sp[0].length > i && sp.index < i + d.length) return true; return false; });
+    if (sp && !declared && isCode && !(opts.regionAt && regionOf(sp.index) === "comment")) {
       const persist = PERSISTENCE_RE.test(ln);
       if (opts.buildScript) add(persist ? "critical" : "high", "text.sensitive-path-build", persist ? "persistence" : "credential-access", L, `build-time code references a credential or persistence path (${sp[0].trim()}); it runs on the store's build machine`, ln);
-      else if (role === "main") add("medium", "text.sensitive-path", "credential-access", L, `references a credential or persistence path (${sp[0].trim()}); the sandbox has no access to it, so why is it here?`, ln);
+      else if (role === "main") add("medium", "text.sensitive-path", "credential-access", L, `references a credential or persistence path (${sp[0].trim()}) that the manifest does not declare for reading (homeRead/systemRead); the broker refuses any other path, so why is it here?`, ln);
       else add("low", "text.sensitive-path-source", "credential-access", L, `source file references a credential or persistence path (${sp[0].trim()})`, ln);
     }
     // --- URLs

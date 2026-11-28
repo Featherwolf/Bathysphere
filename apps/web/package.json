@@ -1,0 +1,25 @@
+{
+  "name": "@bathysphere/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bathysphere's phone and desktop-browser UI, served by hostd (SPEC \u00a72, \u00a78)",
+  "license": "GPL-2.0-or-later",
+  "author": "Featherwolf",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build-tests": "node scripts/build-tests.mjs",
+    "test": "npm run build && npm run typecheck && npm run build-tests && npm run test:unit:run && npm run test:browser:run && npm run test:proto",
+    "test:unit": "npm run build && npm run build-tests && npm run test:unit:run",
+    "test:browser": "npm run build && npm run build-tests && npm run test:browser:run",
+    "test:unit:run": "node --test --test-reporter=spec \".test-out/unit-*.test.mjs\"",
+    "test:browser:run": "node --test --test-concurrency=1 --test-timeout=300000 --test-reporter=spec \".test-out/browser-*.test.mjs\"",
+    "fake-hostd": "node scripts/build-tests.mjs && node .test-out/fake-hostd-cli.mjs",
+    "test:proto": "node scripts/proto-check.mjs"
+  },
+  "devDependencies": {
+    "@bathysphere/renderer": "0.1.0",
+    "ajv": "^8.17.1"
+  }
+}

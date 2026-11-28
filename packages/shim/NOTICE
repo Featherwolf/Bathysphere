@@ -1,0 +1,45 @@
+@bathysphere/shim
+Copyright (c) 2026 Featherwolf. Licensed under GPL-2.0-or-later (see LICENSE).
+
+This package contains code adapted from EnhancedGV
+(https://github.com/Featherwolf/EnhancedGV), used under the BSD 3-Clause License below:
+
+- src/launch-options.ts: reading an app's details through Apps.RegisterForAppDetails with a
+  time limit, unregistering after the first callback, and handling a callback that fires
+  inside the register call before its handle exists (EnhancedGV src/identity.ts,
+  getShortcutLaunch).
+- src/apps.ts: telling a non-Steam shortcut from an app overview by BIsShortcut() with the
+  app_type 1073741824 fallback, and the display name (EnhancedGV src/identity.ts,
+  getGameIdentity).
+- src/route.ts: the appid of the page Steam shows, read from the router path
+  /library/app/<appid> (EnhancedGV src/patchLibraryApp.tsx, appidFromLocation).
+
+----------------------------------------------------------------------------------------
+BSD 3-Clause License
+
+Copyright (c) 2026, Featherwolf
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

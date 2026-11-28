@@ -1,0 +1,190 @@
+{
+  "type": "panel",
+  "title": "Depth 32",
+  "children": [
+    {
+      "type": "column",
+      "key": "c29",
+      "children": [
+        {
+          "type": "column",
+          "key": "c28",
+          "children": [
+            {
+              "type": "column",
+              "key": "c27",
+              "children": [
+                {
+                  "type": "column",
+                  "key": "c26",
+                  "children": [
+                    {
+                      "type": "column",
+                      "key": "c25",
+                      "children": [
+                        {
+                          "type": "column",
+                          "key": "c24",
+                          "children": [
+                            {
+                              "type": "column",
+                              "key": "c23",
+                              "children": [
+                                {
+                                  "type": "column",
+                                  "key": "c22",
+                                  "children": [
+                                    {
+                                      "type": "column",
+                                      "key": "c21",
+                                      "children": [
+                                        {
+                                          "type": "column",
+                                          "key": "c20",
+                                          "children": [
+                                            {
+                                              "type": "column",
+                                              "key": "c19",
+                                              "children": [
+                                                {
+                                                  "type": "column",
+                                                  "key": "c18",
+                                                  "children": [
+                                                    {
+                                                      "type": "column",
+                                                      "key": "c17",
+                                                      "children": [
+                                                        {
+                                                          "type": "column",
+                                                          "key": "c16",
+                                                          "children": [
+                                                            {
+                                                              "type": "column",
+                                                              "key": "c15",
+                                                              "children": [
+                                                                {
+                                                                  "type": "column",
+                                                                  "key": "c14",
+                                                                  "children": [
+                                                                    {
+                                                                      "type": "column",
+                                                                      "key": "c13",
+                                                                      "children": [
+                                                                        {
+                                                                          "type": "column",
+                                                                          "key": "c12",
+                                                                          "children": [
+                                                                            {
+                                                                              "type": "column",
+                                                                              "key": "c11",
+                                                                              "children": [
+                                                                                {
+                                                                                  "type": "column",
+                                                                                  "key": "c10",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "column",
+                                                                                      "key": "c9",
+                                                                                      "children": [
+                                                                                        {
+                                                                                          "type": "column",
+                                                                                          "key": "c8",
+                                                                                          "children": [
+                                                                                            {
+                                                                                              "type": "column",
+                                                                                              "key": "c7",
+                                                                                              "children": [
+                                                                                                {
+                                                                                                  "type": "column",
+                                                                                                  "key": "c6",
+                                                                                                  "children": [
+                                                                                                    {
+                                                                                                      "type": "column",
+                                                                                                      "key": "c5",
+                                                                                                      "children": [
+                                                                                                        {
+                                                                                                          "type": "column",
+                                                                                                          "key": "c4",
+                                                                                                          "children": [
+                                                                                                            {
+                                                                                                              "type": "column",
+                                                                                                              "key": "c3",
+                                                                                                              "children": [
+                                                                                                                {
+                                                                                                                  "type": "column",
+                                                                                                                  "key": "c2",
+                                                                                                                  "children": [
+                                                                                                                    {
+                                                                                                                      "type": "column",
+                                                                                                                      "key": "c1",
+                                                                                                                      "children": [
+                                                                                                                        {
+                                                                                                                          "type": "column",
+                                                                                                                          "key": "c0",
+                                                                                                                          "children": [
+                                                                                                                            {
+                                                                                                                              "type": "text",
+                                                                                                                              "text": "32 levels deep"
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

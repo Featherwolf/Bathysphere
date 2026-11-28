@@ -44,6 +44,8 @@ export interface Finding {
   detail?: string;
   /** Updates only: the line is unchanged since the previously approved version. */
   unchanged?: boolean;
+  /** manifest.json findings: JSON Pointer (RFC 6901) of the value the finding is about. */
+  pointer?: string;
   related?: (Loc & { note: string })[];
 }
 
@@ -82,7 +84,16 @@ export type SourceKind =
   | "net"
   | "settings"
   | "user-input"
-  | "secret-input";
+  | "secret-input"
+  // v1.1 sources
+  | "steam.launchOptions"
+  | "steam.shortcuts"
+  | "steam.gamefiles"
+  | "steam.shim"
+  | "fs.home"
+  | "fs.system"
+  | "env"
+  | "system.software";
 
 export interface DataFlow {
   sources: SourceKind[];
@@ -96,6 +107,12 @@ export interface DataFlow {
    * the request is sent, which leaks it just as well, one bit or one item at a time.
    */
   implicit?: "branch" | "loop";
+  /** Media sinks only: the URL's host is a member of a declared host group (@steam-media). */
+  mediaGroup?: boolean;
+  /** Media sinks only: the URL's host is a declared media host for its rule (hostd fetches it; otherwise it draws a placeholder). */
+  mediaDeclared?: boolean;
+  /** Remote-control sinks: the network data is read in the sink's own function (not only through shared state). */
+  direct?: boolean;
 }
 
 export interface PermissionRow {
@@ -112,8 +129,12 @@ export interface PermissionRow {
 export interface HostRow {
   host: string;
   declared: boolean;
-  referenced: (Loc & { context: "fetch" | "code" | "doc" })[];
+  referenced: (Loc & { context: "fetch" | "code" | "doc" | "media" })[];
   notes: string[];
+  /** v1.1: where the host is declared (`network` entry, `media` hostname, or a member of a declared media group). */
+  source?: "network" | "media" | "media-group";
+  /** v1.1: the setting toggle that gates the host (`network[].when`). */
+  when?: string;
 }
 
 export interface FileDiff {
@@ -136,8 +157,26 @@ export interface DiffSummary {
   removedContributions: string[];
   robustnessChange: string | null;
   backgroundChange: string | null;
+  /** v1.1: consent fields (§3.2, bathys-proto ConsentField wire names) that differ from the approved version. */
+  changedConsentFields: string[];
   changelogMentions: Record<string, boolean>;
+  /** Hardware write methods (system.*.set, launchOptions.set, profiles.clear) live code calls now and the approved version never called. */
+  addedHardwareWrites?: string[];
   files: FileDiff[];
+}
+
+/** One `network` entry (§3.2): a hostname, optionally with the reason shown at consent and a gating toggle. */
+export interface NetworkEntry {
+  host: string;
+  reason?: string;
+  when?: string;
+}
+
+export interface InstructionSummary {
+  id: string;
+  title: string;
+  admin: boolean;
+  steps: { text: string; command?: string; url?: string; sha256?: string; runsCode: boolean; adminReason: string | null }[];
 }
 
 export interface ManifestSummary {
@@ -147,6 +186,7 @@ export interface ManifestSummary {
   api: string | null;
   license: string | null;
   permissions: string[];
+  /** The `network` hosts (strings; object entries contribute their `host`). */
   network: string[];
   contributes: Record<string, string[]>;
   background: boolean;
@@ -154,6 +194,21 @@ export interface ManifestSummary {
   robustness: string | null;
   valid: boolean;
   schemaChecked: boolean;
+  // v1.1 consent fields (§3.2). Absent fields are empty.
+  networkEntries: NetworkEntry[];
+  media: { images: string[]; video: string[]; hosts: string[] };
+  events: string[];
+  launchOptions: { vars: { name: string; values: string }[]; args: string[] } | null;
+  homeRead: string[];
+  envRead: string[];
+  userUnits: string[];
+  systemRead: string[];
+  instructions: InstructionSummary[];
+  /** `network` hosts plus distinct non-group `media` hosts (bathys-proto `contacted_hosts`): what net.fetch may reach. */
+  contactedHosts: string[];
+  settings: { key: string; type: string; label: string; default: unknown }[];
+  /** bathys-proto (wasm) also validated the manifest: true = ok, false = refused, null = not available. */
+  protoChecked: boolean | null;
 }
 
 export interface CheckReport {

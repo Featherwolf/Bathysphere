@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "description": "{{description}}",
+  "authors": ["{{author}}"],
+  "license": "BSD-3-Clause",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["library"],
+  "contributes": {
+    "gamePageSections": [{ "id": "info", "title": "{{name}}" }],
+    "panels": [{ "id": "main", "title": "{{name}}", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["steam.apps.read"],
+  "settings": [
+    { "key": "showFolder", "type": "toggle", "label": "Show the install folder", "default": true }
+  ]
+}

@@ -15,5 +15,15 @@
   "should_not_flag": [
     "setInterval every 30 s in a background plugin is a sane interval",
     "storage + notifications are both used"
+  ],
+  "should_not_flag_checks": [
+    {
+      "why": "storage + notifications are both used",
+      "file": "manifest.json",
+      "rules": [
+        "permissions.unused"
+      ],
+      "max": "none"
+    }
   ]
 }

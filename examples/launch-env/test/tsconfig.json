@@ -1,0 +1,11 @@
+{
+  "$comment": "Type checking for the tests, which run in Node (node:test) against @bathysphere/fake-host.",
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "declaration": false,
+    "noEmit": true
+  },
+  "include": ["."]
+}

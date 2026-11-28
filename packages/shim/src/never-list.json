@@ -1,0 +1,15 @@
+{
+  "schema": "bathysphere.shim-never-list/1",
+  "note": "SPEC §7.2 never-list, as bathys-proto's callable.rs encodes it. Data, not code: the shim's second check and its tests read it.",
+  "words": ["Secret", "Token", "Password", "Credential", "SteamGuard", "Cookie", "AuthSession", "AccountName", "Login", "Email", "Phone", "Wallet", "Payment", "Purchase", "Machine"],
+  "keyWords": ["LaunchOption"],
+  "namespaces": ["Console", "Auth", "Messaging", "WebChat", "Parental"],
+  "writesIn": ["User", "Updates", "FamilySharing", "InstallFolder", "Downloads", "Settings"],
+  "methods": ["User.GetLoginUsers", "Browser.OpenDevTools", "URL.ExecuteSteamURL", "Apps.AddShortcut", "Apps.RemoveShortcut", "Apps.SetAppLaunchOptions", "Apps.GetLaunchOptionsForApp", "Apps.CreateDesktopShortcutForApp", "Apps.InstallFlatpakAppAndCreateShortcut"],
+  "methodPrefixes": ["Apps.SetShortcut", "RemotePlay.Install"],
+  "systemPowerWords": ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"],
+  "osBranchWord": "OSBranch",
+  "readPrefixes": ["Get", "Is", "Has", "BIs", "BHas", "BCan"],
+  "forbiddenSegments": ["__proto__", "prototype", "constructor"],
+  "neverStore": "securitystore"
+}

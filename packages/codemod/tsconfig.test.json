@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@bathysphere/codemod": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "test"],
+  "exclude": ["src/runtime", "test/fixtures", ".test-out"]
+}

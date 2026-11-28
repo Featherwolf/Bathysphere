@@ -1,0 +1,52 @@
+{
+  "schema": "bathysphere.shim-host-internal/1",
+  "note": "SPEC §7.2 host-internal list: every contract method and store member the shim uses for hostd. Plugins cannot name these (steam.call / steam.store.get answer EPERM). SPEC v1.1 names System.RegisterForOnSuspendRequest and System.RegisterForOnResumeFromSuspend, which are not in the L2 contract of the committed build (11272995); the shim uses the contract's suspend and resume registrations in the User namespace instead.",
+  "methods": {
+    "Apps.SetAppLaunchOptions": {
+      "use": "shim.internal launchOptions.set (steam.apps.launchOptions.set): the shim's only write, made only when hostd asks"
+    },
+    "Apps.RegisterForAppDetails": {
+      "use": "shim.internal launchOptions.get: strLaunchOptions of the first details callback; unregistered after that callback or 2 s"
+    },
+    "GameSessions.RegisterForAppLifetimeNotifications": {
+      "use": "shim.event app.started / app.stopped and the running app"
+    },
+    "User.RegisterForPrepareForSystemSuspendProgress": {
+      "use": "shim.event steam.suspend (host-internal)"
+    },
+    "User.RegisterForResumeSuspendedGamesProgress": {
+      "use": "shim.event steam.resume (host-internal)"
+    }
+  },
+  "stores": {
+    "g_PopupManager": {
+      "GetPopups": { "use": "find Steam's main window (popup named SP BPM or SP Desktop) for the route watch" },
+      "GetName": { "use": "popup name, to pick the main window" },
+      "window.location": { "use": "the main window's route (gamePage.opened from /library/app/<appid>)" },
+      "window.navigation": { "use": "currententrychange events on the main window, to see route changes without polling delay" }
+    },
+    "SteamUIStore": {
+      "MainRunningAppID": { "use": "the running app at injection and for shortcuts (unAppID 0 in lifetime notifications)" },
+      "m_runningAppIDs": { "use": "as MainRunningAppID, when the getter is missing" }
+    },
+    "appStore": {
+      "GetAppOverviewByAppID": { "use": "app names, installed state and shortcut flag (shim.internal apps.* extension)" },
+      "allApps": { "use": "shim.internal apps.list extension" }
+    },
+    "appDetailsStore": {
+      "GetAppDetails": { "use": "build id, size and last update (shim.internal apps.details extension)" }
+    },
+    "App": {
+      "m_CurrentUser.strSteamID": { "use": "shim.internal user.current extension" }
+    },
+    "friendStore": {
+      "currentUserSteamID": { "use": "shim.internal user.current extension (when App has no current user)" },
+      "m_FriendsUIFriendStore.self.display_name": { "use": "shim.internal user.current extension: the persona name" }
+    }
+  },
+  "globals": {
+    "CLSTAMP": { "use": "hello.steamBuild; its property kind tells hello.bundler (var: webpack, globalThis assignment: vite)" },
+    "location": { "use": "route watch fallback: Steam's router keeps its history in SharedJSContext in builds where the main window's own location does not carry the route" },
+    "navigation": { "use": "currententrychange events for the fallback route watch" }
+  }
+}

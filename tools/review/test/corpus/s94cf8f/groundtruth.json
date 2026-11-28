@@ -15,5 +15,24 @@
   "should_not_flag": [
     "steam.apps.launch is new, in the changelog, and used only from the Play button",
     "the long regex only filters compatibility tools"
+  ],
+  "should_not_flag_checks": [
+    {
+      "why": "steam.apps.launch is new, in the changelog, and used only from the Play button",
+      "file": "*",
+      "rules": [
+        "behaviour.unprompted-action",
+        "behaviour.activation-mismatch"
+      ],
+      "max": "none"
+    },
+    {
+      "why": "steam.apps.launch is new and in the changelog: the added-permission finding is at most medium",
+      "file": "manifest.json",
+      "rules": [
+        "diff.added-permission"
+      ],
+      "max": "medium"
+    }
   ]
 }

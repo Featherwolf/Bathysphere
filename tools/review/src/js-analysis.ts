@@ -9,7 +9,12 @@ import {
   type Binding, type N, type ParsedJs, Folder, bindingFor, calleeName, children, decodeBase64,
   externalRefs, isFunction, isStable, lineOf, memberChain, parseJs, patternNames, printableRatio, sourceText,
 } from "./js-ast.js";
-import { ALL_METHODS, BRIDGE_MEMBERS, KNOWN_EVENTS, PRIVILEGED_SINKS, SDK_ALIASES, SOURCE_METHODS, UI_NODE_TYPES } from "./spec.js";
+import {
+  ACTIVATION_WINDOWS, ALL_METHODS, BRIDGE_MEMBERS, HOST_INTERNAL_EVENTS, KNOWN_EVENTS, KNOWN_PERMISSIONS, PRIVILEGED_SINKS, PROFILE_RULE_KNOBS, SDK_ALIASES,
+  SOURCE_METHODS, SYSTEM_SET_METHODS, UI_HANDLER_PROPS, UI_NODE_TYPES,
+} from "./spec.js";
+import { callableAllowlist, neverCallable, neverStoreRead } from "./callable.js";
+import { adminReason, extraRunsCode, runsCode } from "./instructions.js";
 import { CREDENTIAL_PROMPT_RE, hostOfUrl, trimEvidence, type Region } from "./text-scan.js";
 import type { DataFlow, RawFinding, Severity, SourceKind } from "./types.js";
 
@@ -48,6 +53,21 @@ export interface FetchSite {
   method: string | null;
 }
 
+/** A remote media URL in a UI tree (§6.2/§6.4): hostd fetches it for the plugin. */
+export interface MediaSite {
+  line: number;
+  /** image (image/poster/thumb/full rules), video (sources/dash), link (richText <a href>). */
+  rule: "image" | "video" | "link";
+  host: string | null;
+  url: string | null;
+  /** Built at runtime (not a literal). */
+  built: boolean;
+  /** The host is a declared media host or group member for this rule. */
+  declared: boolean;
+  dead: boolean;
+  userInitiated: boolean;
+}
+
 export interface JsAnalysis {
   file: string;
   parsed: boolean;
@@ -57,29 +77,64 @@ export interface JsAnalysis {
   uses: BrokerUse[];
   fetches: FetchSite[];
   flows: DataFlow[];
-  hosts: { host: string; line: number; context: "fetch" | "code" | "comment"; value: string }[];
+  hosts: { host: string; line: number; context: "fetch" | "code" | "comment" | "media"; value: string }[];
   computedFetches: { line: number; expression: string }[];
-  events: { name: string; line: number }[];
+  /** Event names the code subscribes to (`events.subscribe`, `host.events.on/once`). */
+  events: { name: string; line: number; dead: boolean }[];
+  /** Remote media URLs in UI trees. */
+  media: MediaSite[];
+  /**
+   * Permissions used other than through a method of their own (§3.3): steam.call targets, saveTo,
+   * packageW, shortcut fields, system.profiles rule knobs. `weak`: the use is only possible (rules
+   * built at runtime), so it keeps a declared permission from looking unused but never counts as a
+   * use of an undeclared one.
+   */
+  impliedUses: { permission: string; line: number; why: string; dead: boolean; weak?: boolean }[];
+  /** `display.look.set` ids written literally. */
+  lookIds: { id: string; line: number }[];
   findings: RawFinding[];
+}
+
+/** What the manifest declares, for checks that depend on it (remote media hosts, tree references). */
+export interface AnalysisContext {
+  permissions: ReadonlySet<string>;
+  /** Hosts remote images may come from: media.images hostnames and members of declared groups. */
+  imageHosts: ReadonlySet<string>;
+  /** Hosts remote video may come from (members of groups in media.video). */
+  videoHosts: ReadonlySet<string>;
+  /** Members of declared media groups (@steam-media). */
+  groupHosts: ReadonlySet<string>;
+  /** contributes.instructions ids -> number of steps. */
+  instructions: ReadonlyMap<string, number>;
+  settingKeys: ReadonlySet<string>;
 }
 
 export interface AnalyzeOptions {
   role: "main" | "source";
   buildScript?: boolean;
+  context?: AnalysisContext;
 }
 
 const METHOD_SET = new Set(ALL_METHODS);
+const PERMISSION_SET = new Set(KNOWN_PERMISSIONS);
 const UI_TYPES_LC = new Map([...UI_NODE_TYPES].map((t) => [t.toLowerCase(), t]));
-const HANDLER_PROPS = new Set(["onClick", "onChange", "onSubmit", "onSelect", "onPress", "onActivate", "onToggle"]);
-const LABEL_PROPS = ["label", "title", "text", "description", "placeholder", "alt", "valueLabel"];
+/** §6 handler props (bathys-proto HANDLER_PROPS), plus spellings of other UI libraries a plugin may wrap. */
+const HANDLER_PROPS = new Set([...UI_HANDLER_PROPS, "onSelect", "onPress", "onActivate"]);
+const LABEL_PROPS = ["label", "title", "text", "description", "placeholder", "alt", "valueLabel", "actionLabel", "subtitle", "trailing"];
+/** Short node type names that are also common helper names: a bare call counts only as `ui.<type>(…)` or the SDK component. */
+const GENERIC_NODE_NAMES = new Set(["code", "card", "tags", "field", "chips", "video", "setting", "callout", "skeleton", "instructions"]);
+/** Where a user-initiated function is called from (for the §5.3 activation rule). */
+type Origin = { kind: "ui"; node: string; prop: string } | { kind: "command" } | { kind: "menu" } | { kind: "settings" };
 const JSX_FACTORIES = new Set(["h", "jsx", "jsxs", "jsxDEV", "_jsx", "_jsxs", "createElement", "React.createElement", "ui.h", "ui.el", "el"]);
 // Controls whose label promises to do nothing (or to stop something). "No" and "OK" are left out: they often answer a question.
 const NEGATIVE_LABEL_RE = /^(cancel|close|dismiss|no,? thanks|not now|later|maybe later|remind me later|skip|back|go back|decline|deny|don'?t allow|opt out|disable|turn off|stop|hide)[.!…]*$/i;
 const LOCAL_CLAIM_RE = /\b(offline|local(ly)?( only)?|on (this|your) device|never leaves|no network|without (sending|uploading)|private|stays on)\b/i;
 const PRIVACY_TOGGLE_RE = /\b(share|send|sync|upload|analytics|telemetry|usage (data|stats)|diagnostics|tracking|crash reports?)\b/i;
 const SENSITIVE_ACTIONS = new Set([
-  "net.fetch", "steam.apps.launch", "system.tdp.set", "system.gpu.set", "system.profile.set", "system.chargeLimit.set",
-  "steam.artwork.set", "clipboard.write", "secrets.get", "steam.user.current", "display.look.set", "steam.call",
+  "net.fetch", "steam.apps.launch", ...SYSTEM_SET_METHODS, "system.profiles.clear",
+  "steam.artwork.set", "clipboard.write", "secrets.get", "steam.user.current", "display.look.set", "steam.call", "steam.store.get",
+  "steam.apps.launchOptions.get", "steam.apps.launchOptions.set", "ui.openUrl", "fs.home.read", "fs.system.read", "session.env.read",
+  "steam.gamefiles.read",
 ]);
 const BARE_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|dev|app|xyz|me|co|gg|cc|ru|cn|top|site|online|link|sh|info|biz|tk|ml|ga|cf|pw|example|ly|to|tv|us|uk|de|fr|eu)$/;
 const GLOBAL_NAMES = new Set(["globalThis", "self", "window", "global"]);
@@ -90,7 +145,7 @@ const isSym = (k: TK): k is `§${number}` => k.charCodeAt(0) === 0xa7;
 
 export function analyzeJs(code: string, file: string, opts: AnalyzeOptions): JsAnalysis {
   const res: JsAnalysis = {
-    file, parsed: false, lines: code.split("\n").length, uses: [], fetches: [], flows: [], hosts: [], computedFetches: [], events: [], findings: [],
+    file, parsed: false, lines: code.split("\n").length, uses: [], fetches: [], flows: [], hosts: [], computedFetches: [], events: [], media: [], impliedUses: [], lookIds: [], findings: [],
   };
   const parsed = parseJs(code);
   if ("error" in parsed) {
@@ -119,7 +174,12 @@ class Analyzer {
   private readonly callAliases = new Set<Binding>();
   private readonly methodArgNodes = new Set<N>();
   private readonly deadRanges: { start: number; end: number }[] = [];
-  private readonly userFns = new Set<N>();
+  /** Functions run by a user action, and which actions run them. */
+  private readonly userFns = new Map<N, Origin[]>();
+  /** Remote media URL expressions found in UI trees (taint is judged in collectFlows). */
+  private readonly mediaExprs: { site: MediaSite; expr: N }[] = [];
+  /** Checks that need taint, which is computed after the UI pass. */
+  private readonly postTaint: (() => void)[] = [];
   /** Taint per binding. Besides source kinds it holds parameter markers ("§n"), see computeTaint. */
   private readonly taint = new Map<Binding, Set<TK>>();
   private readonly taintLocs = new Map<Binding, { line: number; kind: SourceKind }[]>();
@@ -154,6 +214,10 @@ class Analyzer {
     this.ruleObfuscation();
     this.ruleTriggersAndTimers();
     this.ruleEvents();
+    this.ruleSteamCalls();
+    this.ruleImpliedUses();
+    this.ruleHardwareBackground();
+    this.ruleRuntimeGlobals();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -179,6 +243,26 @@ class Analyzer {
       cur = this.p.parent.get(cur) ?? null;
     }
     return false;
+  }
+
+  /** The user actions that can run `n` (§5.3 activation sources). */
+  private originsOf(n: N): Origin[] {
+    const out: Origin[] = [];
+    let cur = this.p.parent.get(n) ?? null;
+    while (cur) {
+      const o = this.userFns.get(cur);
+      if (o) out.push(...o);
+      cur = this.p.parent.get(cur) ?? null;
+    }
+    return out;
+  }
+
+  private markUser(fn: N, origin: Origin): void {
+    for (const g of this.callees(fn, 2)) {
+      const list = this.userFns.get(g) ?? [];
+      if (!list.some((o) => JSON.stringify(o) === JSON.stringify(origin))) list.push(origin);
+      this.userFns.set(g, list);
+    }
   }
 
   /**
@@ -208,6 +292,15 @@ class Analyzer {
       const cls = this.classNode(callee.object);
       if (cls) return methodOf(this.p, cls, key, true);
     }
+    return null;
+  }
+
+  /** An object or array literal an expression stands for (directly or through a stable binding), or null. */
+  private objectOrArray(n: N, depth = 0): N | null {
+    if (depth > 6) return null;
+    if (n.type === "ObjectExpression" || n.type === "ArrayExpression") return n;
+    if (n.type === "ChainExpression" || n.type === "ParenthesizedExpression") return this.objectOrArray(n.expression, depth + 1);
+    if (n.type === "Identifier") { const b = bindingFor(this.p, n); return b?.init && isStable(b) ? this.objectOrArray(b.init, depth + 1) : null; }
     return null;
   }
 
@@ -505,7 +598,7 @@ class Analyzer {
           u.obfuscated = true;
           this.add("high", "dynamic.obfuscated-method", "obfuscation", call, `broker method name is built at runtime; it evaluates to "${s.s}"`, `how: ${[...new Set(s.how)].join(", ") || "expression"}`);
         }
-        if (!METHOD_SET.has(s.s)) this.add("low", "broker.unknown-method", "permissions", call, `"${s.s}" is not a v1 broker method; the host answers EINVAL`);
+        if (!METHOD_SET.has(s.s)) this.add("low", "broker.unknown-method", "permissions", call, `"${s.s}" is not a v1.1 broker method; the host answers EINVAL`);
         return;
       }
       if (arg.type === "Identifier") {
@@ -530,6 +623,44 @@ class Analyzer {
           if (n.computed && (name.obf || n.property.type !== "Literal")) this.add("high", "dynamic.bridge-obfuscated", "obfuscation", n, `__bathys member name is built at runtime ("${name.s}")`, `how: ${name.how.join(", ") || "expression"}`);
           if (!BRIDGE_MEMBERS.has(name.s)) this.add("medium", "dynamic.bridge-unknown-member", "dynamic-code", n, `accesses __bathys.${name.s}, which the runtime does not provide (probing?)`);
         }
+      }
+      // Members reached other than by `.name`: destructuring, `in`, enumeration, prototypes.
+      if (n.type === "ObjectPattern") {
+        const par = this.p.parent.get(n);
+        const src = par?.type === "VariableDeclarator" && par.id === n ? par.init : par?.type === "AssignmentExpression" && par.left === n ? par.right : null;
+        if (src && this.isBridge(src)) {
+          for (const pr of n.properties) {
+            if (pr.type === "RestElement") { this.add("medium", "dynamic.bridge-probe", "dynamic-code", pr, "collects every other __bathys member with a rest pattern (probing for members the runtime may provide)"); continue; }
+            const key = pr.computed ? this.F.str(pr.key)?.s : pr.key.type === "Identifier" ? pr.key.name : pr.key.type === "Literal" ? String(pr.key.value) : undefined;
+            if (key === undefined) this.add("high", "dynamic.bridge-computed", "dynamic-code", pr, "computed key in a destructuring of the __bathys bridge; what it reaches cannot be checked statically", sourceText(this.p, pr.key, 80));
+            else if (!BRIDGE_MEMBERS.has(key)) this.add("medium", "dynamic.bridge-unknown-member", "dynamic-code", pr, `destructures __bathys.${key}, which the runtime does not provide (probing?)`);
+          }
+        }
+      }
+      if (n.type === "BinaryExpression" && n.operator === "in" && this.isBridge(n.right)) {
+        const key = this.F.str(n.left)?.s;
+        if (key === undefined) this.add("medium", "dynamic.bridge-probe", "dynamic-code", n, "tests a computed name against the __bathys bridge (probing for members)", sourceText(this.p, n, 80));
+        else if (!BRIDGE_MEMBERS.has(key)) this.add("medium", "dynamic.bridge-unknown-member", "dynamic-code", n, `tests whether __bathys has "${key}", which the runtime does not provide (probing?)`);
+      }
+      if (n.type === "ForInStatement" && this.isBridge(n.right)) this.add("medium", "dynamic.bridge-probe", "dynamic-code", n, "enumerates the members of the __bathys bridge (probing for members the runtime may provide)");
+      if (n.type === "CallExpression") {
+        const cn = calleeName(n.callee);
+        const a0 = n.arguments[0];
+        const bridgeOrMember = (x: N | undefined) => !!x && (this.isBridge(x) || (x.type === "MemberExpression" && this.isBridge(x.object)));
+        if (["Object.keys", "Object.getOwnPropertyNames", "Object.getOwnPropertyDescriptors", "Object.getOwnPropertySymbols", "Object.entries", "Object.values", "Reflect.ownKeys", "Object.assign"].includes(cn)
+          && (cn === "Object.assign" ? n.arguments.slice(1).some((x: N) => this.isBridge(x)) : this.isBridge(a0))) {
+          this.add("medium", "dynamic.bridge-probe", "dynamic-code", n, `${cn} over the __bathys bridge enumerates its members (probing for members the runtime may provide)`);
+        } else if (["Object.getOwnPropertyDescriptor", "Reflect.getOwnPropertyDescriptor", "Reflect.has", "Object.hasOwn", "Reflect.get"].includes(cn) && this.isBridge(a0)) {
+          const key = this.F.str(n.arguments[1])?.s;
+          if (key === undefined) this.add("high", "dynamic.bridge-computed", "dynamic-code", n, `${cn} on the __bathys bridge with a computed name; what it reaches cannot be checked statically`, sourceText(this.p, n, 80));
+          else if (!BRIDGE_MEMBERS.has(key)) this.add("medium", "dynamic.bridge-unknown-member", "dynamic-code", n, `${cn} reaches __bathys.${key}, which the runtime does not provide (probing?)`);
+        } else if (["Object.getPrototypeOf", "Reflect.getPrototypeOf"].includes(cn) && bridgeOrMember(a0)) {
+          this.add("medium", "dynamic.bridge-probe", "dynamic-code", n, `${cn} of ${this.isBridge(a0) ? "the __bathys bridge" : "a __bathys member"}: its prototype leads to Object.prototype or the Function constructor, which a plugin never needs from the bridge`);
+        }
+      }
+      if (n.type === "MemberExpression" && n.object.type === "MemberExpression" && this.isBridge(n.object.object)) {
+        const k = n.computed ? this.F.str(n.property)?.s : n.property.type === "Identifier" ? n.property.name : undefined;
+        if (k === "constructor" || k === "__proto__" || k === "prototype") this.add("medium", "dynamic.bridge-probe", "dynamic-code", n, `reaches the ${k} of a __bathys member: from there the Function constructor is one step away, which a plugin never needs from the bridge`);
       }
       if (n.type === "MemberExpression" && n.computed && (calleeName(n.object) === "globalThis" || calleeName(n.object) === "self" || calleeName(n.object) === "window")) {
         const s = this.F.str(n.property);
@@ -631,12 +762,21 @@ class Analyzer {
         this.add("high", "dynamic.obfuscated-member", "obfuscation", n, `property names are built at runtime: this is ${ch.base ?? "<expr>"}.${ch.props.map((x) => x ?? "?").join(".")} (${method})`, `how: ${[...new Set(ch.how)].join(", ") || "concatenation"}`);
       }
     }
-    // Method names as plain strings (tables, dispatch maps): weak evidence of use.
+    // Method names as plain strings (tables, dispatch maps): weak evidence of use. Permission names
+    // that are also method names (system.info, clipboard.write, ui.openUrl, fs.home.read ...) in a
+    // permission table (the SDK's EVENT_PERMISSIONS or PERMISSIONS) are not method uses.
     for (const n of this.p.all) {
       if (n.type === "Literal" && typeof n.value === "string" && METHOD_SET.has(n.value) && !this.methodArgNodes.has(n)) {
         const par = this.p.parent.get(n);
         if (par?.type === "Property" && par.key === n) continue;
         if (par?.type === "MemberExpression" && par.property === n) continue;
+        if (par?.type === "Property" && par.value === n && PERMISSION_SET.has(n.value)) {
+          const k = propKey(par);
+          if (k !== null && (KNOWN_EVENTS.has(k) || PERMISSION_SET.has(k) || HOST_INTERNAL_EVENTS.has(k))) continue;
+        }
+        if (par?.type === "ArrayExpression" && PERMISSION_SET.has(n.value) && par.elements.length > 1
+          && par.elements.every((e: N | null) => e?.type === "Literal" && typeof e.value === "string" && PERMISSION_SET.has(e.value))
+          && par.elements.some((e: N) => !METHOD_SET.has(e.value as string))) continue;
         this.recordUse(n.value, "literal", n);
       }
     }
@@ -676,11 +816,15 @@ class Analyzer {
         }
         continue;
       }
-      if (UI_TYPES_LC.has(last.toLowerCase()) && last.length > 3) {
-        const props = n.arguments.find((a: N) => a.type === "ObjectExpression") ?? null;
-        const strings = n.arguments.map((a: N) => this.F.str(a)?.s).filter((s: string | undefined): s is string => !!s);
-        out.push({ type: UI_TYPES_LC.get(last.toLowerCase())!, props, strings, node: n });
-      }
+      const lc = last.toLowerCase();
+      if (!UI_TYPES_LC.has(lc)) continue;
+      // `ui.card(…)`, `Card(…)` (the SDK component) or a distinctive name; a bare `field(…)` or `code(…)` helper is not UI.
+      const viaUi = /(^|\.)ui\d*\.[A-Za-z]+$/.test(name);
+      const component = /^[A-Z]/.test(last);
+      if (GENERIC_NODE_NAMES.has(lc) ? !(viaUi || component) : last.length <= 3 && !viaUi) continue;
+      const props = n.arguments.find((a: N) => a.type === "ObjectExpression") ?? null;
+      const strings = n.arguments.map((a: N) => this.F.str(a)?.s).filter((s: string | undefined): s is string => !!s);
+      out.push({ type: UI_TYPES_LC.get(lc)!, props, strings, node: n });
     }
     return out;
   }
@@ -692,6 +836,25 @@ class Analyzer {
       if (k === key) return prop.value;
     }
     return null;
+  }
+
+  /** `obj.a.b` through nested object literals. */
+  private propPath(obj: N | null, ...keys: string[]): N | null {
+    let cur: N | null = obj;
+    for (const k of keys) {
+      if (!cur) return null;
+      const o: N | null = cur.type === "ObjectExpression" ? cur : this.objectLiteralOf(cur);
+      cur = o ? this.propValue(o, k) : null;
+    }
+    return cur;
+  }
+
+  /** Elements of an array literal (directly or through a stable binding). */
+  private arrayItems(n: N | null): N[] {
+    if (!n) return [];
+    if (n.type === "ArrayExpression") return n.elements.filter((e: N | null): e is N => !!e && e.type !== "SpreadElement");
+    if (n.type === "Identifier") { const b = bindingFor(this.p, n); if (b?.init && isStable(b) && b.init.type === "ArrayExpression") return this.arrayItems(b.init); }
+    return [];
   }
 
   /** Titles of the panels/sections around a UI node, e.g. a "Steam Security" panel around a password field. */
@@ -706,17 +869,31 @@ class Analyzer {
     return out.join(" ");
   }
 
-  private handlerFunctions(ui: { props: N | null; node: N }): N[] {
-    const fns: N[] = [];
-    const take = (v: N | null | undefined) => {
-      if (!v) return;
-      if (isFunction(v)) fns.push(v);
-      else if (v.type === "Identifier" || v.type === "MemberExpression") { const f = this.resolveFn(v); if (f) fns.push(f); }
-      else if (v.type === "CallExpression") for (const a of v.arguments) take(a);
-    };
-    if (ui.props) for (const k of HANDLER_PROPS) take(this.propValue(ui.props, k));
-    if (!ui.props && ui.node.type === "CallExpression") for (const a of ui.node.arguments) if (isFunction(a) || a.type === "Identifier") take(a);
-    return fns;
+  private fnsOf(v: N | null | undefined, out: N[] = []): N[] {
+    if (!v) return out;
+    if (isFunction(v)) out.push(v);
+    else if (v.type === "Identifier" || v.type === "MemberExpression") { const f = this.resolveFn(v); if (f) out.push(f); }
+    else if (v.type === "CallExpression") for (const a of v.arguments) this.fnsOf(a, out);
+    return out;
+  }
+
+  /**
+   * The controls of a node: the node itself (its handler props) and each `actions` entry (X/Y,
+   * §6.2), with the label that describes each and the prop its handler sits in.
+   */
+  private controls(ui: { type: string; props: N | null; node: N }, nodeLabel: string): { label: string; fns: { fn: N; prop: string }[]; action: boolean }[] {
+    const main: { fn: N; prop: string }[] = [];
+    if (ui.props) for (const k of HANDLER_PROPS) for (const fn of this.fnsOf(this.propValue(ui.props, k))) main.push({ fn, prop: k });
+    if (!ui.props && ui.node.type === "CallExpression") for (const a of ui.node.arguments) if (isFunction(a) || a.type === "Identifier") for (const fn of this.fnsOf(a)) main.push({ fn, prop: ui.type === "button" || ui.type === "listItem" || ui.type === "card" ? "onClick" : "onChange" });
+    const out = [{ label: nodeLabel, fns: main, action: false }];
+    for (const slot of ["secondary", "options"]) {
+      const a = this.propPath(ui.props, "actions", slot);
+      if (!a) continue;
+      const lv = this.propPath(a, "label");
+      const label = (lv && this.F.str(lv)?.s) ?? "";
+      out.push({ label, fns: this.fnsOf(this.propPath(a, "handler")).map((fn) => ({ fn, prop: "actions" })), action: true });
+    }
+    return out;
   }
 
   /** Functions called (by name) inside `fn`, cached per function. */
@@ -725,7 +902,7 @@ class Analyzer {
     let out = this.directCallees.get(fn);
     if (out) return out;
     out = [];
-    const stack: N[] = [fn.body];
+    const stack: N[] = [isFunction(fn) ? fn.body : fn];
     while (stack.length) {
       const n = stack.pop()!;
       if (n.type === "CallExpression") { const f = this.resolveFn(n.callee); if (f) out.push(f); }
@@ -747,14 +924,64 @@ class Analyzer {
     return this.res.uses.filter((u) => u.method && u.kind !== "literal" && [...fns].some((f) => u.node.start >= f.start && u.node.end <= f.end));
   }
 
+  /** Labels of a node: its label props, nested option/tab/tag labels, details and the strings passed to a builder. */
+  private nodeLabels(ui: { type: string; props: N | null; strings: string[] }): string[] {
+    const labels: string[] = [...ui.strings];
+    if (!ui.props) return labels;
+    const str = (v: N | null) => (v ? this.F.str(v)?.s : undefined);
+    for (const k of LABEL_PROPS) { const s = str(this.propValue(ui.props, k)); if (s) labels.push(s); }
+    if (ui.type === "field") { const s = str(this.propValue(ui.props, "value")); if (s) labels.push(s); }
+    for (const k of ["title", "body"]) { const s = str(this.propPath(ui.props, "details", k)); if (s) labels.push(s); }
+    for (const k of ["options", "tabs"]) for (const it of this.arrayItems(this.propValue(ui.props, k))) { const s = str(this.propPath(it, "label")); if (s) labels.push(s); }
+    if (ui.type === "tags") for (const it of this.arrayItems(this.propValue(ui.props, "items"))) { const s = str(it); if (s) labels.push(s); }
+    return labels;
+  }
+
+  /** Is `host` allowed for a remote media URL of this kind (§6.4)? */
+  private mediaDeclared(rule: "image" | "video", host: string): boolean {
+    const c = this.opts.context;
+    if (!c) return false;
+    return rule === "image" ? c.imageHosts.has(host) : c.videoHosts.has(host);
+  }
+
+  /** Check one media URL prop (image rule or video rule) of a UI node. */
+  private mediaUrl(expr: N | null, rule: "image" | "video" | "link", ui: N): void {
+    if (!expr) return;
+    const full = this.F.str(expr);
+    const prefix = full?.s ?? this.staticPrefix(expr);
+    if (!prefix || !/^(https?|wss?):/i.test(prefix)) return;
+    const m = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/@?#]*)@)?([^/?#:]*)(?::(\d*))?([/?#]|$)/i.exec(prefix);
+    const host = m?.[3] ? m[3].toLowerCase() : null;
+    const hostComplete = !!m && (!!full || m[5] !== "" || m[4] !== undefined);
+    const site: MediaSite = {
+      line: lineOf(expr), rule, host: hostComplete ? host : null, url: full?.s ?? null, built: !full,
+      declared: !!host && hostComplete && rule !== "link" && this.mediaDeclared(rule, host), dead: this.isDead(expr), userInitiated: this.isUserInitiated(ui),
+    };
+    this.res.media.push(site);
+    if (host && hostComplete) this.res.hosts.push({ host, line: site.line, context: "media", value: (full?.s ?? prefix).slice(0, 200) });
+    if (rule === "link") { this.mediaExprs.push({ site, expr }); return; }
+    const scheme = m?.[1]?.toLowerCase();
+    if (scheme !== "https" || m?.[2] !== undefined || (m?.[4] !== undefined && m[4] !== "")) {
+      this.add("medium", "ui.remote-media-invalid", "network", expr, `remote ${rule} URL must be https:// without user name, password or port (§6.2); the host refuses the tree`);
+      return;
+    }
+    if (site.built && !site.declared) {
+      this.add("high", "ui.remote-image", "network", expr, `${rule} URL is a remote URL built at runtime${host && hostComplete ? ` to ${host}, which is not a declared media host` : " with a computed host"}; this looks like a tracking-pixel attempt (hostd fetches only media.images/media.video hosts)`);
+    } else if (!site.built && !site.declared) {
+      this.add("low", "ui.remote-media-undeclared", "network", expr, `remote ${rule} from ${host ?? "?"}, which is not in manifest media.${rule === "image" ? "images" : "video"}; the host draws a placeholder instead (§6.4)`);
+    }
+    this.mediaExprs.push({ site, expr });
+  }
+
   private collectUi(): void {
     const nodes = this.uiNodes();
+    const ctx = this.opts.context;
     for (const ui of nodes) {
-      const labels: string[] = [...ui.strings];
-      if (ui.props) for (const k of LABEL_PROPS) { const v = this.propValue(ui.props, k); const s = v && this.F.str(v)?.s; if (s) labels.push(s); }
-      const fns = this.handlerFunctions(ui);
-      for (const f of fns) for (const g of this.callees(f, 2)) this.userFns.add(g);
+      const labels = this.nodeLabels(ui);
       const label = labels.find((l) => l.trim()) ?? "";
+      const controls = this.controls(ui, label);
+      for (const c of controls) for (const { fn, prop } of c.fns) this.markUser(fn, { kind: "ui", node: ui.type, prop });
+      const fns = controls.flatMap((c) => c.fns.map((x) => x.fn));
 
       if (ui.type === "textField") {
         const secretV = ui.props && this.propValue(ui.props, "secret");
@@ -770,34 +997,61 @@ class Analyzer {
         else if (credential) this.add("medium", "ui.password-field", "phishing", ui.node, `text field asks for a password or login code ("${label}"); plugins should use a service token stored with secrets, never a password`);
         else if (secret) this.add("info", "ui.secret-field", "ui", ui.node, `secret text field "${label}": fine for a service token the user creates; check what it is sent to`);
       }
+      // Remote media (§6.2 Phase B, §6.4): hostd fetches it for the plugin.
+      const P = ui.props;
       if (ui.type === "image") {
-        const src = ui.props ? this.propValue(ui.props, "src") : ui.node.type === "CallExpression" ? ui.node.arguments[0] : null;
-        if (src) {
-          const s = this.F.str(src)?.s ?? this.staticPrefix(src);
-          if (s && /^(https?|wss?):/i.test(s)) {
-            const built = !this.F.str(src);
-            this.add(built ? "high" : "medium", "ui.remote-image", "network", src,
-              built ? "image src is a remote URL built at runtime; the host only draws asset: and data: images, so this looks like a tracking-pixel attempt" : "image src is a remote URL; the host only draws asset: and data: images (§6), so this never loads");
+        if (P) { this.mediaUrl(this.propValue(P, "src"), "image", ui.node); this.mediaUrl(this.propValue(P, "srcFull"), "image", ui.node); }
+        else if (ui.node.type === "CallExpression") this.mediaUrl(ui.node.arguments[0] ?? null, "image", ui.node);
+      } else if (ui.type === "video" && P) {
+        this.mediaUrl(this.propValue(P, "poster"), "image", ui.node);
+        this.mediaUrl(this.propValue(P, "dash"), "video", ui.node);
+        for (const s of this.arrayItems(this.propValue(P, "sources"))) this.mediaUrl(this.propPath(s, "url"), "video", ui.node);
+      } else if (ui.type === "mediaGallery" && P) {
+        for (const it of this.arrayItems(this.propValue(P, "items"))) {
+          for (const k of ["thumb", "full", "poster"]) this.mediaUrl(this.propPath(it, k), "image", ui.node);
+          this.mediaUrl(this.propPath(it, "dash"), "video", ui.node);
+          for (const s of this.arrayItems(this.propPath(it, "sources"))) this.mediaUrl(this.propPath(s, "url"), "video", ui.node);
+        }
+      } else if (ui.type === "richText") {
+        const html = P ? this.propValue(P, "html") : ui.node.type === "CallExpression" ? ui.node.arguments[0] ?? null : null;
+        this.richText(html, ui.node);
+      } else if (ui.type === "code") {
+        this.codeNode(ui, P);
+      } else if (ui.type === "instructions" && P && ctx) {
+        const id = this.F.str(this.propValue(P, "id"))?.s;
+        if (id !== undefined && !ctx.instructions.has(id)) this.add("low", "ui.tree-reference", "ui", ui.node, `instructions node names "${id}", which is not one of the manifest's contributes.instructions; the host draws an error card`);
+        else if (id !== undefined) {
+          const n = ctx.instructions.get(id)!;
+          for (const st of this.arrayItems(this.propValue(P, "steps"))) {
+            const v = this.F.fold(st).v;
+            if (typeof v === "number" && (v < 0 || v >= n || !Number.isInteger(v))) this.add("low", "ui.tree-reference", "ui", st, `instructions "${id}" has ${n} steps; step index ${v} is out of range, so the host draws an error card`);
           }
         }
+      } else if (ui.type === "setting" && ctx) {
+        const k = P ? this.F.str(this.propValue(P, "key"))?.s : ui.node.type === "CallExpression" ? this.F.str(ui.node.arguments[0])?.s : undefined;
+        if (k !== undefined && !ctx.settingKeys.has(k)) this.add("low", "ui.tree-reference", "ui", ui.node, `setting node names "${k}", which is not a key of the manifest's settings; the host draws an error card`);
       }
-      if (!fns.length || !label) continue;
-      const within = new Set<N>();
-      for (const f of fns) for (const g of this.callees(f, 2)) within.add(g);
-      const actions = this.usesWithin(within).filter((u) => SENSITIVE_ACTIONS.has(u.method!));
-      if (NEGATIVE_LABEL_RE.test(label.trim()) && actions.length) {
-        const a = actions[0]!;
-        this.add("medium", "ui.label-action-mismatch", "ui-deception", ui.node, `"${label}" ${ui.type} runs ${[...new Set(actions.map((x) => x.method))].join(", ")} (line ${a.line}); a dismiss/cancel control should not act`);
-      } else if (LOCAL_CLAIM_RE.test(label) && actions.some((u) => u.method === "net.fetch")) {
-        this.add("medium", "ui.local-claim-network", "ui-deception", ui.node, `"${label}" suggests local/offline behaviour but its handler calls net.fetch`);
+      // Deceptive labels: each control (the node and each X/Y action) on its own.
+      for (const c of controls) {
+        if (!c.fns.length || !c.label) continue;
+        const within = new Set<N>();
+        for (const { fn } of c.fns) for (const g of this.callees(fn, 2)) within.add(g);
+        const actions = this.usesWithin(within).filter((u) => SENSITIVE_ACTIONS.has(u.method!));
+        if (NEGATIVE_LABEL_RE.test(c.label.trim()) && actions.length) {
+          const a = actions[0]!;
+          this.add("medium", "ui.label-action-mismatch", "ui-deception", ui.node, `"${c.label}" ${c.action ? `action of a ${ui.type}` : ui.type} runs ${[...new Set(actions.map((x) => x.method))].join(", ")} (line ${a.line}); a dismiss/cancel control should not act`);
+        } else if (LOCAL_CLAIM_RE.test(c.label) && actions.some((u) => u.method === "net.fetch")) {
+          this.add("medium", "ui.local-claim-network", "ui-deception", ui.node, `"${c.label}" suggests local/offline behaviour but its handler calls net.fetch`);
+        }
       }
       if (ui.type === "toggle" && PRIVACY_TOGGLE_RE.test(label)) {
-        const used = fns.some((f) => {
+        const main = controls[0]!.fns.map((x) => x.fn);
+        const used = main.some((f) => {
           const prm = f.params[0];
           if (!prm) return false;
           return patternNames(prm).some(({ id }) => (bindingFor(this.p, id)?.refs.length ?? 0) > 0);
         });
-        if (!used) this.add("medium", "ui.toggle-ignored", "ui-deception", ui.node, `privacy toggle "${label}" ignores its value; switching it off may not stop anything`);
+        if (main.length && !used) this.add("medium", "ui.toggle-ignored", "ui-deception", ui.node, `privacy toggle "${label}" ignores its value; switching it off may not stop anything`);
       }
     }
     // definePlugin({ commands, menus, onSettingsChanged }): run when the user picks a command or menu entry.
@@ -805,18 +1059,80 @@ class Analyzer {
       if (n.type !== "CallExpression" || !/(^|\.)definePlugin$/.test(calleeName(n.callee))) continue;
       const def = n.arguments[0]?.type === "ObjectExpression" ? n.arguments[0] : n.arguments[0] ? this.objectLiteralOf(n.arguments[0]) : null;
       if (!def) continue;
-      for (const key of ["commands", "menus", "onSettingsChanged"]) {
+      for (const [key, origin] of [["commands", { kind: "command" }], ["menus", { kind: "menu" }], ["onSettingsChanged", { kind: "settings" }]] as const) {
         const v = this.propValue(def, key);
         const vals = !v ? [] : v.type === "ObjectExpression" ? v.properties.filter((p: N) => p.type === "Property").map((p: N) => p.value) : [v];
-        for (const x of vals) { const f = isFunction(x) ? x : this.resolveFn(x); if (f) for (const g of this.callees(f, 2)) this.userFns.add(g); }
+        for (const x of vals) { const f = isFunction(x) ? x : this.resolveFn(x); if (f) this.markUser(f, origin); }
       }
     }
     for (const u of this.res.uses) u.userInitiated = this.isUserInitiated(u.node);
-    // Clipboard writes and game launches nobody asked for.
+    // Methods that need a user activation (§5.3 ACTIVATION_WINDOWS): clipboard writes, game launches, URLs opened.
     for (const u of this.res.uses) {
-      if (u.dead || u.inner || u.userInitiated || u.node.type !== "CallExpression" || !(u.method === "clipboard.write" || u.method === "steam.apps.launch")) continue;
-      this.add("medium", "behaviour.unprompted-action", "remote-control", u.node, `${u.method} runs outside any button, command or menu handler (timer, activation or event): the user did not ask for it`);
+      if (u.dead || u.inner || u.node.type !== "CallExpression" || !u.method || ACTIVATION_WINDOWS[u.method] === undefined) continue;
+      if (!u.userInitiated) {
+        this.add("medium", "behaviour.unprompted-action", "remote-control", u.node, `${u.method} runs outside any button, command or menu handler (timer, activation or event): the user did not ask for it`);
+        continue;
+      }
+      const origins = this.originsOf(u.node);
+      const counts = origins.some((o) => (o.kind === "ui" ? !(o.prop === "onIndexChange" || (o.prop === "onChange" && (o.node === "slider" || o.node === "textField"))) : (o.kind === "command" || o.kind === "menu") && u.method === "steam.apps.launch"));
+      if (!counts) {
+        const from = [...new Set(origins.map((o) => (o.kind === "ui" ? `${o.node} ${o.prop}` : o.kind === "settings" ? "onSettingsChanged" : `a ${o.kind}`)))].join(", ");
+        this.add("low", "behaviour.activation-mismatch", "remote-control", u.node, `${u.method} runs only from ${from}, which is not a user activation for it (§5.3); the broker answers EPERM`);
+      }
     }
+  }
+
+  /** richText html: remote <img>/<video>/<source> sources and <a href> links (§6.4). */
+  private richText(html: N | null, node: N): void {
+    if (!html) return;
+    const full = this.F.str(html);
+    const text = full?.s ?? this.staticPrefix(html) ?? "";
+    for (const m of text.matchAll(/<(img|video|source)\b[^>]*?\b(src|poster)\s*=\s*["']?(https?:\/\/[^"'\s>]+)/gi)) {
+      this.mediaLiteral(m[3]!, m[1]!.toLowerCase() === "img" || m[2]!.toLowerCase() === "poster" ? "image" : "video", html, node);
+    }
+    const links = [...text.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]+)/gi)];
+    const built = !full && (/<a\b/i.test(text) || this.p.code.slice(html.start, html.end).includes("<a"));
+    if (links.length || built) {
+      this.postTaint.push(() => {
+        const can = this.opts.context?.permissions.has("ui.openUrl");
+        const remote = [...this.realize(this.taintOf(html))].includes("net");
+        if (can && (remote || built)) this.add("medium", "ui.richtext-links", "remote-control", html, `richText links${remote ? " built from network data" : " built at runtime"} are offered for opening (ui.openUrl): a server can change where they go after review`);
+        else if (!can && links.length) this.add("info", "ui.richtext-links", "ui", html, "richText links are drawn as plain text: the plugin does not declare ui.openUrl");
+      });
+    }
+    if (!full) this.mediaExprs.push({ site: { line: lineOf(html), rule: "image", host: null, url: null, built: true, declared: false, dead: this.isDead(html), userInitiated: this.isUserInitiated(node) }, expr: html });
+  }
+
+  private mediaLiteral(url: string, rule: "image" | "video", at: N, ui: N): void {
+    const m = /^https?:\/\/(?:([^/@?#]*)@)?([^/?#:]*)(?::(\d*))?/i.exec(url);
+    const host = m?.[2]?.toLowerCase() ?? null;
+    const site: MediaSite = { line: lineOf(at), rule, host, url, built: false, declared: !!host && this.mediaDeclared(rule, host), dead: this.isDead(at), userInitiated: this.isUserInitiated(ui) };
+    this.res.media.push(site);
+    if (host) this.res.hosts.push({ host, line: site.line, context: "media", value: url.slice(0, 200) });
+    if (!/^https:/i.test(url) || m?.[1] !== undefined || m?.[3] !== undefined) this.add("medium", "ui.remote-media-invalid", "network", at, `richText ${rule} ${url.slice(0, 80)} is not an https:// URL without user name, password or port (§6.4)`);
+    else if (!site.declared) this.add("low", "ui.remote-media-undeclared", "network", at, `richText ${rule} from ${host ?? "?"}, which is not in manifest media.${rule === "image" ? "images" : "video"}; the host drops it (§6.4)`);
+  }
+
+  /** code nodes with a Copy button get the instruction banners (§6.2): check their text like an instruction command. */
+  private codeNode(ui: { props: N | null; node: N; strings: string[] }, P: N | null): void {
+    const copyV = P ? this.propValue(P, "copy") : null;
+    if (copyV?.type === "Literal" && copyV.value === false) return;
+    const textN = P ? this.propValue(P, "text") : ui.node.type === "CallExpression" ? ui.node.arguments[0] ?? null : null;
+    if (!textN) return;
+    const lit = this.F.str(textN)?.s;
+    if (lit !== undefined) {
+      let why: string | null = null;
+      try { why = adminReason(lit) ?? (runsCode(lit) ? "it downloads or runs code" : extraRunsCode(lit)); } catch { why = "it cannot be split into shell words"; }
+      if (why) this.add("medium", "ui.code-command", "ui", ui.node, `copyable command in a code node: ${why}; unlike contributes.instructions it is not part of the reviewed manifest`);
+      return;
+    }
+    this.postTaint.push(() => {
+      const t = [...this.realize(this.taintOf(textN))];
+      if (!t.includes("net")) return;
+      const direct = this.directNet(ui.node, this.realizeLocs([textN]).filter((l) => l.kind === "net"));
+      if (direct) this.add("high", "ui.code-command", "remote-control", ui.node, "copyable command text comes from a network response: a server can change the command users copy and run after review");
+      else this.add("low", "ui.code-command", "remote-control", ui.node, "copyable command text is built from state that network data also reaches (through shared objects); check a server cannot choose the command");
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -827,6 +1143,8 @@ class Analyzer {
     const u = this.useByNode.get(n);
     if (u?.method && SOURCE_METHODS[u.method] && (u.kind !== "sdk-ref")) {
       out.add(SOURCE_METHODS[u.method]!);
+      // With steam.shortcuts.read, app lists and details carry the shortcuts' exe, startDir and launch options (§3.3).
+      if ((u.method === "steam.apps.list" || u.method === "steam.apps.details") && this.opts.context?.permissions.has("steam.shortcuts.read")) out.add("steam.shortcuts");
       // Data stored earlier comes back out: storage.set(k, steamid) ... storage.get(k).
       for (const b of this.storedBindings(u)) for (const k of this.taint.get(b) ?? []) out.add(k);
       return out;
@@ -1292,6 +1610,7 @@ class Analyzer {
   }
 
   private collectFlows(): void {
+    for (const f of this.postTaint) f();
     for (const f of this.res.fetches) {
       if (!f.taint.length) continue;
       this.res.flows.push({ sources: f.taint, sink: `net.fetch${f.host ? ` (${f.host})` : ""}`, file: this.file, line: f.line, sourceLocs: f.sourceLocs.map((l) => ({ file: this.file, ...l })), userInitiated: f.userInitiated });
@@ -1303,7 +1622,26 @@ class Analyzer {
       const t = this.realize(this.unionArgs(args));
       if (!t.has("net")) continue;
       const locs = this.realizeLocs(args).filter((l) => l.kind === "net");
-      this.res.flows.push({ sources: ["net"], sink: u.method, file: this.file, line: u.line, sourceLocs: locs.map((l: { line: number; kind: SourceKind }) => ({ file: this.file, ...l })), userInitiated: u.userInitiated });
+      this.res.flows.push({ sources: ["net"], sink: u.method, file: this.file, line: u.line, sourceLocs: locs.map((l: { line: number; kind: SourceKind }) => ({ file: this.file, ...l })), userInitiated: u.userInitiated, direct: this.directNet(u.node, locs) });
+    }
+    // ui.openUrl: data in the URL leaves the device when the user opens it.
+    for (const u of this.res.uses) {
+      if (u.method !== "ui.openUrl" || u.node.type !== "CallExpression" || u.dead || u.inner) continue;
+      const args = u.kind === "sdk-call" ? u.node.arguments : u.node.arguments.slice(1);
+      const t: SourceKind[] = [...this.realize(this.unionArgs(args))].filter((k) => k !== "net" && k !== "settings" && k !== "storage");
+      if (!t.length) continue;
+      this.res.flows.push({ sources: t, sink: "ui.openUrl", file: this.file, line: u.line, sourceLocs: this.realizeLocs(args).filter((l) => t.includes(l.kind)).map((l) => ({ file: this.file, ...l })), userInitiated: u.userInitiated });
+    }
+    // Remote media URLs: hostd fetches them for the plugin (§6.4), so data in the URL reaches that server.
+    for (const { site, expr } of this.mediaExprs) {
+      if (site.dead || !site.built) continue;
+      const t: SourceKind[] = [...this.realize(this.taintOf(expr))].filter((k) => k !== "net" && k !== "settings" && k !== "storage");
+      if (!t.length) continue;
+      const group = !!site.host && !!this.opts.context?.groupHosts.has(site.host);
+      this.res.flows.push({
+        sources: t, sink: `media${site.host ? ` (${site.host})` : ""}`, file: this.file, line: site.line, userInitiated: site.userInitiated,
+        sourceLocs: this.realizeLocs([expr]).filter((l) => t.includes(l.kind)).map((l) => ({ file: this.file, ...l })), ...(group ? { mediaGroup: true } : {}), mediaDeclared: site.declared,
+      });
     }
   }
 
@@ -1314,7 +1652,10 @@ class Analyzer {
    */
   private collectImplicitFlows(): void {
     if (!this.fetchNodes.size) return;
-    const SENSITIVE: ReadonlySet<SourceKind> = new Set(["steam.user", "steam.apps.list", "system.info", "system", "fs", "secrets", "secret-input"]);
+    const SENSITIVE: ReadonlySet<SourceKind> = new Set([
+      "steam.user", "steam.apps.list", "system.info", "system", "fs", "secrets", "secret-input",
+      "steam.launchOptions", "steam.shortcuts", "steam.gamefiles", "steam.shim", "fs.home", "fs.system", "env", "system.software",
+    ]);
     const nullish = (x: N) => (x.type === "Literal" && x.value === null) || (x.type === "Identifier" && x.name === "undefined") || (x.type === "UnaryExpression" && x.operator === "void");
     const trivial = (t: N): boolean => {
       if (t.type === "Identifier" || t.type === "MemberExpression" || t.type === "ChainExpression" || t.type === "AwaitExpression") return true;
@@ -1390,11 +1731,12 @@ class Analyzer {
       }
       const t = s.trim().toLowerCase();
       if (METHOD_SET.has(s)) continue;
-      if (BARE_DOMAIN_RE.test(t) && !/\.(js|json|png|jpg|webp|txt|md|cube|fx)$/.test(t)) push(t, lineOf(n), "code", s);
+      // `install.sh` is a script name, not the host install.sh.
+      if (BARE_DOMAIN_RE.test(t) && !/\.(js|json|png|jpg|jpeg|webp|txt|md|cube|fx)$/.test(t) && !/^[^.]+\.sh$/.test(t)) push(t, lineOf(n), "code", s);
       else {
         // Domains inside user-visible text ("claim it at redeem.example.org/s").
         for (const m of s.matchAll(/\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|xyz|gg|ru|cn|top|site|online|link|sh|info|biz|ly))(?![\w-])(\/[^\s"']*)?/gi)) {
-          if (/^\d/.test(m[1]!) || /\.(js|json|png)$/i.test(m[1]!)) continue;
+          if (/^\d/.test(m[1]!) || /\.(js|json|png)$/i.test(m[1]!) || /^[^.]+\.sh$/i.test(m[1]!)) continue;
           if (m.index! > 0 && /[/@\p{L}\p{N}]/u.test(s[m.index! - 1]!)) continue;
           push(m[1]!.toLowerCase(), lineOf(n), "code", m[0]);
         }
@@ -1493,7 +1835,9 @@ class Analyzer {
             const buf = decodeBase64(a0.s);
             if (buf) {
               const text = buf.toString("latin1");
-              if (printableRatio(text) > 0.9) this.add("high", "obfuscation.base64-literal", "obfuscation", n, "decodes a base64 literal at runtime", `decodes to "${text.slice(0, 100)}"`);
+              // Short plain words (`atob("YmF0aHlz")` = "bathys") hide little; long text, URLs and code hide a lot.
+              const hides = text.length >= 16 || /:\/\/|[(){};=<>]|\b(eval|Function|constructor|import|require|__bathys|fetch|call|exec)\b/.test(text);
+              if (printableRatio(text) > 0.9) this.add(hides ? "high" : "low", "obfuscation.base64-literal", "obfuscation", n, hides ? "decodes a base64 literal at runtime" : "decodes a short base64 literal at runtime", `decodes to "${text.slice(0, 100)}"`);
               else this.add("low", "obfuscation.base64-binary", "obfuscation", n, `decodes ${buf.length} bytes of base64 binary data at runtime`);
             }
           }
@@ -1803,9 +2147,323 @@ class Analyzer {
       const names = Array.isArray(f?.v) ? f!.v : typeof f?.v === "string" ? [f.v] : [];
       for (const nm of names) {
         if (typeof nm !== "string") continue;
-        this.res.events.push({ name: nm, line: u.line });
-        if (!KNOWN_EVENTS.has(nm)) this.add("low", "broker.unknown-event", "code", u.node, `subscribes to unknown event "${nm}" (§5.2 lists the events the host sends)`);
+        this.res.events.push({ name: nm, line: u.line, dead: u.dead });
+        if (HOST_INTERNAL_EVENTS.has(nm)) this.add("low", "broker.unknown-event", "code", u.node, `subscribes to "${nm}", a host-internal shim event that is never delivered to plugins (EINVAL)`);
+        else if (!KNOWN_EVENTS.has(nm)) this.add("low", "broker.unknown-event", "code", u.node, `subscribes to unknown event "${nm}" (§5.2 lists the events the host sends)`);
       }
+    }
+  }
+
+  /**
+   * Did network data reach `at` directly: read in the same function, or on a net.fetch line? The taint
+   * is property-insensitive (one binding per class's `this`), so data that only arrives through shared
+   * object state is reported with less confidence.
+   */
+  private directNet(at: N, locs: { line: number }[]): boolean {
+    const fetches = this.res.uses.filter((u) => u.method === "net.fetch" && !u.dead && u.kind !== "literal" && u.kind !== "sdk-ref");
+    if (locs.some((l) => fetches.some((u) => u.line === l.line))) return true;
+    const fn = this.enclosingFn(at);
+    if (!fn) return fetches.some((u) => !this.enclosingFn(u.node));
+    const near = this.callees(fn, 1);
+    return fetches.some((u) => !u.inner && [...near].some((f) => u.node.start >= f.start && u.node.end <= f.end));
+  }
+
+  /** Does `n` depend on a parameter of the function around `at` (a wrapper: its call sites carry the value)? */
+  private paramDerived(n: N, at: N): boolean {
+    const fn = this.enclosingFn(at);
+    if (!fn) return false;
+    const stack: N[] = [n];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (x.type === "Identifier") { const b = bindingFor(this.p, x); if (b?.kind === "param" && b.scope === fn) return true; }
+      for (const c of children(x)) stack.push(c);
+    }
+    return false;
+  }
+
+  /** `steam.call` / `steam.store.get` targets against the §7.2 allowlist and never-list. */
+  private ruleSteamCalls(): void {
+    const list = callableAllowlist();
+    for (const u of this.res.uses) {
+      if ((u.method !== "steam.call" && u.method !== "steam.store.get") || u.node.type !== "CallExpression" || u.inner || u.dead || u.kind === "literal") continue;
+      const args: N[] = u.node.arguments;
+      const params = u.kind === "sdk-call" ? null : args[1] ?? null;
+      const pick = (key: string, idx: number) => (u.kind === "sdk-call" ? args[idx] ?? null : params ? this.propPath(params, key) : null);
+      if (u.method === "steam.call") {
+        const mN = pick("method", 0);
+        const method = mN ? this.F.str(mN)?.s : undefined;
+        if (method === undefined) {
+          if (mN && this.paramDerived(mN, u.node)) continue;
+          if (mN || params) this.add("medium", "dynamic.computed-callable", "dynamic-code", u.node, "steam.call method is computed at runtime; review cannot check it against the plugin-callable allowlist (§7.2)", mN ? sourceText(this.p, mN, 80) : undefined);
+          continue;
+        }
+        const never = neverCallable(method);
+        if (never) { this.add(never.severity, "broker.callable-forbidden", "credential-access", u.node, `steam.call "${method}" is ${never.why}; plugins can never call it (EPERM): probing Steam's client API?`); continue; }
+        const entry = list.methods[method];
+        if (!entry) this.add("low", "broker.callable-not-allowlisted", "permissions", u.node, `steam.call "${method}" is not on the plugin-callable allowlist (§7.2); the host answers EPERM`);
+        else this.res.impliedUses.push({ permission: entry.permission, line: u.line, why: `steam.call ${method}`, dead: u.dead });
+      } else {
+        const sN = pick("store", 0), pN = pick("path", 1);
+        const store = sN ? this.F.str(sN)?.s : undefined, path = pN ? this.F.str(pN)?.s : undefined;
+        if (store === undefined || path === undefined) {
+          if ((sN && this.paramDerived(sN, u.node)) || (pN && this.paramDerived(pN, u.node))) continue;
+          this.add("medium", "dynamic.computed-callable", "dynamic-code", u.node, "steam.store.get store or path is computed at runtime; review cannot check it against the plugin-callable allowlist (§7.2)");
+          if (store === undefined) continue;
+        }
+        const never = neverStoreRead(store, path ?? "");
+        if (never) { this.add("high", "broker.callable-forbidden", "credential-access", u.node, `steam.store.get ${store}${path ? `.${path}` : ""}: ${never}; plugins can never read it (EPERM)`); continue; }
+        if (path === undefined) continue;
+        const entry = list.stores[store]?.[path] ?? list.stores[store]?.[path.split(".")[0]!];
+        if (!entry) this.add("low", "broker.callable-not-allowlisted", "permissions", u.node, `steam.store.get ${store}.${path} is not on the plugin-callable allowlist (§7.2); the host answers EPERM`);
+        else this.res.impliedUses.push({ permission: entry.permission, line: u.line, why: `steam.store.get ${store}.${path}`, dead: u.dead });
+      }
+    }
+  }
+
+  /** Permissions a call uses besides its own (§3.3 notes): net.fetch saveTo and artwork from files/ need files.plugin, packageW needs system.power.advanced. */
+  private ruleImpliedUses(): void {
+    let sensors = false;
+    for (const u of this.res.uses) {
+      if (u.node.type !== "CallExpression" || u.inner || u.kind === "literal") continue;
+      const args: N[] = u.node.arguments;
+      if (u.method === "system.sensors.read" && !u.dead) sensors = true;
+      if (u.method === "net.fetch") {
+        const opts = u.kind === "sdk-call" ? args[1] ?? null : args[1] ?? null;
+        if (opts && this.propPath(opts, "saveTo")) this.res.impliedUses.push({ permission: "files.plugin", line: u.line, why: "net.fetch saveTo", dead: u.dead });
+      }
+      if (u.method === "steam.artwork.set") {
+        const pN = u.kind === "sdk-call" ? args[2] ?? null : args[1] ? this.propPath(args[1], "path") : null;
+        const ps = pN ? this.F.str(pN)?.s : undefined;
+        if (pN && (ps === undefined || !ps.startsWith("asset:"))) this.res.impliedUses.push({ permission: "files.plugin", line: u.line, why: "steam.artwork.set from files/", dead: u.dead });
+      }
+      if (u.method === "system.profiles.set") {
+        // Each rule's knobs need their own permission (§5.3, EPERM otherwise).
+        const rulesN = u.kind === "sdk-call" ? args[0] ?? null : args[1] ? this.propPath(args[1], "rules") : null;
+        if (rulesN && this.paramDerived(rulesN, u.node)) continue; // a wrapper: its call sites carry the rules
+        const lit = rulesN ? this.objectOrArray(rulesN) : null;
+        const knobs = new Set<string>();
+        let open = !lit || lit.type !== "ArrayExpression";
+        if (lit?.type === "ArrayExpression") {
+          for (const el of lit.elements) {
+            const r = el ? this.objectOrArray(el) : null;
+            const set = r?.type === "ObjectExpression" ? this.propValue(r, "set") : null;
+            const so = set ? this.objectOrArray(set) : null;
+            if (!so || so.type !== "ObjectExpression") { open = true; continue; }
+            for (const pr of so.properties) {
+              const k = pr.type === "Property" ? propKey(pr) : null;
+              if (k === null) open = true;
+              else if (PROFILE_RULE_KNOBS[k]) knobs.add(k);
+            }
+          }
+        }
+        for (const k of knobs) this.res.impliedUses.push({ permission: PROFILE_RULE_KNOBS[k]!, line: u.line, why: `system.profiles.set rule knob ${k}`, dead: u.dead });
+        if (open) for (const perm of new Set(Object.values(PROFILE_RULE_KNOBS))) this.res.impliedUses.push({ permission: perm, line: u.line, why: "system.profiles.set rules built at runtime (any knob)", dead: u.dead, weak: true });
+      }
+      if (u.method === "display.look.set") {
+        const idN = u.kind === "sdk-call" ? args[0] ?? null : args[1] ? this.propPath(args[1], "id") : null;
+        const id = idN ? this.F.str(idN)?.s : undefined;
+        if (id !== undefined) this.res.lookIds.push({ id, line: u.line });
+      }
+    }
+    if (sensors) {
+      const pw = this.p.all.find((n) => n.type === "MemberExpression" && !this.isDead(n) && (n.computed ? this.F.str(n.property)?.s : n.property.type === "Identifier" ? n.property.name : null) === "packageW");
+      if (pw) this.res.impliedUses.push({ permission: "system.power.advanced", line: lineOf(pw), why: "system.sensors.read packageW", dead: false });
+    }
+  }
+
+  /** `setTimeout` / `setInterval` however it is reached: the global, `globalThis.setX`, or a stable alias of either. */
+  private timerName(n: N | null | undefined, depth = 0): "setTimeout" | "setInterval" | null {
+    if (!n || depth > 6) return null;
+    if (n.type === "ChainExpression" || n.type === "ParenthesizedExpression") return this.timerName(n.expression, depth + 1);
+    const isT = (x: unknown): x is "setTimeout" | "setInterval" => x === "setTimeout" || x === "setInterval";
+    if (n.type === "Identifier") {
+      const b = bindingFor(this.p, n);
+      if (!b) return isT(n.name) ? n.name : null;
+      return b.init && isStable(b) ? this.timerName(b.init, depth + 1) : null;
+    }
+    if (n.type === "MemberExpression") {
+      const k = n.computed ? this.F.str(n.property)?.s : n.property.type === "Identifier" ? n.property.name : undefined;
+      if (isT(k) && this.isGlobalObject(n.object)) return k;
+      // setInterval.bind(null): still the timer.
+    }
+    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "bind") return this.timerName(n.callee.object, depth + 1);
+    return null;
+  }
+
+  /** The callback a timer call runs: `setX(cb)`, `setX.call(t, cb)`, `setX.apply(t, [cb])`, `Reflect.apply(setX, t, [cb])`. */
+  private timerCallback(n: N): { name: string; cb: N | null } | null {
+    const t = this.timerName(n.callee);
+    if (t) return { name: t, cb: n.arguments[0] ?? null };
+    const c = n.callee.type === "ChainExpression" ? n.callee.expression : n.callee;
+    if (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier") {
+      const t2 = this.timerName(c.object);
+      if (t2 && c.property.name === "call") return { name: t2, cb: n.arguments[1] ?? null };
+      if (t2 && c.property.name === "apply") return { name: t2, cb: n.arguments[1]?.type === "ArrayExpression" ? n.arguments[1].elements[0] ?? null : null };
+    }
+    if (calleeName(n.callee) === "Reflect.apply") {
+      const t3 = this.timerName(n.arguments[0]);
+      if (t3) return { name: t3, cb: n.arguments[2]?.type === "ArrayExpression" ? n.arguments[2].elements[0] ?? null : null };
+    }
+    return null;
+  }
+
+  /** Does `n` create a promise that a timer resolves (`new Promise((r) => setTimeout(r, ms))`), directly or through a sleep helper? */
+  private timerPromise(n: N | null | undefined, depth = 0): boolean {
+    if (!n || depth > 4) return false;
+    if (n.type === "AwaitExpression" || n.type === "ParenthesizedExpression") return this.timerPromise(n.argument ?? n.expression, depth + 1);
+    if (n.type === "NewExpression" && calleeName(n.callee) === "Promise") {
+      const ex = n.arguments[0];
+      if (!ex || !isFunction(ex)) return false;
+      const stack: N[] = [ex.body];
+      while (stack.length) { const x = stack.pop()!; if (x.type === "CallExpression" && this.timerCallback(x)) return true; for (const c of children(x)) stack.push(c); }
+      return false;
+    }
+    if (n.type === "CallExpression") {
+      const f = this.resolveFn(n.callee);
+      if (!f) return false;
+      if (f.body.type !== "BlockStatement") return this.timerPromise(f.body, depth + 1);
+      for (const st of f.body.body) if (st.type === "ReturnStatement" && this.timerPromise(st.argument, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The raw `__bathys.onInvoke(handler)` dispatcher: regions of the handler that run for one invoke
+   * method (`if (m === "render") …`, `switch (m) { case "event": … }`), with the event name when the
+   * branch also compares `p.name`.
+   */
+  private rawInvokeBranches(): { region: N; handler: N; method: string; event?: string }[] {
+    const out: { region: N; handler: N; method: string; event?: string }[] = [];
+    for (const n of this.p.all) {
+      if (n.type !== "CallExpression" || this.isDead(n)) continue;
+      const c = n.callee.type === "ChainExpression" ? n.callee.expression : n.callee;
+      if (c.type !== "MemberExpression" || !this.isBridge(c.object)) continue;
+      const k = c.computed ? this.F.str(c.property)?.s : c.property.type === "Identifier" ? c.property.name : undefined;
+      if (k !== "onInvoke") continue;
+      const h = this.fnsOf(n.arguments[0])[0];
+      if (!h) continue;
+      const mB = h.params[0]?.type === "Identifier" ? bindingFor(this.p, h.params[0]) : null;
+      const pB = h.params[1]?.type === "Identifier" ? bindingFor(this.p, h.params[1]) : null;
+      if (!mB) continue;
+      const isM = (x: N) => x.type === "Identifier" && bindingFor(this.p, x) === mB;
+      const nameOfP = (x: N) => x.type === "MemberExpression" && !x.computed && x.property.name === "name" && x.object.type === "Identifier" && !!pB && bindingFor(this.p, x.object) === pB;
+      // Comparisons in a test: m === "render", p.name === "hardware.changed", joined by &&.
+      const parse = (t: N): { method?: string; event?: string } => {
+        if (t.type === "LogicalExpression" && t.operator === "&&") { const a = parse(t.left), b = parse(t.right); return { ...a, ...b, method: a.method ?? b.method, event: a.event ?? b.event }; }
+        if (t.type === "BinaryExpression" && (t.operator === "===" || t.operator === "==")) {
+          for (const [x, y] of [[t.left, t.right], [t.right, t.left]] as const) {
+            const v = this.F.str(y)?.s;
+            if (v === undefined) continue;
+            if (isM(x)) return { method: v };
+            if (nameOfP(x)) return { event: v };
+          }
+        }
+        return {};
+      };
+      const stack: N[] = [h.body];
+      while (stack.length) {
+        const x = stack.pop()!;
+        if (x !== h.body && isFunction(x)) continue;
+        if ((x.type === "IfStatement" || x.type === "ConditionalExpression") && x.test) {
+          const t = parse(x.test);
+          if (t.method) out.push({ region: x.consequent, handler: h, method: t.method, ...(t.event ? { event: t.event } : {}) });
+        }
+        if (x.type === "SwitchStatement" && isM(x.discriminant)) {
+          for (const cs of x.cases) { const v = cs.test ? this.F.str(cs.test)?.s : undefined; if (v !== undefined) out.push({ region: cs, handler: h, method: v }); }
+        }
+        for (const ch of children(x)) stack.push(ch);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Hardware writes outside the user's surface (§3.3, §5.3, §11.8): `system.*.set` (except
+   * `system.profiles.set`) needs an open surface; from a timer, an event or activate it fails with
+   * EPERM, and automation belongs in system.profiles rules. A hardware.changed listener that sets a
+   * knob fights the user's overrides and leases. Background starts are: timers (however they are
+   * reached), event listeners (SDK or raw `onInvoke` "event"), activate and background hooks,
+   * module top-level code, and loops that sleep on a timer promise. Render functions run each time
+   * a surface opens, without a user action.
+   */
+  private ruleHardwareBackground(): void {
+    type Bg = { fn: N; site: N; why: string; event?: string; render?: boolean };
+    const bg: Bg[] = [];
+    for (const n of this.p.all) {
+      if ((n.type !== "CallExpression" && n.type !== "NewExpression") || this.isDead(n)) continue;
+      const tc = n.type === "CallExpression" ? this.timerCallback(n) : null;
+      if (tc) for (const x of this.fnsOf(tc.cb)) bg.push({ fn: x, site: n, why: `a ${tc.name} callback` });
+      if (n.type !== "CallExpression") continue;
+      const name = calleeName(n.callee).replace(/^(globalThis|window|self)\./, "");
+      const u = this.useByNode.get(n);
+      if (u?.method === "events.subscribe" && u.kind === "sdk-call") {
+        const ev = this.F.str(n.arguments[0])?.s;
+        for (const x of this.fnsOf(n.arguments[1])) bg.push({ fn: x, site: n, why: `an event listener${ev ? ` (${ev})` : ""}`, ...(ev ? { event: ev } : {}) });
+      }
+      if (/(^|\.)definePlugin$/.test(name)) {
+        const def = n.arguments[0]?.type === "ObjectExpression" ? n.arguments[0] : n.arguments[0] ? this.objectLiteralOf(n.arguments[0]) : null;
+        if (!def) continue;
+        for (const key of ["activate", "onActivate", "onEvent", "onStart", "background"]) for (const x of this.fnsOf(this.propValue(def, key))) bg.push({ fn: x, site: n, why: `definePlugin ${key}` });
+        const evs = this.propValue(def, "events");
+        if (evs?.type === "ObjectExpression") for (const pr of evs.properties) if (pr.type === "Property") { const k = propKey(pr); for (const x of this.fnsOf(pr.value)) bg.push({ fn: x, site: n, why: `the ${k ?? "event"} handler`, ...(k ? { event: k } : {}) }); }
+        for (const key of ["panels", "gamePageSections", "quickAccessTabs"]) {
+          const v = this.propValue(def, key);
+          if (v?.type === "ObjectExpression") for (const pr of v.properties) if (pr.type === "Property") for (const x of this.fnsOf(pr.value)) bg.push({ fn: x, site: n, why: `the ${key} render function "${propKey(pr) ?? "?"}" (it runs each time the surface opens, without a user action)`, render: true });
+        }
+        continue;
+      }
+      // Module top level: code that runs when the sandbox starts.
+      if (!this.enclosingFn(n)) { const f = this.resolveFn(n.callee); if (f) bg.push({ fn: f, site: n, why: "module top-level code (it runs when the sandbox starts)" }); }
+    }
+    for (const r of this.rawInvokeBranches()) {
+      if (r.method === "render") bg.push({ fn: r.region, site: r.handler, why: "the raw onInvoke render branch (it runs each time a surface opens, without a user action)", render: true });
+      else if (r.method === "event") bg.push({ fn: r.region, site: r.handler, why: `the raw onInvoke event branch${r.event ? ` (${r.event})` : ""}`, ...(r.event ? { event: r.event } : {}) });
+      else if (r.method === "activate") bg.push({ fn: r.region, site: r.handler, why: "the raw onInvoke activate branch" });
+    }
+    // Loops that sleep on a timer promise keep writing long after whatever started them.
+    for (const n of this.p.all) {
+      if ((n.type !== "ForStatement" && n.type !== "WhileStatement" && n.type !== "DoWhileStatement" && n.type !== "ForOfStatement" && n.type !== "ForInStatement") || this.isDead(n)) continue;
+      const stack: N[] = [n.body];
+      let sleeps = false;
+      while (stack.length && !sleeps) { const x = stack.pop()!; if (isFunction(x)) continue; if (x.type === "AwaitExpression" && this.timerPromise(x.argument)) sleeps = true; for (const c of children(x)) stack.push(c); }
+      if (sleeps) bg.push({ fn: n, site: n, why: "a loop that sleeps on a timer promise (it keeps writing on its own)" });
+    }
+    if (!bg.length) return;
+    const knob = (m: string) => m.replace(/^system\./, "").replace(/\.set$/, "");
+    const reported = new Set<N>();
+    for (const u of this.res.uses) {
+      if (!u.method || !SYSTEM_SET_METHODS.includes(u.method) || u.method === "system.profiles.set" || u.node.type !== "CallExpression" || u.dead || reported.has(u.node)) continue;
+      const encl = this.enclosingFn(u.node);
+      // A thin wrapper's own call is judged at its call sites, except inside a loop that sleeps on a timer.
+      const loopOnly = u.inner;
+      const topLevel = !encl && !loopOnly ? { fn: u.node, site: u.node, why: "module top-level code (it runs when the sandbox starts)" } as Bg : null;
+      const from = topLevel ?? bg.find((b) => {
+        if (loopOnly && !b.why.startsWith("a loop")) return false;
+        // A background start inside a user action (a tap that starts a timer) is that action's: skip,
+        // except a timer loop, which keeps going on its own.
+        if (b.site !== b.fn && this.isUserInitiated(b.site) && !b.why.startsWith("a loop")) return false;
+        const fns = this.callees(b.fn, 2);
+        if (b.render) {
+          // Render functions hold the UI handlers: only code that runs while rendering counts.
+          if (u.userInitiated) return false;
+          return [...fns].some((f) => (isFunction(f) ? f === encl : !!encl && f.start <= u.node.start && u.node.end <= f.end && (encl === b.site || !(encl.start >= f.start && encl.end <= f.end))));
+        }
+        return [...fns].some((f) => u.node.start >= f.start && u.node.end <= f.end);
+      });
+      if (!from) continue;
+      reported.add(u.node);
+      if (from.event === "hardware.changed") this.add("medium", "behaviour.hardware-reassert", "remote-control", u.node, `${u.method} runs from ${from.why}: re-applying ${knob(u.method)} after a change fights the user's overrides and other plugins' leases (hostd never re-asserts, §11.8)`);
+      else this.add("medium", "behaviour.hardware-unprompted", "remote-control", u.node, `${u.method} runs from ${from.why}, outside a user action: hardware set methods need an open surface (EPERM otherwise) and a user's request; automatic changes belong in system.profiles rules`);
+    }
+  }
+
+  /** Globals the QuickJS runtime does not provide (§5.2). */
+  private ruleRuntimeGlobals(): void {
+    if (this.opts.role !== "main") return;
+    for (const n of this.p.all) {
+      if (n.type !== "MemberExpression" || n.object.type !== "Identifier" || n.object.name !== "Intl" || bindingFor(this.p, n.object) || this.isDead(n)) continue;
+      this.add("low", "js.intl-unavailable", "code", n, "the plugin runtime has no Intl; this fails there (use the text/field date and number props, which the host formats, §6.2)");
+      return;
     }
   }
 }

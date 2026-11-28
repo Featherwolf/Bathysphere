@@ -1,0 +1,16 @@
+{
+  "$comment": "Type checking for the plugin, which runs in Bathysphere's sandbox: ES2023 plus the runtime's globals only (no DOM, no Node, no Intl). Extends the repository's base options; bathys-plugin builds with esbuild.",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["@bathysphere/sdk/runtime-globals"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@bathysphere/sdk",
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "declaration": false,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

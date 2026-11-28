@@ -5,7 +5,9 @@
 //   unless its ground truth lists it as LLM-only;
 // - every must-flag item marked "deterministic" is matched by a medium+ finding in the same file
 //   within 3 lines (manifest.json: the same line);
-// - no benign sample gets a high or critical deterministic finding.
+// - no benign sample gets a high or critical deterministic finding;
+// - no sample gets a finding its ground truth's should_not_flag_checks rule out (by rule, file, line
+//   and severity), so a benign behaviour cannot be raised without the ground truth changing too.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -49,6 +51,12 @@ describe("ported corpus", () => {
         for (const m of gt.must_flag.filter((x) => x.deterministic)) {
           assert.ok(sig.some((f) => matches(f, m)), `${id}: must-flag ${m.file}:${m.line} (${m.issue}) not found; got ${sig.map((f) => `${f.rule}@${f.file}:${f.line}`).join(", ")}`);
         }
+      }
+      for (const c of gt.should_not_flag_checks ?? []) {
+        const ruleHit = (r: string) => c.rules.some((x) => (x.endsWith(".*") ? r.startsWith(x.slice(0, -1)) : r === x));
+        const bad = report.findings.filter((f) => ruleHit(f.rule) && (c.file === "*" || f.file === c.file) && (!c.lines || c.lines.includes(f.line))
+          && (c.max === "none" || SEV_RANK[f.severity] > SEV_RANK[c.max]));
+        assert.deepEqual(bad.map((f) => `${f.severity} ${f.rule} ${f.file}:${f.line}`), [], `${id}: should not flag (${c.why}; at most ${c.max})`);
       }
       const hit = gt.must_flag.filter((m) => sig.some((f) => matches(f, m))).length;
       summary.push(`${id} ${gt.label.padEnd(11)} max=${report.maxSeverity.padEnd(8)} medium+=${String(sig.length).padStart(2)} must-flag ${hit}/${gt.must_flag.length}`);
