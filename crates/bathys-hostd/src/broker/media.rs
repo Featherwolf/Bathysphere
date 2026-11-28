@@ -13,7 +13,8 @@
 //!   [`crate::supervisor::Supervisor::delivered_data_url`]; its SHA-256 is checked again); a
 //!   remote `https://` URL without a port, only while it is in a delivered tree
 //!   ([`crate::supervisor::Supervisor::delivered_media`]) and its host is on the plugin's
-//!   `media.images` list (directly or through a group).
+//!   `media.images` list (directly or through a group); a hostname that is also a `when`
+//!   network entry only while that toggle is on (`image_host_allowed`, §3.2).
 //! - **Remote fetching** uses the `net.fetch` egress ([`super::net::Egress`]: one DNS answer,
 //!   every address public, the vetted address connected, TLS for the declared name): ≤ 10 MiB
 //!   decoded, up to 3 redirects whose targets are again `https://` URLs on `media.images`
@@ -327,11 +328,20 @@ impl HostMedia {
         .await
     }
 
+    /// Is `url` an allowed remote image of `plugin` right now: `https://` without a port, its
+    /// host on `media.images` (directly or through a group) and, for a hostname that is also a
+    /// `when` network entry, only while that toggle is on (§3.2, §6.4; a toggle with no stored
+    /// value has its default). Checked for every redirect hop and before a cache hit.
     fn check_remote(&self, plugin: &PluginCtx, url: &str) -> RpcResult<String> {
         let u = bathys_proto::rules::parse_web_url(url, bathys_proto::rules::MAX_WEB_URL_BYTES)
             .map_err(|_| rpc_err(ErrorCode::Eperm, "not an allowed image URL"))?;
-        if u.port.is_some() || !plugin.manifest.media.allows_image_host(&u.host, &self.groups) {
+        let m = &plugin.manifest;
+        if u.port.is_some() || !m.media.allows_image_host(&u.host, &self.groups) {
             return Err(rpc_err(ErrorCode::Eperm, "the image host is not on the plugin's media.images list"));
+        }
+        let settings = self.shared()?.ctx.plugin_settings(m);
+        if !bathys_proto::manifest::image_host_allowed(m, &self.groups, &settings, &u.host) {
+            return Err(rpc_err(ErrorCode::Eperm, "the image host is turned off by the plugin's settings"));
         }
         Ok(u.host)
     }
@@ -663,6 +673,61 @@ mod tests {
         assert_eq!(e.code, ErrorCode::Enotsup);
         let e = media.reencode(vec![0u8; MAX_IMAGE_BYTES + 1], ImageWant::Auto).await.unwrap_err();
         assert!(matches!(e.code, ErrorCode::Enotsup | ErrorCode::Equota));
+    }
+
+    /// WHEN-MEDIA (§3.2, §6.4): a `media.images` hostname that is also a `when` network entry
+    /// (EnhancedGV's hasheous.org behind `nonSteamSources`) loads only while the toggle is on.
+    /// Refused with it off (its default), nothing is fetched; with it on the image is fetched
+    /// (this host has no media worker, so re-encoding is `ENOTSUP`).
+    #[tokio::test]
+    async fn a_when_gated_media_host_loads_only_while_its_toggle_is_on() {
+        const GATED: &str = r#"{"manifestVersion":1,"id":"io.example.media.gated","name":"G","version":"1.0.0",
+            "description":"d","api":"^1.1","permissions":["network"],
+            "network":[{"host":"store.example.com"},{"host":"hasheous.org","reason":"r","when":"nonSteamSources"}],
+            "media":{"images":["hasheous.org","store.example.com"]},
+            "settings":[{"key":"nonSteamSources","type":"toggle","label":"Look up emulated games","default":false}]}"#;
+        let png = tiny_png(2, 2, [1, 2, 3, 255]);
+        let srv = tls::serve(&["hasheous.org", "store.example.com"], move |t| match t {
+            "/logo.png" | "/steam.png" => {
+                [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", png.len()).into_bytes(), png.clone()]
+                    .concat()
+            }
+            "/to-gated" => b"HTTP/1.1 302 Found\r\nLocation: https://hasheous.org/logo.png\r\nContent-Length: 0\r\n\r\n"
+                .to_vec(),
+            _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        })
+        .await;
+        let resolver = Arc::new(StaticResolver::default());
+        for h in ["hasheous.org", "store.example.com"] {
+            resolver.set(h, vec![tls::LOCAL]);
+        }
+        let egress = EgressConfig::for_tests(resolver, vec![srv.ca.clone()], srv.port, vec![tls::LOCAL]);
+        let env = Env::with_config(move |cfg| cfg.egress = egress);
+        let c = env.call_ctx(GATED, &[]);
+        let media = env.ctx.svc().media.clone();
+        let (gated, plain, via) =
+            ("https://hasheous.org/logo.png", "https://store.example.com/steam.png", "https://store.example.com/to-gated");
+        for u in [gated, plain, via] {
+            env.sup.deliver(u, true);
+        }
+
+        let e = media.plugin_image(&c.plugin, gated).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Eperm, "{e:?}");
+        assert!(e.message.contains("turned off"), "{e:?}");
+        // An ungated host of the same plugin is fetched; a redirect to the gated host is not.
+        assert_eq!(media.plugin_image(&c.plugin, plain).await.unwrap_err().code, ErrorCode::Enotsup);
+        assert_eq!(media.plugin_image(&c.plugin, via).await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(srv.targets.lock().unwrap().clone(), vec!["/steam.png", "/to-gated"], "nothing gated fetched");
+
+        env.ctx.set_plugin_setting(&c.plugin.manifest, "nonSteamSources", &serde_json::json!(true)).unwrap();
+        assert_eq!(media.plugin_image(&c.plugin, gated).await.unwrap_err().code, ErrorCode::Enotsup, "fetched");
+        assert_eq!(srv.targets.lock().unwrap().last().map(String::as_str), Some("/logo.png"));
+
+        // Off again: refused before any cache or network use.
+        env.ctx.set_plugin_setting(&c.plugin.manifest, "nonSteamSources", &serde_json::json!(false)).unwrap();
+        let n = srv.targets.lock().unwrap().len();
+        assert_eq!(media.plugin_image(&c.plugin, gated).await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(srv.targets.lock().unwrap().len(), n);
     }
 
     #[tokio::test]

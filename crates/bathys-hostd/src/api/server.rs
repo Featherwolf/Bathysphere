@@ -2,7 +2,7 @@
 //! The API component: shared state, the token file, the unix-socket listener and the
 //! background tasks (§8.1). Owner: M4.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -38,6 +38,9 @@ pub const MAX_CLIENT_MESSAGE_BYTES: usize = 1024 * 1024;
 
 /// How long shutdown waits for the accept loops and sessions.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// The window `copy.done` is counted in (§8.2: at most 4 per second per connection).
+pub const COPY_DONE_WINDOW: Duration = Duration::from_secs(1);
 
 /// A client must send its request headers within this.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -79,6 +82,9 @@ pub struct ApiState {
     pub tcp: TcpState,
     /// Slots for unpaired LAN sessions ([`MAX_UNPAIRED_SESSIONS`]).
     pub unpaired: Arc<tokio::sync::Semaphore>,
+    /// The `copy.done` requests of each connection in the last second (§8.2), dropped when the
+    /// connection closes.
+    copies: Mutex<BTreeMap<ConnId, VecDeque<tokio::time::Instant>>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -109,9 +115,34 @@ impl ApiState {
         self.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(conn, Tracked { kill, device });
     }
 
-    /// Stop tracking a session.
+    /// Stop tracking a session (it closed): forget its connection-bound state.
     pub fn untrack(&self, conn: ConnId) {
         self.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&conn);
+        self.copies.lock().unwrap_or_else(|p| p.into_inner()).remove(&conn);
+    }
+
+    /// Count one `copy.done` of `conn` at `now`: `ERATE` when the connection already sent
+    /// [`bathys_proto::api::COPY_DONE_PER_SECOND`] in the second before `now` (a refused one
+    /// does not count).
+    pub fn take_copy_slot(&self, conn: ConnId, now: tokio::time::Instant) -> crate::types::RpcResult<()> {
+        let mut all = self.copies.lock().unwrap_or_else(|p| p.into_inner());
+        let window = all.entry(conn).or_default();
+        while window.front().is_some_and(|t| now.duration_since(*t) >= COPY_DONE_WINDOW) {
+            window.pop_front();
+        }
+        if window.len() >= bathys_proto::api::COPY_DONE_PER_SECOND as usize {
+            return Err(crate::types::rpc_err(
+                crate::types::ErrorCode::Erate,
+                format!("at most {} copy.done per second", bathys_proto::api::COPY_DONE_PER_SECOND),
+            ));
+        }
+        window.push_back(now);
+        Ok(())
+    }
+
+    /// Connections that have `copy.done` state (tests: it is dropped on close).
+    pub fn copy_windows(&self) -> usize {
+        self.copies.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
     /// A device is revoked or expired: forget its cookie sessions and end its connections.
@@ -159,6 +190,7 @@ impl HostApi {
             conns: Mutex::new(BTreeMap::new()),
             tcp: TcpState::default(),
             unpaired: Arc::new(tokio::sync::Semaphore::new(MAX_UNPAIRED_SESSIONS)),
+            copies: Mutex::new(BTreeMap::new()),
             cfg: config,
             ctx,
         };
@@ -325,5 +357,35 @@ where
     tokio::select! {
         r = conn => if let Err(e) = r { tracing::debug!(error = %e, "API connection ended with an error") },
         _ = stop.changed() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn copy_done_allows_four_per_second_per_connection_and_forgets_closed_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let cfg = super::super::ApiConfig::fake(ctx.paths());
+        let api = HostApi::new(ctx, cfg);
+        let st = api.state();
+        let (a, b) = (ConnId(1), ConnId(2));
+        let t0 = tokio::time::Instant::now();
+        for i in 0..bathys_proto::api::COPY_DONE_PER_SECOND {
+            st.take_copy_slot(a, t0 + Duration::from_millis(u64::from(i) * 100)).unwrap();
+        }
+        let e = st.take_copy_slot(a, t0 + Duration::from_millis(900)).unwrap_err();
+        assert_eq!(e.code, crate::types::ErrorCode::Erate);
+        // Another connection has its own window.
+        st.take_copy_slot(b, t0 + Duration::from_millis(900)).unwrap();
+        // Any 1 s window: at t0 + 1 s the first copy has left it, the second has not.
+        st.take_copy_slot(a, t0 + Duration::from_millis(1000)).unwrap();
+        assert!(st.take_copy_slot(a, t0 + Duration::from_millis(1050)).is_err());
+        assert_eq!(st.copy_windows(), 2);
+        st.untrack(a);
+        st.untrack(b);
+        assert_eq!(st.copy_windows(), 0);
     }
 }

@@ -834,3 +834,92 @@ async fn a_lying_store_backend_never_installs_what_the_catalog_did_not_offer() {
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.version().to_string(), "1.1.0");
     h.shutdown().await;
 }
+
+/// `copy.done` (§8.2, D-COPY-PATH): any authenticated client, an installed plugin (else
+/// `EINVAL`, counted nothing), at most 4 per second per connection (`ERATE`); then every
+/// plugin's `clipboard.write` is refused for 60 s.
+#[tokio::test]
+async fn copy_done_needs_an_installed_plugin_and_starts_the_clipboard_lockout() {
+    use bathys_hostd::broker::UserActivation;
+    use bathys_hostd::types::{CallCtx, RunId};
+    let h = Harness::start().await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let m = manifest("io.example.api.copy", json!({"permissions": ["clipboard.write"]}));
+    let id = h.install_dir(&h.write_plugin("copy", &m, "export {}", &[])).await;
+    let svc = h.ctx().svc();
+    let call = CallCtx { plugin: svc.registry.get(&id).unwrap().ctx.clone(), run: RunId(1), call_id: 1 };
+    let click = || UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() };
+    let write = |text: &str| {
+        svc.broker.record_activation(&id, click());
+        svc.broker.call(&call, "clipboard.write", &json!({ "text": text }))
+    };
+    write("before").await.expect("no lockout yet");
+
+    let e = assert_code(web.request("copy.done", json!({"plugin": "io.example.api.none"})).await, ErrorCode::Einval);
+    assert!(e.message.contains("not installed"), "{e:?}");
+    assert_code(web.request("copy.done", json!({})).await, ErrorCode::Einval);
+    write("still allowed").await.expect("a refused copy.done starts no lockout");
+
+    for _ in 0..bathys_proto::api::COPY_DONE_PER_SECOND {
+        assert_eq!(web.request("copy.done", json!({"plugin": id})).await.unwrap(), json!({}));
+    }
+    assert_code(web.request("copy.done", json!({"plugin": id})).await, ErrorCode::Erate);
+    // The limit is per connection.
+    let mut home = h.connect(ClientKind::Home).await;
+    home.request("copy.done", json!({"plugin": id})).await.unwrap();
+
+    let e = write("overwrite").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Eperm);
+    assert!(e.message.contains("60 s"), "{e:?}");
+    // After the second the connection may report copies again.
+    tokio::time::sleep(Duration::from_millis(1050)).await;
+    web.request("copy.done", json!({"plugin": id})).await.unwrap();
+    h.shutdown().await;
+}
+
+/// `plugins.list` (§8.2) carries the installed manifest's settings, the icon path and the
+/// crash breaker's `steam.call` suspension, which `plugin.enable` lifts.
+#[tokio::test]
+async fn plugins_list_has_settings_icon_and_shim_call_suspension() {
+    let h = Harness::start().await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let mut home = h.connect(ClientKind::Home).await;
+    let settings = json!([
+        {"key": "on", "type": "toggle", "label": "On", "default": false},
+        {"key": "level", "type": "slider", "label": "Level", "min": 0, "max": 10, "step": 1, "default": 5}
+    ]);
+    let m = manifest(
+        "io.example.api.entry",
+        json!({"permissions": ["storage"], "icon": "assets/icon.png", "settings": settings}),
+    );
+    let id = h.install_dir(&h.write_plugin("entry", &m, "export {}", &[("assets/icon.png", b"\x89PNG")])).await;
+    let bare = manifest("io.example.api.bare", json!({"permissions": ["storage"]}));
+    let bare = h.install_dir(&h.write_plugin("bare", &bare, "export {}", &[])).await;
+
+    let list = web.request("plugins.list", json!({})).await.unwrap();
+    let e = listed(&list, id.as_str()).unwrap();
+    assert_eq!(e["settings"], settings);
+    assert_eq!(e["icon"], json!("/plugin-assets/io.example.api.entry/assets/icon.png"));
+    assert!(e.get("shimCallsSuspended").is_none(), "absent while not suspended: {e}");
+    let b = listed(&list, bare.as_str()).unwrap();
+    assert!(b.get("settings").is_none() && b.get("icon").is_none(), "absent when the manifest has none: {b}");
+    // The entries are valid plugins.list results.
+    bathys_proto::api::normalize_result(op_names::PLUGINS_LIST, &list).expect("a valid result");
+
+    // The crash breaker suspends steam.call without a registry reload; plugins.list sees it.
+    h.ctx()
+        .state()
+        .update(|d| {
+            d.ext.shim_calls_suspended.insert(id.clone());
+            Ok(())
+        })
+        .unwrap();
+    let e = listed(&web.request("plugins.list", json!({})).await.unwrap(), id.as_str()).unwrap();
+    assert_eq!(e["shimCallsSuspended"], json!(true));
+    // "Re-enable Steam functions" is plugin.enable on the enabled plugin.
+    home.request("plugin.enable", json!({"id": id})).await.unwrap();
+    let e = listed(&web.request("plugins.list", json!({})).await.unwrap(), id.as_str()).unwrap();
+    assert!(e.get("shimCallsSuspended").is_none(), "{e}");
+    assert!(!h.ctx().state().read(|d| d.ext.shim_calls_suspended.contains(&id)));
+    h.shutdown().await;
+}

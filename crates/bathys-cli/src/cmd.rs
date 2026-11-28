@@ -742,6 +742,11 @@ fn safe_mode_offline(paths: &Paths, on: bool) -> Result<Done, Fail> {
     )
 }
 
+/// The "hostd is not running" message, with the command that starts its unit (§2).
+pub fn not_running(why: &str) -> String {
+    format!("hostd is not running ({why}); start it with `systemctl --user start {}`", bathys_proto::paths::SYSTEMD_UNIT)
+}
+
 /// Run a hostd command.
 pub fn hostd(a: &Args) -> Result<Done, Fail> {
     let cmd = parse(a)?;
@@ -755,15 +760,10 @@ pub fn hostd(a: &Args) -> Result<Done, Fail> {
                     Cmd::SafeMode(on) => safe_mode_offline(&paths, on),
                     Cmd::Status => Err(Fail {
                         code: EXIT_UNREACHABLE,
-                        message: format!(
-                            "hostd is not running ({m}); start it with `systemctl --user start bathys-hostd`"
-                        ),
+                        message: not_running(&m),
                         json: Some(json!({"running": false, "socket": paths.socket_path()})),
                     }),
-                    _ => Err(Fail::new(
-                        EXIT_UNREACHABLE,
-                        format!("hostd is not running ({m}); start it with `systemctl --user start bathys-hostd`"),
-                    )),
+                    _ => Err(Fail::new(EXIT_UNREACHABLE, not_running(&m))),
                 };
             }
             Err(e) => return Err(e.into()),
