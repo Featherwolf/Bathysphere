@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Featherwolf
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "bathys-hw-conformance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Hw1 provider conformance suite: fake sysfs with kernel semantics, private system bus, fake logind, power-profiles-daemon and steamos-manager relay"
+license = "MIT"
+authors = ["Featherwolf"]
+repository = "https://github.com/Featherwolf/bathysphere"
+publish = false
+
+# Its own workspace: CI builds it separately from the GPL crates of the main workspace.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hw-conformance"
+path = "src/main.rs"
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["full"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1

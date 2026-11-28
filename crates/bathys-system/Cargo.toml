@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Featherwolf
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 [package]
 name = "bathys-system"
 description = "Bathysphere hardware, system info and gamescope integration (steamos-manager client, sysinfo, gamescope atoms/action binding/looks, InputPlumber)"
