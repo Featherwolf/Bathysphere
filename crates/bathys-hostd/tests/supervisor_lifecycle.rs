@@ -35,6 +35,7 @@ function tree(inst) {
     { type: "setting", key: "mode" },
     { type: "image", src: "data:image/png;base64,iVBORw0KGgo=", alt: "" },
     { type: "textField", label: "Token", value: "s3cret", secret: true },
+    { type: "button", label: "Busy", onClick: "h:7" },
   ]};
 }
 B.onInvoke(async (m, p) => {
@@ -51,6 +52,12 @@ B.onInvoke(async (m, p) => {
     case "ui.event":
       B.log("info", "ui.event " + p.surface + " " + p.handler + " " + JSON.stringify(p.value === undefined ? null : p.value));
       if (p.handler === "h:1") { clicks++; B.pushTree(p.surface, p.id, tree(p.inst), p.inst); }
+      if (p.handler === "h:7") {
+        // A modal with a busy (indeterminate) progress bar: `progress.value` is null.
+        const busy = { type: "panel", title: "Working", children: [{ type: "progress", label: "Busy", value: null }] };
+        const r = await B.call("ui.modal.open", { surface: p.surface, id: p.id, inst: p.inst, tree: busy });
+        B.log("info", "busy modal " + JSON.stringify(r));
+      }
       return {};
     case "surface.closed": B.log("info", "closed " + p.surface + " " + p.id + " " + (p.inst === undefined ? "-" : p.inst)); return {};
     case "event": B.log("info", "event " + p.name + " " + JSON.stringify(p.payload)); return {};
@@ -640,4 +647,90 @@ async fn safe_mode_runs_no_plugin() {
 fn surface_kind_names_match() {
     // Guard for the json! literals above.
     assert_eq!(SurfaceKind::Panel.as_str(), "panel");
+}
+
+/// NULL-IN-TREES-PROTO: `progress.value: null` (a busy bar) is valid wherever a tree travels.
+/// A plugin's `ui.modal.open` with one is accepted (proto's `NullRule::Tree`) and the
+/// `modal.open` push delivers it unchanged.
+#[tokio::test]
+async fn a_modal_with_a_busy_progress_bar_is_accepted_and_delivered() {
+    let (h, id) = start().await;
+    let mut c = h.connect(ClientKind::Home).await;
+    let (inst, tree) = open(&mut c, &id, "main").await;
+    assert_eq!(tree["children"][8]["onClick"], json!("h:7"));
+    let ev = json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": "h:7"});
+    c.request("ui.event", ev).await.unwrap();
+    let p = c.push_named("modal.open", Duration::from_secs(5)).await.expect("the modal is pushed");
+    let bar = &p.p["tree"]["children"][0];
+    assert_eq!(bar["type"], json!("progress"));
+    assert!(bar.get("value").is_some_and(Value::is_null), "the busy bar keeps value null: {bar}");
+    let l = wait_log(&h, &id, "busy modal").await;
+    assert!(l.iter().any(|m| m == "busy modal {\"modalId\":\"m:1\"}"), "{l:?}");
+    // The push is a valid modal.open push as clients decode it.
+    bathys_proto::api::check_push(&p).expect("a valid modal.open push");
+    h.shutdown().await;
+}
+
+/// §6.2 `setting`: after `plugin.settings.set` from another client (or `ui.setting`), hostd
+/// delivers the newest tree of every open instance showing that key again, with the new value.
+#[tokio::test]
+async fn a_setting_change_redelivers_trees_that_show_it() {
+    let (h, id) = start().await;
+    let mut c = h.connect(ClientKind::Home).await;
+    let (inst, tree) = open(&mut c, &id, "main").await;
+    assert_eq!(tree["children"][5]["key"], json!("mode"));
+    assert_eq!(tree["children"][5]["value"], json!("a"), "the default");
+    let mut cli = h.connect(ClientKind::Cli).await;
+    cli.request("plugin.settings.set", json!({"id": id, "key": "mode", "value": "b"})).await.unwrap();
+    let p = c.push_named("surface.tree", Duration::from_secs(5)).await.expect("re-delivered");
+    assert_eq!(p.p["inst"], json!(inst));
+    assert_eq!(p.p["tree"]["children"][5]["value"], json!("b"));
+    assert_eq!(p.p["tree"]["children"][5]["control"], json!("select"));
+    let set = json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "key": "mode", "value": "a"});
+    c.request("ui.setting", set).await.unwrap();
+    let p = c.push_named("surface.tree", Duration::from_secs(5)).await.expect("re-delivered after ui.setting");
+    assert_eq!(p.p["tree"]["children"][5]["value"], json!("a"));
+    h.shutdown().await;
+}
+
+/// §8.2 `surface.open`: one connection shows at most 64 surface instances; the 65th is `EBUSY`,
+/// joining one it shows is fine, other connections are not affected, closing one makes room.
+#[tokio::test]
+async fn a_connection_shows_at_most_64_surfaces() {
+    const PANEL_JS: &str = r#"
+const B = globalThis.__bathys;
+B.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [{ type: "text", text: "p" }] } : {}));
+"#;
+    let h = HarnessBuilder::new().native_runtime().configure(fast).start().await;
+    let per = bathys_proto::manifest::MAX_CONTRIBUTIONS_PER_KIND;
+    let cap = bathys_hostd::supervisor::surfaces::MAX_INSTANCES_PER_CONN;
+    let mut targets = Vec::new();
+    for n in 0..cap.div_ceil(per) + 1 {
+        let panels: Vec<Value> = (0..per).map(|i| json!({"id": format!("p{i}"), "title": format!("P{i}")})).collect();
+        let m = harness::manifest(&format!("io.example.sup.many{n}"), json!({"contributes": {"panels": panels}}));
+        let id = h.install_dir(&h.write_plugin(&format!("many{n}"), &m, PANEL_JS, &[])).await;
+        targets.extend((0..per).map(|i| (id.clone(), format!("p{i}"))));
+    }
+    let mut c = h.connect(ClientKind::Home).await;
+    let open_one = |c: &mut Client, (id, panel): &(PluginId, String)| {
+        let p = json!({"plugin": id, "surface": "panel", "id": panel, "ctx": {}});
+        let fut = c.request("surface.open", p);
+        async move { fut.await }
+    };
+    let mut first = None;
+    for t in &targets[..cap] {
+        let v = open_one(&mut c, t).await.unwrap_or_else(|e| panic!("{t:?}: {e:?}"));
+        first.get_or_insert(v["inst"].as_u64().unwrap());
+    }
+    let e = assert_code(open_one(&mut c, &targets[cap]).await, ErrorCode::Ebusy);
+    assert!(e.message.contains("64"), "{e:?}");
+    open_one(&mut c, &targets[0]).await.expect("joining an instance it shows");
+    let mut other = h.connect(ClientKind::Web).await;
+    open_one(&mut other, &targets[cap]).await.expect("another connection has its own cap");
+    let (id0, p0) = &targets[0];
+    c.request("surface.close", json!({"plugin": id0, "surface": "panel", "id": p0, "inst": first.unwrap()}))
+        .await
+        .unwrap();
+    open_one(&mut c, &targets[cap]).await.expect("closing one makes room");
+    h.shutdown().await;
 }
