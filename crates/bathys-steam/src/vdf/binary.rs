@@ -188,18 +188,12 @@ impl Map {
 
     /// Mutable access to the first nested map with this key.
     pub fn get_map_mut(&mut self, key: &str) -> Option<&mut Map> {
-        self.entries
-            .iter_mut()
-            .filter(|e| key_matches(&e.key, key))
-            .find_map(|e| e.value.as_map_mut())
+        self.entries.iter_mut().filter(|e| key_matches(&e.key, key)).find_map(|e| e.value.as_map_mut())
     }
 
     /// First string (or wide string) under this key, as lossy UTF-8.
     pub fn get_string(&self, key: &str) -> Option<String> {
-        self.entries
-            .iter()
-            .filter(|e| key_matches(&e.key, key))
-            .find_map(|e| e.value.as_string_lossy())
+        self.entries.iter().filter(|e| key_matches(&e.key, key)).find_map(|e| e.value.as_string_lossy())
     }
 
     /// First integer under this key, any width.

@@ -155,6 +155,7 @@ impl RevocationList {
     pub fn plugin_revocations(&self) -> Revocations {
         Revocations {
             revoked: self.revoked.clone(),
+            providers: Vec::new(),
         }
     }
 }

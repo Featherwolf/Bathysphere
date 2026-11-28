@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // dist/shim.js in Chromium, injected over CDP the way hostd does (SPEC §7.1): a fake
 // SharedJSContext page at https://steamloopback.host, Runtime.addBinding with a per-injection
-// binding name, Runtime.evaluate of the bundle with the binding name and nonce embedded and
-// bathys-steam's injector marker suffix appended, the handler's objectId kept, host → shim
-// messages through Runtime.callFunctionOn("function(m){this.receive(m)}"), shim → host messages
-// from Runtime.bindingCalled. Only the Runtime domain is used. The shim is injected twice (a
-// re-injection with new values, and the same injection evaluated again) and after a reload,
-// and every message kind is exercised.
+// binding name, Runtime.evaluate of the bundle with the binding name and nonce embedded, the
+// handler's objectId kept, host → shim messages through
+// Runtime.callFunctionOn("function(m){this.receive(m)}"), shim → host messages from
+// Runtime.bindingCalled, shim-l3's port taken through the handler, and the previous instance
+// stopped through its handler before a re-injection. Only the Runtime domain is used. The shim is
+// injected twice (a re-injection with new values, and the same injection evaluated again) and
+// after a reload, and every message kind is exercised.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { injectionTag } from "../../src/shim";
-import { Hostd, MARKER, ORIGIN, PKG, RECEIVE, routeFakeSteam, SHIM, withInjectorSuffix, type Msg } from "./hostd";
+import { Hostd, L3_START, ORIGIN, PKG, RECEIVE, routeFakeSteam, SHIM, type Msg } from "./hostd";
 
 const playwright = require("playwright") as typeof import("playwright");
 
@@ -45,15 +45,13 @@ test("injection: the bundle evaluates to the handler and leaves nothing on windo
   const before = await host.value<string[]>("Object.getOwnPropertyNames(window)");
   await host.inject();
   const afterNames = await host.value<string[]>("Object.getOwnPropertyNames(window)");
-  assert.deepEqual(afterNames.filter((n) => !before.includes(n)), [MARKER], "only the injector's marker is new");
+  assert.deepEqual(afterNames.filter((n) => !before.includes(n)), [], "nothing new on window");
   assert.equal(await host.value<string>(`typeof window[${JSON.stringify(host.binding)}]`), "undefined", "binding deleted");
-  assert.equal(await host.value<string>(`window.${MARKER}.shim`), "ran:test:1");
-  const shape = await host.cdp.send("Runtime.callFunctionOn", {
-    objectId: host.objectId,
-    functionDeclaration: "function(){ return Object.keys(this).join(',') + ' ' + typeof this.receive + ' ' + Object.isFrozen(this); }",
-    returnByValue: true,
-  });
-  assert.equal((shape.result as { value: string }).value, "receive function true");
+  const shape = await host.onHandler(
+    "function(){ return Object.keys(this).map((k) => k + ':' + typeof this[k]).join(',') + ' ' + Object.isFrozen(this); }",
+  );
+  assert.equal(shape, "receive:function,l3port:function,l3State:function,stop:function true");
+  assert.equal(await host.onHandler("function(){ return this.l3State(); }"), "none");
   const hello = await host.until(() => host.messages().find((m) => m.op === "hello"), "hello");
   assert.equal(host.messages()[0]!.op, "hello", "hello comes first");
   assert.deepEqual(Object.keys(hello).sort(), ["id", "nonce", "op", "p"]);
@@ -66,14 +64,11 @@ test("injection: the bundle evaluates to the handler and leaves nothing on windo
   assert.deepEqual(pageErrors, []);
 });
 
-test("bathys-steam's Injector evaluation (returnByValue) of an unreplaced bundle is harmless", async () => {
+test("an evaluation by value of the unreplaced bundle is harmless", async () => {
   const before = host.called.length;
-  const r = await host.cdp.send("Runtime.evaluate", {
-    expression: withInjectorSuffix(SHIM, "shim-inert", "ran:inert"),
-    returnByValue: true,
-  });
+  const r = await host.cdp.send("Runtime.evaluate", { expression: SHIM, returnByValue: true });
   assert.equal(r.exceptionDetails, undefined);
-  assert.deepEqual((r.result as { value: unknown }).value, { receive: {} }, "the inert handler, by value (CDP writes functions as {})");
+  assert.deepEqual((r.result as { value: unknown }).value, { receive: {}, l3port: {}, l3State: {}, stop: {} }, "the inert handler, by value (CDP writes functions as {})");
   await page.waitForTimeout(100);
   assert.equal(host.called.length, before, "placeholders left in: nothing sent");
   assert.equal(code(await host.ask("shim.call", { id: 1, method: "System.GetOSType", args: [] })) ?? "ok", "ok", "live shim untouched");
@@ -103,7 +98,7 @@ test("shim.store over CDP", async () => {
   await host.fake("setRunning([])");
 });
 
-test("shim.internal over CDP: launch options read and write, extension reads", async () => {
+test("shim.internal over CDP: launch options read and write, nothing else", async () => {
   assert.deepEqual((await host.ask("shim.internal", { id: 30, op: "launchOptions.get", appid: 570 })).v, { text: "-novid %command%" });
   assert.equal(await host.fake("registrations()"), 3, "details unregistered");
   assert.deepEqual(await host.ask("shim.internal", { id: 31, op: "launchOptions.set", appid: 570, text: "PROTON_LOG=1 %command%" }), { id: 31, ok: true, v: {} });
@@ -113,11 +108,9 @@ test("shim.internal over CDP: launch options read and write, extension reads", a
   assert.equal(code(await host.ask("shim.internal", { id: 33, op: "launchOptions.get", appid: 620 })), "ETIMEDOUT");
   await host.fake(`detailsMode("async")`);
   assert.equal(await host.fake("registrations()"), 3);
-  assert.deepEqual((await host.ask("shim.internal", { id: 34, op: "user.current" })).v, { steamid: "76561198000000001", persona: "Wolf" });
-  const list = (await host.ask("shim.internal", { id: 35, op: "apps.list", installedOnly: true })).v as { appid: number }[];
-  assert.deepEqual(list.map((a) => a.appid), [570, 413150, 3000000001]);
-  assert.equal(((await host.ask("shim.internal", { id: 36, op: "apps.details", appid: 620 })).v as { name: string }).name, "Portal 2");
-  assert.equal((await host.ask("shim.internal", { id: 37, op: "apps.current" })).v, null);
+  // The old read-only extension ops (persona, library) are gone.
+  assert.equal(code(await host.ask("shim.internal", { id: 34, op: "user.current" })), "EINVAL");
+  assert.equal(code(await host.ask("shim.internal", { id: 35, op: "apps.list", installedOnly: true })), "EINVAL");
 });
 
 test("events over CDP: lifetime, shortcuts, the main window's route, own route, suspend and resume", async () => {
@@ -135,41 +128,50 @@ test("events over CDP: lifetime, shortcuts, the main window's route, own route, 
   await host.fake("suspend()");
   await host.fake("resume()");
   await host.fake("shortcut(3000000001, false)");
-  await host.until(() => (host.events().length >= n + 8 ? true : undefined), "all events");
+  await host.until(() => (host.events().length >= n + 10 ? true : undefined), "all events");
   await page.waitForTimeout(300);
   assert.deepEqual(host.events().slice(n).map((m) => [m.p.name, m.p.payload]), [
     ["app.started", { appid: 620 }],
     ["app.stopped", { appid: 620 }],
     ["app.started", { appid: 3000000001 }],
     ["gamePage.opened", { appid: 413150 }],
+    ["gamePage.closed", { appid: 413150 }],
     ["gamePage.opened", { appid: 570 }],
+    ["gamePage.closed", { appid: 570 }],
     ["steam.suspend", {}],
     ["steam.resume", {}],
     ["app.stopped", { appid: 3000000001 }],
   ]);
 });
 
-test("shim-l3 attaches to the live shim's port and talks through the same binding", async () => {
-  const l3 = await host.evaluate(
-    `(() => { const got = []; let port = null;
-      window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: { v: 1, kind: "attach", tag: ${JSON.stringify(injectionTag(host.nonce))},
-        accept(p) { port = p; p.onMessage((m) => got.push(m)); } } }));
-      return { got, ok: port !== null, health: port && port.send("l3.health", { point: "resolver", ok: true }), get closed() { return port.isClosed(); } };
-    })()`,
+test("shim-l3 gets the port through the handler, once, and talks through the same binding", async () => {
+  // A stand-in for shim-l3.js: it evaluates to its start function, which hostd calls on the
+  // shim's handler with the boot object.
+  const start = await host.evaluate(
+    `(function start(port, boot) {
+      const got = [];
+      const state = { got, boot, ok: port !== null && typeof port === "object", get closed() { return port.isClosed(); } };
+      if (state.ok) { port.onMessage((m) => got.push(m)); state.health = port.send("l3.health", { point: "resolver", ok: true }); start.state = state; }
+      return state.ok ? "started" : "inert: no port";
+    })`,
     false,
   );
-  const id = l3.objectId as string;
+  // The handler is the only way to the port: page code dispatching events gets nothing.
+  await host.evaluate(`window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: { v: 1, kind: "attach", accept() { throw new Error("handed out"); } } }))`);
+  const startId = start.objectId as string;
+  assert.equal(await host.onHandler(L3_START, [{ objectId: startId }, { value: { clstamp: "11272995" } }]), "started");
+  assert.equal(await host.onHandler("function(){ return this.l3State(); }"), "attached");
+  assert.equal(await host.onHandler(L3_START, [{ objectId: startId }, { value: {} }]), "inert: no port", "once per injection");
   const read = async (expr: string): Promise<unknown> =>
-    ((await host.cdp.send("Runtime.callFunctionOn", { objectId: id, functionDeclaration: `function(){ return ${expr}; }`, returnByValue: true })).result as { value: unknown }).value;
-  assert.equal(await read("this.ok"), true);
-  assert.equal(await read("this.health"), true);
+    ((await host.cdp.send("Runtime.callFunctionOn", { objectId: startId, functionDeclaration: `function(){ return ${expr}; }`, returnByValue: true })).result as { value: unknown }).value;
   const health = await host.until(() => host.messages().find((m) => m.op === "l3.health"), "l3.health");
   assert.deepEqual(health, { nonce: host.nonce, op: "l3.health", p: { point: "resolver", ok: true } });
+  assert.equal(await read("this.state.closed"), false);
   await host.send({ ev: "l3.mounts", p: { points: [] } });
   await host.send({ ev: "shim.call", p: { id: 40, method: "System.GetOSType", args: [] } });
   await host.until(() => host.messages().find((m) => m.op === "shim.result" && m.p.id === 40), "shim.call answered");
-  assert.deepEqual(await read("JSON.stringify(this.got)"), JSON.stringify([{ ev: "l3.mounts", p: { points: [] } }]));
-  (globalThis as { __l3?: string }).__l3 = id;
+  assert.deepEqual(await read("JSON.stringify(this.state.got)"), JSON.stringify([{ ev: "l3.mounts", p: { points: [] } }]));
+  (globalThis as { __l3?: string }).__l3 = startId;
 });
 
 test("re-injection with a new binding and nonce: the old instance is gone, the new one runs alone", async () => {
@@ -182,8 +184,9 @@ test("re-injection with a new binding and nonce: the old instance is gone, the n
   assert.equal(await host.value<string>(`typeof window[${JSON.stringify(host.binding)}]`), "undefined");
   await host.until(() => host.messages().find((m) => m.op === "hello"), "second hello");
   const l3 = (globalThis as { __l3?: string }).__l3!;
-  const closed = (await host.cdp.send("Runtime.callFunctionOn", { objectId: l3, functionDeclaration: "function(){ return this.closed; }", returnByValue: true })).result as { value: boolean };
-  assert.equal(closed.value, true, "the old shim-l3 port closed");
+  const closed = (await host.cdp.send("Runtime.callFunctionOn", { objectId: l3, functionDeclaration: "function(){ return this.state.closed; }", returnByValue: true })).result as { value: boolean };
+  assert.equal(closed.value, true, "the old shim-l3 port closed (hostd stopped the old instance)");
+  assert.equal(await host.onHandler("function(){ return this.l3State(); }", [], old.objectId), "stopped");
   // The old handler answers nothing.
   const before = host.called.length;
   await host.send({ ev: "shim.call", p: { id: 50, method: "System.GetOSType", args: [] } }, old.objectId);

@@ -11,8 +11,10 @@ fn s(v: Option<&Value>) -> Option<&str> {
 
 #[test]
 fn escapes() {
-    let root = parse(r#""k" { "q" "a\"b" "path" "C:\\Program Files\\Steam" "nl" "x\ny\tz" "unknown" "a\xb" "trail" "ends\\" }"#)
-        .unwrap();
+    let root = parse(
+        r#""k" { "q" "a\"b" "path" "C:\\Program Files\\Steam" "nl" "x\ny\tz" "unknown" "a\xb" "trail" "ends\\" }"#,
+    )
+    .unwrap();
     let k = root.get_object("k").unwrap();
     assert_eq!(k.get_str("q"), Some("a\"b"));
     assert_eq!(k.get_str("path"), Some(r"C:\Program Files\Steam"));
@@ -89,7 +91,8 @@ fn multiline_quoted_value() {
 
 #[test]
 fn malformed_inputs() {
-    for bad in ["\"a\" {", "}", "{", "\"a\"", "\"a\" }", "\"a\" { \"b\" }", "\"unterminated", "[$X]", "\"a\" \"b\" [$X"] {
+    for bad in ["\"a\" {", "}", "{", "\"a\"", "\"a\" }", "\"a\" { \"b\" }", "\"unterminated", "[$X]", "\"a\" \"b\" [$X"]
+    {
         assert!(parse(bad).is_err(), "should reject {bad:?}");
     }
     let deep = "\"a\" {".repeat(MAX_DEPTH + 2) + &"}".repeat(MAX_DEPTH + 2);

@@ -226,8 +226,28 @@ test("Vite build (the Vite pack's newest verified commit): chunks, exports, Comm
     assert.ok(m, "the CommonJS helper is in rolldown-runtime.js");
     assert.equal(isCommonJsWrapperSource(m[4]!), true, m[4]);
   }
-  // The Quick Access renderers are not exported: the runtime matches them on the live page.
-  if (compat) for (const id of ["qam.browserView", "qam.embedded"]) assert.equal(compat.get(id)?.["reach"], "scope", id);
+  // react-dom/client (core.reactDomClient, the game-page slot's root): compat-ci finds its
+  // CommonJS module body in module scope; the runtime reaches it through the exported rolldown
+  // wrapper whose module sets `t.exports = <body>()` (the one ui.js imports for createRoot).
+  const client = compat?.get("core.reactDomClient");
+  if (compat) assert.ok(client, "compat-ci resolves core.reactDomClient on the Vite build");
+  if (client && client["reach"] === "scope") {
+    const file = String(client["file"]);
+    const text = files.get(file)!;
+    const body = String(client["binding"]).replace(/\$/g, "\\$");
+    const w = new RegExp(`\\b([\\w$]+) = [\\w$]+\\(\\([\\w$]+, ([\\w$]+)\\) => \\{[\\s\\S]{0,800}?\\2\\.exports = ${body}\\(\\)`).exec(text);
+    assert.ok(w, `${file}: a CommonJS wrapper module returns ${client["binding"]}`);
+    assert.ok(new Set(exportsOf(text).values()).has(w[1]!), `${file} exports the react-dom/client wrapper ${w[1]}`);
+  }
+  // The Quick Access renderers are not exported (module scope only, which page code cannot read):
+  // the Vite pack says reach live, so the runtime matches them on the live page (no degraded note).
+  if (compat) for (const id of ["qam.browserView", "qam.embedded"]) assert.equal(compat.get(id)?.["reach"], "live", id);
+  // Every other Vite lookup compat-ci finds in module scope only is reached through an exported
+  // CommonJS wrapper (checked above for React, ReactDOM and react-dom/client).
+  if (compat) {
+    const scopeOnly = [...compat].filter(([, r]) => r["reach"] === "scope").map(([id]) => id).sort();
+    assert.deepEqual(scopeOnly, ["core.react", "core.reactDom", "core.reactDomClient"]);
+  }
 
   // The entry chunk's references.
   const lib = files.get("library.js")!;

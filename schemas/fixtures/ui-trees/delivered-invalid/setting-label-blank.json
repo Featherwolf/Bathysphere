@@ -1,0 +1,14 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "sync",
+      "label": "   ",
+      "control": "toggle",
+      "value": false,
+      "homeOnly": true
+    }
+  ]
+}

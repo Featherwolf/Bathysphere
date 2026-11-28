@@ -44,6 +44,11 @@ export interface BridgeOptions {
   tokens?: Record<string, string>;
   /** The renderer threw: the surface is paused by its owner. */
   onError?(e: unknown): void;
+  /**
+   * Draw `code` Copy buttons. Only when the owner handles the renderer's `copy` event: it writes
+   * the clipboard in SharedJSContext and sends `copy.done {plugin}` (§6.2). Default false.
+   */
+  copy?: boolean;
 }
 
 const CSS_ATTR = "data-bathysphere-l3-css";
@@ -140,7 +145,7 @@ export class RendererBridge {
   /** Draw a tree: a new instance (`reset`) or a re-render of the same one. */
   show(tree: unknown, reset: boolean): void {
     this.guard(() => {
-      const p = preprocess(tree);
+      const p = preprocess(tree, { copy: this.opts.copy === true });
       this.fields = p.fields;
       const hadStops = this.renderer.test.stops().length > 0;
       const placeholderFocused = this.steamFocused && (!this.hasTree || !hadStops);
@@ -248,6 +253,7 @@ export class RendererBridge {
             if (field && this.opts.textEntry) {
               const opened = this.opts.textEntry(field, (v) => {
                 if (v === null || this.destroyed) return;
+                if (field.setting !== undefined) this.opts.onEvent({ kind: "ui.setting", key: field.setting, value: v });
                 if (field.onChange) this.opts.onEvent({ kind: "ui.event", handler: field.onChange, value: v });
                 if (field.onSubmit) this.opts.onEvent({ kind: "ui.event", handler: field.onSubmit, value: v });
               });
@@ -317,13 +323,13 @@ export class RendererBridge {
 
   openModal(id: string, tree: unknown, name: string): void {
     this.guard(() => {
-      this.renderer.openModal(id, preprocess(tree).tree, name);
+      this.renderer.openModal(id, preprocess(tree, { copy: this.opts.copy === true }).tree, name);
       this.after();
     }, undefined);
   }
   updateModal(id: string, tree: unknown): void {
     this.guard(() => {
-      this.renderer.updateModal(id, preprocess(tree).tree);
+      this.renderer.updateModal(id, preprocess(tree, { copy: this.opts.copy === true }).tree);
       this.after();
     }, undefined);
   }

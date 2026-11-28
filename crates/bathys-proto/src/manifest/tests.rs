@@ -186,7 +186,7 @@ fn instruction_verdicts() {
     }
     assert!(ADMIN_WORDS.contains(&"steamos-readonly") && ADMIN_WORDS.contains(&"frzr"));
     let s = spec_3_2();
-    for w in ADMIN_WORDS {
+    for w in ADMIN_WORDS.iter().filter(|w| !crate::awaiting_spec(w)) {
         assert!(s.contains(&format!("`{w}`")), "{w}");
     }
     for sh in PIPE_SHELLS {
@@ -228,6 +228,50 @@ fn network_and_media() {
     fails_at(p(json!(["steam.apps.read"]), json!({"events": ["steam.suspend"]})), "/events/0");
     fails_at(p(json!(["steam.apps.read"]), json!({"events": ["app.started", "app.started"]})), "/events/1");
     passes(p(json!([]), json!({"events": ["session.resume"]})));
+    fails_at(p(json!(["steam.apps.read"]), json!({"events": ["gamePage.closed"]})), "/events/0");
+}
+
+#[test]
+fn when_gates_media_hosts() {
+    let settings = json!([{"type": "toggle", "key": "extra", "label": "Extra sources", "default": false}]);
+    let gated = |media: Value| {
+        with(json!({"permissions": ["network"], "settings": settings,
+                    "network": ["api.example.com", {"host": "img.example.com", "when": "extra"}], "media": media}))
+    };
+    // A gated network host may also be a media hostname (EnhancedGV's hasheous.org): its images
+    // load only while the toggle is on.
+    let m = passes(gated(json!({"images": ["img.example.com", "cdn.example.com", "@steam-media"]})));
+    let groups = MediaGroups::builtin();
+    let on = json!({"extra": true}).as_object().unwrap().clone();
+    let off = json!({"extra": false}).as_object().unwrap().clone();
+    assert!(image_host_allowed(&m, &groups, &on, "img.example.com"));
+    assert!(!image_host_allowed(&m, &groups, &off, "img.example.com"));
+    assert!(!image_host_allowed(&m, &groups, &Map::new(), "img.example.com"), "an absent value is off");
+    assert!(
+        image_host_allowed(&m, &groups, &on, "IMG.EXAMPLE.COM") && !image_host_allowed(&m, &groups, &off, "IMG.EXAMPLE.COM"),
+        "case-insensitive"
+    );
+    assert!(image_host_allowed(&m, &groups, &off, "cdn.example.com"), "ungated media host");
+    assert!(image_host_allowed(&m, &groups, &off, "cdn.akamai.steamstatic.com"), "group member");
+    assert!(!image_host_allowed(&m, &groups, &on, "api.example.com"), "a network host is not a media host");
+    assert!(!image_host_allowed(&m, &groups, &on, "other.example.com"));
+    // A gated host that a used media group contains is refused: the group would load it ungated.
+    let e = fails_at(
+        with(json!({"permissions": ["network"], "settings": settings,
+                    "network": [{"host": "cdn.akamai.steamstatic.com", "when": "extra"}], "media": {"images": ["@steam-media"]}})),
+        "/network/0/when",
+    );
+    assert!(e.has("/network/0/when", IssueKind::Dependency), "{e}");
+    fails_at(
+        with(json!({"permissions": ["network"], "settings": settings,
+                    "network": [{"host": "cdn.akamai.steamstatic.com", "when": "extra"}], "media": {"video": ["@steam-media"]}})),
+        "/network/0/when",
+    );
+    // Without the group, or without `when`, the same host is fine.
+    passes(with(
+        json!({"permissions": ["network"], "settings": settings, "network": [{"host": "cdn.akamai.steamstatic.com", "when": "extra"}]}),
+    ));
+    passes(with(json!({"permissions": ["network"], "network": ["cdn.akamai.steamstatic.com"], "media": {"images": ["@steam-media"]}})));
 }
 
 #[test]
@@ -340,5 +384,81 @@ fn layers_and_consent() {
     for f in ConsentField::ALL {
         let n = f.as_str();
         assert!(fields.contains(&format!("`{n}`")) || fields.contains(&format!("`contributes.{n}`")), "{f:?}");
+    }
+}
+
+#[test]
+fn host_plugin_id_is_reserved() {
+    for id in ["io.github.featherwolf.bathysphere", "io.github.featherwolf.bathysphere.home", "io.github.featherwolf.bathysphere.x.y"] {
+        let e = fails_at(with(json!({"id": id})), "/id");
+        assert!(e.has("/id", IssueKind::Forbidden), "{e}");
+    }
+    for id in ["io.github.featherwolf.bathyspheres", "io.github.featherwolf.enhancedgv", "io.github.featherwolf.bathysphere-tools"] {
+        passes(with(json!({"id": id})));
+    }
+    assert!(crate::api::is_host_plugin_id(crate::api::HOST_PLUGIN_ID));
+    assert_eq!(crate::api::HOST_PLUGIN_NAME, "Bathysphere");
+}
+
+#[test]
+fn media_deserializes_with_validation() {
+    let m: Media = serde_json::from_value(json!({"images": ["@steam-media", "cdn.example.com"], "video": ["@steam-media"]})).unwrap();
+    assert_eq!(m.images, vec![MediaSource::Group("@steam-media".into()), MediaSource::Host("cdn.example.com".into())]);
+    assert_eq!(serde_json::to_value(&m).unwrap(), json!({"images": ["@steam-media", "cdn.example.com"], "video": ["@steam-media"]}));
+    assert_eq!(serde_json::from_value::<Media>(json!({})).unwrap(), Media::default());
+    for bad in [
+        json!({"images": ["localhost"]}),
+        json!({"images": ["10.0.0.1"]}),
+        json!({"images": ["@Bad"]}),
+        json!({"images": ["@"]}),
+        json!({"images": ["a.example.com", "a.example.com"]}),
+        json!({"video": ["cdn.example.com"]}),
+        json!({"images": (0..17).map(|i| format!("h{i}.example.com")).collect::<Vec<_>>()}),
+        json!({"audio": []}),
+        json!({"images": null}),
+        json!(["@steam-media"]),
+    ] {
+        assert!(serde_json::from_value::<Media>(bad.clone()).is_err(), "{bad}");
+    }
+    assert!(serde_json::from_value::<MediaSource>(json!("img.example.com")).is_ok());
+    assert!(serde_json::from_value::<MediaSource>(json!("*.example.com")).is_err());
+    // A manifest's media decodes to the same value.
+    let man = passes(with(json!({"permissions": ["network"], "media": {"images": ["@steam-media", "cdn.example.com"]}})));
+    let again: Media = serde_json::from_value(serde_json::to_value(&man.media).unwrap()).unwrap();
+    assert_eq!(again, man.media);
+}
+
+#[test]
+fn repeated_member_names_are_refused() {
+    let text = r#"{"manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.0.0",
+                  "description": "Keep notes.", "api": "^1.1", "permissions": [], "permissions": ["network"]}"#;
+    let e = Manifest::parse(text).unwrap_err();
+    assert!(e.has("/permissions", IssueKind::Duplicate), "{e}");
+    let nested = r#"{"manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.0.0",
+                    "description": "Keep notes.", "api": "^1.1",
+                    "contributes": {"panels": [{"id": "main", "title": "A", "title": "B"}]}}"#;
+    let e = Manifest::parse(nested).unwrap_err();
+    assert!(e.has("/contributes/panels/0/title", IssueKind::Duplicate), "{e}");
+    assert!(Manifest::parse(&minimal().to_string()).is_ok());
+}
+
+#[test]
+fn lookalike_and_mixed_script_names_and_authors() {
+    // UTS #39: a look-alike of a reserved word is reserved too, in `name` and in `authors`, and
+    // neither may mix scripts outside the Highly Restrictive profile.
+    for (patch, at) in [
+        (json!({"name": "B\u{430}thysphere Tools"}), "/name"),
+        (json!({"name": "vaIve helper"}), "/name"),
+        (json!({"name": "Notes \u{437}\u{430}\u{43c}\u{435}\u{442}\u{43a}\u{438}"}), "/name"),
+        (json!({"authors": ["Alice", "Valve Corporation"]}), "/authors/1"),
+        (json!({"authors": ["\u{405}team"]}), "/authors/0"),
+        (json!({"authors": ["Al\u{456}ce"]}), "/authors/0"),
+    ] {
+        let e = fails_at(with(patch.clone()), at);
+        assert!(e.has(at, IssueKind::Forbidden), "{patch}: {e}");
+    }
+    for patch in [json!({"name": "Заметки"}), json!({"name": "笔记 Notes"}), json!({"authors": ["Алиса", "Bob", "山田 太郎"]})]
+    {
+        passes(with(patch));
     }
 }

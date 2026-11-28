@@ -127,6 +127,13 @@ v=0; { grep -qF "cc: $(cc --version | head -1)" "$O1/build-info.txt" && grep -q 
   grep -qF "clang (wasm32): $(clang --version | head -1)" "$O1/build-info.txt"; } || v=1
 verdict $v "build-info.txt names the C compilers (cc, musl-gcc, clang)"
 RUSTC_LINE="$(rustc -vV | sed -n 1p)"
+# The L3 anchor packs: packages/shim-l3/anchors/{webpack,vite}.json as share/bathysphere/l3/<id>.json.
+v=0
+for era in webpack vite; do
+  in_tarball "$O1" "share/bathysphere/l3/steamui-$era.json" | cmp -s - "$CLONE/packages/shim-l3/anchors/$era.json" || v=1
+done
+[ "$(tar -tzf "$(tarball "$O1")" | grep -c '/share/bathysphere/l3/..*')" = 2 ] || v=1
+verdict $v "a full build ships both anchor packs, and nothing else, in share/bathysphere/l3/"
 
 # --- 2. the wasm C build works offline with that environment ------------------------------------
 if [ "${BATHYS_TEST_NO_CARGO:-0}" != 1 ]; then
@@ -146,6 +153,14 @@ if [ "${BATHYS_TEST_NO_CARGO:-0}" != 1 ]; then
     failed "the stand-in cargo saw no bathys-runtime build"
   fi
 fi
+
+# A source anchor pack that is not one fails the build before anything is written.
+cp "$CLONE/packages/shim-l3/anchors/vite.json" "$WORK/vite.keep"
+sed -i 's|"bathysphere.l3-anchors/1"|"bathysphere.l3-datapack/1"|' "$CLONE/packages/shim-l3/anchors/vite.json"
+build "$WORK/b1b.log" "" -- --allow-dirty --out "$WORK/out1b"
+v=0; { [ $RC -ne 0 ] && logs_say "$WORK/b1b.log" "packages/shim-l3/anchors/vite.json is not a vite anchor pack" && [ -z "$(ls -A "$WORK/out1b" 2>/dev/null)" ]; } || v=1
+verdict $v "a source anchor pack of another schema fails the build"
+cp "$WORK/vite.keep" "$CLONE/packages/shim-l3/anchors/vite.json"
 
 # --- 3. --skip-build --------------------------------------------------------------------------
 O2="$WORK/out2"
@@ -168,8 +183,8 @@ v=0; { [ $RC -eq 0 ] && grep -qxF "$RUSTC_LINE" "$WORK/out4/build-info.txt" && !
 verdict $v "build-info.txt after --skip-build names the rustc that built the artifacts"
 
 build "$WORK/b5.log" "" -- --allow-dirty --skip-build --l3-packs "$WORK" --out "$WORK/out5"
-v=0; { [ $RC -ne 0 ] && logs_say "$WORK/b5.log" "--l3-packs needs a full build"; } || v=1
-verdict $v "--skip-build refuses --l3-packs"
+v=0; { [ $RC -ne 0 ] && logs_say "$WORK/b5.log" "unknown argument: --l3-packs"; } || v=1
+verdict $v "--l3-packs is gone (the anchor packs come from the source)"
 
 build "$WORK/b6.log" "" -- --allow-dirty --skip-build --version 0.1.0-dirty --out "$WORK/out6"
 v=0; { [ $RC -ne 0 ] && logs_say "$WORK/b6.log" "the -dirty suffix is added by --allow-dirty"; } || v=1

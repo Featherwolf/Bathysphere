@@ -7,26 +7,33 @@
 //   hello {steamBuild, bundler, contract}              (id; answered {hostVersion, api})
 //   shim.result {id, ok, v|e}                           (answers shim.call, shim.store, shim.internal)
 //   shim.event {name, payload}                          (app.started, app.stopped, gamePage.opened,
-//                                                        steam.suspend, steam.resume)
+//                                                        gamePage.closed, steam.suspend, steam.resume)
 // Host → shim: responses `{id, ok, v|e}` and pushes `{ev, p}`; the L2 pushes are
 //   shim.call {id, method, args}     plugin steam.call, embedded plugin-callable allowlist checked again
 //   shim.store {id, store, path}     plugin steam.store.get, same
-//   shim.internal {id, op, appid, text?}  launchOptions.get / launchOptions.set (§7.2 host-internal),
-//                                    plus the read-only extension ops apps.current, apps.list,
-//                                    apps.details and user.current (see README)
+//   shim.internal {id, op, appid, text?}  launchOptions.get / launchOptions.set (§7.2 host-internal)
 // Everything else goes to shim-l3 through its port (l3port.ts).
 //
-// Re-injection: a new instance takes its binding, then announces itself with a "replace" event.
-// Instances of older injections stop (unregister every Steam callback, stop the route watch,
-// close the shim-l3 port, answer nothing more). When the binding is already gone (the bundle
-// evaluated again with the same binding and nonce, or page code took the binding first), the
-// evaluation is inert and the instance of that injection, if any, keeps running. A live instance
-// never hands its handler to anyone: the only reference to it is the objectId hostd got from the
-// evaluation that created it, so page code cannot reach `receive` (forge host messages) or stand
-// in for the shim.
+// The handler hostd holds (its objectId from the evaluation that created it) is the only way in:
+//   receive(m)   one host message (a JSON text)
+//   l3port()     shim-l3's port, handed out once per injection (null on every later call): hostd
+//                starts shim-l3 with Runtime.callFunctionOn on this handler,
+//                `function(start, boot){return start(this.l3port(), boot)}`
+//   l3State()    "none" (no port handed out yet), "attached" (shim-l3 has it), "stopped"
+//   stop()       stop this instance for good (hostd, before it ends or replaces the injection)
+// Neither shim listens on window: page code in SharedJSContext cannot stop the shim, take the
+// shim-l3 port or learn anything about the injection from page events.
+//
+// Re-injection: hostd stops the previous injection's instance through its handler, then injects
+// again with a new binding name and nonce. A stopped instance unregisters every Steam callback,
+// stops the route watch, closes the shim-l3 port and answers nothing more. When the binding is
+// already gone (the bundle evaluated again with the same binding and nonce, or page code took the
+// binding first), the evaluation is inert and the instance of that injection, if any, keeps
+// running. A live instance never hands its handler to anyone, so page code cannot reach
+// `receive` (forge host messages), `l3port` or `stop`, or stand in for the shim.
 import { createAdapter, type Adapter } from "./adapter";
 import { CONTRACT } from "./contract.generated";
-import { appsCurrent, appsDetails, appsList, RunningApps, userCurrent } from "./apps";
+import { RunningApps } from "./apps";
 import { ShimError, toShimError } from "./errors";
 import { readLaunchOptions, writeLaunchOptions } from "./launch-options";
 import {
@@ -39,9 +46,9 @@ import {
   STORE_PATH,
   storeEntriesFor,
 } from "./lists";
-import { PortState } from "./l3port";
+import { PortState, type L3Port } from "./l3port";
 import { PowerWatch } from "./power";
-import { isBag, member } from "./probe";
+import { isBag } from "./probe";
 import { RouteWatch } from "./route";
 import { isMobxObservable, readOwn, serialize } from "./serialize";
 import {
@@ -58,8 +65,6 @@ import {
   type JsonObject,
 } from "./wire";
 
-/** The CustomEvent type shim instances (and shim-l3) use to find each other. */
-export const SHIM_EVENT = "bathysphere-shim";
 export const BINDING_RE = /^b[0-9a-f]{32}$/;
 export const NONCE_RE = /^[0-9a-f]{64}$/;
 /** steam.call gives Steam 5 s (§5.3); the shim stops waiting at the same time. */
@@ -70,8 +75,16 @@ export const MAX_ARGS = 16;
 const L2_PUSHES = ["shim.call", "shim.store", "shim.internal"];
 const STORES: readonly string[] = CONTRACT.STORES;
 
+/** Where shim-l3 stands in this injection (`l3State()`). */
+export type L3State = "none" | "attached" | "stopped";
+
 export interface Handler {
   receive(m: unknown): void;
+  /** shim-l3's port: the first call in an injection gets it, every later call null. */
+  l3port(): L3Port | null;
+  l3State(): L3State;
+  /** Stop for good (hostd, before it ends or replaces the injection). */
+  stop(): void;
 }
 
 export interface ShimEnv {
@@ -84,7 +97,6 @@ export interface ShimEnv {
   now(): number;
   /** A macrotask that background timer throttling does not slow (MessageChannel when present). */
   yieldNow?(): Promise<void>;
-  CustomEvent?: typeof CustomEvent;
 }
 
 export function defaultEnv(): ShimEnv {
@@ -99,7 +111,16 @@ export function defaultEnv(): ShimEnv {
   };
 }
 
-export const INERT: Handler = Object.freeze({ receive(_m: unknown): void {} });
+export const INERT: Handler = Object.freeze({
+  receive(_m: unknown): void {},
+  l3port(): L3Port | null {
+    return null;
+  },
+  l3State(): L3State {
+    return "stopped";
+  },
+  stop(): void {},
+});
 
 function makeYield(env: ShimEnv): { yieldNow(): Promise<void>; close(): void } {
   if (env.yieldNow !== undefined) return { yieldNow: env.yieldNow, close: () => {} };
@@ -125,48 +146,19 @@ function makeYield(env: ShimEnv): { yieldNow(): Promise<void>; close(): void } {
 }
 
 /**
- * The tag instances and shim-l3 use to recognise an injection in `bathysphere-shim` events:
- * FNV-1a (32-bit) over the nonce's characters, as 8 lowercase hex digits. Events reach every
- * listener on `window`, so they carry this tag, never the nonce or the binding name.
- */
-export function injectionTag(nonce: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < nonce.length; i++) {
-    h ^= nonce.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, "0");
-}
-
-/**
  * Start the shim for one injection. Returns the handler object the bundle evaluates to: the new
  * instance's, or an inert one when the values are not a binding name and nonce or there is no
- * binding to take.
- *
- * The binding is taken off `window` first, then a "replace" event tells older instances: with
- * `fresh` (this evaluation has its binding) every older instance stops; without it (the binding was
- * already taken) the instance with the same tag keeps running and instances of other injections
- * stop. A fresh event carries no tag: page code listening on `window` learns nothing it could use
- * to address this injection.
+ * binding to take (it was taken already: the same injection evaluated again, or page code took
+ * it). The binding is taken off `window` first.
  */
 export function startShim(binding: string, nonce: string, env: ShimEnv = defaultEnv()): Handler {
   if (typeof binding !== "string" || typeof nonce !== "string" || !BINDING_RE.test(binding) || !NONCE_RE.test(nonce)) {
     return INERT;
   }
   const adapter = createAdapter(env.root);
-  const tag = injectionTag(nonce);
   const send = adapter.takeBinding(binding);
-  const Ev = env.CustomEvent ?? (typeof CustomEvent === "function" ? CustomEvent : undefined);
-  if (Ev !== undefined) {
-    const detail = Object.freeze(send !== null ? { v: 1, kind: "replace", fresh: true } : { v: 1, kind: "replace", fresh: false, tag });
-    try {
-      adapter.root.dispatchEvent(new Ev(SHIM_EVENT, { detail }));
-    } catch {
-      // No event target: nothing else can be running either.
-    }
-  }
   if (send === null) return INERT;
-  const shim = new Shim(adapter, env, tag, nonce, send);
+  const shim = new Shim(adapter, env, nonce, send);
   shim.start();
   return shim.handler;
 }
@@ -181,14 +173,13 @@ export class Shim {
   private readonly route: RouteWatch;
   private readonly power: PowerWatch;
   private port: PortState | null = null;
+  private portGiven = false;
   private readonly cancels = new Set<() => void>();
-  private readonly onShimEvent: (ev: Event) => void;
   private readonly yielder: { yieldNow(): Promise<void>; close(): void };
 
   constructor(
     readonly adapter: Adapter,
     private readonly env: ShimEnv,
-    private readonly tag: string,
     private readonly nonce: string,
     private readonly sendRaw: (payload: string) => void,
   ) {
@@ -197,15 +188,28 @@ export class Shim {
       receive(m: unknown): void {
         self.receive(m);
       },
+      l3port(): L3Port | null {
+        return self.takePort();
+      },
+      l3State(): L3State {
+        return self.dead ? "stopped" : self.portGiven ? "attached" : "none";
+      },
+      stop(): void {
+        self.stop();
+      },
     });
     this.yielder = makeYield(env);
-    this.onShimEvent = (ev: Event) => this.onEvent(ev);
     this.running = new RunningApps(adapter, env, {
       started: (appid) => this.event("app.started", { appid }),
       stopped: (appid) => this.event("app.stopped", { appid }),
     });
-    this.route = new RouteWatch(adapter, env.root, env, (appid) => this.event("gamePage.opened", { appid }), (fn) =>
-      this.guard(fn),
+    this.route = new RouteWatch(
+      adapter,
+      env.root,
+      env,
+      (appid) => this.event("gamePage.opened", { appid }),
+      (appid) => this.event("gamePage.closed", { appid }),
+      (fn) => this.guard(fn),
     );
     this.power = new PowerWatch(adapter, (name) => this.event(name, {}));
   }
@@ -227,11 +231,6 @@ export class Shim {
   }
 
   start(): void {
-    try {
-      this.adapter.root.addEventListener(SHIM_EVENT, this.onShimEvent);
-    } catch {
-      // ignore
-    }
     this.hello();
     const g = <A extends unknown[]>(fn: (...a: A) => void) => this.guard(fn);
     this.running.start(g);
@@ -243,11 +242,6 @@ export class Shim {
   stop(): void {
     if (this.dead) return;
     this.dead = true;
-    try {
-      this.adapter.root.removeEventListener(SHIM_EVENT, this.onShimEvent);
-    } catch {
-      // ignore
-    }
     for (const fn of [() => this.running.stop(), () => this.route.stop(), () => this.power.stop()]) {
       try {
         fn();
@@ -505,56 +499,20 @@ export class Shim {
         }
         return encodeOwn(writeLaunchOptions(this.adapter, needAppid(), p.text));
       }
-      case "apps.current":
-        if (!hasOnly(p, ["id", "op"])) throw new ShimError("EINVAL", "apps.current takes {id, op}");
-        return encodeOwn(appsCurrent(this.adapter, this.running));
-      case "apps.list": {
-        if (!hasOnly(p, ["id", "op", "installedOnly"]) || (p.installedOnly !== undefined && typeof p.installedOnly !== "boolean")) {
-          throw new ShimError("EINVAL", "apps.list takes {id, op, installedOnly?}");
-        }
-        return encodeOwn(appsList(this.adapter, p.installedOnly === true));
-      }
-      case "apps.details":
-        if (!hasOnly(p, ["id", "op", "appid"], ["appid"])) throw new ShimError("EINVAL", "apps.details takes {id, op, appid}");
-        return encodeOwn(appsDetails(this.adapter, needAppid()));
-      case "user.current":
-        if (!hasOnly(p, ["id", "op"])) throw new ShimError("EINVAL", "user.current takes {id, op}");
-        return encodeOwn(userCurrent(this.adapter));
       default:
         throw new ShimError("EINVAL", "unknown shim.internal op");
     }
   }
 
-  // ------------------------------------------------------------------ instances and shim-l3
+  // ------------------------------------------------------------------ shim-l3
 
-  private onEvent(ev: Event): void {
-    if (this.dead) return;
-    let d: unknown;
-    try {
-      d = (ev as CustomEvent).detail;
-    } catch {
-      return;
-    }
-    if (!isBag(d) || member(d, "v") !== 1) return;
-    const kind = member(d, "kind");
-    if (kind === "replace") {
-      // This injection evaluated again (its binding already gone): keep running, hand out nothing.
-      if (member(d, "fresh") === false && member(d, "tag") === this.tag) return;
-      this.stop();
-      return;
-    }
-    if (kind === "attach" && member(d, "tag") === this.tag) {
-      const accept = member(d, "accept");
-      if (typeof accept !== "function") return;
-      this.port?.close();
-      const port = new PortState({ send: (op, p, withId) => this.l3Send(op, p, withId) });
-      this.port = port;
-      try {
-        Reflect.apply(accept, d, [port.port]);
-      } catch {
-        // shim-l3's problem; the port stays open for it.
-      }
-    }
+  /** shim-l3's port, once per injection (hostd hands it to shim-l3's start function). */
+  private takePort(): L3Port | null {
+    if (this.dead || this.portGiven) return null;
+    this.portGiven = true;
+    const port = new PortState({ send: (op, p, withId) => this.l3Send(op, p, withId) });
+    this.port = port;
+    return port.port;
   }
 
   private l3Send(op: string, p: JsonObject, withId: boolean): number | null {

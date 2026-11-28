@@ -156,9 +156,42 @@ pub fn method_layer(method: &str) -> Result<Option<Layer>, UnknownMethod> {
 }
 
 /// The methods a permission allows (none for `steam.shortcuts.read`, which only widens
-/// `steam.apps.list` and `steam.apps.details`).
+/// `steam.apps.list` and `steam.apps.details`, see [`WIDENS`]).
 pub fn methods_for(p: Permission) -> impl Iterator<Item = &'static str> {
     METHODS.iter().filter(move |s| s.permission == Some(p)).map(|s| s.name)
+}
+
+/// A permission that widens other methods' results (§3.3 "adds … to … results"): the methods
+/// work without it, and return more with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Widening {
+    /// The permission.
+    pub permission: Permission,
+    /// The methods whose results it widens.
+    pub methods: &'static [&'static str],
+    /// What it adds (the §3.3 wording).
+    pub adds: &'static str,
+}
+
+/// Every [`Widening`] (§3.3), exported as `widens` in `schemas/gen/proto-tables.json` for
+/// plugin-cli and tools/review: a call to one of `methods` is a use of the permission, but never
+/// makes an undeclared permission look needed.
+pub const WIDENS: &[Widening] = &[
+    Widening {
+        permission: Permission::SteamShortcutsRead,
+        methods: &["steam.apps.list", "steam.apps.details"],
+        adds: "the shortcut field to steam.apps.details results and shortcuts to steam.apps.list",
+    },
+    Widening {
+        permission: Permission::SystemPowerAdvanced,
+        methods: &["system.sensors.read"],
+        adds: "the packageW field to system.sensors.read results",
+    },
+];
+
+/// The methods whose results `p` widens ([`WIDENS`]).
+pub fn widened_by(p: Permission) -> &'static [&'static str] {
+    WIDENS.iter().find(|w| w.permission == p).map_or(&[], |w| w.methods)
 }
 
 /// Why the broker refused a call.
@@ -384,8 +417,9 @@ pub const EVENTS: &[EventSpec] = &[
     ev("hardware.changed", Some(P::SystemInfo)),
 ];
 
-/// Shim events that never reach plugins (§5.2, §7.1).
-pub const HOST_INTERNAL_EVENTS: &[&str] = &["steam.suspend", "steam.resume"];
+/// Shim events that never reach plugins (§5.2, §7.1): `gamePage.closed` clears hostd's
+/// game-page focus; `steam.suspend` and `steam.resume` feed health and re-injection.
+pub const HOST_INTERNAL_EVENTS: &[&str] = &["gamePage.closed", "steam.suspend", "steam.resume"];
 
 /// An event name that is not in [`EVENTS`]. Maps to [`ErrorCode::Einval`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -619,6 +653,21 @@ mod tests {
         assert_eq!(event_required_permission("overlay.shown"), Ok(None));
         assert!(event_required_permission("app.crashed").is_err());
         assert!(event_required_permission("steam.suspend").is_err(), "host-internal");
+        // WIDENS matches the §3.3 "adds … results" rows, and names real methods.
+        let spec = include_str!("../../../docs/spec/SPEC.md");
+        let s33 = &spec[spec.find("### 3.3 Permissions").unwrap()..spec.find("### 3.4").unwrap()];
+        for w in WIDENS {
+            let row = s33.lines().find(|l| l.starts_with(&format!("| `{}` |", w.permission))).unwrap();
+            assert!(row.contains(&format!("adds {}", w.adds)), "{}: {row}", w.permission);
+            for m in w.methods {
+                assert!(method_spec(m).is_ok() && row.contains(m), "{m}");
+            }
+        }
+        let adds_rows =
+            s33.lines().filter(|l| l.starts_with("| `") && (l.contains("; adds ") || l.contains("none of its own: adds"))).count();
+        assert_eq!(adds_rows, WIDENS.len(), "every widening row is in WIDENS");
+        assert_eq!(widened_by(Permission::SteamShortcutsRead), ["steam.apps.list", "steam.apps.details"]);
+        assert!(widened_by(Permission::Storage).is_empty());
     }
 
     #[test]

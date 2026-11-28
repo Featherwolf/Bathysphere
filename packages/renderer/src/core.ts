@@ -10,6 +10,7 @@ import { checkDeliveredTree, type GateError } from "./gate.js";
 import { iconSvg } from "./icons.js";
 import { Input, type InputSink } from "./input.js";
 import type { DeliveredNode, Details, PanelNode } from "./nodes.js";
+import { qrSvg } from "./qr.js";
 import { codeBanners } from "./shell.js";
 import { fill } from "./text.js";
 import type {
@@ -76,6 +77,7 @@ export const DEFAULT_STRINGS: Strings = {
   neverRuns: "Bathysphere never runs these for you.",
   openInNewTab: "Open in new tab",
   openUrlWarning: "This opens a page outside Bathysphere. Check the address before you open it.",
+  qrCode: "QR code of {url}",
   from: "From {plugin}",
   secretField: "Hidden value",
 };
@@ -177,6 +179,12 @@ class TreeRoot {
   }
 }
 
+/** How long a toast shows when its push gives no `durationMs` (§5.3 `toasts.show`). */
+const TOAST_MS = 4000;
+
+/** Object URLs kept for fetched media (§8.1, `mediaFetch`); the least recently used is revoked first. */
+const MAX_BLOB_URLS = 256;
+
 export class Core implements CoreApi, FocusHost, InputSink {
   readonly doc: Document;
   readonly win: (Window & typeof globalThis) | null;
@@ -200,6 +208,8 @@ export class Core implements CoreApi, FocusHost, InputSink {
   /** The surface is shown (setVisible / page visibility). */
   visible = true;
   private destroyed = false;
+  /** Media URL → `blob:` URL of its fetched body (with `mediaFetch`), least recently used first. */
+  private blobs = new Map<string, Promise<string | null>>();
   private env: CoreEnv;
   private cleanups: (() => void)[] = [];
 
@@ -276,6 +286,46 @@ export class Core implements CoreApi, FocusHost, InputSink {
     } catch {
       return null;
     }
+  }
+
+  setSrc(el: Element, attr: "src" | "poster", url: string, onError?: () => void): void {
+    const fetcher = this.opts.mediaFetch;
+    if (!fetcher) {
+      el.setAttribute(attr, url);
+      return;
+    }
+    let p = this.blobs.get(url);
+    if (p) {
+      // Most recently used last: the oldest is revoked first.
+      this.blobs.delete(url);
+    } else {
+      p = (async () => {
+        try {
+          const blob = await fetcher(url);
+          return blob ? URL.createObjectURL(blob) : null;
+        } catch {
+          return null;
+        }
+      })();
+    }
+    this.blobs.set(url, p);
+    while (this.blobs.size > MAX_BLOB_URLS) {
+      const [old, op] = this.blobs.entries().next().value as [string, Promise<string | null>];
+      this.blobs.delete(old);
+      void op.then((u) => u && URL.revokeObjectURL(u));
+    }
+    const mine = p;
+    void p.then((obj) => {
+      if (this.destroyed) return;
+      if (obj) {
+        el.setAttribute(attr, obj);
+        return;
+      }
+      // A failed fetch is not kept: hostd serves media only while a tree shows it, so a later
+      // tree may succeed.
+      if (this.blobs.get(url) === mine) this.blobs.delete(url);
+      onError?.();
+    });
   }
 
   canPlayVideo(url: string): boolean {
@@ -641,7 +691,11 @@ export class Core implements CoreApi, FocusHost, InputSink {
         code.appendChild(copy);
         layer.cleanup.push(this.focus.register(copy, { id: `instructions/${i}/copy`, type: "dialog-button", a: () => this.strings.copy, onA: () => this.copy(cmd, ctx) }));
       }
-      if (st.url) li.appendChild(h(doc, "div", { class: "bs-url" }, st.url));
+      if (st.url) {
+        li.appendChild(h(doc, "div", { class: "bs-url" }, st.url));
+        const qr = qrSvg(doc, st.url, fill(this.strings.qrCode, { url: st.url }));
+        if (qr) li.appendChild(qr);
+      }
       if (st.sha256) li.appendChild(h(doc, "div", { class: "bs-step-meta" }, `SHA-256 ${st.sha256}`));
       list.appendChild(li);
     }
@@ -656,7 +710,14 @@ export class Core implements CoreApi, FocusHost, InputSink {
     const doc = this.doc;
     const url = this.media(src, "full");
     const view = h(doc, "div", { class: "bs-zoom", role: "dialog", "aria-modal": "true", "aria-label": alt || this.strings.view });
-    view.appendChild(url ? h(doc, "img", { src: url, alt, decoding: "async" }) : h(doc, "div", { class: "bs-ph", role: "img", "aria-label": alt }, alt || this.strings.imageUnavailable));
+    const placeholder = (): Element => h(doc, "div", { class: "bs-ph", role: "img", "aria-label": alt }, alt || this.strings.imageUnavailable);
+    if (url) {
+      const img = h(doc, "img", { alt, decoding: "async" });
+      const fail = (): void => void img.parentNode?.replaceChild(placeholder(), img);
+      img.addEventListener("error", fail);
+      this.setSrc(img, "src", url, fail);
+      view.appendChild(img);
+    } else view.appendChild(placeholder());
     const layer = this.layer("fullscreen", view, view, () => this.removeLayer(layer), this.strings.close);
     layer.returnTo = returnTo;
     layer.cleanup.push(this.focus.register(view, { id: "zoom", type: "zoom", readable: true }));
@@ -703,12 +764,14 @@ export class Core implements CoreApi, FocusHost, InputSink {
     this.legendEl.replaceChildren(...items);
   }
 
-  toast(title: string, body?: string): void {
+  /** Show a toast for `durationMs` (a `toast` push's, §5.3: 1,000–10,000 ms, default 4,000). */
+  toast(title: string, body?: string, durationMs?: number): void {
     const doc = this.doc;
     const t = h(doc, "div", { class: "bs-toast" }, h(doc, "div", { class: "bs-toast-title" }, title), body ? h(doc, "div", { class: "bs-toast-body" }, body) : null);
     this.toastsEl.appendChild(t);
     while (this.toastsEl.childElementCount > 3) this.toastsEl.firstElementChild?.remove();
-    later(() => t.parentNode?.removeChild(t), 4000);
+    const ms = typeof durationMs === "number" && Number.isFinite(durationMs) ? Math.min(10_000, Math.max(1000, durationMs)) : TOAST_MS;
+    later(() => t.parentNode?.removeChild(t), ms);
   }
 
   // ------------------------------------------------------------------- public operations
@@ -829,6 +892,8 @@ export class Core implements CoreApi, FocusHost, InputSink {
       if (at >= 0) urlEl.append(url.slice(0, at), h(doc, "b", null, dom), url.slice(at + dom.length));
       else urlEl.append(url);
       sheet.appendChild(urlEl);
+      const qr = qrSvg(doc, url, fill(this.strings.qrCode, { url }));
+      if (qr) sheet.appendChild(qr);
       if (d.confirm) {
         sheet.appendChild(h(doc, "p", { class: "bs-warning" }, this.strings.openUrlWarning));
         // The confirm ignores input for its first second (§5.3).
@@ -878,6 +943,8 @@ export class Core implements CoreApi, FocusHost, InputSink {
     for (const c of this.cleanups.splice(0)) c();
     for (const p of [...this.videos.players]) p.destroy();
     this.destroyed = true;
+    for (const p of this.blobs.values()) void p.then((u) => u && URL.revokeObjectURL(u));
+    this.blobs.clear();
     this.root.parentNode?.removeChild(this.root);
   }
 
@@ -928,7 +995,7 @@ export class Core implements CoreApi, FocusHost, InputSink {
       closeModal: (id) => this.closeModal(id),
       openDialog: (d) => this.openDialog(d),
       closeDialog: (id) => this.closeDialog(id),
-      toast: (title, body) => this.toast(title, body),
+      toast: (title, body, durationMs) => this.toast(title, body, durationMs),
       setTheme: (t) => this.setTheme(t),
       setVisible: (v) => this.setVisible(v),
       press: (b) => this.test.press(b),

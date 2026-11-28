@@ -8,7 +8,8 @@
  * - no dangerous element or attribute exists (no script, style, iframe, a, form, base, link,
  *   meta, object or embed; no `on*` attribute; no `href`, `srcset`, `action`),
  * - every image URL came from the media resolver and every video URL is a playable host or blob:,
- * - no inline style carries `url(`, `expression(` or `@import`, and the only SVG is icon paths,
+ * - no inline style carries `url(`, `expression(` or `@import`, and the only SVG is icon paths
+ *   or a QR code of plain module runs,
  * - no request left the page's origin or the video stand-in host,
  * - the payload is drawn as text.
  * A tree or doc the gate refuses draws only the error card.
@@ -17,7 +18,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { PKG } from "../paths.js";
+import { FIXTURES } from "../paths.js";
 import { VIDEO_ORIGIN } from "./serve.js";
 import { launch, openPage, type Env, type Page } from "./util.js";
 
@@ -58,6 +59,7 @@ async function attack(page: Page, trees: unknown[], hostile: string, extras: boo
       let marks = 0;
       let stopsPressed = 0;
       const iconPaths = new Set(Object.values(mod.ICON_PATHS));
+      const QR_PATH = /^(M\d+ \d+h\d+v1h-\d+z)*$/;
       const BAD_TAGS = new Set(["SCRIPT", "STYLE", "IFRAME", "FRAME", "OBJECT", "EMBED", "A", "FORM", "BASE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "FOREIGNOBJECT", "AREA", "MAP", "PORTAL"]);
       const URL_ATTRS = new Set(["href", "xlink:href", "srcset", "action", "formaction", "background", "ping", "data", "codebase", "manifest"]);
       const headCount = document.head.childElementCount;
@@ -86,8 +88,17 @@ async function attack(page: Page, trees: unknown[], hostile: string, extras: boo
             if (v.controls) problems.push(`${where}: native controls`);
           }
           if (el.namespaceURI === "http://www.w3.org/2000/svg") {
-            if (tag !== "SVG" && tag !== "PATH") problems.push(`${where}: svg <${el.tagName}>`);
-            if (tag === "PATH" && !iconPaths.has(el.getAttribute("d") ?? "")) problems.push(`${where}: svg path not an icon`);
+            // A QR code (qr.ts) is one white square and one path of module runs; anything else is an icon.
+            const qr = el.closest("svg")?.classList.contains("bs-qr") === true;
+            const d = el.getAttribute("d") ?? "";
+            if (qr && tag === "RECT") {
+              if (el.getAttribute("fill") !== "#fff" || el.children.length > 0) problems.push(`${where}: qr <rect> not plain`);
+            } else if (qr && tag === "PATH") {
+              if (!QR_PATH.test(d) || el.children.length > 0) problems.push(`${where}: qr path not module runs`);
+            } else {
+              if (tag !== "SVG" && tag !== "PATH") problems.push(`${where}: svg <${el.tagName}>`);
+              if (tag === "PATH" && !iconPaths.has(d)) problems.push(`${where}: svg path not an icon`);
+            }
           }
         }
       };
@@ -201,7 +212,7 @@ async function attack(page: Page, trees: unknown[], hostile: string, extras: boo
 }
 
 function deliveredFixtures(): unknown[] {
-  const dir = join(PKG, "test/fixtures/delivered");
+  const dir = join(FIXTURES, "ui-trees/delivered");
   return readdirSync(dir)
     .filter((f) => f.endsWith(".json") && !f.includes("limit-"))
     .sort()

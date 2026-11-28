@@ -1,54 +1,5 @@
 {
   "schema": "bathysphere.plugin-callable/1",
-  "methods": {
-    "Apps.GetMyAchievementsForApp": {
-      "reason": "Show the user's own achievement progress for a game on its plugin surfaces.",
-      "since": "1.1",
-      "permission": "steam.apps.read"
-    },
-    "Apps.GetPlaytime": {
-      "reason": "Show playtime figures for a game next to plugin content.",
-      "since": "1.1",
-      "permission": "steam.apps.read"
-    },
-    "Apps.GetSoundtrackDetails": {
-      "reason": "List a game's soundtrack in music and media plugins.",
-      "since": "1.1",
-      "permission": "steam.apps.read"
-    },
-    "Settings.GetCurrentLanguage": {
-      "reason": "Match plugin text to the language Steam's own UI uses right now.",
-      "since": "1.1",
-      "permission": "steam.apps.read"
-    },
-    "System.GetOSType": {
-      "reason": "Tell SteamOS from other operating systems in device-specific plugins.",
-      "since": "1.1",
-      "permission": "system.info"
-    },
-    "System.GetSystemInfo": {
-      "reason": "Read the OS, kernel and Steam client versions for device and diagnostics plugins.",
-      "since": "1.1",
-      "permission": "system.info"
-    },
-    "UI.GetUIMode": {
-      "reason": "Lay out plugin content for Big Picture or desktop mode.",
-      "since": "1.1",
-      "permission": "steam.apps.read"
-    }
-  },
-  "stores": {
-    "SteamUIStore": {
-      "m_runningAppIDs": {
-        "reason": "The appids Steam reports as running, newest first, for in-game plugin panels.",
-        "since": "1.1",
-        "permission": "steam.apps.read"
-      },
-      "m_mainInstanceUIMode": {
-        "reason": "The UI mode of Steam's main window, for layout decisions.",
-        "since": "1.1",
-        "permission": "steam.apps.read"
-      }
-    }
-  }
+  "methods": {},
+  "stores": {}
 }

@@ -8,7 +8,7 @@
 //! * `params_object` (crate-internal): params are an object; absent means `{}`, but `null`, arrays and scalars
 //!   are refused.
 //! * [`check_nulls`]: `null` is refused everywhere except where a shape writes `null` or `|null`
-//!   ([`NullRule`]).
+//!   ([`NullRule`]), and inside UI trees, which the UI validator checks (`progress.value`).
 //! * [`safe_int`]: integers in `0..=2^53−1` (message ids, `inst`, handler numbers) so that
 //!   JavaScript numbers hold them exactly.
 
@@ -59,6 +59,11 @@ pub enum NullRule {
     Root,
     /// Any object member with this name, at any depth (`launchOptions` of every ConsentRequest).
     Field(&'static str),
+    /// At this member and anywhere below it, because the member is a UI tree (§6): the tree
+    /// validator decides where `null` may stand (only `progress.value`), so the envelope check
+    /// leaves the subtree to it (`ui.modal.open` `tree`, the `surface.open` result, the
+    /// `surface.tree` and `modal.open` pushes).
+    Tree(&'static str),
     /// Anywhere (any JSON).
     Anywhere,
 }
@@ -72,7 +77,7 @@ pub fn check_nulls(v: &Value, rules: &[NullRule]) -> Result<(), String> {
                     NullRule::Anywhere => true,
                     NullRule::Root => ptr.is_empty(),
                     NullRule::Field(f) => ptr.rsplit('/').next().is_some_and(|last| !ptr.is_empty() && last == escape(f)),
-                    NullRule::Below(p) => ptr == p || ptr.starts_with(&format!("{p}/")),
+                    NullRule::Below(p) | NullRule::Tree(p) => ptr == p || ptr.starts_with(&format!("{p}/")),
                     NullRule::Children(p) => {
                         ptr.strip_prefix(p).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/'))
                     }
@@ -195,6 +200,105 @@ fn js_number_len(x: f64) -> usize {
     sign + body as usize
 }
 
+/// A member name repeated in one object ([`find_duplicate_key`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateKey {
+    /// RFC 6901 pointer of the repeated member (`/contributes/panels/0/id`).
+    pub pointer: String,
+    /// The same location as segments.
+    pub segments: Vec<crate::manifest::PathSeg>,
+}
+
+/// The first object member name that appears twice in the same object of JSON `text`.
+/// `Ok(None)` when every object's names are unique; `Err` when `text` is not JSON.
+///
+/// serde_json (like `JSON.parse`) keeps the last of repeated names, so a strict file (manifest.json,
+/// catalog.json, revocations.json, submissions; SPEC Conventions) is checked with this first:
+/// readers that kept different copies would see different documents.
+pub fn find_duplicate_key(text: &str) -> Result<Option<DuplicateKey>, serde_json::Error> {
+    use crate::manifest::PathSeg;
+    use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
+    use std::cell::RefCell;
+
+    struct Scan<'a> {
+        path: Vec<PathSeg>,
+        found: &'a RefCell<Option<Vec<PathSeg>>>,
+    }
+
+    impl Scan<'_> {
+        fn child(&self, seg: PathSeg) -> Scan<'_> {
+            let mut path = self.path.clone();
+            path.push(seg);
+            Scan { path, found: self.found }
+        }
+    }
+
+    impl<'de> DeserializeSeed<'de> for Scan<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_any(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Scan<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("JSON")
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_unit<E>(self) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            let mut i = 0usize;
+            while seq.next_element_seed(self.child(PathSeg::Index(i)))?.is_some() {
+                i += 1;
+            }
+            Ok(())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let mut seen = std::collections::HashSet::new();
+            while let Some(k) = map.next_key::<String>()? {
+                let child = self.child(PathSeg::Key(k.clone()));
+                if !seen.insert(k) && self.found.borrow().is_none() {
+                    *self.found.borrow_mut() = Some(child.path.clone());
+                }
+                map.next_value_seed(child)?;
+            }
+            Ok(())
+        }
+    }
+
+    let found = RefCell::new(None);
+    let mut de = serde_json::Deserializer::from_str(text);
+    Scan { path: Vec::new(), found: &found }.deserialize(&mut de)?;
+    de.end()?;
+    Ok(found.into_inner().map(|segments| {
+        let pointer = segments
+            .iter()
+            .map(|s| match s {
+                PathSeg::Key(k) => format!("/{}", escape(k)),
+                PathSeg::Index(i) => format!("/{i}"),
+            })
+            .collect();
+        DuplicateKey { pointer, segments }
+    }))
+}
+
 /// RFC 6901 escaping of one pointer segment.
 pub(crate) fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
@@ -267,6 +371,29 @@ mod tests {
         assert!(check_nulls(&json!({"a~/b": null}), &[NullRule::Below("/a~0~1b")]).is_ok());
         assert!(check_nulls(&json!([{"x": null}, {"y": {"x": null}}]), &[NullRule::Field("x")]).is_ok());
         assert!(check_nulls(&json!([{"x": {"z": null}}]), &[NullRule::Field("x")]).is_err());
+        // A tree member: anything below it is the UI validator's; nothing beside it.
+        let tree = json!({"type": "panel", "children": [{"type": "progress", "value": null}]});
+        assert!(check_nulls(&json!({"id": "main", "tree": tree}), &[NullRule::Tree("/tree")]).is_ok());
+        assert!(check_nulls(&json!({"id": null, "tree": tree}), &[NullRule::Tree("/tree")]).is_err());
+        assert!(check_nulls(&json!({"tree": tree}), &[]).is_err());
+        assert!(check_nulls(&json!({"tree2": {"x": null}}), &[NullRule::Tree("/tree")]).is_err());
+    }
+
+    #[test]
+    fn duplicate_keys() {
+        assert_eq!(find_duplicate_key(r#"{"a": 1, "b": {"c": [1, {"d": 2}]}}"#).unwrap(), None);
+        let ptr = |t: &str| find_duplicate_key(t).unwrap().map(|d| d.pointer);
+        assert_eq!(ptr(r#"{"a": 1, "a": 2}"#).as_deref(), Some("/a"));
+        assert_eq!(ptr(r#"{"x": [{"y": 1}, {"y": 1, "z": 0, "y": 2}]}"#).as_deref(), Some("/x/1/y"));
+        assert_eq!(ptr(r#"{"0": {"1": 1, "1": 2}}"#).as_deref(), Some("/0/1"));
+        assert_eq!(find_duplicate_key(r#"{"a/b": 1, "a/b": 1}"#).unwrap().map(|d| d.pointer).as_deref(), Some("/a~1b"));
+        // Escapes that spell the same name are the same name.
+        assert_eq!(ptr(r#"{"id": 1, "\u0069d": 2}"#).as_deref(), Some("/id"));
+        // The same name in different objects is fine.
+        assert_eq!(find_duplicate_key(r#"[{"a": 1}, {"a": 1}]"#).unwrap(), None);
+        assert!(find_duplicate_key("{").is_err());
+        assert!(find_duplicate_key("{} {}").is_err());
+        assert_eq!(find_duplicate_key("3").unwrap(), None);
     }
 
     #[test]

@@ -6,7 +6,18 @@
  * are drawn above the node when its text would trigger them"). The strings are only shown, never run.
  */
 
-export const ADMIN_WORDS = ["sudo", "pkexec", "doas", "run0", "su", "passwd", "pkcon", "rpm-ostree", "ujust", "steamos-readonly", "frzr"];
+export const ADMIN_WORDS = [
+  "sudo", "sudoedit", "pkexec", "doas", "run0", "su", "kdesu", "kdesudo", "gksu", "gksudo", "passwd", "pkcon", "rpm-ostree", "ujust",
+  "steamos-readonly", "frzr",
+];
+/** `flatpak` subcommands that change the system-wide installation unless given `--user` (`remote-*`: every `remote-…`). */
+export const FLATPAK_SYSTEM_SUBCOMMANDS = ["install", "uninstall", "update", "remote-*", "override", "repair", "mask", "pin"];
+/** Programs that act on the system manager or system bus unless given `--user`. */
+export const USER_FLAG_PROGRAMS = ["systemctl", "systemd-run", "busctl"];
+/** Programs that act on the system bus with `--system`. */
+export const SYSTEM_BUS_PROGRAMS = ["gdbus", "dbus-send", "qdbus"];
+/** `machinectl` subcommands that open a shell (as root by default). */
+export const MACHINECTL_SHELLS = ["shell", "login"];
 export const PIPE_SHELLS = ["sh", "bash", "zsh", "fish", "dash"];
 const PIPE_WRAPPERS = [
   "sudo", "doas", "pkexec", "run0", "su", "env", "exec", "command", "builtin", "nohup", "nice", "ionice", "chrt", "taskset", "time",
@@ -100,16 +111,87 @@ function simpleCommands(tokens: Token[]): string[][] {
   return out.filter((c) => c.length > 0);
 }
 
-/** Why `cmd` needs `admin: true`, or `undefined`. Throws {@link Unparseable}. */
+/**
+ * The command word of each simple command: its first word that is not a `NAME=value` assignment.
+ * Redirections (`<`, `>`, `>>`) do not end a simple command, and the word after one is its target.
+ */
+function commandWords(tokens: Token[]): string[] {
+  const out: string[] = [];
+  let found = false;
+  let afterRedirect = false;
+  for (const t of tokens) {
+    if ("op" in t) {
+      if (t.op === "<" || t.op === ">" || t.op === ">>") afterRedirect = true;
+      else {
+        found = false;
+        afterRedirect = false;
+      }
+    } else if (afterRedirect) afterRedirect = false;
+    else if (!found && !isAssignment(t.word)) {
+      out.push(t.word);
+      found = true;
+    }
+  }
+  return out;
+}
+
+/** The first word after `prog` (by basename) that is not an option, in one simple command. */
+function subcommandAfter(simple: string[], prog: string): string | undefined {
+  const at = simple.findIndex((w) => basename(w) === prog);
+  return at < 0 ? undefined : simple.slice(at + 1).find((w) => !w.startsWith("-"));
+}
+
+/** An opening backtick in command position: the substitution's output would be run as the command. */
+function backtickCommandWord(tokens: Token[]): boolean {
+  let open = false;
+  // Only assignments since the last operator: the next word would be the command word.
+  let commandPosition = true;
+  for (const t of tokens) {
+    if ("op" in t) {
+      if (t.op === "`") {
+        if (!open && commandPosition) return true;
+        open = !open;
+        // A closing backtick ends a substitution inside a word list: what follows is an argument.
+        commandPosition = open;
+      } else commandPosition = true;
+    } else commandPosition &&= isAssignment(t.word);
+  }
+  return false;
+}
+
+/**
+ * Why `cmd` needs `admin: true`, or `undefined`. Throws {@link Unparseable}. Words are compared
+ * after quote removal, by basename: a word is one of {@link ADMIN_WORDS}; a simple command runs
+ * `flatpak` with `--system` or one of {@link FLATPAK_SYSTEM_SUBCOMMANDS} without `--user`, one of
+ * {@link USER_FLAG_PROGRAMS} without `--user`, `machinectl shell` or `machinectl login`, or one of
+ * {@link SYSTEM_BUS_PROGRAMS} with `--system`; or a command word contains `$` or a backtick
+ * substitution stands in command position (the command is built by expansion).
+ */
 export function adminReason(cmd: string): string | undefined {
-  for (const simple of simpleCommands(tokenize(cmd))) {
+  const tokens = tokenize(cmd);
+  for (const simple of simpleCommands(tokens)) {
     for (const w of simple) {
       const b = basename(w);
       if (ADMIN_WORDS.includes(b)) return `it runs \`${b}\``;
     }
-    if (simple.some((w) => basename(w) === "systemctl") && !simple.includes("--user")) return "it runs `systemctl` without `--user`";
-    if (simple.some((w) => basename(w) === "flatpak") && simple.includes("--system")) return "it runs `flatpak --system`";
+    const has = (prog: string): boolean => simple.some((w) => basename(w) === prog);
+    const user = simple.includes("--user");
+    if (has("flatpak")) {
+      if (simple.includes("--system")) return "it runs `flatpak --system`";
+      const sub = subcommandAfter(simple, "flatpak") ?? "";
+      const systemSub = FLATPAK_SYSTEM_SUBCOMMANDS.some((s) => (s.endsWith("*") ? sub.startsWith(s.slice(0, -1)) : s === sub));
+      if (systemSub && !user) return `it runs \`flatpak ${sub}\` without \`--user\``;
+    }
+    for (const prog of USER_FLAG_PROGRAMS) if (has(prog) && !user) return `it runs \`${prog}\` without \`--user\``;
+    if (has("machinectl")) {
+      const sub = subcommandAfter(simple, "machinectl");
+      if (sub !== undefined && MACHINECTL_SHELLS.includes(sub)) return `it runs \`machinectl ${sub}\``;
+    }
+    for (const prog of SYSTEM_BUS_PROGRAMS) if (has(prog) && simple.includes("--system")) return `it runs \`${prog} --system\``;
   }
+  const expanded = commandWords(tokens).find((w) => w.includes("$"));
+  if (expanded !== undefined) return `its command word \`${expanded}\` is built by expansion`;
+  if (backtickCommandWord(tokens)) return "a backtick substitution builds its command word";
   return undefined;
 }
 

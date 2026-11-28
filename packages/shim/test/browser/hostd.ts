@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The hostd side of the CDP browser tests (SPEC §7.1): the fake SharedJSContext page's files, the
-// injection (Runtime.addBinding, Runtime.evaluate of dist/shim.js with the binding name and nonce
-// embedded and bathys-steam's injector suffix appended), host → shim messages through
-// Runtime.callFunctionOn and shim → host messages from Runtime.bindingCalled.
+// injection as hostd's CDP link does it (the previous instance stopped through its handler,
+// Runtime.addBinding, Runtime.evaluate of dist/shim.js with the binding name and nonce embedded),
+// host → shim messages through Runtime.callFunctionOn and shim → host messages from
+// Runtime.bindingCalled.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -11,12 +12,16 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, CDPSession, Page } from "playwright";
 
 export const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const SHIM = readFileSync(join(PKG, "dist/shim.js"), "utf8");
-export const META = JSON.parse(readFileSync(join(PKG, "dist/shim.meta.json"), "utf8")) as { placeholders: { binding: string; nonce: string }; receiveFunction: string };
+// The test build (the fixture plugin-callable list; scripts/build-tests.mjs), same contract as dist/.
+export const SHIM = readFileSync(join(PKG, ".test-out/shim.js"), "utf8");
+export const META = JSON.parse(readFileSync(join(PKG, ".test-out/shim.meta.json"), "utf8")) as { placeholders: { binding: string; nonce: string }; receiveFunction: string };
 export const FAKE_PAGE = readFileSync(join(PKG, ".test-out/fake-page.js"), "utf8");
 export const ORIGIN = "https://steamloopback.host";
 export const RECEIVE = "function(m){this.receive(m)}";
-export const MARKER = "__bathysphereInjected";
+/** How hostd stops an instance before it ends or replaces the injection. */
+export const STOP = "function(){this.stop()}";
+/** How hostd starts shim-l3: its start function, called on the shim's handler. */
+export const L3_START = "function(start, boot){return start(this.l3port(), boot)}";
 
 export const PAGE_HTML = `<!doctype html><html style="width: 100%; height: 100%"><head><title>SharedJSContext</title><meta charset="utf-8">
 <script>globalThis.CLSTAMP="11272995";</script><script src="/fake-page.js"></script></head>
@@ -34,17 +39,6 @@ export interface Msg {
   id?: number;
   op: string;
   p: Record<string, unknown> & { id?: number; ok?: boolean; v?: unknown; e?: { code: string } };
-}
-
-/** bathys-steam's Injector suffix (crates/bathys-steam/src/cdp/injector.rs), verbatim in shape. */
-export function withInjectorSuffix(src: string, name: string, ran: string): string {
-  const marker = JSON.stringify(MARKER);
-  return (
-    `${src}\n;var {} = ((() => { let m = globalThis[${marker}]; ` +
-    `if (m === null || typeof m !== 'object') { m = {}; ` +
-    `Object.defineProperty(globalThis, ${marker}, { value: m, configurable: true, enumerable: false, writable: true }); } ` +
-    `m[${JSON.stringify(name)}] = ${JSON.stringify(ran)}; })(), {});\n//# sourceURL=bathysphere://inject/${name}`
-  );
 }
 
 export function embed(binding: string, nonce: string): string {
@@ -78,9 +72,14 @@ export class Hostd {
     return (await this.evaluate(expression)).value as T;
   }
 
-  /** Inject with new values (or the given ones): removeBinding(old), addBinding(new), evaluate. */
+  /**
+   * Inject with new values (or the given ones) as hostd does: stop the previous instance through
+   * its handler, removeBinding(old), addBinding(new), evaluate. `evaluateOnly`: just evaluate
+   * (nothing stopped, no binding added).
+   */
   async inject(values = Hostd.fresh(), opts: { evaluateOnly?: boolean } = {}): Promise<string> {
     if (!opts.evaluateOnly) {
+      if (this.objectId !== "") await this.stop();
       if (this.binding !== "" && this.binding !== values.binding) {
         await this.cdp.send("Runtime.removeBinding", { name: this.binding });
       }
@@ -90,9 +89,9 @@ export class Hostd {
     this.nonce = values.nonce;
     this.injections++;
     const r = await this.cdp.send("Runtime.evaluate", {
-      expression: withInjectorSuffix(embed(values.binding, values.nonce), "shim", `ran:test:${this.injections}`),
+      expression: embed(values.binding, values.nonce),
       returnByValue: false,
-      userGesture: true,
+      userGesture: false,
     });
     assert.equal(r.exceptionDetails, undefined, JSON.stringify(r.exceptionDetails));
     const result = r.result as { type: string; objectId?: string };
@@ -100,6 +99,18 @@ export class Hostd {
     assert.ok(result.objectId);
     this.objectId = result.objectId;
     return result.objectId;
+  }
+
+  /** Stop the instance behind `objectId` (errors, e.g. a dead object after a reload, are ignored). */
+  async stop(objectId = this.objectId): Promise<void> {
+    await this.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: STOP, returnByValue: true }).catch(() => undefined);
+  }
+
+  /** Call a function on the handler (`this` is the handler), by value. */
+  async onHandler(functionDeclaration: string, args: unknown[] = [], objectId = this.objectId): Promise<unknown> {
+    const r = await this.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration, arguments: args as never, returnByValue: true });
+    assert.equal(r.exceptionDetails, undefined, JSON.stringify(r.exceptionDetails));
+    return (r.result as { value?: unknown }).value;
   }
 
   async send(msg: unknown, objectId = this.objectId): Promise<void> {

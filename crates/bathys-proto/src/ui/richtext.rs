@@ -161,9 +161,20 @@ pub struct DocStats {
     pub bytes: usize,
 }
 
+/// What a valid `doc` points to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DocRefs {
+    /// The `href` of every link, in document order (what `link.open` is checked against, §8.2).
+    pub links: Vec<String>,
+    /// Every remote image URL (block and inline `img` `src`, clip `poster`) with its JSON pointer
+    /// inside the doc, in document order. They count toward a tree's distinct remote image URLs
+    /// (§6.3).
+    pub images: Vec<(String, String)>,
+}
+
 struct V {
     stats: DocStats,
-    links: Vec<String>,
+    refs: DocRefs,
 }
 
 fn derr<T>(pointer: &str, reason: impl Into<String>) -> Result<T, DocError> {
@@ -297,7 +308,8 @@ impl V {
             "img" => {
                 only(o, p, &["t", "src", "alt", "w", "h"])?;
                 self.image(p)?;
-                https(o, p, "src")?;
+                let src = https(o, p, "src")?;
+                self.refs.images.push((format!("{p}/src"), src));
                 string(o, p, "alt")?;
                 for k in ["w", "h"] {
                     if o.contains_key(k) && !is_dimension(string(o, p, k)?) {
@@ -326,7 +338,8 @@ impl V {
                     }
                 }
                 if o.contains_key("poster") {
-                    https(o, p, "poster")?;
+                    let poster = https(o, p, "poster")?;
+                    self.refs.images.push((format!("{p}/poster"), poster));
                 }
                 Ok(())
             }
@@ -363,13 +376,14 @@ impl V {
                     return derr(p, "links do not nest");
                 }
                 let href = https(o, p, "href")?;
-                self.links.push(href);
+                self.refs.links.push(href);
                 self.inlines(array(o, p, "inl")?, &format!("{p}/inl"), depth + 1, true)
             }
             "img" => {
                 only(o, p, &["t", "src", "alt"])?;
                 self.image(p)?;
-                https(o, p, "src")?;
+                let src = https(o, p, "src")?;
+                self.refs.images.push((format!("{p}/src"), src));
                 string(o, p, "alt").map(|_| ())
             }
             other => derr(&format!("{p}/t"), format!("unknown inline type `{other}`")),
@@ -385,6 +399,11 @@ pub fn validate_doc(doc: &Value) -> Result<DocStats, DocError> {
 /// [`validate_doc`], also returning the `href` of every link in document order (what `link.open`
 /// is checked against, §8.2).
 pub fn validate_doc_links(doc: &Value) -> Result<(DocStats, Vec<String>), DocError> {
+    validate_doc_refs(doc).map(|(s, r)| (s, r.links))
+}
+
+/// [`validate_doc`], also returning its links and remote images ([`DocRefs`]).
+pub fn validate_doc_refs(doc: &Value) -> Result<(DocStats, DocRefs), DocError> {
     let bytes = serde_json::to_vec(doc).map(|b| b.len()).unwrap_or(usize::MAX);
     if bytes > MAX_DOC_BYTES {
         return derr("", format!("doc is {bytes} bytes; at most {MAX_DOC_BYTES}"));
@@ -394,9 +413,9 @@ pub fn validate_doc_links(doc: &Value) -> Result<(DocStats, Vec<String>), DocErr
     if o.get("v") != Some(&Value::from(DOC_VERSION)) {
         return derr("/v", "must be 1");
     }
-    let mut v = V { stats: DocStats { bytes, ..DocStats::default() }, links: Vec::new() };
+    let mut v = V { stats: DocStats { bytes, ..DocStats::default() }, refs: DocRefs::default() };
     v.blocks(array(o, "", "blocks")?, "/blocks", 1)?;
-    Ok((v.stats, v.links))
+    Ok((v.stats, v.refs))
 }
 
 #[cfg(test)]

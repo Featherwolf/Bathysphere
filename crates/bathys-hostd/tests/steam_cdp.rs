@@ -10,8 +10,12 @@
 //! whose `steam.call` was last sent suspended.
 //!
 //! The tests use `tests/fixtures/steam/shim-double.js` (the bundle's injection contract with an
-//! in-page fake Steam), and, when `packages/shim` has been built (`dist/shim.js` and the test
-//! page `.test-out/fake-page.js`), the real shim bundle against the shim package's fake Steam.
+//! in-page fake Steam), the L3 doubles below ([`SHIM_L3_HOST_DOUBLE`]: the same contract plus the
+//! handler's shim-l3 port; [`SHIM_L3_DOUBLE`]: shim-l3.js evaluating to its start function), and,
+//! when `packages/shim` has been built (`dist/shim.js` and the test page
+//! `.test-out/fake-page.js`), the real shim bundle against the shim package's fake Steam. Every
+//! wait is bounded (each CDP step and each test), so a stuck Chromium fails the test instead of
+//! hanging the run.
 //! Skipped with a message when Chromium is not installed (`BATHYS_TEST_CHROMIUM` overrides
 //! `/opt/pw-browsers/chromium`).
 
@@ -68,6 +72,95 @@ async fn host_with(cdp_port: u16, shim: PathBuf, f: impl FnOnce(&mut bathys_host
 
 const PLUGIN: &str = "io.example.steam.cdp";
 
+/// A double of packages/shim's shim.js with the handler's shim-l3 side (SPEC §7.1): the binding
+/// name and nonce are literals hostd replaces once; the script evaluates to the handler
+/// `{receive(m), l3port(), l3State(), stop()}`; `l3port()` hands out a port once per injection
+/// that sends L3 ops through the binding and receives every push that is not for L2. Test
+/// controls are on `window.__double` (the real shim has none).
+const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
+  const binding = "__BATHYS_SHIM_BINDING__";
+  const nonce = "__BATHYS_SHIM_NONCE__";
+  const page = window;
+  const send = (op, p, id) => {
+    const m = { nonce, op, p };
+    if (id !== undefined) m.id = id;
+    page[binding](JSON.stringify(m));
+  };
+  let nextId = 1;
+  const state = { binding, received: [], responses: {}, stopped: false, given: false };
+  let onMessage = null;
+  const port = {
+    send(op, p) { if (state.stopped) return false; send(op, p, ++nextId); return true; },
+    request(op, p) { const id = ++nextId; send(op, p, id); return Promise.resolve(id); },
+    onMessage(fn) { onMessage = fn; },
+    onClose(fn) {},
+    isClosed() { return state.stopped; },
+  };
+  const handler = Object.freeze({
+    receive(text) {
+      if (state.stopped) return;
+      const m = JSON.parse(text);
+      state.received.push(m);
+      if (m.ev === undefined) { state.responses[m.id] = m; return; }
+      if (!["shim.call", "shim.store", "shim.internal"].includes(m.ev) && onMessage) onMessage(m);
+    },
+    l3port() { if (state.stopped || state.given) return null; state.given = true; return port; },
+    l3State() { return state.stopped ? "stopped" : state.given ? "attached" : "none"; },
+    stop() { state.stopped = true; },
+  });
+  page.__double = {
+    state,
+    request: (op, p) => { const id = ++nextId; send(op, p, id); return id; },
+    event: (name, payload) => { send("shim.event", { name, payload }); return true; },
+  };
+  send("hello", { steamBuild: String(page.CLSTAMP ?? ""), bundler: "webpack", contract: { ok: true, missing: [], arity: [] } }, nextId);
+  return handler;
+})()"#;
+
+/// A double of packages/shim-l3's bundle (SPEC §7.3): no placeholders; it evaluates to its start
+/// function, which hostd calls on the shim's handler as `start(this.l3port(), boot)`. On start it
+/// reports every point's self-test as passed; `window.__l3` lets the test report again. Busy
+/// waits, set through `localStorage` before the load, stand in for a page too slow to answer:
+/// `l3SlowEval` (ms, per evaluation, counted down by `l3SlowEvals`) and `l3SlowStart` (ms, once).
+const SHIM_L3_DOUBLE: &str = r#"(() => {
+  const page = window;
+  const busy = (ms) => { const t = Date.now() + ms; while (Date.now() < t) {} };
+  const ls = page.localStorage;
+  ls.setItem("l3Evals", String(Number(ls.getItem("l3Evals") || 0) + 1));
+  const slowEvals = Number(ls.getItem("l3SlowEvals") || 0);
+  if (slowEvals > 0) { ls.setItem("l3SlowEvals", String(slowEvals - 1)); busy(Number(ls.getItem("l3SlowEval") || 0)); }
+  return function start(port, boot) {
+    if (port === null || typeof port !== "object") return "inert: no port";
+    const slow = Number(ls.getItem("l3SlowStart") || 0);
+    if (slow > 0) { ls.removeItem("l3SlowStart"); busy(slow); }
+    const report = (point, ok, reason) => {
+      const p = { point, ok };
+      if (reason !== undefined) p.reason = reason;
+      port.send("l3.health", p);
+    };
+    page.__l3 = { boot, report, loads: (page.__l3 ? page.__l3.loads : 0) + 1, port };
+    for (const point of ["resolver", "gamePage", "quickAccessTab", "contextMenu", "media"]) report(point, true);
+    return "bathysphere shim-l3 double: started";
+  };
+})()"#;
+
+/// Bounded waits: one CDP step at most [`STEP`], one test at most [`TEST_TIME`].
+const STEP: Duration = Duration::from_secs(30);
+const TEST_TIME: Duration = Duration::from_secs(240);
+
+async fn step<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(STEP, f).await.unwrap_or_else(|_| panic!("step timed out after {STEP:?}: {what}"))
+}
+
+/// Write the L3 doubles into a fresh directory.
+fn l3_doubles() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let (shim, l3) = (d.path().join("shim.js"), d.path().join("shim-l3.js"));
+    std::fs::write(&shim, SHIM_L3_HOST_DOUBLE).unwrap();
+    std::fs::write(&l3, SHIM_L3_DOUBLE).unwrap();
+    (d, shim, l3)
+}
+
 fn plugin_manifest() -> String {
     let base = harness::manifest(
         PLUGIN,
@@ -87,6 +180,12 @@ fn granted() -> Vec<Permission> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn injection_ops_reloads_and_the_crash_breaker() {
+    tokio::time::timeout(TEST_TIME, injection_ops_reloads_and_the_crash_breaker_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn injection_ops_reloads_and_the_crash_breaker_body() {
     // One site serves both origins: the decoy is the same page under another name.
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
@@ -221,6 +320,10 @@ async fn injection_ops_reloads_and_the_crash_breaker() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_real_shim_bundle() {
+    tokio::time::timeout(TEST_TIME, the_real_shim_bundle_body()).await.expect("the test finishes");
+}
+
+async fn the_real_shim_bundle_body() {
     let shim_pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim");
     let (bundle, fake_page) = (shim_pkg.join("dist/shim.js"), shim_pkg.join(".test-out/fake-page.js"));
     if !bundle.is_file() || !fake_page.is_file() {
@@ -282,28 +385,31 @@ async fn the_real_shim_bundle() {
 
 /// The `l3.mounts` pushes the shim double received, newest last.
 async fn mounts(page: &Driver) -> Vec<Value> {
-    page.eval("window.__double.state.received.filter(m => m.ev === 'l3.mounts').map(m => m.p.points)")
-        .await
-        .as_array()
-        .unwrap()
-        .clone()
+    step(
+        "read l3.mounts",
+        page.eval("window.__double.state.received.filter(m => m.ev === 'l3.mounts').map(m => m.p.points)"),
+    )
+    .await
+    .as_array()
+    .unwrap()
+    .clone()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn l3_pack_shim_l3_health_and_mounts() {
-    let site = serve(double_pages()).await;
-    let Some(chrome) = chromium(site).await else { return };
-    let packs = tempfile::tempdir().unwrap();
-    let symbols: serde_json::Map<String, Value> = bathys_hostd::steam::l3::REQUIRED_SYMBOLS
-        .iter()
-        .map(|s| ((*s).to_owned(), json!({"kind": "export", "names": ["x"]})))
-        .collect();
-    let pack = json!({"schema": "bathysphere.l3-datapack/1", "steamui": {"clstamp": "11272995", "bundler": "webpack"}, "symbols": symbols});
-    std::fs::write(packs.path().join("11272995.json"), pack.to_string()).unwrap();
-    let packs_dir = packs.path().to_owned();
-    let h = host_with(chrome.port, fixture("shim-double.js"), move |c| {
-        c.steam.l3_packs_dir = packs_dir;
-        c.steam.shim_l3_js = fixture("shim-l3-double.js");
+/// A host with the L3 doubles (or the given shim-l3 bundle), a webpack Steam build 11272995 and
+/// one L3 plugin; `timing` adjusts the Steam timings.
+async fn l3_host(
+    chrome_port: u16,
+    packs: PathBuf,
+    dev: PathBuf,
+    bundle: Option<PathBuf>,
+    timing: impl FnOnce(&mut bathys_hostd::steam::SteamTiming),
+) -> (Harness, tempfile::TempDir) {
+    let (dir, shim, l3) = l3_doubles();
+    let h = host_with(chrome_port, shim, move |c| {
+        c.steam.l3_packs_dir = packs;
+        c.steam.developer_l3_dir = dev;
+        c.steam.shim_l3_js = bundle.unwrap_or(l3);
+        timing(&mut c.steam.timing);
     })
     .await;
     let root = h.steam.as_ref().unwrap().root.clone();
@@ -313,22 +419,68 @@ async fn l3_pack_shim_l3_health_and_mounts() {
         "io.example.steam.l3",
         json!({"contributes": {"gamePageSections": [{"id": "notes", "title": "Notes"}], "quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
     );
-    let dir = h.write_plugin("l3", &m, "export default {};", &[]);
-    h.install_dir(&dir).await;
+    let pdir = h.write_plugin("l3", &m, "export default {};", &[]);
+    h.install_dir(&pdir).await;
+    (h, dir)
+}
+
+fn anchors() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim-l3/anchors")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn l3_pack_shim_l3_health_and_mounts() {
+    tokio::time::timeout(TEST_TIME, l3_pack_shim_l3_health_and_mounts_body()).await.expect("the test finishes");
+}
+
+async fn l3_pack_shim_l3_health_and_mounts_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    // Shipped: only the Vite pack (it does not apply to this webpack build). Developer: the
+    // webpack pack, which counts only once developerMode is on.
+    let packs = tempfile::tempdir().unwrap();
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::copy(anchors().join("vite.json"), packs.path().join("steamui-vite.json")).unwrap();
+    std::fs::copy(anchors().join("webpack.json"), dev.path().join("steamui-webpack.json")).unwrap();
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), dev.path().to_owned(), None, |_| {}).await;
     let ctx = h.ctx().clone();
     let svc = ctx.svc().steam.clone();
     ctx.set_setting("layers.l2", &json!(true)).unwrap();
     ctx.set_setting("layers.l3", &json!(true)).unwrap();
-    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    // No pack applies yet: L3 is unavailable and names the bundler and the build.
+    wait_layer(&ctx, true, &[LayerState::Unavailable]).await;
+    for _ in 0..200 {
+        if ctx.layer_health().l3.reason.as_deref() == Some("no anchor pack for webpack build 11272995") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(ctx.layer_health().l3.reason.as_deref(), Some("no anchor pack for webpack build 11272995"));
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    assert_eq!(
+        step("eval", page.eval("typeof window.__l3")).await,
+        "undefined",
+        "shim-l3 is not loaded without a pack"
+    );
+    assert_eq!(step("health", svc.health()).await.l3.data_pack, None);
 
-    let page = Driver::attach(chrome.port, STEAM_URL).await;
-    let boot = page.until("window.__l3 && window.__l3.boot", "shim-l3").await;
+    // developerMode on: the developer pack applies, and shim-l3 is started through the shim's
+    // handler with it (as a list of packs).
+    ctx.set_setting("developerMode", &json!(true)).unwrap();
+    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    let boot = step("boot", page.until("window.__l3 && window.__l3.boot", "shim-l3")).await;
     assert_eq!(boot["clstamp"], "11272995");
     assert_eq!(boot["bundler"], "webpack");
-    assert_eq!(boot["pack"]["schema"], "bathysphere.l3-datapack/1");
-    assert_eq!(page.eval("window.__l3.loads").await, 1, "loaded once per injection");
-    let health = svc.health().await;
-    assert_eq!(health.l3.data_pack.as_deref(), Some("11272995"));
+    let list = boot["pack"].as_array().expect("boot.pack is a list of anchor packs");
+    assert_eq!(list.len(), 1, "the Vite pack does not apply");
+    assert_eq!(list[0]["schema"], "bathysphere.l3-anchors/1");
+    assert_eq!(list[0]["id"], "steamui-webpack");
+    assert_eq!(step("eval", page.eval("window.__l3.loads")).await, 1, "loaded once per injection");
+    assert_eq!(step("eval", page.eval("Number(localStorage.getItem('l3Evals'))")).await, 1);
+    assert_eq!(step("eval", page.eval("window.__double.state.given")).await, true, "the port went through the handler");
+    let health = step("health", svc.health()).await;
+    assert_eq!(health.l3.data_pack.as_deref(), Some(format!("steamui-webpack@{}", list[0]["version"]).as_str()));
+    assert_eq!(health.l3.pack_source, Some(bathys_proto::api::PackSource::Developer));
     assert_eq!(health.l3.points.len(), 5);
     let all = mounts(&page).await;
     let last = all.last().expect("an l3.mounts push").as_array().unwrap().clone();
@@ -339,19 +491,20 @@ async fn l3_pack_shim_l3_health_and_mounts() {
     assert!(last.iter().all(|m| m["plugin"] == "io.example.steam.l3" && m["pluginName"] == "Test Plugin"));
 
     // The game-page self-test fails: that point pauses, L3 is degraded, the mounts shrink.
-    page.eval("window.__l3.report('gamePage', false, 'slot not found'), true").await;
+    step("report", page.eval("window.__l3.report('gamePage', false, 'slot not found'), true")).await;
     wait_layer(&ctx, true, &[LayerState::Degraded]).await;
     let all = mounts(&page).await;
     let last = all.last().unwrap().as_array().unwrap().clone();
     let points: Vec<&str> = last.iter().map(|m| m["point"].as_str().unwrap()).collect();
     assert_eq!(points, ["quickAccessTab"]);
     // A surface on a paused or unmounted point is refused.
-    let id = page.eval("window.__double.request('surface.open', {plugin: 'io.example.steam.l3', surface: 'gamePageSection', id: 'notes', ctx: {appid: 620}})").await;
-    let resp = page.until(&format!("window.__double.state.responses[{id}]"), "the surface.open answer").await;
+    let id = step("request", page.eval("window.__double.request('surface.open', {plugin: 'io.example.steam.l3', surface: 'gamePageSection', id: 'notes', ctx: {appid: 620}})")).await;
+    let resp =
+        step("answer", page.until(&format!("window.__double.state.responses[{id}]"), "the surface.open answer")).await;
     assert_eq!(resp["e"]["code"], "EPERM", "{resp}");
 
     // The resolver fails: L3 is unavailable.
-    page.eval("window.__l3.report('resolver', false), true").await;
+    step("report", page.eval("window.__l3.report('resolver', false), true")).await;
     wait_layer(&ctx, true, &[LayerState::Unavailable]).await;
     // layers.l3 off: an empty l3.mounts.
     ctx.set_setting("layers.l3", &json!(false)).unwrap();
@@ -363,11 +516,199 @@ async fn l3_pack_shim_l3_health_and_mounts() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(mounts(&page).await.last().unwrap().as_array().unwrap().is_empty(), "everything unmounted");
+    // L2 off: hostd stops the shim through its handler before it lets the injection go.
+    ctx.set_setting("layers.l2", &json!(false)).unwrap();
+    wait_layer(&ctx, false, &[LayerState::Off]).await;
+    assert_eq!(step("stopped", page.until("window.__double.state.stopped", "the shim stopped")).await, true);
+    assert_eq!(step("eval", page.eval("window.__l3.port.isClosed()")).await, true, "shim-l3's port closed with it");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leaving_the_game_page_ends_its_focus() {
+    tokio::time::timeout(TEST_TIME, leaving_the_game_page_ends_its_focus_body()).await.expect("the test finishes");
+}
+
+/// GAMEPAGE-CLOSED: the host-internal `gamePage.closed {appid}` ends the game-page focus of the
+/// `{appid?}` ctx (EnhancedGV's Quick Access "This game" falls back to the running game), and no
+/// plugin event comes of it.
+async fn leaving_the_game_page_ends_its_focus_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let (_dir, shim, _l3) = l3_doubles();
+    let h = host(chrome.port, shim).await;
+    let ctx = h.ctx().clone();
+    let svc = ctx.svc().steam.clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    wait_layer(&ctx, false, &[LayerState::Ok, LayerState::Degraded]).await;
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    let mut sub = ctx.subscribe("test");
+    let focus = |want: Option<u32>| move |e: &Event| match e {
+        Event::FocusChanged { ctx } if ctx.appid.map(|a| a.0) == want => Some(()),
+        _ => None,
+    };
+    step("event", page.eval("window.__double.event('app.started', {appid: 620})")).await;
+    next_event(&mut sub, "focus on the running game", focus(Some(620))).await;
+    step("event", page.eval("window.__double.event('gamePage.opened', {appid: 440})")).await;
+    next_event(&mut sub, "focus on the game page", focus(Some(440))).await;
+    // Another page's close changes nothing; this page's close ends the page focus.
+    step("event", page.eval("window.__double.event('gamePage.closed', {appid: 570})")).await;
+    step("event", page.eval("window.__double.event('gamePage.closed', {appid: 440})")).await;
+    next_event(&mut sub, "focus back on the running game", focus(Some(620))).await;
+    assert_eq!(svc.focus_ctx().appid, Some(AppId(620)));
+    // Plugins never see it: the only plugin events were the start and the page that opened.
+    step("event", page.eval("window.__double.event('app.stopped', {appid: 620})")).await;
+    let mut plugin_events = Vec::new();
+    next_event(&mut sub, "app.stopped", |e| match e {
+        Event::Plugin(HostEvent::AppStopped { .. }) => Some(()),
+        Event::Plugin(ev) => {
+            plugin_events.push(format!("{ev:?}"));
+            None
+        }
+        _ => None,
+    })
+    .await;
+    assert!(plugin_events.iter().all(|e| !e.contains("Closed")), "{plugin_events:?}");
+    assert_eq!(svc.focus_ctx().appid, None);
+    assert_eq!(step("health", svc.health()).await.cdp.dropped, 0, "every event was accepted");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn health_names_the_pack_shim_l3_took() {
+    tokio::time::timeout(TEST_TIME, health_names_the_pack_shim_l3_took_body()).await.expect("the test finishes");
+}
+
+/// A developer pack whose envelope hostd accepts but whose body shim-l3 refuses (a field the
+/// schema does not have), one version above the shipped pack: hostd hands both to the real
+/// shim-l3 bundle, which takes the shipped one and answers its index, and health names that
+/// pack, not the developer one.
+async fn health_names_the_pack_shim_l3_took_body() {
+    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim-l3/dist/shim-l3.js");
+    if !bundle.is_file() {
+        eprintln!("SKIP: packages/shim-l3 is not built (dist/shim-l3.js)");
+        return;
+    }
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let packs = tempfile::tempdir().unwrap();
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let mut refused: Value = serde_json::from_slice(&std::fs::read(anchors().join("webpack.json")).unwrap()).unwrap();
+    let shipped = refused["version"].as_u64().unwrap();
+    refused["version"] = json!(shipped + 1);
+    refused["notAPackField"] = json!(true);
+    std::fs::write(dev.path().join("steamui-webpack.json"), serde_json::to_vec(&refused).unwrap()).unwrap();
+    let (h, _doubles) =
+        l3_host(chrome.port, packs.path().to_owned(), dev.path().to_owned(), Some(bundle), |_| {}).await;
+    let ctx = h.ctx().clone();
+    let svc = ctx.svc().steam.clone();
+    ctx.set_setting("developerMode", &json!(true)).unwrap();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    step("port", page.until("window.__double.state.given", "shim-l3 took the shim's port")).await;
+    let mut health = step("health", svc.health()).await;
+    for _ in 0..200 {
+        if health.l3.data_pack.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        health = step("health", svc.health()).await;
+    }
+    assert_eq!(health.l3.data_pack, Some(format!("steamui-webpack@{shipped}")), "the pack shim-l3 runs on");
+    assert_eq!(health.l3.pack_source, Some(bathys_proto::api::PackSource::Release));
+    // It is the real shim-l3: the page has no webpack registry, so it reports its resolver failed.
+    for _ in 0..200 {
+        if !health.l3.points.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        health = step("health", svc.health()).await;
+    }
+    let resolver = health.l3.points.iter().find(|p| p.point == bathys_proto::api::L3Point::Resolver);
+    let reason = resolver.and_then(|p| p.reason.as_deref()).unwrap_or_default();
+    assert!(resolver.is_some_and(|p| !p.ok) && reason.contains("cannot tell Steam's bundler"), "{:?}", health.l3.points);
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+/// HOSTD-L3-LOAD-RETRY: a load that timed out, the page being too slow (busy waits set before
+/// the load). `case`: "eval" (the first evaluation of shim-l3.js is slow; start never ran, so
+/// hostd polls `l3State`, sees no port went out, and loads once more), "start" (the start call
+/// is slow but ran: the poll sees the port taken, no second load), "never" (every evaluation is
+/// too slow: health says shim-l3 did not load).
+async fn l3_load_after_timeout(case: &str) {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let packs = tempfile::tempdir().unwrap();
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let never = case == "never";
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), packs.path().join("dev"), None, move |t| {
+        t.internal_timeout = Duration::from_millis(1500);
+        t.l3_poll = Duration::from_millis(200);
+        t.l3_poll_for = Duration::from_secs(3);
+        t.l3_retry_timeout = if never { Duration::from_millis(1500) } else { Duration::from_secs(10) };
+    })
+    .await;
+    let ctx = h.ctx().clone();
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    let setup = match case {
+        "eval" => "localStorage.setItem('l3SlowEvals', '1'); localStorage.setItem('l3SlowEval', '2500')",
+        "start" => "localStorage.setItem('l3SlowStart', '2500')",
+        _ => "localStorage.setItem('l3SlowEvals', '9'); localStorage.setItem('l3SlowEval', '2500')",
+    };
+    step("setup", page.eval(&format!("localStorage.clear(); {setup}; true"))).await;
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let evals = || async { step("evals", page.eval("Number(localStorage.getItem('l3Evals') || 0)")).await };
+    if never {
+        for _ in 0..400 {
+            if ctx.layer_health().l3.reason.as_deref() == Some("shim-l3 did not load") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let l3 = ctx.layer_health().l3;
+        assert_eq!((l3.state, l3.reason.as_deref()), (LayerState::Unavailable, Some("shim-l3 did not load")));
+        assert_eq!(evals().await, 2, "one load and one retry, no more");
+        assert_eq!(step("eval", page.eval("typeof window.__l3")).await, "undefined");
+    } else {
+        for _ in 0..400 {
+            if ctx.layer_health().l3.state == LayerState::Ok {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(ctx.layer_health().l3.state, LayerState::Ok, "{:?}", ctx.layer_health().l3);
+        assert_eq!(step("eval", page.eval("window.__l3.loads")).await, 1, "shim-l3 started once");
+        assert_eq!(evals().await, if case == "eval" { 2 } else { 1 }, "{case}");
+    }
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shim_l3_load_that_timed_out_is_retried_once() {
+    tokio::time::timeout(TEST_TIME, l3_load_after_timeout("eval")).await.expect("the test finishes");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shim_l3_start_that_timed_out_but_ran_is_not_repeated() {
+    tokio::time::timeout(TEST_TIME, l3_load_after_timeout("start")).await.expect("the test finishes");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shim_l3_that_never_loads_is_reported() {
+    tokio::time::timeout(TEST_TIME, l3_load_after_timeout("never")).await.expect("the test finishes");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_listener_of_another_program_is_never_used() {
+    tokio::time::timeout(TEST_TIME, a_listener_of_another_program_is_never_used_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn a_listener_of_another_program_is_never_used_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
     // Only steamwebhelper may own the port: Chromium's listener is foreign.
@@ -391,5 +732,74 @@ async fn a_listener_of_another_program_is_never_used() {
     let page = Driver::attach(chrome.port, STEAM_URL).await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(page.eval("typeof window.__double").await, "undefined", "never injected");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+/// A `/proc` that shows the DevTools listener as a `chrome` process of ours (pid 4242) holding the
+/// real listening sockets, and nothing else: no established connection is in its tables.
+fn proc_with_listener_only(port: u16) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("net")).unwrap();
+    std::fs::create_dir_all(d.path().join("4242/fd")).unwrap();
+    std::fs::write(d.path().join("4242/comm"), "chrome\n").unwrap();
+    let mut fd = 3;
+    for table in ["net/tcp", "net/tcp6"] {
+        let text = std::fs::read_to_string(Path::new("/proc").join(table)).unwrap_or_default();
+        let mut lines = text.lines();
+        let mut out = format!("{}\n", lines.next().unwrap_or("  sl  local_address rem_address   st"));
+        for line in lines {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let listening = f.len() >= 10
+                && f[3] == "0A"
+                && f[1].rsplit_once(':').and_then(|(_, p)| u16::from_str_radix(p, 16).ok()) == Some(port);
+            if listening {
+                out.push_str(line);
+                out.push('\n');
+                std::os::unix::fs::symlink(format!("socket:[{}]", f[9]), d.path().join(format!("4242/fd/{fd}")))
+                    .unwrap();
+                fd += 1;
+            }
+        }
+        std::fs::write(d.path().join(table), out).unwrap();
+    }
+    assert!(fd > 3, "Chromium's DevTools listener is in /proc/net/tcp*");
+    d
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_unused() {
+    tokio::time::timeout(TEST_TIME, a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_unused_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_unused_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    // The listener check passes (the fake /proc says pid 4242 owns the listening sockets), but
+    // the far end of hostd's WebSocket is not in pid 4242's table: the listener changed hands
+    // between the check and the connection, as far as hostd can tell.
+    let fake = proc_with_listener_only(chrome.port);
+    let root = fake.path().to_owned();
+    let h = host_with(chrome.port, fixture("shim-double.js"), move |c| c.steam.listener.proc_root = root).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    let svc = ctx.svc().steam.clone();
+    step("the listener check", async {
+        while svc.health().await.cdp.bind != CdpBind::Loopback {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    wait_layer(&ctx, false, &[LayerState::Unavailable]).await;
+    let reason = ctx.layer_health().l2.reason.unwrap_or_default();
+    assert!(reason.contains("not held by the checked Steam process"), "{reason}");
+    // Nothing was sent on the connection: no binding, no evaluation.
+    let page = Driver::attach(chrome.port, STEAM_URL).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(page.eval("typeof window.__double").await, "undefined", "never injected");
+    let bindings =
+        page.eval("Object.getOwnPropertyNames(window).filter((k) => /^b[0-9a-f]{32}$/.test(k)).length").await;
+    assert_eq!(bindings, 0, "no binding was added");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }

@@ -175,6 +175,8 @@ pub fn param_null_rules(method: &str) -> &'static [NullRule] {
     match method {
         "storage.set" => &[NullRule::Below("/value")],
         "steam.apps.launchOptions.set" => &[NullRule::Children("/vars")],
+        // The tree is checked by the UI validator (`progress.value` may be null).
+        "ui.modal.open" => &[NullRule::Tree("/tree")],
         _ => &[],
     }
 }

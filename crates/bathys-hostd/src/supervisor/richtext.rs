@@ -298,6 +298,34 @@ const BLOCKISH: &[&str] = &[
     "th",
 ];
 
+/// Elements the sanitiser unwraps that browsers draw as blocks: their content starts and ends a
+/// paragraph (at block level) or is set off by spaces (in running text), so words on either side
+/// do not run together.
+const UNWRAPPED_BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "center",
+    "dd",
+    "details",
+    "dialog",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "legend",
+    "main",
+    "menu",
+    "nav",
+    "search",
+    "section",
+    "summary",
+];
+
 // ---------------------------------------------------------------------------------------------
 // Conversion
 // ---------------------------------------------------------------------------------------------
@@ -411,6 +439,12 @@ impl Conv<'_> {
             }
             match element_rule(&t) {
                 ElementRule::Remove => continue,
+                ElementRule::Unwrap if UNWRAPPED_BLOCKS.contains(&t.as_str()) => {
+                    self.flush(out, para);
+                    self.blocks_into(&children(n), depth, dom + 1, out, para);
+                    self.flush(out, para);
+                    continue;
+                }
                 ElementRule::Unwrap => {
                     self.blocks_into(&children(n), depth, dom + 1, out, para);
                     continue;
@@ -675,9 +709,18 @@ impl Conv<'_> {
             "a" => {
                 let href = attr(n, "href").and_then(|h| web_url(&h)).map(|(u, _)| u);
                 if let Some(href) = href.filter(|_| !in_link) {
+                    // Space at the edges of the link text separates it from the text around it:
+                    // it moves outside the link instead of being dropped with the trim.
+                    let edge = collapse_ws(&text_content(n));
                     let inl = finish_inlines(self.inlines(&children(n), marks, true, dom + 1));
                     if !inl.is_empty() && self.budget() {
+                        if edge.starts_with(' ') {
+                            push_text(out, " ", marks);
+                        }
                         out.push(json!({"t": "a", "href": href, "inl": inl}));
+                        if edge.ends_with(' ') {
+                            push_text(out, " ", marks);
+                        }
                     }
                     return;
                 }
@@ -687,7 +730,7 @@ impl Conv<'_> {
                 return;
             }
             "video" | "source" | "hr" => return,
-            b if BLOCKISH.contains(&b) => {
+            b if BLOCKISH.contains(&b) || UNWRAPPED_BLOCKS.contains(&b) => {
                 // A block inside running text: its content, separated by spaces.
                 push_text(out, " ", marks);
                 self.inlines_into(&children(n), m, in_link, dom + 1, out);
@@ -1094,6 +1137,41 @@ mod tests {
     }
 
     #[test]
+    fn spaces_at_link_edges_and_unwrapped_blocks_keep_words_apart() {
+        let s = run(
+            r#"<p>Read<a href="https://a.example.com/"> the notes </a>now and <a href="https://b.example.com/">here</a>.</p>"#,
+            Format::Html,
+        );
+        assert_eq!(
+            s.doc["blocks"][0]["inl"],
+            json!([
+                {"t": "text", "s": "Read "},
+                {"t": "a", "href": "https://a.example.com/", "inl": [{"t": "text", "s": "the notes"}]},
+                {"t": "text", "s": " now and "},
+                {"t": "a", "href": "https://b.example.com/", "inl": [{"t": "text", "s": "here"}]},
+                {"t": "text", "s": "."}
+            ])
+        );
+        let s = run("<details><summary>Summary</summary>Body</details><p>x<figure>in</figure>y</p>", Format::Html);
+        assert_eq!(
+            s.doc["blocks"],
+            json!([
+                {"t": "p", "inl": [{"t": "text", "s": "Summary"}]},
+                {"t": "p", "inl": [{"t": "text", "s": "Body"}]},
+                {"t": "p", "inl": [{"t": "text", "s": "x"}]},
+                {"t": "p", "inl": [{"t": "text", "s": "in"}]},
+                {"t": "p", "inl": [{"t": "text", "s": "y"}]}
+            ])
+        );
+        let s = run("<b>a<section>b</section>c</b>", Format::Html);
+        assert_eq!(
+            s.doc["blocks"][0]["inl"],
+            json!([{"t": "text", "s": "a b c", "b": true}]),
+            "in running text: spaces"
+        );
+    }
+
+    #[test]
     fn deep_nesting_is_flattened() {
         let deep = "<blockquote>".repeat(40) + "deep" + &"</blockquote>".repeat(40);
         let s = run(&deep, Format::Html);
@@ -1124,6 +1202,69 @@ mod tests {
         assert_eq!(b[1]["t"], "img");
         assert_eq!(b[2], json!({"t": "pre", "text": "a<b"}));
         assert_eq!(b[3], json!({"t": "p", "inl": [{"t": "text", "s": "s", "strike": true}]}));
+    }
+
+    /// schemas/fixtures/richtext/sanitise: every `<case>.{html,bbcode,md}` sanitises to its
+    /// `<case>.doc.json` with the rules in `media.json`. With `BATHYS_BLESS=1` the docs are
+    /// written instead (review every diff by hand before keeping it).
+    #[test]
+    fn shared_sanitise_fixtures() {
+        use bathys_proto::manifest::MediaSource;
+        use std::path::Path;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fixtures/richtext/sanitise");
+        let rules: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("media.json")).unwrap()).unwrap();
+        let sources = |k: &str| -> Vec<MediaSource> {
+            rules[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .map(|s| if s.starts_with('@') { MediaSource::Group(s.into()) } else { MediaSource::Host(s.into()) })
+                .collect()
+        };
+        let media = Media { images: sources("images"), video: sources("video") };
+        let groups = MediaGroups::builtin();
+        let bless = std::env::var_os("BATHYS_BLESS").is_some_and(|v| v == "1");
+        let mut inputs: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().is_some_and(|n| n != "README.md"))
+            .filter_map(|p| {
+                let format = match p.extension()?.to_str()? {
+                    "html" => Format::Html,
+                    "bbcode" => Format::BbCode,
+                    "md" => Format::Markdown,
+                    _ => return None,
+                };
+                Some((p, format))
+            })
+            .collect();
+        inputs.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(inputs.len() >= 15, "found {} inputs", inputs.len());
+        let mut cases = std::collections::BTreeSet::new();
+        for (path, format) in &inputs {
+            let case = path.file_stem().unwrap().to_string_lossy().into_owned();
+            assert!(cases.insert(case.clone()), "{case}: two inputs for one case");
+            let input = std::fs::read_to_string(path).unwrap();
+            let got = sanitize(&input, *format, &MediaRules { media: &media, groups: &groups });
+            validate_doc_links(&got.doc).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let doc_path = dir.join(format!("{case}.doc.json"));
+            if bless {
+                std::fs::write(&doc_path, serde_json::to_string_pretty(&got.doc).unwrap() + "\n").unwrap();
+                continue;
+            }
+            let text =
+                std::fs::read_to_string(&doc_path).unwrap_or_else(|e| panic!("{case}: no {}: {e}", doc_path.display()));
+            let want: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(got.doc, want, "{case}: the sanitiser's doc differs from {}", doc_path.display());
+        }
+        // Every doc has its input.
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            if let Some(case) = name.strip_suffix(".doc.json") {
+                assert!(cases.contains(case), "{name} has no input");
+            }
+        }
     }
 
     #[test]

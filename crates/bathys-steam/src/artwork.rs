@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::fsutil::{atomic_write, entry_exists, move_file, read_json, unique_suffix, unix_now, write_json};
+use crate::fsutil::{atomic_write_nofollow, entry_exists, move_file, read_json, unique_suffix, unix_now, write_json};
 
 /// Largest image accepted (SPEC §3.3: ≤ 10 MB).
 pub const MAX_ARTWORK_BYTES: usize = 10 * 1024 * 1024;
@@ -309,7 +309,9 @@ impl ArtworkStore {
             if !entry_exists(&path) {
                 continue;
             }
-            let is_ours = !entry.sha256.is_empty() && name == entry.file && sha256_file(&path).as_deref() == Some(entry.sha256.as_str());
+            let is_ours = !entry.sha256.is_empty()
+                && name == entry.file
+                && sha256_file(&path).as_deref() == Some(entry.sha256.as_str());
             if is_ours {
                 if name != target_name {
                     ours_to_remove.push(path);
@@ -339,7 +341,8 @@ impl ArtworkStore {
             fs::remove_file(&p).map_err(|e| Error::io("remove", &p, e))?;
         }
         let path = grid.join(&target_name);
-        atomic_write(&path, data, None)?;
+        // Our own file: a symlink planted at its name is replaced, never followed.
+        atomic_write_nofollow(&path, data)?;
         Ok(SetOutcome { path, format, backed_up })
     }
 

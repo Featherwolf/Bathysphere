@@ -202,13 +202,14 @@ describe("gallery video and fullscreen", () => {
     });
     await until(page, async () => (await vstate(page, ".bs-hero"))[0]!.paused === false, 8000, "the trailer playing");
     assert.equal((await vstate(page, ".bs-hero"))[0]!.muted, true);
+    const current = (): Promise<number> =>
+      page.evaluate(() => [...document.querySelectorAll(".bs-thumb")].findIndex((t) => t.getAttribute("aria-current") === "true"));
     const t0 = Date.now();
-    await until(page, async () => (await events(page)).length >= 1, 6000, "advance after ended");
-    assert.deepEqual((await events(page))[0]!.e, { kind: "ui.event", handler: "h:1", value: 1 });
+    await until(page, async () => (await current()) === 1, 6000, "advance after ended");
     assert.ok(Date.now() - t0 < 4000);
     // The still dwells 1 s, then the carousel returns to the trailer.
-    await until(page, async () => (await events(page)).length >= 2, 4000, "dwell advance");
-    assert.deepEqual((await events(page))[1]!.e.value, 0);
+    await until(page, async () => (await current()) === 0, 4000, "dwell advance");
+    assert.deepEqual(await events(page), [], "advances the user did not choose are not reported with onIndexChange (§6.2)");
     await page.context().close();
   });
 

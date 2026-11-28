@@ -1,0 +1,27 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "region",
+      "label": "Store region",
+      "control": "select",
+      "value": "au",
+      "options": [
+        {
+          "value": "us",
+          "label": "United States"
+        },
+        {
+          "value": "eu",
+          "label": "Europe"
+        },
+        {
+          "value": "jp",
+          "label": "Japan"
+        }
+      ]
+    }
+  ]
+}

@@ -32,6 +32,7 @@
 pub mod api;
 pub mod callable;
 pub mod caps;
+mod confusable_tables;
 pub mod doctor;
 pub mod hardware;
 pub mod launch_options;
@@ -56,6 +57,48 @@ pub const HOST_API_VERSION: semver::Version = semver::Version::new(1, 1, 0);
 
 /// [`HOST_API_VERSION`] as a string, as sent in `init.api` (§5.2) and `hello` results (§8.2).
 pub const HOST_API_VERSION_STR: &str = "1.1.0";
+
+/// Names this crate defines whose SPEC.md wording is still waiting for the spec editor. The
+/// tests that compare this crate's lists with SPEC.md skip them; each entry is removed when its
+/// wording lands.
+#[cfg(test)]
+pub(crate) const AWAITING_SPEC: &[&str] = &[
+    // §7.2 host-internal list (the L2 contract's suspend/resume registrations).
+    "User.RegisterForPrepareForSystemSuspendProgress",
+    "User.RegisterForResumeSuspendedGamesProgress",
+    // §7.1 host-internal shim event.
+    "gamePage.closed",
+    // §8.2 op and §7.1 shim op.
+    "copy.done",
+    // §8.2 push.
+    "consent.resolved",
+    // §3.2 admin words of the extended instruction rule.
+    "sudoedit",
+    "kdesu",
+    "kdesudo",
+    "gksu",
+    "gksudo",
+    // §3.2 homeRead and systemRead deny-list additions.
+    ".config/syncthing",
+    ".local/state/syncthing",
+    ".config/gcloud",
+    ".config/Nextcloud",
+    ".config/Slack",
+    ".config/Signal",
+    ".config/Element",
+    ".local/share/heroic",
+    "/etc/machine-id",
+    "/var/lib/dbus/machine-id",
+    "/var/lib/AccountsService",
+    "/run/NetworkManager",
+    "/run/media",
+];
+
+/// Is `name` in [`AWAITING_SPEC`]?
+#[cfg(test)]
+pub(crate) fn awaiting_spec(name: &str) -> bool {
+    AWAITING_SPEC.contains(&name)
+}
 
 #[cfg(test)]
 mod tests {

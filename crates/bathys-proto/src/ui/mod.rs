@@ -10,7 +10,8 @@
 //!   uses this one, with [`crate::manifest::Manifest::tree_context`]);
 //! * **delivered trees** (what renderers receive, §6, §6.2, §6.4, §7.1): `date`/`number`
 //!   formatted into the text, every `data:` image URL replaced by `data-sha256:<hex>`, every
-//!   `richText` replaced by its sanitised `doc`, and for shim-l3 no secret `textField` value
+//!   `richText` replaced by its sanitised `doc`, every `setting` expanded to its control and
+//!   current value ([`DeliveredSetting`]), and for shim-l3 no secret `textField` value
 //!   ([`validate_delivered`]).
 //!
 //! Rules (mirrored in `schemas/ui-tree.schema.json`): the root is a `panel` and `panel` appears
@@ -23,6 +24,7 @@
 
 mod node;
 pub mod richtext;
+mod setting;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -35,6 +37,7 @@ pub use node::{
     Action, Actions, Align, ButtonVariant, DateStyle, Details, Formatted, GalleryItem, ImageFit, ImageMime, ImageSize, ImageSrc,
     Node, NodeKind, Notch, RichTextBody, RichTextFormat, SkeletonShape, Tab, TextVariant, Tone, VideoAutoplay, VideoSource,
 };
+pub use setting::{delivered_settings, DeliveredSetting, SettingControl, SETTING_CONTROLS, SETTING_EXPANDED_PROPS};
 
 /// Maximum number of nodes in a tree (nodes parsed from richText do not count).
 pub const MAX_NODES: usize = 2000;
@@ -52,11 +55,14 @@ pub const MAX_TREE_BYTES: usize = 512 * 1024;
 pub const MAX_TREE_BYTES_RICHTEXT: usize = 960 * 1024;
 /// Maximum compact JSON size of a delivered tree.
 pub const MAX_DELIVERED_TREE_BYTES: usize = 2 * 1024 * 1024;
-/// Delivered strings may grow by this much when `date`/`number` are formatted into them.
+/// The props hostd formats `date`/`number` into (`text.text`, `listItem.description`,
+/// `field.value`) may be this much longer than [`MAX_STRING_BYTES`] in a delivered tree; every
+/// other delivered string has the plugin tree's limit.
 pub const MAX_FORMATTED_EXTRA_BYTES: usize = 128;
 /// Maximum number of handler props in a tree (occurrences, `actions` handlers included).
 pub const MAX_HANDLERS: usize = 500;
-/// Maximum distinct remote image URLs per tree.
+/// Maximum distinct remote image URLs per tree (in a delivered tree, richText images and clip
+/// posters count too).
 pub const MAX_REMOTE_IMAGE_URLS: usize = 200;
 /// Maximum `mediaGallery` items.
 pub const MAX_GALLERY_ITEMS: usize = 64;
@@ -516,6 +522,8 @@ pub enum PropKind {
     Steps,
     /// `setting.key`: one of the plugin's setting keys.
     SettingKey,
+    /// Delivered `setting.value`: a boolean, a number or a string, per `control`.
+    SettingValue,
     /// `video.sources`: 1–8 `{url, type?}`.
     VideoSources,
     /// An `https://` URL (≤ 2,048 bytes, no userinfo, no port).
@@ -758,6 +766,7 @@ pub fn validate(tree: &Value, form: TreeForm<'_>) -> Result<TreeStats, UiError> 
         form,
         keys: HashSet::new(),
         remote: HashSet::new(),
+        formatted_prop: false,
     };
     v.node(tree, String::new(), 1, None)?;
     if !delivered {
@@ -774,6 +783,8 @@ struct Validator<'a> {
     form: TreeForm<'a>,
     keys: HashSet<String>,
     remote: HashSet<String>,
+    /// The prop being checked is one hostd formats `date`/`number` into (delivered trees).
+    formatted_prop: bool,
 }
 
 fn err<T>(pointer: &str, kind: UiErrorKind) -> Result<T, UiError> {
@@ -825,11 +836,22 @@ impl Validator<'_> {
     }
 
     fn max_string(&self) -> usize {
-        if self.delivered() {
+        if self.delivered() && self.formatted_prop {
             MAX_STRING_BYTES + MAX_FORMATTED_EXTRA_BYTES
         } else {
             MAX_STRING_BYTES
         }
+    }
+
+    /// Count a remote image URL toward [`MAX_REMOTE_IMAGE_URLS`].
+    fn remote_image(&mut self, pointer: &str, url: &str) -> Result<(), UiError> {
+        if self.remote.insert(url.to_owned()) {
+            self.stats.remote_images += 1;
+            if self.stats.remote_images > MAX_REMOTE_IMAGE_URLS {
+                return err(pointer, UiErrorKind::TooManyRemoteImages);
+            }
+        }
+        Ok(())
     }
 
     fn str_prop<'v>(&self, pp: &str, name: &str, v: &'v Value) -> Result<&'v str, UiError> {
@@ -900,13 +922,7 @@ impl Validator<'_> {
             Some(ImgRef::Remote) => {
                 check_string(pp, s, MAX_STRING_BYTES)?;
                 crate::rules::check_media_url(s).map_err(|e| UiError { pointer: pp.to_owned(), kind: invalid(name, e) })?;
-                if self.remote.insert(s.clone()) {
-                    self.stats.remote_images += 1;
-                    if self.stats.remote_images > MAX_REMOTE_IMAGE_URLS {
-                        return err(pp, UiErrorKind::TooManyRemoteImages);
-                    }
-                }
-                Ok(())
+                self.remote_image(pp, s)
             }
             None => {
                 check_string(pp, s, MAX_STRING_BYTES)?;
@@ -1199,6 +1215,11 @@ impl Validator<'_> {
             PropKind::Details => self.details(pp, v),
             PropKind::Actions => self.actions(pp, v),
             PropKind::InstructionId | PropKind::SettingKey => self.str_prop(pp, name, v).map(|_| ()),
+            PropKind::SettingValue => match v {
+                Value::Bool(_) | Value::Number(_) => Ok(()),
+                Value::String(s) => check_string(pp, s, self.max_string()),
+                _ => err(pp, invalid(name, "must be a boolean, a number or a string")),
+            },
             PropKind::Steps => {
                 let Some(items) = v.as_array() else { return err(pp, invalid(name, "must be an array of step indexes")) };
                 if items.is_empty() || items.len() > 12 {
@@ -1248,6 +1269,23 @@ impl Validator<'_> {
             }
             NodeType::ListItem | NodeType::Field => {
                 base.iter().filter(|p| !matches!(p.name, "date" | "dateStyle" | "number")).copied().collect()
+            }
+            // Expanded by hostd (§6.2); which of these a node needs depends on `control`
+            // (checked in `cross_checks`).
+            NodeType::Setting => {
+                let o = |name, kind| PropSpec { name, kind, required: false };
+                let mut v = base.to_vec();
+                v.extend([
+                    o("label", PropKind::Chars(1, 64)),
+                    o("control", PropKind::Enum(SETTING_CONTROLS)),
+                    o("value", PropKind::SettingValue),
+                    o("min", PropKind::Number),
+                    o("max", PropKind::Number),
+                    o("step", PropKind::Step),
+                    o("options", PropKind::Options),
+                    o("homeOnly", PropKind::Bool),
+                ]);
+                v
             }
             _ => base.to_vec(),
         }
@@ -1300,16 +1338,25 @@ impl Validator<'_> {
                     }
                 }
                 "doc" if self.delivered() && ty == NodeType::RichText => {
-                    richtext::validate_doc(pv).map_err(|e| UiError {
+                    let (_, refs) = richtext::validate_doc_refs(pv).map_err(|e| UiError {
                         pointer: format!("{pp}{}", e.pointer),
                         kind: invalid("doc", e.reason),
                     })?;
+                    for (ip, url) in &refs.images {
+                        self.remote_image(&format!("{pp}{ip}"), url)?;
+                    }
                 }
                 _ => {
                     let Some(spec) = specs.iter().find(|s| s.name == k) else {
                         return err(&pp, UiErrorKind::UnknownProp(k.clone()));
                     };
-                    self.prop(&pp, spec, pv)?;
+                    self.formatted_prop = matches!(
+                        (ty, k.as_str()),
+                        (NodeType::Text, "text") | (NodeType::ListItem, "description") | (NodeType::Field, "value")
+                    );
+                    let r = self.prop(&pp, spec, pv);
+                    self.formatted_prop = false;
+                    r?;
                 }
             }
         }
@@ -1459,11 +1506,93 @@ impl Validator<'_> {
                         return err(&at("key"), UiErrorKind::UnknownReference(format!("`{key}` is not one of the plugin's settings")));
                     }
                 }
+                if self.delivered() {
+                    delivered_setting_checks(obj, pointer)?;
+                }
             }
             _ => {}
         }
         Ok(())
     }
+}
+
+/// The rules of an expanded delivered `setting` (§6.2), after its props' own checks. Without
+/// `control` the node is the bare `{type, key}`. With it: no prop of another control (in
+/// [`SETTING_EXPANDED_PROPS`] order), then `label`, `value` and the control's props are required,
+/// `value` has the control's type, a slider has `min` < `max` and a value within them, a select's
+/// value is one of its `options`, and `homeOnly` belongs to toggles only. Last, what the manifest
+/// rules for settings (§3.2) guarantee of anything hostd fills in: the `key` is a setting key,
+/// the `label` and each option's `value` and `label` are 1–64 characters of text, and a text
+/// setting's value is at most 1,024 characters of text (text: no control characters; a
+/// non-empty one not blank).
+fn delivered_setting_checks(obj: &Map<String, Value>, pointer: &str) -> Result<(), UiError> {
+    let at = |p: &str| format!("{pointer}/{p}");
+    let Some(control) = obj.get("control").and_then(Value::as_str) else {
+        if let Some(k) = SETTING_EXPANDED_PROPS.iter().copied().find(|k| obj.contains_key(*k)) {
+            return err(&at(k), invalid(k, "an expanded setting needs `control`"));
+        }
+        return Ok(());
+    };
+    let (own, want): (&[&'static str], &str) = match control {
+        "toggle" => (&["homeOnly"], "a boolean"),
+        "slider" => (&["max", "min", "step"], "a number"),
+        "select" => (&["options"], "one of the option values"),
+        _ => (&[], "a string"),
+    };
+    for k in SETTING_EXPANDED_PROPS.iter().copied() {
+        if obj.contains_key(k) && !matches!(k, "control" | "label" | "value") && !own.contains(&k) {
+            return err(&at(k), invalid(k, format!("not a prop of a {control} setting")));
+        }
+    }
+    for k in ["label", "value"].into_iter().chain(own.iter().copied().filter(|k| *k != "homeOnly")) {
+        if !obj.contains_key(k) {
+            return err(pointer, UiErrorKind::MissingProp(k));
+        }
+    }
+    let value = &obj["value"];
+    let fits = match control {
+        "toggle" => value.is_boolean(),
+        "slider" => value.is_number(),
+        _ => value.is_string(),
+    };
+    if !fits {
+        return err(&at("value"), invalid("value", format!("a {control} setting's value is {want}")));
+    }
+    let num = |k: &str| obj.get(k).and_then(Value::as_f64);
+    if let (Some(min), Some(max), Some(v)) = (num("min"), num("max"), num("value")) {
+        if min >= max {
+            return err(&at("max"), invalid("max", "must be greater than `min`"));
+        }
+        if v < min || v > max {
+            return err(&at("value"), invalid("value", "must be within [min, max]"));
+        }
+    }
+    if control == "select" {
+        let v = value.as_str();
+        let ok = obj.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("value").and_then(Value::as_str) == v));
+        if !ok {
+            return err(&at("value"), invalid("value", "must be one of the option values"));
+        }
+    }
+    let text = |p: &str, name: &'static str, v: &Value, min: usize, max: usize| match v.as_str() {
+        Some(s) => crate::rules::check_text(s, min, max).or_else(|reason| err(p, invalid(name, reason))),
+        None => err(p, invalid(name, "must be a string")),
+    };
+    if !obj.get("key").and_then(Value::as_str).is_some_and(crate::rules::is_setting_key) {
+        return err(&at("key"), invalid("key", "must be a setting key (^[a-zA-Z][a-zA-Z0-9_]{0,31}$)"));
+    }
+    text(&at("label"), "label", &obj["label"], 1, crate::manifest::MAX_TITLE_CHARS)?;
+    if control == "select" {
+        for (i, o) in obj["options"].as_array().into_iter().flatten().enumerate() {
+            for f in ["value", "label"] {
+                text(&format!("{pointer}/options/{i}/{f}"), "options", &o[f], 1, crate::manifest::MAX_TITLE_CHARS)?;
+            }
+        }
+    }
+    if control == "text" {
+        text(&at("value"), "value", value, 0, crate::manifest::MAX_TEXT_SETTING_CHARS)?;
+    }
+    Ok(())
 }
 
 /// General_Category Cf (format characters), from the generated Unicode tables.

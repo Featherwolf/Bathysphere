@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { PKG } from "../paths.js";
+import { FIXTURES, PKG } from "../paths.js";
 import { sample } from "./sample.js";
 import { launch, mount, openPage, type Env, type Page } from "./util.js";
 
@@ -46,7 +46,7 @@ function prefixKeys(n: unknown, p: string): unknown {
 }
 
 function fixture(name: string): { children: unknown[] } {
-  return JSON.parse(readFileSync(join(PKG, "test/fixtures/delivered", name), "utf8")) as { children: unknown[] };
+  return JSON.parse(readFileSync(join(FIXTURES, "ui-trees/delivered", name), "utf8")) as { children: unknown[] };
 }
 
 /** One panel with every node type. */

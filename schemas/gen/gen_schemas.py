@@ -306,12 +306,13 @@ def manifest_schema():
         body,
         rust_only=[
             "api range includes host API 1.1.0 (else `incompatible`)",
-            "name after NFKC and case folding contains neither `bathysphere` nor `valve` and is not `steam`",
+            "name and each author, after NFKC and case folding and as UTS #39 skeletons (look-alikes), contain neither `bathysphere` nor `valve` and are not `steam`; neither mixes scripts outside UTS #39's Highly Restrictive profile",
+            "no member name appears twice in one object; the id is not io.github.featherwolf.bathysphere or below it",
             "contribution ids unique per kind; setting keys, select values, network hosts, launch var names and args unique",
             "network entries plus distinct non-group media hosts number at most 16; a media hostname needs `network`; `video` only `@steam-media`",
-            "`when` names a toggle setting; every `events` name's permission is requested; scoped permissions require their fields",
+            "`when` names a toggle setting, and its host is in no media group the manifest uses; every `events` name's permission is requested; scoped permissions require their fields",
             "launchOptions `values` compile as Rust regex under a 1 MiB size limit; homeRead/systemRead denylists and secret segments; envRead name rules",
-            "instruction commands: admin words need `admin: true`",
+            "instruction commands: the admin rule (admin words, system-wide flatpak, systemctl/systemd-run/busctl without --user, machinectl shell, system-bus tools, command words built by expansion) needs `admin: true`",
             "slider min < max and min <= default <= max; select default is one of the values",
             "`contributes.themes` is reserved (refused); manifest at most 256 KiB; referenced files exist (pack/install)",
         ],
@@ -472,7 +473,8 @@ def runtime_protocol_schema():
     host_msgs = {
         "init": obj({"t": {"const": "init"}, "manifest": {"$ref": BASE + "manifest.schema.json"}, "api": {"const": T["hostApiVersion"]},
                      "locale": {"type": "string", "minLength": 1}, "steamLanguage": {"type": "string", "pattern": r"^[a-z]+$"},
-                     "layers": obj({k: BOOL for k in ["l0", "l1", "l2", "l3"]}, ["l0", "l1", "l2", "l3"]), "settings": {"type": "object"}},
+                     "layers": obj({k: BOOL for k in ["l0", "l1", "l2", "l3"]}, ["l0", "l1", "l2", "l3"]), "settings": {"type": "object"},
+                     "memoryLimitMb": {"type": "integer", "minimum": T["runtime"]["memoryLimitMb"]["min"], "maximum": T["runtime"]["memoryLimitMb"]["max"]}},
                     ["t", "manifest", "api", "locale", "layers", "settings"]),
         "result": outcome({"t": {"const": "result"}, "id": sid}, ["t", "id"]),
         "invoke": obj({"t": {"const": "invoke"}, "id": sid, "m": enum(*T["invokeMethods"]), "p": {"type": "object"}}, ["t", "id", "m"]),
@@ -507,6 +509,7 @@ def runtime_protocol_schema():
             "a `call` whose `p` is not an object, or holds invalid params, is answered EINVAL (not a protocol violation)",
             "param value rules (ranges, paths, URLs, lengths, null rules) and result shapes are bathys-proto's (`rpc::broker`)",
             "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates",
+            f"a line nests at most {T['runtime']['maxJsonDepth']} arrays and objects, the envelope included (deeper is a protocol violation)",
         ],
     )
 
@@ -516,9 +519,26 @@ def runtime_protocol_schema():
 # ------------------------------------------------------------------------------------------------
 
 
+# Op shapes bathys-proto defines whose SPEC.md wording is still waiting for the spec editor (the
+# same names as AWAITING_SPEC in crates/bathys-proto/src/lib.rs). Once SPEC.md lists an op, its
+# SPEC shape is used and the entry here is ignored; remove it then.
+PENDING_SPEC_OPS = {"copy.done": "{plugin}"}
+# Pushes, and members of existing pushes, waiting the same way.
+PENDING_SPEC_PUSHES = {"consent.resolved": "{consentId, accepted:bool}"}
+PENDING_SPEC_PUSH_FIELDS = {"toast": {"durationMs": {"type": "integer", "minimum": 1000, "maximum": 10000}}}
+
+
+def with_pending(parsed, names, pending):
+    """`parsed` (name → shape from SPEC) in the order of `names`, with pending names filled in."""
+    missing = [n for n in names if n not in parsed]
+    assert all(n in pending for n in missing), missing
+    assert [n for n in parsed if n in names] == [n for n in names if n in parsed] and set(parsed) <= set(names), sorted(set(parsed) ^ set(names))
+    return {n: parsed[n] if n in parsed else (pending[n], "{}") for n in names}
+
+
 def hostd_api_schema():
-    ops = shapes(code_block_after("Ops:\n```"))
     names = [o["name"] for o in T["ops"]]
+    ops = with_pending(shapes(code_block_after("Ops:\n```")), names, PENDING_SPEC_OPS)
     assert list(ops) == names, sorted(set(ops) ^ set(names))
     params = {}
     for n, (p, _r) in ops.items():
@@ -550,7 +570,14 @@ def hostd_api_schema():
         if "{" in span:
             name, _, shape = span.partition(" ")
             pushes[name] = {"type": "object"} if "ConsentRequest" in shape else shape_schema(" ".join(shape.split()))
+    missing = [n for n in T["pushes"] if n not in pushes]
+    assert all(n in PENDING_SPEC_PUSHES for n in missing), missing
+    assert list(pushes) == [n for n in T["pushes"] if n in pushes], (list(pushes), T["pushes"])
+    pushes = {n: pushes[n] if n in pushes else shape_schema(PENDING_SPEC_PUSHES[n]) for n in T["pushes"]}
     assert list(pushes) == T["pushes"], (list(pushes), T["pushes"])
+    for n, fields in PENDING_SPEC_PUSH_FIELDS.items():
+        for f, sch in fields.items():
+            pushes[n]["properties"].setdefault(f, sch)
     pushes["dialog.open"]["properties"]["knob"] = enum(*KNOBS)
     pushes["hardware.changed"]["properties"]["knob"] = enum(*KNOBS)
     pushes["surface.tree"]["required"] = [r for r in pushes["surface.tree"]["required"] if r != "inst"]
@@ -584,7 +611,9 @@ def catalog_schema():
     )
     entry = obj({"id": {"type": "string", "pattern": PLUGIN_ID}, "name": STR, "description": STR, "authors": arr(STR), "categories": arr(STR), "icon": STR, "versions": arr(ref("version"), 1)},
                 ["id", "name", "description", "versions"])
-    revocations = obj({"revoked": arr(obj({"id": {"type": "string", "pattern": PLUGIN_ID}, "versions": STR, "reason": STR, "action": enum("disable", "uninstall")}, ["id", "versions", "reason", "action"]))}, ["revoked"])
+    provider = obj({"name": {"type": "string", "pattern": T["store"]["providerNamePattern"]}, "versions": STR, "reason": STR}, ["name", "versions", "reason"])
+    revocations = obj({"revoked": arr(obj({"id": {"type": "string", "pattern": PLUGIN_ID}, "versions": STR, "reason": STR, "action": enum("disable", "uninstall")}, ["id", "versions", "reason", "action"])),
+                       "providers": arr(provider)}, ["revoked"])
     target = obj(
         {
             "id": {"type": "string", "pattern": PLUGIN_ID}, "version": {"type": "string", "pattern": SEMVER}, "api": STR,
@@ -661,7 +690,7 @@ def shim_schema():
         "media.get": obj({"plugin": pid, "url": STR}, ["plugin", "url"]),
         "plugin.instructions": obj({"plugin": pid}, ["plugin"]),
     }
-    for o in ["surface.open", "surface.close", "ui.event", "ui.setting", "link.open", "menu.run", "dialog.answer"]:
+    for o in ["surface.open", "surface.close", "ui.event", "ui.setting", "link.open", "menu.run", "dialog.answer", "copy.done"]:
         op_params[o] = {"$ref": BASE + f"hostd-api.schema.json#/$defs/params/properties/{o}"}
     message = dict(obj({"nonce": {"type": "string", "pattern": HEX64}, "id": SAFE_INT, "op": enum(*sh["ops"]), "p": {"type": "object"}}, ["nonce", "op"]),
                    allOf=[{"if": {"properties": {"op": {"const": o}}}, "then": {"properties": {"p": op_params[o]}}} for o in sh["ops"]])

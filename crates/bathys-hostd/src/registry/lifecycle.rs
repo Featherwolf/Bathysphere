@@ -122,8 +122,13 @@ impl RegistryCore {
 
     /// Tell the user something about a plugin (a host-written `toast`).
     pub(super) fn notify(&self, id: &PluginId, name: &str, title: &str, body: String) {
-        let push =
-            ToastPush { plugin: id.clone(), plugin_name: name.to_owned(), title: title.to_owned(), body: Some(body) };
+        let push = ToastPush {
+            plugin: id.clone(),
+            plugin_name: name.to_owned(),
+            title: title.to_owned(),
+            body: Some(body),
+            duration_ms: bathys_proto::rpc::broker::limits::TOAST_DEFAULT_MS,
+        };
         self.ctx.clients().broadcast(&Push::new(push_names::TOAST, &push));
     }
 

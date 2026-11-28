@@ -7,8 +7,8 @@
 // renderer is not exported, as in Steam's build), and a lazy chunk that must never run.
 // Covered: bundler detection, chunk discovery (module script, modulepreload, resource timing,
 // static imports), import() of loaded chunks only, React through the CommonJS wrappers, the
-// live-page fallback for the unexported renderer (a degraded note), CSS-module classes, and the
-// three points working on top of it.
+// unexported renderer met in the live page (the shipped Vite pack gives it live reach, so nothing is
+// degraded), CSS-module classes, and the three points working on top of it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -117,10 +117,10 @@ after(async () => {
   await browser?.close();
 });
 
-test("vite: the resolver resolves the pack over the page's chunks; the unexported renderer is a degraded note", async () => {
+test("vite: the resolver resolves the pack over the page's chunks; the unexported renderer has live reach, so nothing is degraded", async () => {
   const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
   assert.equal(res["ok"], true, JSON.stringify(res));
-  assert.equal(res["reason"], "degraded: qam.browserView is matched in the live page");
+  assert.equal(res["reason"], undefined, "the shipped Vite pack resolves without a degraded note");
   for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media"]) {
     const h = await host.until(() => host.lastHealth(p), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);

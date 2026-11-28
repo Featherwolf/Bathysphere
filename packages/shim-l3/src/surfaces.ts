@@ -3,10 +3,12 @@
 // Surface instances drawn by the in-Steam renderer, and everything they say to hostd (§7.1, §8.2):
 // `surface.open {plugin, surface, id, ctx} -> {inst, tree}`, `surface.close`, `ui.event`,
 // `link.open`, `dialog.answer`, modal closes (`surface.close {surface: "modal", id: modalId}`),
-// and the pushes for them: `surface.tree`, `modal.open`/`modal.closed`, `dialog.open`/`dialog.closed`.
+// `copy.done {plugin}` for a host Copy (clipboard.ts), and the pushes for them: `surface.tree`,
+// `modal.open`/`modal.closed`, `dialog.open`/`dialog.closed`.
 // Modals and host dialogs are drawn by the surface's renderer as its own layers (over the slot or
 // tab they belong to). Plugin instructions (`plugin.instructions`) are fetched once per plugin.
 import type { HostDialog, InstructionData, RendererEvent } from "@bathysphere/renderer";
+import { writeClipboard } from "./clipboard";
 import type { Host } from "./host";
 import type { Media } from "./media";
 import { RendererBridge } from "./render/bridge";
@@ -46,6 +48,8 @@ export interface SurfaceDeps {
   log: Log;
   tokens(): Record<string, string>;
   textEntry?(field: TextFieldInfo, done: (v: string | null) => void): boolean;
+  /** Write the clipboard for a host Copy (tests replace it); default writeClipboard. */
+  writeClipboard?(doc: Document, text: string): Promise<boolean>;
 }
 
 /** One surface instance (a game-page section for one app, or a Quick Access tab). */
@@ -64,7 +68,7 @@ export class SurfaceInstance {
     readonly mount: Mount,
     readonly surface: SurfaceKind,
     readonly ctx: { appid?: number },
-    doc: Document,
+    private readonly doc: Document,
     private readonly onPause: (why: string) => void,
   ) {
     const deps = set.deps;
@@ -180,7 +184,18 @@ export class SurfaceInstance {
         this.modals.delete(e.modalId);
         fire("surface.close", { plugin: this.mount.plugin, surface: "modal", id: e.modalId });
         break;
-      case "copy":
+      case "copy": {
+        // A host Copy button (D-COPY-PATH): report it before the text lands, so hostd refuses
+        // plugins' clipboard.write for the next 60 s (§5.3); the renderer showed "Copied".
+        fire("copy.done", { plugin: this.mount.plugin });
+        const write = this.set.deps.writeClipboard ?? writeClipboard;
+        void write(this.doc, e.text)
+          .catch(() => false)
+          .then((ok) => {
+            if (!ok) this.set.deps.log.add(`copy for ${this.mount.plugin}: the clipboard refused the text`);
+          });
+        break;
+      }
       case "section.toggle":
         break;
     }

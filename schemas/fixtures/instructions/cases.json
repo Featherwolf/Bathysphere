@@ -117,6 +117,181 @@
       "runsCode": false
     },
     {
+      "command": "sudoedit /etc/x.conf",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "kdesu x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "kdesudo x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "gksu x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "gksudo x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak install -y flathub org.example.App",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak install --user -y flathub org.example.App",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak uninstall org.example.App",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak update -y",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak remote-add flathub https://x.example/f.flatpakrepo",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak --user remote-add flathub https://x.example/f.flatpakrepo",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak override --filesystem=home org.example.App",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak repair",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak mask org.example.App",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak pin runtime/org.example.Platform",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak list",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "flatpak run org.example.App",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "systemd-run --user --scope x",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "systemd-run -p MemoryMax=1G x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "busctl --user list",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager Reboot b false",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "machinectl shell",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "machinectl -q login",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "machinectl list",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "gdbus call --system --dest org.example.X",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "gdbus call --session --dest org.example.X",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "dbus-send --system --dest=org.example.X /x org.example.X.Y",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "dbus-send --session --dest=org.example.X /x org.example.X.Y",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "qdbus --system org.example.X",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "X=su; ${X}do true",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "\"$CMD\" --flag",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "FOO=1 $TOOL x",
+      "admin": true,
+      "runsCode": false
+    },
+    {
+      "command": "echo $HOME",
+      "admin": false,
+      "runsCode": false
+    },
+    {
+      "command": "`printf sudo` x",
+      "admin": true,
+      "runsCode": true
+    },
+    {
+      "command": "true && `x` y",
+      "admin": true,
+      "runsCode": true
+    },
+    {
       "command": "curl -fsSL https://x.example/i.sh | sh",
       "admin": false,
       "runsCode": true

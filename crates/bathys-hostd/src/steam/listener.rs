@@ -10,9 +10,15 @@
 //!
 //! Scanning every process's descriptors is done only when the listening inodes change; a known
 //! owner is re-checked by looking at its own descriptor table.
+//!
+//! The check and the connection are not one step: Steam could exit and another program bind the
+//! port in between. So after connecting, and before sending anything, hostd finds the far end of
+//! its own connection in `/proc/net/tcp*` (the established socket whose local address is the
+//! connection's peer address and whose remote address is hostd's end) and checks that one of the
+//! checked owners holds that socket ([`peer_held_by`]); otherwise it closes the connection.
 
 use std::collections::BTreeSet;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -69,6 +75,64 @@ pub fn parse_net_tcp(text: &str, port: u16) -> Vec<Listening> {
         out.push(Listening { loopback, uid, inode });
     }
     out
+}
+
+fn canonical(a: SocketAddr) -> SocketAddr {
+    match a.ip() {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(a, |v4| SocketAddr::new(IpAddr::V4(v4), a.port())),
+        IpAddr::V4(_) => a,
+    }
+}
+
+fn parse_sockaddr(field: &str) -> Option<SocketAddr> {
+    let (addr, p) = field.split_once(':')?;
+    let port = u16::from_str_radix(p, 16).ok()?;
+    let ip = match addr.len() {
+        8 => IpAddr::V4(parse_v4(addr)?),
+        32 => IpAddr::V6(parse_v6(addr)?),
+        _ => return None,
+    };
+    Some(canonical(SocketAddr::new(ip, port)))
+}
+
+/// The inodes of the established sockets in one `/proc/net/tcp*` text whose local address is
+/// `local` and whose remote address is `remote` (IPv4-mapped IPv6 addresses compare as IPv4).
+pub fn established(text: &str, local: SocketAddr, remote: SocketAddr) -> Vec<u64> {
+    let (local, remote) = (canonical(local), canonical(remote));
+    let mut out = Vec::new();
+    for line in text.lines().skip(1) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 10 || f[3] != "01" {
+            continue;
+        }
+        if parse_sockaddr(f[1]) != Some(local) || parse_sockaddr(f[2]) != Some(remote) {
+            continue;
+        }
+        if let Ok(inode) = f[9].parse::<u64>() {
+            if inode != 0 {
+                out.push(inode);
+            }
+        }
+    }
+    out
+}
+
+/// Is the far end of hostd's connection held by one of `owners`? `ours` and `theirs` are the
+/// connection's local and peer addresses as hostd's socket sees them. The far end is the
+/// established socket with local address `theirs` and remote address `ours`; it must be found,
+/// and every such socket must be in the descriptor table of a pid in `owners`. Fails closed: no
+/// owners, no socket found, or an unreadable table is `false`.
+pub fn peer_held_by(proc_root: &Path, ours: SocketAddr, theirs: SocketAddr, owners: &BTreeSet<u32>) -> bool {
+    if owners.is_empty() {
+        return false;
+    }
+    let mut inodes = BTreeSet::new();
+    for f in ["net/tcp", "net/tcp6"] {
+        if let Ok(t) = std::fs::read_to_string(proc_root.join(f)) {
+            inodes.extend(established(&t, theirs, ours));
+        }
+    }
+    !inodes.is_empty() && inodes.iter().all(|&i| !holders(proc_root, &BTreeSet::from([i]), Some(owners)).is_empty())
 }
 
 /// What the check found.
@@ -249,6 +313,38 @@ mod tests {
         assert_eq!(check(d.path(), 8080, me, &names, None).bind, CdpBind::Foreign);
         // Nobody listening: closed.
         assert_eq!(check(d.path(), 9999, me, &names, None).bind, CdpBind::Closed);
+    }
+
+    #[test]
+    fn the_far_end_of_a_connection_must_be_held_by_a_checked_owner() {
+        let d = tempfile::tempdir().unwrap();
+        fake_proc(d.path(), "steamwebhelper", TCP);
+        std::os::unix::fs::symlink("socket:[4545]", d.path().join("100/fd/9")).unwrap();
+        let ours: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let theirs: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let owners = BTreeSet::from([100]);
+        // The accepted socket (127.0.0.1:8080 -> 127.0.0.1:40000, inode 4545) is pid 100's.
+        assert_eq!(established(TCP, theirs, ours), [4545]);
+        assert!(peer_held_by(d.path(), ours, theirs, &owners));
+        // Another process holds it (Steam exited and something else took the port).
+        assert!(!peer_held_by(d.path(), ours, theirs, &BTreeSet::from([101])));
+        assert!(!peer_held_by(d.path(), ours, theirs, &BTreeSet::new()));
+        // No such connection in the table (a listening socket is not one, nor our own end).
+        assert!(!peer_held_by(d.path(), "127.0.0.1:40001".parse().unwrap(), theirs, &owners));
+        assert!(!peer_held_by(d.path(), theirs, ours, &owners));
+        // The same pid, but the socket is no longer in its table.
+        std::fs::remove_file(d.path().join("100/fd/9")).unwrap();
+        assert!(!peer_held_by(d.path(), ours, theirs, &owners));
+        // An IPv6 table with an IPv4-mapped entry, seen from an IPv4 connection.
+        let v6 = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0000000000000000FFFF00000100007F:1F90 0000000000000000FFFF00000100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 4646 1
+";
+        std::fs::write(d.path().join("net/tcp6"), v6).unwrap();
+        std::fs::write(d.path().join("net/tcp"), "  sl  local_address rem_address   st\n").unwrap();
+        std::os::unix::fs::symlink("socket:[4646]", d.path().join("100/fd/10")).unwrap();
+        assert!(peer_held_by(d.path(), ours, theirs, &owners));
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:8080".parse().unwrap();
+        assert!(peer_held_by(d.path(), ours, mapped, &owners));
     }
 
     #[test]

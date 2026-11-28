@@ -29,6 +29,11 @@ export interface CoreApi {
   readonly videos: VideoCoordinator;
   readonly tabs: Set<TabsLike>;
   media(ref: string, kind: MediaKind): string | null;
+  /**
+   * Point `attr` of `el` at a URL from {@link media}: at once, or through `mediaFetch` as a `blob:`
+   * URL when the host fetches media; `onError` runs when that fetch fails.
+   */
+  setSrc(el: Element, attr: "src" | "poster", url: string, onError?: () => void): void;
   canPlayVideo(url: string): boolean;
   setting(key: string): SettingDescriptor | undefined;
   instruction(id: string): InstructionData | undefined;
@@ -51,6 +56,11 @@ export interface Ctx {
   readonly core: CoreApi;
   readonly doc: Document;
   readonly modalId: string | undefined;
+  /**
+   * The stop id of the view mounted with this context, instead of its node's own: a `setting`'s
+   * control keeps the setting's identity `s:<key>` (setting keys and node keys are different names).
+   */
+  readonly stopId?: string;
   emit(e: RendererEvent): void;
   /** Run a plugin handler (`ui.event`). */
   fire(handler: string | undefined, value?: unknown): void;
@@ -197,11 +207,16 @@ export abstract class BaseView<N extends DeliveredNode> implements View {
   }
 
   get id(): string {
-    return stopId(this.node, this.path);
+    return this.ctx.stopId ?? stopId(this.node, this.path);
   }
 
   update(_node: DeliveredNode, _path: string): boolean {
     return false;
+  }
+
+  /** The stop id a view of `node` at `path` would have in this view's context. */
+  protected idFor(node: DeliveredNode, path: string): string {
+    return this.ctx.stopId ?? stopId(node, path);
   }
 
   destroy(): void {
@@ -297,8 +312,10 @@ export function iconEl(ctx: Ctx, icon: string | undefined): Element | null {
   if (icon.startsWith("asset:")) {
     const url = ctx.core.media(icon, "icon");
     if (!url) return null;
-    const img = h(ctx.doc, "img", { class: "bs-icon", src: url, alt: "", "aria-hidden": "true", decoding: "async" });
-    img.addEventListener("error", () => img.parentNode?.removeChild(img));
+    const img = h(ctx.doc, "img", { class: "bs-icon", alt: "", "aria-hidden": "true", decoding: "async" });
+    const fail = (): void => void img.parentNode?.removeChild(img);
+    img.addEventListener("error", fail);
+    ctx.core.setSrc(img, "src", url, fail);
     return img;
   }
   return iconSvg(ctx.doc, icon);

@@ -20,6 +20,12 @@ declare module "playwright" {
     innerText(): Promise<string>;
     textContent(): Promise<string | null>;
     isVisible(): Promise<boolean>;
+    boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
+  }
+  export interface Mouse {
+    move(x: number, y: number): Promise<void>;
+    down(): Promise<void>;
+    up(): Promise<void>;
   }
   export interface Keyboard {
     press(key: string): Promise<void>;
@@ -41,6 +47,7 @@ declare module "playwright" {
     screenshot(o: { path: string }): Promise<unknown>;
     context(): BrowserContext;
     keyboard: Keyboard;
+    mouse: Mouse;
   }
   export interface BrowserContext {
     newPage(): Promise<Page>;

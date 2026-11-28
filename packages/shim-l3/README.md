@@ -21,29 +21,33 @@ a failing point unmounts itself, hostd pauses it, and its surfaces fall back to 
 
 ## Injection contract (hostd)
 
-`dist/shim-l3.js` is one `Runtime.evaluate` expression (`returnByValue: true`) evaluating to a
-status string, after `shim.js` of the same injection:
+`dist/shim-l3.js` is one classic-script expression without placeholders. hostd evaluates it with
+`returnByValue: false`, after `shim.js` of the same injection, and gets shim-l3's start function;
+nothing runs yet and nothing is added to `window`. hostd then starts it through the L2 shim's
+handler:
 
-| placeholder | replaced by | occurrences |
-|---|---|---|
-| `"__BATHYS_SHIM_NONCE__"` | the injection's nonce, as a JSON string (64 hex digits) | exactly 1 |
-| `"__BATHYS_L3_BOOT__"` | the boot object `{clstamp, bundler, pack}` as JSON | exactly 1 |
+```
+Runtime.callFunctionOn {objectId: <the shim's handler>,
+  functionDeclaration: "function(start, boot){return start(this.l3port(), boot)}",
+  arguments: [{objectId: <the start function>}, {value: <boot>}], returnByValue: true}
+```
 
-The binding placeholder is absent (shim-l3 never calls the binding). `dist/shim-l3.meta.json`
-records size, sha256 and the placeholders. The build (`scripts/build.mjs`) checks the
-placeholders and compiles the result as is and with sample values.
+`dist/shim-l3.meta.json` records size, sha256 and the start function. The build
+(`scripts/build.mjs`) checks that the bundle carries no placeholder, evaluates to a two-argument
+function, and is inert without a port.
 
-- **boot**: strictly `{clstamp: "<digits>", bundler: "webpack"|"vite", pack}`; `pack` is a
-  `bathysphere.l3-anchors/1` pack (anchors/README.md) or a list of them. Among valid packs that
-  apply (bundler, CLSTAMP range) the highest `version` of exactly one `id` is used.
-- **status**: `bathysphere shim-l3 0.1.0: started`, or `inert: no nonce` /
-  `inert: no shim for this injection` (nothing else happens then).
-- **port**: shim.js took the binding off `window`, so shim-l3 asks the live shim of its
-  injection for a port: `window.dispatchEvent(new CustomEvent("bathysphere-shim", {detail: {v: 1,
-  kind: "attach", tag, accept(port)}}))`, `tag` = FNV-1a (32-bit, hex) of the nonce, never the
-  nonce. The port sends only the §7.1 L3 ops; it closes when the shim stops, is replaced, or a
-  later shim-l3 attaches, and shim-l3 then tears everything down (restores what it wrapped,
-  unmounts, revokes blob URLs). Nothing of shim-l3 is left on `window`.
+- **boot**: strictly `{clstamp: "<digits>", bundler: "webpack"|"vite", pack}`; `pack` is a list
+  of `bathysphere.l3-anchors/1` packs (anchors/README.md; one pack alone is accepted too), as
+  hostd selects them: every pack that applies to the running build, developer packs first, then
+  shipped ones, each highest version first. Among valid packs that apply (bundler, CLSTAMP range)
+  the highest `version` of exactly one `id` is used, the first one on a tie (so a developer pack
+  replaces a shipped pack of the same id with a version at least as high).
+- **status**: `bathysphere shim-l3 0.1.0: started`, or `inert: no port` (nothing else happens
+  then).
+- **port**: the shim's handler hands it out once per injection (`l3port()`; every later call gets
+  `null`, so shim-l3 installs at most once per injection), and only hostd holds the handler: no
+  page event is involved. The port sends only the §7.1 L3 ops; it closes when the shim stops, and
+  shim-l3 then tears everything down (restores what it wrapped, unmounts, revokes blob URLs).
 
 Ops used (§7.1, shapes as §8.2): `l3.health`, `surface.open {plugin, surface:
 "gamePageSection"|"quickAccessTab", id, ctx}` -> `{inst, tree}`, `surface.close`, `ui.event`,
@@ -155,17 +159,10 @@ A report is sent when it changes; a failure is final for the injection.
 
 ## Deviations from SPEC v1.1 and needed changes elsewhere
 
-- **Pack format.** SPEC §7.3 and hostd (`crates/bathys-hostd/src/steam/l3.rs`) use
-  `bathysphere.l3-datapack/1` (`{schema, steamui, symbols}`); compat-ci owns and ships
-  `bathysphere.l3-anchors/1` (anchors/README.md), which is what shim-l3 resolves. hostd hands a
-  datapack/1 pack today, which shim-l3 refuses (`resolver` fails with the pack problem).
-- **Needed pack change (compat-ci):** a `core.reactDomClient` lookup (react-dom/client's exports
-  with `createRoot`/`hydrateRoot`, `reach: module`) in `gamePageSection`. Without it the game-page
-  point fails with that reason (the slot needs its own root; `createPortal` into Steam's tree would
-  render during Steam's render). The tests add it (`test/browser/packs.ts`).
-- **Vite `[[Scopes]]` reach.** Values only module scope reaches (the README's scope reach, read by
-  hostd over CDP) are invisible to page code and SPEC v1.1 has no op to ask hostd for them; such a
-  component is matched on the live page instead (`via: live-fallback`, a degraded note).
+- **Vite module scope.** Page code cannot read a chunk's module scope and SPEC v1.1 has no op to
+  ask hostd for it, so the Vite pack gives values that live only there `reach: live`
+  (`qam.browserView`, `qam.embedded`; see `anchors/README.md`). A `reach: module` component that
+  is matched on the live page anyway is a degraded note (`via: live-fallback`).
 - **Settings and secrets.** No op gives shim-l3 a setting's descriptor or value, so `setting`
   nodes are host lines "Change this in Bathysphere Home"; `textField {secret}` is the host line
   "Enter this in Bathysphere Home" (one readable stop each, so no focusable content disappears).
@@ -175,8 +172,11 @@ A report is sent when it changes; a failure is final for the injection.
 
 `npm test -w @bathysphere/shim-l3` builds, typechecks, bundles the tests and runs them.
 
-- Unit (`node:test`, `test/*.test.ts`): pack validation (shipped packs; 5000 mutants with the same
-  verdict as compat-ci's validator, run through python3 when present), CSS-module class hashes
+- Unit (`node:test`, `test/*.test.ts`): pack validation (shipped packs; 5400 mutants, newline and
+  non-ASCII leaves included, with the same verdict as compat-ci's validator, run through python3
+  when present; a sample is kept with this validator's verdicts as compat-ci's
+  `tests/fixtures/l3/pack-mutants.json`, which compat-ci replays and this test keeps current:
+  `BATHYS_WRITE_PACK_MUTANTS=1` rewrites it), CSS-module class hashes
   (README examples, compat-ci's xxh.py), `applies`/`choosePack`; the lexer; the resolver against
   synthetic webpack and Vite registries built from the packs' own markers (missing, ambiguous,
   re-exports, `notMembers`, `types`, dependencies, lazy chunks, CommonJS wrappers, scripts outside

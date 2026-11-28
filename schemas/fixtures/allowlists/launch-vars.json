@@ -1,0 +1,32 @@
+{
+  "schema": "bathysphere.launch-vars/1",
+  "vars": {
+    "DXVK_CONFIG": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "FSR": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "FSR_FG": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "MESA": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "WINEDLLOVERRIDES": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "XESS": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "XESS_FG": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "XESS_LOG": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    },
+    "force_vk_vendor": {
+      "reason": "OXP3Deck (SPEC §3.2 v1.1 list)"
+    }
+  }
+}

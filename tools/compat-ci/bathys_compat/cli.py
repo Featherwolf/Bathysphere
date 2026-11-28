@@ -222,8 +222,18 @@ def cmd_emit_ts(a) -> int:
 # ---------------------------------------------------------------------------- lint
 def cmd_lint(a) -> int:
     c = contract_mod.load(a.contract)
+    lists = None
+    if (a.host_internal is None) != (a.plugin_callable is None):
+        _err("--host-internal and --plugin-callable go together")
+        return 2
+    if a.host_internal is not None:
+        try:
+            lists = lint_mod.Lists.load(a.host_internal, a.plugin_callable)
+        except lint_mod.ListError as e:
+            _err(str(e))
+            return 2
     rep = lint_mod.lint_paths(a.paths, c, default_layer=a.default_layer, max_layer=a.max_layer,
-                              include_tests=a.include_tests)
+                              include_tests=a.include_tests, lists=lists)
     if a.format == "json":
         sys.stdout.write(lint_mod.to_json(rep))
     else:
@@ -583,6 +593,11 @@ def parser() -> argparse.ArgumentParser:
     li.add_argument("--max-layer", choices=("L2", "L3"), default="L3",
                     help="L2: a // @layer L3 file is itself an error (use for packages/shim)")
     li.add_argument("--include-tests", action="store_true", help="also lint test files (*.test.*, tests/)")
+    li.add_argument("--host-internal", metavar="FILE",
+                    help="the shim's host-internal list (packages/shim/src/host-internal.json); with "
+                         "--plugin-callable, every contract key and core store an L2 file uses must be on one of them")
+    li.add_argument("--plugin-callable", metavar="FILE",
+                    help="the plugin-callable list (crates/bathys-steam/plugin-callable.json)")
     li.add_argument("--verbose", "-v", action="store_true", help="list allowed touchpoints too")
     li.set_defaults(func=cmd_lint)
 

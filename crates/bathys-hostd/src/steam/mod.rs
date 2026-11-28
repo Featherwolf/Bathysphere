@@ -23,7 +23,7 @@
 //! - the shim (§4 "Shim", §7): debug flag (created only after the notice; recorded in the install
 //!   manifest), the 8080 listener ownership and origin checks, target matching, injection with a
 //!   per-injection binding name and nonce, `Runtime.callFunctionOn` pushes, drop accounting,
-//!   re-injection, the crash breaker, L3 data packs and `l3.mounts`, shim-l3 as a renderer
+//!   re-injection, the crash breaker, L3 anchor packs and `l3.mounts`, shim-l3 as a renderer
 //!   connection registered in [`crate::clients::ClientHub`] (its renderer ops go to
 //!   [`crate::supervisor::Supervisor`]), `media.get`, `plugin.instructions`;
 //! - L2/L3 health through [`crate::ctx::HostCtx::set_layer_health`]; `health` parts
@@ -71,13 +71,11 @@ use crate::ctx::HostCtx;
 use crate::types::{AppCtx, AppId, CallCtx, ConnId, FocusCtx, Locale, RpcResult};
 use crate::Component;
 
-/// The plugin-callable allowlist compiled into hostd (§7.2).
-///
-/// The curated file is `crates/bathys-steam/plugin-callable.json`; until it exists in that crate
-/// hostd ships this empty list, so every `steam.call` and `steam.store.get` is refused with
-/// `EPERM` (fail closed). The integrator replaces the text with
-/// `include_str!("../../../bathys-steam/plugin-callable.json")` once the file is reviewed.
-pub const PLUGIN_CALLABLE_JSON: &str = r#"{"schema": "bathysphere.plugin-callable/1", "methods": {}, "stores": {}}"#;
+/// The plugin-callable allowlist compiled into hostd (§7.2): `crates/bathys-steam/plugin-callable.json`,
+/// the authority (the shim's embedded copy, `packages/shim/src/plugin-callable.json`, must equal it
+/// byte for byte). It is empty for goal 1: no method or store member has had the maintainer
+/// review §7.2 requires, so every `steam.call` and `steam.store.get` is refused with `EPERM`.
+pub const PLUGIN_CALLABLE_JSON: &str = include_str!("../../../bathys-steam/plugin-callable.json");
 
 /// compat-ci's L2 contract (`tools/compat-ci/contract.json`), compiled in: the methods and
 /// arities `steam.call` is checked against (§7, §7.2). The shim's `hello` says which of them
@@ -111,6 +109,13 @@ pub struct SteamTiming {
     pub breaker_window: Duration,
     /// How long the shim may take to say `hello` after an injection.
     pub hello_timeout: Duration,
+    /// After a shim-l3 load timed out: how often hostd asks the shim whether shim-l3 took its
+    /// port (§7.1: every 2 s) ...
+    pub l3_poll: Duration,
+    /// ... and for how long (30 s) before it loads shim-l3 once more.
+    pub l3_poll_for: Duration,
+    /// The timeout of that one retry (20 s).
+    pub l3_retry_timeout: Duration,
 }
 
 impl Default for SteamTiming {
@@ -125,6 +130,9 @@ impl Default for SteamTiming {
             breaker_early: Duration::from_secs(60),
             breaker_window: Duration::from_secs(600),
             hello_timeout: Duration::from_secs(10),
+            l3_poll: Duration::from_secs(2),
+            l3_poll_for: Duration::from_secs(30),
+            l3_retry_timeout: Duration::from_secs(20),
         }
     }
 }
@@ -154,9 +162,9 @@ pub struct SteamConfig {
     pub shim_js: PathBuf,
     /// `shim-l3.js`.
     pub shim_l3_js: PathBuf,
-    /// Release L3 data packs (`$prefix/share/bathysphere/l3/`).
+    /// Shipped L3 anchor packs (`$prefix/share/bathysphere/l3/`).
     pub l3_packs_dir: PathBuf,
-    /// Developer L3 data packs (`data/l3/`, only while `developerMode` is on).
+    /// Developer L3 anchor packs (`data/l3/`, only while `developerMode` is on).
     pub developer_l3_dir: PathBuf,
     /// The plugin-callable allowlist ([`PLUGIN_CALLABLE_JSON`]).
     pub callable: Arc<PluginCallable>,

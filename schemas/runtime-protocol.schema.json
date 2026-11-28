@@ -7,7 +7,8 @@
   "x-rust-only": [
     "a `call` whose `p` is not an object, or holds invalid params, is answered EINVAL (not a protocol violation)",
     "param value rules (ranges, paths, URLs, lengths, null rules) and result shapes are bathys-proto's (`rpc::broker`)",
-    "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates"
+    "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates",
+    "a line nests at most 128 arrays and objects, the envelope included (deeper is a protocol violation)"
   ],
   "$defs": {
     "host.init": {
@@ -56,6 +57,11 @@
         },
         "settings": {
           "type": "object"
+        },
+        "memoryLimitMb": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
         }
       },
       "additionalProperties": false,

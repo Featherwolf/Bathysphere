@@ -733,7 +733,9 @@ export interface ChargeBehaviourInfo {
 }
 
 export interface FanInfo {
+  /** The current mode, as read back: one of `modes`, or `"manual"` (read-only, never in `modes`). */
   mode: string;
+  /** The modes `system.fan.set` accepts on this device. */
   modes: string[];
   /** Set after a provider revert. */
   reverted?: "temperature" | "sensor" | "sleep" | "disconnect" | "stop";

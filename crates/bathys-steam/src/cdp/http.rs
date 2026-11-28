@@ -103,7 +103,8 @@ async fn get_inner(host: &str, port: u16, path: &str, max_body: usize) -> Result
         if name.eq_ignore_ascii_case("transfer-encoding") && value.to_ascii_lowercase().contains("chunked") {
             framing = Framing::Chunked;
         } else if name.eq_ignore_ascii_case("content-length") && !matches!(framing, Framing::Chunked) {
-            let n: usize = value.parse().map_err(|_| CdpError::InvalidResponse(format!("bad Content-Length {value:?}")))?;
+            let n: usize =
+                value.parse().map_err(|_| CdpError::InvalidResponse(format!("bad Content-Length {value:?}")))?;
             if n > max_body {
                 return Err(CdpError::InvalidResponse(format!("body larger than {max_body} bytes")));
             }
@@ -140,7 +141,13 @@ async fn get_inner(host: &str, port: u16, path: &str, max_body: usize) -> Result
 }
 
 /// `GET http://host:port<path>` with an overall timeout.
-pub(crate) async fn get(host: &str, port: u16, path: &str, timeout: Duration, max_body: usize) -> Result<Response, CdpError> {
+pub(crate) async fn get(
+    host: &str,
+    port: u16,
+    path: &str,
+    timeout: Duration,
+    max_body: usize,
+) -> Result<Response, CdpError> {
     match tokio::time::timeout(timeout, get_inner(host, port, path, max_body)).await {
         Ok(r) => r,
         Err(_) => Err(CdpError::Timeout(format!("GET http://{host}:{port}{path}"))),
@@ -171,14 +178,17 @@ mod tests {
 
     #[tokio::test]
     async fn content_length() {
-        let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length:5\r\nContent-Type:application/json\r\n\r\n[1,2]").await;
+        let port =
+            serve_once(b"HTTP/1.1 200 OK\r\nContent-Length:5\r\nContent-Type:application/json\r\n\r\n[1,2]").await;
         let r = get("127.0.0.1", port, "/json", Duration::from_secs(2), 1024).await.unwrap();
         assert_eq!((r.status, r.body.as_slice()), (200, b"[1,2]".as_slice()));
     }
 
     #[tokio::test]
     async fn chunked() {
-        let port = serve_once(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2;ext=1\r\n2]\r\n0\r\n\r\n").await;
+        let port =
+            serve_once(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2;ext=1\r\n2]\r\n0\r\n\r\n")
+                .await;
         let r = get("127.0.0.1", port, "/json", Duration::from_secs(2), 1024).await.unwrap();
         assert_eq!(r.body, b"[1,2]");
     }
@@ -189,11 +199,17 @@ mod tests {
         let e = get("127.0.0.1", port, "/json", Duration::from_secs(2), 1024).await.unwrap_err();
         assert!(matches!(e, CdpError::InvalidResponse(_)), "{e:?}");
         let port = serve_once(b"garbage\r\n\r\n").await;
-        assert!(matches!(get("127.0.0.1", port, "/", Duration::from_secs(2), 1024).await, Err(CdpError::InvalidResponse(_))));
+        assert!(matches!(
+            get("127.0.0.1", port, "/", Duration::from_secs(2), 1024).await,
+            Err(CdpError::InvalidResponse(_))
+        ));
         // A closed port.
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         drop(l);
-        assert!(matches!(get("127.0.0.1", port, "/", Duration::from_secs(2), 1024).await, Err(CdpError::Unreachable { .. })));
+        assert!(matches!(
+            get("127.0.0.1", port, "/", Duration::from_secs(2), 1024).await,
+            Err(CdpError::Unreachable { .. })
+        ));
     }
 }

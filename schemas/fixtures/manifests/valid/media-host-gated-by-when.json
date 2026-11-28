@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "permissions": [
+    "network"
+  ],
+  "network": [
+    {
+      "host": "img.example.com",
+      "reason": "Cover art",
+      "when": "sync"
+    }
+  ],
+  "media": {
+    "images": [
+      "img.example.com",
+      "@steam-media"
+    ]
+  },
+  "settings": [
+    {
+      "key": "sync",
+      "type": "toggle",
+      "label": "Sync",
+      "default": false
+    }
+  ]
+}

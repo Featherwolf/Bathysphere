@@ -25,14 +25,23 @@ STANDARD_POINTS = ("quickAccessTab", "gamePageSection", "libraryContextMenu", "t
 ANCHORS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))), "packages", "shim-l3", "anchors")
 
-_RE_ID = re.compile(r"^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$")
-_RE_PACK_ID = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
-_RE_POINT = re.compile(r"^[a-z][A-Za-z0-9]{0,63}$")
-_RE_IDENT = re.compile(r"^[A-Za-z_$][\w$]{0,199}$")
-_RE_CLSTAMP = re.compile(r"^[0-9]{1,12}$")
-_RE_STYLE = re.compile(r"^(?:\.\./)?[A-Za-z0-9_.~-]+(?:/[A-Za-z0-9_.~-]+)*\.module\.scss$")
-_RE_CLASS = re.compile(r"^-?[_A-Za-z][_A-Za-z0-9-]{0,199}$")
-_RE_ROUTE = re.compile(r"^/[\x21-\x7e]{0,199}$")
+# Every pattern is matched with fullmatch and re.ASCII, as the shim's JavaScript port does:
+# Python's `$` would also match before a final newline, and its `\w` and `[0-9]`-free classes
+# would otherwise accept non-ASCII letters.
+_RE_ID = re.compile(r"[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*", re.ASCII)
+_RE_PACK_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}", re.ASCII)
+_RE_POINT = re.compile(r"[a-z][A-Za-z0-9]{0,63}", re.ASCII)
+_RE_IDENT = re.compile(r"[A-Za-z_$][\w$]{0,199}", re.ASCII)
+_RE_CLSTAMP = re.compile(r"[0-9]{1,12}", re.ASCII)
+_RE_STYLE = re.compile(r"(?:\.\./)?[A-Za-z0-9_.~-]+(?:/[A-Za-z0-9_.~-]+)*\.module\.scss", re.ASCII)
+_RE_CLASS = re.compile(r"-?[_A-Za-z][_A-Za-z0-9-]{0,199}", re.ASCII)
+_RE_ROUTE = re.compile(r"/[\x21-\x7e]{0,199}", re.ASCII)
+_RE_COMMIT = re.compile(r"[0-9a-f]{40}", re.ASCII)
+
+
+def _ok(rx: re.Pattern, v) -> bool:
+    """Is `v` a string the whole of which `rx` matches?"""
+    return isinstance(v, str) and rx.fullmatch(v) is not None
 
 TOP_KEYS = {"$schema", "schema", "id", "version", "appliesTo", "description", "verified", "points", "lookups"}
 TOP_REQUIRED = {"schema", "id", "version", "appliesTo", "description", "points", "lookups"}
@@ -72,7 +81,7 @@ def _str_list(v, where: str, *, rx: re.Pattern | None = None, min_items: int = 0
     out = []
     for i, x in enumerate(v):
         _str(x, f"{where}[{i}]", max_len=max_len)
-        if rx and not rx.match(x):
+        if rx and not _ok(rx, x):
             raise PackError(f"{where}[{i}]: {x!r} is not allowed here")
         out.append(x)
     if len(set(out)) != len(out):
@@ -95,7 +104,8 @@ def find_shape(lookup: dict) -> str:
     """The FIND_KEYS entry a lookup's `find` must follow."""
     k = lookup.get("kind")
     if k == "cssClass":
-        return f"cssClass:{(lookup.get('find') or {}).get('via')}"
+        f = lookup.get("find")
+        return f"cssClass:{f.get('via') if isinstance(f, dict) else None}"
     return k
 
 
@@ -131,6 +141,8 @@ def _validate_find(lk: dict, where: str) -> None:
                 _str_list(f[key], f"{where}.find.{key}", rx=_RE_IDENT, min_items=1)
         if "strings" in f:
             _str_list(f["strings"], f"{where}.find.strings", min_items=1)
+        if "in" in f:
+            _str(f["in"], f"{where}.find.in", max_len=80)
     elif kind == "cssClass":
         via = f["via"]
         if via == "classMap":
@@ -144,11 +156,11 @@ def _validate_find(lk: dict, where: str) -> None:
             for key in ("file", "name", "value"):
                 if key not in f:
                     raise PackError(f"{where}.find: missing field {key}")
-            if not _RE_STYLE.match(_str(f["file"], f"{where}.find.file")) or "/../" in f["file"] or "/./" in f["file"]:
+            if not _ok(_RE_STYLE, _str(f["file"], f"{where}.find.file")) or "/../" in f["file"] or "/./" in f["file"]:
                 raise PackError(f"{where}.find.file: must be a .module.scss path relative to the client's project folder")
-            if not _RE_IDENT.match(_str(f["name"], f"{where}.find.name")) and not _RE_CLASS.match(f["name"]):
+            if not _ok(_RE_IDENT, _str(f["name"], f"{where}.find.name")) and not _ok(_RE_CLASS, f["name"]):
                 raise PackError(f"{where}.find.name: not a class name")
-            if not _RE_CLASS.match(_str(f["value"], f"{where}.find.value")):
+            if not _ok(_RE_CLASS, _str(f["value"], f"{where}.find.value")):
                 raise PackError(f"{where}.find.value: not a class name")
             from .xxh import css_module_class
             want = css_module_class(f["file"], f["name"])
@@ -158,16 +170,16 @@ def _validate_find(lk: dict, where: str) -> None:
         else:
             if "name" not in f:
                 raise PackError(f"{where}.find: missing field name")
-            if not _RE_CLASS.match(_str(f["name"], f"{where}.find.name")):
+            if not _ok(_RE_CLASS, _str(f["name"], f"{where}.find.name")):
                 raise PackError(f"{where}.find.name: not a class name")
     elif kind == "route":
-        if "path" not in f or not _RE_ROUTE.match(_str(f["path"], f"{where}.find.path")):
+        if "path" not in f or not _ok(_RE_ROUTE, _str(f["path"], f"{where}.find.path")):
             raise PackError(f"{where}.find.path: must be a route path starting with /")
     elif kind == "domAnchor":
         for key in ("component", "prop", "place"):
             if key not in f:
                 raise PackError(f"{where}.find: missing field {key}")
-        if not _RE_IDENT.match(_str(f["prop"], f"{where}.find.prop")):
+        if not _ok(_RE_IDENT, _str(f["prop"], f"{where}.find.prop")):
             raise PackError(f"{where}.find.prop: not a property name")
         if f["place"] not in ("before", "after", "prepend", "append"):
             raise PackError(f"{where}.find.place: must be before, after, prepend or append")
@@ -188,8 +200,8 @@ def validate(pack, where: str = "pack") -> dict:
     _keys(pack, TOP_KEYS, TOP_REQUIRED, where)
     if pack["schema"] != SCHEMA:
         raise PackError(f"{where}.schema: must be {SCHEMA!r}")
-    if not isinstance(pack["id"], str) or not _RE_PACK_ID.match(pack["id"]):
-        raise PackError(f"{where}.id: must match {_RE_PACK_ID.pattern}")
+    if not _ok(_RE_PACK_ID, pack["id"]):
+        raise PackError(f"{where}.id: must match ^{_RE_PACK_ID.pattern}$")
     if not isinstance(pack["version"], int) or isinstance(pack["version"], bool) or not 1 <= pack["version"] <= 2**31:
         raise PackError(f"{where}.version: must be a positive integer")
     _str(pack["description"], f"{where}.description", max_len=2000)
@@ -198,7 +210,7 @@ def validate(pack, where: str = "pack") -> dict:
     if at["bundler"] not in ERAS:
         raise PackError(f"{where}.appliesTo.bundler: must be one of {', '.join(ERAS)}")
     for k in ("minClstamp", "maxClstamp"):
-        if k in at and (not isinstance(at[k], str) or not _RE_CLSTAMP.match(at[k])):
+        if k in at and not _ok(_RE_CLSTAMP, at[k]):
             raise PackError(f"{where}.appliesTo.{k}: must be a CLSTAMP (digits)")
     if "minClstamp" in at and "maxClstamp" in at and int(at["minClstamp"]) > int(at["maxClstamp"]):
         raise PackError(f"{where}.appliesTo: minClstamp is above maxClstamp")
@@ -207,9 +219,9 @@ def validate(pack, where: str = "pack") -> dict:
             raise PackError(f"{where}.verified: must be a list (at most 64)")
         for i, v in enumerate(pack["verified"]):
             _keys(v, {"clstamp", "commit", "date"}, {"clstamp", "commit", "date"}, f"{where}.verified[{i}]")
-            if not isinstance(v["clstamp"], str) or not _RE_CLSTAMP.match(v["clstamp"]):
+            if not _ok(_RE_CLSTAMP, v["clstamp"]):
                 raise PackError(f"{where}.verified[{i}].clstamp: must be digits")
-            if not isinstance(v["commit"], str) or not re.match(r"^[0-9a-f]{40}$", v["commit"]):
+            if not _ok(_RE_COMMIT, v["commit"]):
                 raise PackError(f"{where}.verified[{i}].commit: must be a full commit id")
             _str(v["date"], f"{where}.verified[{i}].date", max_len=40)
     lookups = pack["lookups"]
@@ -219,8 +231,8 @@ def validate(pack, where: str = "pack") -> dict:
     for i, lk in enumerate(lookups):
         w = f"{where}.lookups[{i}]"
         _keys(lk, LOOKUP_KEYS, LOOKUP_REQUIRED, w)
-        if not isinstance(lk["id"], str) or not _RE_ID.match(lk["id"]) or len(lk["id"]) > 80:
-            raise PackError(f"{w}.id: must match {_RE_ID.pattern}")
+        if not _ok(_RE_ID, lk["id"]) or len(lk["id"]) > 80:
+            raise PackError(f"{w}.id: must match ^{_RE_ID.pattern}$")
         w = f"{where}.lookups[{lk['id']}]"
         if lk["id"] in ids:
             raise PackError(f"{w}: duplicate id")
@@ -244,7 +256,7 @@ def validate(pack, where: str = "pack") -> dict:
         ids[lk["id"]] = lk
     for lk in lookups:
         for d in dependencies(lk):
-            if d not in ids:
+            if not isinstance(d, str) or d not in ids:
                 raise PackError(f"{where}.lookups[{lk['id']}]: depends on unknown lookup {d!r}")
             want = {"component": ("module",), "export": ("module",), "domAnchor": ("component",)}[lk["kind"]]
             if ids[d]["kind"] not in want:
@@ -258,7 +270,7 @@ def validate(pack, where: str = "pack") -> dict:
             raise PackError(f"{where}.points: missing standard point {p}")
     used = set()
     for name, pt in points.items():
-        if not _RE_POINT.match(name):
+        if not _ok(_RE_POINT, name):
             raise PackError(f"{where}.points: bad point name {name!r}")
         _keys(pt, {"description", "lookups"}, {"description", "lookups"}, f"{where}.points.{name}")
         _str(pt["description"], f"{where}.points.{name}.description", max_len=2000)

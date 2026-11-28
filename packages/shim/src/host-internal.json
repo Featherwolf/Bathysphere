@@ -28,20 +28,6 @@
     "SteamUIStore": {
       "MainRunningAppID": { "use": "the running app at injection and for shortcuts (unAppID 0 in lifetime notifications)" },
       "m_runningAppIDs": { "use": "as MainRunningAppID, when the getter is missing" }
-    },
-    "appStore": {
-      "GetAppOverviewByAppID": { "use": "app names, installed state and shortcut flag (shim.internal apps.* extension)" },
-      "allApps": { "use": "shim.internal apps.list extension" }
-    },
-    "appDetailsStore": {
-      "GetAppDetails": { "use": "build id, size and last update (shim.internal apps.details extension)" }
-    },
-    "App": {
-      "m_CurrentUser.strSteamID": { "use": "shim.internal user.current extension" }
-    },
-    "friendStore": {
-      "currentUserSteamID": { "use": "shim.internal user.current extension (when App has no current user)" },
-      "m_FriendsUIFriendStore.self.display_name": { "use": "shim.internal user.current extension: the persona name" }
     }
   },
   "globals": {

@@ -1,0 +1,90 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "text",
+      "text": "Settings",
+      "variant": "heading"
+    },
+    {
+      "type": "setting",
+      "key": "sync",
+      "label": "Sync with the server",
+      "control": "toggle",
+      "value": false,
+      "homeOnly": true
+    },
+    {
+      "type": "setting",
+      "key": "showBadges",
+      "label": "Show badges",
+      "control": "toggle",
+      "value": true
+    },
+    {
+      "type": "row",
+      "children": [
+        {
+          "type": "setting",
+          "key": "fontSize",
+          "label": "Font size",
+          "control": "slider",
+          "value": 18,
+          "min": 10,
+          "max": 24,
+          "step": 1
+        },
+        {
+          "type": "setting",
+          "key": "opacity",
+          "label": "Opacity",
+          "control": "slider",
+          "value": 0.25,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "More",
+      "children": [
+        {
+          "type": "setting",
+          "key": "region",
+          "label": "Store region",
+          "control": "select",
+          "value": "eu",
+          "options": [
+            {
+              "value": "us",
+              "label": "United States"
+            },
+            {
+              "value": "eu",
+              "label": "Europe"
+            },
+            {
+              "value": "jp",
+              "label": "Japan"
+            }
+          ]
+        },
+        {
+          "type": "setting",
+          "key": "nickname",
+          "label": "Nickname",
+          "control": "text",
+          "value": "Deck"
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": "Done",
+      "onClick": "h:1"
+    }
+  ]
+}

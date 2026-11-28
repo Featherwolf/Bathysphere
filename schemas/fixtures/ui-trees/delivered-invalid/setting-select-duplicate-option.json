@@ -1,0 +1,23 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "region",
+      "label": "Store region",
+      "control": "select",
+      "value": "eu",
+      "options": [
+        {
+          "value": "eu",
+          "label": "A"
+        },
+        {
+          "value": "eu",
+          "label": "B"
+        }
+      ]
+    }
+  ]
+}

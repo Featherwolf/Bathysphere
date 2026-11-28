@@ -1,0 +1,51 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "text",
+      "text": "Settings",
+      "variant": "heading"
+    },
+    {
+      "type": "setting",
+      "key": "sync"
+    },
+    {
+      "type": "setting",
+      "key": "showBadges"
+    },
+    {
+      "type": "row",
+      "children": [
+        {
+          "type": "setting",
+          "key": "fontSize"
+        },
+        {
+          "type": "setting",
+          "key": "opacity"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "More",
+      "children": [
+        {
+          "type": "setting",
+          "key": "region"
+        },
+        {
+          "type": "setting",
+          "key": "nickname"
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": "Done",
+      "onClick": "h:1"
+    }
+  ]
+}

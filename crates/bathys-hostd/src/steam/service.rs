@@ -39,7 +39,7 @@ use bathys_steam::Steam;
 use crate::ctx::HostCtx;
 use crate::events::{Event, HostUiSource, Received};
 use crate::steam::apps::{self, HomeIds, Known};
-use crate::steam::cdp::{CdpLink, CdpLinkConfig, InjectionInfo, LinkEvents, LinkStatus, LostReason};
+use crate::steam::cdp::{CdpLink, CdpLinkConfig, InjectionInfo, L3Start, LinkEvents, LinkStatus, LostReason, PackTaken};
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
 use crate::steam::shim::ShimLink;
@@ -56,8 +56,9 @@ use bathys_proto::manifest::MediaGroups;
 /// The L3 runtime state.
 #[derive(Debug, Default)]
 struct L3State {
-    /// The pack serving the running build (once one matched).
-    pack: Option<l3::DataPack>,
+    /// The anchor pack shim-l3 takes from the packs it was given at load (kept for the
+    /// injection; `None` until a load, or when the packs name more than one id).
+    pack: Option<l3::AnchorPack>,
     /// The injection shim-l3 was loaded into.
     loaded_for: Option<u64>,
     /// The injection shim-l3 is being loaded into (its self-tests may report before the
@@ -71,6 +72,9 @@ struct L3State {
     pushed: Option<Vec<L3Mount>>,
     /// Instances the current injection opened: (plugin, kind, id, inst).
     opened: HashSet<(PluginId, SurfaceKind, String, u64)>,
+    /// `copy.done` of the current injection in the last second (§8.2: at most
+    /// [`bathys_proto::api::COPY_DONE_PER_SECOND`]).
+    copies: VecDeque<Instant>,
 }
 
 #[derive(Debug)]
@@ -115,6 +119,8 @@ struct Svc {
     lo_lock: tokio::sync::Mutex<()>,
     /// Host media groups (`media.get` refuses `@steam-media`, which shim-l3 loads itself).
     media_groups: MediaGroups,
+    /// This service (the L3 load runs as its own task).
+    me: Weak<Svc>,
 }
 
 fn lock(m: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
@@ -237,7 +243,7 @@ impl SteamSvc {
             (None, None) => unreachable!("a link is built when there is no override"),
         };
         let ctx_paths = ctx.paths().clone();
-        let inner = Arc::new(Svc {
+        let inner = Arc::new_cyclic(|me| Svc {
             st: Mutex::new(State {
                 tracker: Tracker::default(),
                 home: HomeIds::default(),
@@ -263,6 +269,7 @@ impl SteamSvc {
             tasks: Mutex::new(Vec::new()),
             lo_lock: tokio::sync::Mutex::new(()),
             media_groups: load_media_groups(&ctx_paths),
+            me: me.clone(),
         });
         if let Some(c) = &inner.cdp {
             let as_events: Arc<dyn LinkEvents> = inner.clone();
@@ -525,7 +532,8 @@ impl Svc {
             self.refresh_l3_health();
             return;
         };
-        // shim-l3 is loaded once per injection.
+        // shim-l3 is loaded once per injection, in its own task: a slow load (polls and a retry
+        // can take most of a minute) must not hold up the bus or the link.
         let (hello, build, start) = {
             let mut st = lock(&self.st);
             let busy = st.l3.loaded_for == Some(inj.n) || st.l3.loading == Some(inj.n);
@@ -535,14 +543,25 @@ impl Svc {
             (st.hello.clone(), st.build.clone(), !busy)
         };
         if start {
-            let r = self.try_load_l3(inj, hello, build).await;
+            if let Some(me) = self.me.upgrade() {
+                tokio::spawn(async move { me.load_l3(inj, hello, build).await });
+            }
+        }
+        self.recompute_mounts();
+        self.refresh_l3_health();
+    }
+
+    /// One L3 load for injection `inj` (started by [`Svc::refresh_l3`]).
+    async fn load_l3(&self, inj: InjectionInfo, hello: Option<HelloParams>, build: Option<String>) {
+        let r = self.try_load_l3(inj, hello, build).await;
+        {
             let mut st = lock(&self.st);
             // The injection may have ended meanwhile (its L3 state is then reset).
             if st.l3.loading == Some(inj.n) {
                 st.l3.loading = None;
                 match r {
                     Ok(pack) => {
-                        st.l3.pack = Some(pack);
+                        st.l3.pack = pack;
                         st.l3.loaded_for = Some(inj.n);
                         st.l3.blocked = None;
                     }
@@ -562,7 +581,7 @@ impl Svc {
         inj: InjectionInfo,
         hello: Option<HelloParams>,
         build: Option<String>,
-    ) -> Result<l3::DataPack, String> {
+    ) -> Result<Option<l3::AnchorPack>, String> {
         let hello = hello.ok_or("the shim has not said hello")?;
         let build = build.ok_or("Steam's build (steamui/changelist.txt) is unknown")?;
         if hello.steam_build != build {
@@ -570,14 +589,12 @@ impl Svc {
         }
         let developer = self.ctx.settings().developer_mode.then(|| self.cfg.developer_l3_dir.clone());
         let release = self.cfg.l3_packs_dir.clone();
-        let b2 = build.clone();
-        let pack = tokio::task::spawn_blocking(move || l3::select_pack(&release, developer.as_deref(), &b2))
+        let (b2, bundler) = (build.clone(), hello.bundler);
+        let packs = tokio::task::spawn_blocking(move || l3::select_packs(&release, developer.as_deref(), bundler, &b2))
             .await
-            .ok()
-            .flatten()
-            .ok_or_else(|| format!("no data pack for Steam build {build}"))?;
-        if pack.bundler != hello.bundler {
-            return Err("the data pack's bundler does not match Steam's".into());
+            .unwrap_or_default();
+        if packs.is_empty() {
+            return Err(l3::no_pack_reason(bundler, &build));
         }
         let Some(cdp) = &self.cdp else { return Err("no CDP link".into()) };
         let path = self.cfg.shim_l3_js.clone();
@@ -587,10 +604,64 @@ impl Svc {
             .and_then(Result::ok)
             .and_then(|b| String::from_utf8(b).ok())
             .ok_or("the shim-l3 bundle is not installed")?;
-        let boot = json!({"clstamp": build, "bundler": pack.bundler, "pack": pack.json});
-        cdp.load_l3(inj.n, &bundle, &boot).await.map_err(|e| format!("shim-l3 did not load: {}", e.message))?;
-        tracing::info!(injection = inj.n, "shim-l3 loaded");
-        Ok(pack)
+        let list: Vec<Value> = packs.iter().map(|p| p.json.clone()).collect();
+        let boot = json!({"clstamp": build, "bundler": bundler, "pack": list});
+        let t = &self.cfg.timing;
+        // shim-l3 installs at most once per injection (the shim hands its port out once), so a
+        // load that timed out is only retried while the shim says no port went out.
+        let chosen = match cdp.load_l3(inj.n, &bundle, &boot, t.internal_timeout).await {
+            Ok(start) => self.l3_started(cdp, inj, &start, &packs).await?,
+            Err(e) if e.code == ErrorCode::Etimedout => {
+                let until = Instant::now() + t.l3_poll_for;
+                let mut attached = false;
+                while Instant::now() < until && !attached {
+                    tokio::time::sleep(t.l3_poll).await;
+                    match cdp.l3_state(inj.n).await.as_deref() {
+                        Ok("attached") => attached = true,
+                        Ok("none") | Err(_) => {}
+                        Ok(_) => return Err("the shim stopped".into()),
+                    }
+                }
+                if attached {
+                    // The start that timed out ran: it did not say which pack it took.
+                    l3::chosen(&packs).cloned()
+                } else {
+                    tracing::warn!(injection = inj.n, "shim-l3 did not answer; loading it once more");
+                    match cdp.load_l3(inj.n, &bundle, &boot, t.l3_retry_timeout).await {
+                        Ok(start) => self.l3_started(cdp, inj, &start, &packs).await?,
+                        Err(_) => return Err("shim-l3 did not load".into()),
+                    }
+                }
+            }
+            Err(e) => return Err(format!("shim-l3 did not load: {}", e.message)),
+        };
+        tracing::info!(injection = inj.n, pack = ?chosen.as_ref().map(l3::AnchorPack::label), "shim-l3 loaded");
+        Ok(chosen)
+    }
+
+    /// shim-l3 answered `start`: started, or inert because the port already went out (an
+    /// earlier start that timed out ran after all). Returns the pack it runs on, as it said
+    /// (health names that one; a developer pack that shim-l3 refused is not it), or as
+    /// [`l3::chosen`] guesses from the envelopes when it did not say.
+    async fn l3_started(
+        &self,
+        cdp: &CdpLink,
+        inj: InjectionInfo,
+        start: &L3Start,
+        packs: &[l3::AnchorPack],
+    ) -> Result<Option<l3::AnchorPack>, String> {
+        let status = start.status.as_str();
+        if status == "inert: no port" && cdp.l3_state(inj.n).await.as_deref() == Ok("attached") {
+            return Ok(l3::chosen(packs).cloned());
+        }
+        if status.starts_with("inert") {
+            return Err(format!("shim-l3 did not start ({status})"));
+        }
+        Ok(match start.pack {
+            PackTaken::Index(i) => packs.get(i).cloned(),
+            PackTaken::None => None,
+            PackTaken::Unknown => l3::chosen(packs).cloned(),
+        })
     }
 
     /// The mounts of enabled, runnable plugins, minus paused points; pushed when changed.
@@ -793,6 +864,30 @@ impl Svc {
                     data: base64::engine::general_purpose::STANDARD.encode(&img.bytes),
                 })
             }
+            // shim-l3 copied the text of a host Copy button (D-COPY-PATH): plugins' clipboard
+            // writes are refused for the next 60 s (§5.3), so none can replace what the user
+            // is about to paste. Only for a plugin of the latest l3.mounts, 4 per second.
+            op_names::COPY_DONE => {
+                let cp: bathys_proto::api::CopyDoneParams =
+                    serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
+                if !self.plugin_mounted(&cp.plugin) {
+                    return Err(rpc_err(ErrorCode::Eperm, "not a plugin of the latest l3.mounts"));
+                }
+                {
+                    let mut st = lock(&self.st);
+                    let now = Instant::now();
+                    let copies = &mut st.l3.copies;
+                    while copies.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1)) {
+                        copies.pop_front();
+                    }
+                    if copies.len() >= bathys_proto::api::COPY_DONE_PER_SECOND as usize {
+                        return Err(rpc_err(ErrorCode::Erate, "at most 4 copy.done per second"));
+                    }
+                    copies.push_back(now);
+                }
+                svc.broker.note_host_copy();
+                Ok(json!({}))
+            }
             op_names::PLUGIN_INSTRUCTIONS => {
                 let pp: bathys_proto::shim::PluginParams =
                     serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
@@ -822,6 +917,12 @@ impl Svc {
                 if st.tracker.source() == Source::L2 && st.tracker.game_page_opened(appid, &home) {
                     page = Some(AppId(appid));
                 }
+            }
+            // Host-internal (§7.1): the route left that game page. The focus ctx falls back to
+            // the running game and open instances re-render (the supervisor's 250 ms debounce);
+            // plugins get no event.
+            "gamePage.closed" => {
+                st.tracker.game_page_closed(appid);
             }
             "steam.suspend" | "steam.resume" => {
                 st.tracker.clear_game_page();
@@ -1384,7 +1485,7 @@ impl SteamService for SteamSvc {
             cdp,
             restart_tracker: RestartTracker { lines },
             l3: L3Health {
-                data_pack: pack.map(|_| st.build.clone().unwrap_or_default()),
+                data_pack: pack.map(l3::AnchorPack::label),
                 pack_source: pack.map(|p| p.source),
                 bundler: pack.map(|p| p.bundler).or_else(|| st.hello.as_ref().map(|h| h.bundler)),
                 points,

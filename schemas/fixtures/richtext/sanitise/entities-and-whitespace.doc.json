@@ -1,0 +1,23 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Café & crème <b> © —  non-breaking &unknown; &",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "lots of whitespace",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

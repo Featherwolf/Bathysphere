@@ -1,0 +1,62 @@
+{
+  "blocks": [
+    {
+      "alt": "Hero",
+      "h": "50%",
+      "src": "https://img.example.com/hero.png",
+      "t": "img",
+      "w": "640"
+    },
+    {
+      "alt": "Header",
+      "src": "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
+      "t": "img"
+    },
+    {
+      "inl": [
+        {
+          "s": "Inline ",
+          "t": "text"
+        },
+        {
+          "alt": "icon",
+          "src": "https://img.example.com/icon.png",
+          "t": "img"
+        },
+        {
+          "s": " and a refused tracker image.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "http source ",
+          "t": "text"
+        },
+        {
+          "alt": "",
+          "src": "https://img.example.com/no-alt.png",
+          "t": "img"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "alt": "Picture",
+          "src": "https://img.example.com/a.png",
+          "t": "img"
+        },
+        {
+          "s": " srcset only",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

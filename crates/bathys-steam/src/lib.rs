@@ -13,8 +13,8 @@
 //! - [`running`]: the running game from `/proc` (`steam.apps.current`).
 //! - [`launch`]: `steam://rungameid/` (`steam.apps.launch`).
 //!
-//! **L2/L3 plumbing**: [`cdp`] — the debug flag file, the DevTools target list, an async CDP
-//! client and the [`cdp::Injector`] that keeps the shim injected into `SharedJSContext`.
+//! **L2/L3 plumbing**: [`cdp`] — the debug flag file, the DevTools target list and an async CDP
+//! client (hostd injects the shim on it, SPEC §7.1).
 //!
 //! [`Steam`] bundles the L0 parts behind async methods for hostd:
 //!

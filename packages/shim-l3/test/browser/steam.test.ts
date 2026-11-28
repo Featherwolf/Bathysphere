@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_KEY } from "./fakepage";
 import { Hostd } from "./hostd";
-import { testPack, shippedPack } from "./packs";
+import { packWithout, shippedPack, testPack } from "./packs";
 
 const playwright = require("playwright") as typeof import("playwright");
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -67,9 +67,17 @@ test("the resolver resolves the pack on the webpack registry and every point rep
   assert.deepEqual(pageErrors, []);
 });
 
-test("the shipped pack without core.reactDomClient pauses only the game page, with the reason", async () => {
+test("the shipped packs have core.reactDomClient in the game-page point", () => {
+  for (const era of ["webpack", "vite"] as const) {
+    const p = shippedPack(era) as { lookups: { id: string }[]; points: Record<string, { lookups: string[] }> };
+    assert.ok(p.lookups.some((l) => l.id === "core.reactDomClient"), era);
+    assert.ok(p.points["gamePageSection"]!.lookups.includes("core.reactDomClient"), era);
+  }
+});
+
+test("a pack without core.reactDomClient pauses only the game page, with the reason", async () => {
   await freshPage();
-  await start(shippedPack("webpack"));
+  await start(packWithout("webpack", "core.reactDomClient"));
   const g = await host.until(() => host.lastHealth("gamePage"), "gamePage health");
   assert.equal(g["ok"], false);
   assert.match(String(g["reason"]), /core\.reactDomClient/);
@@ -177,6 +185,35 @@ test("leaving the game page closes the surface", async () => {
   assert.equal(close.p["plugin"], PLUGIN);
   assert.equal(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`), false);
   assert.ok(inst >= 1);
+});
+
+test("a host Copy (a Run-this-yourself step) reports copy.done before the text lands on the clipboard", async () => {
+  await freshPage();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://steamloopback.host" });
+  host.answers.set("plugin.instructions", () => [{ id: "setup", title: "Set up the helper", admin: false, steps: [{ text: "Run this", command: "echo bathysphere-copy-test" }] }]);
+  host.answers.set("surface.open", () => ({ inst: 900, tree: { type: "panel", children: [{ type: "instructions", key: "i1", id: "setup" }] } }));
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]") && document.querySelector("[data-bathysphere-l3-gamepage]").textContent.includes("Set up the helper")`), "the instructions button");
+  assert.equal(await host.fake(`focusLabel("play")`), true);
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("activeIsSlot()"), true);
+  await host.fake(`press("A")`);
+  await host.until(() => host.value<boolean>(`document.body.textContent.includes("echo bathysphere-copy-test")`), "the card");
+  // the card's focus starts on Close, at its foot; the step's Copy button is above it
+  assert.equal(await host.fake("slotStop()"), "dialog/close");
+  await host.fake(`press("UP")`);
+  assert.equal(await host.fake("slotStop()"), "instructions/0/copy");
+  assert.equal(host.ops("copy.done").length, 0);
+  const before = host.msgs.length;
+  await host.fake(`press("A")`);
+  const done = await host.until(() => host.ops("copy.done")[0], "copy.done");
+  assert.deepEqual(done.p, { plugin: PLUGIN });
+  const order = host.msgs.slice(before).map((m) => m.op);
+  assert.equal(order[0], "copy.done", order.join(","));
+  await host.until(async () => (await host.value<string>(`navigator.clipboard.readText().catch(() => "")`)) === "echo bathysphere-copy-test" || undefined, "the clipboard holds the command");
+  assert.deepEqual(pageErrors, []);
 });
 
 test("early press: a Down made before the slot exists is replayed into it", async () => {
@@ -301,14 +338,15 @@ test("library context menu: our entry is added and runs menu.run with the appid"
   assert.deepEqual(pageErrors, []);
 });
 
-test("re-evaluating shim-l3 for the same injection replaces the old instance (one tab, one slot)", async () => {
+test("shim-l3 installs once per injection: a second load is inert (one tab, one slot)", async () => {
   await freshPage();
   await start();
   await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
   const n = host.ops("l3.health").length;
-  await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") });
+  assert.equal(await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), "inert: no port");
   await host.push("l3.mounts", MOUNTS);
-  await host.until(() => host.ops("l3.health").length > n, "the second instance's health");
+  await page.waitForTimeout(200);
+  assert.equal(host.ops("l3.health").length, n, "the second load sent nothing");
   await host.fake("qam(true)");
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), "tab");
   assert.equal(await host.value<number>(`document.querySelectorAll('[data-label="qamtab:${QAM_KEY}"]').length`), 1);
@@ -331,8 +369,8 @@ test("a wrong boot object or a build mismatch fails the resolver (and nothing mo
   const h2 = await host.until(() => host.lastHealth("resolver"), "resolver");
   assert.equal(h2["ok"], false);
   assert.match(String(h2["reason"]), /no pack applies/);
-  // unreplaced placeholders: inert, nothing sent
+  // started without the shim's port (not through its handler): inert, nothing sent
   const src = (await import("./hostd")).L3;
-  const r = await host.cdp.send("Runtime.evaluate", { expression: src, returnByValue: true });
-  assert.match(String((r.result as { value?: unknown }).value), /inert/);
+  const r = await host.cdp.send("Runtime.evaluate", { expression: `(${src})(null, {})`, returnByValue: true });
+  assert.equal((r.result as { value?: unknown }).value, "inert: no port");
 });

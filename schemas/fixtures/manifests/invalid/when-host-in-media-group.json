@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "permissions": [
+    "network"
+  ],
+  "network": [
+    {
+      "host": "cdn.akamai.steamstatic.com",
+      "when": "sync"
+    }
+  ],
+  "media": {
+    "images": [
+      "@steam-media"
+    ]
+  },
+  "settings": [
+    {
+      "key": "sync",
+      "type": "toggle",
+      "label": "Sync",
+      "default": false
+    }
+  ]
+}

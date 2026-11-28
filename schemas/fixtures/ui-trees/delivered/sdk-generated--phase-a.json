@@ -137,7 +137,11 @@
     },
     {
       "type": "setting",
-      "key": "showPlaytime"
+      "key": "showPlaytime",
+      "label": "Show playtime",
+      "control": "toggle",
+      "value": true,
+      "homeOnly": true
     }
   ]
 }

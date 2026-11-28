@@ -37,8 +37,12 @@ export interface Rig {
   push(ev: string, p: unknown): void;
   /** Push and wait for the shim.result with p.id. */
   ask(ev: string, p: { id: number } & Record<string, unknown>): Promise<Msg["p"]>;
-  /** Start another injection on the same page (`addBinding: false`: evaluate only, as a double run). */
-  inject(b?: string, n?: string, o?: { addBinding?: boolean }): { handler: Handler; binding: string; nonce: string };
+  /**
+   * Start another injection on the same page as hostd does: stop the instance of the previous
+   * injection through its handler, add the binding, evaluate. `addBinding: false` evaluates only
+   * (a double run, nothing stopped); `stop: false` skips the stop (hostd lost the old handler).
+   */
+  inject(b?: string, n?: string, o?: { addBinding?: boolean; stop?: boolean }): { handler: Handler; binding: string; nonce: string };
 }
 
 export function makeRoot(): Root {
@@ -76,6 +80,8 @@ export function rig(opt: Partial<FakeOptions> & { binding?: string; nonce?: stri
   const n = opt.nonce ?? nonce();
   if (!opt.noBinding) install(b);
   const handler = startShim(b, n, env);
+  // The handler hostd holds: the last one an injection gave it.
+  let held = handler;
   const msgs = (): Msg[] => sent.map((s) => JSON.parse(s) as Msg);
   const r: Rig = {
     clock,
@@ -99,8 +105,11 @@ export function rig(opt: Partial<FakeOptions> & { binding?: string; nonce?: stri
       return m.p;
     },
     inject(b2 = binding(), n2 = nonce("c"), o = {}) {
+      if (o.addBinding !== false && o.stop !== false) held.stop();
       if (o.addBinding !== false) install(b2);
-      return { handler: startShim(b2, n2, env), binding: b2, nonce: n2 };
+      const h = startShim(b2, n2, env);
+      if (o.addBinding !== false) held = h;
+      return { handler: h, binding: b2, nonce: n2 };
     },
   };
   return r;

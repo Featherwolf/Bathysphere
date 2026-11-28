@@ -29,7 +29,7 @@ use crate::manifest::{Manifest, Surface, SurfaceKind};
 use crate::strict::MAX_SAFE_INTEGER;
 use crate::ui::HandlerId;
 
-pub use codec::{decode_line, encode_line, CodecError, LineReader, LineSplitter, MAX_LINE_BYTES};
+pub use codec::{decode_line, encode_line, json_nesting_depth, CodecError, LineReader, LineSplitter, MAX_JSON_DEPTH, MAX_LINE_BYTES};
 
 crate::strict::object_only!(RpcError, FocusCtx, AppCtx);
 
@@ -384,6 +384,14 @@ pub fn is_steam_language(s: &str) -> bool {
     (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase())
 }
 
+/// `init.memoryLimitMb` when absent: the default sandbox linear-memory cap (§5.1).
+pub const DEFAULT_MEMORY_LIMIT_MB: u32 = 64;
+/// The accepted `init.memoryLimitMb` range.
+pub const MEMORY_LIMIT_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=4096;
+/// The part of the sandbox memory the runtime keeps outside the QuickJS heap: the heap is capped
+/// at `memoryLimitMb` minus this (§5.2).
+pub const RUNTIME_RESERVED_MB: u32 = 8;
+
 /// The `init` message: first line the host writes (§5.2).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -401,12 +409,24 @@ pub struct InitMsg {
     pub layers: LayerFlags,
     /// Current settings values.
     pub settings: Map<String, Value>,
+    /// The sandbox's linear-memory cap in MiB (§5.1), in [`MEMORY_LIMIT_MB_RANGE`]; the runtime
+    /// caps the QuickJS heap at it minus [`RUNTIME_RESERVED_MB`]. hostd always sends it; absent
+    /// means [`DEFAULT_MEMORY_LIMIT_MB`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit_mb: Option<u32>,
+}
+
+impl InitMsg {
+    /// `memoryLimitMb`, or [`DEFAULT_MEMORY_LIMIT_MB`] when absent.
+    pub fn memory_limit_mb(&self) -> u32 {
+        self.memory_limit_mb.unwrap_or(DEFAULT_MEMORY_LIMIT_MB)
+    }
 }
 
 /// Host → runtime messages (§5.2), tagged by `"t"`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostToRuntime {
-    /// `{"t":"init","manifest":{…},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{…},"settings":{…}}`
+    /// `{"t":"init","manifest":{…},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{…},"settings":{…},"memoryLimitMb":64}`
     Init(Box<InitMsg>),
     /// `{"t":"result","id":7,"ok":true,"v":…}`: reply to a runtime `call`.
     Result {
@@ -443,6 +463,7 @@ impl HostToRuntime {
             steam_language: None,
             layers,
             settings,
+            memory_limit_mb: None,
         }))
     }
 
@@ -497,7 +518,7 @@ impl HostToRuntime {
         let (e, kind) = Env::new(v, "t")?;
         Ok(match kind {
             "init" => {
-                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings"])?;
+                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "memoryLimitMb"])?;
                 let manifest: Manifest = e.typed("manifest")?;
                 let locale = e.string("locale")?;
                 if !is_bcp47(&locale) {
@@ -512,6 +533,19 @@ impl HostToRuntime {
                     Value::Object(o) => o.clone(),
                     _ => return Err("`init` message: `settings` must be an object".into()),
                 };
+                let memory_limit_mb = match v.get("memoryLimitMb") {
+                    None => None,
+                    Some(n) => match n.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                        Some(mb) if MEMORY_LIMIT_MB_RANGE.contains(&mb) => Some(mb),
+                        _ => {
+                            return Err(format!(
+                                "`init` message: `memoryLimitMb` must be an integer in {}..={}",
+                                MEMORY_LIMIT_MB_RANGE.start(),
+                                MEMORY_LIMIT_MB_RANGE.end()
+                            ))
+                        }
+                    },
+                };
                 HostToRuntime::Init(Box::new(InitMsg {
                     manifest,
                     api: e.string("api")?,
@@ -519,6 +553,7 @@ impl HostToRuntime {
                     steam_language,
                     layers: e.typed("layers")?,
                     settings,
+                    memory_limit_mb,
                 }))
             }
             "result" => {
@@ -547,8 +582,25 @@ impl HostToRuntime {
 fn serialize_envelope<S: Serializer>(m: Map<String, Value>, s: S) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
     const TREE: &[&str] = &["t", "surface", "id", "inst", "tree"];
-    const OTHER: &[&str] =
-        &["t", "id", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "ok", "v", "e", "m", "p", "ms", "level", "msg"];
+    const OTHER: &[&str] = &[
+        "t",
+        "id",
+        "manifest",
+        "api",
+        "locale",
+        "steamLanguage",
+        "layers",
+        "settings",
+        "memoryLimitMb",
+        "ok",
+        "v",
+        "e",
+        "m",
+        "p",
+        "ms",
+        "level",
+        "msg",
+    ];
     let order = if m.contains_key("surface") { TREE } else { OTHER };
     let mut out = s.serialize_map(Some(m.len()))?;
     for k in order {

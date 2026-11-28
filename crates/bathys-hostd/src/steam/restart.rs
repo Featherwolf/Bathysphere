@@ -18,17 +18,13 @@ use std::time::Duration;
 
 use rustix::fs::{Mode, OFlags};
 
-use bathys_proto::api::{DialogKind, DialogOpenPush};
+use bathys_proto::api::{DialogKind, DialogOpenPush, HOST_PLUGIN_ID, HOST_PLUGIN_NAME};
 use bathys_steam::Steam;
 
 use crate::ctx::HostCtx;
 use crate::steam::session::{UserSession, STEAM_LAUNCHER_UNIT};
 use crate::types::{rpc_err, AppId, ConnId, ErrorCode, PluginId, RpcResult};
 
-/// The id host dialogs that belong to no plugin are drawn under (the restart confirm).
-pub const HOST_DIALOG_ID: &str = "io.github.featherwolf.bathysphere";
-/// The name they are drawn with.
-pub const HOST_DIALOG_NAME: &str = "Bathysphere";
 
 /// The unit of `/proc/<pid>/stat` start times: `USER_HZ`, fixed at 100 in the Linux userspace
 /// ABI on every architecture Bathysphere ships for.
@@ -151,8 +147,9 @@ where
         };
         let dialog = DialogOpenPush {
             dialog_id: String::new(),
-            plugin: PluginId::new(HOST_DIALOG_ID).map_err(|_| crate::types::internal("host dialog id"))?,
-            plugin_name: HOST_DIALOG_NAME.into(),
+            // The reserved host id (§3.2): no installed plugin can have it.
+            plugin: PluginId::new(HOST_PLUGIN_ID).map_err(|_| crate::types::internal("host dialog id"))?,
+            plugin_name: HOST_PLUGIN_NAME.into(),
             kind: DialogKind::Confirm,
             over: None,
             title: "Restart Steam?".into(),

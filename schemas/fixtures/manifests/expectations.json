@@ -21,6 +21,26 @@
       "pointer": "/id",
       "kind": "pattern"
     },
+    "name-lookalike-reserved.json": {
+      "pointer": "/name",
+      "kind": "forbidden",
+      "schemaSkip": "UTS #39 skeletons are Rust-only"
+    },
+    "name-mixed-scripts.json": {
+      "pointer": "/name",
+      "kind": "forbidden",
+      "schemaSkip": "the Highly Restrictive profile is Rust-only"
+    },
+    "author-reserved.json": {
+      "pointer": "/authors/0",
+      "kind": "forbidden",
+      "schemaSkip": "the reserved-name rule is Rust-only"
+    },
+    "id-reserved-for-the-host.json": {
+      "pointer": "/id",
+      "kind": "forbidden",
+      "schemaSkip": "reserved ids are Rust-only"
+    },
     "version-not-semver.json": {
       "pointer": "/version",
       "kind": "semver"
@@ -155,9 +175,39 @@
       "kind": "forbidden",
       "schemaSkip": "the denylist is Rust-only"
     },
+    "system-read-machine-id.json": {
+      "pointer": "/systemRead/0",
+      "kind": "forbidden",
+      "schemaSkip": "the denylist is Rust-only"
+    },
+    "system-read-removable-media.json": {
+      "pointer": "/systemRead/0",
+      "kind": "forbidden",
+      "schemaSkip": "the denylist is Rust-only"
+    },
+    "system-read-suffixed.json": {
+      "pointer": "/systemRead/0",
+      "kind": "forbidden",
+      "schemaSkip": "the denylist is Rust-only"
+    },
+    "home-read-suffixed.json": {
+      "pointer": "/homeRead/0",
+      "kind": "forbidden",
+      "schemaSkip": "the denylist is Rust-only"
+    },
+    "home-read-history.json": {
+      "pointer": "/homeRead/0",
+      "kind": "forbidden",
+      "schemaSkip": "the denylist is Rust-only"
+    },
     "system-read-relative.json": {
       "pointer": "/systemRead/0",
       "kind": "pattern"
+    },
+    "when-host-in-media-group.json": {
+      "pointer": "/network/0/when",
+      "kind": "dependency",
+      "schemaSkip": "group membership is Rust-only"
     },
     "instruction-admin-word.json": {
       "pointer": "/contributes/instructions/0/admin",

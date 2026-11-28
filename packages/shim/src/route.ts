@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Route watch for gamePage.opened (SPEC §5.2, §7): the `location` of Steam's main window, found
-// through g_PopupManager. Only observation: no router or history patching, no DOM queries.
+// Route watch for gamePage.opened and gamePage.closed (SPEC §5.2, §7, §7.1): the `location` of
+// Steam's main window, found through g_PopupManager. Only observation: no router or history
+// patching, no DOM queries. `gamePage.closed {appid}` (host-internal) says the route left
+// `/library/app/<appid>`, before the `gamePage.opened` of the next game page if there is one.
 //
 // The main window is the popup g_PopupManager tracks as "SP BPM" (gamepad UI) or "SP Desktop"
 // (with "_uid<pid>" and, in VR, "-Desktop" appended). In current builds Steam's router is
@@ -55,7 +57,10 @@ export interface RouteTimers {
   clearInterval(h: unknown): void;
 }
 
-/** Watches the route; calls `opened(appid)` once each time a game page comes on screen. */
+/**
+ * Watches the route; calls `opened(appid)` once each time a game page comes on screen, and
+ * `closed(appid)` once when the route leaves it (first, when it goes straight to another one).
+ */
 export class RouteWatch {
   private current: number | null = null;
   private timer: unknown = null;
@@ -69,6 +74,7 @@ export class RouteWatch {
     private readonly self: unknown,
     private readonly t: RouteTimers,
     private readonly opened: (appid: number) => void,
+    private readonly closed: (appid: number) => void,
     guard: (fn: () => void) => () => void,
   ) {
     this.onChange = guard(() => this.check());
@@ -108,7 +114,9 @@ export class RouteWatch {
     if (this.stopped) return;
     const id = this.routeAppid();
     if (id === this.current) return;
+    const left = this.current;
     this.current = id;
+    if (left !== null) this.closed(left);
     if (id !== null) this.opened(id);
   }
 

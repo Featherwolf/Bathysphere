@@ -775,14 +775,45 @@ pub fn report_file_name(kit_version: &str, profile: &str, utc_basic: &str, hex6:
     format!("bathys-report-{kit_version}-{profile}-{utc_basic}-{hex6}.tar.gz")
 }
 
+/// Keys whose values are versions: a dotted four-part number there is a version, not an IPv4
+/// address (§10.1), unless it lies in a [`PRIVATE_IPV4_RANGES`] range.
+pub const VERSION_KEYS: &[&str] = &["version", "versionId", "buildId", "clientBuild", "kernel"];
+
+/// The object whose member values are package versions (`device.packages`, §10.1).
+pub const PACKAGES_PATH: &str = "$.device.packages";
+
+/// IPv4 ranges (address, prefix length) that are reported wherever they appear, version keys
+/// included: 10/8, 100.64/10, 169.254/16, 172.16/12 and 192.168/16.
+pub const PRIVATE_IPV4_RANGES: &[([u8; 4], u8)] =
+    &[([10, 0, 0, 0], 8), ([100, 64, 0, 0], 10), ([169, 254, 0, 0], 16), ([172, 16, 0, 0], 12), ([192, 168, 0, 0], 16)];
+
+/// Is `ip` in one of [`PRIVATE_IPV4_RANGES`]?
+pub fn is_private_ipv4(ip: [u8; 4]) -> bool {
+    let n = u32::from_be_bytes(ip);
+    PRIVATE_IPV4_RANGES.iter().any(|(net, len)| {
+        let mask = if *len == 0 { 0 } else { u32::MAX << (32 - u32::from(*len)) };
+        n & mask == u32::from_be_bytes(*net) & mask
+    })
+}
+
+/// Is a dotted four-part number `ip` found under `key` (in the object at `parent`) a version
+/// rather than an address (§10.1)? It is when the key is one of [`VERSION_KEYS`] or the value is
+/// a member of [`PACKAGES_PATH`], and the number is not in a [`PRIVATE_IPV4_RANGES`] range.
+pub fn dotted_quad_is_version(parent: &str, key: &str, ip: [u8; 4]) -> bool {
+    (VERSION_KEYS.contains(&key) || parent == PACKAGES_PATH) && !is_private_ipv4(ip)
+}
+
 /// Every string in a report (keys included) that looks like something the archive must never
 /// contain (§10.1): a SteamID64, a MAC address, a UUID, an IP address other than 127.0.0.1 and
 /// 0.0.0.0, a home path that names the user (`/home/<user>/`, paths become `~`), or (unless
-/// `include_game_names`) an `appid` key. Names (persona, account, user, host) cannot be found by
-/// pattern; the probes never read them.
+/// `include_game_names`) an `appid` key. A dotted four-part number in the value of a version key
+/// ([`dotted_quad_is_version`]: gamescope `3.16.30.2`, a package `1.0.0.85-1`) is a version, not
+/// an address. Names (persona, account, user, host) cannot be found by pattern; the probes never
+/// read them.
 pub fn privacy_issues(v: &Value, include_game_names: bool) -> Vec<String> {
     let mut out = Vec::new();
-    fn scan(s: &str, at: &str, out: &mut Vec<String>) {
+    /// `version`: the (parent path, key) of a value whose dotted quads may be versions.
+    fn scan(s: &str, at: &str, version: Option<(&str, &str)>, out: &mut Vec<String>) {
         let b = s.as_bytes();
         // SteamID64: 17 digits starting 7656119.
         for i in 0..b.len() {
@@ -813,6 +844,11 @@ pub fn privacy_issues(v: &Value, include_game_names: bool) -> Vec<String> {
         for tok in s.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
             let parts: Vec<&str> = tok.trim_matches('.').split('.').collect();
             if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.parse::<u16>().is_ok_and(|n| n <= 255)) {
+                let octets: Vec<u8> = parts.iter().filter_map(|p| p.parse().ok()).collect();
+                let quad = [octets[0], octets[1], octets[2], octets[3]];
+                if version.is_some_and(|(parent, key)| dotted_quad_is_version(parent, key, quad)) {
+                    continue;
+                }
                 let ip = parts.join(".");
                 if ip != "127.0.0.1" && ip != "0.0.0.0" {
                     out.push(format!("{at}: contains IP address {ip}"));
@@ -826,25 +862,25 @@ pub fn privacy_issues(v: &Value, include_game_names: bool) -> Vec<String> {
             }
         }
     }
-    fn walk(v: &Value, at: &str, games: bool, out: &mut Vec<String>) {
+    fn walk(v: &Value, at: &str, version: Option<(&str, &str)>, games: bool, out: &mut Vec<String>) {
         match v {
-            Value::String(s) => scan(s, at, out),
-            Value::Number(n) => scan(&n.to_string(), at, out),
-            Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, &format!("{at}[{i}]"), games, out)),
+            Value::String(s) => scan(s, at, version, out),
+            Value::Number(n) => scan(&n.to_string(), at, None, out),
+            Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, &format!("{at}[{i}]"), None, games, out)),
             Value::Object(m) => {
                 for (k, x) in m {
                     let here = format!("{at}.{k}");
-                    scan(k, &here, out);
+                    scan(k, &here, None, out);
                     if !games && (k.eq_ignore_ascii_case("appid") || k.eq_ignore_ascii_case("gameName")) {
                         out.push(format!("{here}: game names and appids need includeGameNames"));
                     }
-                    walk(x, &here, games, out);
+                    walk(x, &here, Some((at, k.as_str())), games, out);
                 }
             }
             _ => {}
         }
     }
-    walk(v, "$", include_game_names, &mut out);
+    walk(v, "$", None, include_game_names, &mut out);
     out
 }
 
@@ -987,6 +1023,44 @@ mod tests {
         ok["results"][0]["data"] = json!({"appid": 570, "listen": "0.0.0.0:8080", "home": "~/.local/share/x", "build": "20250630.1"});
         assert!(DoctorReport::parse(&ok.to_string()).is_ok());
         assert!(is_utc_time("2026-11-28T10:00:00Z") && !is_utc_time("2026-11-28T10:00:00"));
+        // Dotted four-part versions under version keys and package versions are not addresses;
+        // private ranges are reported even there; elsewhere every dotted quad is reported.
+        let report = json!({"device": {"kernel": "6.11.0.1-valve", "os": {"versionId": "3.7.13.1", "buildId": "20250630.1.2.3"},
+                                       "packages": {"gamescope": "3.16.30.2", "libfoo": "1.0.0.85-1", "evil": "192.168.1.20"},
+                                       "steam": {"clientBuild": "1.0.0.81"}},
+                            "results": [{"data": {"version": "10.1.2.3", "observed": "3.16.30.2", "gamescopeVersion": "3.16.30.2",
+                                                   "nested": {"version": "172.20.0.1"}, "list": {"version": ["3.16.30.2"]}}}]});
+        let issues = privacy_issues(&report, false);
+        let flagged: Vec<&str> = issues.iter().map(|i| i.split(": ").next().unwrap()).collect();
+        assert_eq!(
+            flagged,
+            [
+                "$.device.packages.evil",
+                "$.results[0].data.gamescopeVersion",
+                "$.results[0].data.list.version[0]",
+                "$.results[0].data.nested.version",
+                "$.results[0].data.observed",
+                "$.results[0].data.version",
+            ],
+            "{issues:?}"
+        );
+        for (ip, private) in [
+            ([10, 9, 9, 9], true),
+            ([100, 64, 0, 1], true),
+            ([100, 128, 0, 1], false),
+            ([169, 254, 3, 4], true),
+            ([172, 15, 0, 1], false),
+            ([172, 16, 0, 1], true),
+            ([172, 31, 255, 255], true),
+            ([172, 32, 0, 1], false),
+            ([192, 168, 0, 1], true),
+            ([3, 16, 30, 2], false),
+        ] {
+            assert_eq!(is_private_ipv4(ip), private, "{ip:?}");
+        }
+        assert!(dotted_quad_is_version("$.device", "kernel", [6, 11, 0, 1]));
+        assert!(!dotted_quad_is_version("$.device", "kernel", [10, 11, 0, 1]));
+        assert!(!dotted_quad_is_version("$.device", "Version", [3, 16, 30, 2]), "exact key names");
         assert_eq!(report_file_name("0.1.0", "v1", "20261128T100000Z", "a1b2c3"), "bathys-report-0.1.0-v1-20261128T100000Z-a1b2c3.tar.gz");
     }
 }

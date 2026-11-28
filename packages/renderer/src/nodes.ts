@@ -193,8 +193,25 @@ export interface TabsNode extends Base { type: "tabs"; tabs: { id: string; label
 export interface CodeNode extends Base { type: "code"; text: string; copy?: boolean }
 export interface CalloutNode extends Base { type: "callout"; title?: string; text: string; tone?: Tone; focusStop?: boolean }
 export interface InstructionsNode extends Base { type: "instructions"; id: string; steps?: number[] }
-/** `key` is the setting key here, not a node key. */
-export interface SettingNode { type: "setting"; key: string; children?: DeliveredNode[] }
+/**
+ * A host-drawn setting (§6.2). `key` is the setting key here, not a node key. hostd delivers the
+ * manifest label, the control (the setting's `type`) and the current value; `min`/`max`/`step`
+ * come with a slider and `options` with a select. `homeOnly` marks a `when` toggle (only Home
+ * changes it; shim-l3 draws a host line). A bare `{type, key}` (an older hostd) has no control.
+ */
+export interface SettingNode {
+  type: "setting";
+  key: string;
+  label?: string;
+  control?: "toggle" | "slider" | "select" | "text";
+  value?: boolean | number | string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: Option[];
+  homeOnly?: boolean;
+  children?: DeliveredNode[];
+}
 export interface VideoNode extends Base {
   type: "video";
   title?: string;

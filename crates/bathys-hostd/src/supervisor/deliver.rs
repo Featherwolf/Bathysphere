@@ -14,6 +14,9 @@
 //!   ([`super::richtext`]; `chunk` default 1,100);
 //! - a collapsible `section`'s `defaultOpen` applies only the first time its key is seen: hostd
 //!   keeps the open state per (instance, key) and writes it back into later trees;
+//! - every `setting` becomes the control a renderer draws, from the installed manifest and the
+//!   setting's current value ([`ui::DeliveredSetting`]); a `when` toggle carries `homeOnly`.
+//!   Setting values are manifest settings, never `secrets`;
 //! - the shim-l3 form has every `textField {secret: true}` `value` replaced by `""`.
 //!
 //! The result is checked with [`bathys_proto::ui::validate_delivered`] (2 MiB, one doc ≤
@@ -21,7 +24,8 @@
 //! JSON pointer, §6.3); an invalid tree is never an error to the requester.
 //!
 //! A [`Delivered`] also records what later checks need: the handler ids with their node type and
-//! prop (`ui.event`, user activations), the `setting` keys (`ui.setting`), the `doc` links
+//! prop (`ui.event`, user activations), the `setting` keys (`ui.setting`, re-delivery when a
+//! setting changes), the `doc` links
 //! (`link.open`) and every image reference (§6.4 media serving).
 
 use std::collections::{HashMap, HashSet};
@@ -31,8 +35,8 @@ use serde_json::{json, Map, Value};
 
 use bathys_proto::manifest::{Manifest, MediaGroups};
 use bathys_proto::ui::{
-    self, data_ref, error_card, fill_placeholder, node_type_of, richtext, HandlerId, NodeType, PluginContext, UiError,
-    UiErrorKind, DEFAULT_RICHTEXT_CHUNK, HANDLER_PROPS,
+    self, data_ref, error_card, fill_placeholder, node_type_of, richtext, DeliveredSetting, HandlerId, NodeType,
+    PluginContext, UiError, UiErrorKind, DEFAULT_RICHTEXT_CHUNK, HANDLER_PROPS,
 };
 
 use super::format::{DateStyle, Formatter};
@@ -99,8 +103,10 @@ impl Delivered {
 pub struct DeliverCtx<'a> {
     /// The plugin's display name (error cards).
     pub plugin_name: &'a str,
-    /// Its manifest (media rules).
+    /// Its installed manifest (media rules, setting definitions).
     pub manifest: &'a Manifest,
+    /// Its current settings (`setting` nodes show these values).
+    pub settings: &'a Map<String, Value>,
     /// Its settings and instructions (tree validation).
     pub tree_ctx: &'a PluginContext,
     /// The `init` locale's formatters.
@@ -226,9 +232,16 @@ impl Conv<'_, '_> {
                 }
             }
             NodeType::Setting => {
-                if let Some(k) = obj.get("key").and_then(Value::as_str) {
-                    self.d.settings.insert(k.to_owned());
-                }
+                let key = obj.get("key").and_then(Value::as_str).unwrap_or_default().to_owned();
+                // The plugin tree was validated against the manifest: the key is one of its settings.
+                let Some(def) = self.cx.manifest.setting(&key) else {
+                    return Err(uerr(&pointer, "key", format!("`{key}` is not one of the plugin's settings")));
+                };
+                let home_only = self.cx.manifest.is_when_toggle(&key);
+                let s = DeliveredSetting::from_def(def, self.cx.settings.get(&key), home_only);
+                *v = s.to_value();
+                self.d.settings.insert(key);
+                return Ok(());
             }
             _ => {}
         }
@@ -352,11 +365,19 @@ mod tests {
     }
 
     fn run(tree: Value, sections: &mut HashMap<String, bool>) -> Delivered {
-        let m = manifest();
+        run_with(&manifest(), &Map::new(), tree, sections)
+    }
+
+    fn run_with(
+        m: &Manifest,
+        settings: &Map<String, Value>,
+        tree: Value,
+        sections: &mut HashMap<String, bool>,
+    ) -> Delivered {
         let tc = m.tree_context();
         let f = Formatter::new("en", TimeZone::UTC);
         let g = MediaGroups::builtin();
-        let cx = DeliverCtx { plugin_name: "Deliver", manifest: &m, tree_ctx: &tc, formatter: &f, groups: &g };
+        let cx = DeliverCtx { plugin_name: "Deliver", manifest: m, settings, tree_ctx: &tc, formatter: &f, groups: &g };
         deliver(&tree, &cx, sections)
     }
 
@@ -428,6 +449,62 @@ mod tests {
         sections.insert("adv".into(), true);
         let d2 = run(tree, &mut sections);
         assert_eq!(d2.tree["children"][1]["defaultOpen"], json!(true));
+    }
+
+    #[test]
+    fn settings_are_delivered_as_their_controls_with_current_values() {
+        let m = Manifest::parse(
+            r#"{"manifestVersion":1,"id":"io.example.deliver.s","name":"Deliver","version":"1.0.0","description":"d",
+                "api":"^1.1","permissions":["network"],"network":[{"host":"api.example.com","when":"sync"}],
+                "settings":[
+                  {"key":"sync","type":"toggle","label":"Sync online","default":false},
+                  {"key":"show","type":"toggle","label":"Show playtime","default":true},
+                  {"key":"size","type":"slider","label":"Font size","min":10,"max":24,"step":1,"default":14},
+                  {"key":"mode","type":"select","label":"Mode","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],"default":"a"},
+                  {"key":"name","type":"text","label":"Name","default":""}]}"#,
+        )
+        .unwrap();
+        let mut settings = m.default_settings();
+        settings.insert("size".into(), json!(18));
+        settings.insert("mode".into(), json!("b"));
+        settings.insert("name".into(), json!("Deck"));
+        let tree = json!({"type": "panel", "children": [
+            {"type": "setting", "key": "sync"},
+            {"type": "row", "children": [{"type": "setting", "key": "show"}, {"type": "setting", "key": "size", "children": []}]},
+            {"type": "setting", "key": "mode"},
+            {"type": "setting", "key": "name"},
+            {"type": "textField", "label": "Token", "value": "s3cret", "secret": true, "onChange": "h:1"},
+        ]});
+        let d = run_with(&m, &settings, tree, &mut HashMap::new());
+        assert!(d.error.is_none(), "{:?}", d.error);
+        let c = &d.tree["children"];
+        assert_eq!(
+            c[0],
+            json!({"type": "setting", "key": "sync", "label": "Sync online", "control": "toggle", "value": false, "homeOnly": true})
+        );
+        assert_eq!(
+            c[1]["children"][0],
+            json!({"type": "setting", "key": "show", "label": "Show playtime", "control": "toggle", "value": true})
+        );
+        assert_eq!(
+            c[1]["children"][1],
+            json!({"type": "setting", "key": "size", "label": "Font size", "control": "slider", "value": 18, "min": 10, "max": 24, "step": 1})
+        );
+        assert_eq!(c[2]["options"], json!([{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]));
+        assert_eq!(c[2]["value"], json!("b"));
+        assert_eq!(c[3]["value"], json!("Deck"));
+        assert_eq!(d.settings, ["sync", "show", "size", "mode", "name"].into_iter().map(String::from).collect());
+        // The shim form shows the same settings and no secret value.
+        let shim = d.tree_for(true);
+        assert_eq!(shim["children"][0], c[0]);
+        assert_eq!(shim["children"][4]["value"], json!(""));
+        assert!(!shim.to_string().contains("s3cret"));
+        ui::validate_delivered(shim, true).unwrap();
+        // A newer value is delivered with the next conversion.
+        settings.insert("sync".into(), json!(true));
+        let tree = json!({"type": "panel", "children": [{"type": "setting", "key": "sync"}]});
+        let d = run_with(&m, &settings, tree, &mut HashMap::new());
+        assert_eq!(d.tree["children"][0]["value"], json!(true));
     }
 
     #[test]

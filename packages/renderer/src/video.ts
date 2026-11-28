@@ -116,12 +116,14 @@ export class VideoPlayer {
     const url = this.core.media(this.spec.poster, "poster");
     const alt = this.spec.title ?? "";
     if (!url) return h(doc, "div", { class: "bs-ph bs-poster", role: "img", "aria-label": alt }, alt);
-    const img = h(doc, "img", { class: "bs-poster", src: url, alt, decoding: "async" });
-    img.addEventListener("error", () => {
+    const img = h(doc, "img", { class: "bs-poster", alt, decoding: "async" });
+    const fail = (): void => {
       const ph = h(doc, "div", { class: "bs-ph bs-poster", role: "img", "aria-label": alt }, alt);
       if (img.parentNode) img.parentNode.replaceChild(ph, img);
       if (this.poster === img) this.poster = ph;
-    });
+    };
+    img.addEventListener("error", fail);
+    this.core.setSrc(img, "src", url, fail);
     return img;
   }
 
@@ -243,7 +245,7 @@ export class VideoPlayer {
     v.setAttribute("aria-label", this.spec.title ?? "");
     v.setAttribute("hidden", "");
     const posterUrl = this.core.media(this.spec.poster, "poster");
-    if (posterUrl) v.poster = posterUrl;
+    if (posterUrl) this.core.setSrc(v, "poster", posterUrl);
     this.video = v;
     const mine = (): boolean => this.video === v && !this.destroyed;
     let framed = false;

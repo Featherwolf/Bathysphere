@@ -6,7 +6,8 @@ import { iconSvg } from "./icons.js";
 import type * as N from "./nodes.js";
 import type { DeliveredNode } from "./nodes.js";
 import { codeBanners } from "./shell.js";
-import { BaseView, ChildList, controlled, css, h, iconEl, stateOf, stopId, type Ctx, type TabsLike, type View } from "./view.js";
+import type { SettingDescriptor } from "./types.js";
+import { BaseView, ChildList, controlled, css, h, iconEl, stateOf, type Ctx, type TabsLike, type View } from "./view.js";
 export { iconEl } from "./view.js";
 import { GalleryView, ImageView, VideoView } from "./media.js";
 import { RichTextView } from "./richtext.js";
@@ -194,7 +195,7 @@ export class SectionView extends BaseView<N.SectionNode> {
 
   override update(node: DeliveredNode, path: string): boolean {
     const n = node as N.SectionNode;
-    if ((n.collapsible === true) !== this.collapsible || stopId(n, path) !== this.id) return false;
+    if ((n.collapsible === true) !== this.collapsible || this.idFor(n, path) !== this.id) return false;
     this.path = path;
     this.apply(n);
     return true;
@@ -397,7 +398,7 @@ export class CardView extends BaseView<N.CardNode> {
   override update(node: DeliveredNode, path: string): boolean {
     const n = node as N.CardNode;
     const interactive = n.onClick !== undefined || n.actions !== undefined || n.details !== undefined;
-    if (interactive !== this.interactive || stopId(n, path) !== this.id) return false;
+    if (interactive !== this.interactive || this.idFor(n, path) !== this.id) return false;
     this.path = path;
     this.apply(n);
     return true;
@@ -652,7 +653,7 @@ export class SliderView extends BaseView<N.SliderNode> {
   }
 
   override update(node: DeliveredNode, path: string): boolean {
-    if (stopId(node, path) !== this.id) return false;
+    if (this.idFor(node, path) !== this.id) return false;
     this.path = path;
     this.apply(node as N.SliderNode);
     return true;
@@ -829,16 +830,18 @@ export class TextFieldView extends BaseView<N.TextFieldNode> {
   private apply(node: N.TextFieldNode): void {
     this.node = node;
     this.value = controlled(this.ctx, this.id, node.value);
-    if (!this.commitOnBlur || !this.editing) this.committed = node.value;
+    // A setting being edited keeps what the user typed: it is sent when editing ends.
+    const keep = this.commitOnBlur && this.editing;
+    if (!keep) this.committed = node.value;
     this.labelEl.textContent = node.label;
     this.input.type = node.secret ? "password" : "text";
     if (node.placeholder !== undefined) this.input.placeholder = node.placeholder;
     else this.input.removeAttribute("placeholder");
-    if (this.input.value !== this.value.local) this.input.value = this.value.local;
+    if (!keep && this.input.value !== this.value.local) this.input.value = this.value.local;
   }
 
   override update(node: DeliveredNode, path: string): boolean {
-    if (stopId(node, path) !== this.id) return false;
+    if (this.idFor(node, path) !== this.id) return false;
     this.path = path;
     this.apply(node as N.TextFieldNode);
     return true;
@@ -939,13 +942,52 @@ export class InstructionsView extends BaseView<N.InstructionsNode> {
   }
 }
 
+/**
+ * The control a `setting` node draws: the one hostd delivered with the node (label, control,
+ * current value), else the host's `settings` option (renderers whose host reads the manifest
+ * itself), else none.
+ */
+export function settingDescriptor(node: N.SettingNode, fallback: (key: string) => SettingDescriptor | undefined): SettingDescriptor | undefined {
+  const { control, label, value } = node;
+  if (control === undefined || label === undefined) return fallback(node.key);
+  switch (control) {
+    case "toggle":
+      return typeof value === "boolean" ? { type: "toggle", label, value } : undefined;
+    case "slider":
+      return typeof value === "number" && typeof node.min === "number" && typeof node.max === "number" && typeof node.step === "number"
+        ? { type: "slider", label, value, min: node.min, max: node.max, step: node.step }
+        : undefined;
+    case "select":
+      return typeof value === "string" && Array.isArray(node.options) ? { type: "select", label, value, options: node.options } : undefined;
+    case "text":
+      return typeof value === "string" ? { type: "text", label, value } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** The control node a setting's view draws (its handler is never sent: a change is `ui.setting`). */
+function settingControl(desc: SettingDescriptor, key: string): DeliveredNode {
+  const SETTING = "h:0";
+  switch (desc.type) {
+    case "toggle":
+      return { type: "toggle", key, label: desc.label, value: desc.value, onChange: SETTING };
+    case "slider":
+      return { type: "slider", key, label: desc.label, value: desc.value, min: desc.min, max: desc.max, step: desc.step, onChange: SETTING };
+    case "select":
+      return { type: "select", key, label: desc.label, value: desc.value, options: desc.options, onChange: SETTING };
+    default:
+      return { type: "textField", key, label: desc.label, value: desc.value, onSubmit: SETTING };
+  }
+}
+
 export class SettingView extends BaseView<N.SettingNode> {
   readonly el: Element;
   private inner: View | null = null;
 
   constructor(ctx: Ctx, node: N.SettingNode, path: string) {
     super(ctx, node, path);
-    const desc = ctx.core.setting(node.key);
+    const desc = settingDescriptor(node, (k) => ctx.core.setting(k));
     if (!desc) {
       this.el = h(this.doc, "p", { class: "bs-hostline" }, this.s.notAvailable);
       this.stop(this.el, { id: this.id, type: "setting", readable: true });
@@ -956,21 +998,31 @@ export class SettingView extends BaseView<N.SettingNode> {
       core: ctx.core,
       doc: ctx.doc,
       modalId: ctx.modalId,
+      stopId: this.id,
       emit: (e) => ctx.emit(e),
       fire: (_h, value) => ctx.emit({ kind: "ui.setting", key: node.key, value, ...(ctx.modalId ? { modalId: ctx.modalId } : {}) }),
     };
-    const SETTING = "h:0";
-    const synth: DeliveredNode =
-      desc.type === "toggle"
-        ? { type: "toggle", key: node.key, label: desc.label, value: desc.value, onChange: SETTING }
-        : desc.type === "slider"
-          ? { type: "slider", key: node.key, label: desc.label, value: desc.value, min: desc.min, max: desc.max, step: desc.step, onChange: SETTING }
-          : desc.type === "select"
-            ? { type: "select", key: node.key, label: desc.label, value: desc.value, options: desc.options, onChange: SETTING }
-            : { type: "textField", key: node.key, label: desc.label, value: desc.value, onSubmit: SETTING };
+    const synth = settingControl(desc, node.key);
     const spath = `${path}#setting`;
     this.inner = synth.type === "textField" ? new TextFieldView(sctx, synth, spath, true) : mount(sctx, synth, spath);
     this.el = this.inner.el;
+  }
+
+  /**
+   * The same setting with the same kind of control: update the control in place, so a slider
+   * drag or a text edit in progress goes on when hostd delivers the tree again (it does after
+   * every change).
+   */
+  override update(node: DeliveredNode, path: string): boolean {
+    const n = node as N.SettingNode;
+    if (!this.inner || n.key !== this.node.key) return false;
+    const desc = settingDescriptor(n, (k) => this.ctx.core.setting(k));
+    if (!desc) return false;
+    const synth = settingControl(desc, n.key);
+    if (synth.type !== this.inner.type || !this.inner.update(synth, `${path}#setting`)) return false;
+    this.node = n;
+    this.path = path;
+    return true;
   }
 
   override destroy(): void {

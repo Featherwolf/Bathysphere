@@ -30,6 +30,7 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
             plugin_name: call.plugin.name().to_owned(),
             title: p.title,
             body: p.body,
+            duration_ms: b::limits::TOAST_DEFAULT_MS,
         },
     );
     sh.ctx.clients().broadcast_where(&push, |c| c.renderer().is_some());

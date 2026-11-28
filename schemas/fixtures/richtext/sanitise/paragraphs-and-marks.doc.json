@@ -1,0 +1,131 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Plain ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "s": "bold",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "s": "strong",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "i": true,
+          "s": "italic",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "i": true,
+          "s": "em",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "s": "under",
+          "t": "text",
+          "u": true
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "s": "struck",
+          "strike": true,
+          "t": "text"
+        },
+        {
+          "s": " x",
+          "t": "text"
+        },
+        {
+          "s": "2",
+          "sup": true,
+          "t": "text"
+        },
+        {
+          "s": " H",
+          "t": "text"
+        },
+        {
+          "s": "2",
+          "sub": true,
+          "t": "text"
+        },
+        {
+          "s": "O and ",
+          "t": "text"
+        },
+        {
+          "code": true,
+          "s": "inline code",
+          "t": "text"
+        },
+        {
+          "s": ".",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "s": "After a break.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "b": true,
+          "s": "Bold ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "i": true,
+          "s": "and italic",
+          "t": "text"
+        },
+        {
+          "s": " then plain.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "Text outside any block.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

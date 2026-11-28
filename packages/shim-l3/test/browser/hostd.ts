@@ -45,6 +45,7 @@ export class Hostd {
     this.answers.set("dialog.answer", () => ({}));
     this.answers.set("link.open", () => ({ opened: true }));
     this.answers.set("plugin.instructions", () => []);
+    this.answers.set("copy.done", () => ({}));
     this.answers.set("surface.open", (m) => ({ inst: this.inst++, tree: simpleTree(String(m.p["id"]), m.p["ctx"] as Record<string, unknown>) }));
   }
 
@@ -79,27 +80,52 @@ export class Hostd {
     return (await this.evaluate(expression)).value as T;
   }
 
-  /** Inject the L2 shim with fresh values (removeBinding of the previous one first). */
+  /**
+   * Inject the L2 shim with fresh values as hostd does: the previous instance stopped through its
+   * handler, removeBinding of the previous binding, addBinding, evaluate.
+   */
   async injectShim(): Promise<void> {
+    if (this.objectId) {
+      await this.cdp.send("Runtime.callFunctionOn", { objectId: this.objectId, functionDeclaration: "function(){this.stop()}", returnByValue: true }).catch(() => undefined);
+    }
     if (this.binding) await this.cdp.send("Runtime.removeBinding", { name: this.binding });
     this.binding = `b${randomBytes(16).toString("hex")}`;
     this.nonce = randomBytes(32).toString("hex");
     await this.cdp.send("Runtime.addBinding", { name: this.binding });
     this.injections++;
     const src = SHIM.replace("__BATHYS_SHIM_BINDING__", this.binding).replace("__BATHYS_SHIM_NONCE__", this.nonce);
-    const r = await this.cdp.send("Runtime.evaluate", { expression: `${src}\n;var {} = ((() => {})(), {});\n//# sourceURL=bathysphere://inject/shim`, returnByValue: false });
+    const r = await this.cdp.send("Runtime.evaluate", { expression: src, returnByValue: false });
     assert.equal(r.exceptionDetails, undefined, JSON.stringify(r.exceptionDetails));
     this.objectId = (r.result as { objectId: string }).objectId;
     assert.ok(this.objectId);
   }
 
-  /** Evaluate shim-l3.js as hostd's l3_source does: quoted placeholders replaced by JSON. */
+  /**
+   * Load shim-l3.js as hostd's load_l3 does: evaluate it to its start function, then call
+   * `start(this.l3port(), boot)` on the L2 shim's handler with the boot object as a value.
+   */
   async injectL3(boot: unknown): Promise<string> {
-    const src = L3.replace('"__BATHYS_SHIM_NONCE__"', JSON.stringify(this.nonce)).replace('"__BATHYS_L3_BOOT__"', JSON.stringify(boot));
-    const r = await this.cdp.send("Runtime.evaluate", { expression: `${src}\n;var {} = ((() => {})(), {});\n//# sourceURL=bathysphere://inject/shim-l3`, returnByValue: true });
+    const r = await this.cdp.send("Runtime.evaluate", { expression: L3, returnByValue: false });
     assert.equal(r.exceptionDetails, undefined, JSON.stringify(r.exceptionDetails));
-    return String((r.result as { value?: unknown }).value);
+    const start = r.result as { type: string; objectId?: string };
+    assert.equal(start.type, "function");
+    const s = await this.cdp.send("Runtime.callFunctionOn", {
+      objectId: this.objectId,
+      functionDeclaration: "function(start, boot){return start(this.l3port(), boot)}",
+      arguments: [{ objectId: start.objectId! }, { value: boot }],
+      returnByValue: true,
+    });
+    assert.equal(s.exceptionDetails, undefined, JSON.stringify(s.exceptionDetails));
+    await this.cdp.send("Runtime.releaseObject", { objectId: start.objectId! });
+    // start answers {status, pack}: the pack is the index in boot.pack of the one it took
+    const v = (s.result as { value?: { status?: unknown; pack?: unknown } }).value;
+    assert.ok(v && typeof v.status === "string" && (v.pack === null || Number.isInteger(v.pack)), JSON.stringify(v));
+    this.startPack = v.pack as number | null;
+    return v.status as string;
   }
+
+  /** The index in boot.pack of the pack the last shim-l3 start took (null: none). */
+  startPack: number | null | undefined;
 
   async send(msg: unknown): Promise<void> {
     const r = await this.cdp.send("Runtime.callFunctionOn", { objectId: this.objectId, functionDeclaration: RECEIVE, arguments: [{ value: JSON.stringify(msg) }] });

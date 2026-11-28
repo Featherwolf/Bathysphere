@@ -8,7 +8,7 @@
 // |---|---|
 // | module | the unit whose code (webpack `String(factory)`, Vite chunk text) holds every marker |
 // | component | `reach: module`: a value the module system exports whose `toString()` (or that of its `.type`, `.render`, `.prototype.render`) holds every marker; `reach: live`: a matcher applied to fiber types in the page |
-// | export | `type: object`: an exported object with every member and no `notMembers`; `type: class`: an exported function whose prototype (or itself) has every member; `reach: live`: a matcher applied to values met in the page |
+// | export | `type: object`: an exported object with every member and no `notMembers`; `type: class`: an exported function that holds every member itself (own statics, own prototype members; inherited ones do not count); `reach: live`: a matcher applied to values met in the page |
 // | cssClass | `classMap`: an exported object with every key (string values) and no `notKeys`, giving `key`'s value; `cssModule`/`global`: the class occurs in a selector of the page's stylesheets |
 // | route | the path pattern, matched against the main window's location by the game-page point |
 // | domAnchor | a finder run on the live page by the game-page point |
@@ -168,14 +168,16 @@ export class Resolution {
       for (const m of f.notMembers ?? []) if (has(v, m)) return false;
       return true;
     }
-    // class: as a constructor value, or (live) an instance of one
+    // class: as a constructor value, or (live) an instance of one. A constructor must hold each
+    // member itself (an own static, or an own member of its prototype), the way compat-ci reads a
+    // class body: a subclass reaches its parent's members through the prototype chain but is
+    // another class, and Steam's modules export subclasses next to the class (TextField). An
+    // instance counts inherited members: an instance of a subclass is an instance of the class.
     const fn = typeof v === "function" ? v : null;
     const proto = fn ? get(fn, "prototype") : null;
-    for (const m of f.members) {
-      const ok = fn ? has(proto, m) || has(fn, m) : has(v, m);
-      if (!ok) return false;
-    }
-    for (const m of f.notMembers ?? []) if (fn ? has(proto, m) || has(fn, m) : has(v, m)) return false;
+    const holdsMember = (m: string): boolean => (fn ? hasOwn(proto, m) || hasOwn(fn, m) : has(v, m));
+    for (const m of f.members) if (!holdsMember(m)) return false;
+    for (const m of f.notMembers ?? []) if (holdsMember(m)) return false;
     const extra: MarkerSet = { pos: [...(f.strings ?? []).map((s) => `s:${s}`), ...(f.props ?? []).map((p) => `p:${p}`)], neg: [] };
     if (extra.pos.length) {
       if (fn) return holds(this.hitsOf(fn), extra);

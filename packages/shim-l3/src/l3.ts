@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // @layer L3
-// shim-l3's start (SPEC §7.3): attach to the live L2 shim, check the boot object hostd embedded
-// (`{clstamp, bundler, pack}`: the anchor pack for the running build), resolve the pack over the
-// live page, report `l3.health` per point, and run the points that passed: the game-page section,
-// the Quick Access tab and library context-menu entries, all drawn by the in-Steam renderer.
-// Everything is torn down when the port closes (the shim stopped or was replaced, or a later
-// shim-l3 attached): roots unmounted, wrappers restored, observers and timers stopped.
+// shim-l3's start (SPEC §7.3): take the port the live L2 shim handed out (hostd calls
+// `start(this.l3port(), boot)` on the shim's handler), check the boot object hostd passed
+// (`{clstamp, bundler, pack}`: the anchor packs that apply to the running build), resolve the
+// chosen pack over the live page, report `l3.health` per point, and run the points that passed:
+// the game-page section, the Quick Access tab and library context-menu entries, all drawn by the
+// in-Steam renderer. Everything is torn down when the port closes (the shim stopped): roots
+// unmounted, wrappers restored, observers and timers stopped.
 import { inputContractProblem } from "./constants";
 import { Health } from "./health";
-import { attachPort, Host } from "./host";
+import { Host, isPort } from "./host";
 import { blobApi, Media } from "./media";
 import { choosePack, type Era } from "./pack";
 import { ContextMenuPoint } from "./points/contextmenu";
@@ -26,7 +27,6 @@ import { steamTokens } from "./theme";
 import { get, isBag, isObject, Log, realClock, type Clock } from "./util";
 
 export const VERSION = "0.1.0";
-const NONCE_RE = /^[0-9a-f]{64}$/;
 const CLSTAMP_RE = /^[0-9]{1,12}$/;
 
 export interface L3Env {
@@ -83,12 +83,18 @@ export class L3 {
   menu: ContextMenuPoint | null = null;
   private stopped = false;
   private mountsSeen: unknown = null;
+  /**
+   * The pack among hostd's that shim-l3 takes (chosen at start, for the bundler hostd names: a
+   * page of another bundler fails the resolver before the pack is used); null without a boot.
+   */
+  readonly choice: ReturnType<typeof choosePack> | null;
 
   constructor(
     readonly env: L3Env,
     readonly host: Host,
     readonly boot: Boot | string,
   ) {
+    this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
     const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
     this.media = new Media(host, blobApi(win), (plugin) => this.surfaces.refreshPlugin(plugin));
@@ -125,7 +131,7 @@ export class L3 {
     if (era !== boot.bundler) return this.resolverFailed(`build mismatch: hostd says ${boot.bundler}, the page is ${era}`);
     const page = pageClstamp(this.env.root);
     if (page !== null && page !== boot.clstamp) return this.resolverFailed(`build mismatch: hostd says CLSTAMP ${boot.clstamp}, the page ${page}`);
-    const chosen = choosePack(boot.packs, era, boot.clstamp);
+    const chosen = this.choice!;
     if ("error" in chosen) return this.resolverFailed(chosen.error);
     const modules = this.modules(era);
     if (!modules) return this.resolverFailed(era === "webpack" ? "the webpack module registry is not reachable" : "the Vite chunks are not reachable");
@@ -249,17 +255,18 @@ export class L3 {
 }
 
 /**
- * The bundle's entry: start shim-l3 for this injection. Returns a short status string (hostd
- * evaluates the bundle by value). Nothing is put on `window`.
+ * The bundle's entry: start shim-l3 for this injection. Returns a short status string and the
+ * index in `boot.pack` of the pack it took (null when it took none), which hostd's health names
+ * (the value goes back to hostd by value). Nothing is put on `window`.
  */
-export function startL3(nonce: unknown, boot: unknown, env?: Partial<L3Env>): { status: string; l3: L3 | null } {
+export function startL3(port: unknown, boot: unknown, env?: Partial<L3Env>): { status: string; pack: number | null; l3: L3 | null } {
   const root = env?.root ?? globalThis;
-  if (typeof nonce !== "string" || !NONCE_RE.test(nonce)) return { status: "inert: no nonce", l3: null };
-  const port = attachPort(root, nonce);
-  if (!port) return { status: "inert: no shim for this injection", l3: null };
+  // The shim hands its port out once per injection: a second start in one injection gets null.
+  if (!isPort(port)) return { status: "inert: no port", pack: null, l3: null };
   const host = new Host(port);
   const win = (get(root, "window") ?? root) as (Window & typeof globalThis) | null;
   const l3 = new L3({ root, clock: env?.clock ?? realClock(isBag(win) ? win : null), ...(env?.vite ? { vite: env.vite } : {}) }, host, parseBoot(boot));
   void l3.run().catch((e) => l3.health.set("resolver", false, `internal error: ${String((e as Error)?.message ?? e)}`));
-  return { status: `bathysphere shim-l3 ${VERSION}: started`, l3 };
+  const pack = l3.choice && "index" in l3.choice ? l3.choice.index : null;
+  return { status: `bathysphere shim-l3 ${VERSION}: started`, pack, l3 };
 }

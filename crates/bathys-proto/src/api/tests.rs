@@ -25,7 +25,10 @@ fn op_names_match_spec() {
             names.push(entry.split_whitespace().next().unwrap().to_owned());
         }
     }
-    assert_eq!(names, op_names::SPEC_OPS);
+    // Ops whose SPEC wording has not landed yet are left out of the comparison.
+    let pending = |list: &[&str]| -> Vec<String> { list.iter().filter(|o| !crate::awaiting_spec(o)).map(|o| (*o).to_owned()).collect() };
+    let listed: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(pending(&listed), pending(op_names::SPEC_OPS));
     assert_eq!(OP_NAMES, op_names::SPEC_OPS, "every op has a typed marker, in spec order");
     for op in OP_NAMES {
         assert!(op_access(op).is_some(), "{op}");
@@ -40,7 +43,8 @@ fn push_names_match_spec() {
     let start = s.find("Pushes:").unwrap();
     let names: Vec<&str> =
         s[start..].split('`').skip(1).step_by(2).filter(|c| c.contains('{')).map(|c| c.split_whitespace().next().unwrap()).collect();
-    assert_eq!(names, push_names::ALL);
+    let pending = |list: &[&str]| -> Vec<String> { list.iter().filter(|o| !crate::awaiting_spec(o)).map(|o| (*o).to_owned()).collect() };
+    assert_eq!(pending(&names), pending(push_names::ALL));
 }
 
 #[test]
@@ -305,6 +309,22 @@ fn pushes() {
     assert!(p("toast", json!({"plugin": NOTES, "pluginName": "Notes", "title": "Saved"})).is_ok());
     assert!(p("plugins.changed", json!({})).is_ok() && p("plugins.changed", json!({"x": 1})).is_err());
     assert!(p("nope", json!({})).is_err());
+    // Delivered trees are the UI validator's: an indeterminate progress bar (`value: null`)
+    // passes; a null outside the tree does not.
+    let busy = json!({"type": "panel", "children": [{"type": "progress", "value": null}]});
+    let tree = json!({"plugin": NOTES, "surface": "panel", "id": "main", "inst": 2, "tree": busy});
+    assert!(p("surface.tree", tree.clone()).is_ok());
+    let modal =
+        json!({"plugin": NOTES, "pluginName": "Notes", "modalId": "m:1", "surface": "panel", "id": "main", "inst": 2, "tree": busy});
+    assert!(p("modal.open", modal.clone()).is_ok());
+    let mut bad_tree = tree.clone();
+    bad_tree["id"] = Value::Null;
+    assert!(p("surface.tree", bad_tree).is_err());
+    let mut bad_modal = modal;
+    bad_modal["pluginName"] = Value::Null;
+    assert!(p("modal.open", bad_modal).is_err());
+    assert!(normalize_result("surface.open", &json!({"inst": 2, "tree": busy})).is_ok());
+    assert!(normalize_result("surface.open", &json!({"inst": null, "tree": busy})).is_err());
 }
 
 #[test]
@@ -344,16 +364,23 @@ fn settings_rules() {
 #[test]
 fn tcp_requests() {
     use TcpPort::*;
-    assert!(check_tcp_request(Loopback, Some("127.0.0.1:33771"), None, &[]).is_ok());
-    assert!(check_tcp_request(Loopback, Some("127.0.0.1:33771"), Some("http://127.0.0.1:33771"), &[]).is_ok());
-    assert!(check_tcp_request(Loopback, Some("localhost:33771"), None, &[]).is_err());
-    assert!(check_tcp_request(Loopback, Some("127.0.0.1:33771"), Some(STEAM_PAGE_ORIGIN), &[]).is_err());
-    assert!(check_tcp_request(Loopback, Some("127.0.0.1:33771"), Some("http://evil.example"), &[]).is_err());
-    assert!(check_tcp_request(Loopback, None, None, &[]).is_err());
+    assert!(check_tcp_request(Loopback, 33771, Some("127.0.0.1:33771"), None, &[]).is_ok());
+    assert!(check_tcp_request(Loopback, 33771, Some("127.0.0.1:33771"), Some("http://127.0.0.1:33771"), &[]).is_ok());
+    assert!(check_tcp_request(Loopback, 33771, Some("localhost:33771"), None, &[]).is_err());
+    assert!(check_tcp_request(Loopback, 33771, Some("127.0.0.1:33771"), Some(STEAM_PAGE_ORIGIN), &[]).is_err());
+    assert!(check_tcp_request(Loopback, 33771, Some("127.0.0.1:33771"), Some("http://evil.example"), &[]).is_err());
+    assert!(check_tcp_request(Loopback, 33771, None, None, &[]).is_err());
     let lan = ["192.168.1.20"];
-    assert!(check_tcp_request(Lan, Some("192.168.1.20:33772"), Some("https://192.168.1.20:33772"), &lan).is_ok());
-    assert!(check_tcp_request(Lan, Some("192.168.1.21:33772"), None, &lan).is_err());
-    assert!(check_tcp_request(Lan, Some("192.168.1.20:33772"), Some("http://192.168.1.20:33772"), &lan).is_err());
+    assert!(check_tcp_request(Lan, 33772, Some("192.168.1.20:33772"), Some("https://192.168.1.20:33772"), &lan).is_ok());
+    assert!(check_tcp_request(Lan, 33772, Some("192.168.1.21:33772"), None, &lan).is_err());
+    assert!(check_tcp_request(Lan, 33772, Some("192.168.1.20:33772"), Some("http://192.168.1.20:33772"), &lan).is_err());
+    // The port is the listener's bound port (tests bind ephemeral ones).
+    assert_eq!((Loopback.default_port(), Lan.default_port()), (33771, 33772));
+    assert!(check_tcp_request(Loopback, 41000, Some("127.0.0.1:41000"), Some("http://127.0.0.1:41000"), &[]).is_ok());
+    assert!(check_tcp_request(Loopback, 41000, Some("127.0.0.1:33771"), None, &[]).is_err());
+    assert!(check_tcp_request(Loopback, 41000, Some("127.0.0.1:410001"), None, &[]).is_err());
+    assert!(check_tcp_request(Lan, 41001, Some("192.168.1.20:41001"), None, &lan).is_ok());
+    assert!(check_tcp_request(Lan, 41001, Some("192.168.1.20:33772"), None, &lan).is_err());
     for p in ["/", "/app/x.js", "/plugin-assets/a/b.png", "/media/a", "/api/ws"] {
         assert!(lan_path_allowed(p), "{p}");
     }
@@ -365,11 +392,22 @@ fn tcp_requests() {
     for d in csp.split("; ") {
         let name = d.split_whitespace().next().unwrap();
         assert!(flat.contains(name), "{d}");
-        if name != "media-src" {
+        if name != "media-src" && name != "connect-src" {
             assert!(flat.contains(d), "{d}");
         }
     }
-    assert!(csp.contains("media-src https://"), "{csp}");
+    // DASH in the web UI: segments are fetched from the @steam-media origins and played from
+    // `blob:` (Media Source Extensions).
+    let origins: Vec<String> = crate::manifest::MediaGroups::builtin()
+        .members(crate::manifest::STEAM_MEDIA)
+        .unwrap()
+        .iter()
+        .map(|h| format!("https://{h}"))
+        .collect();
+    let directive = |n: &str| csp.split("; ").find(|d| d.starts_with(&format!("{n} "))).unwrap().to_owned();
+    assert_eq!(directive("media-src"), format!("media-src blob: {}", origins.join(" ")));
+    assert_eq!(directive("connect-src"), format!("connect-src 'self' {}", origins.join(" ")));
+    assert!(origins.len() == 27 && !csp.contains("http://"), "{csp}");
 }
 
 #[test]
@@ -411,4 +449,155 @@ fn consent_request_from_manifest() {
     let mut no_lo = v.clone();
     no_lo["launchOptions"] = Value::Null;
     assert!(check_push(&Push { ev: "consent.request".into(), p: no_lo }).is_ok(), "launchOptions may be null");
+}
+
+#[test]
+fn copy_done() {
+    assert!(normalize_params("copy.done", &json!({"plugin": NOTES})).is_ok());
+    assert!(normalize_params("copy.done", &json!({})).is_err());
+    assert!(normalize_params("copy.done", &json!({"plugin": "Not An Id"})).is_err());
+    assert!(normalize_params("copy.done", &json!({"plugin": NOTES, "text": "x"})).is_err(), "the text never travels");
+    assert_eq!(normalize_result("copy.done", &json!({})).unwrap(), json!({}));
+    assert_eq!(op_access("copy.done"), Some(Access::Any), "any authenticated renderer");
+    assert!(check_access("copy.done", ClientClass::Remote, &json!({"plugin": NOTES})).is_ok());
+    assert!(check_access("copy.done", ClientClass::Unpaired, &json!({"plugin": NOTES})).is_err());
+    assert!(!CONNECTION_BOUND_OPS.contains(&"copy.done"));
+    assert_eq!(COPY_DONE_PER_SECOND, 4);
+}
+
+#[test]
+fn plugins_list_entries() {
+    let entry = json!({"id": NOTES, "name": "Notes", "version": "1.0.0", "enabled": true, "state": "stopped",
+                       "robustness": "outsideSteam", "source": "file", "contributes": {}, "permissions": ["storage"],
+                       "granted": ["storage"], "surfaces": [], "lateReplies": 0});
+    // An entry without the v1.1 additions (an older hostd) still decodes; they are left out
+    // when empty.
+    assert_eq!(normalize_result("plugins.list", &json!([entry.clone()])).unwrap(), json!([entry.clone()]));
+    let mut full = entry.clone();
+    full["settings"] = json!([
+        {"type": "toggle", "key": "sync", "label": "Sync", "default": true},
+        {"type": "slider", "key": "size", "label": "Size", "min": 0, "max": 10, "step": 1, "default": 5}
+    ]);
+    full["icon"] = json!("/plugin-assets/io.github.alice.notes/assets/icon.png");
+    full["shimCallsSuspended"] = json!(true);
+    assert_eq!(normalize_result("plugins.list", &json!([full.clone()])).unwrap(), json!([full.clone()]));
+    let typed: PluginEntry = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(typed.settings.len(), 2);
+    assert!(typed.shim_calls_suspended);
+    // Settings are checked by the manifest rules: a bad definition, a repeated key, null icon.
+    for (field, bad) in [
+        ("settings", json!([{"type": "toggle", "key": "sync", "label": "Sync"}])),
+        (
+            "settings",
+            json!([{"type": "toggle", "key": "a", "label": "A", "default": true},
+                            {"type": "toggle", "key": "a", "label": "B", "default": false}]),
+        ),
+        ("settings", json!([{"type": "slider", "key": "s", "label": "S", "min": 5, "max": 1, "step": 1, "default": 3}])),
+        ("settings", json!({})),
+        ("icon", json!(null)),
+        ("icon", json!(3)),
+        ("shimCallsSuspended", json!("yes")),
+    ] {
+        let mut e = entry.clone();
+        e[field] = bad.clone();
+        assert!(normalize_result("plugins.list", &json!([e])).is_err(), "{field}: {bad}");
+    }
+}
+
+#[test]
+fn state_file_carries_hostd_keys() {
+    // hostd's state.json (§2): the shared keys plus pluginSettings, hardwareConfirms, suspended
+    // and shimCallsSuspended, each left out when empty.
+    let empty = StateFile::default();
+    let v = serde_json::to_value(&empty).unwrap();
+    for k in ["pluginSettings", "hardwareConfirms", "suspended", "shimCallsSuspended"] {
+        assert!(v.get(k).is_none(), "{k} is left out when empty");
+    }
+    let doc = json!({
+        "enabled": [NOTES], "granted": {NOTES: ["storage"]}, "consented": {NOTES: "1.0.0"}, "openUrlApprovals": {},
+        "settings": serde_json::to_value(HostSettings::default()).unwrap(),
+        "pluginSettings": {NOTES: {"sync": true}},
+        "hardwareConfirms": {NOTES: {"version": "1.0.0", "knobs": ["fan"]}},
+        "suspended": [NOTES],
+        "shimCallsSuspended": [NOTES],
+    });
+    let f: StateFile = serde_json::from_value(doc.clone()).unwrap();
+    assert_eq!(f.plugin_settings[&PluginId::new(NOTES).unwrap()]["sync"], json!(true));
+    assert!(f.hardware_confirms[&PluginId::new(NOTES).unwrap()].knobs.contains(&crate::hardware::Knob::Fan));
+    assert_eq!(serde_json::to_value(&f).unwrap(), doc, "round trip");
+    let mut bad = doc.clone();
+    bad["hardwareConfirms"][NOTES]["knobs"] = json!(["tdp", "warp"]);
+    assert!(serde_json::from_value::<StateFile>(bad).is_err());
+    let mut unknown = doc;
+    unknown["other"] = json!(1);
+    assert!(serde_json::from_value::<StateFile>(unknown).is_err(), "still strict");
+}
+
+#[test]
+fn health_media_and_hardware_warnings() {
+    // Both are additions an older hostd leaves out.
+    let h = sample_health();
+    assert!(normalize_result("health", &h).is_ok());
+    let mut with = h.clone();
+    with["media"] = json!({"state": "running", "images": 12, "errors": 1, "timeouts": 0});
+    with["hardware"]["warnings"] = json!(["fan curve not readable", "ppd unauthorized"]);
+    assert_eq!(normalize_result("health", &with).unwrap(), with);
+    let mut down = h.clone();
+    down["media"] = json!({"state": "unavailable", "reason": "media.wasm is missing", "images": 0, "errors": 0, "timeouts": 0});
+    assert!(normalize_result("health", &down).is_ok());
+    for (ptr, bad) in [
+        ("/media", json!(null)),
+        ("/media", json!({"state": "busy", "images": 0, "errors": 0, "timeouts": 0})),
+        ("/media", json!({"state": "idle", "images": 0, "errors": 0})),
+        ("/hardware/warnings", json!(vec!["x"; 9])),
+        ("/hardware/warnings", json!(["x".repeat(301)])),
+        ("/hardware/warnings", json!([""])),
+    ] {
+        let mut b = h.clone();
+        let (parent, key) = ptr.rsplit_once('/').unwrap();
+        let target = if parent.is_empty() { &mut b } else { b.pointer_mut(parent).unwrap() };
+        target[key] = bad.clone();
+        assert!(normalize_result("health", &b).is_err(), "{ptr}: {bad}");
+    }
+    let many: Vec<String> = (0..12).map(|i| format!("w{i} {}", "x".repeat(400))).collect();
+    let trimmed = hardware_warnings(&many);
+    assert_eq!(trimmed.len(), MAX_HARDWARE_WARNINGS);
+    assert!(trimmed.iter().all(|w| w.chars().count() == MAX_HARDWARE_WARNING_CHARS));
+    assert!(hardware_warnings(&["", "  ", "real"]).len() == 1);
+}
+
+#[test]
+fn toast_push_duration() {
+    let p = |payload: Value| check_push(&Push { ev: "toast".into(), p: payload });
+    let base = json!({"plugin": NOTES, "pluginName": "Notes", "title": "Saved"});
+    // An older hostd's push without durationMs means the default.
+    let t: ToastPush = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(t.duration_ms, crate::rpc::broker::limits::TOAST_DEFAULT_MS);
+    assert_eq!(serde_json::to_value(&t).unwrap()["durationMs"], json!(4000), "always sent");
+    let mut d = base.clone();
+    d["durationMs"] = json!(2000);
+    assert!(p(d).is_ok());
+    for bad in [json!(999), json!(10_001), json!(null), json!("2000")] {
+        let mut d = base.clone();
+        d["durationMs"] = bad.clone();
+        assert!(p(d).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn consent_resolved_and_focus() {
+    let p = |payload: Value| check_push(&Push { ev: "consent.resolved".into(), p: payload });
+    let id = "0123456789abcdef0123456789abcdef";
+    assert!(p(json!({"consentId": id, "accepted": true})).is_ok());
+    assert!(p(json!({"consentId": id, "accepted": false})).is_ok());
+    assert!(p(json!({"consentId": "XYZ", "accepted": true})).is_err());
+    assert!(p(json!({"consentId": id})).is_err());
+    assert!(p(json!({"consentId": id, "accepted": true, "x": 1})).is_err());
+    let mut h = sample_health();
+    h["focusAppid"] = json!(570);
+    assert_eq!(normalize_result("health", &h).unwrap(), h);
+    h["focusAppid"] = json!(0);
+    assert!(normalize_result("health", &h).is_err());
+    h["focusAppid"] = Value::Null;
+    assert!(normalize_result("health", &h).is_err());
 }

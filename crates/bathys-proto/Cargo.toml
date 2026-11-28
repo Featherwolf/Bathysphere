@@ -15,7 +15,9 @@ serde.workspace = true
 # ULP off (`0.9999999999999999` as 1.0), so a slider whose min is just below its max, or a value
 # just inside a range, would get a different verdict than in the SDK (JavaScript parses exactly).
 # Dev-dependencies (jsonschema) enable it in tests either way; tests/tables.rs checks it stays here.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+# unbounded_depth: rpc::codec checks the §5.2 nesting limit (MAX_JSON_DEPTH, 128 levels) itself
+# before parsing, so serde_json's own limit (which stops one level short) is switched off there.
+serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
 thiserror.workspace = true
 semver.workspace = true
 sha2.workspace = true

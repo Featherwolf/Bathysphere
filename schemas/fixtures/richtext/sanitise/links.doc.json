@@ -1,0 +1,85 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Read the ",
+          "t": "text"
+        },
+        {
+          "href": "https://store.steampowered.com/news/app/570",
+          "inl": [
+            {
+              "s": "patch notes",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": ".",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "insecure, script, mixed case, encoded, data, no href, relative.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "href": "https://a.example.com/outer",
+          "inl": [
+            {
+              "s": "outer",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "href": "https://b.example.com/inner",
+          "inl": [
+            {
+              "s": "inner",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": " tail",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "href": "https://a.example.com/x?y=1&z=2",
+          "inl": [
+            {
+              "s": "query",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

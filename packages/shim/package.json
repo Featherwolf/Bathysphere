@@ -19,7 +19,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "build-tests": "node scripts/build-tests.mjs",
-    "lint": "cd ../../tools/compat-ci && python3 -m bathys_compat lint ../../packages/shim --max-layer L2",
+    "lint": "cd ../../tools/compat-ci && python3 -m bathys_compat lint ../../packages/shim --max-layer L2 --host-internal ../../packages/shim/src/host-internal.json --plugin-callable ../../crates/bathys-steam/plugin-callable.json",
     "contract:check": "cd ../../tools/compat-ci && python3 -m bathys_compat emit-ts contract.json --out ../../packages/shim/src/contract.generated.ts --check",
     "test": "npm run build && npm run typecheck && npm run lint && npm run contract:check && npm run build-tests && npm run test:unit:run && npm run test:browser:run",
     "test:unit": "npm run build && npm run build-tests && npm run test:unit:run",

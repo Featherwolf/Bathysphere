@@ -1,0 +1,114 @@
+{
+  "blocks": [
+    {
+      "rows": [
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "Setting",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            },
+            {
+              "inl": [
+                {
+                  "s": "Value",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "FPS",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            },
+            {
+              "inl": [
+                {
+                  "s": "60",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "i": true,
+                  "s": "Mode",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            },
+            {
+              "inl": [
+                {
+                  "s": "old",
+                  "strike": true,
+                  "t": "text"
+                },
+                {
+                  "s": " new",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        }
+      ],
+      "t": "table"
+    },
+    {
+      "inl": [
+        {
+          "s": "struck through",
+          "strike": true,
+          "t": "text"
+        },
+        {
+          "s": " text.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "<b>Raw HTML</b> is shown as text, and so is <script>alert(1)</script>.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "<div>block html</div>",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

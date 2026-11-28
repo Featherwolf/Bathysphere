@@ -1,0 +1,34 @@
+{
+  "groups": {
+    "@steam-media": [
+      "shared.akamai.steamstatic.com",
+      "shared.fastly.steamstatic.com",
+      "shared.cloudflare.steamstatic.com",
+      "shared.edgecast.steamstatic.com",
+      "shared.steamstatic.com",
+      "cdn.akamai.steamstatic.com",
+      "cdn.fastly.steamstatic.com",
+      "cdn.cloudflare.steamstatic.com",
+      "cdn.edgecast.steamstatic.com",
+      "cdn.steamstatic.com",
+      "video.akamai.steamstatic.com",
+      "video.fastly.steamstatic.com",
+      "video.cloudflare.steamstatic.com",
+      "video.edgecast.steamstatic.com",
+      "video.steamstatic.com",
+      "clan.akamai.steamstatic.com",
+      "clan.fastly.steamstatic.com",
+      "clan.cloudflare.steamstatic.com",
+      "clan.edgecast.steamstatic.com",
+      "clan.steamstatic.com",
+      "store.akamai.steamstatic.com",
+      "store.fastly.steamstatic.com",
+      "store.cloudflare.steamstatic.com",
+      "store.edgecast.steamstatic.com",
+      "store.steamstatic.com",
+      "steamcdn-a.akamaihd.net",
+      "steamstore-a.akamaihd.net"
+    ]
+  },
+  "schema": "bathysphere.media-groups/1"
+}

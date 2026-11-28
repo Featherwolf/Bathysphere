@@ -45,6 +45,7 @@ export const baseManifest: Manifest = {
 
 export class FakeBathys implements BathysBridge {
   readonly version = 1;
+  readonly api = "1.1.0";
   manifest: Manifest;
   layers: Layers = { l0: true, l1: true, l2: false, l3: false };
   locale = "en";

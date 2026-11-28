@@ -1,0 +1,82 @@
+{
+  "blocks": [
+    {
+      "alt": "ok",
+      "src": "https://img.example.com/ok.png",
+      "t": "img"
+    },
+    {
+      "inl": [
+        {
+          "href": "https://a.example.com/space",
+          "inl": [
+            {
+              "s": "leading space",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": " userinfo port",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "align": "left",
+      "inl": [
+        {
+          "s": "style injection",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "unclosed ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "s": "bold ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "i": true,
+          "s": "both",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "b": true,
+          "i": true,
+          "s": "<script>alert(3)</script> as text ",
+          "t": "text"
+        },
+        {
+          "href": "https://a.example.com/javascript:",
+          "inl": [
+            {
+              "b": true,
+              "i": true,
+              "s": "encoded path is fine",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

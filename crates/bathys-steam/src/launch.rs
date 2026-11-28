@@ -169,10 +169,9 @@ impl Launcher {
 
     fn plan(&self, url: &str) -> Option<LaunchCommand> {
         let flatpak = || {
-            self.runner.find_program("flatpak").map(|p| LaunchCommand {
-                program: p,
-                args: vec!["run".into(), FLATPAK_APP_ID.into(), url.into()],
-            })
+            self.runner
+                .find_program("flatpak")
+                .map(|p| LaunchCommand { program: p, args: vec!["run".into(), FLATPAK_APP_ID.into(), url.into()] })
         };
         let native = || self.runner.find_program("steam").map(|p| LaunchCommand { program: p, args: vec![url.into()] });
         let xdg = || self.runner.find_program("xdg-open").map(|p| LaunchCommand { program: p, args: vec![url.into()] });
@@ -188,9 +187,9 @@ impl Launcher {
         if !url.starts_with("steam://") {
             return Err(Error::InvalidArgument(format!("not a steam:// URL: {url}")));
         }
-        let cmd = self
-            .plan(url)
-            .ok_or_else(|| Error::Unsupported("no `steam`, `flatpak` or `xdg-open` found to open steam:// URLs".into()))?;
+        let cmd = self.plan(url).ok_or_else(|| {
+            Error::Unsupported("no `steam`, `flatpak` or `xdg-open` found to open steam:// URLs".into())
+        })?;
         self.runner
             .spawn_detached(&cmd.program, &cmd.args)
             .map_err(|source| Error::Spawn { program: cmd.program.display().to_string(), source })?;

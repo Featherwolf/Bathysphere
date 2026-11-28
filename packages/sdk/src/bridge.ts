@@ -14,11 +14,13 @@ export type InvokeHandler = (method: string, params: unknown) => unknown;
 /** Shape of `globalThis.__bathys` (SPEC §5.2). */
 export interface BathysBridge {
   readonly version: number;
+  /** The host API version (`init.api`, e.g. `"1.1.0"`). */
+  readonly api: string;
   readonly manifest: Manifest;
   readonly layers: Layers;
   /** BCP 47 tag: Steam's client language when known, else from `LANG`, else `en`. */
   readonly locale: string;
-  /** Steam's own language name (`english`, `brazilian`, …); absent when unknown. */
+  /** Steam's own language name (`english`, `brazilian`, …); present only when the host knows it. */
   readonly steamLanguage?: string;
   /** Broker call; rejects with an `Error` carrying `code` and `message`. */
   call(method: string, params?: unknown): Promise<unknown>;
@@ -62,6 +64,11 @@ export const runtime = {
   /** Bridge protocol version (1 for this SDK). */
   get bridgeVersion(): number | undefined {
     return peekBridge()?.version;
+  },
+  /** The host API version the runtime was started with (`init.api`). */
+  get api(): string | undefined {
+    const v = peekBridge()?.api;
+    return typeof v === "string" ? v : undefined;
   },
   get manifest(): Manifest | undefined {
     return peekBridge()?.manifest;

@@ -8,6 +8,7 @@
 //! [`CdpError::Disconnected`]. Dropping the last clone closes the connection.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -126,6 +127,7 @@ struct Inner {
     closed: watch::Receiver<bool>,
     ws_url: String,
     timeout: Duration,
+    addrs: Option<(SocketAddr, SocketAddr)>,
 }
 
 /// A connection to one DevTools target.
@@ -159,10 +161,9 @@ fn dispatch(shared: &Shared, text: &str) {
             let _ = tx.send(r);
         }
     } else if let Some(method) = v.get("method").and_then(Value::as_str) {
-        let _ = shared.events.send(CdpEvent {
-            method: method.to_owned(),
-            params: v.get("params").cloned().unwrap_or(Value::Null),
-        });
+        let _ = shared
+            .events
+            .send(CdpEvent { method: method.to_owned(), params: v.get("params").cloned().unwrap_or(Value::Null) });
     }
 }
 
@@ -174,7 +175,8 @@ impl CdpSession {
 
     /// Connect to a target from `/json`.
     pub async fn connect_target(target: &TargetInfo) -> Result<Self, CdpError> {
-        let url = target.web_socket_debugger_url.as_deref().ok_or_else(|| CdpError::NoWebSocketUrl(target.id.clone()))?;
+        let url =
+            target.web_socket_debugger_url.as_deref().ok_or_else(|| CdpError::NoWebSocketUrl(target.id.clone()))?;
         Self::connect(url).await
     }
 
@@ -184,12 +186,18 @@ impl CdpSession {
             return Err(CdpError::WebSocket(format!("only ws:// URLs are supported: {ws_url}")));
         }
         let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-        let (ws, _resp) =
-            match tokio::time::timeout(timeout, tokio_tungstenite::connect_async_with_config(ws_url, Some(config), true)).await {
-                Ok(Ok(x)) => x,
-                Ok(Err(e)) => return Err(CdpError::WebSocket(e.to_string())),
-                Err(_) => return Err(CdpError::Timeout(format!("connect {ws_url}"))),
-            };
+        let (ws, _resp) = match tokio::time::timeout(
+            timeout,
+            tokio_tungstenite::connect_async_with_config(ws_url, Some(config), true),
+        )
+        .await
+        {
+            Ok(Ok(x)) => x,
+            Ok(Err(e)) => return Err(CdpError::WebSocket(e.to_string())),
+            Err(_) => return Err(CdpError::Timeout(format!("connect {ws_url}"))),
+        };
+        let tcp = ws.get_ref().get_ref();
+        let addrs = tcp.local_addr().ok().zip(tcp.peer_addr().ok());
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
         let (events, _) = broadcast::channel(256);
         let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), events });
@@ -240,8 +248,15 @@ impl CdpSession {
                 closed: closed_rx,
                 ws_url: ws_url.to_owned(),
                 timeout,
+                addrs,
             }),
         })
+    }
+
+    /// The connection's (local, peer) TCP addresses, read when it was made. hostd uses them to
+    /// find the peer's socket in `/proc/net/tcp*` and check which process holds it.
+    pub fn addrs(&self) -> Option<(SocketAddr, SocketAddr)> {
+        self.inner.addrs
     }
 
     /// The URL this session is connected to.
@@ -305,13 +320,13 @@ impl CdpSession {
             "returnByValue": opts.return_by_value,
             "userGesture": opts.user_gesture,
         });
-        let res = self
-            .call_with_timeout("Runtime.evaluate", params, opts.timeout.unwrap_or(self.inner.timeout))
-            .await?;
+        let res =
+            self.call_with_timeout("Runtime.evaluate", params, opts.timeout.unwrap_or(self.inner.timeout)).await?;
         if let Some(details) = res.get("exceptionDetails") {
             return Err(CdpError::Exception(JsException::from_details(details)));
         }
-        let obj = res.get("result").ok_or_else(|| CdpError::InvalidResponse("Runtime.evaluate without result".into()))?;
+        let obj =
+            res.get("result").ok_or_else(|| CdpError::InvalidResponse("Runtime.evaluate without result".into()))?;
         Ok(RemoteObject::from_json(obj))
     }
 
@@ -345,7 +360,8 @@ mod tests {
         assert_eq!(o.into_json(), Value::Null);
         let o = RemoteObject::from_json(&json!({"type": "number", "unserializableValue": "NaN", "description": "NaN"}));
         assert_eq!(o.into_json(), json!("NaN"));
-        let o = RemoteObject::from_json(&json!({"type": "function", "description": "function f() {}", "objectId": "1"}));
+        let o =
+            RemoteObject::from_json(&json!({"type": "function", "description": "function f() {}", "objectId": "1"}));
         assert_eq!(o.into_json(), json!("function f() {}"));
     }
 

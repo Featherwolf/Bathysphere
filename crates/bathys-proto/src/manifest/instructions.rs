@@ -17,8 +17,38 @@
 //!   command is refused (fail closed).
 
 /// Words that make a command an administrator command (`admin` must be true).
-pub const ADMIN_WORDS: &[&str] =
-    &["sudo", "pkexec", "doas", "run0", "su", "passwd", "pkcon", "rpm-ostree", "ujust", "steamos-readonly", "frzr"];
+pub const ADMIN_WORDS: &[&str] = &[
+    "sudo",
+    "sudoedit",
+    "pkexec",
+    "doas",
+    "run0",
+    "su",
+    "kdesu",
+    "kdesudo",
+    "gksu",
+    "gksudo",
+    "passwd",
+    "pkcon",
+    "rpm-ostree",
+    "ujust",
+    "steamos-readonly",
+    "frzr",
+];
+
+/// `flatpak` subcommands that change an installation: without `--user` they act on the
+/// system-wide one (a polkit administrator action). `remote-*` covers every `remote-…`
+/// subcommand.
+pub const FLATPAK_SYSTEM_SUBCOMMANDS: &[&str] = &["install", "uninstall", "update", "remote-*", "override", "repair", "mask", "pin"];
+
+/// Programs that act on the system manager or system bus unless given `--user`.
+pub const USER_FLAG_PROGRAMS: &[&str] = &["systemctl", "systemd-run", "busctl"];
+
+/// Programs that act on the system bus with `--system`.
+pub const SYSTEM_BUS_PROGRAMS: &[&str] = &["gdbus", "dbus-send", "qdbus"];
+
+/// `machinectl` subcommands that open a shell (as root by default).
+pub const MACHINECTL_SHELLS: &[&str] = &["shell", "login"];
 
 /// Shells (and `python*`) that a pipe into marks a step `runsCode`.
 pub const PIPE_SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash"];
@@ -136,11 +166,72 @@ fn simple_commands(tokens: &[Token]) -> Vec<Vec<&str>> {
     out
 }
 
+/// The command word of each simple command: the first word that is not a `NAME=value`
+/// assignment. Redirections (`<`, `>`, `>>`) do not end a simple command, and the word after one
+/// is its target, not a command word.
+fn command_words(tokens: &[Token]) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut found = false;
+    let mut after_redirect = false;
+    for t in tokens {
+        match t {
+            Token::Op(op) if matches!(op.as_str(), "<" | ">" | ">>") => after_redirect = true,
+            Token::Op(_) => {
+                found = false;
+                after_redirect = false;
+            }
+            Token::Word(_) if after_redirect => after_redirect = false,
+            Token::Word(w) if !found && !is_assignment(w) => {
+                out.push(w.as_str());
+                found = true;
+            }
+            Token::Word(_) => {}
+        }
+    }
+    out
+}
+
+/// The first word after `prog` (by basename) that is not an option, in one simple command.
+fn subcommand_after<'a>(simple: &[&'a str], prog: &str) -> Option<&'a str> {
+    let at = simple.iter().position(|w| basename(w) == prog)?;
+    simple[at + 1..].iter().copied().find(|w| !w.starts_with('-'))
+}
+
+/// An opening backtick in command position: the substitution's output would be run as a command
+/// (`` `printf sudo` x ``), so the command word is built by expansion.
+fn backtick_command_word(tokens: &[Token]) -> bool {
+    let mut open = false;
+    // Only assignments since the last operator: the next word would be the command word.
+    let mut command_position = true;
+    for t in tokens {
+        match t {
+            Token::Op(op) if op == "`" => {
+                if !open && command_position {
+                    return true;
+                }
+                open = !open;
+                // A closing backtick ends a substitution inside a word list: what follows is an
+                // argument, not a command.
+                command_position = open;
+            }
+            Token::Op(_) => command_position = true,
+            Token::Word(w) => command_position &= is_assignment(w),
+        }
+    }
+    false
+}
+
 /// Why `cmd` needs `admin: true`, or `None`. `Err` when it cannot be parsed.
 ///
-/// A word (after quote removal, compared by basename) is one of [`ADMIN_WORDS`]; or a simple
-/// command has a word `systemctl` and no word `--user`; or one has a word `flatpak` and a word
-/// `--system`.
+/// Words are compared after quote removal, by basename. `admin` must be true when:
+/// * a word is one of [`ADMIN_WORDS`];
+/// * a simple command runs `flatpak` with `--system`, or one of [`FLATPAK_SYSTEM_SUBCOMMANDS`]
+///   without `--user`;
+/// * it runs one of [`USER_FLAG_PROGRAMS`] without `--user`, `machinectl shell` or `machinectl
+///   login`, or one of [`SYSTEM_BUS_PROGRAMS`] with `--system`;
+/// * a command word (the first word of a simple command that is not a `NAME=value` assignment)
+///   contains `$`, or a backtick substitution stands in command position: the command is built by
+///   expansion, so the host cannot see what it runs.
 pub fn admin_reason(cmd: &str) -> Result<Option<String>, Unparseable> {
     let tokens = tokenize(cmd)?;
     for simple in simple_commands(&tokens) {
@@ -150,12 +241,40 @@ pub fn admin_reason(cmd: &str) -> Result<Option<String>, Unparseable> {
                 return Ok(Some(format!("it runs `{b}`")));
             }
         }
-        if simple.iter().any(|w| basename(w) == "systemctl") && !simple.contains(&"--user") {
-            return Ok(Some("it runs `systemctl` without `--user`".into()));
+        let has = |prog: &str| simple.iter().any(|w| basename(w) == prog);
+        let user = simple.contains(&"--user");
+        if has("flatpak") {
+            if simple.contains(&"--system") {
+                return Ok(Some("it runs `flatpak --system`".into()));
+            }
+            let sub = subcommand_after(&simple, "flatpak").unwrap_or_default();
+            let system_sub =
+                FLATPAK_SYSTEM_SUBCOMMANDS.iter().any(|s| s.strip_suffix('*').map_or(*s == sub, |prefix| sub.starts_with(prefix)));
+            if system_sub && !user {
+                return Ok(Some(format!("it runs `flatpak {sub}` without `--user`")));
+            }
         }
-        if simple.iter().any(|w| basename(w) == "flatpak") && simple.contains(&"--system") {
-            return Ok(Some("it runs `flatpak --system`".into()));
+        for prog in USER_FLAG_PROGRAMS {
+            if has(prog) && !user {
+                return Ok(Some(format!("it runs `{prog}` without `--user`")));
+            }
         }
+        if has("machinectl") {
+            if let Some(sub) = subcommand_after(&simple, "machinectl").filter(|s| MACHINECTL_SHELLS.contains(s)) {
+                return Ok(Some(format!("it runs `machinectl {sub}`")));
+            }
+        }
+        for prog in SYSTEM_BUS_PROGRAMS {
+            if has(prog) && simple.contains(&"--system") {
+                return Ok(Some(format!("it runs `{prog} --system`")));
+            }
+        }
+    }
+    if let Some(word) = command_words(&tokens).into_iter().find(|w| w.contains('$')) {
+        return Ok(Some(format!("its command word `{word}` is built by expansion")));
+    }
+    if backtick_command_word(&tokens) {
+        return Ok(Some("a backtick substitution builds its command word".into()));
     }
     Ok(None)
 }
@@ -266,7 +385,13 @@ mod tests {
 
     #[test]
     fn word_lists_match_spec() {
-        assert_eq!(spec_words("when a word is", ", or is `systemctl`"), ADMIN_WORDS);
+        // The admin word list: SPEC's sentence ends at "; or a simple command" (or, before the
+        // wording with the extended rule lands, at ", or is `systemctl`").
+        let spec = include_str!("../../../../docs/spec/SPEC.md");
+        let end = if spec.contains("; or a simple command runs `flatpak`") { "; or a simple command" } else { ", or is `systemctl`" };
+        let listed: Vec<String> = spec_words("when a word is", end).into_iter().filter(|w| !crate::awaiting_spec(w)).collect();
+        let ours: Vec<&str> = ADMIN_WORDS.iter().copied().filter(|w| !crate::awaiting_spec(w)).collect();
+        assert_eq!(listed, ours);
         let mut shells = PIPE_SHELLS.to_vec();
         shells.push("python*");
         assert_eq!(spec_words("contains `|` followed by", ", or contains `eval`"), shells);
@@ -318,6 +443,51 @@ mod tests {
             ("flatpak --system list", true),
             ("echo sudoku", false),
             ("journalctl --user -b", false),
+            // The extended rule: more root tools, system-wide flatpak changes, other system
+            // managers and buses, and command words built by expansion.
+            ("sudoedit /etc/x", true),
+            ("kdesu x", true),
+            ("kdesudo x", true),
+            ("gksu x", true),
+            ("gksudo x", true),
+            ("flatpak install -y flathub org.x.App", true),
+            ("flatpak install --user -y flathub org.x.App", false),
+            ("flatpak uninstall org.x.App", true),
+            ("flatpak update", true),
+            ("flatpak remote-add flathub https://x.example/f.flatpakrepo", true),
+            ("flatpak --user remote-add flathub https://x.example/f.flatpakrepo", false),
+            ("flatpak override --filesystem=home org.x.App", true),
+            ("flatpak repair", true),
+            ("flatpak mask org.x.App", true),
+            ("flatpak pin runtime/x", true),
+            ("flatpak list", false),
+            ("flatpak run org.x.App", false),
+            ("flatpak info org.x.App", false),
+            ("systemd-run --user x", false),
+            ("systemd-run -p X=1 x", true),
+            ("busctl --user list", false),
+            ("busctl call org.freedesktop.login1 /x y z", true),
+            ("machinectl shell", true),
+            ("machinectl -q login", true),
+            ("machinectl list", false),
+            ("gdbus call --system --dest x", true),
+            ("gdbus call --session --dest x", false),
+            ("dbus-send --system --dest=x /x y", true),
+            ("dbus-send --session --dest=x /x y", false),
+            ("qdbus --system x", true),
+            ("X=su; ${X}do true", true),
+            ("$X", true),
+            ("FOO=1 \"$CMD\" x", true),
+            ("echo $HOME", false),
+            ("FOO=$HOME env", false),
+            ("`printf sudo` x", true),
+            ("true && `x` y", true),
+            ("FOO=1 `x`", true),
+            ("echo `id`", false),
+            ("echo `id` `date`", false),
+            ("echo x >$HOME/.profile", false),
+            ("cat < $HOME/x | grep y", false),
+            ("echo x > $HOME/a; $HOME/bin/tool", true),
         ] {
             assert_eq!(admin_reason(cmd).unwrap().is_some(), admin, "{cmd}");
         }

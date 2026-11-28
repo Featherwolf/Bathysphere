@@ -1,0 +1,128 @@
+{
+  "blocks": [
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "one",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "two",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          },
+          {
+            "items": [
+              [
+                {
+                  "inl": [
+                    {
+                      "s": "two.a",
+                      "t": "text"
+                    }
+                  ],
+                  "t": "p"
+                }
+              ],
+              [
+                {
+                  "inl": [
+                    {
+                      "s": "two.b",
+                      "t": "text"
+                    }
+                  ],
+                  "t": "p"
+                }
+              ]
+            ],
+            "t": "ol"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "three ",
+                "t": "text"
+              },
+              {
+                "b": true,
+                "s": "bold",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ]
+      ],
+      "t": "ul"
+    },
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "first",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ]
+      ],
+      "t": "ol"
+    },
+    {
+      "blocks": [
+        {
+          "inl": [
+            {
+              "s": "A quote",
+              "t": "text"
+            }
+          ],
+          "t": "p"
+        },
+        {
+          "blocks": [
+            {
+              "inl": [
+                {
+                  "s": "nested quote",
+                  "t": "text"
+                }
+              ],
+              "t": "p"
+            }
+          ],
+          "t": "quote"
+        }
+      ],
+      "t": "quote"
+    },
+    {
+      "inl": [
+        {
+          "s": "stray item",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

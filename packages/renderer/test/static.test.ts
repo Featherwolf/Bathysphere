@@ -74,6 +74,15 @@ test("adapted EnhancedGV code keeps its notice", () => {
   }
 });
 
+test("the vendored QR Code generator keeps its MIT notice", () => {
+  const notice = readFileSync(join(PKG, "NOTICE"), "utf8");
+  assert.match(notice, /src\/vendor\/qrcodegen\.ts is the QR Code generator library \(TypeScript\) by Project Nayuki/);
+  assert.match(notice, /Copyright \(c\) Project Nayuki\. \(MIT License\)/);
+  const text = readFileSync(join(PKG, "src/vendor/qrcodegen.ts"), "utf8");
+  assert.match(text, /Copyright \(c\) Project Nayuki\. \(MIT License\)/);
+  assert.match(text, /NOTICE/);
+});
+
 test("package metadata: MIT, Featherwolf, no runtime dependencies", () => {
   const pkg = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")) as Record<string, unknown>;
   assert.equal(pkg.license, "MIT");

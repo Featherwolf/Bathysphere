@@ -1,0 +1,31 @@
+{
+  "blocks": [
+    {
+      "t": "pre",
+      "text": "  indented\n    more\n<tag>"
+    },
+    {
+      "t": "pre",
+      "text": "fn main() {}"
+    },
+    {
+      "inl": [
+        {
+          "s": "Use ",
+          "t": "text"
+        },
+        {
+          "code": true,
+          "s": "%command% -dx11",
+          "t": "text"
+        },
+        {
+          "s": " in launch options.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

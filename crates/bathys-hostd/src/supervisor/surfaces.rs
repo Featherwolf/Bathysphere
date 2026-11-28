@@ -13,8 +13,16 @@
 //!   converted for delivery only when it is about to be sent.
 //! - One modal per plugin (`m:<n>`), shown on the parent's most recent connection; closing the
 //!   parent closes it.
+//! - `setting` nodes show the setting's current value (§6.2): when a setting of the plugin
+//!   changes (`ui.setting`, `plugin.settings.set`), the latest tree of every open instance and
+//!   modal that shows that key is delivered again. A change that lands while a tree is being
+//!   converted is not lost: the tree is converted again once it is stored (a first tree before
+//!   it is sent, a pushed one right after).
+//! - A connection shows at most [`MAX_INSTANCES_PER_CONN`] surface instances; opening one more
+//!   is `EBUSY`.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
@@ -37,10 +45,22 @@ use super::lifecycle::{Core, Slot, StartPolicy};
 use super::run::InvokeFail;
 use super::DialogTarget;
 use crate::broker::UserActivation;
+use crate::events::{Event, Received};
 use crate::types::{
     rpc_err, AppId, ConnId, ErrorCode, FocusCtx, Permission, PluginCtx, PluginId, RenderCtx, RpcResult, RunId, Surface,
     SurfaceKey, SurfaceKind, SurfaceRef,
 };
+
+/// Surface instances one connection may show at once (across plugins; modals do not count).
+pub const MAX_INSTANCES_PER_CONN: usize = 64;
+
+/// Setting changes a target remembers until its newest tree shows them; more collapse into
+/// "possibly any setting".
+const MAX_MISSED_SETTINGS: usize = 16;
+
+/// How often the first tree of an instance or modal is converted again because a setting it
+/// shows changed meanwhile, before it is sent as it is (a re-delivery follows).
+const FIRST_TREE_RECONVERTS: u32 = 2;
 
 /// What a tree belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +124,9 @@ pub struct Pending {
     plugin: Option<Arc<PluginCtx>>,
     locale: String,
     delivered: OnceLock<Arc<Delivered>>,
+    /// The target's [`Shown::settings_gen`] when the settings were read for the conversion (the
+    /// lowest, if it was converted more than once at the same time); set before `delivered`.
+    read_gen: AtomicU64,
 }
 
 impl Pending {
@@ -111,12 +134,34 @@ impl Pending {
     pub fn host(seq: u64, d: Delivered) -> Pending {
         let cell = OnceLock::new();
         let _ = cell.set(Arc::new(d));
-        Pending { seq, raw: None, plugin: None, locale: String::new(), delivered: cell }
+        Pending { seq, raw: None, plugin: None, locale: String::new(), delivered: cell, read_gen: AtomicU64::new(0) }
     }
 
     /// A plugin tree.
     pub fn plugin(seq: u64, raw: Value, plugin: Arc<PluginCtx>, locale: String) -> Pending {
-        Pending { seq, raw: Some(raw), plugin: Some(plugin), locale, delivered: OnceLock::new() }
+        Pending {
+            seq,
+            raw: Some(raw),
+            plugin: Some(plugin),
+            locale,
+            delivered: OnceLock::new(),
+            read_gen: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    /// The same plugin tree as `seq`, to be converted afresh (`None` for a host tree).
+    fn again(&self, seq: u64) -> Option<Pending> {
+        let (raw, plugin) = (self.raw.clone()?, self.plugin.clone()?);
+        Some(Pending::plugin(seq, raw, plugin, self.locale.clone()))
+    }
+}
+
+/// A task that is aborted when this is dropped.
+struct TaskGuard(tokio::task::JoinHandle<()>);
+
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -132,6 +177,13 @@ pub struct Shown {
     pushers: [Option<watch::Sender<Option<Arc<Pending>>>>; 2],
     /// Collapsible section open state by key (§6.2).
     pub sections: HashMap<String, bool>,
+    /// Re-delivers the latest tree when a setting it shows changes; ends with the target.
+    settings_watch: Option<TaskGuard>,
+    /// Setting changes seen for this target, counted.
+    settings_gen: u64,
+    /// Changes the newest tree may not show yet: (`settings_gen` after the change, key;
+    /// `None`: possibly any).
+    settings_missed: Vec<(u64, Option<String>)>,
 }
 
 impl Shown {
@@ -143,6 +195,30 @@ impl Shown {
 
     fn handler(&self, conn: ConnId, h: u64) -> Option<HandlerInfo> {
         self.views.get(&conn)?.both().find_map(|d| d.handlers.get(&h).cloned())
+    }
+
+    /// A setting of the plugin changed (`key`; `None`: possibly any).
+    fn note_setting_change(&mut self, key: Option<&str>) {
+        self.settings_gen += 1;
+        if self.settings_missed.len() >= MAX_MISSED_SETTINGS {
+            self.settings_missed.clear();
+            self.settings_missed.push((self.settings_gen, None));
+        } else {
+            self.settings_missed.push((self.settings_gen, key.map(str::to_owned)));
+        }
+    }
+
+    /// May `d`, converted from `p`, show the old value of a setting that changed after `p` read
+    /// the settings?
+    fn misses(&self, p: &Pending, d: &Delivered) -> bool {
+        let read = p.read_gen.load(Ordering::Acquire);
+        self.settings_missed.iter().any(|(g, key)| {
+            *g > read
+                && match key {
+                    Some(k) => d.settings.contains(k),
+                    None => !d.settings.is_empty(),
+                }
+        })
     }
 }
 
@@ -325,15 +401,29 @@ impl Core {
         let (Some(raw), Some(pctx)) = (&pending.raw, &pending.plugin) else {
             return Arc::new(Delivered::host(Value::Null));
         };
-        let mut sections = {
+        // The change count is taken before the settings are read: a change after the read
+        // counts after it, and `Shown::misses` sees it.
+        let (mut sections, read_gen) = {
             let mut st = self.lock();
-            st.slots.get_mut(plugin).and_then(|s| shown_mut(s, target)).map(|s| s.sections.clone()).unwrap_or_default()
+            st.slots
+                .get_mut(plugin)
+                .and_then(|s| shown_mut(s, target))
+                .map(|s| (s.sections.clone(), s.settings_gen))
+                .unwrap_or_default()
         };
         let formatter = self.formatters.get(&pending.locale);
         let tree_ctx = pctx.manifest.tree_context();
+        let settings = if pctx.manifest.settings.is_empty() {
+            Default::default()
+        } else {
+            self.ctx.plugin_settings(&pctx.manifest)
+        };
+        #[cfg(test)]
+        tests::during_conversion();
         let cx = DeliverCtx {
             plugin_name: pctx.name(),
             manifest: &pctx.manifest,
+            settings: &settings,
             tree_ctx: &tree_ctx,
             formatter: &formatter,
             groups: &self.groups,
@@ -350,13 +440,68 @@ impl Core {
                 }
             }
         }
+        pending.read_gen.fetch_min(read_gen, Ordering::AcqRel);
         let _ = pending.delivered.set(Arc::new(d));
         pending.delivered.get().cloned().unwrap_or_else(|| Arc::new(Delivered::host(Value::Null)))
     }
 
+    /// Convert the first tree of a new instance or modal and make it the newest tree of the
+    /// target and of `conn` (an instance stops `opening`). A tree that may show the old value of
+    /// a setting that changed while it was converted is converted again first.
+    fn first_tree(
+        self: &Arc<Self>,
+        plugin: &PluginId,
+        target: &Target,
+        conn: ConnId,
+        mut pending: Arc<Pending>,
+    ) -> RpcResult<Arc<Delivered>> {
+        let gone = || match target {
+            Target::Inst(_) => rpc_err(ErrorCode::Ebusy, "the surface was closed while opening"),
+            Target::Modal(_) => rpc_err(ErrorCode::Einval, "the modal was closed while opening"),
+        };
+        let mut reconverts = 0;
+        loop {
+            let d = self.materialize(plugin, target, &pending);
+            let mut pushes = Vec::new();
+            let mut st = self.lock();
+            let Some(slot) = st.slots.get_mut(plugin) else {
+                return Err(match target {
+                    Target::Inst(_) => rpc_err(ErrorCode::Ebusy, "the plugin stopped"),
+                    Target::Modal(_) => gone(),
+                });
+            };
+            let Some(sh) = shown_mut(slot, target) else { return Err(gone()) };
+            if reconverts < FIRST_TREE_RECONVERTS && sh.misses(&pending, &d) {
+                if let Some(again) = pending.again(self.next_tree_seq()) {
+                    reconverts += 1;
+                    pending = Arc::new(again);
+                    continue;
+                }
+            }
+            sh.views.entry(conn).or_default().push(d.clone());
+            sh.latest = Some(pending);
+            if let Target::Inst(n) = target {
+                if let Some(tx) = slot.instances.get_mut(n).and_then(|i| i.opening.take()) {
+                    let _ = tx.send(Some(Ok(())));
+                }
+            }
+            // Changes kept coming: send this one and deliver it again.
+            self.settle_settings(slot, plugin, target, &mut pushes);
+            drop(st);
+            self.send_pushes(pushes);
+            return Ok(d);
+        }
+    }
+
     /// Deliver `pending` to every connection of `class` showing the target; `false` when the
     /// target is gone.
-    fn deliver_class(&self, plugin: &PluginId, target: &Target, class: Class, pending: &Arc<Pending>) -> bool {
+    fn deliver_class(
+        self: &Arc<Self>,
+        plugin: &PluginId,
+        target: &Target,
+        class: Class,
+        pending: &Arc<Pending>,
+    ) -> bool {
         let d = self.materialize(plugin, target, pending);
         let pushes = {
             let mut st = self.lock();
@@ -377,10 +522,100 @@ impl Core {
                     ));
                 }
             }
+            // A setting it shows changed while it was converted: it is delivered again.
+            self.settle_settings(slot, plugin, target, &mut pushes);
             pushes
         };
         self.send_pushes(pushes);
         true
+    }
+
+    /// Watch the plugin's setting changes for a new instance or modal (`target`), when its
+    /// manifest has settings: [`Core::setting_changed`] for each change while the target exists.
+    /// Subscribed before the first tree is converted, so no change after that is missed.
+    fn watch_settings(self: &Arc<Self>, pctx: &PluginCtx, target: &Target, sh: &mut Shown) {
+        if pctx.manifest.settings.is_empty() || sh.settings_watch.is_some() {
+            return;
+        }
+        let mut sub = self.ctx.subscribe("surface settings");
+        let core = Arc::downgrade(self);
+        let (plugin, target) = (pctx.id.clone(), target.clone());
+        sh.settings_watch = Some(TaskGuard(tokio::spawn(async move {
+            loop {
+                let key = match sub.recv().await {
+                    None => return,
+                    // Changes were missed: deliver again if the tree shows any setting.
+                    Some(Received::Lagged { .. }) => None,
+                    Some(Received::Event(Event::PluginSettingChanged { plugin: p, key, .. })) if p == plugin => {
+                        Some(key)
+                    }
+                    Some(Received::Event(_)) => continue,
+                };
+                let Some(core) = core.upgrade() else { return };
+                core.setting_changed(&plugin, &target, key.as_deref());
+            }
+        })));
+    }
+
+    /// A setting of `plugin` changed (`key`; `None`: possibly any): deliver the target's latest
+    /// tree again, converted with the current values, if it shows that setting. A tree still
+    /// being converted (or an instance still opening) is checked when it is stored.
+    pub fn setting_changed(self: &Arc<Self>, plugin: &PluginId, target: &Target, key: Option<&str>) {
+        let mut pushes = Vec::new();
+        let mut st = self.lock();
+        let Some(slot) = st.slots.get_mut(plugin) else { return };
+        let Some(sh) = shown_mut(slot, target) else { return };
+        sh.note_setting_change(key);
+        self.settle_settings(slot, plugin, target, &mut pushes);
+        drop(st);
+        self.send_pushes(pushes);
+    }
+
+    /// If the target's newest tree is converted (and its instance open) but may show the old
+    /// value of a setting that changed since its settings were read: publish it again, to be
+    /// converted with the current values. Returns whether it did.
+    fn settle_settings(
+        self: &Arc<Self>,
+        slot: &mut Slot,
+        plugin: &PluginId,
+        target: &Target,
+        pushes: &mut Vec<(ConnId, Push)>,
+    ) -> bool {
+        if let Target::Inst(n) = target {
+            if slot.instances.get(n).is_none_or(|i| i.opening.is_some()) {
+                return false;
+            }
+        }
+        let Some(sh) = shown_mut(slot, target) else { return false };
+        let Some(latest) = sh.latest.clone() else { return false };
+        let Some(d) = latest.delivered.get() else { return false };
+        // Changes counted before the newest tree read the settings are in it.
+        let read = latest.read_gen.load(Ordering::Acquire);
+        sh.settings_missed.retain(|(g, _)| *g > read);
+        if !sh.misses(&latest, d) {
+            return false;
+        }
+        let Some(again) = latest.again(self.next_tree_seq()) else { return false };
+        self.publish(slot, plugin, target.clone(), Arc::new(again), pushes);
+        true
+    }
+
+    /// May `conn` show one more surface instance (§8.2: at most [`MAX_INSTANCES_PER_CONN`] per
+    /// connection, across plugins)? Joining or reopening an instance it shows already is fine.
+    fn room_for_instance(st: &super::lifecycle::State, conn: ConnId, key: &SurfaceKey) -> RpcResult<()> {
+        let shows = |i: &Instance| i.shown.conns.contains_key(&conn);
+        let slot = st.slots.get(&key.plugin);
+        if slot.and_then(|s| s.by_key.get(key).and_then(|n| s.instances.get(n))).is_some_and(shows) {
+            return Ok(());
+        }
+        let n = st.slots.values().flat_map(|s| s.instances.values()).filter(|i| shows(i)).count();
+        if n >= MAX_INSTANCES_PER_CONN {
+            return Err(rpc_err(
+                ErrorCode::Ebusy,
+                format!("this connection already shows {MAX_INSTANCES_PER_CONN} surfaces; close one first"),
+            ));
+        }
+        Ok(())
     }
 
     /// Push `pending` (a host card) to every connection showing an instance, then close every
@@ -652,6 +887,8 @@ impl Core {
         };
         let key = SurfaceKey { plugin: p.plugin.clone(), surface: p.surface, id: p.id.clone(), appid };
         let shim = meta.class == Class::Shim;
+        // Refused before a sandbox starts; checked again below when the instance is taken.
+        Self::room_for_instance(&self.lock(), conn, &key)?;
         for _ in 0..4 {
             let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
             enum Step {
@@ -661,6 +898,7 @@ impl Core {
             }
             let step = {
                 let mut st = self.lock();
+                Self::room_for_instance(&st, conn, &key)?;
                 let slot = st.slot(&p.plugin);
                 match slot.by_key.get(&key).copied() {
                     Some(inst) => match slot.instances.get_mut(&inst) {
@@ -682,6 +920,8 @@ impl Core {
                         slot.next_inst += 1;
                         let inst = slot.next_inst;
                         let (tx, _rx) = watch::channel(None);
+                        let mut shown = Shown::with(conn, meta);
+                        self.watch_settings(&pctx, &Target::Inst(inst), &mut shown);
                         slot.instances.insert(
                             inst,
                             Instance {
@@ -690,7 +930,7 @@ impl Core {
                                 id: p.id.clone(),
                                 appid,
                                 ctx: ctx.clone(),
-                                shown: Shown::with(conn, meta),
+                                shown,
                                 opening: Some(tx),
                             },
                         );
@@ -709,11 +949,18 @@ impl Core {
                             status_card(&name, "neutral", &format!("{name} is loading.")),
                         ))
                     });
-                    let d = self.materialize(&p.plugin, &Target::Inst(inst), &latest);
+                    let target = Target::Inst(inst);
+                    let d = self.materialize(&p.plugin, &target, &latest);
+                    let mut pushes = Vec::new();
                     let mut st = self.lock();
-                    if let Some(i) = st.slots.get_mut(&p.plugin).and_then(|s| s.instances.get_mut(&inst)) {
-                        i.shown.views.entry(conn).or_default().push(d.clone());
+                    if let Some(slot) = st.slots.get_mut(&p.plugin) {
+                        if let Some(i) = slot.instances.get_mut(&inst) {
+                            i.shown.views.entry(conn).or_default().push(d.clone());
+                        }
+                        self.settle_settings(slot, &p.plugin, &target, &mut pushes);
                     }
+                    drop(st);
+                    self.send_pushes(pushes);
                     return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
                 }
                 Step::Wait(mut rx) => {
@@ -734,20 +981,7 @@ impl Core {
                                 run.plugin.clone(),
                                 run.locale.bcp47.clone(),
                             ));
-                            let d = self.materialize(&p.plugin, &Target::Inst(inst), &pending);
-                            let mut st = self.lock();
-                            let Some(slot) = st.slots.get_mut(&p.plugin) else {
-                                return Err(rpc_err(ErrorCode::Ebusy, "the plugin stopped"));
-                            };
-                            let Some(i) = slot.instances.get_mut(&inst) else {
-                                return Err(rpc_err(ErrorCode::Ebusy, "the surface was closed while opening"));
-                            };
-                            i.shown.views.entry(conn).or_default().push(d.clone());
-                            i.shown.latest = Some(pending);
-                            if let Some(tx) = i.opening.take() {
-                                let _ = tx.send(Some(Ok(())));
-                            }
-                            drop(st);
+                            let d = self.first_tree(&p.plugin, &Target::Inst(inst), conn, pending)?;
                             return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
                         }
                         Err(fail) => {
@@ -1070,6 +1304,8 @@ impl Core {
             let (kind, parent_id) = (i.kind, i.id.clone());
             slot.modal_seq += 1;
             let id = format!("m:{}", slot.modal_seq);
+            let mut shown = Shown::with(conn, meta);
+            self.watch_settings(&run.plugin, &Target::Modal(id.clone()), &mut shown);
             slot.modal = Some(Modal {
                 id: id.clone(),
                 run: run.id,
@@ -1077,22 +1313,13 @@ impl Core {
                 parent_kind: kind,
                 parent_id: parent_id.clone(),
                 conn,
-                shown: Shown::with(conn, meta),
+                shown,
             });
             let pending =
                 Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
             (id, conn, meta, kind, parent_id, inst, pending)
         };
-        let target = Target::Modal(id.clone());
-        let d = self.materialize(&plugin, &target, &pending);
-        {
-            let mut st = self.lock();
-            let Some(m) = st.slots.get_mut(&plugin).and_then(|s| s.modal.as_mut()).filter(|m| m.id == id) else {
-                return Err(rpc_err(ErrorCode::Einval, "the modal was closed while opening"));
-            };
-            m.shown.views.entry(conn).or_default().push(d.clone());
-            m.shown.latest = Some(pending);
-        }
+        let d = self.first_tree(&plugin, &Target::Modal(id.clone()), conn, pending)?;
         let push = ModalOpenPush {
             plugin: plugin.clone(),
             plugin_name: self.plugin_name(&plugin),
@@ -1167,6 +1394,321 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clients::ClientSink;
+    use crate::supervisor::SupervisorConfig;
+    use crate::types::{ClientClass, ClientKind, Endpoint, PluginCtx};
+    use serde_json::json;
+
+    const MANIFEST: &str = r#"{"manifestVersion":1,"id":"io.example.surfaces.t","name":"Surfaces","version":"1.0.0",
+        "description":"d","api":"^1.1","permissions":["network"],"network":[{"host":"api.example.com","when":"sync"}],
+        "contributes":{"panels":[{"id":"main","title":"Main"}]},
+        "settings":[{"key":"sync","type":"toggle","label":"Sync","default":false},
+                    {"key":"size","type":"slider","label":"Size","min":10,"max":24,"step":1,"default":14}]}"#;
+
+    /// A connection that records its pushes.
+    #[derive(Debug, Default)]
+    struct Rec(std::sync::Mutex<Vec<Push>>);
+
+    impl ClientSink for Rec {
+        fn send(&self, push: &Push) -> bool {
+            self.0.lock().unwrap().push(push.clone());
+            true
+        }
+    }
+
+    impl Rec {
+        fn trees(&self, inst: u64) -> Vec<Value> {
+            let got = self.0.lock().unwrap();
+            got.iter()
+                .filter(|p| p.ev == push_names::SURFACE_TREE && p.p["inst"] == json!(inst))
+                .map(|p| p.p["tree"].clone())
+                .collect()
+        }
+    }
+
+    fn connect(ctx: &crate::HostCtx) -> (ConnId, Arc<Rec>) {
+        let rec = Arc::new(Rec::default());
+        let conn = ctx.clients().register(
+            Endpoint::Unix { uid: ctx.uid(), pid: None },
+            Some(ClientClass::Trusted),
+            rec.clone(),
+        );
+        ctx.clients().set_hello(conn, ClientKind::Home, ClientClass::Trusted, None);
+        (conn, rec)
+    }
+
+    /// An open panel instance showing `tree`, as `open_surface` leaves it after the first render.
+    fn open(core: &Arc<Core>, pctx: &Arc<PluginCtx>, conn: ConnId, inst: u64, tree: Value) -> Arc<Delivered> {
+        let meta = ConnMeta { class: Class::Normal, home_or_overlay: true };
+        let pending = Arc::new(Pending::plugin(core.next_tree_seq(), tree, pctx.clone(), "en".into()));
+        {
+            let mut st = core.lock();
+            let mut shown = Shown::with(conn, meta);
+            core.watch_settings(pctx, &Target::Inst(inst), &mut shown);
+            st.slot(&pctx.id).instances.insert(
+                inst,
+                Instance {
+                    inst,
+                    kind: SurfaceKind::Panel,
+                    id: "main".into(),
+                    appid: None,
+                    ctx: RenderCtx::Focus(FocusCtx::default()),
+                    shown,
+                    opening: None,
+                },
+            );
+        }
+        let d = core.materialize(&pctx.id, &Target::Inst(inst), &pending);
+        let mut st = core.lock();
+        let i = st.slot(&pctx.id).instances.get_mut(&inst).unwrap();
+        i.shown.views.entry(conn).or_default().push(d.clone());
+        i.shown.latest = Some(pending);
+        d
+    }
+
+    thread_local! {
+        static DURING_CONVERSION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Called by `materialize` after it read the settings and before it converts the tree.
+    pub(super) fn during_conversion() {
+        if let Some(f) = DURING_CONVERSION.with(|h| h.borrow_mut().take()) {
+            f();
+        }
+    }
+
+    /// Run `f` in the next conversion on this thread, after the settings were read.
+    fn on_next_conversion(f: impl FnOnce() + 'static) {
+        DURING_CONVERSION.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    /// Home changes `size` to `value` and the target's settings watcher sees it, both while a
+    /// tree is being converted (after it read the settings).
+    fn change_size_during_conversion(ctx: &crate::HostCtx, core: &Arc<Core>, pctx: &Arc<PluginCtx>, target: Target) {
+        let (ctx, core, pctx) = (ctx.clone(), core.clone(), pctx.clone());
+        on_next_conversion(move || {
+            ctx.set_plugin_setting(&pctx.manifest, "size", &json!(20)).unwrap();
+            core.setting_changed(&pctx.id, &target, Some("size"));
+        });
+    }
+
+    /// Stop instance `inst`'s own settings watcher, so that only the calls a test makes act.
+    fn unwatch(core: &Arc<Core>, pctx: &PluginCtx, inst: u64) {
+        core.lock().slot(&pctx.id).instances.get_mut(&inst).unwrap().shown.settings_watch = None;
+    }
+
+    async fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let t0 = Instant::now();
+        while !f() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_setting_change_delivers_again_the_trees_that_show_it() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let (conn, rec) = connect(&ctx);
+        let first = open(
+            &core,
+            &pctx,
+            conn,
+            1,
+            json!({"type": "panel", "children": [{"type": "setting", "key": "size"}, {"type": "setting", "key": "sync"}]}),
+        );
+        assert_eq!(first.tree["children"][0]["value"], json!(14), "the default before any change");
+        assert_eq!(first.tree["children"][1]["homeOnly"], json!(true));
+        open(&core, &pctx, conn, 2, json!({"type": "panel", "children": [{"type": "text", "text": "no settings"}]}));
+        open(&core, &pctx, conn, 3, json!({"type": "panel", "children": [{"type": "setting", "key": "sync"}]}));
+
+        // Home changes a setting (plugin.settings.set and ui.setting both end here).
+        ctx.set_plugin_setting(&pctx.manifest, "size", &json!(20)).unwrap();
+        wait_for("the re-delivered tree", || !rec.trees(1).is_empty()).await;
+        let t = rec.trees(1).pop().unwrap();
+        assert_eq!(
+            t["children"][0],
+            json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 20, "min": 10, "max": 24, "step": 1})
+        );
+        {
+            let st = core.lock();
+            let v = &st.slots[&pctx.id].instances[&1].shown.views[&conn];
+            assert_eq!(v.newest.as_ref().unwrap().tree, t, "the connection's newest tree is the one pushed");
+            assert_eq!(v.previous.as_ref().unwrap().tree, first.tree, "the one before stays valid for its handlers");
+        }
+        // Then the toggle shown in two instances.
+        ctx.set_plugin_setting(&pctx.manifest, "sync", &json!(true)).unwrap();
+        wait_for("both trees with sync", || {
+            rec.trees(1).last().is_some_and(|t| t["children"][1]["value"] == json!(true))
+                && rec.trees(3).last().is_some_and(|t| t["children"][0]["value"] == json!(true))
+        })
+        .await;
+        assert_eq!(rec.trees(3).len(), 1, "instance 3 does not show `size`: only the `sync` change reached it");
+        assert!(rec.trees(2).is_empty(), "a tree without setting nodes is not delivered again");
+
+        // A closed instance no longer watches.
+        let watching =
+            |n: u64| core.lock().slots[&pctx.id].instances.get(&n).is_some_and(|i| i.shown.settings_watch.is_some());
+        assert!(watching(1) && watching(2) && watching(3));
+        let pushes_before = rec.0.lock().unwrap().len();
+        core.lock().slot(&pctx.id).instances.remove(&3);
+        ctx.set_plugin_setting(&pctx.manifest, "sync", &json!(false)).unwrap();
+        wait_for("instance 1 with sync off", || {
+            rec.trees(1).last().is_some_and(|t| t["children"][1]["value"] == json!(false))
+        })
+        .await;
+        assert_eq!(rec.trees(3).len(), 1);
+        assert_eq!(rec.0.lock().unwrap().len(), pushes_before + 1);
+    }
+
+    #[tokio::test]
+    async fn a_setting_changed_while_a_pushed_tree_is_converted_is_delivered_again() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let (conn, rec) = connect(&ctx);
+        let tree = |n: u32| json!({"type": "panel", "children": [{"type": "setting", "key": "size"}, {"type": "text", "text": format!("tick {n}")}]});
+        open(&core, &pctx, conn, 1, tree(0));
+        unwatch(&core, &pctx, 1);
+
+        // The plugin pushes a tree; `size` changes while it is converted.
+        change_size_during_conversion(&ctx, &core, &pctx, Target::Inst(1));
+        let pending = Arc::new(Pending::plugin(core.next_tree_seq(), tree(1), pctx.clone(), "en".into()));
+        {
+            let mut st = core.lock();
+            core.publish(st.slot(&pctx.id), &pctx.id, Target::Inst(1), pending, &mut Vec::new());
+        }
+        wait_for("the tree with the new value", || {
+            rec.trees(1).last().is_some_and(|t| t["children"][0]["value"] == json!(20))
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let values: Vec<Value> = rec.trees(1).iter().map(|t| t["children"][0]["value"].clone()).collect();
+        assert_eq!(values, [json!(14), json!(20)], "the tree read before the change, then once more");
+        assert_eq!(rec.trees(1)[1]["children"][1]["text"], json!("tick 1"), "the same plugin tree, converted again");
+        assert!(core.lock().slots[&pctx.id].instances[&1].shown.settings_missed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_setting_changed_while_the_first_tree_is_converted_is_in_the_reply() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let (conn, rec) = connect(&ctx);
+        let opening = |core: &Arc<Core>, inst: u64| {
+            let (tx, rx) = watch::channel(None);
+            let shown = Shown::with(conn, ConnMeta { class: Class::Normal, home_or_overlay: true });
+            core.lock().slot(&pctx.id).instances.insert(
+                inst,
+                Instance {
+                    inst,
+                    kind: SurfaceKind::Panel,
+                    id: "main".into(),
+                    appid: None,
+                    ctx: RenderCtx::Focus(FocusCtx::default()),
+                    shown,
+                    opening: Some(tx),
+                },
+            );
+            rx
+        };
+        let tree = json!({"type": "panel", "children": [{"type": "setting", "key": "size"}]});
+
+        // While `render`'s reply is converted, `size` changes: the reply shows the new value.
+        let rx = opening(&core, 1);
+        change_size_during_conversion(&ctx, &core, &pctx, Target::Inst(1));
+        let pending = Arc::new(Pending::plugin(core.next_tree_seq(), tree.clone(), pctx.clone(), "en".into()));
+        let first = core.first_tree(&pctx.id, &Target::Inst(1), conn, pending).unwrap();
+        assert_eq!(first.tree["children"][0]["value"], json!(20));
+        assert!(matches!(*rx.borrow(), Some(Ok(()))), "the instance is open");
+        {
+            let st = core.lock();
+            let i = &st.slots[&pctx.id].instances[&1];
+            assert!(i.opening.is_none());
+            assert_eq!(i.shown.views[&conn].newest.as_ref().unwrap().tree, first.tree);
+            assert!(i.shown.settings_missed.is_empty());
+        }
+
+        // A change seen while the plugin renders (before the reply is converted) is read by the
+        // conversion: nothing is converted or delivered again.
+        let _rx = opening(&core, 2);
+        ctx.set_plugin_setting(&pctx.manifest, "size", &json!(22)).unwrap();
+        core.setting_changed(&pctx.id, &Target::Inst(2), Some("size"));
+        let pending = Arc::new(Pending::plugin(core.next_tree_seq(), tree, pctx.clone(), "en".into()));
+        let seq = pending.seq;
+        let second = core.first_tree(&pctx.id, &Target::Inst(2), conn, pending).unwrap();
+        assert_eq!(second.tree["children"][0]["value"], json!(22));
+        assert_eq!(core.lock().slots[&pctx.id].instances[&2].shown.latest.as_ref().unwrap().seq, seq);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(rec.trees(1).is_empty() && rec.trees(2).is_empty(), "no re-delivery");
+    }
+
+    #[test]
+    fn missed_setting_changes_are_bounded() {
+        let mut sh = Shown::default();
+        for _ in 0..MAX_MISSED_SETTINGS + 4 {
+            sh.note_setting_change(Some("size"));
+        }
+        assert!(sh.settings_missed.len() <= MAX_MISSED_SETTINGS);
+        assert_eq!(sh.settings_missed[0], (MAX_MISSED_SETTINGS as u64 + 1, None), "collapsed into possibly any");
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let p = Pending::plugin(1, json!({}), pctx, "en".into());
+        p.read_gen.store(MAX_MISSED_SETTINGS as u64, Ordering::Release);
+        let mut d = Delivered::host(Value::Null);
+        assert!(!sh.misses(&p, &d), "a tree without settings misses nothing");
+        d.settings.insert("sync".into());
+        assert!(sh.misses(&p, &d), "`sync` may have changed in the collapsed ones");
+        p.read_gen.store(MAX_MISSED_SETTINGS as u64 + 1, Ordering::Release);
+        assert!(!sh.misses(&p, &d), "only `size` changed after that");
+        p.read_gen.store(sh.settings_gen, Ordering::Release);
+        assert!(!sh.misses(&p, &d), "read after the last change");
+    }
+
+    #[tokio::test]
+    async fn plugins_without_settings_are_not_watched() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let m = r#"{"manifestVersion":1,"id":"io.example.surfaces.n","name":"N","version":"1.0.0","description":"d","api":"^1.1",
+            "contributes":{"panels":[{"id":"main","title":"Main"}]}}"#;
+        let pctx = crate::testing::plugin_ctx(m, &[]);
+        let (conn, _) = connect(&ctx);
+        open(&core, &pctx, conn, 1, json!({"type": "panel"}));
+        assert!(core.lock().slots[&pctx.id].instances[&1].shown.settings_watch.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_connection_shows_at_most_64_instances() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let (conn, _) = connect(&ctx);
+        let (other, _) = connect(&ctx);
+        let key = |appid: u32| SurfaceKey {
+            plugin: pctx.id.clone(),
+            surface: SurfaceKind::GamePageSection,
+            id: "s".into(),
+            appid: Some(AppId(appid)),
+        };
+        for n in 1..=MAX_INSTANCES_PER_CONN as u64 {
+            assert!(Core::room_for_instance(&core.lock(), conn, &key(n as u32)).is_ok(), "{n}");
+            open(&core, &pctx, conn, n, json!({"type": "panel"}));
+            core.lock().slot(&pctx.id).by_key.insert(key(n as u32), n);
+        }
+        let e = Core::room_for_instance(&core.lock(), conn, &key(999)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Ebusy);
+        // Reopening one it shows is fine, and other connections are not affected.
+        assert!(Core::room_for_instance(&core.lock(), conn, &key(7)).is_ok());
+        assert!(Core::room_for_instance(&core.lock(), other, &key(999)).is_ok());
+        // Closing one makes room.
+        core.lock().slot(&pctx.id).instances.get_mut(&7).unwrap().shown.conns.remove(&conn);
+        assert!(Core::room_for_instance(&core.lock(), conn, &key(999)).is_ok());
+    }
 
     fn info(t: NodeType, prop: &'static str) -> HandlerInfo {
         HandlerInfo { node_type: t, prop, section_key: None }

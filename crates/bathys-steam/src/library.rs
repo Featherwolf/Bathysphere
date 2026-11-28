@@ -339,8 +339,8 @@ pub fn installed_apps(root: &SteamRoot) -> Result<Vec<InstalledApp>> {
         for app in scan_library(&folder.path)? {
             match by_id.get(&app.appid) {
                 Some(cur)
-                    if (cur.is_fully_installed(), cur.last_updated)
-                        >= (app.is_fully_installed(), app.last_updated) => {}
+                    if (cur.is_fully_installed(), cur.last_updated) >= (app.is_fully_installed(), app.last_updated) => {
+                }
                 _ => {
                     by_id.insert(app.appid, app);
                 }
@@ -360,10 +360,8 @@ pub fn parse_play_stats(doc: &Object) -> HashMap<u32, PlayStats> {
     };
     for (key, value) in apps.iter() {
         let (Ok(appid), Some(o)) = (key.parse::<u32>(), value.as_object()) else { continue };
-        let stats = PlayStats {
-            playtime_minutes: o.get_parsed("Playtime"),
-            last_played: nonzero(o.get_parsed("LastPlayed")),
-        };
+        let stats =
+            PlayStats { playtime_minutes: o.get_parsed("Playtime"), last_played: nonzero(o.get_parsed("LastPlayed")) };
         if stats.playtime_minutes.is_some() || stats.last_played.is_some() {
             out.insert(appid, stats);
         }
@@ -373,9 +371,7 @@ pub fn parse_play_stats(doc: &Object) -> HashMap<u32, PlayStats> {
 
 /// Read play stats for one account. A missing `localconfig.vdf` yields an empty map.
 pub fn play_stats(root: &SteamRoot, account_id: u32) -> Result<HashMap<u32, PlayStats>> {
-    Ok(read_text_vdf_opt(&root.localconfig_vdf(account_id))?
-        .map(|d| parse_play_stats(&d))
-        .unwrap_or_default())
+    Ok(read_text_vdf_opt(&root.localconfig_vdf(account_id))?.map(|d| parse_play_stats(&d)).unwrap_or_default())
 }
 
 /// Combine installed apps with play stats into `steam.apps.list` entries. With

@@ -22,10 +22,12 @@ use serde::{Deserialize, Serialize};
 use super::{http, CdpEndpoint, CdpError};
 
 /// Titles Decky Loader accepts for the shared context.
-pub const DECKY_SHARED_CTX_NAMES: [&str; 4] = ["SharedJSContext", "Steam Shared Context presented by Valve™", "Steam", "SP"];
+pub const DECKY_SHARED_CTX_NAMES: [&str; 4] =
+    ["SharedJSContext", "Steam Shared Context presented by Valve™", "Steam", "SP"];
 
 /// URL substrings Decky Loader requires.
-pub const DECKY_URL_MARKERS: [&str; 2] = ["https://steamloopback.host/routes/", "https://steamloopback.host/index.html"];
+pub const DECKY_URL_MARKERS: [&str; 2] =
+    ["https://steamloopback.host/routes/", "https://steamloopback.host/index.html"];
 
 /// Largest `/json` response accepted.
 const MAX_TARGETS_BODY: usize = 4 * 1024 * 1024;

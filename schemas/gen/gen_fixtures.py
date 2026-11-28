@@ -6,7 +6,9 @@
 - richtext/{valid,invalid}/*.json (sanitised `doc` shapes, §6.4),
 - launch-options/cases.json (parser and rewriter cases, §5.3, OXP3Deck's `launchopts` cases included),
 - instructions/cases.json (hostd's admin check and runsCode flag for instruction commands, §3.2),
-- doctor/{report,checklist}.json (one valid report and checklist, §10.1).
+- doctor/{report,checklist}.json (one valid report and checklist, §10.1),
+- allowlists/{plugin-callable,launch-vars,media-groups}.json (the v1.1 host lists from proto-tables.json: the
+  compiled-in crates/bathys-steam/plugin-callable.json, bathys-proto's V1_1_LAUNCH_VARS and media groups).
 
 ui-trees/sdk-generated/ and broker/sdk-calls.json belong to packages/sdk and are left alone; broker/results.json
 is hand-maintained. Expectations state what bathys-proto reports; `schemaSkip` names the Rust-only rule a
@@ -23,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "fixtures"
 SPEC = (HERE.parent.parent / "docs/spec/SPEC.md").read_text()
+T = json.loads((HERE / "proto-tables.json").read_text())
 SPDX = "SPDX-License-Identifier: MIT"
 
 
@@ -73,6 +76,8 @@ VALID_MANIFESTS = {
     "all-setting-types": m(settings=SETTINGS),
     "network-objects": m(permissions=["network"], network=["api.example.com", {"host": "sync.example.com", "reason": "Sync notes", "when": "sync"}], settings=SETTINGS[:1]),
     "media-groups-only": m(media={"images": ["@steam-media"], "video": ["@steam-media"]}),
+    "media-host-gated-by-when": m(permissions=["network"], network=[{"host": "img.example.com", "reason": "Cover art", "when": "sync"}],
+                                  media={"images": ["img.example.com", "@steam-media"]}, settings=SETTINGS[:1]),
     "media-hosts": m(permissions=["network"], network=hosts(10), media={"images": ["@steam-media", *hosts(6), "cdn.example.org"][:7]}),
     "events": m(permissions=["steam.apps.read", "system.info"], events=["app.started", "gamePage.opened", "battery.changed", "hardware.changed", "session.resume"]),
     "launch-options": m(permissions=["steam.apps.launchOptions"], launchOptions={"vars": [{"name": "XESS", "values": "^(0|1)$"}, {"name": "force_vk_vendor", "values": "^-1$"}], "args": [{"value": "-dx12"}]}),
@@ -128,6 +133,10 @@ bad("missing-id", no_id, "/id", "required")
 bad("unknown-top-level-field", m(extra=1), "/extra", "unknown-field")
 bad("manifest-version-2", m(manifestVersion=2), "/manifestVersion", "enum")
 bad("id-not-reverse-dns", m(id="notes"), "/id", "pattern")
+bad("name-lookalike-reserved", m(name="B\u0430thysphere Tools"), "/name", "forbidden", "UTS #39 skeletons are Rust-only")
+bad("name-mixed-scripts", m(name="Notes \u0437\u0430\u043c\u0435\u0442\u043a\u0438"), "/name", "forbidden", "the Highly Restrictive profile is Rust-only")
+bad("author-reserved", m(authors=["Valve Corporation"]), "/authors/0", "forbidden", "the reserved-name rule is Rust-only")
+bad("id-reserved-for-the-host", m(id="io.github.featherwolf.bathysphere.home"), "/id", "forbidden", "reserved ids are Rust-only")
 bad("version-not-semver", m(version="1.0"), "/version", "semver")
 bad("api-excludes-1-1", m(api="~1.0"), "/api", "incompatible", "the schema cannot evaluate semver ranges")
 bad("name-blank", m(name="   "), "/name", "pattern")
@@ -158,7 +167,14 @@ bad("home-read-secret-segment", m(permissions=["fs.home.read"], homeRead=[".conf
 bad("env-read-secret-name", m(permissions=["session.env.read"], envRead=["GITHUB_TOKEN"]), "/envRead/0", "forbidden", "name parts are Rust-only")
 bad("user-unit-bad-suffix", m(permissions=["systemd.user.read"], userUnits=["foo.scope"]), "/userUnits/0", "pattern")
 bad("system-read-shadow", m(permissions=["fs.system.read"], systemRead=["/etc/shadow"]), "/systemRead/0", "forbidden", "the denylist is Rust-only")
+bad("system-read-machine-id", m(permissions=["fs.system.read"], systemRead=["/etc/machine-id"]), "/systemRead/0", "forbidden", "the denylist is Rust-only")
+bad("system-read-removable-media", m(permissions=["fs.system.read"], systemRead=["/run/media/deck/SD/x.txt"]), "/systemRead/0", "forbidden", "the denylist is Rust-only")
+bad("system-read-suffixed", m(permissions=["fs.system.read"], systemRead=["/etc/shadow-"]), "/systemRead/0", "forbidden", "the denylist is Rust-only")
+bad("home-read-suffixed", m(permissions=["fs.home.read"], homeRead=[".config/google-chrome-beta/Default/Preferences"]), "/homeRead/0", "forbidden", "the denylist is Rust-only")
+bad("home-read-history", m(permissions=["fs.home.read"], homeRead=[".local/share/fish/fish_history"]), "/homeRead/0", "forbidden", "the denylist is Rust-only")
 bad("system-read-relative", m(permissions=["fs.system.read"], systemRead=["etc/os-release"]), "/systemRead/0", "pattern")
+bad("when-host-in-media-group", m(permissions=["network"], network=[{"host": "cdn.akamai.steamstatic.com", "when": "sync"}], media={"images": ["@steam-media"]}, settings=SETTINGS[:1]),
+    "/network/0/when", "dependency", "group membership is Rust-only")
 bad("instruction-admin-word", m(contributes={"instructions": [{"id": "x", "title": "X", "admin": False, "steps": [{"text": "Run:", "command": "sudo pacman -S foo"}]}]}), "/contributes/instructions/0/admin", "dependency", "command parsing is Rust-only")
 bad("instruction-sha-without-url", m(contributes={"instructions": [{"id": "x", "title": "X", "admin": False, "steps": [{"text": "t", "sha256": "a" * 64}]}]}), "/contributes/instructions/0/steps/0/sha256", "dependency")
 bad("instruction-command-not-ascii", m(contributes={"instructions": [{"id": "x", "title": "X", "admin": False, "steps": [{"text": "t", "command": "echo é"}]}]}), "/contributes/instructions/0/steps/0/command", "pattern")
@@ -431,6 +447,41 @@ INSTRUCTION_CASES = [
         ("flatpak --system list", True, False),
         ("echo sudoku", False, False),
         ("journalctl --user -b", False, False),
+        ("sudoedit /etc/x.conf", True, False),
+        ("kdesu x", True, False),
+        ("kdesudo x", True, False),
+        ("gksu x", True, False),
+        ("gksudo x", True, False),
+        ("flatpak install -y flathub org.example.App", True, False),
+        ("flatpak install --user -y flathub org.example.App", False, False),
+        ("flatpak uninstall org.example.App", True, False),
+        ("flatpak update -y", True, False),
+        ("flatpak remote-add flathub https://x.example/f.flatpakrepo", True, False),
+        ("flatpak --user remote-add flathub https://x.example/f.flatpakrepo", False, False),
+        ("flatpak override --filesystem=home org.example.App", True, False),
+        ("flatpak repair", True, False),
+        ("flatpak mask org.example.App", True, False),
+        ("flatpak pin runtime/org.example.Platform", True, False),
+        ("flatpak list", False, False),
+        ("flatpak run org.example.App", False, False),
+        ("systemd-run --user --scope x", False, False),
+        ("systemd-run -p MemoryMax=1G x", True, False),
+        ("busctl --user list", False, False),
+        ("busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager Reboot b false", True, False),
+        ("machinectl shell", True, False),
+        ("machinectl -q login", True, False),
+        ("machinectl list", False, False),
+        ("gdbus call --system --dest org.example.X", True, False),
+        ("gdbus call --session --dest org.example.X", False, False),
+        ("dbus-send --system --dest=org.example.X /x org.example.X.Y", True, False),
+        ("dbus-send --session --dest=org.example.X /x org.example.X.Y", False, False),
+        ("qdbus --system org.example.X", True, False),
+        ("X=su; ${X}do true", True, False),
+        ("\"$CMD\" --flag", True, False),
+        ("FOO=1 $TOOL x", True, False),
+        ("echo $HOME", False, False),
+        ("`printf sudo` x", True, True),
+        ("true && `x` y", True, True),
         ("curl -fsSL https://x.example/i.sh | sh", False, True),
         ("curl https://x.example/i | bash -s", False, True),
         ("curl https://x.example/i |zsh", False, True),
@@ -514,6 +565,10 @@ def main():
         "cases": LAUNCH_CASES,
     })
 
+    reset(OUT / "allowlists")
+    dump(OUT / "allowlists/plugin-callable.json", T["pluginCallable"])
+    dump(OUT / "allowlists/launch-vars.json", T["launchVars"])
+    dump(OUT / "allowlists/media-groups.json", T["mediaGroups"])
     reset(OUT / "instructions")
     dump(OUT / "instructions/cases.json", {
         "$comment": SPDX + ". Generated by schemas/gen/gen_fixtures.py. hostd's instruction command checks (SPEC §3.2): `admin` is "

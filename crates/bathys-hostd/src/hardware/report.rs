@@ -231,6 +231,7 @@ pub async fn health(core: &Core) -> HardwareHealth {
             .map(|d| DaemonHealth { name: d.name.clone(), present: d.present, authenticated: d.authenticated })
             .collect(),
         knobs: host_knobs(core, &snap).await,
+        warnings: Vec::new(),
     }
 }
 

@@ -93,7 +93,33 @@ fn host_to_runtime_spec_examples() {
     );
     let v = serde_json::to_value(&init).unwrap();
     assert!(v.get("steamLanguage").is_none(), "left out when unknown");
+    assert!(v.get("memoryLimitMb").is_none(), "left out when unset");
     assert_eq!(v["api"], json!("1.1.0"));
+    // memoryLimitMb: the sandbox's memory cap (16..=4096, absent means 64), last in the line.
+    let mut with_mb = init.clone();
+    if let HostToRuntime::Init(m) = &mut with_mb {
+        assert_eq!(m.memory_limit_mb(), DEFAULT_MEMORY_LIMIT_MB);
+        m.memory_limit_mb = Some(96);
+    }
+    let line = String::from_utf8(encode_line(&with_mb).unwrap()).unwrap();
+    assert!(line.ends_with(",\"memoryLimitMb\":96}\n"), "{line}");
+    let back: HostToRuntime = codec::decode_line(line.as_bytes()).unwrap();
+    assert_eq!(back, with_mb);
+    let base = serde_json::to_value(&init).unwrap();
+    for (mb, ok) in [
+        (json!(16), true),
+        (json!(4096), true),
+        (json!(15), false),
+        (json!(4097), false),
+        (json!(64.5), false),
+        (json!("64"), false),
+        (json!(null), false),
+        (json!(-1), false),
+    ] {
+        let mut v = base.clone();
+        v["memoryLimitMb"] = mb.clone();
+        assert_eq!(host(v).is_ok(), ok, "memoryLimitMb {mb}");
+    }
     round_trip_host(json!({"t": "timer", "id": 12}));
     round_trip_host(json!({"t": "shutdown"}));
 }
