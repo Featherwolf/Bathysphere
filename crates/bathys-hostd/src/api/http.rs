@@ -38,8 +38,8 @@ use bathys_proto::api::{check_tcp_request, lan_path_allowed, TcpPort, CORP, WS_P
 use super::auth::{ct_eq, single_header, Authed, Presented, Principal, Refused, WS_PROTOCOL};
 use super::server::{ApiState, MAX_CLIENT_MESSAGE_BYTES};
 use super::session;
-use super::tcp::UnauthSlot;
 use super::statics::{image_response, plain, web_content_type, web_file, web_response, Body, MAX_WEB_FILE_BYTES};
+use super::tcp::UnauthSlot;
 use crate::broker::ImageWant;
 use crate::types::{Endpoint, ErrorCode, PluginId, RpcError};
 

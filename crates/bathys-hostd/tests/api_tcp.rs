@@ -147,13 +147,18 @@ async fn data_needs_the_token_and_no_cookie_is_ever_set() {
     assert_eq!(get(addr, "/token", &[("Host", &hst), ("Authorization", &bearer)]).await.status, 404);
     // Assets and media with the bearer token: re-encoded images only, 404 when not allowed
     // (no media worker here).
-    let r = get(addr, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Authorization", &bearer)]).await;
+    let r =
+        get(addr, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Authorization", &bearer)]).await;
     assert_eq!(r.status, 404);
     assert_tcp_headers(&r);
     assert_eq!(
-        get(addr, "/media/io.example.a.b?u=https%3A%2F%2Fx.example%2Fa.png", &[("Host", &hst), ("Authorization", &bearer)])
-            .await
-            .status,
+        get(
+            addr,
+            "/media/io.example.a.b?u=https%3A%2F%2Fx.example%2Fa.png",
+            &[("Host", &hst), ("Authorization", &bearer)]
+        )
+        .await
+        .status,
         404
     );
 
@@ -293,9 +298,14 @@ async fn web_ui_websocket_is_never_trusted() {
     let tok = token(&h);
     let hst = host(addr);
     let s = TcpStream::connect(addr).await.unwrap();
-    let mut ws = ws_over(s, &hst, "ws", &[("Sec-WebSocket-Protocol", &ws_protocols(&tok)), ("Origin", &format!("http://{hst}"))])
-        .await
-        .expect("upgrade");
+    let mut ws = ws_over(
+        s,
+        &hst,
+        "ws",
+        &[("Sec-WebSocket-Protocol", &ws_protocols(&tok)), ("Origin", &format!("http://{hst}"))],
+    )
+    .await
+    .expect("upgrade");
     assert_code(ws.request("plugins.list", json!({})).await, ErrorCode::Eperm);
     // Even claiming to be Home, a TCP client is not trusted.
     let hello = ws.request("hello", json!({"client": "home", "version": "x"})).await.unwrap();
@@ -327,7 +337,10 @@ async fn web_ui_websocket_is_never_trusted() {
     let r = get(addr, "/", &[("Host", &host(addr)), ("Authorization", &format!("Bearer {tok}"))]).await;
     assert_eq!(r.status, 403, "the old token died with the old run");
     let s = TcpStream::connect(addr).await.unwrap();
-    assert_eq!(ws_over(s, &host(addr), "ws", &[("Sec-WebSocket-Protocol", &ws_protocols(&tok))]).await.err(), Some(403));
+    assert_eq!(
+        ws_over(s, &host(addr), "ws", &[("Sec-WebSocket-Protocol", &ws_protocols(&tok))]).await.err(),
+        Some(403)
+    );
     h.shutdown().await;
 }
 

@@ -93,8 +93,5 @@ pub async fn run(state: Arc<ApiState>, mut stop: watch::Receiver<bool>) {
 fn consent_resolved(state: &ApiState, consent_id: String, accepted: bool) {
     let origin = state.take_consent_origin(&consent_id);
     let push = Push::new(push_names::CONSENT_RESOLVED, &ConsentResolvedPush { consent_id, accepted });
-    state
-        .ctx
-        .clients()
-        .broadcast_where(&push, |c| c.class == Some(ClientClass::Trusted) || Some(c.conn) == origin);
+    state.ctx.clients().broadcast_where(&push, |c| c.class == Some(ClientClass::Trusted) || Some(c.conn) == origin);
 }

@@ -158,9 +158,9 @@ async fn shutdown_requested_from_inside_is_seen_by_wait() {
 async fn catalog_provider_revocations_reach_hardware() {
     use bathys_hostd::hardware::HardwareBackends;
     use bathys_hostd::registry::fake_store::FakeStore;
-    use bathys_proto::store::ProviderRevocation;
     use bathys_hostd::registry::CatalogSnapshot;
     use bathys_proto::rpc::broker::ProviderState;
+    use bathys_proto::store::ProviderRevocation;
 
     // §4 "Revocation": the cached catalog's `providers` apply at start, before hardware uses a
     // provider: the registry hands them to M5, which stops using that Hw1 provider version.

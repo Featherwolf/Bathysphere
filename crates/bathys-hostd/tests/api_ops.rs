@@ -974,7 +974,12 @@ async fn consent_resolved_reaches_trusted_clients_and_the_starting_connection() 
     let id = "io.example.api.resolved";
     let m = h
         .store
-        .add_catalog_package(&h.write_plugin("resolved", &manifest(id, json!({"permissions": ["storage"]})), "export {}", &[]))
+        .add_catalog_package(&h.write_plugin(
+            "resolved",
+            &manifest(id, json!({"permissions": ["storage"]})),
+            "export {}",
+            &[],
+        ))
         .unwrap();
     set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
     h.store.set_catalog(snapshot(&[&m], json!({"revoked": []}), 1));
@@ -996,7 +1001,10 @@ async fn consent_resolved_reaches_trusted_clients_and_the_starting_connection() 
     let p = home.push_named("consent.resolved", PUSH_WAIT).await.expect("to Home");
     assert_eq!(p.p["accepted"], json!(true));
     bathys_proto::api::check_push(&p).expect("a valid consent.resolved push");
-    assert!(other.push_named("consent.resolved", Duration::from_millis(300)).await.is_none(), "not to other web clients");
+    assert!(
+        other.push_named("consent.resolved", Duration::from_millis(300)).await.is_none(),
+        "not to other web clients"
+    );
 
     // Withdrawn: a newer request for the same plugin replaces a pending one.
     set(&mut home, "developerMode", json!(true)).await;

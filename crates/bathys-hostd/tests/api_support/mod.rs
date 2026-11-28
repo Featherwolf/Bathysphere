@@ -322,10 +322,5 @@ pub fn snapshot(manifests: &[&Manifest], revocations: Value, fetched_at_ms: u64)
         }
     }
     let revocations: Revocations = serde_json::from_value(revocations).expect("revocations");
-    CatalogSnapshot {
-        catalog: Catalog { catalog_version: 1, plugins },
-        revocations,
-        targets,
-        fetched_at_ms,
-    }
+    CatalogSnapshot { catalog: Catalog { catalog_version: 1, plugins }, revocations, targets, fetched_at_ms }
 }

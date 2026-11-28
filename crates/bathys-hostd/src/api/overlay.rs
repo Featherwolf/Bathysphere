@@ -80,7 +80,10 @@ impl OverlaySlot {
 /// carries `STEAM_INPUT_FOCUS` since 3.16.30.2; older builds only to one wider than 1,200 px.
 /// So only an older build (version known) on a root at most 1,200 px wide (known) cannot take
 /// the full-width overlay there, and gets the external slot. Unknown means `steam`.
-pub fn slot_for(version: Option<bathys_system::gamescope::version::GamescopeVersion>, root_width: Option<u16>) -> OverlaySlot {
+pub fn slot_for(
+    version: Option<bathys_system::gamescope::version::GamescopeVersion>,
+    root_width: Option<u16>,
+) -> OverlaySlot {
     let old = version.is_some_and(|v| v < bathys_system::gamescope::version::STEAMOS_3_9);
     if old && root_width.is_some_and(|w| w <= 1200) {
         OverlaySlot::External

@@ -283,3 +283,37 @@ impl StoreBackend for UnlinkedStore {
         Err(StoreError::NoCatalog(UNLINKED.into()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(current: &str, versions: &[&str]) -> InstalledPlugin {
+        let v = |s: &str| InstalledVersion {
+            version: Version::parse(s).unwrap(),
+            dir: PathBuf::from(format!("/p/{s}")),
+            source: PackageSource::Catalog,
+            sha256: String::new(),
+        };
+        InstalledPlugin {
+            id: PluginId::new("io.example.rollback.target").unwrap(),
+            current: v(current),
+            versions: versions.iter().map(|s| v(s)).collect(),
+        }
+    }
+
+    /// STORE-ROLLBACK-TARGET (D-ROLLBACK-TARGET, §4): the rollback target is the newest installed
+    /// version older than the current one, not the version that was current before (an undo).
+    #[test]
+    fn the_rollback_target_is_the_newest_older_version() {
+        let p = installed("2.0.0", &["1.0.0", "1.5.0", "2.0.0", "2.1.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::new(1, 5, 0), "newer versions are never a target");
+        // After rolling back from 2.1.0 to 2.0.0, rolling back again goes to 1.5.0, not to 2.1.0.
+        let p = installed("2.0.0", &["1.5.0", "2.0.0", "2.1.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::new(1, 5, 0));
+        // Pre-releases order by semver precedence.
+        let p = installed("1.0.0", &["1.0.0-rc.1", "1.0.0-beta.2", "1.0.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::parse("1.0.0-rc.1").unwrap());
+        assert!(installed("1.0.0", &["1.0.0", "1.2.0"]).previous().is_none(), "nothing older");
+    }
+}

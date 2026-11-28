@@ -356,7 +356,8 @@ pub(super) async fn serve_http<I>(state: Arc<ApiState>, io: I, via: Via, stop: w
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let header_timeout = if matches!(via, Via::Unix { .. }) { HEADER_READ_TIMEOUT } else { super::tcp::TCP_HEADER_TIMEOUT };
+    let header_timeout =
+        if matches!(via, Via::Unix { .. }) { HEADER_READ_TIMEOUT } else { super::tcp::TCP_HEADER_TIMEOUT };
     let svc_stop = stop.clone();
     let service = service_fn(move |req: hyper::Request<Incoming>| {
         let state = state.clone();

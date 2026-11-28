@@ -12,9 +12,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use api_support::{
-    fingerprint, get_over, host, peer_cert, pinned_client, tls_connect, wait_for, ws_over, WsClient,
-};
+use api_support::{fingerprint, get_over, host, peer_cert, pinned_client, tls_connect, wait_for, ws_over, WsClient};
 use bathys_hostd::types::{ClientKind, ErrorCode};
 use harness::{assert_code, Client, Harness};
 
@@ -194,15 +192,23 @@ async fn paired_device_uses_its_token_but_not_the_forbidden_ops_and_is_revocable
     assert!(page.header("set-cookie").is_none(), "no session cookie");
     let bearer = format!("Bearer {token}");
     assert_eq!(
-        get_over(r.tls().await, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Authorization", &bearer)])
-            .await
-            .status,
+        get_over(
+            r.tls().await,
+            "/plugin-assets/io.example.a.b/assets/i.png",
+            &[("Host", &hst), ("Authorization", &bearer)]
+        )
+        .await
+        .status,
         404
     );
     assert_eq!(
-        get_over(r.tls().await, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Cookie", "bathys_s=x")])
-            .await
-            .status,
+        get_over(
+            r.tls().await,
+            "/plugin-assets/io.example.a.b/assets/i.png",
+            &[("Host", &hst), ("Cookie", "bathys_s=x")]
+        )
+        .await
+        .status,
         403,
         "a cookie is no credential"
     );

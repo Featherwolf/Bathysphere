@@ -414,7 +414,10 @@ impl CoreBroker {
         // refused for want of one does not count, and one refused by a rate limit keeps it.
         let window = caps::activation_window_ms(method);
         let no_activation = |window: u64| {
-            rpc_err(ErrorCode::Eperm, format!("`{method}` needs a user action of the plugin in the last {} s", window / 1000))
+            rpc_err(
+                ErrorCode::Eperm,
+                format!("`{method}` needs a user action of the plugin in the last {} s", window / 1000),
+            )
         };
         if let Some(window) = window {
             self.before_activation(call, method)?;

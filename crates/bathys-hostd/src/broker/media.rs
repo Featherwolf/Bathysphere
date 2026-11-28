@@ -41,8 +41,8 @@ use tokio::sync::{oneshot, Semaphore};
 use tokio::time::Instant;
 
 use bathys_media::client::{Encoded, MediaConfig, MediaError, MediaWorker};
-use bathys_proto::api::{MediaHealth, MediaState};
 use bathys_media::frame::{Format, Request};
+use bathys_proto::api::{MediaHealth, MediaState};
 use bathys_proto::manifest::MediaGroups;
 use bathys_proto::paths::Paths;
 
@@ -758,11 +758,11 @@ mod tests {
         let png = tiny_png(2, 2, [1, 2, 3, 255]);
         let srv = tls::serve(&["hasheous.org", "store.example.com"], move |t| match t {
             "/logo.png" | "/steam.png" => {
-                [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", png.len()).into_bytes(), png.clone()]
-                    .concat()
+                [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", png.len()).into_bytes(), png.clone()].concat()
             }
-            "/to-gated" => b"HTTP/1.1 302 Found\r\nLocation: https://hasheous.org/logo.png\r\nContent-Length: 0\r\n\r\n"
-                .to_vec(),
+            "/to-gated" => {
+                b"HTTP/1.1 302 Found\r\nLocation: https://hasheous.org/logo.png\r\nContent-Length: 0\r\n\r\n".to_vec()
+            }
             _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
         })
         .await;
@@ -774,8 +774,11 @@ mod tests {
         let env = Env::with_config(move |cfg| cfg.egress = egress);
         let c = env.call_ctx(GATED, &[]);
         let media = env.ctx.svc().media.clone();
-        let (gated, plain, via) =
-            ("https://hasheous.org/logo.png", "https://store.example.com/steam.png", "https://store.example.com/to-gated");
+        let (gated, plain, via) = (
+            "https://hasheous.org/logo.png",
+            "https://store.example.com/steam.png",
+            "https://store.example.com/to-gated",
+        );
         for u in [gated, plain, via] {
             env.sup.deliver(u, true);
         }
@@ -900,7 +903,8 @@ mod tests {
 
         let d = tempfile::tempdir().unwrap();
         let missing = d.path().join("missing");
-        let env = Env::with_config(|cfg| cfg.media = settings(missing.join("bathys-sandbox"), missing.join("media.wasm")));
+        let env =
+            Env::with_config(|cfg| cfg.media = settings(missing.join("bathys-sandbox"), missing.join("media.wasm")));
         let mut bus = env.ctx.subscribe("test");
         assert_eq!(env.ctx.svc().media.health().state, MediaState::Idle, "nothing started yet");
         let e = env.ctx.svc().media.reencode(tiny_png(1, 1, [0, 0, 0, 255]), ImageWant::Png).await.unwrap_err();
