@@ -2483,6 +2483,17 @@ function ip4(m,    o, n, i) {
   if (vline && !priv4(m)) return 0
   return 1
 }
+# Is the dotted quad between PRE and POST a whole token, the way bathys-proto reads one (a run of
+# digits and dots, its end dots left off)? No digit next to it, also past dots: "at 10.0.0.2."
+# and "host.10.0.0.5" hold one, "1.2.3.4.5" does not.
+function ip4_alone(pre, post,    i) {
+  i = length(pre)
+  while (i > 0 && substr(pre, i, 1) == ".") i--
+  if (i > 0 && substr(pre, i, 1) ~ /[0-9]/) return 0
+  i = 1
+  while (i <= length(post) && substr(post, i, 1) == ".") i++
+  return !(i <= length(post) && substr(post, i, 1) ~ /[0-9]/)
+}
 # Is this line about a version (SPEC 10.1)? In JSON its key is one of VERSION_KEYS (exactly); in
 # text the last word of its label (the words before its first colon) is one, in any case. A value
 # in a JSON array is never one.
@@ -2505,7 +2516,7 @@ function rx(s, re, tag, rep, bound,    out, m, b, a, ok) {
     m = substr(s, RSTART, RLENGTH); a = substr(s, RSTART + RLENGTH, 1)
     b = (RSTART > 1) ? substr(s, RSTART - 1, 1) : substr(out, length(out), 1)
     ok = !(bound != "" && (b ~ bound || a ~ bound))
-    if (ok && tag == "ip" && index(m, ".") > 0) ok = ip4(m)
+    if (ok && tag == "ip" && index(m, ".") > 0) ok = ip4_alone(out substr(s, 1, RSTART - 1), substr(s, RSTART + RLENGTH)) && ip4(m)
     if (!ok) { out = out substr(s, 1, RSTART); s = substr(s, RSTART + 1); continue }
     out = out substr(s, 1, RSTART - 1) rep; s = substr(s, RSTART + RLENGTH); cnt[tag]++
   }
@@ -2612,7 +2623,7 @@ BEGIN {
   line = rx(line, UUID, "uuid", "[uuid]", "")
   line = rx(line, EMAIL, "email", "[email]", "")
   vline = version_line(pre, line)
-  line = rx(line, IP4, "ip", "[ip]", "[0-9.]")
+  line = rx(line, IP4, "ip", "[ip]", "")
   line = rx(line, IP6F, "ip", "[ip]", "")
   line = rx(line, IP6C, "ip", "[ip]", "[0-9A-Fa-f:]")
   line = rx(line, HEX32, "hex", "[hex]", "[0-9A-Za-z]")

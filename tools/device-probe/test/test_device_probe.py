@@ -516,6 +516,8 @@ class Redaction(unittest.TestCase):
         "gamescope version: 192.168.7.7 and 10.4.4.4 and 100.64.0.9 and 169.254.3.3 and 172.16.9.9 go (private)",
         "build note: version 3.16.30.9 goes (the label decides, not the word)",
         "Package versions: steam 1.0.0.85-1 goes (only the keys of the list)",
+        "sentence: seen at 192.168.44.55. and at 8.8.4.4, then host.10.9.8.7 and ..10.9.8.6 (bathys-proto's tokens)",
+        "not addresses: 1.2.3.4..5 and 1.1.2.3.4 and 6.1.2.3.4-x",
         f"ipv6: {fixtures.IPV6} and 2001:db8:0:0:0:0:0:1 but keep ::1 and 12:34:56",
         "machine-id: 0123456789abcdef0123456789abcdef",
         "keep: VARIANT_ID=steamdeck, Steam Deck, steamdeck_stable, deck",
@@ -563,6 +565,7 @@ class Redaction(unittest.TestCase):
             "gamescope": {"version": "3.16.30.2", "kernel": "6.1.2.3", "clientBuild": "1.2.3.4",
                           "versionNote": "8.8.4.4", "lan": {"version": "192.168.5.5"}},
             "versions": ["1.0.0.85"],
+            "note": "connected to 192.168.44.56.",
             "zorbuser": "keys are never changed",
             "list": ["zorbs-deck", "Steam Deck"],
         }, indent=2) + "\n"
@@ -574,9 +577,10 @@ class Redaction(unittest.TestCase):
                         "hhd@zorbuser", fixtures.MAC, "AA-BB-CC-DD-EE-01", "zorbs-deck", "ZORBS-DECK", fixtures.UUID,
                         fixtures.EMAIL, fixtures.LAN_IP, fixtures.IPV6, "2001:db8", "0123456789abcdef0123456789abcdef",
                         "plain zorbuser word", "192.168.7.7", "10.4.4.4", "100.64.0.9", "169.254.3.3", "172.16.9.9",
-                        "3.16.30.9", "1.0.0.85"]:
+                        "3.16.30.9", "1.0.0.85", "192.168.44.55", "8.8.4.4", "10.9.8.7", "10.9.8.6"]:
                 self.assertNotIn(bad, t, f"{shell}: {bad!r} survived")
-            for keep in ["127.0.0.1", "0.0.0.0", "1.2.3.4.5", "3.16.30.2", "Kernel: 6.1.2.3", "::1", "12:34:56", "VARIANT_ID=steamdeck",
+            for keep in ["127.0.0.1", "0.0.0.0", "1.2.3.4.5", "1.2.3.4..5 and 1.1.2.3.4 and 6.1.2.3.4-x",
+                         "seen at [ip]. and at [ip], then host.[ip] and ..[ip] (", "3.16.30.2", "Kernel: 6.1.2.3", "::1", "12:34:56", "VARIANT_ID=steamdeck",
                          "Steam Deck", "steamdeck_stable", "/home/zorbuserx/keep", "~/.local/share/Steam",
                          "USER=<user>", "LOGNAME=<user>", "hhd@<user>.service", "[persona]", "[steamid]", "[mac]",
                          "[host]", "[uuid]", "[email]", "[ip]", "[hex]", "userdata/<account>", "[account]", "[user]"]:
@@ -591,6 +595,7 @@ class Redaction(unittest.TestCase):
             self.assertEqual(j["gamescope"], {"version": "3.16.30.2", "kernel": "6.1.2.3", "clientBuild": "1.2.3.4",
                                               "versionNote": "[ip]", "lan": {"version": "[ip]"}})
             self.assertEqual(j["versions"], ["[ip]"])
+            self.assertEqual(j["note"], "connected to [ip].")  # an address that ends a sentence
             self.assertIn("zorbuser", j)  # keys are left alone
             self.assertEqual(j["list"], ["[host]", "Steam Deck"])
             counts = dict(line.split() for line in out["counts"].split("\n") if line)

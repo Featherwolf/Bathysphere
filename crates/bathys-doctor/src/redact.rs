@@ -498,38 +498,43 @@ impl Redactor {
         })
     }
 
+    /// A dotted quad the way [`bathys_proto::doctor::privacy_issues`] reads one: a run of digits
+    /// and dots with the dots at its ends left off (`at 10.0.0.2.` and `host.10.0.0.5` hold
+    /// one), with exactly four parts of 1 to 3 digits, each at most 255.
     fn ipv4(&mut self, s: &str, versionish: bool) -> String {
         self.scan(s, "ip", "[ip]", |b, i| {
-            if i > 0 && (b[i - 1].is_ascii_digit() || b[i - 1] == b'.') {
+            if !b[i].is_ascii_digit() {
                 return None;
             }
-            let mut j = i;
-            let mut parts = Vec::new();
-            for k in 0..4 {
-                let n = b[j..].iter().take_while(|c| c.is_ascii_digit()).count();
-                if n == 0 || n > 3 {
-                    return None;
-                }
-                parts.push(std::str::from_utf8(&b[j..j + n]).ok()?.parse::<u16>().ok()?);
-                j += n;
-                if k < 3 {
-                    if b.get(j) != Some(&b'.') {
-                        return None;
-                    }
-                    j += 1;
-                }
+            // Only dots may stand between the start of the run and here.
+            let mut k = i;
+            while k > 0 && b[k - 1] == b'.' {
+                k -= 1;
             }
-            if b.get(j).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
+            if k > 0 && b[k - 1].is_ascii_digit() {
                 return None;
             }
-            if parts.iter().any(|p| *p > 255) || parts == [127, 0, 0, 1] || parts == [0, 0, 0, 0] {
+            let mut end = i;
+            while end < b.len() && (b[end].is_ascii_digit() || b[end] == b'.') {
+                end += 1;
+            }
+            while b[end - 1] == b'.' {
+                end -= 1;
+            }
+            let core = std::str::from_utf8(&b[i..end]).ok()?;
+            let parts: Vec<&str> = core.split('.').collect();
+            if parts.len() != 4 || parts.iter().any(|p| p.is_empty() || p.len() > 3) {
                 return None;
             }
-            let quad = [parts[0] as u8, parts[1] as u8, parts[2] as u8, parts[3] as u8];
+            let nums: Vec<u16> = parts.iter().map(|p| p.parse::<u16>().ok()).collect::<Option<_>>()?;
+            if nums.iter().any(|n| *n > 255) || core == "127.0.0.1" || core == "0.0.0.0" {
+                return None;
+            }
+            let quad = [nums[0] as u8, nums[1] as u8, nums[2] as u8, nums[3] as u8];
             if versionish && !is_private_ipv4(quad) {
                 return None;
             }
-            Some(j - i)
+            Some(end - i)
         })
     }
 
@@ -667,6 +672,57 @@ mod tests {
         assert_eq!(r.line("by Z\u{f6}rblax \u{dc}nicode!", false), "by [persona]!");
         assert_eq!(r.line("by Z?rblax ?nicode!", false), "by [persona]!");
         assert_eq!(r.line("by Z??rblax ??nicode!", false), "by [persona]!");
+    }
+
+    #[test]
+    fn addresses_next_to_dots_are_tokens_as_proto_reads_them() {
+        // bathys-proto reads a dotted quad as a run of digits and dots with the dots at its ends
+        // trimmed, so an address at the end of a sentence, or after a dot, is an address there.
+        let mut r = Redactor::with_words(&[]);
+        assert_eq!(r.line("seen at 192.168.1.20.", false), "seen at [ip].");
+        assert_eq!(r.line("seen at 8.8.4.4... then", false), "seen at [ip]... then");
+        assert_eq!(r.line("host.10.0.0.5 and ..10.0.0.6", false), "host.[ip] and ..[ip]");
+        assert_eq!(r.line("127.000.0.1 is not 127.0.0.1", false), "[ip] is not 127.0.0.1");
+        assert_eq!(r.line("gamescope 3.16.30.2.", true), "gamescope 3.16.30.2.", "a version stays");
+        assert_eq!(r.line("at 10.1.2.3.", true), "at [ip].", "a private one never");
+        // Still not addresses: more than four parts, or digits beyond the dots.
+        for keep in ["1.2.3.4.5", "1.2.3.4..5", "1.1.2.3.4", "v1.2.3.4.5.", "6.1.2.3.4-x"] {
+            assert_eq!(r.line(keep, false), keep);
+        }
+        let mut v = serde_json::json!({"note": "connected to 192.168.1.20.", "seen": ".8.8.4.4", "version": "3.16.30.2."});
+        r.json(&mut v);
+        assert_eq!(v, serde_json::json!({"note": "connected to [ip].", "seen": ".[ip]", "version": "3.16.30.2."}));
+        assert_eq!(bathys_proto::doctor::privacy_issues(&v, false), Vec::<String>::new());
+        let t = r.text("gateway: 8.8.4.4.\nKernel: 6.1.2.3.\n");
+        assert_eq!(t, "gateway: [ip].\nKernel: 6.1.2.3.\n");
+    }
+
+    #[test]
+    fn nothing_redacted_is_an_address_to_proto() {
+        // Strings of digits, dots and a few separators: after the redaction, the privacy check
+        // finds no address, under a version key or not.
+        let mut r = Redactor::with_words(&[]);
+        let alphabet = b"0123456789.....1.2.25 :-ax";
+        let mut seed = 0x2545_f491_u32;
+        for _ in 0..30_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let len = 4 + (seed % 22) as usize;
+            let s: String = (0..len)
+                .map(|k| {
+                    let x = seed.rotate_left(k as u32 * 5).wrapping_mul(2_654_435_761);
+                    alphabet[(x >> 7) as usize % alphabet.len()] as char
+                })
+                .collect();
+            let mut v = serde_json::json!({"note": s, "version": s, "device": {"packages": {"p": s}}});
+            r.json(&mut v);
+            let found: Vec<String> = bathys_proto::doctor::privacy_issues(&v, false)
+                .into_iter()
+                .filter(|p| p.contains("IP address"))
+                .collect();
+            assert!(found.is_empty(), "{s:?} -> {v} : {found:?}");
+        }
     }
 
     #[test]
