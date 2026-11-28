@@ -1,0 +1,4698 @@
+{
+ "schema": "bathysphere.l3-replay/1",
+ "generator": {
+  "name": "bathys_compat",
+  "version": "1.0.0"
+ },
+ "builds": [
+  {
+   "id": "f8303b0c",
+   "commit": "f8303b0c77ec9ae70b7685fb32b3dcea19b2b595",
+   "date": "2025-11-26T00:09:23+00:00",
+   "clstamp": "10265914",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 27387577,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "5735497c",
+   "commit": "5735497cc721bf6ae954205d86629259cec6d0ba",
+   "date": "2025-11-29T00:06:38+00:00",
+   "clstamp": "10272347",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 27388031,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "5667ba9d",
+   "commit": "5667ba9d22351bd30bc764b2b1e5105f0e95d064",
+   "date": "2025-12-02T00:06:34+00:00",
+   "clstamp": "10275519",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 27388237,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "2c399631",
+   "commit": "2c399631a16405267eaccc291401168d1c81a6fb",
+   "date": "2025-12-03T02:08:19+00:00",
+   "clstamp": "10280331",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27416045,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "c47a57f7",
+   "commit": "c47a57f7e26bb9fb12fe04ca54c407330806f197",
+   "date": "2025-12-05T02:06:33+00:00",
+   "clstamp": "10288224",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27425526,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "e20fa3d3",
+   "commit": "e20fa3d3f8a50b03b3540f2948edb292ce0850fd",
+   "date": "2025-12-16T20:07:53+00:00",
+   "clstamp": "10321015",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27535816,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "116341cf",
+   "commit": "116341cf6e2ec957db26c38702a2041670f12d55",
+   "date": "2025-12-17T01:06:33+00:00",
+   "clstamp": "10322314",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27540285,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "c0519982",
+   "commit": "c051998250d77e64de27f4586a0f1c1212f68846",
+   "date": "2025-12-18T23:13:39+00:00",
+   "clstamp": "10328877",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27437738,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "b3dedbfd",
+   "commit": "b3dedbfd8e20f8c98b762b645971aef3892a37db",
+   "date": "2025-12-19T21:06:31+00:00",
+   "clstamp": "10331538",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 2,
+   "js_bytes": 27438436,
+   "missing_files": 8,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "f4ede9ba",
+   "commit": "f4ede9ba95cd018bac568dfc759017317e777689",
+   "date": "2025-12-20T02:08:17+00:00",
+   "clstamp": "10332729",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27438732,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "c99ddfa0",
+   "commit": "c99ddfa01da987d09e968ef0e4218b2f40d6e391",
+   "date": "2025-12-25T01:34:34+00:00",
+   "clstamp": "10335774",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 10,
+   "js_bytes": 27441674,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "72771de8",
+   "commit": "72771de813fbfe009b85a4b16ec437553b3a5c00",
+   "date": "2025-12-31T02:06:36+00:00",
+   "clstamp": "10339929",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 10,
+   "js_bytes": 27445489,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "097c8890",
+   "commit": "097c889019ac1f4b2a24753040e7b2eebf1d2ae6",
+   "date": "2026-01-09T00:06:40+00:00",
+   "clstamp": "10352188",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 10,
+   "js_bytes": 27454129,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "6420b76f",
+   "commit": "6420b76f1dedadac59d0c8efd3f3122c0e0914ed",
+   "date": "2026-01-15T05:06:35+00:00",
+   "clstamp": "10367629",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27463857,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "142f142f",
+   "commit": "142f142f23d13af5d2863b70518df1dd1f7ccdd1",
+   "date": "2026-01-16T02:06:33+00:00",
+   "clstamp": "10370054",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27465994,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3ae74d02",
+   "commit": "3ae74d027519234384d2f29a45d7d13ac5acd459",
+   "date": "2026-01-17T03:07:02+00:00",
+   "clstamp": "10374260",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27471566,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "dd480b19",
+   "commit": "dd480b19c2f9cef8120e6347ca3146c6882a33de",
+   "date": "2026-01-20T01:06:38+00:00",
+   "clstamp": "10375301",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27474770,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "2f101dc7",
+   "commit": "2f101dc7652cf5753f4da88d93fe8b2e311b1589",
+   "date": "2026-01-21T00:08:50+00:00",
+   "clstamp": "10379850",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27486541,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "fda6a2a7",
+   "commit": "fda6a2a7994d72057e4fcc2d1a142eb22c6d1589",
+   "date": "2026-01-21T21:06:29+00:00",
+   "clstamp": "10385587",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 9,
+   "js_bytes": 27486668,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "0f051e70",
+   "commit": "0f051e70c72f563daece40dba155d25f1948c459",
+   "date": "2026-01-27T02:07:16+00:00",
+   "clstamp": "10397577",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27662763,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "62869c37",
+   "commit": "62869c37d5c6e1ce6ed284bdd3de1ca5ad238710",
+   "date": "2026-01-31T02:06:37+00:00",
+   "clstamp": "10416591",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 27691207,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "4550fd66",
+   "commit": "4550fd66ed1ab4be6e63d5547c6b19b6b43d17a0",
+   "date": "2026-02-06T00:07:42+00:00",
+   "clstamp": "10428675",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27768951,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "c534c249",
+   "commit": "c534c24961ee1a64ac8174ab67e15a1d8aee352a",
+   "date": "2026-02-11T04:06:35+00:00",
+   "clstamp": "10442474",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27769733,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "f60c5a5a",
+   "commit": "f60c5a5a16fc8a49ceff9c2c842cca190ef68b17",
+   "date": "2026-02-13T02:08:19+00:00",
+   "clstamp": "10448825",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27788667,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "5ad15964",
+   "commit": "5ad15964d5b28d361976af87bda46d3695a5fca3",
+   "date": "2026-02-14T02:06:43+00:00",
+   "clstamp": "10450452",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27779678,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "19ba27e5",
+   "commit": "19ba27e507df353f9271edef17232d415ddac515",
+   "date": "2026-02-25T01:07:42+00:00",
+   "clstamp": "10473630",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 27888348,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "891b13a3",
+   "commit": "891b13a35626b9cb423c9d853a13decf8637c544",
+   "date": "2026-02-27T04:06:39+00:00",
+   "clstamp": "10481922",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 27888348,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "6134769c",
+   "commit": "6134769ce35832be53a5750be903d7c2028374ea",
+   "date": "2026-03-03T03:07:12+00:00",
+   "clstamp": "10483172",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 27888423,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "92176784",
+   "commit": "9217678490a2eb1693d0ca43768ffd13d5c511af",
+   "date": "2026-03-05T06:06:39+00:00",
+   "clstamp": "10496599",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27891415,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "e399d6ff",
+   "commit": "e399d6ff78afff53aff4a9ec403ac27bb9a679e5",
+   "date": "2026-03-07T06:06:50+00:00",
+   "clstamp": "10505001",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 2,
+   "js_bytes": 27899664,
+   "missing_files": 8,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "4e8a88ed",
+   "commit": "4e8a88eddc727216ee276e1bb3d1ad091ba7858d",
+   "date": "2026-03-10T01:07:14+00:00",
+   "clstamp": "10508970",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 2,
+   "js_bytes": 27899664,
+   "missing_files": 8,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "60a1d5df",
+   "commit": "60a1d5df8d41358af309ea08d25b5c0e913cd380",
+   "date": "2026-03-10T19:06:41+00:00",
+   "clstamp": "10511022",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27899916,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3f1e9aae",
+   "commit": "3f1e9aae4e0e9e552dfc7819b42d70f80aa74953",
+   "date": "2026-03-11T23:06:45+00:00",
+   "clstamp": "10515066",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 2,
+   "js_bytes": 27899959,
+   "missing_files": 8,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ddf1a78a",
+   "commit": "ddf1a78a2420c865dd99220e752f279253ccbaa4",
+   "date": "2026-03-13T19:34:57+00:00",
+   "clstamp": "10520954",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 27899913,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "cc9a259a",
+   "commit": "cc9a259a7148169daf5929e809881c357e62c372",
+   "date": "2026-03-20T02:31:01+00:00",
+   "clstamp": "10538461",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 6,
+   "js_bytes": 28196072,
+   "missing_files": 4,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "29f8d5c9",
+   "commit": "29f8d5c9a5c3cb1c72eb26e36f2eafabeec81192",
+   "date": "2026-03-24T01:22:04+00:00",
+   "clstamp": "10546225",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 3,
+   "js_bytes": 28292861,
+   "missing_files": 7,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "7a3f765c",
+   "commit": "7a3f765ce15ab5a48904e8246f3bab13729b8e33",
+   "date": "2026-03-26T03:46:29+00:00",
+   "clstamp": "10554822",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28297746,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a80ff4ad",
+   "commit": "a80ff4ad3de75de033f34c07c80cf8a91b479e5b",
+   "date": "2026-03-27T05:32:18+00:00",
+   "clstamp": "10557221",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28298815,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ed492d68",
+   "commit": "ed492d683254ea44691b9e9bc7eb7e1e6aa124e0",
+   "date": "2026-04-02T00:50:35+00:00",
+   "clstamp": "10572858",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28350354,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "e7812d38",
+   "commit": "e7812d38346062cadb31283d8514927fa37c225f",
+   "date": "2026-04-03T00:45:23+00:00",
+   "clstamp": "10576194",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28363774,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "085dc629",
+   "commit": "085dc62985a75858a4cdec0324ea0447da615e07",
+   "date": "2026-04-07T03:47:53+00:00",
+   "clstamp": "10580514",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28387087,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "0b5a0a37",
+   "commit": "0b5a0a37fc96150b6cfacbfe77f23d30f8383e39",
+   "date": "2026-04-08T00:07:15+00:00",
+   "clstamp": "10582820",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28406140,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a132d27c",
+   "commit": "a132d27c8e3d9ea428a995827ac6ca8dc6af08c6",
+   "date": "2026-04-09T01:33:59+00:00",
+   "clstamp": "10585181",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28396155,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "dd662a80",
+   "commit": "dd662a808ec95b69e5959544326481e7c4360b88",
+   "date": "2026-04-11T00:25:22+00:00",
+   "clstamp": "10588915",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28394112,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3d319914",
+   "commit": "3d319914c0f7ba123f923d6d81cb01a806feaf3e",
+   "date": "2026-04-17T04:02:17+00:00",
+   "clstamp": "10596293",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28393482,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "7306d3fb",
+   "commit": "7306d3fb804bcbcc55d184cd7e83b8db82d3e489",
+   "date": "2026-04-21T00:16:55+00:00",
+   "clstamp": "10599777",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28396378,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "6f373081",
+   "commit": "6f3730812f44436aeae424aa98e2e006d00e4c79",
+   "date": "2026-04-21T23:33:28+00:00",
+   "clstamp": "10604413",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28396668,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "d0def659",
+   "commit": "d0def659e70cf8df4f76679f29bc7060ceb2ff4f",
+   "date": "2026-04-25T03:51:14+00:00",
+   "clstamp": "10613780",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28411150,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "03583799",
+   "commit": "03583799837a5dcf031124aa2683df561b38b19a",
+   "date": "2026-04-28T04:32:09+00:00",
+   "clstamp": "10618182",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28412423,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "b9766fad",
+   "commit": "b9766fadd33a819ba76cdb3402412fd5fa39fa17",
+   "date": "2026-04-28T21:58:36+00:00",
+   "clstamp": "10620104",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28412879,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "79adf888",
+   "commit": "79adf888dd8e2de5e83fe7afed1d21810a2b65cf",
+   "date": "2026-04-30T04:29:55+00:00",
+   "clstamp": "10623317",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28422310,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "0422e110",
+   "commit": "0422e11047c886533ef9d44e390a1f3799f94c3d",
+   "date": "2026-05-01T04:45:58+00:00",
+   "clstamp": "10626862",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28425856,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ba414b25",
+   "commit": "ba414b256ec6064aa4d7f49538ed10e0fc0651d2",
+   "date": "2026-05-02T04:17:01+00:00",
+   "clstamp": "10630932",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28425748,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3f87fb90",
+   "commit": "3f87fb90d396d9f286c6b10f8660c3f222f4efa3",
+   "date": "2026-05-04T19:16:23+00:00",
+   "clstamp": "10632637",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28427595,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "317206c1",
+   "commit": "317206c1b2e05532dc870f6a8105ebee8563e7f7",
+   "date": "2026-05-07T03:53:21+00:00",
+   "clstamp": "10639469",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28428518,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "845da3c7",
+   "commit": "845da3c76ce03f23dadcded5e0af4eb7500f1fcb",
+   "date": "2026-05-08T22:46:34+00:00",
+   "clstamp": "10643595",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28428751,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "e13adfc5",
+   "commit": "e13adfc596d92cea6ff41f26a69d925c35848428",
+   "date": "2026-05-09T04:22:43+00:00",
+   "clstamp": "10644581",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28429428,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "6d4360f3",
+   "commit": "6d4360f3eb5ba8bdb0f5385f7e325ba8a250631e",
+   "date": "2026-05-12T04:34:49+00:00",
+   "clstamp": "10648358",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28431048,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "bd361a0d",
+   "commit": "bd361a0d99a32f83b56d008c02e4263675889dd5",
+   "date": "2026-05-13T20:30:24+00:00",
+   "clstamp": "10653520",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28894815,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "021f13db",
+   "commit": "021f13db2ef52be2903cb5f8714c7e45998838d8",
+   "date": "2026-05-15T01:39:18+00:00",
+   "clstamp": "10658227",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28895336,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "332904bc",
+   "commit": "332904bcc7833628a7578545ddc84e91233524b8",
+   "date": "2026-05-19T02:28:38+00:00",
+   "clstamp": "10666857",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28897764,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "58be7d75",
+   "commit": "58be7d755dfc4082119b8990721b68fa1c849c85",
+   "date": "2026-05-21T20:24:26+00:00",
+   "clstamp": "10673661",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28897985,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ea5980e5",
+   "commit": "ea5980e504116f5378dda300a329edac38f83e2b",
+   "date": "2026-05-22T22:23:12+00:00",
+   "clstamp": "10679237",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28903099,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "51e262b9",
+   "commit": "51e262b9af54d26f183b0e113ef7e1dc4449a673",
+   "date": "2026-05-27T01:22:52+00:00",
+   "clstamp": "10685090",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28903197,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ce1401b7",
+   "commit": "ce1401b770d2221a2487a9936be379ae39ce7994",
+   "date": "2026-05-27T22:57:30+00:00",
+   "clstamp": "10688737",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28903399,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "01bf1e6b",
+   "commit": "01bf1e6bc3bdf2653eaa79547c79a1f1fbf765db",
+   "date": "2026-05-29T05:08:22+00:00",
+   "clstamp": "10693665",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 9,
+   "js_bytes": 28908198,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "555d8163",
+   "commit": "555d8163c33b92e5a785424069bb7ccc3f180b6d",
+   "date": "2026-05-30T02:25:43+00:00",
+   "clstamp": "10696456",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28909018,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "9eac8a81",
+   "commit": "9eac8a81aab1b55881248bed10c28bf6c329f931",
+   "date": "2026-06-01T23:25:17+00:00",
+   "clstamp": "10699890",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 28909014,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "44f37550",
+   "commit": "44f3755054c9c3ea1258ed5e07429db0d56d71aa",
+   "date": "2026-06-05T02:26:40+00:00",
+   "clstamp": "10710793",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29290663,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "53132b27",
+   "commit": "53132b27ce0de471960243abf3f92e25808ed8dc",
+   "date": "2026-06-06T01:33:08+00:00",
+   "clstamp": "10716098",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29299185,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "b850a669",
+   "commit": "b850a6699d19fc553a8a07be29feb4db88d398e8",
+   "date": "2026-06-09T01:56:20+00:00",
+   "clstamp": "10718869",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29299232,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "24407eba",
+   "commit": "24407ebabdfa366d4c8cd470d38dd383d0629352",
+   "date": "2026-06-11T02:01:51+00:00",
+   "clstamp": "10727820",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29333011,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "dd604cc7",
+   "commit": "dd604cc74d5bbea3d6781ff8a513b364f8ad9fbe",
+   "date": "2026-06-12T23:09:55+00:00",
+   "clstamp": "10735059",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29335022,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "d8c88a28",
+   "commit": "d8c88a286f382752aa90b7dd5a9aa057db78a077",
+   "date": "2026-06-19T23:33:59+00:00",
+   "clstamp": "10757734",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 8,
+   "js_bytes": 29175020,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 22,
+     "ambiguous": 0,
+     "missing": 2,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 19,
+     "ambiguous": 0,
+     "missing": 5,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "53f7c565",
+   "commit": "53f7c5657e7e2ee0b36429061ab82763a168b5bf",
+   "date": "2026-06-23T20:54:45+00:00",
+   "clstamp": "10765843",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 29172375,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "8dadd688",
+   "commit": "8dadd688e7c5b7ec08e73095ebd79afd4fdfee18",
+   "date": "2026-06-25T02:29:29+00:00",
+   "clstamp": "10771855",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 29172428,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "34571aa4",
+   "commit": "34571aa4474c414fcc3fca89cd87b876f0b8643d",
+   "date": "2026-06-26T02:41:39+00:00",
+   "clstamp": "10776939",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 19,
+   "css_files": 10,
+   "js_bytes": 29172625,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "e55ec259",
+   "commit": "e55ec2599bca1a7fd7bc22c5283d15cd0d1ac430",
+   "date": "2026-07-02T00:41:39+00:00",
+   "clstamp": "10792670",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29313217,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "17c15d16",
+   "commit": "17c15d162dbb19ea40d0ae757401323edfe2fec8",
+   "date": "2026-07-02T22:21:06+00:00",
+   "clstamp": "10795000",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29315782,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "aa5cf61a",
+   "commit": "aa5cf61af766cdd201ce716da941477f28fef4a8",
+   "date": "2026-07-07T00:59:15+00:00",
+   "clstamp": "10798853",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29315763,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "8ee99c97",
+   "commit": "8ee99c97e529aaedde113faa5e1dcd213a99d95b",
+   "date": "2026-07-09T02:11:11+00:00",
+   "clstamp": "10809994",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29321790,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "292afdbd",
+   "commit": "292afdbd449f44b4988e5c0423d90bf1c564ad7c",
+   "date": "2026-07-10T22:51:13+00:00",
+   "clstamp": "10815360",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29353713,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "92ed31fd",
+   "commit": "92ed31fd62fac51f48c2ba0a695ac7314d53fc0e",
+   "date": "2026-07-14T19:31:34+00:00",
+   "clstamp": "10820650",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29359068,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "873b890b",
+   "commit": "873b890b8b945667f68ef58aca4a59d4ff5e9e4c",
+   "date": "2026-07-15T22:56:39+00:00",
+   "clstamp": "10825840",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29361779,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a008171c",
+   "commit": "a008171cbdabe06888f807a82d130e526535c224",
+   "date": "2026-07-21T01:11:32+00:00",
+   "clstamp": "10837459",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29363062,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "385fcd8b",
+   "commit": "385fcd8b09e17036d02b46566805e2de9186d0f5",
+   "date": "2026-07-21T22:50:21+00:00",
+   "clstamp": "10840511",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 8,
+   "js_bytes": 29363104,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "2cd20e8c",
+   "commit": "2cd20e8c0fd1c95c00634f8d49b8095343bd288d",
+   "date": "2026-07-24T23:42:25+00:00",
+   "clstamp": "10852122",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 9,
+   "js_bytes": 29474691,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "7f18fd1a",
+   "commit": "7f18fd1a71fac89dac6aea195cf2cb0c5c1a7740",
+   "date": "2026-07-29T19:18:37+00:00",
+   "clstamp": "10864582",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 29483205,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ccc6860d",
+   "commit": "ccc6860d6e8a7217b07f54db4f288de74743432f",
+   "date": "2026-08-06T02:23:24+00:00",
+   "clstamp": "10887002",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 29492572,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "71184c2f",
+   "commit": "71184c2f87a61d63bf2330ef605b5b332607b3ac",
+   "date": "2026-08-07T23:14:05+00:00",
+   "clstamp": "10888341",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 29492677,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "52f0aa0f",
+   "commit": "52f0aa0fa07d55100a97e7582bdf9e5609a4206e",
+   "date": "2026-08-12T00:15:45+00:00",
+   "clstamp": "10902039",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 9,
+   "js_bytes": 29504038,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "85337b02",
+   "commit": "85337b023f5324f02059e8abb93e64f090631076",
+   "date": "2026-08-13T23:44:22+00:00",
+   "clstamp": "10908584",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 9,
+   "js_bytes": 29504412,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "263a8f34",
+   "commit": "263a8f34daf2275490e62c7be021353c58ef1322",
+   "date": "2026-08-19T01:37:30+00:00",
+   "clstamp": "10921138",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 9,
+   "js_bytes": 29513215,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "4440557e",
+   "commit": "4440557e65a0e4cc7dd0cdd4c4c2b0f463b07971",
+   "date": "2026-08-27T01:48:16+00:00",
+   "clstamp": "10938119",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 9,
+   "js_bytes": 29513762,
+   "missing_files": 1,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "2bf6479c",
+   "commit": "2bf6479ce4863449e89db0587181da95ea7abc3a",
+   "date": "2026-08-31T22:14:14+00:00",
+   "clstamp": "10952648",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 10,
+   "js_bytes": 29530333,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "d174309a",
+   "commit": "d174309ad45eec0f2adf607498ef4ead29383d49",
+   "date": "2026-09-01T21:33:26+00:00",
+   "clstamp": "10956954",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 14,
+   "css_files": 9,
+   "js_bytes": 27176008,
+   "missing_files": 3,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 15,
+     "ambiguous": 0,
+     "missing": 9,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "bbc717da",
+   "commit": "bbc717da8ddd35ac9a091eb87664ae06d64c7145",
+   "date": "2026-09-06T11:34:50+00:00",
+   "clstamp": "10971728",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 11,
+   "css_files": 8,
+   "js_bytes": 27034336,
+   "missing_files": 7,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 18,
+     "ambiguous": 0,
+     "missing": 6,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 15,
+     "ambiguous": 0,
+     "missing": 9,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "ace2c548",
+   "commit": "ace2c5488e0436883cae420e183dc1d6b50256f4",
+   "date": "2026-09-09T23:43:43+00:00",
+   "clstamp": "10978408",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 8,
+   "css_files": 10,
+   "js_bytes": 33015961,
+   "missing_files": 199,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "8e6d608a",
+   "commit": "8e6d608a06315a732c0122c940b232ef558a329e",
+   "date": "2026-09-11T01:15:22+00:00",
+   "clstamp": "10986482",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 8,
+   "css_files": 10,
+   "js_bytes": 33049748,
+   "missing_files": 10,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "c1b61d3e",
+   "commit": "c1b61d3e832e32fb17cb916421d6ac79b07b36f8",
+   "date": "2026-09-17T01:19:47+00:00",
+   "clstamp": "11006468",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 8,
+   "css_files": 10,
+   "js_bytes": 33056407,
+   "missing_files": 10,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 23,
+     "ambiguous": 0,
+     "missing": 1,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 20,
+     "ambiguous": 0,
+     "missing": 4,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "894b4310",
+   "commit": "894b43106c55a762bfe1248fd8fb5a7543454ea2",
+   "date": "2026-09-19T02:07:59+00:00",
+   "clstamp": "11016093",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 6,
+   "css_files": 10,
+   "js_bytes": 5306306,
+   "missing_files": 12,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "305120f3",
+   "commit": "305120f316b2cf80a99adb664f1dd1c239884da0",
+   "date": "2026-09-22T05:37:25+00:00",
+   "clstamp": "11021768",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 6,
+   "css_files": 10,
+   "js_bytes": 5306306,
+   "missing_files": 12,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "b38e5676",
+   "commit": "b38e567606899f51c901853566ba157e6f341eec",
+   "date": "2026-09-23T05:25:47+00:00",
+   "clstamp": "11024683",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 6,
+   "css_files": 10,
+   "js_bytes": 5306306,
+   "missing_files": 12,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "9f628e5a",
+   "commit": "9f628e5a491ea55b9872c8beffdcc3ba637235fa",
+   "date": "2026-09-26T05:44:40+00:00",
+   "clstamp": "11040781",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 6,
+   "css_files": 11,
+   "js_bytes": 5306306,
+   "missing_files": 11,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "82f6831a",
+   "commit": "82f6831a5453b2474fc00190f1733b3855c19d14",
+   "date": "2026-09-27T21:55:23+00:00",
+   "clstamp": "11042841",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 17,
+   "css_files": 11,
+   "js_bytes": 34828970,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "d0fa0890",
+   "commit": "d0fa089083418cec2de8f25b95ca5d60cf44b451",
+   "date": "2026-09-30T00:55:28+00:00",
+   "clstamp": "11056303",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34834995,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3dd6737b",
+   "commit": "3dd6737b71eac0765e0ee8898298c7259e334620",
+   "date": "2026-10-02T02:38:45+00:00",
+   "clstamp": "11070472",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34838169,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "641b4e0b",
+   "commit": "641b4e0b05fc99d0b1966a502d84c5cf72120fc9",
+   "date": "2026-10-06T07:02:47+00:00",
+   "clstamp": "11085805",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34845557,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a49f7860",
+   "commit": "a49f786070d7878cb1ff780412fdaa34f292042a",
+   "date": "2026-10-08T01:30:47+00:00",
+   "clstamp": "11101041",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34862324,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a3f88941",
+   "commit": "a3f889419cd74e3691246819ef579186933442cd",
+   "date": "2026-10-10T01:27:12+00:00",
+   "clstamp": "11113017",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34888769,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "8e29d23f",
+   "commit": "8e29d23f08f89de4edfa5b4ed41fc2958d81658d",
+   "date": "2026-10-11T13:50:28+00:00",
+   "clstamp": "11115265",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34901838,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "488db2da",
+   "commit": "488db2daf981a8f1450022e77a08fb06c39581e4",
+   "date": "2026-10-13T03:16:21+00:00",
+   "clstamp": "11118705",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34905346,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "d27073ee",
+   "commit": "d27073ee22290c17a792ffa02647587263878253",
+   "date": "2026-10-13T20:57:14+00:00",
+   "clstamp": "11123049",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34906095,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a8aa6f6b",
+   "commit": "a8aa6f6beff6c3545fff0a2bbcd469351f2cf867",
+   "date": "2026-10-16T00:03:00+00:00",
+   "clstamp": "11127589",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 16,
+   "css_files": 11,
+   "js_bytes": 34906140,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "6b7154d1",
+   "commit": "6b7154d1abaf484f6ef181fb4ecd2bb3cc7d3c82",
+   "date": "2026-10-17T03:28:39+00:00",
+   "clstamp": "11140839",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 50,
+   "css_files": 13,
+   "js_bytes": 35247971,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "3ee5e72b",
+   "commit": "3ee5e72be8d4d4f5ab586407d8ab1766d53d3d4c",
+   "date": "2026-10-22T00:22:35+00:00",
+   "clstamp": "11157609",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 50,
+   "css_files": 13,
+   "js_bytes": 35260312,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "62654313",
+   "commit": "62654313d55da571ce3d92871f18dcb98acdaf65",
+   "date": "2026-10-23T05:30:16+00:00",
+   "clstamp": "11162179",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 47,
+   "css_files": 13,
+   "js_bytes": 6196315,
+   "missing_files": 3,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "845c6b4a",
+   "commit": "845c6b4a3efbe023ac639dfe1c4ec1b915c818ab",
+   "date": "2026-10-27T00:03:13+00:00",
+   "clstamp": "11171946",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 47,
+   "css_files": 13,
+   "js_bytes": 6198569,
+   "missing_files": 3,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "16135065",
+   "commit": "16135065cd78f5a14ad9e424f0ee184709d0df3b",
+   "date": "2026-10-29T01:29:06+00:00",
+   "clstamp": "11182608",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "css_files": 13,
+   "js_bytes": 35295355,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "9ef4b790",
+   "commit": "9ef4b7907e0c6f9f4bcdb24d32c43c02afd7a381",
+   "date": "2026-11-03T22:15:24+00:00",
+   "clstamp": "11201321",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "css_files": 13,
+   "js_bytes": 35311611,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "52662a71",
+   "commit": "52662a71a942d4a1bb77d1b5eae4b98aa7267fb7",
+   "date": "2026-11-06T00:35:59+00:00",
+   "clstamp": "11211113",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 46,
+   "css_files": 12,
+   "js_bytes": 6068595,
+   "missing_files": 4,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 5,
+     "ambiguous": 0,
+     "missing": 18,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "6e003e6f",
+   "commit": "6e003e6f4622d148dd056cbf093880c77b5c2edd",
+   "date": "2026-11-07T02:34:14+00:00",
+   "clstamp": "11216018",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 47,
+   "css_files": 13,
+   "js_bytes": 6198569,
+   "missing_files": 2,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 6,
+     "ambiguous": 0,
+     "missing": 17,
+     "blocked": 1
+    }
+   }
+  },
+  {
+   "id": "c7c35348",
+   "commit": "c7c35348089221144786ea833c6be1509df9e01b",
+   "date": "2026-11-07T23:34:37+00:00",
+   "clstamp": "11217542",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "css_files": 13,
+   "js_bytes": 35319818,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "9ca4ae3e",
+   "commit": "9ca4ae3e9ae9b440b592999b51f2c0f6bb1fed00",
+   "date": "2026-11-10T01:12:52+00:00",
+   "clstamp": "11221496",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "css_files": 13,
+   "js_bytes": 36277464,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "7857b7d4",
+   "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+   "date": "2026-11-12T09:27:08+00:00",
+   "clstamp": "11229305",
+   "source": "steamtracking",
+   "bundler": "webpack",
+   "js_files": 49,
+   "css_files": 13,
+   "js_bytes": 36278889,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "a1743f64",
+   "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+   "date": "2026-11-19T01:21:27+00:00",
+   "clstamp": "11255874",
+   "source": "steamtracking",
+   "bundler": "vite",
+   "js_files": 490,
+   "css_files": 31,
+   "js_bytes": 111219093,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    }
+   }
+  },
+  {
+   "id": "eadba96c",
+   "commit": "eadba96ce7ebbf78f2932ade104b968595ca8543",
+   "date": "2026-11-25T10:40:26+00:00",
+   "clstamp": "11272995",
+   "source": "steamtracking",
+   "bundler": "vite",
+   "js_files": 73,
+   "css_files": 31,
+   "js_bytes": 22731423,
+   "missing_files": 0,
+   "packs": {
+    "steamui-webpack": {
+     "applies": false,
+     "ok": false,
+     "resolved": 21,
+     "ambiguous": 0,
+     "missing": 3,
+     "blocked": 0
+    },
+    "steamui-vite": {
+     "applies": true,
+     "ok": true,
+     "resolved": 24,
+     "ambiguous": 0,
+     "missing": 0,
+     "blocked": 0
+    }
+   }
+  }
+ ],
+ "skipped": [],
+ "packs": [
+  {
+   "id": "steamui-webpack",
+   "version": 1,
+   "appliesTo": {
+    "bundler": "webpack"
+   },
+   "applies_in": 125,
+   "ok_in": 40,
+   "ok_where_applies": 40,
+   "breaks": 3,
+   "successors_found": 3,
+   "successors_known": 3,
+   "lookups": [
+    {
+     "id": "core.react",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 125,
+     "checked_in": 125,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 2,
+     "events": []
+    },
+    {
+     "id": "core.reactDom",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 125,
+     "checked_in": 125,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 2,
+     "events": []
+    },
+    {
+     "id": "nav.focusNode",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 14,
+     "events": []
+    },
+    {
+     "id": "renderer.focusable",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 11,
+     "events": []
+    },
+    {
+     "id": "renderer.dialogButton",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 18,
+     "events": []
+    },
+    {
+     "id": "renderer.modalRoot",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 6,
+     "events": []
+    },
+    {
+     "id": "renderer.showModal",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 8,
+     "events": []
+    },
+    {
+     "id": "renderer.textField",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 11,
+     "events": []
+    },
+    {
+     "id": "qam.browserView",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 24,
+     "events": []
+    },
+    {
+     "id": "qam.embedded",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 23,
+     "events": []
+    },
+    {
+     "id": "qam.tabsHost",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 24,
+     "events": []
+    },
+    {
+     "id": "qam.tabPanel",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 25,
+     "events": []
+    },
+    {
+     "id": "gamePage.overview",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 30,
+     "events": []
+    },
+    {
+     "id": "gamePage.anchor",
+     "kind": "domAnchor",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 30,
+     "events": []
+    },
+    {
+     "id": "gamePage.route",
+     "kind": "route",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "gamePage.containerClass",
+     "kind": "cssClass",
+     "eras": [
+      "webpack"
+     ],
+     "resolved_in": 117,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "missing",
+     "moved": 0,
+     "events": [
+      {
+       "type": "broke",
+       "last_resolved": {
+        "id": "7857b7d4",
+        "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+        "date": "2026-11-12T09:27:08+00:00",
+        "clstamp": "11229305",
+        "bundler": "webpack"
+       },
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "status": "missing",
+       "was": "class:_2-ns_GqXzymHk0jsXBBWJ1",
+       "matches": 0,
+       "candidates": [
+        {
+         "rank": 1,
+         "key": "class:hKFZHHtKR24-",
+         "score": 0.89,
+         "why": "its CSS rules match those of _2-ns_GqXzymHk0jsXBBWJ1 in the last good build 7857b7d4 (2026-11-12) (89% alike)",
+         "where": {
+          "file": "css/chunk~5ad53110ba.css",
+          "line": 42591,
+          "column": 10,
+          "offset": 936520,
+          "snippet": ".BasicUI .hKFZHHtKR24- {",
+          "note": "selector"
+         }
+        }
+       ],
+       "successor": {
+        "pack": "steamui-vite",
+        "result": "class:hKFZHHtKR24-"
+       },
+       "successor_rank": 1
+      }
+     ]
+    },
+    {
+     "id": "contextMenu.libraryApp",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 18,
+     "events": []
+    },
+    {
+     "id": "contextMenu.menuItem",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 13,
+     "events": []
+    },
+    {
+     "id": "theme.gamepadMode",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 46,
+     "checked_in": 46,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.basicUI",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 116,
+     "checked_in": 116,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.gpfocus",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 122,
+     "checked_in": 122,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.dialogButton",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 127,
+     "checked_in": 127,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.appDetailsRoot",
+     "kind": "cssClass",
+     "eras": [
+      "webpack"
+     ],
+     "resolved_in": 117,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "missing",
+     "moved": 0,
+     "events": [
+      {
+       "type": "broke",
+       "last_resolved": {
+        "id": "7857b7d4",
+        "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+        "date": "2026-11-12T09:27:08+00:00",
+        "clstamp": "11229305",
+        "bundler": "webpack"
+       },
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "status": "missing",
+       "was": "class:_3fp5y6tdU77MdrCQZt_aS9",
+       "matches": 0,
+       "candidates": [
+        {
+         "rank": 1,
+         "key": "class:FxbXgQP6ze4-",
+         "score": 0.75,
+         "why": "its CSS rules match those of _3fp5y6tdU77MdrCQZt_aS9 in the last good build 7857b7d4 (2026-11-12) (75% alike)",
+         "where": {
+          "file": "css/chunk~5ad53110ba.css",
+          "line": 42603,
+          "column": 10,
+          "offset": 936782,
+          "snippet": ".BasicUI .FxbXgQP6ze4- {",
+          "note": "selector"
+         }
+        }
+       ],
+       "successor": {
+        "pack": "steamui-vite",
+        "result": "class:FxbXgQP6ze4-"
+       },
+       "successor_rank": 1
+      }
+     ]
+    },
+    {
+     "id": "theme.qamContainer",
+     "kind": "cssClass",
+     "eras": [
+      "webpack"
+     ],
+     "resolved_in": 117,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "missing",
+     "moved": 0,
+     "events": [
+      {
+       "type": "broke",
+       "last_resolved": {
+        "id": "7857b7d4",
+        "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+        "date": "2026-11-12T09:27:08+00:00",
+        "clstamp": "11229305",
+        "bundler": "webpack"
+       },
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "status": "missing",
+       "was": "class:_3DHXr5yONRuNdsrNwBiEm5",
+       "matches": 0,
+       "candidates": [
+        {
+         "rank": 1,
+         "key": "class:z-7owsLBLxU-",
+         "score": 0.41,
+         "why": "its CSS rules match those of _3DHXr5yONRuNdsrNwBiEm5 in the last good build 7857b7d4 (2026-11-12) (41% alike)",
+         "where": {
+          "file": "css/chunk~5ad53110ba.css",
+          "line": 83363,
+          "column": 1,
+          "offset": 1750379,
+          "snippet": ".z-7owsLBLxU- {",
+          "note": "selector"
+         }
+        },
+        {
+         "rank": 2,
+         "key": "class:hZ-dKtI-DOE-",
+         "score": 0.11,
+         "why": "the Vite CSS-module name of Container in ../shared/js/ui/events/discussionwidget.module.scss is in this build's CSS; its CSS rules are 1% like the old class's",
+         "where": {
+          "file": "css/chunk~f5475c231f.css",
+          "line": 1,
+          "column": 1,
+          "offset": 0,
+          "snippet": ".hZ-dKtI-DOE- {",
+          "note": "Container hashed from ../shared/js/ui/events/discussionwidget.module.scss"
+         }
+        }
+       ],
+       "successor": {
+        "pack": "steamui-vite",
+        "result": "class:z-7owsLBLxU-"
+       },
+       "successor_rank": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "steamui-vite",
+   "version": 1,
+   "appliesTo": {
+    "bundler": "vite"
+   },
+   "applies_in": 2,
+   "ok_in": 2,
+   "ok_where_applies": 2,
+   "breaks": 0,
+   "successors_found": 0,
+   "successors_known": 0,
+   "lookups": [
+    {
+     "id": "core.react",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 125,
+     "checked_in": 125,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 2,
+     "events": []
+    },
+    {
+     "id": "core.reactDom",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 125,
+     "checked_in": 125,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 2,
+     "events": []
+    },
+    {
+     "id": "nav.focusNode",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 14,
+     "events": []
+    },
+    {
+     "id": "renderer.focusable",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 11,
+     "events": []
+    },
+    {
+     "id": "renderer.dialogButton",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 18,
+     "events": []
+    },
+    {
+     "id": "renderer.modalRoot",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 6,
+     "events": []
+    },
+    {
+     "id": "renderer.showModal",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 8,
+     "events": []
+    },
+    {
+     "id": "renderer.textField",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 11,
+     "events": []
+    },
+    {
+     "id": "qam.browserView",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 24,
+     "events": []
+    },
+    {
+     "id": "qam.embedded",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 23,
+     "events": []
+    },
+    {
+     "id": "qam.tabsHost",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 24,
+     "events": []
+    },
+    {
+     "id": "qam.tabPanel",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 25,
+     "events": []
+    },
+    {
+     "id": "gamePage.overview",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 30,
+     "events": []
+    },
+    {
+     "id": "gamePage.anchor",
+     "kind": "domAnchor",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 30,
+     "events": []
+    },
+    {
+     "id": "gamePage.route",
+     "kind": "route",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "gamePage.containerClass",
+     "kind": "cssClass",
+     "eras": [
+      "vite"
+     ],
+     "resolved_in": 2,
+     "checked_in": 42,
+     "first_status": "missing",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": [
+      {
+       "type": "first_resolved",
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "result": "class:hKFZHHtKR24-"
+      }
+     ]
+    },
+    {
+     "id": "contextMenu.libraryApp",
+     "kind": "component",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 119,
+     "checked_in": 119,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 18,
+     "events": []
+    },
+    {
+     "id": "contextMenu.menuItem",
+     "kind": "export",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 117,
+     "checked_in": 117,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 13,
+     "events": []
+    },
+    {
+     "id": "theme.gamepadMode",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 46,
+     "checked_in": 46,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.basicUI",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 116,
+     "checked_in": 116,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.gpfocus",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 122,
+     "checked_in": 122,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.dialogButton",
+     "kind": "cssClass",
+     "eras": [
+      "webpack",
+      "vite"
+     ],
+     "resolved_in": 127,
+     "checked_in": 127,
+     "first_status": "resolved",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": []
+    },
+    {
+     "id": "theme.appDetailsRoot",
+     "kind": "cssClass",
+     "eras": [
+      "vite"
+     ],
+     "resolved_in": 2,
+     "checked_in": 42,
+     "first_status": "missing",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": [
+      {
+       "type": "first_resolved",
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "result": "class:FxbXgQP6ze4-"
+      }
+     ]
+    },
+    {
+     "id": "theme.qamContainer",
+     "kind": "cssClass",
+     "eras": [
+      "vite"
+     ],
+     "resolved_in": 2,
+     "checked_in": 42,
+     "first_status": "missing",
+     "last_status": "resolved",
+     "moved": 0,
+     "events": [
+      {
+       "type": "first_resolved",
+       "at": {
+        "id": "a1743f64",
+        "commit": "a1743f649c5d368e7461d95620f84501749bd87b",
+        "date": "2026-11-19T01:21:27+00:00",
+        "clstamp": "11255874",
+        "bundler": "vite"
+       },
+       "result": "class:z-7owsLBLxU-"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "totals": {
+  "builds_checked": 127,
+  "builds_skipped": 0
+ }
+}

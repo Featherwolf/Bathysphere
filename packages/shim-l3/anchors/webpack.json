@@ -1,0 +1,513 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
+  "schema": "bathysphere.l3-anchors/1",
+  "id": "steamui-webpack",
+  "version": 1,
+  "appliesTo": {
+    "bundler": "webpack"
+  },
+  "description": "L3 lookups for webpack-bundled Steam clients (stable and Deck stable on 2026-11-27; the public beta until CLSTAMP 11255873). Class names come from webpack class maps; everything else from string and property-name markers that also survive the Vite switch.",
+  "verified": [
+    {
+      "clstamp": "11229305",
+      "commit": "7857b7d4634423f6343942d07bf53ff6913a8b75",
+      "date": "2026-11-12T09:27:08+00:00"
+    }
+  ],
+  "points": {
+    "quickAccessTab": {
+      "description": "Bathysphere tabs in Steam's Quick Access menu (goal 1). Falls back to the L1 panel.",
+      "lookups": [
+        "core.react",
+        "core.reactDom",
+        "nav.focusNode",
+        "renderer.focusable",
+        "renderer.dialogButton",
+        "renderer.modalRoot",
+        "renderer.showModal",
+        "renderer.textField",
+        "qam.browserView",
+        "qam.embedded",
+        "qam.tabsHost",
+        "qam.tabPanel"
+      ]
+    },
+    "gamePageSection": {
+      "description": "One host slot on the game page, before the tabs, with a sub-slot per plugin (goal 1). Falls back to the L1 per-game view.",
+      "lookups": [
+        "core.react",
+        "core.reactDom",
+        "nav.focusNode",
+        "renderer.focusable",
+        "renderer.dialogButton",
+        "renderer.modalRoot",
+        "renderer.showModal",
+        "renderer.textField",
+        "gamePage.overview",
+        "gamePage.anchor",
+        "gamePage.route",
+        "gamePage.containerClass"
+      ]
+    },
+    "libraryContextMenu": {
+      "description": "Entries in the library app context menu.",
+      "lookups": [
+        "core.react",
+        "contextMenu.libraryApp",
+        "contextMenu.menuItem"
+      ]
+    },
+    "themes": {
+      "description": "Theme tokens: the classes theme CSS may target on this bundler era.",
+      "lookups": [
+        "theme.gamepadMode",
+        "theme.basicUI",
+        "theme.gpfocus",
+        "theme.dialogButton",
+        "theme.appDetailsRoot",
+        "theme.qamContainer"
+      ]
+    }
+  },
+  "lookups": [
+    {
+      "id": "core.react",
+      "description": "React's exports object (createElement, hooks, forwardRef, memo). shim-l3 renders plugin trees with the React instance Steam renders with, never a second copy (EnhancedGV touchpoint T0; @decky/ui gets it from its module finder).",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "type": "object",
+        "members": [
+          "createElement",
+          "useState",
+          "useEffect",
+          "forwardRef",
+          "memo",
+          "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE"
+        ]
+      }
+    },
+    {
+      "id": "core.reactDom",
+      "description": "ReactDOM's exports object with createPortal: the game-page slot and the Quick Access tab portal plugin trees into host-owned elements (T0). The react-dom/client module (createRoot) is excluded.",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "type": "object",
+        "members": [
+          "createPortal",
+          "flushSync",
+          "__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE"
+        ],
+        "notMembers": [
+          "createRoot",
+          "hydrateRoot"
+        ]
+      }
+    },
+    {
+      "id": "nav.focusNode",
+      "description": "Valve's focus-navigation node class (FocusNavNode). The nav bridge recognises the node it captures from a fiber by m_rgChildren, m_Parent and AddChild, and checks liveness through m_element (EnhancedGV navBridge.ts, T5).",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "type": "class",
+        "members": [
+          "AddChild",
+          "RemoveChild",
+          "m_rgChildren",
+          "m_Parent",
+          "m_element"
+        ]
+      }
+    },
+    {
+      "id": "renderer.focusable",
+      "description": "Valve's Focusable/Panel component: every focus stop the L3 renderer draws (T6). Found by its prop list, as @decky/ui's Focusable filter does (flow-children, onActivate, onCancel, focusClassName, focusWithinClassName).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "flow-children"
+        ],
+        "props": [
+          "focusWithinClassName",
+          "onActivate",
+          "onCancel",
+          "focusClassName"
+        ]
+      }
+    },
+    {
+      "id": "renderer.dialogButton",
+      "description": "Steam's DialogButton (the Secondary variant, the default button) for buttons the L3 renderer draws; found by its class names, like @decky/ui's DialogButton filter.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "DialogButton",
+          "_DialogLayout",
+          "Secondary"
+        ]
+      }
+    },
+    {
+      "id": "renderer.modalRoot",
+      "description": "Steam's ModalRoot (GenericDialog) for plugin modals (ui.modal.*, T17); found by its own error message.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "contains": [
+          "Either closeModal or onCancel should be passed to GenericDialog"
+        ]
+      }
+    },
+    {
+      "id": "renderer.showModal",
+      "description": "Steam's showModal: opens a modal in the gamepad UI's modal manager (or a popup window). The L3 renderer opens plugin modals through it (T17); @decky/ui's showModalRaw is the same function.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "ShowLegacyPopupModal",
+          "bHideMainWindowForPopouts",
+          "bDisableBackgroundDismiss",
+          "cloneElement"
+        ]
+      }
+    },
+    {
+      "id": "renderer.textField",
+      "description": "Steam's TextField class: text fields in the Quick Access tab must be Steam's so the on-screen keyboard works (SPEC 7.3). Its static validateUrl/validateEmail identify it, as in @decky/ui.",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "type": "class",
+        "members": [
+          "validateUrl",
+          "validateEmail"
+        ]
+      }
+    },
+    {
+      "id": "qam.browserView",
+      "description": "The Quick Access menu renderer used when the menu is a browser view (the gamepad UI's normal case). The chain-safe wrapper wraps this component's type; Decky's TabsHook patches the same one (T18).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "QuickAccessMenuBrowserView"
+        ]
+      }
+    },
+    {
+      "id": "qam.embedded",
+      "description": "The embedded Quick Access menu renderer (the other mode of the same menu), wrapped the same way.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "QuickAccessMenuEmbedded"
+        ]
+      }
+    },
+    {
+      "id": "qam.tabsHost",
+      "description": "The Quick Access menu body that receives the tab list as `tabs` (with activeTab and onFocusNavDeactivated). The wrapper finds this element in the renderer's output and adds one tab per enabled quickAccessTabs contribution.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "strings": [
+          "QuickAccess-Menu",
+          "quick-access-menu"
+        ],
+        "props": [
+          "tabs",
+          "activeTab",
+          "onFocusNavDeactivated"
+        ]
+      }
+    },
+    {
+      "id": "qam.tabPanel",
+      "description": "The component that renders one Quick Access tab entry: it reads the entry's `key`, `title` and `panel`, the shape the tabs shim-l3 adds must have.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "strings": [
+          "quickaccess_content_",
+          "quickaccess_tab_"
+        ],
+        "props": [
+          "panel",
+          "title",
+          "bActive"
+        ]
+      }
+    },
+    {
+      "id": "gamePage.overview",
+      "description": "The game page's overview component: it renders the play section and the tabs container, and its props carry the app `overview` the slot reads the appid from (EnhancedGV navBridge.ts appidFromElement, T4).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "strings": [
+          "AppDetailsTabsActive"
+        ],
+        "props": [
+          "fnOnCancelFromTabHeader",
+          "FocusActionButton",
+          "ScrollToTop",
+          "overview"
+        ]
+      }
+    },
+    {
+      "id": "gamePage.anchor",
+      "description": "The game-page slot anchor: the element that wraps the page's tabs (its child receives fnOnCancelFromTabHeader; it is the AppDetailsContainer element). The host container goes right before it, below Play (T3, T14).",
+      "kind": "domAnchor",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "component": "gamePage.overview",
+        "prop": "fnOnCancelFromTabHeader",
+        "place": "before"
+      }
+    },
+    {
+      "id": "gamePage.route",
+      "description": "The game page route. gamePage.opened is emitted on it and the anchor self-test runs on it (SPEC 7.3).",
+      "kind": "route",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "path": "/library/app/:appid"
+      }
+    },
+    {
+      "id": "gamePage.containerClass",
+      "description": "AppDetailsContainer, the class of the anchor element: the visible-anchor self-test (exactly one visible element with it within 3 s) and EnhancedGV's layout check use it. A class map entry (webpack: readable key, hashed value).",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "AppDetailsContainer",
+          "AppDetailsRoot",
+          "PlaySection"
+        ],
+        "key": "AppDetailsContainer"
+      }
+    },
+    {
+      "id": "contextMenu.libraryApp",
+      "description": "The library app context menu (a class component). Entries are added by one chain-safe wrapper around its render (the approach of the GabeCubeAura and SteamGridDB plugins); found by its method names.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "props": [
+          "GetOnSelectFunctionForAppActions",
+          "AddToNewCollection"
+        ],
+        "types": [
+          "class"
+        ]
+      }
+    },
+    {
+      "id": "contextMenu.menuItem",
+      "description": "Steam's context-menu item class, used to draw the added entries so they look and navigate like Steam's.",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "type": "class",
+        "members": [
+          "OnOKButton",
+          "OnMouseEnter",
+          "OnClick",
+          "Focus"
+        ],
+        "strings": [
+          "contextMenuItem"
+        ]
+      }
+    },
+    {
+      "id": "theme.gamepadMode",
+      "description": "Readable root class of the gamepad UI; theme tokens are scoped under it.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "GamepadMode"
+      }
+    },
+    {
+      "id": "theme.basicUI",
+      "description": "Readable BasicUI class (Big Picture root); theme rules start from it.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "BasicUI"
+      }
+    },
+    {
+      "id": "theme.gpfocus",
+      "description": "Readable class Steam puts on the focused element; themes style focus with it.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "gpfocus"
+      }
+    },
+    {
+      "id": "theme.dialogButton",
+      "description": "Readable DialogButton class on Steam's buttons.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogButton"
+      }
+    },
+    {
+      "id": "theme.appDetailsRoot",
+      "description": "AppDetailsRoot, the game page's root, for game-page theme rules. A class map entry (webpack: readable key, hashed value).",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "AppDetailsContainer",
+          "AppDetailsRoot",
+          "PlaySection"
+        ],
+        "key": "AppDetailsRoot"
+      }
+    },
+    {
+      "id": "theme.qamContainer",
+      "description": "The Quick Access menu's container, for Quick Access theme rules. A class map entry (webpack: readable key, hashed value).",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "QuickAccessMenu",
+          "Title",
+          "Container",
+          "ViewPlaceholder"
+        ],
+        "key": "Container"
+      }
+    }
+  ]
+}

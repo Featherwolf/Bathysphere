@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+from . import mdsafe
+
 
 def compare(old: dict, new: dict) -> dict:
     om, nm = old["methods"], new["methods"]
@@ -64,6 +66,33 @@ def _build(b: dict | None) -> str:
     return f"CLSTAMP {b.get('clstamp') or '?'} ({commit}, {(b.get('date') or '?')[:10]}, {b.get('bundler') or '?'})"
 
 
+def _ev(r: dict, group: str, name: str) -> dict:
+    e = (r.get("evidence") or {}).get(group) or {}
+    x = e.get(name) if isinstance(e, dict) else None
+    return x if isinstance(x, dict) else {}
+
+
+def evidence_line(r: dict, group: str, name: str, code=lambda s: s) -> str:
+    """One line of evidence for a breaking item ('' if none was collected)."""
+    e = _ev(r, group, name)
+    bits = []
+    for c in e.get("calls") or []:
+        site = (c.get("sites") or [None])[0]
+        what = "spread" if c.get("spread") else f"{c.get('args')} args"
+        bits.append(f"{what} x{c.get('count')}" + (f" e.g. {code(str(site['file']) + ':' + str(site['line']))}"
+                                                     if isinstance(site, dict) else ""))
+    for m in e.get("moved_to") or []:
+        bits.append(f"now SteamClient.{code(str(m.get('method')))} at {code(str(m.get('file')) + ':' + str(m.get('line')))}")
+    if e.get("similar"):
+        bits.append("similar: " + ", ".join(code(str(x)) for x in e["similar"][:3]))
+    for ref in e.get("references") or []:
+        bits.append(f"referenced at {code(str(ref.get('file')) + ':' + str(ref.get('line')))}")
+    d = e.get("definition")
+    if isinstance(d, dict):
+        bits.append(f"defined at {code(str(d.get('file')) + ':' + str(d.get('line')))}")
+    return "; ".join(bits)
+
+
 def to_text(r: dict) -> str:
     out = [f"L2 contract check: {_build(r['old'])} -> {_build(r['new'])}"]
     br = r["breaking"]
@@ -72,10 +101,12 @@ def to_text(r: dict) -> str:
     else:
         out.append(f"FAIL: {r['breaking_count']} breaking change(s). The shim may misbehave on this Steam build.")
         for k in br["methods_removed"]:
-            out.append(f"  removed method      SteamClient.{k}")
+            ev = evidence_line(r, "methods", k, mdsafe.strip)
+            out.append(f"  removed method      SteamClient.{k}" + (f"  [{ev}]" if ev else ""))
         for a in br["arity_changed"]:
+            ev = evidence_line(r, "methods", a["method"], mdsafe.strip)
             out.append(f"  arity changed       SteamClient.{a['method']}: {a['old']} -> {a['new']} "
-                       f"(argument counts at Valve's call sites)")
+                       f"(argument counts at Valve's call sites)" + (f"  [{ev}]" if ev else ""))
         for s in br["stores_removed"]:
             out.append(f"  removed store       window.{s}")
         for v in br["vgp_events_removed"]:
@@ -114,14 +145,21 @@ def to_markdown(r: dict) -> str:
         out.append("**PASS**: nothing in the L2 contract broke.")
     else:
         out.append(f"**FAIL**: {r['breaking_count']} breaking change(s).")
-        out += ["", "| change | item | detail |", "|---|---|---|"]
+        out += ["", "| change | item | detail | evidence (new build) |", "|---|---|---|---|"]
         br = r["breaking"]
-        out += [f"| removed method | `SteamClient.{k}` | |" for k in br["methods_removed"]]
-        out += [f"| arity changed | `SteamClient.{a['method']}` | {a['old']} → {a['new']} |" for a in br["arity_changed"]]
-        out += [f"| removed store | `window.{s}` | |" for s in br["stores_removed"]]
-        out += [f"| removed vgp event | `{v}` | |" for v in br["vgp_events_removed"]]
-        out += [f"| GamepadButton removed | `{g}` | |" for g in br["gamepad_button_removed"]]
-        out += [f"| GamepadButton renumbered | `{g['name']}` | {g['old']} → {g['new']} |" for g in br["gamepad_button_renumbered"]]
+
+        def ev(group, name):
+            return evidence_line(r, group, name, lambda x: mdsafe.code(x, 100, table=True))
+        out += [f"| removed method | `SteamClient.{k}` | | {ev('methods', k)} |" for k in br["methods_removed"]]
+        out += [f"| arity changed | `SteamClient.{a['method']}` | {a['old']} → {a['new']} | {ev('methods', a['method'])} |"
+                for a in br["arity_changed"]]
+        out += [f"| removed store | `window.{s}` | | {ev('stores', s)} |" for s in br["stores_removed"]]
+        out += [f"| removed vgp event | `{v}` | | {ev('vgp_events', v)} |" for v in br["vgp_events_removed"]]
+        out += [f"| GamepadButton removed | `{g}` | | {ev('gamepad_button', g)} |" for g in br["gamepad_button_removed"]]
+        out += [f"| GamepadButton renumbered | `{g['name']}` | {g['old']} → {g['new']} | {ev('gamepad_button', g['name'])} |"
+                for g in br["gamepad_button_renumbered"]]
+        if r.get("evidence_error"):
+            out += ["", f"Evidence: {mdsafe.text(r['evidence_error'])}"]
     w = r["warnings"]
     if w["arity_unobservable"]:
         out += ["", "Warnings:", ""]

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Licence annotation for the anchor packs and their schema (JSON cannot carry an SPDX comment).
+version = 1
+
+[[annotations]]
+path = ["*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Bathysphere contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
