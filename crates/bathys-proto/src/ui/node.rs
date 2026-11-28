@@ -550,11 +550,7 @@ impl<'a> Props<'a> {
     fn opt_enum<T: Copy>(&self, k: &str, table: &[(&str, T)]) -> Result<Option<T>, UiError> {
         match self.obj.get(k) {
             None => Ok(None),
-            Some(v) => v
-                .as_str()
-                .and_then(|s| table.iter().find(|(n, _)| *n == s).map(|(_, t)| *t))
-                .map(Some)
-                .ok_or_else(|| self.bad(k)),
+            Some(v) => v.as_str().and_then(|s| table.iter().find(|(n, _)| *n == s).map(|(_, t)| *t)).map(Some).ok_or_else(|| self.bad(k)),
         }
     }
 

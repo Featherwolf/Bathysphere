@@ -29,9 +29,9 @@ use serde_json::{Map, Value};
 use crate::layers::{Layer, LayerSet, Robustness};
 
 pub use allowlists::{
-    compile_values, is_denied_launch_var, is_env_name, is_launch_value, AllowlistError, LaunchVarAllowlist, LaunchVarEntry,
-    MediaGroups, ValuesPatternError, DENIED_VAR_NAMES, DENIED_VAR_PREFIXES, LAUNCH_VARS_SCHEMA, MAX_LAUNCH_VALUE_BYTES,
-    MAX_VALUES_PATTERN_CHARS, MEDIA_GROUPS_SCHEMA, STEAM_MEDIA, V1_1_LAUNCH_VARS, VALUES_REGEX_SIZE_LIMIT,
+    compile_values, is_denied_launch_var, is_env_name, is_launch_value, AllowlistError, LaunchVarAllowlist, LaunchVarEntry, MediaGroups,
+    ValuesPatternError, DENIED_VAR_NAMES, DENIED_VAR_PREFIXES, LAUNCH_VARS_SCHEMA, MAX_LAUNCH_VALUE_BYTES, MAX_VALUES_PATTERN_CHARS,
+    MEDIA_GROUPS_SCHEMA, STEAM_MEDIA, V1_1_LAUNCH_VARS, VALUES_REGEX_SIZE_LIMIT,
 };
 pub use instructions::{
     admin_reason, runs_code, tokenize as shell_tokenize, Token as ShellToken, Unparseable, Wrapper, ADMIN_WORDS, COMMAND_STRING_PROGRAMS,
@@ -112,7 +112,9 @@ pub struct PluginId(String);
 
 /// Error returned for a string that is not a valid [`PluginId`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid plugin id `{0}`: must be reverse-DNS like `io.github.alice.notes` (^[a-z0-9]+(\\.[a-z0-9-]+){{2,}}$, at most 128 characters)")]
+#[error(
+    "invalid plugin id `{0}`: must be reverse-DNS like `io.github.alice.notes` (^[a-z0-9]+(\\.[a-z0-9-]+){{2,}}$, at most 128 characters)"
+)]
 pub struct InvalidPluginId(pub String);
 
 impl PluginId {
@@ -316,10 +318,7 @@ impl Validation<'static> {
         use std::sync::OnceLock;
         static VARS: OnceLock<LaunchVarAllowlist> = OnceLock::new();
         static GROUPS: OnceLock<MediaGroups> = OnceLock::new();
-        Validation {
-            launch_vars: VARS.get_or_init(LaunchVarAllowlist::builtin),
-            media_groups: GROUPS.get_or_init(MediaGroups::builtin),
-        }
+        Validation { launch_vars: VARS.get_or_init(LaunchVarAllowlist::builtin), media_groups: GROUPS.get_or_init(MediaGroups::builtin) }
     }
 }
 
@@ -415,12 +414,7 @@ impl Manifest {
     pub fn surfaces(&self) -> Vec<SurfaceDecl<'_>> {
         let c = &self.contributes;
         let mut out = Vec::new();
-        out.extend(c.panels.iter().map(|p| SurfaceDecl {
-            kind: SurfaceKind::Panel,
-            id: &p.id,
-            title: &p.title,
-            icon: p.icon.as_deref(),
-        }));
+        out.extend(c.panels.iter().map(|p| SurfaceDecl { kind: SurfaceKind::Panel, id: &p.id, title: &p.title, icon: p.icon.as_deref() }));
         out.extend(c.game_page_sections.iter().map(|p| SurfaceDecl {
             kind: SurfaceKind::GamePageSection,
             id: &p.id,
@@ -513,11 +507,7 @@ impl Manifest {
             .package_paths()
             .into_iter()
             .filter(|(_, p)| !exists(p))
-            .map(|(path, p)| Issue {
-                path,
-                kind: IssueKind::Missing,
-                message: format!("`{p}` does not exist in the package"),
-            })
+            .map(|(path, p)| Issue { path, kind: IssueKind::Missing, message: format!("`{p}` does not exist in the package") })
             .collect();
         if issues.is_empty() {
             Ok(())
@@ -530,8 +520,7 @@ impl Manifest {
     /// to `self` (§3.2, §4): added permissions and changed consent fields. Removed permissions
     /// need no consent.
     pub fn consent_change(&self, granted: &Manifest) -> ConsentChange {
-        let added_permissions =
-            self.permissions.iter().copied().filter(|p| !granted.permissions.contains(p)).collect::<Vec<_>>();
+        let added_permissions = self.permissions.iter().copied().filter(|p| !granted.permissions.contains(p)).collect::<Vec<_>>();
         let mut changed = Vec::new();
         let c = &self.contributes;
         let g = &granted.contributes;
@@ -1120,9 +1109,7 @@ impl ContributionKind {
         match self {
             ContributionKind::Panels | ContributionKind::Commands | ContributionKind::Instructions => Layer::L1,
             ContributionKind::Looks => Layer::L0,
-            ContributionKind::QuickAccessTabs | ContributionKind::GamePageSections | ContributionKind::LibraryContextMenu => {
-                Layer::L3
-            }
+            ContributionKind::QuickAccessTabs | ContributionKind::GamePageSections | ContributionKind::LibraryContextMenu => Layer::L3,
         }
     }
 

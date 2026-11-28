@@ -27,15 +27,48 @@ pub const MAX_DOC_NESTING: usize = 16;
 
 /// HTML elements the sanitiser keeps (mapped onto the node set).
 pub const KEPT_ELEMENTS: &[&str] = &[
-    "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "i", "em", "u", "s", "sup", "sub", "ul", "ol",
-    "li", "blockquote", "pre", "code", "table", "thead", "tbody", "tr", "td", "th", "a", "img", "video", "source",
-    "picture", "span", "div",
+    "p",
+    "br",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "sup",
+    "sub",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "code",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "td",
+    "th",
+    "a",
+    "img",
+    "video",
+    "source",
+    "picture",
+    "span",
+    "div",
 ];
 
 /// HTML elements removed together with their content.
 pub const REMOVED_WITH_CONTENT: &[&str] = &[
-    "script", "style", "iframe", "object", "embed", "form", "svg", "math", "template", "noscript", "head", "title",
-    "meta", "base", "link", "input", "button", "textarea", "select",
+    "script", "style", "iframe", "object", "embed", "form", "svg", "math", "template", "noscript", "head", "title", "meta", "base", "link",
+    "input", "button", "textarea", "select",
 ];
 
 /// Heading levels: `h1`–`h2` → 1, `h3`–`h4` → 2, `h5`–`h6` → 3.
@@ -101,16 +134,13 @@ pub const KEPT_ATTRIBUTES: &[(&str, &[&str], AttrRule)] = &[
 /// The rule for `attr` on `element`, if the attribute is kept there.
 pub fn attribute_rule(element: &str, attr: &str) -> Option<AttrRule> {
     let (e, a) = (element.to_ascii_lowercase(), attr.to_ascii_lowercase());
-    KEPT_ATTRIBUTES
-        .iter()
-        .find(|(name, on, _)| *name == a && (on.is_empty() || on.contains(&e.as_str())))
-        .map(|(_, _, r)| *r)
+    KEPT_ATTRIBUTES.iter().find(|(name, on, _)| *name == a && (on.is_empty() || on.contains(&e.as_str()))).map(|(_, _, r)| *r)
 }
 
 /// BBCode tags the converter maps (others stay as text).
 pub const BBCODE_TAGS: &[&str] = &[
-    "b", "i", "u", "s", "strike", "h1", "h2", "h3", "p", "hr", "list", "olist", "*", "quote", "code", "noparse", "url",
-    "url=", "img", "table", "tr", "th", "td",
+    "b", "i", "u", "s", "strike", "h1", "h2", "h3", "p", "hr", "list", "olist", "*", "quote", "code", "noparse", "url", "url=", "img",
+    "table", "tr", "th", "td",
 ];
 
 /// The Markdown dialect: CommonMark 0.31 plus GFM tables and strikethrough; raw HTML is shown as
@@ -483,8 +513,14 @@ mod tests {
             (json!({"v": 1, "blocks": [{"t": "div"}]}), "/blocks/0/t"),
             (json!({"v": 1, "blocks": [{"t": "h", "level": 4, "inl": []}]}), "/blocks/0/level"),
             (json!({"v": 1, "blocks": [{"t": "p", "inl": [{"t": "text", "s": "x", "b": false}]}]}), "/blocks/0/inl/0/b"),
-            (json!({"v": 1, "blocks": [{"t": "p", "inl": [{"t": "a", "href": "javascript:alert(1)", "inl": []}]}]}), "/blocks/0/inl/0/href"),
-            (json!({"v": 1, "blocks": [{"t": "p", "inl": [{"t": "a", "href": "https://a.example", "inl": [{"t": "a", "href": "https://b.example", "inl": []}]}]}]}), "/blocks/0/inl/0/inl/0"),
+            (
+                json!({"v": 1, "blocks": [{"t": "p", "inl": [{"t": "a", "href": "javascript:alert(1)", "inl": []}]}]}),
+                "/blocks/0/inl/0/href",
+            ),
+            (
+                json!({"v": 1, "blocks": [{"t": "p", "inl": [{"t": "a", "href": "https://a.example", "inl": [{"t": "a", "href": "https://b.example", "inl": []}]}]}]}),
+                "/blocks/0/inl/0/inl/0",
+            ),
             (json!({"v": 1, "blocks": [{"t": "img", "src": "https://a.example/x.png", "alt": "", "w": "10px"}]}), "/blocks/0/w"),
             (json!({"v": 1, "blocks": [{"t": "p", "align": "start", "inl": []}]}), "/blocks/0/align"),
             (json!({"v": 1, "blocks": [{"t": "clip", "sources": []}]}), "/blocks/0/sources"),

@@ -34,8 +34,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 pub use node::{
-    Action, Actions, Align, ButtonVariant, DateStyle, Details, Formatted, GalleryItem, ImageFit, ImageMime, ImageSize, ImageSrc,
-    Node, NodeKind, Notch, RichTextBody, RichTextFormat, SkeletonShape, Tab, TextVariant, Tone, VideoAutoplay, VideoSource,
+    Action, Actions, Align, ButtonVariant, DateStyle, Details, Formatted, GalleryItem, ImageFit, ImageMime, ImageSize, ImageSrc, Node,
+    NodeKind, Notch, RichTextBody, RichTextFormat, SkeletonShape, Tab, TextVariant, Tone, VideoAutoplay, VideoSource,
 };
 pub use setting::{delivered_settings, DeliveredSetting, SettingControl, SETTING_CONTROLS, SETTING_EXPANDED_PROPS};
 
@@ -81,12 +81,63 @@ pub const DEFAULT_RICHTEXT_CHUNK: u64 = 1100;
 
 /// The icon names of §6.7.
 pub const ICONS: &[&str] = &[
-    "add", "remove", "check", "close", "chevron-left", "chevron-right", "chevron-up", "chevron-down", "external-link",
-    "copy", "refresh", "settings", "info", "warning", "error", "help", "search", "filter", "edit", "trash", "download",
-    "upload", "lock", "unlock", "eye", "eye-off", "link", "terminal", "folder", "file", "image", "video", "play", "pause",
-    "stop", "volume", "mute", "fullscreen", "thumbs-up", "thumbs-down", "star", "clock", "calendar", "news", "globe",
-    "home", "gamepad", "battery", "bolt", "cpu", "gpu", "fan", "thermometer", "deck-verified", "deck-playable",
-    "deck-unsupported", "deck-unknown",
+    "add",
+    "remove",
+    "check",
+    "close",
+    "chevron-left",
+    "chevron-right",
+    "chevron-up",
+    "chevron-down",
+    "external-link",
+    "copy",
+    "refresh",
+    "settings",
+    "info",
+    "warning",
+    "error",
+    "help",
+    "search",
+    "filter",
+    "edit",
+    "trash",
+    "download",
+    "upload",
+    "lock",
+    "unlock",
+    "eye",
+    "eye-off",
+    "link",
+    "terminal",
+    "folder",
+    "file",
+    "image",
+    "video",
+    "play",
+    "pause",
+    "stop",
+    "volume",
+    "mute",
+    "fullscreen",
+    "thumbs-up",
+    "thumbs-down",
+    "star",
+    "clock",
+    "calendar",
+    "news",
+    "globe",
+    "home",
+    "gamepad",
+    "battery",
+    "bolt",
+    "cpu",
+    "gpu",
+    "fan",
+    "thermometer",
+    "deck-verified",
+    "deck-playable",
+    "deck-unsupported",
+    "deck-unknown",
 ];
 
 /// Handler props (each occurrence counts toward [`MAX_HANDLERS`], as do `actions` handlers).
@@ -257,13 +308,7 @@ impl NodeType {
     pub const fn has_children(self) -> bool {
         matches!(
             self,
-            NodeType::Panel
-                | NodeType::Section
-                | NodeType::Row
-                | NodeType::Column
-                | NodeType::List
-                | NodeType::Tabs
-                | NodeType::Card
+            NodeType::Panel | NodeType::Section | NodeType::Row | NodeType::Column | NodeType::List | NodeType::Tabs | NodeType::Card
         )
     }
 
@@ -375,14 +420,8 @@ impl NodeType {
             o("actionLabel", LABEL32),
             o("actions", Actions),
         ];
-        const TEXT_FIELD: &[PropSpec] = &[
-            r("label", Str),
-            r("value", Str),
-            o("placeholder", Str),
-            o("onChange", Handler),
-            o("onSubmit", Handler),
-            o("secret", Bool),
-        ];
+        const TEXT_FIELD: &[PropSpec] =
+            &[r("label", Str), r("value", Str), o("placeholder", Str), o("onChange", Handler), o("onSubmit", Handler), o("secret", Bool)];
         const LIST_ITEM: &[PropSpec] = &[
             r("label", Str),
             o("description", Str),
@@ -410,12 +449,8 @@ impl NodeType {
             o("autoplay", Enum(&["muted", "off"])),
             o("loop", Bool),
         ];
-        const RICH_TEXT: &[PropSpec] = &[
-            r("html", Html),
-            o("format", Enum(&["html", "bbcode", "markdown"])),
-            o("chunk", Chunk),
-            o("clamp", Int(1, 50)),
-        ];
+        const RICH_TEXT: &[PropSpec] =
+            &[r("html", Html), o("format", Enum(&["html", "bbcode", "markdown"])), o("chunk", Chunk), o("clamp", Int(1, 50))];
         const GALLERY: &[PropSpec] =
             &[r("items", GalleryItems), o("dwellMs", Int(1000, 60_000)), o("startIndex", Int(0, 63)), o("onIndexChange", Handler)];
         const CARD: &[PropSpec] = &[
@@ -677,9 +712,7 @@ impl fmt::Display for UiErrorKind {
             UiErrorKind::StringTooLong { bytes, max } => write!(f, "string is {bytes} bytes; at most {max} allowed"),
             UiErrorKind::InvalidHandler(h) => write!(f, "invalid handler id `{h}` (expected `h:<n>`)"),
             UiErrorKind::DuplicateKey(k) => write!(f, "key `{k}` is used twice in the tree"),
-            UiErrorKind::FocusableInCard => {
-                f.write_str("a card with onClick, actions or details must not contain focusable nodes")
-            }
+            UiErrorKind::FocusableInCard => f.write_str("a card with onClick, actions or details must not contain focusable nodes"),
             UiErrorKind::UnknownReference(r) => write!(f, "{r}"),
         }
     }
@@ -752,11 +785,7 @@ pub fn validate(tree: &Value, form: TreeForm<'_>) -> Result<TreeStats, UiError> 
     // A plugin tree is measured as the plugin's `JSON.stringify` wrote it (the SDK checks the same
     // number), not as serde_json would re-serialise it (it writes some numbers differently); a
     // delivered tree is what hostd itself serialises for renderers.
-    let bytes = if delivered {
-        serde_json::to_vec(tree).map(|b| b.len()).unwrap_or(usize::MAX)
-    } else {
-        crate::strict::js_json_len(tree)
-    };
+    let bytes = if delivered { serde_json::to_vec(tree).map(|b| b.len()).unwrap_or(usize::MAX) } else { crate::strict::js_json_len(tree) };
     let hard_max = if delivered { MAX_DELIVERED_TREE_BYTES } else { MAX_TREE_BYTES_RICHTEXT };
     if bytes > hard_max {
         return Err(UiError { pointer: String::new(), kind: UiErrorKind::TreeTooLarge { bytes, max: hard_max } });
@@ -1338,10 +1367,8 @@ impl Validator<'_> {
                     }
                 }
                 "doc" if self.delivered() && ty == NodeType::RichText => {
-                    let (_, refs) = richtext::validate_doc_refs(pv).map_err(|e| UiError {
-                        pointer: format!("{pp}{}", e.pointer),
-                        kind: invalid("doc", e.reason),
-                    })?;
+                    let (_, refs) = richtext::validate_doc_refs(pv)
+                        .map_err(|e| UiError { pointer: format!("{pp}{}", e.pointer), kind: invalid("doc", e.reason) })?;
                     for (ip, url) in &refs.images {
                         self.remote_image(&format!("{pp}{ip}"), url)?;
                     }
@@ -1443,14 +1470,20 @@ impl Validator<'_> {
             }
             NodeType::Select | NodeType::Chips => {
                 let value = s("value");
-                let ok = obj.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("value").and_then(Value::as_str) == value));
+                let ok = obj
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .is_some_and(|o| o.iter().any(|x| x.get("value").and_then(Value::as_str) == value));
                 if !ok {
                     return err(&at("value"), invalid("value", "must be one of the option values"));
                 }
             }
             NodeType::Tabs => {
                 let value = s("value");
-                let ok = obj.get("tabs").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("id").and_then(Value::as_str) == value));
+                let ok = obj
+                    .get("tabs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|o| o.iter().any(|x| x.get("id").and_then(Value::as_str) == value));
                 if !ok {
                     return err(&at("value"), invalid("value", "must be one of the tab ids"));
                 }
@@ -1465,7 +1498,10 @@ impl Validator<'_> {
                     if let Some(t) = s("text") {
                         let bad = t.chars().any(|c| (c.is_control() && c != '\n' && c != '\t') || is_format_char(c));
                         if bad {
-                            return err(&at("text"), invalid("text", "with copy, must not contain control (other than LF and TAB) or format characters"));
+                            return err(
+                                &at("text"),
+                                invalid("text", "with copy, must not contain control (other than LF and TAB) or format characters"),
+                            );
                         }
                     }
                 }
@@ -1494,7 +1530,10 @@ impl Validator<'_> {
                     };
                     for (i, st) in obj.get("steps").and_then(Value::as_array).into_iter().flatten().enumerate() {
                         if float_int(st).is_some_and(|x| x as usize >= *n) {
-                            return err(&format!("{pointer}/steps/{i}"), UiErrorKind::UnknownReference(format!("instruction `{id}` has {n} steps")));
+                            return err(
+                                &format!("{pointer}/steps/{i}"),
+                                UiErrorKind::UnknownReference(format!("instruction `{id}` has {n} steps")),
+                            );
                         }
                     }
                 }
@@ -1569,7 +1608,8 @@ fn delivered_setting_checks(obj: &Map<String, Value>, pointer: &str) -> Result<(
     }
     if control == "select" {
         let v = value.as_str();
-        let ok = obj.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("value").and_then(Value::as_str) == v));
+        let ok =
+            obj.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("value").and_then(Value::as_str) == v));
         if !ok {
             return err(&at("value"), invalid("value", "must be one of the option values"));
         }
@@ -1641,9 +1681,7 @@ pub fn is_focusable_node(v: &Value) -> bool {
         Some(NodeType::Image) => flag("zoomable"),
         Some(NodeType::ListItem) => o.contains_key("onClick") || o.contains_key("details") || o.contains_key("actions"),
         Some(NodeType::Code) => o.get("copy") != Some(&Value::Bool(false)),
-        Some(NodeType::RichText) => {
-            o.contains_key("clamp") || o.get("chunk").and_then(Value::as_f64).is_none_or(|c| c != 0.0)
-        }
+        Some(NodeType::RichText) => o.contains_key("clamp") || o.get("chunk").and_then(Value::as_f64).is_none_or(|c| c != 0.0),
         Some(NodeType::Card) => card_is_interactive(o),
         _ => false,
     }

@@ -191,8 +191,7 @@ impl Paths {
             (None, None, Some(i)) => i.join("prefix"),
             (None, None, None) => return Err(PathsError::NoHome),
         };
-        let runtime_wasm = override_path(&get, ENV_RUNTIME_WASM)?
-            .unwrap_or_else(|| prefix.join("share/bathysphere/runtime.wasm"));
+        let runtime_wasm = override_path(&get, ENV_RUNTIME_WASM)?.unwrap_or_else(|| prefix.join("share/bathysphere/runtime.wasm"));
 
         let (data_dir, state_dir, runtime_dir, cache_dir, reports_dir) = match &iso {
             Some(i) => (i.join("data"), i.join("state"), i.join("run"), i.join("cache"), i.join("reports")),
@@ -208,10 +207,7 @@ impl Paths {
                 let state = base("XDG_STATE_HOME", ".local/state")?.join("bathysphere");
                 let cache = base("XDG_CACHE_HOME", ".cache")?.join("bathysphere");
                 let reports = home.as_ref().ok_or(PathsError::NoHome)?.join("bathysphere-reports");
-                let run = xdg(&get, "XDG_RUNTIME_DIR")
-                    .or_else(fallback_runtime_dir)
-                    .ok_or(PathsError::NoRuntimeDir)?
-                    .join("bathysphere");
+                let run = xdg(&get, "XDG_RUNTIME_DIR").or_else(fallback_runtime_dir).ok_or(PathsError::NoRuntimeDir)?.join("bathysphere");
                 (data, state, run, cache, reports)
             }
         };
@@ -479,8 +475,14 @@ mod tests {
         let v = semver::Version::parse("1.2.0").unwrap();
         assert_eq!(p.plugin_version_dir(&id, &v), Path::new("/home/deck/.local/share/bathysphere/plugins/io.github.alice.notes/1.2.0"));
         assert_eq!(p.plugin_current_link(&id), Path::new("/home/deck/.local/share/bathysphere/plugins/io.github.alice.notes/current"));
-        assert_eq!(p.plugin_storage_file(&id), Path::new("/home/deck/.local/share/bathysphere/plugin-data/io.github.alice.notes/storage.json"));
-        assert_eq!(p.plugin_secrets_file(&id), Path::new("/home/deck/.local/share/bathysphere/plugin-data/io.github.alice.notes/secrets.bin"));
+        assert_eq!(
+            p.plugin_storage_file(&id),
+            Path::new("/home/deck/.local/share/bathysphere/plugin-data/io.github.alice.notes/storage.json")
+        );
+        assert_eq!(
+            p.plugin_secrets_file(&id),
+            Path::new("/home/deck/.local/share/bathysphere/plugin-data/io.github.alice.notes/secrets.bin")
+        );
         assert_eq!(p.plugin_files_dir(&id), Path::new("/home/deck/.local/share/bathysphere/plugin-data/io.github.alice.notes/files"));
     }
 
@@ -501,12 +503,7 @@ mod tests {
 
     #[test]
     fn prefix_and_runtime_overrides() {
-        let p = Paths::from_vars(vars(&[
-            ("HOME", "/home/deck"),
-            ("XDG_RUNTIME_DIR", "/r"),
-            ("BATHYS_PREFIX", "/opt/bathys"),
-        ]))
-        .unwrap();
+        let p = Paths::from_vars(vars(&[("HOME", "/home/deck"), ("XDG_RUNTIME_DIR", "/r"), ("BATHYS_PREFIX", "/opt/bathys")])).unwrap();
         assert_eq!(p.runtime_wasm, Path::new("/opt/bathys/share/bathysphere/runtime.wasm"));
         assert_eq!(p.bin_dir(), Path::new("/opt/bathys/bin"));
         let p = Paths::from_vars(vars(&[
@@ -587,18 +584,48 @@ mod tests {
         assert_eq!(t.cache_dir, Path::new("/tmp/t/cache"));
         assert_eq!(t.reports_dir, Path::new("/tmp/t/reports"));
         assert_eq!(Paths::under(Path::new("/tmp/t")).reports_dir, t.reports_dir);
-        assert!(is_reserved_runtime_name("gamescope-0") && is_reserved_runtime_name("gamescope.lock") && !is_reserved_runtime_name("bathysphere"));
-        let env = parse_gamescope_environment("DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\nLD_PRELOAD=/x.so\n# c\nXAUTHORITY=/run/user/1000/xauth_x\nDISPLAY=:1\n");
-        assert_eq!(env, vec![("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0".into()), ("XAUTHORITY", "/run/user/1000/xauth_x".into()), ("DISPLAY", ":1".into())]);
+        assert!(
+            is_reserved_runtime_name("gamescope-0")
+                && is_reserved_runtime_name("gamescope.lock")
+                && !is_reserved_runtime_name("bathysphere")
+        );
+        let env = parse_gamescope_environment(
+            "DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\nLD_PRELOAD=/x.so\n# c\nXAUTHORITY=/run/user/1000/xauth_x\nDISPLAY=:1\n",
+        );
+        assert_eq!(
+            env,
+            vec![
+                ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0".into()),
+                ("XAUTHORITY", "/run/user/1000/xauth_x".into()),
+                ("DISPLAY", ":1".into())
+            ]
+        );
     }
 
     #[test]
     fn spec_table_names() {
         let spec = include_str!("../../../docs/spec/SPEC.md");
         let s2 = &spec[spec.find("## 2. Paths and processes").unwrap()..spec.find("## 3. Plugin package").unwrap()];
-        for f in ["media.wasm", "media-groups.json", "root.json", "install-manifest.json", "hardware.json", "runs.json", "safe-mode",
-                  "remote-cert.pem", "remote-key.pem", "secrets.key", "hostd.sock", "bathysphere-reports", "data/l3/", "/media/<id>/",
-                  "shim.js", "shim-l3.js", "l3/<clstamp>.json", "`storage.json`, `secrets.bin`, `files/`"] {
+        for f in [
+            "media.wasm",
+            "media-groups.json",
+            "root.json",
+            "install-manifest.json",
+            "hardware.json",
+            "runs.json",
+            "safe-mode",
+            "remote-cert.pem",
+            "remote-key.pem",
+            "secrets.key",
+            "hostd.sock",
+            "bathysphere-reports",
+            "data/l3/",
+            "/media/<id>/",
+            "shim.js",
+            "shim-l3.js",
+            "l3/<clstamp>.json",
+            "`storage.json`, `secrets.bin`, `files/`",
+        ] {
             assert!(s2.contains(f), "{f}");
         }
         for k in GAMESCOPE_ENV_KEYS {

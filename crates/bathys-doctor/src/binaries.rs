@@ -214,7 +214,7 @@ pub fn probe_manifest() -> Value {
         "name": "Doctor probe",
         "version": "0.1.0",
         "description": "Measures the plugin runtime's cold start for bathys doctor",
-        "authors": ["Bathysphere"],
+        "authors": ["Featherwolf"],
         "license": "GPL-2.0-or-later",
         "api": "^1.1",
         "main": "main.js",

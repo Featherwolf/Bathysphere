@@ -349,7 +349,9 @@ pub enum CallableError {
 fn is_since(s: &str) -> bool {
     let parts: Vec<&str> = s.split('.').collect();
     (2..=3).contains(&parts.len())
-        && parts.iter().all(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
 }
 
 fn check_entry(at: &str, e: &Entry, name: &str, out: &mut Vec<CallableIssue>) {
@@ -764,7 +766,14 @@ mod tests {
         for (k, _) in c.methods.iter().filter(|(k, _)| k.starts_with("MachineStorage.") || k.starts_with("Console.")) {
             assert!(method_never(k).is_some(), "{k}");
         }
-        for k in ["System.ShutdownPC", "System.RestartPC", "System.SuspendPC", "System.FormatStorage", "System.RebootToAlternateSystemPartition", "Updates.SelectOSBranch"] {
+        for k in [
+            "System.ShutdownPC",
+            "System.RestartPC",
+            "System.SuspendPC",
+            "System.FormatStorage",
+            "System.RebootToAlternateSystemPartition",
+            "Updates.SelectOSBranch",
+        ] {
             assert!(c.methods.contains_key(k), "{k}");
             assert!(method_never(k).is_some(), "{k}");
         }
@@ -795,13 +804,21 @@ mod tests {
         assert_eq!(at("stores.windowStore"), 2);
         for (v, what) in [
             (json!({"schema": SCHEMA, "methods": {}, "stores": {}, "extra": 1}), "unknown field"),
-            (json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "nope"}}, "stores": {}}), "permission"),
-            (json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "x": 1}}, "stores": {}}), "entry field"),
+            (
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "nope"}}, "stores": {}}),
+                "permission",
+            ),
+            (
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "x": 1}}, "stores": {}}),
+                "entry field",
+            ),
             (json!({"schema": SCHEMA, "methods": null, "stores": {}}), "null"),
         ] {
             assert!(matches!(PluginCallable::from_value(v), Err(CallableError::Decode(_))), "{what}");
         }
-        let Err(CallableError::Rules(i)) = PluginCallable::from_value(json!({"schema": "x/1", "methods": {}, "stores": {}})) else { panic!() };
+        let Err(CallableError::Rules(i)) = PluginCallable::from_value(json!({"schema": "x/1", "methods": {}, "stores": {}})) else {
+            panic!()
+        };
         assert_eq!(i[0].at, "schema");
         let c = L2Contract::parse(CONTRACT).unwrap();
         let mut l = list();

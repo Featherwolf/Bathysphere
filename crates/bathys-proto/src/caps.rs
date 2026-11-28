@@ -471,8 +471,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn spec_section(title: &str) -> String {
-        let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/SPEC.md"))
-            .expect("SPEC.md readable");
+        let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/SPEC.md")).expect("SPEC.md readable");
         let start = spec.find(title).unwrap_or_else(|| panic!("{title} in SPEC.md"));
         let rest = &spec[start + title.len()..];
         let end = rest.find("\n### ").or_else(|| rest.find("\n## ")).unwrap_or(rest.len());
@@ -487,10 +486,7 @@ mod tests {
         for line in block.lines().filter(|l| !l.trim().is_empty()) {
             for entry in line.split(" ; ") {
                 let name = entry.split_whitespace().next().unwrap();
-                assert!(
-                    name.chars().all(|c| c.is_ascii_alphabetic() || c == '.'),
-                    "unexpected token `{name}` in §5.3"
-                );
+                assert!(name.chars().all(|c| c.is_ascii_alphabetic() || c == '.'), "unexpected token `{name}` in §5.3");
                 out.push(name.to_owned());
             }
         }
@@ -553,8 +549,7 @@ mod tests {
         // The first row: the protocol messages `log` and `timers` plus every method without a
         // permission.
         let none_row = none_row.expect("(none needed) row");
-        let mut ours: BTreeSet<String> =
-            METHODS.iter().filter(|s| s.permission.is_none()).map(|s| s.name.to_owned()).collect();
+        let mut ours: BTreeSet<String> = METHODS.iter().filter(|s| s.permission.is_none()).map(|s| s.name.to_owned()).collect();
         ours.insert("log".into());
         ours.insert("timers".into());
         assert_eq!(column_methods(none_row.split('|').nth(2).unwrap()), ours);
@@ -628,12 +623,7 @@ mod tests {
         let section = spec_section("### 5.2 Runtime protocol");
         let start = section.find("\nEvents (`event.name`)").expect("events line");
         let list = section[start..].split("(payloads").next().unwrap();
-        let names: Vec<&str> = list
-            .split('`')
-            .skip(1)
-            .step_by(2)
-            .filter(|n| *n != "event.name")
-            .collect();
+        let names: Vec<&str> = list.split('`').skip(1).step_by(2).filter(|n| *n != "event.name").collect();
         let ours: Vec<&str> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(ours, names);
         // | Event | Payload | Permission | Source |
@@ -646,7 +636,11 @@ mod tests {
                 p => Some(Permission::from_name(p).unwrap_or_else(|| panic!("{name}: permission `{p}`"))),
             };
             let needs_l2 = cells[4].contains("needs L2 declared");
-            rows.push(EventSpec { name: EVENTS.iter().find(|e| e.name == name).map(|e| e.name).unwrap_or("?"), permission: perm, needs_l2 });
+            rows.push(EventSpec {
+                name: EVENTS.iter().find(|e| e.name == name).map(|e| e.name).unwrap_or("?"),
+                permission: perm,
+                needs_l2,
+            });
         }
         assert_eq!(rows, EVENTS);
         assert_eq!(event_required_permission("battery.changed"), Ok(Some(Permission::SystemInfo)));

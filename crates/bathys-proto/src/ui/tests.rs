@@ -12,13 +12,9 @@ fn kind(v: &Value) -> UiErrorKind {
 
 #[test]
 fn handler_ids() {
-    for (s, n) in [
-        ("h:0", 0),
-        ("h:7", 7),
-        ("h:123456789", 123_456_789),
-        ("h:1000000000", 1_000_000_000),
-        ("h:9007199254740991", MAX_HANDLER_NUMBER),
-    ] {
+    for (s, n) in
+        [("h:0", 0), ("h:7", 7), ("h:123456789", 123_456_789), ("h:1000000000", 1_000_000_000), ("h:9007199254740991", MAX_HANDLER_NUMBER)]
+    {
         let h: HandlerId = s.parse().unwrap();
         assert_eq!(h, HandlerId(n));
         assert_eq!(h.to_string(), s);
@@ -26,9 +22,21 @@ fn handler_ids() {
         assert_eq!(serde_json::from_value::<HandlerId>(json!(s)).unwrap(), h);
     }
     for bad in [
-        "", "h:", "h:01", "h:-1", "h:1a", "H:1", "x:1", " h:1", "h:1 ", "h:+1", "h:1.0",
+        "",
+        "h:",
+        "h:01",
+        "h:-1",
+        "h:1a",
+        "H:1",
+        "x:1",
+        " h:1",
+        "h:1 ",
+        "h:+1",
+        "h:1.0",
         // 2^53 (one above Number.MAX_SAFE_INTEGER), 17 digits, and beyond u64.
-        "h:9007199254740992", "h:10000000000000000", "h:99999999999999999999",
+        "h:9007199254740992",
+        "h:10000000000000000",
+        "h:99999999999999999999",
     ] {
         assert!(bad.parse::<HandlerId>().is_err(), "{bad}");
     }
@@ -120,7 +128,15 @@ fn image_sources() {
     let img = |src: &str| panel(vec![json!({"type": "image", "src": src, "alt": "a"})]);
     // Remote https sources are syntax-checked here; whether the host is one of the plugin's
     // media hosts is checked with the plugin's context (§6.4).
-    for ok in ["asset:assets/cover.png", "asset:a.webp", "asset:x/y.jpeg", "data:image/png;base64,iVBORw0KGgo=", "data:image/webp;base64,AAAA", "data:image/jpeg;base64,AA==", "https://example.com/a.png"] {
+    for ok in [
+        "asset:assets/cover.png",
+        "asset:a.webp",
+        "asset:x/y.jpeg",
+        "data:image/png;base64,iVBORw0KGgo=",
+        "data:image/webp;base64,AAAA",
+        "data:image/jpeg;base64,AA==",
+        "https://example.com/a.png",
+    ] {
         assert!(validate_tree(&img(ok)).is_ok(), "{ok}");
     }
     for bad in [
@@ -190,11 +206,13 @@ fn prop_values() {
     assert!(one(json!({"type": "progress", "value": 1.01})).is_err());
     assert!(one(json!({"type": "progress"})).is_err());
     assert!(one(json!({"type": "slider", "label": "s", "min": 0, "max": 10, "step": 1, "value": 3, "onChange": "h:1",
-        "notches": [{"value": 0, "label": "lo"}]})).is_ok());
+        "notches": [{"value": 0, "label": "lo"}]}))
+    .is_ok());
     assert!(one(json!({"type": "slider", "label": "s", "min": 10, "max": 10, "step": 1, "value": 3, "onChange": "h:1"})).is_err());
     assert!(one(json!({"type": "slider", "label": "s", "min": 0, "max": 10, "step": 0, "value": 3, "onChange": "h:1"})).is_err());
     assert!(one(json!({"type": "slider", "label": "s", "min": 0, "max": 10, "step": 1, "value": 3, "onChange": "h:1",
-        "notches": [{"value": "0", "label": "lo"}]})).is_err());
+        "notches": [{"value": "0", "label": "lo"}]}))
+    .is_err());
     assert!(one(json!({"type": "tabs", "tabs": [{"id": "a", "label": "A"}], "value": "a", "onChange": "h:2"})).is_ok());
     assert!(one(json!({"type": "tabs", "tabs": [{"id": "a", "label": "A", "icon": "x"}], "value": "a", "onChange": "h:2"})).is_err());
     assert!(one(json!({"type": "button", "label": "Go", "icon": "rocket", "onClick": "h:1"})).is_err(), "icons come from §6.7");
@@ -258,10 +276,7 @@ fn typed_tree_round_trips() {
     assert_eq!(all_handlers, (1..=8).map(HandlerId).collect::<Vec<_>>());
     assert_eq!(super::handler_ids(&v), all_handlers);
     let types: Vec<NodeType> = focusable.iter().map(|(_, t)| *t).collect();
-    assert_eq!(
-        types,
-        vec![NodeType::Toggle, NodeType::Slider, NodeType::Select, NodeType::TextField, NodeType::ListItem, NodeType::Tabs]
-    );
+    assert_eq!(types, vec![NodeType::Toggle, NodeType::Slider, NodeType::Select, NodeType::TextField, NodeType::ListItem, NodeType::Tabs]);
     assert_eq!(focusable[4].0, vec![9, 0], "only the listItem with onClick is focusable");
 
     match &node.children[1].kind {
@@ -302,7 +317,8 @@ fn icon_names_match_spec() {
 fn delivered_trees() {
     let t = json!({"type": "panel", "children": [{"type": "textField", "label": "Token", "secret": true, "value": "", "onChange": "h:1"}]});
     assert!(validate_delivered(&t, true).is_ok());
-    let leaked = json!({"type": "panel", "children": [{"type": "textField", "label": "Token", "secret": true, "value": "abc", "onChange": "h:1"}]});
+    let leaked =
+        json!({"type": "panel", "children": [{"type": "textField", "label": "Token", "secret": true, "value": "abc", "onChange": "h:1"}]});
     assert!(validate_delivered(&leaked, true).is_err(), "shim-l3 never gets a secret value");
     assert!(validate_delivered(&leaked, false).is_ok());
     let data = "data:image/png;base64,iVBORw0KGgo=";
@@ -320,7 +336,8 @@ fn delivered_kind(v: &Value) -> (String, UiErrorKind) {
 #[test]
 fn delivered_settings_are_expanded_controls() {
     let toggle = json!({"type": "setting", "key": "sync", "label": "Sync", "control": "toggle", "value": true, "homeOnly": true});
-    let slider = json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 14, "min": 10, "max": 24, "step": 1});
+    let slider =
+        json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 14, "min": 10, "max": 24, "step": 1});
     let select = json!({"type": "setting", "key": "mode", "label": "Mode", "control": "select", "value": "b",
         "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]});
     let text = json!({"type": "setting", "key": "name", "label": "Name", "control": "text", "value": "Deck"});
@@ -373,7 +390,10 @@ fn delivered_settings_are_expanded_controls() {
     // The typed reader and writer agree with the wire form.
     let read = delivered_settings(&t);
     assert_eq!(read.len(), 4, "the bare node has no control to read");
-    assert_eq!(read[0], DeliveredSetting { key: "sync".into(), label: "Sync".into(), control: SettingControl::Toggle { value: true }, home_only: true });
+    assert_eq!(
+        read[0],
+        DeliveredSetting { key: "sync".into(), label: "Sync".into(), control: SettingControl::Toggle { value: true }, home_only: true }
+    );
     assert_eq!(read[1].control, SettingControl::Slider { min: 10.0, max: 24.0, step: 1.0, value: 14.0 });
     for (s, v) in read.iter().zip([&toggle, &slider, &select, &text]) {
         assert_eq!(&s.to_value(), v);
@@ -396,12 +416,24 @@ fn delivered_setting_from_the_manifest() {
     };
     let text = SettingDef::Text { key: "name".into(), label: "Name".into(), default: "x".into() };
     let s = DeliveredSetting::from_def(&toggle, Some(&json!(true)), true);
-    assert_eq!(s.to_value(), json!({"type": "setting", "key": "sync", "label": "Sync", "control": "toggle", "value": true, "homeOnly": true}));
+    assert_eq!(
+        s.to_value(),
+        json!({"type": "setting", "key": "sync", "label": "Sync", "control": "toggle", "value": true, "homeOnly": true})
+    );
     // A stored value the definition no longer accepts reads as the default; homeOnly is for toggles.
     let s = DeliveredSetting::from_def(&slider, Some(&json!(7)), true);
-    assert_eq!(s.to_value(), json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 0.5, "min": 0, "max": 1, "step": 0.25}));
+    assert_eq!(
+        s.to_value(),
+        json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 0.5, "min": 0, "max": 1, "step": 0.25})
+    );
     let s = DeliveredSetting::from_def(&select, Some(&json!("b")), false);
-    assert_eq!(s.control, SettingControl::Select { options: vec![SelectOption { value: "a".into(), label: "A".into() }, SelectOption { value: "b".into(), label: "B".into() }], value: "b".into() });
+    assert_eq!(
+        s.control,
+        SettingControl::Select {
+            options: vec![SelectOption { value: "a".into(), label: "A".into() }, SelectOption { value: "b".into(), label: "B".into() }],
+            value: "b".into()
+        }
+    );
     let s = DeliveredSetting::from_def(&text, None, false);
     assert_eq!(s.to_value()["value"], json!("x"));
     for def in [&toggle, &slider, &select, &text] {
@@ -429,7 +461,10 @@ fn delivered_strings_grow_only_where_hostd_formats() {
         (json!({"type": "text", "text": "x", "key": over}), "/children/0/key"),
         (json!({"type": "section", "title": over}), "/children/0/title"),
         (json!({"type": "listItem", "label": over}), "/children/0/label"),
-        (json!({"type": "select", "label": "s", "value": "a", "onChange": "h:1", "options": [{"value": "a", "label": over}]}), "/children/0/options/0/label"),
+        (
+            json!({"type": "select", "label": "s", "value": "a", "onChange": "h:1", "options": [{"value": "a", "label": over}]}),
+            "/children/0/options/0/label",
+        ),
         (json!({"type": "setting", "key": "t", "label": "T", "control": "text", "value": over}), "/children/0/value"),
     ] {
         let (p, k) = delivered_kind(&panel(vec![n.clone()]));
@@ -444,7 +479,9 @@ fn delivered_doc_images_count_toward_remote_images() {
     let doc = |srcs: &[&str]| {
         let mut blocks: Vec<Value> = srcs.iter().map(|s| json!({"t": "img", "src": s, "alt": ""})).collect();
         blocks.push(json!({"t": "p", "inl": [{"t": "img", "src": "https://img.example.com/inline.png", "alt": ""}]}));
-        blocks.push(json!({"t": "clip", "sources": [{"url": "https://video.example.com/c.webm"}], "poster": "https://img.example.com/poster.png"}));
+        blocks.push(
+            json!({"t": "clip", "sources": [{"url": "https://video.example.com/c.webm"}], "poster": "https://img.example.com/poster.png"}),
+        );
         json!({"type": "richText", "chunk": 1100, "doc": {"v": 1, "blocks": blocks}})
     };
     // 197 node images + 3 distinct doc images (block, inline, clip poster) = 200.

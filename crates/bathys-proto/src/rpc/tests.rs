@@ -239,7 +239,10 @@ fn typed_invokes() {
     assert_eq!(e.to_rpc().code, ErrorCode::Einval);
     let inv = ok("command", json!({"id": "refresh", "ctx": {"appid": 10}}));
     let line = HostToRuntime::invoke(3, &inv);
-    assert_eq!(serde_json::to_value(&line).unwrap(), json!({"t": "invoke", "id": 3, "m": "command", "p": {"id": "refresh", "ctx": {"appid": 10}}}));
+    assert_eq!(
+        serde_json::to_value(&line).unwrap(),
+        json!({"t": "invoke", "id": 3, "m": "command", "p": {"id": "refresh", "ctx": {"appid": 10}}})
+    );
 }
 
 #[test]
@@ -276,7 +279,10 @@ fn host_events_match_spec() {
     }
     let ok = |name: &str, p: Value| HostEvent::from_parts(name, p.clone()).unwrap_or_else(|e| panic!("{name} {p}: {e:?}"));
     assert_eq!(ok("app.started", json!({"appid": 570})), HostEvent::AppStarted { appid: AppId(570) });
-    assert_eq!(ok("battery.changed", json!({"percent": 80, "charging": true, "ac": true})).payload(), json!({"percent": 80, "charging": true, "ac": true}));
+    assert_eq!(
+        ok("battery.changed", json!({"percent": 80, "charging": true, "ac": true})).payload(),
+        json!({"percent": 80, "charging": true, "ac": true})
+    );
     ok("power.ac", json!({"online": false}));
     ok("steam.apps.running", json!({"appids": [570, 730]}));
     ok("session.resume", json!({}));

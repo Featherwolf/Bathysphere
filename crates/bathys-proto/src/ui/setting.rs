@@ -21,9 +21,7 @@ pub const SETTING_CONTROLS: &[&str] = &["toggle", "slider", "select", "text"];
 
 /// The props an expanded `setting` node may carry besides `type` and `key`, in code point order
 /// (the order in which a validator reports the first one that is out of place).
-pub const SETTING_EXPANDED_PROPS: &[&str] = &[
-    "control", "homeOnly", "label", "max", "min", "options", "step", "value",
-];
+pub const SETTING_EXPANDED_PROPS: &[&str] = &["control", "homeOnly", "label", "max", "min", "options", "step", "value"];
 
 /// The control of a delivered setting, with the setting's current value.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,9 +72,7 @@ impl SettingControl {
         match self {
             SettingControl::Toggle { value } => Value::Bool(*value),
             SettingControl::Slider { value, .. } => number_value(*value),
-            SettingControl::Select { value, .. } | SettingControl::Text { value } => {
-                Value::String(value.clone())
-            }
+            SettingControl::Select { value, .. } | SettingControl::Text { value } => Value::String(value.clone()),
         }
     }
 }
@@ -98,45 +94,20 @@ impl DeliveredSetting {
     /// The node hostd delivers for `def` with its stored `value` (the default when the value is
     /// missing or no longer fits the definition). `home_only` applies to toggles only.
     pub fn from_def(def: &SettingDef, value: Option<&Value>, home_only: bool) -> DeliveredSetting {
-        let value = value
-            .and_then(|v| def.check_value(v).ok())
-            .unwrap_or_else(|| def.default_value());
+        let value = value.and_then(|v| def.check_value(v).ok()).unwrap_or_else(|| def.default_value());
         let control = match def {
-            SettingDef::Toggle { .. } => SettingControl::Toggle {
-                value: value.as_bool().unwrap_or_default(),
-            },
-            SettingDef::Slider {
-                min,
-                max,
-                step,
-                default,
-                ..
-            } => SettingControl::Slider {
-                min: *min,
-                max: *max,
-                step: *step,
-                value: value.as_f64().unwrap_or(*default),
-            },
-            SettingDef::Select {
-                options, default, ..
-            } => SettingControl::Select {
-                options: options.clone(),
-                value: value
-                    .as_str()
-                    .map_or_else(|| default.clone(), str::to_owned),
-            },
-            SettingDef::Text { default, .. } => SettingControl::Text {
-                value: value
-                    .as_str()
-                    .map_or_else(|| default.clone(), str::to_owned),
-            },
+            SettingDef::Toggle { .. } => SettingControl::Toggle { value: value.as_bool().unwrap_or_default() },
+            SettingDef::Slider { min, max, step, default, .. } => {
+                SettingControl::Slider { min: *min, max: *max, step: *step, value: value.as_f64().unwrap_or(*default) }
+            }
+            SettingDef::Select { options, default, .. } => {
+                SettingControl::Select { options: options.clone(), value: value.as_str().map_or_else(|| default.clone(), str::to_owned) }
+            }
+            SettingDef::Text { default, .. } => {
+                SettingControl::Text { value: value.as_str().map_or_else(|| default.clone(), str::to_owned) }
+            }
         };
-        DeliveredSetting {
-            key: def.key().to_owned(),
-            label: def.label().to_owned(),
-            home_only: home_only && def.is_toggle(),
-            control,
-        }
+        DeliveredSetting { key: def.key().to_owned(), label: def.label().to_owned(), home_only: home_only && def.is_toggle(), control }
     }
 
     /// The delivered node.
@@ -185,30 +156,16 @@ impl DeliveredSetting {
         let value = o.get("value")?;
         let num = |k: &str| o.get(k).and_then(Value::as_f64);
         let control = match o.get("control")?.as_str()? {
-            "toggle" => SettingControl::Toggle {
-                value: value.as_bool()?,
-            },
-            "slider" => SettingControl::Slider {
-                min: num("min")?,
-                max: num("max")?,
-                step: num("step")?,
-                value: value.as_f64()?,
-            },
+            "toggle" => SettingControl::Toggle { value: value.as_bool()? },
+            "slider" => SettingControl::Slider { min: num("min")?, max: num("max")?, step: num("step")?, value: value.as_f64()? },
             "select" => SettingControl::Select {
                 options: serde_json::from_value(o.get("options")?.clone()).ok()?,
                 value: value.as_str()?.to_owned(),
             },
-            "text" => SettingControl::Text {
-                value: value.as_str()?.to_owned(),
-            },
+            "text" => SettingControl::Text { value: value.as_str()?.to_owned() },
             _ => return None,
         };
-        Some(DeliveredSetting {
-            key,
-            label,
-            control,
-            home_only: o.get("homeOnly") == Some(&Value::Bool(true)),
-        })
+        Some(DeliveredSetting { key, label, control, home_only: o.get("homeOnly") == Some(&Value::Bool(true)) })
     }
 }
 
@@ -221,12 +178,7 @@ pub fn delivered_settings(tree: &Value) -> Vec<DeliveredSetting> {
         if let Some(s) = DeliveredSetting::from_value(v) {
             out.push(s);
         }
-        for c in v
-            .get("children")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for c in v.get("children").and_then(Value::as_array).into_iter().flatten() {
             walk(c, out, depth + 1);
         }
     }

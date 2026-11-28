@@ -336,14 +336,10 @@ mod tests {
     #[test]
     fn encode_limit_is_exact() {
         // {"t":"log","level":"info","msg":"<n x a>"} has 34 bytes of framing.
-        let framing = encode_line(&RuntimeToHost::Log { level: crate::rpc::LogLevel::Info, msg: String::new() })
-            .unwrap()
-            .len()
-            - 1;
+        let framing = encode_line(&RuntimeToHost::Log { level: crate::rpc::LogLevel::Info, msg: String::new() }).unwrap().len() - 1;
         let fits = RuntimeToHost::Log { level: crate::rpc::LogLevel::Info, msg: "a".repeat(MAX_LINE_BYTES - framing) };
         assert_eq!(encode_line(&fits).unwrap().len(), MAX_LINE_BYTES + 1);
-        let too_big =
-            RuntimeToHost::Log { level: crate::rpc::LogLevel::Info, msg: "a".repeat(MAX_LINE_BYTES - framing + 1) };
+        let too_big = RuntimeToHost::Log { level: crate::rpc::LogLevel::Info, msg: "a".repeat(MAX_LINE_BYTES - framing + 1) };
         assert!(matches!(encode_line(&too_big), Err(CodecError::LineTooLong { max: MAX_LINE_BYTES })));
     }
 
@@ -447,11 +443,8 @@ mod tests {
 
     #[test]
     fn splitter_handles_arbitrary_chunking() {
-        let msgs = vec![
-            HostToRuntime::Timer { id: 1 },
-            HostToRuntime::Shutdown,
-            HostToRuntime::result_ok(9, serde_json::json!({"a": "é\n"})),
-        ];
+        let msgs =
+            vec![HostToRuntime::Timer { id: 1 }, HostToRuntime::Shutdown, HostToRuntime::result_ok(9, serde_json::json!({"a": "é\n"}))];
         let mut stream = Vec::new();
         for m in &msgs {
             stream.extend(encode_line(m).unwrap());

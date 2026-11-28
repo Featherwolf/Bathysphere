@@ -166,7 +166,7 @@ async fn install_use_crash_and_uninstall_a_real_plugin() {
     let toast = pushes.take(&mut home, PUSH, |p| p.ev == "toast").await.expect("a toast push");
     assert_eq!(
         toast.p,
-        json!({"plugin": ID, "pluginName": "E2E Hello", "title": "Hello from the sandbox", "body": "clicks 5"})
+        json!({"plugin": ID, "pluginName": "E2E Hello", "title": "Hello from the sandbox", "body": "clicks 5", "durationMs": 4000})
     );
 
     // Disable: the sandbox stops, the panel shows the host's card, nothing opens.

@@ -247,10 +247,7 @@ impl CatalogEntry {
     /// The newest version whose `api` range accepts `host_api` and that `offered` allows (e.g.
     /// rollout and revocation filters).
     pub fn newest_compatible(&self, host_api: &Version, mut offered: impl FnMut(&CatalogVersion) -> bool) -> Option<&CatalogVersion> {
-        self.versions
-            .iter()
-            .filter(|v| v.api.matches(host_api) && offered(v))
-            .max_by(|a, b| a.version.cmp(&b.version))
+        self.versions.iter().filter(|v| v.api.matches(host_api) && offered(v)).max_by(|a, b| a.version.cmp(&b.version))
     }
 
     /// Does this entry match a store search (case-insensitive substring of id, name,

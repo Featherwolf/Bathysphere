@@ -29,8 +29,7 @@ pub const MAX_WEB_URL_BYTES: usize = 2048;
 pub const UNICODE_VERSION: &str = crate::unicode_tables::UNICODE_VERSION;
 
 /// Hostname suffixes that never name a public host (§3.2 plus RFC 6761 / RFC 8375 relatives).
-pub(crate) const PRIVATE_HOST_SUFFIXES: &[&str] =
-    &["localhost", "local", "internal", "lan", "localdomain", "home.arpa"];
+pub(crate) const PRIVATE_HOST_SUFFIXES: &[&str] = &["localhost", "local", "internal", "lan", "localdomain", "home.arpa"];
 
 fn is_lower_alnum(b: u8) -> bool {
     b.is_ascii_lowercase() || b.is_ascii_digit()
@@ -59,28 +58,19 @@ pub(crate) fn is_plugin_id(s: &str) -> bool {
 /// Contribution id: `^[a-z0-9][a-z0-9-]{0,47}$`.
 pub(crate) fn is_contribution_id(s: &str) -> bool {
     let b = s.as_bytes();
-    !b.is_empty()
-        && b.len() <= 48
-        && is_lower_alnum(b[0])
-        && b[1..].iter().all(|&c| is_lower_alnum(c) || c == b'-')
+    !b.is_empty() && b.len() <= 48 && is_lower_alnum(b[0]) && b[1..].iter().all(|&c| is_lower_alnum(c) || c == b'-')
 }
 
 /// Setting key: `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`.
 pub(crate) fn is_setting_key(s: &str) -> bool {
     let b = s.as_bytes();
-    !b.is_empty()
-        && b.len() <= 32
-        && b[0].is_ascii_alphabetic()
-        && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+    !b.is_empty() && b.len() <= 32 && b[0].is_ascii_alphabetic() && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 /// Category: `^[a-z0-9][a-z0-9-]{0,31}$`.
 pub(crate) fn is_category(s: &str) -> bool {
     let b = s.as_bytes();
-    !b.is_empty()
-        && b.len() <= 32
-        && is_lower_alnum(b[0])
-        && b[1..].iter().all(|&c| is_lower_alnum(c) || c == b'-')
+    !b.is_empty() && b.len() <= 32 && is_lower_alnum(b[0]) && b[1..].iter().all(|&c| is_lower_alnum(c) || c == b'-')
 }
 
 /// One DNS label: `[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?`.
@@ -205,8 +195,7 @@ pub(crate) fn is_https_url(s: &str) -> bool {
 /// What a plugin may write after the host of a web URL: nothing, or `/`, `?` or `#` followed by
 /// visible ASCII except `\`.
 fn url_tail_ok(tail: &str) -> bool {
-    tail.is_empty()
-        || (tail.starts_with(['/', '?', '#']) && tail.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b'\\'))
+    tail.is_empty() || (tail.starts_with(['/', '?', '#']) && tail.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b'\\'))
 }
 
 /// A web URL split into its parts ([`parse_web_url`]).
@@ -473,8 +462,10 @@ fn author_words(s: &str) -> Vec<String> {
 
 /// Reserved `authors` entries (§3.2): after NFKC and case folding (look-alikes included, as for
 /// [`is_reserved_name`]) the entry contains `bathysphere`, is exactly `steam`, or has a word
-/// `valve` ([`author_words`]: `Valve Corporation`, `ValveSoftware`). Unlike a plugin name, an
-/// author may contain `valve` inside a word, as surnames do (`Valverde`, `Valvekar`).
+/// `valve`: a run of letters and digits, or a part of one between a letter and a digit or before
+/// an uppercase letter that follows a lowercase one (`Valve Corporation`, `ValVe`,
+/// `ValveSoftware`, `Valve2`). Unlike a plugin name, an author may contain `valve` inside a word,
+/// as surnames do (`Valverde`, `Valvekar`).
 pub fn is_reserved_author(author: &str) -> bool {
     let f = nfkc_casefold(author);
     let r = reserved_form(author);
@@ -571,9 +562,7 @@ mod tests {
         for ok in ["io.github.alice.battery-notes", "a.b.c", "com.example.x-y", "0.1.2"] {
             assert!(is_plugin_id(ok), "{ok}");
         }
-        for bad in [
-            "", "a.b", "A.b.c", "a..b.c", ".a.b.c", "a.b.c.", "a-b.c.d", "a.b.c_d", "a.b.ç",
-        ] {
+        for bad in ["", "a.b", "A.b.c", "a..b.c", ".a.b.c", "a.b.c.", "a-b.c.d", "a.b.c_d", "a.b.ç"] {
             assert!(!is_plugin_id(bad), "{bad}");
         }
         let long = format!("a.b.{}", "c".repeat(124));
@@ -606,10 +595,28 @@ mod tests {
             assert_eq!(check_hostname(ok), Ok(()), "{ok}");
         }
         for bad in [
-            "", "localhost", "foo.localhost", "printer.local", "svc.internal", "nas.lan",
-            "box.home.arpa", "x.localdomain", "*.example.com", "api.example.com:443", "1.2.3.4",
-            "API.example.com", "example.com.", "-a.example.com", "a-.example.com", "a..b",
-            "[::1]", "::1", "example", "a.b.123", "a_b.example.com", "ex ample.com",
+            "",
+            "localhost",
+            "foo.localhost",
+            "printer.local",
+            "svc.internal",
+            "nas.lan",
+            "box.home.arpa",
+            "x.localdomain",
+            "*.example.com",
+            "api.example.com:443",
+            "1.2.3.4",
+            "API.example.com",
+            "example.com.",
+            "-a.example.com",
+            "a-.example.com",
+            "a..b",
+            "[::1]",
+            "::1",
+            "example",
+            "a.b.123",
+            "a_b.example.com",
+            "ex ample.com",
         ] {
             assert!(check_hostname(bad).is_err(), "{bad}");
         }
@@ -622,10 +629,9 @@ mod tests {
         for ok in ["main.js", "assets/icon.png", "a/b/c.d.e", "a/b...x", "_x/-y"] {
             assert_eq!(check_rel_path(ok), Ok(()), "{ok}");
         }
-        for bad in [
-            "", "/main.js", "../x", "a/../b", "./a", "a/./b", "a//b", "a/", ".hidden", "a/.b",
-            "a\\b", "a b", "ä.js", "a?.js", "a/...x",
-        ] {
+        for bad in
+            ["", "/main.js", "../x", "a/../b", "./a", "a/./b", "a//b", "a/", ".hidden", "a/.b", "a\\b", "a b", "ä.js", "a?.js", "a/...x"]
+        {
             assert!(check_rel_path(bad).is_err(), "{bad}");
         }
         assert!(check_rel_path(&"a".repeat(256)).is_ok());
@@ -634,12 +640,7 @@ mod tests {
 
     #[test]
     fn https_urls() {
-        for ok in [
-            "https://github.com/alice/x",
-            "https://example.com",
-            "https://example.com:8443/a?b=c#d",
-            "https://a.b/",
-        ] {
+        for ok in ["https://github.com/alice/x", "https://example.com", "https://example.com:8443/a?b=c#d", "https://a.b/"] {
             assert!(is_https_url(ok), "{ok}");
         }
         for bad in [

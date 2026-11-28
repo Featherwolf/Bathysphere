@@ -2,10 +2,10 @@
 //! `toasts.show` (`notifications`, §5.3). Owner: M2.
 //!
 //! 1/s and 10/min per plugin (the dispatcher's `caps::RATE_LIMITS`); pushes
-//! `toast {plugin, pluginName, title, body?}` to every renderer connection that said `hello`
-//! (Home, the overlay and web clients; not the CLI) through `ctx.clients().broadcast_where`.
-//! Renderers draw the plugin's name and icon with it. `durationMs` is validated but the §8.2
-//! `toast` push has no field for it, so renderers use their default duration.
+//! `toast {plugin, pluginName, title, body?, durationMs}` to every renderer connection that said
+//! `hello` (Home, the overlay and web clients; not the CLI) through `ctx.clients().broadcast_where`.
+//! Renderers draw the plugin's name and icon with it. `durationMs` is the plugin's (1000–10000),
+//! else `limits::TOAST_DEFAULT_MS`.
 
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
             plugin_name: call.plugin.name().to_owned(),
             title: p.title,
             body: p.body,
-            duration_ms: b::limits::TOAST_DEFAULT_MS,
+            duration_ms: p.duration_ms.unwrap_or(b::limits::TOAST_DEFAULT_MS),
         },
     );
     sh.ctx.clients().broadcast_where(&push, |c| c.renderer().is_some());
@@ -56,7 +56,8 @@ mod tests {
         call(&env, &c, "toasts.show", json!({"title": "Saved", "body": "All notes saved.", "durationMs": 2000}))
             .await
             .unwrap();
-        let want = json!({"plugin": "io.example.toast.test", "pluginName": "Toaster", "title": "Saved", "body": "All notes saved."});
+        let want = json!({"plugin": "io.example.toast.test", "pluginName": "Toaster", "title": "Saved", "body": "All notes saved.",
+            "durationMs": 2000});
         assert_eq!(home.pushes(), vec![("toast".to_owned(), want.clone())]);
         assert_eq!(web.pushes(), vec![("toast".to_owned(), want)]);
         assert!(cli.pushes().is_empty(), "the CLI draws no toasts");

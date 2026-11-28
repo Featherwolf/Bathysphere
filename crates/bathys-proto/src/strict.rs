@@ -105,14 +105,16 @@ pub fn check_nulls(v: &Value, rules: &[NullRule]) -> Result<(), String> {
                     NullRule::Root => ptr.is_empty(),
                     NullRule::Field(f) => ptr.rsplit('/').next().is_some_and(|last| !ptr.is_empty() && last == escape(f)),
                     NullRule::Below(p) | NullRule::Tree(p) => ptr == p || ptr.starts_with(&format!("{p}/")),
-                    NullRule::Children(p) => {
-                        ptr.strip_prefix(p).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/'))
-                    }
+                    NullRule::Children(p) => ptr.strip_prefix(p).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/')),
                 });
                 if ok {
                     Ok(())
                 } else {
-                    Err(if ptr.is_empty() { "null is not allowed here".into() } else { format!("`{ptr}` must not be null (omit the field instead)") })
+                    Err(if ptr.is_empty() {
+                        "null is not allowed here".into()
+                    } else {
+                        format!("`{ptr}` must not be null (omit the field instead)")
+                    })
                 }
             }
             Value::Array(a) => {
@@ -165,9 +167,7 @@ pub fn js_json_len(v: &Value) -> usize {
         },
         Value::String(s) => js_string_len(s),
         Value::Array(a) => 2 + a.iter().map(js_json_len).sum::<usize>() + a.len().saturating_sub(1),
-        Value::Object(m) => {
-            2 + m.iter().map(|(k, x)| js_string_len(k) + 1 + js_json_len(x)).sum::<usize>() + m.len().saturating_sub(1)
-        }
+        Value::Object(m) => 2 + m.iter().map(|(k, x)| js_string_len(k) + 1 + js_json_len(x)).sum::<usize>() + m.len().saturating_sub(1),
     }
 }
 

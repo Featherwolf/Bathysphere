@@ -206,7 +206,9 @@ fn network_and_media() {
     passes(p(json!(["network"]), json!({"network": ["api.example.com"]})));
     let e = fails_at(p(json!([]), json!({"network": ["api.example.com"]})), "/network");
     assert!(e.has("/network", IssueKind::Dependency), "{e}");
-    for host in ["localhost", "x.local", "a.home.arpa", "10.0.0.1", "*.example.com", "example.com.", "Example.com", "example", "a.example.com:443"] {
+    for host in
+        ["localhost", "x.local", "a.home.arpa", "10.0.0.1", "*.example.com", "example.com.", "Example.com", "example", "a.example.com:443"]
+    {
         fails_at(p(json!(["network"]), json!({"network": [host]})), "/network/0");
     }
     fails_at(p(json!(["network"]), json!({"network": ["a.example.com", {"host": "a.example.com"}]})), "/network/1/host");
@@ -321,15 +323,40 @@ fn scoped_reads() {
     let hr = |paths: Value| with(json!({"permissions": ["fs.home.read"], "homeRead": paths}));
     passes(hr(json!([".config/MangoHud/MangoHud.conf", ".local/share/xess/status"])));
     fails_at(with(json!({"permissions": ["fs.home.read"]})), "/permissions/0");
-    for bad in [".ssh/id_rsa", ".config", ".config/", ".config/../x", "/etc/x", ".config/bathysphere/x", ".config/Code/User/settings.json",
-                ".config/app/token.json", ".config/app/id_ed25519", ".config/app/x.pem", ".config/app/api-keys", ".config/app/Session",
-                ".local/share/STEAM/x", ".config/*.conf"] {
+    for bad in [
+        ".ssh/id_rsa",
+        ".config",
+        ".config/",
+        ".config/../x",
+        "/etc/x",
+        ".config/bathysphere/x",
+        ".config/Code/User/settings.json",
+        ".config/app/token.json",
+        ".config/app/id_ed25519",
+        ".config/app/x.pem",
+        ".config/app/api-keys",
+        ".config/app/Session",
+        ".local/share/STEAM/x",
+        ".config/*.conf",
+    ] {
         fails_at(hr(json!([bad])), "/homeRead/0");
     }
     passes(hr(json!([".config/app/monkeys.conf"])));
     let er = |names: Value| with(json!({"permissions": ["session.env.read"], "envRead": names}));
     passes(er(json!(["VK_DRIVER_FILES", "XDG_CURRENT_DESKTOP", "MESA_LOADER_DRIVER_OVERRIDE"])));
-    for bad in ["lower", "GITHUB_TOKEN", "MY_SECRET_X", "AWS_KEY", "DB_PASS", "SSH_AUTH_SOCK", "PWD", "XDG_SESSION_ID", "API_URL", "HTTP_PROXY", "MYAUTHX"] {
+    for bad in [
+        "lower",
+        "GITHUB_TOKEN",
+        "MY_SECRET_X",
+        "AWS_KEY",
+        "DB_PASS",
+        "SSH_AUTH_SOCK",
+        "PWD",
+        "XDG_SESSION_ID",
+        "API_URL",
+        "HTTP_PROXY",
+        "MYAUTHX",
+    ] {
         fails_at(er(json!([bad])), "/envRead/0");
     }
     let uu = |names: Value| with(json!({"permissions": ["systemd.user.read"], "userUnits": names}));
@@ -356,8 +383,16 @@ fn permissions_and_settings() {
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 5, "max": 5, "step": 1, "default": 5}])), "/settings/0/max");
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 0, "max": 5, "step": 0, "default": 1}])), "/settings/0/step");
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 0, "max": 5, "step": 1, "default": 6}])), "/settings/0/default");
-    fails_at(s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}], "default": "b"}])), "/settings/0/default");
-    fails_at(s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}, {"value": "a", "label": "B"}], "default": "a"}])), "/settings/0/options/1/value");
+    fails_at(
+        s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}], "default": "b"}])),
+        "/settings/0/default",
+    );
+    fails_at(
+        s(
+            json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}, {"value": "a", "label": "B"}], "default": "a"}]),
+        ),
+        "/settings/0/options/1/value",
+    );
     fails_at(s(json!([{"key": "x", "type": "text", "label": "X", "default": "x".repeat(1025)}])), "/settings/0/default");
     fails_at(s(json!([{"key": "x", "type": "color", "label": "X", "default": ""}])), "/settings/0/type");
 }

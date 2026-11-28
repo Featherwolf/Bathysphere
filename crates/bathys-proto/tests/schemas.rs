@@ -65,7 +65,12 @@ fn ui_tree_fixtures_same_verdict() {
     let v = validator(&reg, "ui-tree.schema.json");
     for f in fixtures_in("ui-trees/sdk-generated") {
         if validate_tree(&f.value).is_ok() {
-            assert!(v.is_valid(&f.value), "sdk-generated/{}: Rust accepts it, the schema does not: {}", f.name, schema_errors(&v, &f.value));
+            assert!(
+                v.is_valid(&f.value),
+                "sdk-generated/{}: Rust accepts it, the schema does not: {}",
+                f.name,
+                schema_errors(&v, &f.value)
+            );
         }
     }
 }
@@ -79,7 +84,8 @@ fn richtext_fixtures_same_verdict() {
 #[test]
 fn spec_example_manifest_passes_both() {
     let spec = std::fs::read_to_string(schemas_dir().join("../docs/spec/SPEC.md")).unwrap();
-    let block = spec[spec.find("### 3.2 manifest.json (v1)").unwrap()..].split("```json").nth(1).unwrap().split("```").next().unwrap().to_owned();
+    let block =
+        spec[spec.find("### 3.2 manifest.json (v1)").unwrap()..].split("```json").nth(1).unwrap().split("```").next().unwrap().to_owned();
     let v: Value = serde_json::from_str(&block).unwrap();
     assert!(Manifest::parse(&block).is_ok());
     let reg = registry();
@@ -126,7 +132,9 @@ fn runtime_protocol_same_verdict() {
     }
     let init = json!({"t": "init", "manifest": minimal_manifest(), "api": "1.1.0", "locale": "pt-BR", "steamLanguage": "brazilian",
                       "layers": {"l0": true, "l1": true, "l2": false, "l3": false}, "settings": {}});
-    for m in [init.clone(), json!({"t": "invoke", "id": 3, "m": "render", "p": {}}), json!({"t": "timer", "id": 1}), json!({"t": "shutdown"})] {
+    for m in
+        [init.clone(), json!({"t": "invoke", "id": 3, "m": "render", "p": {}}), json!({"t": "timer", "id": 1}), json!({"t": "shutdown"})]
+    {
         assert!(decode_line::<HostToRuntime>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
         assert!(host.is_valid(&m), "schema: {m}: {}", schema_errors(&host, &m));
     }
@@ -136,7 +144,8 @@ fn runtime_protocol_same_verdict() {
     // Params: every SDK call and the spec's shapes. A call whose params Rust refuses for an unknown
     // field is refused by the schema too.
     let params = |m: &str| validator(&reg, &format!("runtime-protocol.schema.json#/$defs/params/properties/{m}"));
-    let calls: Value = serde_json::from_str(&std::fs::read_to_string(schemas_dir().join("fixtures/broker/sdk-calls.json")).unwrap()).unwrap();
+    let calls: Value =
+        serde_json::from_str(&std::fs::read_to_string(schemas_dir().join("fixtures/broker/sdk-calls.json")).unwrap()).unwrap();
     for c in calls["calls"].as_array().unwrap() {
         let m = c["m"].as_str().unwrap();
         if broker::normalize_params(m, &c["p"]).is_ok() {

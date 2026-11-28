@@ -33,7 +33,8 @@ fn rust_verdict(line: &Value) -> Value {
                 .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap() as usize)).collect())
                 .unwrap_or_default();
             instructions.sort();
-            let settings = ctx["settings"].as_array().map(|a| a.iter().map(|s| s.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
+            let settings =
+                ctx["settings"].as_array().map(|a| a.iter().map(|s| s.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
             validate_tree_with(tree, &PluginContext { instructions, settings })
         }
         None => validate_tree(tree),

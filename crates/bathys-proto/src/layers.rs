@@ -181,12 +181,7 @@ impl LayerFlags {
 
 impl From<LayerSet> for LayerFlags {
     fn from(s: LayerSet) -> Self {
-        LayerFlags {
-            l0: s.contains(Layer::L0),
-            l1: s.contains(Layer::L1),
-            l2: s.contains(Layer::L2),
-            l3: s.contains(Layer::L3),
-        }
+        LayerFlags { l0: s.contains(Layer::L0), l1: s.contains(Layer::L1), l2: s.contains(Layer::L2), l3: s.contains(Layer::L3) }
     }
 }
 
@@ -204,8 +199,7 @@ pub enum Robustness {
 
 impl Robustness {
     /// All labels, most robust first.
-    pub const ALL: [Robustness; 3] =
-        [Robustness::OutsideSteam, Robustness::StableApi, Robustness::MayPause];
+    pub const ALL: [Robustness; 3] = [Robustness::OutsideSteam, Robustness::StableApi, Robustness::MayPause];
 
     /// The plain-word label shown in the store and UI (§0).
     pub const fn label(self) -> &'static str {

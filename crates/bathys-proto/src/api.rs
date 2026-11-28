@@ -63,12 +63,8 @@ pub const LAN_PATHS: &[&str] = &["/", "/app/", "/plugin-assets/", "/media/", "/a
 /// segments from them (`connect-src`) and plays them through Media Source Extensions (`blob:` in
 /// `media-src`).
 pub fn web_ui_csp(groups: &MediaGroups) -> String {
-    let media: Vec<String> = groups
-        .members(crate::manifest::STEAM_MEDIA)
-        .unwrap_or_default()
-        .iter()
-        .map(|h| format!("https://{h}"))
-        .collect();
+    let media: Vec<String> =
+        groups.members(crate::manifest::STEAM_MEDIA).unwrap_or_default().iter().map(|h| format!("https://{h}")).collect();
     let origins = media.join(" ");
     format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob: {origins}; \
@@ -599,8 +595,18 @@ pub mod push_names {
 pub fn op_access(op: &str) -> Option<Access> {
     use op_names::*;
     Some(match op {
-        CONSENT_ANSWER | CONSENT_PENDING | STEAM_RESTART | SAFEMODE_SET | REMOTE_PAIR_START | REMOTE_REVOKE | DOCTOR_RUN
-        | DOCTOR_STATUS | DOCTOR_ANSWER | HARDWARE_RELEASE | HARDWARE_TAKE_CONTROL | HARDWARE_LEASE_MOVE
+        CONSENT_ANSWER
+        | CONSENT_PENDING
+        | STEAM_RESTART
+        | SAFEMODE_SET
+        | REMOTE_PAIR_START
+        | REMOTE_REVOKE
+        | DOCTOR_RUN
+        | DOCTOR_STATUS
+        | DOCTOR_ANSWER
+        | HARDWARE_RELEASE
+        | HARDWARE_TAKE_CONTROL
+        | HARDWARE_LEASE_MOVE
         | HARDWARE_CONFIRM_RESET => Access::Trusted,
         PLUGIN_ROLLBACK => Access::TrustedNotRemote,
         REMOTE_DEVICES | INSTALL_START | PLUGIN_UNINSTALL | PLUGIN_ENABLE | UPDATE_APPLY | SETTINGS_SET => Access::NotRemote,
@@ -1703,12 +1709,8 @@ pub struct ConsentContext {
 impl ConsentRequest {
     /// Build the request the prompt shows for `m` (§4).
     pub fn new(m: &Manifest, ctx: ConsentContext, groups: &MediaGroups) -> ConsentRequest {
-        let media_groups = m
-            .media
-            .groups()
-            .into_iter()
-            .map(|g| (g.to_owned(), groups.members(g).map(<[String]>::to_vec).unwrap_or_default()))
-            .collect();
+        let media_groups =
+            m.media.groups().into_iter().map(|g| (g.to_owned(), groups.members(g).map(<[String]>::to_vec).unwrap_or_default())).collect();
         ConsentRequest {
             consent_id: ctx.consent_id,
             plugin: PluginSummary {
@@ -1723,7 +1725,11 @@ impl ConsentRequest {
             sha256: ctx.sha256,
             robustness: m.robustness(),
             permissions: m.permissions.clone(),
-            network: m.network.iter().map(|n| ConsentHost { host: n.host.clone(), reason: n.reason.clone(), when: n.when.clone() }).collect(),
+            network: m
+                .network
+                .iter()
+                .map(|n| ConsentHost { host: n.host.clone(), reason: n.reason.clone(), when: n.when.clone() })
+                .collect(),
             media: ConsentMedia {
                 images: m.media.images.iter().map(|s| s.as_str().to_owned()).collect(),
                 video: m.media.video.iter().map(|s| s.as_str().to_owned()).collect(),
@@ -2169,7 +2175,9 @@ fn de_fingerprint<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 
 /// Is `s` a fingerprint as [`format_fingerprint`] writes it?
 pub fn is_fingerprint(s: &str) -> bool {
-    s.len() == 95 && s.split(':').count() == 32 && s.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)))
+    s.len() == 95
+        && s.split(':').count() == 32
+        && s.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)))
 }
 
 /// `remote.pair.start` result.
