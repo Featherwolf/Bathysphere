@@ -693,6 +693,10 @@ async fn a_setting_change_redelivers_trees_that_show_it() {
     h.shutdown().await;
 }
 
+async fn open_one(c: &mut Client, (id, panel): &(PluginId, String)) -> Result<Value, bathys_hostd::types::RpcError> {
+    c.request("surface.open", json!({"plugin": id, "surface": "panel", "id": panel, "ctx": {}})).await
+}
+
 /// §8.2 `surface.open`: one connection shows at most 64 surface instances; the 65th is `EBUSY`,
 /// joining one it shows is fine, other connections are not affected, closing one makes room.
 #[tokio::test]
@@ -712,11 +716,6 @@ B.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [{ type: "t
         targets.extend((0..per).map(|i| (id.clone(), format!("p{i}"))));
     }
     let mut c = h.connect(ClientKind::Home).await;
-    let open_one = |c: &mut Client, (id, panel): &(PluginId, String)| {
-        let p = json!({"plugin": id, "surface": "panel", "id": panel, "ctx": {}});
-        let fut = c.request("surface.open", p);
-        async move { fut.await }
-    };
     let mut first = None;
     for t in &targets[..cap] {
         let v = open_one(&mut c, t).await.unwrap_or_else(|e| panic!("{t:?}: {e:?}"));

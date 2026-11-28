@@ -849,9 +849,10 @@ async fn copy_done_needs_an_installed_plugin_and_starts_the_clipboard_lockout() 
     let svc = h.ctx().svc();
     let call = CallCtx { plugin: svc.registry.get(&id).unwrap().ctx.clone(), run: RunId(1), call_id: 1 };
     let click = || UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() };
-    let write = |text: &str| {
+    let write = |text: &'static str| {
         svc.broker.record_activation(&id, click());
-        svc.broker.call(&call, "clipboard.write", &json!({ "text": text }))
+        let (broker, call) = (svc.broker.clone(), call.clone());
+        async move { broker.call(&call, "clipboard.write", &json!({ "text": text })).await }
     };
     write("before").await.expect("no lockout yet");
 
