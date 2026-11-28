@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Featherwolf
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "bathys-doctor"
+description = "Bathysphere device probes for `bathys doctor` and the tester kits (SPEC §10.1): kit v0 read-only facts in Rust, kit v1 probes that need Bathysphere binaries, the bathys-doctor-report/1 report and archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bathys-proto = { path = "../bathys-proto" }
+bathys-system = { path = "../bathys-system" }
+bathys-steam = { path = "../bathys-steam" }
+# The launcher and selftest runner only (no wasmtime), as hostd links it.
+bathys-sandbox = { path = "../bathys-sandbox", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tempfile = { workspace = true }
+libc = "0.2"
+flate2 = "1"
+x11rb = "0.14"
+zbus = { version = "5", default-features = false, features = ["tokio"] }

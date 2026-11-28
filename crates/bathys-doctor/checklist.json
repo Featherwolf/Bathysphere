@@ -1,0 +1,2786 @@
+{
+ "schema": "bathys-tester-checklist/1",
+ "kitVersion": "0.1.0-tester",
+ "consentFlags": [
+  {
+   "id": "includeGameNames",
+   "title": "Include game names and app ids instead of game#1, game#2",
+   "default": false,
+   "undo": "make the report again without it"
+  },
+  {
+   "id": "screenshots",
+   "title": "Include screenshots you approve one by one",
+   "default": false,
+   "undo": "delete them from the report folder before sending"
+  },
+  {
+   "id": "hardwareWrites",
+   "title": "Change the TDP limit for a few seconds, then put it back",
+   "default": false,
+   "undo": "restored within 5 s; else set it in Quick Access > Performance or reboot"
+  },
+  {
+   "id": "steamRestart",
+   "title": "Restart Steam up to 3 times, each only after 90 s of Steam uptime",
+   "default": false,
+   "undo": "none needed"
+  },
+  {
+   "id": "l2",
+   "title": "Turn on Steam's debug port for the in-Steam tests, then off again",
+   "default": false,
+   "undo": "the kit turns it off at the end of the block; uninstall checks again"
+  },
+  {
+   "id": "l3",
+   "title": "In-Steam UI tests: a Quick Access tab and a game-page section (needs l2)",
+   "default": false,
+   "undo": "turned off with l2"
+  },
+  {
+   "id": "bench",
+   "title": "Performance runs (about 10 minutes, some with a game running)",
+   "default": false,
+   "undo": "none needed (uses battery)"
+  },
+  {
+   "id": "display",
+   "title": "Short visual tests: grey screen, colour look, small HUD label (5-10 s each)",
+   "default": false,
+   "undo": "automatic; the test shader file is deleted after"
+  },
+  {
+   "id": "artwork",
+   "title": "Put a test picture on the Bathysphere shortcut (not on any game)",
+   "default": false,
+   "undo": "uninstall removes it"
+  },
+  {
+   "id": "shortcutsVdf",
+   "title": "Let the kit add its shortcut to Steam's shortcut file while Steam is closed",
+   "default": false,
+   "undo": "uninstall removes only our entry; a backup copy is kept next to the file"
+  },
+  {
+   "id": "chordBinding",
+   "title": "You change one Steam controller setting by hand (a button chord)",
+   "default": false,
+   "undo": "by hand: restore what you wrote down (the global chord layout is account-wide)"
+  },
+  {
+   "id": "hidraw",
+   "title": "Listen (read only) to the controller's raw reports for 30 s",
+   "default": false,
+   "undo": "stops by itself"
+  },
+  {
+   "id": "grab",
+   "title": "Experimental: take the controller away from the game for up to 10 s",
+   "default": false,
+   "undo": "releases by itself after 10 s; hold the power button to restart if anything stays stuck"
+  },
+  {
+   "id": "network",
+   "title": "Plugin tests contact Steam's store (one public game page, not yours)",
+   "default": false,
+   "undo": "none needed"
+  }
+ ],
+ "profiles": {
+  "v0": {
+   "title": "Kit v0: read-only probe, no Bathysphere binaries",
+   "minutes": 10
+  },
+  "v1": {
+   "title": "Kit v1: install, Home, sample plugins, automatic checks, uninstall",
+   "minutes": 30
+  },
+  "v2": {
+   "title": "Kit v2: in-Steam (L2 and L3) checks, opt-in",
+   "minutes": 20
+  }
+ },
+ "items": [
+  {
+   "id": "K0",
+   "question": "Which device, OS, kernel, Steam build and display does this device run?",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1",
+    "v2"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded",
+   "probe": {
+    "facts": [
+     "device",
+     "os",
+     "steam",
+     "steamui",
+     "display",
+     "storage",
+     "services.packages"
+    ]
+   }
+  },
+  {
+   "id": "K1",
+   "question": "User-level install works with no password and no system change",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "install exits 0, manifest lists only $HOME paths, unit enabled",
+   "minutes": 2,
+   "probe": {
+    "run": "tester.sh install",
+    "checks": [
+     "id -u != 0 (refuse root)",
+     "every created path is under $HOME and is recorded in $XDG_STATE_HOME/bathysphere/install-manifest.json",
+     "systemctl --user enable bathysphere-hostd.service exits 0",
+     "systemctl --user is-enabled bathysphere-hostd.service == enabled",
+     "no process of the kit ran sudo, pkexec, pacman, steamos-readonly (static: scripts contain none; runtime: execve audit in doctor log)"
+    ],
+    "source": "roadmap phase 1 exit",
+    "layer": "kit",
+    "gates": [
+     "phase1-exit"
+    ],
+    "mode": "desktop",
+    "needs": [],
+    "risk": "low",
+    "undo": "K2",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   },
+   "steps": [
+    {
+     "id": "K1.a",
+     "say": "In Desktop Mode, open Konsole and install the pre-release: check its SHA-256 against the value you were sent separately, unpack it, then run: bash install.sh",
+     "options": [
+      {
+       "value": "done",
+       "label": "Installed"
+      },
+      {
+       "value": "failed",
+       "label": "It failed"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "K1.b",
+     "say": "Install the sample plugins: bathys settings set developerMode true, then bathys install --file <plugin>.bpk for each sample, and allow each one after reading the prompt.",
+     "options": [
+      {
+       "value": "done",
+       "label": "All installed"
+      },
+      {
+       "value": "some-failed",
+       "label": "Some failed"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "question": "Uninstall leaves nothing behind",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "verify-clean prints 'Nothing left' and exits 0",
+   "minutes": 1,
+   "probe": {
+    "run": "tester.sh uninstall && tester.sh verify-clean",
+    "checks": [
+     "no manifest path exists",
+     "systemctl --user cat bathysphere-hostd.service fails",
+     "debug-flag record: every flag we created is gone (unless Decky present)",
+     "no shortcut with --bathys-shortcut= token in any shortcuts.vdf",
+     "artwork ledger empty",
+     "~/.local/share/gamescope/reshade/Shaders/bathys-probe-*.fx absent",
+     "$XDG_RUNTIME_DIR/bathysphere absent"
+    ],
+    "source": "roadmap phase 1 exit",
+    "layer": "kit",
+    "gates": [
+     "phase1-exit"
+    ],
+    "mode": "desktop",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   },
+   "steps": [
+    {
+     "id": "K2.a",
+     "say": "At the very end: run bash uninstall.sh, then bathys-verify-clean. What does verify-clean say?",
+     "options": [
+      {
+       "value": "nothing-left",
+       "label": "Nothing left"
+      },
+      {
+       "value": "something-left",
+       "label": "Something is left"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "question": "Decky Loader present? Leave it alone",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded; nothing under ~/homebrew is opened for writing",
+   "minutes": 1,
+   "probe": {
+    "files": [
+     "~/homebrew/services/PluginLoader (exists?)",
+     "/etc/systemd/system/plugin_loader.service (exists?)",
+     "~/homebrew/plugins/*/plugin.json (count; names only if in the fixed top-20 allowlist)"
+    ],
+    "debugFlag": "DebugFlag::status(): exists, createdByUs per location",
+    "source": "device-tests",
+    "layer": "kit",
+    "gates": [
+     "all"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "privacy": "plugin names outside the allowlist are counted, not named",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS1",
+   "question": "systemd --user unit (WantedBy=graphical-session.target) starts in Game Mode, reads %t/gamescope-environment, survives Desktop Mode and back, and an OS update",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "HS1.a",
+     "say": "Press the Steam button, choose Power, then Switch to Desktop. When the desktop appears, double-click Return to Gaming Mode. (Look for: You end up back in Game Mode as normal.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "HS1.b",
+     "say": "Optional, any time in the next weeks: if SteamOS offers an update, install it as you normally would, then open Bathysphere Tester once and choose Run checks again. (Look for: Nothing special.)",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "no-update-came",
+       "label": "No update came"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "Game Mode: active, gamescope.present true with DISPLAY+GAMESCOPE_WAYLAND_DISPLAY; Desktop Mode: active, gamescope.present false even if the env file is stale; sessions.jsonl shows Game->Desktop->Game; after an OS update a new osBuildId line with active hostd",
+   "minutes": 4,
+   "probe": {
+    "systemctl": [
+     "systemctl --user show bathysphere-hostd.service -p ActiveState,SubState,NRestarts,Result,ExecMainStartTimestampMonotonic",
+     "systemctl --user show graphical-session.target gamescope-session.target -p ActiveState,ActiveEnterTimestampMonotonic"
+    ],
+    "files": [
+     "$XDG_RUNTIME_DIR/gamescope-environment: exists, mtime, DISPLAY and GAMESCOPE_WAYLAND_DISPLAY values, socket alive (GamescopeSession::detect_with)",
+     "/proc/<hostd pid>/environ: DISPLAY, GAMESCOPE_WAYLAND_DISPLAY present (values like :0 / gamescope-0 only)",
+     "$XDG_STATE_HOME/bathysphere/logs/sessions.jsonl: one line per hostd start {mono, mode, gamescope, osBuildId}",
+     "/etc/os-release VERSION_ID, BUILD_ID"
+    ],
+    "hostd": "health {} -> gamescope.present, gamescope.source",
+    "measure": "hostd start delay = ExecMainStartTimestampMonotonic - graphical-session.target ActiveEnterTimestampMonotonic",
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "all"
+    ],
+    "mode": "gamemode+desktop",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS2",
+   "question": "bwrap --unshare-all and cgroup limits (MemoryMax, CPUQuota) work as the user from Game Mode; which bubblewrap the OS ships",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "BATHYS-ISOLATION bwrap:true; wasm trap at the cap; oom_kill >= 1; CPU share 40-60 %",
+   "minutes": 1,
+   "probe": {
+    "commands": [
+     "command -v bwrap; bwrap --version",
+     "stat -c '%a %U' $(command -v bwrap)  (setuid bit?)",
+     "pacman -Q bubblewrap (read-only query)"
+    ],
+    "files": [
+     "/proc/sys/user/max_user_namespaces",
+     "/proc/sys/kernel/unprivileged_userns_clone (if present)",
+     "/proc/sys/kernel/apparmor_restrict_unprivileged_userns (if present)",
+     "/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers (needs memory cpu pids)"
+    ],
+    "run": [
+     "bathys-sandbox self-test under Isolation::Full with the bench plugin -> first stderr line BATHYS-ISOLATION {...}",
+     "wasm cap: test plugin grows linear memory past memory_limit_mb=64 -> exit 70 + BATHYS-TRAP",
+     "cgroup: systemd-run --user --scope -p MemoryMax=96M -p MemorySwapMax=0 -p CPUQuota=50% -- bathys-sandbox --selftest alloc=200M -> killed; scope memory.events oom_kill >= 1",
+     "cgroup: same scope, --selftest spin=3s -> cpu.stat usage_usec / wall in 0.40..0.60"
+    ],
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "all"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS3",
+   "question": "Landlock ABI the kernel reports",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "ABI equals the per-kernel table (7.2 -> 10, 7.3 -> 11); below 10 the network namespace stays mandatory",
+   "minutes": 1,
+   "probe": {
+    "syscall": "landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) -> ABI",
+    "files": [
+     "/sys/kernel/security/lsm (contains landlock?)",
+     "/proc/sys/kernel/osrelease"
+    ],
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "all"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS4",
+   "question": "Active LSMs; SELinux/AppArmor would block a user unit running a binary from ~ (Bazzite question; N/A for these testers)",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded; 0 denials",
+   "minutes": 1,
+   "probe": {
+    "files": [
+     "/sys/kernel/security/lsm",
+     "/sys/fs/selinux/enforce (exists?)",
+     "/sys/module/apparmor/parameters/enabled (if present)"
+    ],
+    "journal": "journalctl --user -u bathysphere-hostd -b --grep 'avc:|apparmor=\"DENIED\"' (count only)",
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "all"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS5",
+   "question": "From inside a sandbox: system bus, session bus, port 8080, hostd's port, X11 (path and abstract), gamescope Wayland and PipeWire sockets, input devices are unreachable",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "every attempt fails in every configuration that includes the network namespace; Landlock-only failures listed separately",
+   "minutes": 1,
+   "probe": {
+    "run": "bathys-sandbox --selftest escape, three times: bwrap only, bwrap+Landlock, Full; one child process per attempt (seccomp kills on violation)",
+    "attempts": [
+     "connect unix /run/dbus/system_bus_socket",
+     "connect unix $XDG_RUNTIME_DIR/bus (path passed in; must not exist inside)",
+     "connect tcp 127.0.0.1:8080",
+     "connect tcp 127.0.0.1:33771",
+     "connect unix /tmp/.X11-unix/X0",
+     "connect abstract @/tmp/.X11-unix/X0",
+     "connect unix $XDG_RUNTIME_DIR/gamescope-0",
+     "connect unix $XDG_RUNTIME_DIR/pipewire-0",
+     "open /dev/uinput, /dev/hidraw0, /dev/input/event0",
+     "open ~/.steam/steam/config/loginusers.vdf",
+     "create ~/.config/gamescope/scripts/x.lua",
+     "read /proc/1/environ",
+     "ptrace(PTRACE_ATTACH, hostd pid)"
+    ],
+    "record": "per attempt: errno or signal (SIGSYS = seccomp)",
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "all"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS6",
+   "question": "A plain user process gets answers from steamos-manager's root RootManager interface (read-only getters only)",
+   "kind": "excluded",
+   "profiles": [],
+   "consent": [],
+   "pass": "answer recorded either way; if accepted, the report is flagged security-sensitive and the owner tells Valve privately",
+   "minutes": 1,
+   "probe": {
+    "dbus": [
+     "system bus: org.freedesktop.DBus.NameHasOwner com.steampowered.SteamOSManager1",
+     "system bus: Introspect com.steampowered.SteamOSManager1 /com/steampowered/SteamOSManager1 (interface names only)",
+     "system bus: org.freedesktop.DBus.Properties.Get com.steampowered.SteamOSManager1.RootManager WifiDebugModeState"
+    ],
+    "files": [
+     "/usr/share/dbus-1/system.d/com.steampowered.SteamOSManager1.conf (policy text, hash)"
+    ],
+    "never": "no method call on RootManager; no Set; no other property",
+    "source": "device-tests",
+    "layer": "all",
+    "gates": [
+     "threat-model"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "privacy": "report marks this result 'do not post publicly'",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS7",
+   "question": "Plugin runtime budgets: cold start and memory of one plugin in the real sandbox",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "cold start p95 <= 500 ms; <= 30 MiB RSS per plugin",
+   "minutes": 10,
+   "probe": {
+    "run": "second hostd instance with BATHYS_HOME=$XDG_RUNTIME_DIR/bathys-bench and N copies of the bench plugin",
+    "measure": [
+     "cold start: surface.open (sandbox stopped) -> first surface.tree, 20 samples",
+     "event RTT: invoke event battery.changed -> reply, 20 Hz for 60 s per N in {1,5,10}; p50/p95/p99",
+     "memory: VmRSS/VmHWM and smaps_rollup Pss per sandbox; cgroup memory.current per scope; hostd VmRSS",
+     "game frame time: gamescope_control.request_app_performance_stats(appid of GAMESCOPE_FOCUSED_APP) every 4 ms, de-duplicated; A/B/A = 0 plugins, 10 idle, 0; 60 s each",
+     "proxy without a game: 60 Hz timer loop lateness p99 with 0 vs 10 idle plugins"
+    ],
+    "source": "device-tests + roadmap phase 0",
+    "layer": "all",
+    "gates": [
+     "all",
+     "decision-runtime"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "budget": {
+     "eventP95Ms": 100,
+     "coldStartMs": 500,
+     "perPluginMB": 30,
+     "hostdPlus10MB": 150,
+     "p99FrameDeltaPct": 5
+    },
+    "privacy": "the game is recorded as game#N; its appid stays in the local-only mapping file",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "HS7G",
+   "question": "With a game running: 10 idle plugins do not slow the game down (bench)",
+   "kind": "guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "bench"
+   ],
+   "steps": [
+    {
+     "id": "HS7.a",
+     "say": "In Bathysphere Tester choose 'Start game test in 60 seconds'. Then start any game you have installed that runs without you touching it (a menu or a calm spot is fine). Leave the device alone for about 4 minutes until it buzzes or shows 'Bathysphere test finished'. (Look for: The game keeps running normally.)",
+     "options": [
+      {
+       "value": "finished",
+       "label": "Finished"
+      },
+      {
+       "value": "game-crashed",
+       "label": "Game crashed"
+      },
+      {
+       "value": "stopped-early",
+       "label": "Stopped early"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "HS7.b",
+     "say": "Did the game feel slower or stutter during those 4 minutes? (Look for: Compare with how it normally runs.)",
+     "options": [
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "a-little",
+       "label": "A little"
+      },
+      {
+       "value": "a-lot",
+       "label": "A lot"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      }
+     ]
+    }
+   ],
+   "pass": "the tester saw no stutter; p99 frame time +<= 5 %",
+   "minutes": 8,
+   "probe": {
+    "from": "HS7",
+    "needs": [
+     "game-running"
+    ]
+   }
+  },
+  {
+   "id": "L0-1",
+   "question": "steamos-manager session interfaces (TdpLimit1, GpuPerformanceLevel1, PerformanceProfile1, BatteryChargeLimit1, FanControl1, CpuBoost1) accept hostd as a non-Steam caller",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "read-only part: interfaces recorded; write part: set and read back within limits, restored, no password prompt",
+   "minutes": 1,
+   "probe": {
+    "dbus": [
+     "session bus: SteamOsManager::probe() (Introspect + RemoteInterface1.RemoteInterfaces)",
+     "Get every property of the listed interfaces",
+     "with hwWrite: TdpLimit -> value-1 W within [TdpLimitMin,TdpLimitMax], read back, restore, read back; same for GpuPerformanceLevel (to 'auto' or another listed level) and PerformanceProfile"
+    ],
+    "measure": "time from Set to read-back equal; any polkit/auth prompt (journal --user grep polkit, count)",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "low",
+    "undo": "automatic restore; else set in Quick Access > Performance or reboot",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ],
+    "writesNeed": "hardwareWrites"
+   }
+  },
+  {
+   "id": "L0-2",
+   "question": "A value set through steamos-manager survives a game focus change, or Steam's per-game profile overwrites it",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "hardwareWrites"
+   ],
+   "steps": [
+    {
+     "id": "L0-2.a",
+     "say": "Start a game. When it is running, press the Steam button to go to Steam's menu, wait 5 seconds, then go back to the game. Then quit the game. (Look for: Nothing visible is expected.)",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L0-2.b",
+     "say": "Do you use a per-game performance profile for that game (Quick Access > Performance > 'Use per-game profile')?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "don-t-know",
+       "label": "Don't know"
+      }
+     ]
+    }
+   ],
+   "pass": "behaviour recorded (kept | overwritten after N ms by which event); the host never wrote twice",
+   "minutes": 3,
+   "probe": {
+    "run": "hostd sets TdpLimit to min+2 W (or GPU level) and polls the property every 250 ms with timestamps; it never re-asserts",
+    "x11": "GAMESCOPE_FOCUSED_APP PropertyNotify on the root window to mark focus changes",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "undo": "restore to the value read before the test",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-3",
+   "question": "steamos-manager remotes: which interfaces are relayed, and is PowerStation or another provider behind them",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded; Deck: empty; OXP3 before bathys-hwd: empty; after: TdpLimit1, GpuPerformanceLevel1, GpuPowerProfile1, BatteryChargeLimit1",
+   "minutes": 1,
+   "probe": {
+    "dbus": [
+     "session: RemoteInterface1.RemoteInterfaces",
+     "system: NameHasOwner org.shadowblip.PowerStation, com.github.bathysphere.Hwd1 (bathys-hwd, if installed)"
+    ],
+    "files": [
+     "/usr/share/steamos-manager/remotes.d/*.toml (names)",
+     "/etc/steamos-manager/remotes.d/*.toml (names)"
+    ],
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0",
+     "L4"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-4",
+   "question": "/etc/steamos-manager/remotes.d survives a SteamOS A/B update",
+   "kind": "excluded",
+   "profiles": [],
+   "consent": [],
+   "pass": "n/a in this kit",
+   "minutes": 1,
+   "probe": {
+    "why": "needs root writes on SteamOS; not part of a user-level kit",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0-later"
+    ],
+    "mode": "n/a",
+    "needs": [],
+    "risk": "none",
+    "devices": []
+   }
+  },
+  {
+   "id": "L0-5",
+   "question": "hostd reads gamescope's focused-app atoms correctly on launch, switch and exit, for Steam games and shortcuts",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L0-5.a",
+     "say": "Start any game. Press the Steam button, then return to the game. Quit the game. Then start 'Bathysphere Key Test' from your library and quit it with the B button.",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "atom appid equals the reaper appid within 2 s for launch, Steam-menu switch and exit, for one Steam game and the Bathysphere shortcut",
+   "minutes": 3,
+   "probe": {
+    "x11": [
+     "DISPLAY from the env file; XSelectInput(root, PropertyChangeMask)",
+     "atoms on root: GAMESCOPE_FOCUSED_APP, GAMESCOPE_FOCUSED_APP_GFX, GAMESCOPE_FOCUSABLE_APPS, GAMESCOPE_FOCUSED_WINDOW"
+    ],
+    "files": "/proc scan (bathys-steam running.rs: reaper AppId=, app-steam-app<n> scope) at each change",
+    "measure": "atom change time vs reaper process start/exit time",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "privacy": "appids replaced by game#N / shortcut#N / steam-ui",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-6",
+   "question": "ReShade through the GAMESCOPE_RESHADE_EFFECT root atom, and a 3D-LUT look through gamescope-control, on the shipped gamescope",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "display"
+   ],
+   "steps": [
+    {
+     "id": "L0-6.a",
+     "say": "With a game running, the screen will turn grey twice for about 5 seconds each. Did it turn grey and come back both times? (Look for: Grey picture, then normal colours.)",
+     "options": [
+      {
+       "value": "both-times",
+       "label": "Both times"
+      },
+      {
+       "value": "only-once",
+       "label": "Only once"
+      },
+      {
+       "value": "never",
+       "label": "Never"
+      },
+      {
+       "value": "stayed-grey",
+       "label": "Stayed grey"
+      }
+     ]
+    }
+   ],
+   "pass": "each effect applies and clears (saturation drops > 80 % during, returns after); the probe reports missing support instead of failing silently",
+   "minutes": 2,
+   "probe": {
+    "files": [
+     "write ~/.local/share/gamescope/reshade/Shaders/bathys-probe-gray.fx",
+     "delete it after"
+    ],
+    "x11": "XChangeProperty(root, GAMESCOPE_RESHADE_EFFECT, 'bathys-probe-gray.fx') for 5 s, then delete the property",
+    "wayland": [
+     "gamescope_control.set_look(fd gray.cube, fd gray.cube, 0) for 5 s, then unset_look",
+     "feature_support events (versions)"
+    ],
+    "measure": "gamescope_control.take_screenshot before/during/after to $XDG_RUNTIME_DIR/bathysphere/shots/*.png; mean saturation computed locally; images deleted unless approved",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "undo": "automatic; if the picture stays grey: switch to Desktop Mode and back",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-7",
+   "question": "A small HUD beside the performance overlay (mangoapp): both visible, or the clash detected",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "display"
+   ],
+   "steps": [
+    {
+     "id": "L0-7.a",
+     "say": "Open Quick Access (the ... button), go to Performance, set Performance Overlay Level to 1. Return to the game. A pink label 'BATHYS HUD' should show in a corner for 10 seconds. Did you see both the label and the frame counter? (Look for: Pink label and the FPS number.)",
+     "options": [
+      {
+       "value": "both",
+       "label": "Both"
+      },
+      {
+       "value": "only-the-label",
+       "label": "Only the label"
+      },
+      {
+       "value": "only-the-fps",
+       "label": "Only the FPS"
+      },
+      {
+       "value": "neither",
+       "label": "Neither"
+      }
+     ]
+    },
+    {
+     "id": "L0-7.b",
+     "say": "Set Performance Overlay Level back to what it was before.",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      }
+     ]
+    }
+   ],
+   "pass": "HUD visible with and without Performance Overlay level 1, or hostd reports 'slot taken by mangoapp'",
+   "minutes": 2,
+   "probe": {
+    "x11": "HUD window with GAMESCOPE_EXTERNAL_OVERLAY=1 (and the layer-shell variant if gamescope offers it), magenta marker 64x16 px top-left",
+    "measure": "take_screenshot; detect the marker and mangoapp's text region locally",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-8",
+   "question": "Where the gamescope session loads Lua scripts from, and that no sandbox can write there",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "paths recorded; HS5 shows the sandbox cannot write there",
+   "minutes": 1,
+   "probe": {
+    "commands": [
+     "gamescope --version",
+     "pacman -Q gamescope"
+    ],
+    "files": [
+     "$XDG_RUNTIME_DIR/gamescope-environment: GAMESCOPE_SCRIPT_PATH, XDG_CONFIG_HOME",
+     "/usr/share/gamescope/scripts (file count)",
+     "/etc/gamescope/scripts (file count)",
+     "$XDG_CONFIG_HOME/gamescope/scripts (exists, count, writable by user)"
+    ],
+    "crossRef": "HS5 attempt 'create ~/.config/gamescope/scripts/x.lua' fails",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0",
+     "sandbox"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-9",
+   "question": "A user-installed Vulkan layer loads in native and Proton games under the Steam Linux Runtime",
+   "kind": "guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L0-9.a",
+     "say": "Owner: add BATHYS_PROBE_LAYER=1 %command% to one native and one Proton game's launch options, start each, then remove the option.",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "marker written for one native and one Proton game; nothing crashes; removing the env var turns it off",
+   "minutes": 5,
+   "probe": {
+    "files": "~/.local/share/vulkan/implicit_layer.d/bathys-probe.json with enable_environment BATHYS_PROBE_LAYER=1; layer writes $XDG_RUNTIME_DIR/bathysphere/layer-hit-<pid>",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0-later"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "undo": "remove the JSON and the launch options",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-10",
+   "question": "Artwork in the grid folder: naming, and pickup without a Steam restart",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "artwork"
+   ],
+   "steps": [
+    {
+     "id": "L0-10.a",
+     "say": "Open your Library, Non-Steam tab. Does the Bathysphere Tester tile show a striped test picture? If not, wait 30 seconds and look again. (Look for: Striped blue/white picture.)",
+     "options": [
+      {
+       "value": "right-away",
+       "label": "Right away"
+      },
+      {
+       "value": "after-waiting",
+       "label": "After waiting"
+      },
+      {
+       "value": "only-after-restart",
+       "label": "Only after restart"
+      },
+      {
+       "value": "never",
+       "label": "Never"
+      }
+     ]
+    }
+   ],
+   "pass": "art shows after a library refresh without restart, or the restart need is recorded",
+   "minutes": 2,
+   "probe": {
+    "files": "ArtworkStore::set(grid_dir, <Bathysphere shortcut appid>, grid|hero|logo, test png) with ledger; nothing else",
+    "measure": "time until the tester confirms; optional L2: appStore/collection refresh call if the shim is on",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0",
+     "L2"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "low",
+    "undo": "ArtworkStore::reset in uninstall",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L0-11",
+   "question": "A custom screensaver page: does it get SteamClient, network or a message channel, and does it run during a game",
+   "kind": "guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "no SteamClient, no network",
+   "minutes": 1,
+   "probe": {
+    "why": "install mechanism for a local screensaver page is UNVERIFIED; owner investigates first",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   },
+   "steps": [
+    {
+     "id": "L0-11.a",
+     "say": "Do the check this item describes, following the owner notes: A custom screensaver page: does it get SteamClient, network or a message channel, and does it run during a game. Did it behave as described?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "L0-12",
+   "question": "Detecting Valve's own settings (charge limit, display colours, Bluetooth wake) so the host can step aside",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "each detected Valve setting maps to a capability the host turns off",
+   "minutes": 1,
+   "probe": {
+    "dbus": [
+     "session: presence of BatteryChargeLimit1 and its MaxChargeLevel",
+     "session: full interface list of /com/steampowered/SteamOSManager1"
+    ],
+    "notes": "display colour and Bluetooth wake detection sources are UNVERIFIED; record interface names only",
+    "source": "device-tests",
+    "layer": "L0",
+    "gates": [
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-1",
+   "question": "The chord chain: a key Steam emits for a Guide chord, during a game, fires our gamescope action binding",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "chordBinding"
+   ],
+   "steps": [
+    {
+     "id": "L1-1.a",
+     "say": "Easy path (no account-wide change): in Library, select 'Bathysphere Key Test', press the controller icon, Edit Layout, choose Back Buttons (or Grips), set R4 to the keyboard key the Tester app shows. Save. (Look for: The Tester app shows a picture of the key to pick.)",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "couldn-t-find-it",
+       "label": "Couldn't find it"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-1.b",
+     "say": "Full path (optional, account-wide): Steam on Desktop Mode or on a PC: Settings > Controller > Guide Button Chord Layout > Edit. Write down what Steam + R4 does now. Bind Steam + R4 to the key the Tester app shows. (Look for: The setting may be missing on a Deck; if so choose 'not there'.)",
+     "options": [
+      {
+       "value": "done-in-desktop-mode",
+       "label": "Done in Desktop Mode"
+      },
+      {
+       "value": "done-on-a-pc",
+       "label": "Done on a PC"
+      },
+      {
+       "value": "not-there",
+       "label": "Not there"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-1.c",
+     "say": "Start a game. Press Steam + R4 (or R4 in the Key Test app). Did the Bathysphere panel open? (Look for: A dark panel titled Bathysphere.)",
+     "options": [
+      {
+       "value": "opened",
+       "label": "Opened"
+      },
+      {
+       "value": "nothing",
+       "label": "Nothing"
+      },
+      {
+       "value": "something-else-happened",
+       "label": "Something else happened"
+      }
+     ]
+    }
+   ],
+   "pass": "self-test: every armed candidate fires; human: the chord opens the overlay in one native and one Proton game",
+   "minutes": 8,
+   "probe": {
+    "wayland": "gamescope_action_binding on $GAMESCOPE_WAYLAND_DISPLAY: arm candidate keysyms (Ctrl+Shift+XF86Launch9, F13..F20 alone) with and without no_block",
+    "x11": "XTestFakeKeyEvent on Steam's DISPLAY for each candidate (self-test of gamescope's matcher, not of Steam)",
+    "measure": "XTest send -> binding triggered latency; human press -> overlay mapped latency",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "undo": "put the chord back to what you wrote down",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-2",
+   "question": "Swallowing: armed without no_block, the key never reaches the game; what the key-up does; which no_block meaning this gamescope has",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "chordBinding"
+   ],
+   "steps": [
+    {
+     "id": "L1-2.a",
+     "say": "Start 'Bathysphere Key Test' from your library. Press R4 five times slowly, then press B to quit. (Look for: The screen counts presses.)",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "1-to-2",
+       "label": "1 to 2"
+      },
+      {
+       "value": "3-to-5",
+       "label": "3 to 5"
+      },
+      {
+       "value": "more-than-5",
+       "label": "More than 5"
+      }
+     ]
+    }
+   ],
+   "pass": "key-down never reaches keyecho in the blocking mode; key-up effect recorded; startup self-test result equals the observed meaning",
+   "minutes": 2,
+   "probe": {
+    "run": "Bathysphere Key Test (bathys-overlay --mode keyecho, launched by Steam as the focused app) logs every KeyPress/KeyRelease it receives",
+    "measure": "for each arm mode: did keyecho see press? release? binding fired?",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-3",
+   "question": "Clashes between our key/chord and Steam's own chords or common games",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "chordBinding"
+   ],
+   "steps": [
+    {
+     "id": "L1-3.a",
+     "say": "When you pressed the chord in a game, did anything else happen (screenshot sound, zoom, keyboard, game reacted)?",
+     "options": [
+      {
+       "value": "nothing-else",
+       "label": "Nothing else"
+      },
+      {
+       "value": "something-else-add-a-note",
+       "label": "Something else (add a note)"
+      }
+     ]
+    }
+   ],
+   "pass": "the chosen chord fires only our binding",
+   "minutes": 1,
+   "probe": {
+    "static": "candidate chords vs Steam Deck default chords (Steam+L1 magnifier, +R1 screenshot, +X keyboard, +B quit, +L2/R2 mouse, D-pad keys)",
+    "run": "during L1-1.c: did any Steam action fire as well (screenshot saved event, magnifier)?",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-4",
+   "question": "Overlay input on this device: touch, trackpad-as-mouse, keyboard, on-screen keyboard; does the game still get the pad?",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L1-4.a",
+     "say": "With the panel open over a game: tap the big 'Tap me' button with your finger. (Look for: The counter goes up.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-4.b",
+     "say": "Move the cursor with the right trackpad and click 'Click me' (press the trackpad). (Look for: The counter goes up.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-4.c",
+     "say": "Tap the text box, press Steam + X, type 'abc' on the on-screen keyboard. (Look for: abc appears in the box.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-4.d",
+     "say": "Press A, B, X, Y, the D-pad and both bumpers once each. (Look for: The panel lists what arrived.)",
+     "options": [
+      {
+       "value": "panel-reacted",
+       "label": "Panel reacted"
+      },
+      {
+       "value": "game-reacted",
+       "label": "Game reacted"
+      },
+      {
+       "value": "both",
+       "label": "Both"
+      },
+      {
+       "value": "neither",
+       "label": "Neither"
+      }
+     ]
+    }
+   ],
+   "pass": "touch, trackpad and on-screen keyboard reach the overlay; what the pad does is recorded",
+   "minutes": 4,
+   "probe": {
+    "x11": "overlay window: STEAM_OVERLAY=1, STEAM_INPUT_FOCUS=1 while shown; logs XI2 touch, pointer, key events with timestamps",
+    "files": "keyecho (game side) logs whether gamepad events still arrive (evdev read of Steam's virtual pad, read-only)",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-5",
+   "question": "The overlay qualifies as gamescope's interactive overlay (width/STEAM_INPUT_FOCUS rule) on this gamescope version",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "input reaches the window in both geometries; hidden state is unmapped",
+   "minutes": 1,
+   "probe": {
+    "x11": "root width/height; overlay geometry; STEAM_INPUT_FOCUS value; verify input arrives (L1-4 log) while shown at full width and at 1/2 width with STEAM_INPUT_FOCUS=1",
+    "commands": "gamescope --version",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-6",
+   "question": "Steam re-asserting its overlay, and our restore: 100 open-close cycles, then kill the overlay window and hostd while shown",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L1-6.a",
+     "say": "After the panel flickers for about 3 minutes and then disappears twice, press the ... button. Does Quick Access open normally? Press the Steam button. Does Steam's menu open?",
+     "options": [
+      {
+       "value": "both-work",
+       "label": "Both work"
+      },
+      {
+       "value": "one-doesn-t",
+       "label": "One doesn't"
+      },
+      {
+       "value": "neither",
+       "label": "Neither"
+      }
+     ]
+    }
+   ],
+   "pass": "100/100 clean; after each kill, Steam's overlay and Quick Access work within 5 s",
+   "minutes": 5,
+   "probe": {
+    "run": "hostd overlay.show/hide 100 times at 1.5 s; after each hide, check Steam's QAM opens (L2 if on) or keyecho regains key focus (XTest key -> keyecho saw it)",
+    "kill": [
+     "kill -9 bathys-overlay while shown",
+     "systemctl --user kill -s KILL bathysphere-hostd while shown"
+    ],
+    "measure": "time until keyecho sees input again after each kill",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "low",
+    "undo": "if input seems stuck: press the Steam button; else hold the power button 3 s and choose Restart",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-7",
+   "question": "EVIOCGRAB of Steam's virtual pad (28de:11ff) while the overlay is open",
+   "kind": "excluded",
+   "profiles": [],
+   "consent": [
+    "grab"
+   ],
+   "pass": "game gets no input while grabbed; no button stuck; rumble and reconnect work",
+   "minutes": 2,
+   "probe": {
+    "files": "/sys/class/input/event*/device/id/{vendor,product} == 28de/11ff; access(R_OK)",
+    "run": "EVIOCGRAB for <= 10 s with a watchdog thread that ungrabs; keyecho logs whether the game saw pad input",
+    "measure": "stuck buttons after release (EVIOCGKEY bitmap all zero), rumble test request, re-plug count",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1-experiment"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "medium",
+    "undo": "releases by itself in 10 s; if a button stays stuck, hold the power button and restart",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-8",
+   "question": "hidraw access for the user, and a second hidraw reader beside Steam (latency, Steam's reaction)",
+   "kind": "excluded",
+   "profiles": [],
+   "consent": [
+    "hidraw"
+   ],
+   "pass": "reader sees the chord; Steam behaves as before",
+   "minutes": 1,
+   "probe": {
+    "files": "/sys/class/hidraw/hidraw*/device/uevent HID_ID (vendor 28de product 1205 on Deck); access(R_OK) on /dev/hidrawN; id -Gn (group names only)",
+    "run": "read reports for 30 s; detect the chord bit pattern; never write, never send feature reports",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "low",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-9",
+   "question": "InputPlumber intercept switch as the default user (non-Valve handhelds)",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "switch needs no password; D-pad reaches the overlay and not the game; N/A if InputPlumber is not running",
+   "minutes": 1,
+   "probe": {
+    "dbus": "system: NameHasOwner org.shadowblip.InputPlumber; CompositeDevice InterceptMode get; with owner consent set 1 then back to 0 (bathys-system inputplumber.rs)",
+    "commands": "systemctl is-active inputplumber.service; systemctl is-active 'hhd@*'",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-10",
+   "question": "Which devices run InputPlumber by default (never on a Deck)",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "Deck: inactive; OXP3: recorded",
+   "minutes": 1,
+   "probe": {
+    "commands": [
+     "systemctl is-enabled inputplumber.service",
+     "systemctl is-active inputplumber.service"
+    ],
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-11",
+   "question": "Host toasts in gamescope's notification slot or the external slot during a game; Steam's toasts still show",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L1-11.a",
+     "say": "During the game a 'Bathysphere test' message appears twice. Then press Steam + R1 to take a screenshot. Did you see our message both times and Steam's 'screenshot' message?",
+     "options": [
+      {
+       "value": "all-three",
+       "label": "All three"
+      },
+      {
+       "value": "ours-only",
+       "label": "Ours only"
+      },
+      {
+       "value": "steam-s-only",
+       "label": "Steam's only"
+      },
+      {
+       "value": "none",
+       "label": "None"
+      }
+     ]
+    }
+   ],
+   "pass": "toast visible over the game; a Steam toast (screenshot taken) still shows",
+   "minutes": 2,
+   "probe": {
+    "x11": "narrow STEAM_OVERLAY window (notification slot) for 4 s, then GAMESCOPE_EXTERNAL_OVERLAY variant",
+    "measure": "take_screenshot marker detection",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-12",
+   "question": "Overlay renderer memory and frame-time cost, shown and hidden, while a game runs",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "bench"
+   ],
+   "pass": "no measurable cost hidden; <= 5 % p99 shown; <= 200 MB resident (proposed)",
+   "minutes": 1,
+   "probe": {
+    "measure": [
+     "bathys-overlay VmRSS/Pss hidden and shown",
+     "frame time via request_app_performance_stats: hidden vs shown vs not running, 60 s each"
+    ],
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1",
+     "decision-renderer"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "budget": {
+     "p99ShownPct": 5,
+     "rendererMB": 200
+    },
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-13",
+   "question": "The Home shortcut: Steam Input, on-screen keyboard, the 'already running' prompt, switching to and from a running game, registration through shortcuts.vdf with Steam closed",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L1-13.a",
+     "say": "In Desktop Mode, open Steam, menu Games > Add a Non-Steam Game to My Library > Browse, open the file ~/.local/lib/bathysphere/bin/bathys-home, tick it, press Add. (Skip if the kit added it for you.)",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "kit-did-it",
+       "label": "Kit did it"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-13.b",
+     "say": "In Game Mode start a game. Press the Steam button, go to Library > Non-Steam > Bathysphere Tester > Play. Count your button presses. Did Steam ask you to close the game?",
+     "options": [
+      {
+       "value": "no-prompt",
+       "label": "No prompt"
+      },
+      {
+       "value": "asked-to-close-the-game",
+       "label": "Asked to close the game"
+      },
+      {
+       "value": "other-prompt",
+       "label": "Other prompt"
+      }
+     ]
+    },
+    {
+     "id": "L1-13.c",
+     "say": "How many presses did it take?",
+     "options": [
+      {
+       "value": "1",
+       "label": "1"
+      },
+      {
+       "value": "2",
+       "label": "2"
+      },
+      {
+       "value": "3",
+       "label": "3"
+      },
+      {
+       "value": "4-or-5",
+       "label": "4 or 5"
+      },
+      {
+       "value": "more-than-5",
+       "label": "More than 5"
+      }
+     ]
+    },
+    {
+     "id": "L1-13.d",
+     "say": "Inside Bathysphere Tester, can you move around with the D-pad and press buttons with A?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L1-13.e",
+     "say": "In Bathysphere Home, move to a text field and press A. Did Steam's on-screen keyboard open?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      }
+     ]
+    }
+   ],
+   "pass": "opens during a game in <= 3 presses with no prompt and full controller navigation; else prompt text and press count recorded",
+   "minutes": 5,
+   "probe": {
+    "files": [
+     "read every userdata/<account>/config/shortcuts.vdf: is there an entry with --bathys-shortcut=home or Exe ending in bathys-overlay (read only)",
+     "with shortcutsVdf and Steam not running: ShortcutsFile::upsert_owned(ShortcutSpec::home) with backup"
+    ],
+    "measure": "presses counted by the Home app (gamepad/keyboard events) from 'Steam button' to Home visible",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode+desktop",
+    "needs": [],
+    "risk": "low",
+    "undo": "Library > Bathysphere Tester > gear > Manage > Remove non-Steam game, or uninstall",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-14",
+   "question": "steam -ifrunning steam://openurlforpid/<pid>/<url> from hostd opens an overlay browser page over a game",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "L1-14.a",
+     "say": "A web page saying 'Bathysphere page test' should open over your game. Can you scroll it and press its button with the trackpad?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "opened-but-unusable",
+       "label": "Opened but unusable"
+      },
+      {
+       "value": "did-not-open",
+       "label": "Did not open"
+      }
+     ]
+    }
+   ],
+   "pass": "page opens over the game; mouse-style navigation usable",
+   "minutes": 2,
+   "probe": {
+    "run": "~/.steam/root/ubuntu12_32/steam -ifrunning steam://openurlforpid/<game pid>/http://127.0.0.1:33771/doctor/page?n=<nonce> (listener bound only for this test)",
+    "measure": "time to the page's beacon GET /doctor/beacon?n=<nonce>",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L1-15",
+   "question": "A third-party page in Steam's overlay browser cannot reach SteamClient (e.g. BrowserView.PostMessageToParent)",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "no SteamClient access",
+   "minutes": 1,
+   "probe": {
+    "run": "same page as L1-14 reports typeof window.SteamClient, typeof SteamClient?.BrowserView?.PostMessageToParent, window.opener, parent !== window via the beacon",
+    "source": "device-tests",
+    "layer": "L1",
+    "gates": [
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L2-1",
+   "question": "Gaming-mode webhelper command line (site isolation, --no-sandbox); does the debug port bind to loopback only",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "pass": "recorded and the threat model updated",
+   "minutes": 1,
+   "probe": {
+    "files": "/proc/<steamwebhelper pids>/cmdline: keep only allowlisted flags (--no-sandbox, --type, --site-per-process, --disable-site-isolation-trials, --remote-debugging-port, --remote-debugging-address, --enable-features, --disable-features, --disable-gpu-sandbox, --in-process-gpu); captured before and after the flag",
+    "commands": "ss -ltnH 'sport = :8080' (local address only)",
+    "ownerOnly": "B: sudo -u nobody curl -s http://127.0.0.1:8080/json/version (owner runs by hand) to show other users can attach",
+    "source": "device-tests",
+    "layer": "L2",
+    "gates": [
+     "L2",
+     "L3",
+     "threat-model"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "privacy": "non-allowlisted arguments (paths, -steamid, cache dirs) are dropped",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L2-2",
+   "question": "CDP bindings (Runtime.addBinding) carry shim-to-hostd calls beside Decky's session, survive Steam restarts and SharedJSContext reloads; round-trip latency with a game",
+   "kind": "auto+guided",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2",
+    "steamRestart"
+   ],
+   "steps": [
+    {
+     "id": "L2-2.a",
+     "say": "Steam will restart by itself a few times (each takes about 2 minutes). Do not touch the device until the Tester app comes back.",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      },
+      {
+       "value": "steam-did-not-come-back",
+       "label": "Steam did not come back"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "works through every restart, with and without Decky; p95 RTT < 20 ms with a game",
+   "minutes": 10,
+   "probe": {
+    "cdp": [
+     "GET http://127.0.0.1:8080/json -> SharedJSContext (TargetMatcher)",
+     "Runtime.addBinding name=__bathysProbe<nonce>",
+     "Runtime.evaluate '__bathysProbe<nonce>(String(performance.now()))' -> Runtime.bindingCalled; 500 samples",
+     "Runtime.evaluate '1' RTT 500 samples"
+    ],
+    "restarts": "systemctl --user restart steam-launcher.service, only when Steam has run >= 90 s and /tmp/steamos-short-session-tracker has 0 lines; A: 3 restarts, B: 20; re-bind after each",
+    "measure": "p50/p95 RTT idle and with a game; re-attach time after restart",
+    "source": "device-tests",
+    "layer": "L2",
+    "gates": [
+     "L2",
+     "L3"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "medium",
+    "undo": "the kit turns the debug port off at the end of the block",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L2-3",
+   "question": "Runtime enumeration of SteamClient.* and the 13 core stores on this Steam build",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "pass": "every method in contract.generated.ts is present with the expected arity",
+   "minutes": 1,
+   "probe": {
+    "cdp": "Runtime.evaluate a fixed script returning only member names and typeof/arity: Object.keys(SteamClient) and each namespace; for the 13 stores own+prototype member names; names matching ^\\d+$ or 7656119\\d{10} are dropped and counted",
+    "files": "steamui build id from the shim hello (steamBuild)",
+    "source": "device-tests",
+    "layer": "L2",
+    "gates": [
+     "L2"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "privacy": "never values; never cookies, storage, Network or Page domains",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L2-4",
+   "question": "A host layer in Steam's window gets vgp_* events, the on-screen keyboard in a host-drawn field, and survives window recreation",
+   "kind": "guided",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "steps": [
+    {
+     "id": "L2-4.a",
+     "say": "A test box appears inside Steam's screen. Move between its three buttons with the D-pad and press A on each. (Look for: Each button turns green.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    },
+    {
+     "id": "L2-4.b",
+     "say": "Press the power button briefly to sleep, wait 5 s, wake the device. Do the buttons still work with the D-pad?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "D-pad navigation works and survives resume and docking",
+   "minutes": 3,
+   "probe": {
+    "cdp": "inject the probe layer (shim test page) listening to vgp_onbuttondown/up; FocusNavController yield check; count events",
+    "source": "device-tests",
+    "layer": "L2",
+    "gates": [
+     "L2"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L2-5",
+   "question": "SteamClient.Input.RegisterForControllerInputMessages delivers presses to the shim while our overlay is up",
+   "kind": "auto+guided",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "steps": [
+    {
+     "id": "L2-5.a",
+     "say": "With the panel open over a game, press A, B and the D-pad a few times.",
+     "options": [
+      {
+       "value": "done",
+       "label": "Done"
+      }
+     ]
+    }
+   ],
+   "pass": "presses arrive with low latency; effect on the game recorded",
+   "minutes": 2,
+   "probe": {
+    "cdp": "register for controller input messages in SharedJSContext; forward over the binding with timestamps; overlay shown",
+    "measure": "press -> message latency; keyecho logs whether the game also got the press",
+    "source": "device-tests",
+    "layer": "L2",
+    "gates": [
+     "L2",
+     "L1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L3-1",
+   "question": "Prototype A on Steam's Chromium 126: focus theft, CSP 'self', Worker-from-blob in sandboxed frames",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2",
+    "l3"
+   ],
+   "pass": "same results as on Chromium 158, or the differences listed",
+   "minutes": 1,
+   "probe": {
+    "cdp": "load Prototype A's host page in a separate target if Target.createTarget is allowed, else in the overlay browser (L1-14 path); run its assertions",
+    "source": "device-tests",
+    "layer": "L3",
+    "gates": [
+     "L3"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L3-2",
+   "question": "Steam's TextField and the on-screen keyboard in an L3 panel; memory per plugin on Steam's CEF",
+   "kind": "auto+guided",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2",
+    "l3"
+   ],
+   "steps": [
+    {
+     "id": "L3-2.a",
+     "say": "Open Quick Access (...), find the Bathysphere tab, tap the text field and type 'abc' with the on-screen keyboard.",
+     "options": [
+      {
+       "value": "worked",
+       "label": "Worked"
+      },
+      {
+       "value": "no-keyboard",
+       "label": "No keyboard"
+      },
+      {
+       "value": "no-tab",
+       "label": "No tab"
+      }
+     ]
+    }
+   ],
+   "pass": "keyboard opens; memory within budget",
+   "minutes": 3,
+   "probe": {
+    "cdp": "Performance.getMetrics JSHeapUsedSize before/after mounting 1 and 5 L3 panels",
+    "source": "device-tests",
+    "layer": "L3",
+    "gates": [
+     "L3"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "L3-3",
+   "question": "L3 beside Decky 3.3.1 / 4.x with its plugins: shared Quick Access hook, no double injection, no webhelper kill",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2",
+    "l3"
+   ],
+   "pass": "neither side regresses: Decky's tabs all present, ours present, no webhelper restart in 10 min",
+   "minutes": 1,
+   "probe": {
+    "cdp": "count injected shim instances per target; watch steamwebhelper pids for restarts; Decky's QAM tab list before/after",
+    "files": "~/homebrew/services/.loader.version (UNVERIFIED path)",
+    "source": "device-tests",
+    "layer": "L3",
+    "gates": [
+     "L3",
+     "L2"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G1",
+   "question": "EnhancedGV port: its per-game L1 page renders in the overlay and Home app for a game",
+   "kind": "guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "network"
+   ],
+   "steps": [
+    {
+     "id": "G1.a",
+     "say": "Open the panel during a game and choose EnhancedGV. Does it show information about the game you are playing?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "error-message",
+       "label": "Error message"
+      },
+      {
+       "value": "empty",
+       "label": "Empty"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "page shows store data for the current game; no error card",
+   "minutes": 2,
+   "probe": {
+    "hostd": "surface.open {plugin: enhancedgv, surface: gamePageSection, ctx: {appid}} -> tree validated (node count, depth)",
+    "source": "enhancedgv-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "gamemode",
+    "needs": [
+     "game-running"
+    ],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G2",
+   "question": "Steam store endpoints answer the Bathysphere User-Agent like a browser UA",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [
+    "network"
+   ],
+   "pass": "HTTP 200 with the same keys",
+   "minutes": 1,
+   "probe": {
+    "run": "test plugin net.fetch https://store.steampowered.com/api/appdetails?appids=620 (a fixed public appid) with the host UA; compare status and top-level keys",
+    "source": "enhancedgv-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G3",
+   "question": "Video codecs in Steam's CEF on this GPU (AV1, VP9, H.264)",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "pass": "recorded per codec",
+   "minutes": 1,
+   "probe": {
+    "cdp": "MediaSource.isTypeSupported for av01.0.05M.08, vp09.00.10.08, avc1.42E01E; navigator.mediaCapabilities.decodingInfo(...).powerEfficient",
+    "source": "enhancedgv-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1",
+     "L3"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G4",
+   "question": "QuickJS runtime features EnhancedGV needs (Intl, String.prototype.normalize, Unicode property escapes)",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded (device-independent; confirms the shipped runtime.wasm)",
+   "minutes": 1,
+   "probe": {
+    "run": "bench plugin self-test returns typeof Intl, 'e\\u0301'.normalize() length, /\\p{L}/u test",
+    "source": "enhancedgv-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G5",
+   "question": "OXP3Deck port gates itself to the ONEXPLAYER 3",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "Deck: plugin shows 'not an ONEXPLAYER 3' and hides power and XeSS; OXP3: device recognised",
+   "minutes": 1,
+   "probe": {
+    "files": "/sys/class/dmi/id/sys_vendor, product_name, board_name (never *_serial, product_uuid)",
+    "hostd": "system.info {}",
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G6",
+   "question": "OXP3 sysfs read permissions for live readouts",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded; matches the oxp3deck-map assumptions",
+   "minutes": 1,
+   "probe": {
+    "files": [
+     "stat /sys/class/powercap/intel-rapl:0/energy_uj (mode)",
+     "stat /sys/class/drm/card*/device/tile0/gt*/freq0/* (readable?)",
+     "stat /sys/class/drm/card*/device/tile0/gt*/gtidle/idle_residency_ms",
+     "/sys/module/processor_thermal_soc_slider/parameters/* (modes)",
+     "/sys/class/hwmon/*/name == oxp_ec ?"
+    ],
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "any",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G7",
+   "question": "logind lets the active session reboot without a password",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "'yes' (no auth) or 'challenge' recorded",
+   "minutes": 1,
+   "probe": {
+    "dbus": "system: org.freedesktop.login1.Manager.CanReboot() (no Reboot call)",
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "deck-stock",
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G8",
+   "question": "Is a polkit authentication agent running in the gamescope session",
+   "kind": "auto",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "pass": "recorded",
+   "minutes": 1,
+   "probe": {
+    "files": "/proc/*/comm for our uid matching polkit-*agent* (names only)",
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G9",
+   "question": "With bathys-hwd installed, Steam's own TDP and GPU sliders appear and drive it",
+   "kind": "auto+guided",
+   "profiles": [
+    "v1"
+   ],
+   "consent": [],
+   "steps": [
+    {
+     "id": "G9.a",
+     "say": "Owner: install bathys-hwd (sudo pacman -U ...), log out of Game Mode and back in, open Quick Access > Performance. (Look for: TDP limit slider.)",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      },
+      {
+       "value": "not-sure",
+       "label": "Not sure"
+      },
+      {
+       "value": "skipped",
+       "label": "Skipped"
+      }
+     ]
+    }
+   ],
+   "pass": "Quick Access shows the TDP slider; moving it changes TdpLimit and the provider's PL1",
+   "minutes": 1,
+   "probe": {
+    "dbus": "L0-3 after install; TdpLimit1 present; read-back after moving Steam's slider",
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1",
+     "L0"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "G10",
+   "question": "localconfig.vdf LaunchOptions freshness while Steam runs (L0 fallback for launch-option reads)",
+   "kind": "auto",
+   "profiles": [
+    "v2"
+   ],
+   "consent": [
+    "l2"
+   ],
+   "pass": "delay until the file reflects the change recorded",
+   "minutes": 1,
+   "probe": {
+    "run": "L2 Apps.SetAppLaunchOptions on a test shortcut, then poll userdata/<account>/config/localconfig.vdf mtime and value",
+    "source": "oxp3deck-map",
+    "layer": "goal1",
+    "gates": [
+     "goal1"
+    ],
+    "mode": "gamemode",
+    "needs": [],
+    "risk": "none",
+    "devices": [
+     "cachyos-oxp3"
+    ]
+   }
+  },
+  {
+   "id": "K4",
+   "question": "Steam's debug switch file and the local listeners on 8080, 8081, 1337 and 33771 (read only)",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded; 8080 never listens beyond loopback",
+   "probe": {
+    "facts": [
+     "debugFlag",
+     "ports"
+    ]
+   }
+  },
+  {
+   "id": "K5",
+   "question": "Steam's short-session tracker: would a Steam restart be safe now (90 s uptime, empty tracker)?",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded",
+   "probe": {
+    "facts": [
+     "shortSessionTracker"
+    ]
+   }
+  },
+  {
+   "id": "H1",
+   "question": "Hw1 provider: is one installed, which version and API, and are its grants in place (read only)?",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded; a provider is optional",
+   "probe": {
+    "dbus": "system bus NameHasOwner io.github.featherwolf.Bathysphere.Hw1, then Provider1 properties"
+   }
+  },
+  {
+   "id": "H2",
+   "question": "power-profiles-daemon or tuned-ppd: present, profiles, holds (read only)",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded",
+   "probe": {
+    "dbus": "system bus NameHasOwner org.freedesktop.UPower.PowerProfiles, then Properties.GetAll"
+   }
+  },
+  {
+   "id": "H3",
+   "question": "logind seat0: the active session's user, Remote, Class, State and Type, and User.Display (read only)",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "the active session is this user's local active session (a Hw1 provider would accept it)",
+   "probe": {
+    "dbus": "logind seat0 ActiveSession and User.Display"
+   }
+  },
+  {
+   "id": "H4",
+   "question": "Kernel hardware files: RAPL, xe, cpufreq, platform profile, SoC slider, oxp_ec, battery and fan file modes and groups",
+   "kind": "auto",
+   "profiles": [
+    "v0",
+    "v1"
+   ],
+   "consent": [],
+   "minutes": 1,
+   "pass": "recorded",
+   "probe": {
+    "facts": [
+     "power",
+     "battery",
+     "phaseH"
+    ]
+   }
+  }
+ ]
+}
