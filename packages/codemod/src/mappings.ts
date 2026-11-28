@@ -453,16 +453,9 @@ export interface SteamMapping {
   feature?: string;
 }
 
-/** Read-only methods on the plugin-callable allowlist (packages/shim/src/plugin-callable.json, SPEC §7.2). */
-export const PLUGIN_CALLABLE: Readonly<Record<string, string>> = {
-  "Apps.GetMyAchievementsForApp": "steam.apps.read",
-  "Apps.GetPlaytime": "steam.apps.read",
-  "Apps.GetSoundtrackDetails": "steam.apps.read",
-  "Settings.GetCurrentLanguage": "steam.apps.read",
-  "System.GetOSType": "system.info",
-  "System.GetSystemInfo": "system.info",
-  "UI.GetUIMode": "steam.apps.read",
-};
+/** Read-only methods on the plugin-callable allowlist (packages/shim/src/plugin-callable.json, SPEC §7.2): none in
+ * the first release (D-PLUGIN-CALLABLE). */
+export const PLUGIN_CALLABLE: Readonly<Record<string, string>> = {};
 
 export const STEAM_CLIENT: Readonly<Record<string, SteamMapping>> = {
   "Apps.RegisterForAppDetails": { mapping: "host.steam.apps.details(appid) once, adapted to Steam's field names (unAppID, strDisplayName, iInstallFolder, …); later changes are not reported", confidence: "medium", permission: "steam.apps.read", feature: "steam-apps" },

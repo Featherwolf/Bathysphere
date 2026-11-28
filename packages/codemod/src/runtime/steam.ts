@@ -72,16 +72,9 @@ const IMPLEMENTED: Record<string, AnyFn> = {
   },
 };
 
-/** Read-only methods on the plugin-callable allowlist (SPEC §7.2), served through `steam.call`. */
-export const CALLABLE = new Set([
-  "Apps.GetMyAchievementsForApp",
-  "Apps.GetPlaytime",
-  "Apps.GetSoundtrackDetails",
-  "Settings.GetCurrentLanguage",
-  "System.GetOSType",
-  "System.GetSystemInfo",
-  "UI.GetUIMode",
-]);
+/** Read-only methods on the plugin-callable allowlist (SPEC §7.2), served through `steam.call`: none in the first
+ * release (D-PLUGIN-CALLABLE). */
+export const CALLABLE = new Set<string>([]);
 
 function steamMethod(ns: string, method: string): AnyFn {
   const key = `${ns}.${method}`;
