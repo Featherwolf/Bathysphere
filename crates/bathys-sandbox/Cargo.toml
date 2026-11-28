@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "bathys-sandbox"
+description = "Bathysphere plugin sandbox (SPEC §5.1): lib to launch one sandbox per plugin (bwrap + Landlock + seccomp), bin `bathys-sandbox` (wasmtime host for runtime.wasm)"
+version.workspace = true
+edition.workspace = true
+# wasmtime 51 needs rustc 1.97; the lib alone (default-features = false) builds with the workspace MSRV.
+rust-version = "1.97"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["exec"]
+# The `bathys-sandbox` binary: wasmtime host, Landlock, seccomp. hostd depends on the lib with
+# `default-features = false` and gets only the launcher (no wasmtime in hostd).
+exec = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:landlock", "dep:seccompiler", "dep:tokio", "dep:async-trait", "dep:bytes", "dep:wat"]
+# Measurement only (README "Measuring the seccomp allowlist"): syscalls outside the allowlist are
+# logged instead of killing the process. Refused in release builds.
+seccomp-audit = ["exec"]
+
+[[bin]]
+name = "bathys-sandbox"
+path = "src/main.rs"
+required-features = ["exec"]
+
+[dependencies]
+libc = "0.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p1"], optional = true }
+landlock = { version = "0.4.8", optional = true }
+seccompiler = { version = "0.5.0", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"], optional = true }
+async-trait = { version = "0.1", optional = true }
+bytes = { version = "1", optional = true }
+
+[build-dependencies]
+# Assembles the selftest modules (wat/*.wat) for the binary.
+wat = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# Assembles the hostile probe modules of tests/hostile_wasi.rs.
+wat = "1"

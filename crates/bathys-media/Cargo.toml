@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "bathys-media"
+description = "Bathysphere media worker (SPEC §5.1): media.wasm (wasm32-wasip1) decodes untrusted images and re-encodes them without metadata; native lib `client` drives it through bathys-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["codec", "client"]
+# The decode/re-encode pipeline and the `bathys-media` program (media.wasm). Only the program and
+# the tests need it; hostd does not decode images.
+codec = ["dep:png", "dep:fdeflate", "dep:crc32fast", "dep:gif", "dep:zune-jpeg", "dep:image-webp", "dep:qcms", "dep:mp4parse", "dep:rav1d", "dep:libc", "dep:libwebp-sys"]
+# The host-side client hostd links (native only; ignored on wasm32). hostd depends on
+# `bathys-media = { path = "../bathys-media", default-features = false, features = ["client"] }`.
+client = ["dep:bathys-sandbox", "dep:thiserror"]
+
+[[bin]]
+name = "bathys-media"
+path = "src/main.rs"
+required-features = ["codec"]
+
+[dependencies]
+# Decoders (all pure Rust).
+png = { version = "0.18.1", default-features = false, optional = true }
+gif = { version = "0.14.2", default-features = false, features = ["std"], optional = true }
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"], optional = true }
+image-webp = { version = "0.2.4", default-features = false, optional = true }
+mp4parse = { version = "0.17.0", default-features = false, optional = true }
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"], optional = true }
+libc = { version = "0.2", optional = true }
+# Colour management (Firefox's CMS).
+qcms = { version = "0.3.0", default-features = false, features = ["iccv4-enabled", "cmyk"], optional = true }
+# Encoders: PNG is written here (fdeflate + crc32fast); lossy WebP uses libwebp's encoder (C),
+# which only ever sees pixels this program produced.
+fdeflate = { version = "0.3.7", optional = true }
+crc32fast = { version = "1.4", optional = true }
+libwebp-sys = { version = "0.14.4", default-features = false, optional = true }
+# Host client.
+thiserror = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bathys-sandbox = { path = "../bathys-sandbox", default-features = false, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+jpeg-encoder = "0.7.1"
+crc32fast = "1.4"
+fdeflate = "0.3.7"
+libc = "0.2"
+bathys-sandbox = { path = "../bathys-sandbox", default-features = false }
+
+[[test]]
+name = "codec"
+required-features = ["codec"]
+
+[[test]]
+name = "worker"
+required-features = ["codec", "client"]
+
+[[test]]
+name = "measure"
+required-features = ["codec", "client"]

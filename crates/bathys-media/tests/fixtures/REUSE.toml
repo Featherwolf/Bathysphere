@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Licence annotation for the generated test images (binary files cannot carry an SPDX comment).
+# They are produced by generate.py in this directory.
+version = 1
+
+[[annotations]]
+path = ["*.png", "*.jpg", "*.gif", "*.webp", "*.avif"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Bathysphere contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
