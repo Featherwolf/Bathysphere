@@ -1,0 +1,82 @@
+{
+  "schema": "bathys-doctor-report/1",
+  "kit": {
+    "version": "0.1.0",
+    "commit": "0123abc"
+  },
+  "tester": {
+    "profile": "v1",
+    "alias": "tester-a"
+  },
+  "consent": {
+    "includeGameNames": false,
+    "screenshots": false,
+    "hardwareWrites": true,
+    "steamRestart": false,
+    "l2": false,
+    "l3": false
+  },
+  "device": {
+    "dmi": {
+      "vendor": "Valve",
+      "product": "Jupiter",
+      "board": "Jupiter"
+    },
+    "os": {
+      "id": "steamos",
+      "versionId": "3.7.13",
+      "buildId": "20250630.1",
+      "variantId": null
+    },
+    "kernel": "6.11.11-valve12-1-neptune-611",
+    "packages": {
+      "gamescope": "3.16.4"
+    },
+    "steam": {
+      "clientBuild": "1750000000",
+      "bundler": "vite"
+    },
+    "decky": false,
+    "display": {
+      "width": 1280,
+      "height": 800
+    }
+  },
+  "runs": [
+    {
+      "id": "r1",
+      "mode": "gamemode"
+    }
+  ],
+  "results": [
+    {
+      "id": "K1",
+      "run": "r1",
+      "status": "pass",
+      "expected": "exit 0",
+      "observed": "exit 0",
+      "data": {
+        "listen": "127.0.0.1:8080"
+      },
+      "ms": 812
+    }
+  ],
+  "answers": [
+    {
+      "step": "HS1.a",
+      "answer": "yes",
+      "note": "",
+      "at": "2026-11-28T10:00:00Z"
+    }
+  ],
+  "measurements": [
+    {
+      "id": "M1",
+      "file": "measurements/home-open.csv",
+      "p50": 120.0,
+      "p95": 180.5,
+      "p99": 210.0,
+      "unit": "ms"
+    }
+  ]
+}

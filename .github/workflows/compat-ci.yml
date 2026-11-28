@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Compat CI (SPEC §7, tools/compat-ci).
+#
+# Daily, against the newest public-beta Linux Steam client (as extracted by the public
+# SteamTracking repository), so a Steam UI change is caught while it is still in beta:
+#
+# - job "contract" (L2): does the build still provide every SteamClient method, store, vgp event
+#   and GamepadButton value in the committed contract, with the same arity at Valve's own call
+#   sites? On pull requests that touch the shim: the same check, plus the shim lint.
+# - job "l3": do the L3 anchor packs (packages/shim-l3/anchors) still resolve, every lookup to
+#   exactly one match? Each pack is checked on its own; the gate is the pack whose bundler era the
+#   build is in (the other one is report only: it serves the stable client).
+# - job "notify": on scheduled runs and manual runs on the default branch only, turns both jobs'
+#   reports into one issue labelled "steam-compat" (opened, updated with a comment on what
+#   changed, or closed when the build is clean again). It is the only job that can write, it
+#   writes only issues, and it needs no secret beyond the run's own GITHUB_TOKEN. It fails when
+#   it could not bring the issue in line with the reports, so a lost notification is visible.
+# - job "selftest": compat-ci's own tests. They need packages from PyPI (pytest, jsonschema), so
+#   they run in a job of their own: no third-party package runs where the reports that "notify"
+#   acts on are written.
+#
+# Inputs are public git repositories only (SteamTracking, decky-frontend-lib at the revision
+# pinned in tools/compat-ci/sources.json). Nothing fetched is executed; text from Steam's files is
+# escaped or fenced before it reaches a report or the issue. Third-party actions are pinned by
+# commit. No pushes; reports are uploaded as artifacts.
+name: compat-ci
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  pull_request:
+    paths:
+      - "packages/shim*/**"
+      - "tools/compat-ci/**"
+      - ".github/workflows/compat-ci.yml"
+  workflow_dispatch:
+    inputs:
+      replay_days:
+        description: "Also replay every build of the last N days (0 = skip)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash          # bash -eo pipefail
+    working-directory: tools/compat-ci
+
+jobs:
+  selftest:
+    name: compat-ci's own tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Test compat-ci itself
+        run: |
+          python3 -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+          python3 -m pytest . -q
+
+  contract:
+    name: L2 contract vs newest Steam build, shim lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Paths
+        run: |
+          echo "REPORTS=$RUNNER_TEMP/compat-reports" >> "$GITHUB_ENV"
+          echo "STEAMTRACKING=$RUNNER_TEMP/SteamTracking" >> "$GITHUB_ENV"
+          echo "DFL=$RUNNER_TEMP/decky-frontend-lib" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/compat-reports"
+
+      # No pip install here (see the "selftest" job): this job runs the standard library only.
+      - name: Fetch SteamTracking (partial clone) and decky-frontend-lib (pinned)
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days || '0' }}
+        run: |
+          # A blob:none, shallow, checkout-less clone of
+          # https://github.com/SteamDatabase/SteamTracking; only the newest build's
+          # steamui JS/CSS blobs are downloaded (about 40 MB). See README.md, "fetch-builds".
+          days=45
+          prefetch=latest
+          if [ "${REPLAY_DAYS}" -gt 0 ] 2>/dev/null; then days=$((REPLAY_DAYS + 5)); prefetch=all; fi
+          python3 -m bathys_compat fetch-builds --dest "$STEAMTRACKING" --days "$days" \
+            --prefetch "$prefetch" --dfl-dest "$DFL" | tee "$REPORTS/fetch.json"
+
+      - name: Build the contract for the newest Linux client build
+        run: |
+          python3 -m bathys_compat build-contract --steamtracking "$STEAMTRACKING" --dfl "$DFL" \
+            --offline --out "$REPORTS/contract.new.json" 2>&1 | tee "$REPORTS/build-contract.txt"
+
+      - name: Check against the committed contract.json
+        id: check
+        continue-on-error: true
+        run: |
+          # --steamtracking: also record Valve's call sites for each change (for the report and the issue)
+          python3 -m bathys_compat check --old contract.json --new "$REPORTS/contract.new.json" \
+            --steamtracking "$STEAMTRACKING" --offline \
+            --json "$REPORTS/check.json" --markdown "$REPORTS/check.md" | tee "$REPORTS/check.txt"
+
+      - name: Generated TypeScript matches contract.json
+        id: emit
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat emit-ts contract.json \
+            --out ../../packages/shim/src/contract.generated.ts --check
+
+      - name: Lint packages/shim (must be clean)
+        id: lint_shim
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat lint ../../packages/shim --max-layer L2 \
+            --json-out "$REPORTS/lint-shim.json" | tee "$REPORTS/lint-shim.txt"
+
+      - name: Lint packages/shim-l3 (report only)
+        continue-on-error: true
+        run: |
+          if [ ! -d ../../packages/shim-l3 ]; then echo "packages/shim-l3 not present"; exit 0; fi
+          python3 -m bathys_compat lint ../../packages/shim-l3 --default-layer L3 \
+            --json-out "$REPORTS/lint-shim-l3.json" | tee "$REPORTS/lint-shim-l3.txt" || true
+
+      - name: Replay recent builds (report only, manual runs)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.replay_days != '0' }}
+        continue-on-error: true
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days }}
+        run: |
+          python3 -m bathys_compat replay --steamtracking "$STEAMTRACKING" --all --days "$REPLAY_DAYS" \
+            --offline --json "$REPORTS/replay.json" --markdown "$REPORTS/replay.md"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            [ -f "$REPORTS/check.md" ] && cat "$REPORTS/check.md"
+            echo
+            echo "### Shim lint"
+            echo
+            echo '```'
+            [ -f "$REPORTS/lint-shim.txt" ] && head -n 60 "$REPORTS/lint-shim.txt"
+            echo '```'
+            if [ -f "$REPORTS/lint-shim-l3.txt" ]; then
+              echo "packages/shim-l3 (report only): $(head -n 1 "$REPORTS/lint-shim-l3.txt")"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compat-ci-reports
+          path: ${{ runner.temp }}/compat-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Gate
+        env:
+          CHECK: ${{ steps.check.outcome }}
+          EMIT: ${{ steps.emit.outcome }}
+          LINT: ${{ steps.lint_shim.outcome }}
+        run: |
+          echo "contract check: $CHECK, generated TS up to date: $EMIT, shim lint: $LINT"
+          [ "$CHECK" = success ] && [ "$EMIT" = success ] && [ "$LINT" = success ]
+
+  l3:
+    name: L3 anchor packs vs newest Steam beta build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Paths
+        run: |
+          echo "REPORTS=$RUNNER_TEMP/l3-reports" >> "$GITHUB_ENV"
+          echo "STEAMTRACKING=$RUNNER_TEMP/SteamTracking" >> "$GITHUB_ENV"
+          echo "ANCHORS=$GITHUB_WORKSPACE/packages/shim-l3/anchors" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/l3-reports"
+
+      - name: Fetch SteamTracking (partial clone)
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days || '0' }}
+        run: |
+          days=45
+          prefetch=latest
+          if [ "${REPLAY_DAYS}" -gt 0 ] 2>/dev/null; then days=$((REPLAY_DAYS + 5)); prefetch=all; fi
+          python3 -m bathys_compat fetch-builds --dest "$STEAMTRACKING" --days "$days" \
+            --prefetch "$prefetch" | tee "$REPORTS/fetch.json"
+
+      # One l3-check per pack, so each pack has its own report. Not --offline: when a pack breaks,
+      # l3-check reads its last verified build (a few more blobs from the same public repository)
+      # to propose candidates. Their exit codes are not the gate (a pack for the other bundler era
+      # exits 1 by design); the "Gate" step below reads the reports.
+      - name: "L3 check: webpack pack"
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat l3-check --steamtracking "$STEAMTRACKING" --pack "$ANCHORS/webpack.json" \
+            --json "$REPORTS/l3-webpack.json" --markdown "$REPORTS/l3-webpack.md" | tee "$REPORTS/l3-webpack.txt"
+
+      - name: "L3 check: vite pack"
+        continue-on-error: true
+        run: |
+          python3 -m bathys_compat l3-check --steamtracking "$STEAMTRACKING" --pack "$ANCHORS/vite.json" \
+            --json "$REPORTS/l3-vite.json" --markdown "$REPORTS/l3-vite.md" | tee "$REPORTS/l3-vite.txt"
+
+      - name: Replay recent builds (report only, manual runs)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.replay_days != '0' }}
+        continue-on-error: true
+        env:
+          REPLAY_DAYS: ${{ github.event.inputs.replay_days }}
+        run: |
+          python3 -m bathys_compat l3-replay --steamtracking "$STEAMTRACKING" --all --days "$REPLAY_DAYS" \
+            --offline --allow-partial --pack "$ANCHORS/webpack.json" --pack "$ANCHORS/vite.json" \
+            --json "$REPORTS/l3-replay.json" --markdown "$REPORTS/l3-replay.md"
+
+      - name: Job summary
+        if: always()
+        run: |
+          for pack in vite webpack; do
+            [ -f "$REPORTS/l3-$pack.md" ] && head -c 450000 "$REPORTS/l3-$pack.md" >> "$GITHUB_STEP_SUMMARY"
+          done || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compat-ci-l3-reports
+          path: ${{ runner.temp }}/l3-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Gate
+        # 0: the pack for the build's bundler era resolves every lookup; 1: it is broken, or no pack
+        # applies; 2: a report is missing (l3-check could not run). Never a pass without reports.
+        run: |
+          python3 -m bathys_compat l3-gate --l3 "$REPORTS/l3-webpack.json" --l3 "$REPORTS/l3-vite.json"
+
+  notify:
+    name: Steam compat issue
+    needs: [contract, l3]
+    # Scheduled runs (GitHub runs those from the default branch only) and manual runs on the
+    # default branch, in the repository itself: never for pull requests, never in forks. Runs when
+    # the gates failed (that is when there is something to report), not when the run was cancelled.
+    if: >-
+      ${{ !cancelled() && github.repository == 'Featherwolf/bathysphere' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write        # the steam-compat issue, its comments and its label; nothing else
+    concurrency:           # a scheduled and a manual run must not both open an issue
+      group: compat-ci-notify
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # This run's reports. A missing artifact (a job could not run) means a missing report:
+      # notify then changes nothing, and the failed job already turns the run red.
+      - name: Download the L2 reports
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: compat-ci-reports
+          path: ${{ runner.temp }}/reports/l2
+
+      - name: Download the L3 reports
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: compat-ci-l3-reports
+          path: ${{ runner.temp }}/reports/l3
+
+      - name: Open, update or close the steam-compat issue
+        # The runner's own python3 (3.12 on ubuntu-24.04), standard library only: no third-party
+        # code runs in the job that holds the write token. --strict: when the issue could not be
+        # brought in line with the reports (API error, rate limit, missing permission, a report
+        # missing), notify reports why (stderr, job summary, a warning) and this job fails, so the
+        # run shows that maintainers were not told, instead of a green notifier next to red gates.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          R="$RUNNER_TEMP/reports"
+          python3 -m bathys_compat notify --strict --check "$R/l2/check.json" \
+            --l3 "$R/l3/l3-webpack.json" --l3 "$R/l3/l3-vite.json" \
+            --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY" --result "$RUNNER_TEMP/notify.json"

@@ -1,0 +1,16 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "button",
+      "label": "x",
+      "onClick": "h:1",
+      "children": [
+        {
+          "type": "text",
+          "text": "y"
+        }
+      ]
+    }
+  ]
+}

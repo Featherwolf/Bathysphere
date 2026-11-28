@@ -1,0 +1,10 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "button",
+      "label": "x",
+      "onClick": "h:9007199254740991"
+    }
+  ]
+}

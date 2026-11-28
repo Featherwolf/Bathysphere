@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "t": "img",
+      "src": "https://shared.steamstatic.com/a.png",
+      "alt": "shot",
+      "w": "640",
+      "h": "50%"
+    },
+    {
+      "t": "clip",
+      "sources": [
+        {
+          "url": "https://video.steamstatic.com/a.webm",
+          "type": "video/webm"
+        }
+      ],
+      "poster": "https://shared.steamstatic.com/p.jpg"
+    },
+    {
+      "t": "table",
+      "rows": [
+        {
+          "cells": [
+            {
+              "th": true,
+              "inl": [
+                {
+                  "t": "text",
+                  "s": "A"
+                }
+              ]
+            },
+            {
+              "th": false,
+              "inl": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

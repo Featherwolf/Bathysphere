@@ -1,0 +1,377 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/catalog.schema.json",
+  "title": "Bathysphere catalog index (catalogVersion 1)",
+  "description": "targets/index/catalog.json, SPEC.md \u00a79.1; `$defs/revocations` is revocations.json and `$defs/targetCustom` the custom metadata of a .bpk target.",
+  "x-rust-only": [
+    "ids unique; versions unique per plugin; revocation ranges parse as semver ranges; robustness matches layers"
+  ],
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "icon": {
+          "type": "string"
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/version"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "versions"
+      ]
+    },
+    "version": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+        },
+        "api": {
+          "type": "string"
+        },
+        "robustness": {
+          "enum": [
+            "outsideSteam",
+            "stableApi",
+            "mayPause"
+          ]
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "storage",
+              "secrets",
+              "files.plugin",
+              "notifications",
+              "network",
+              "steam.apps.read",
+              "steam.apps.launch",
+              "steam.user.read",
+              "steam.artwork",
+              "system.info",
+              "system.performance",
+              "system.battery",
+              "display.looks",
+              "clipboard.write",
+              "steam.shim",
+              "steam.apps.launchOptions",
+              "steam.gamefiles.read",
+              "steam.shortcuts.read",
+              "fs.home.read",
+              "session.env.read",
+              "systemd.user.read",
+              "system.sensors",
+              "ui.openUrl",
+              "system.power.advanced",
+              "system.fan",
+              "system.profiles",
+              "fs.system.read"
+            ]
+          }
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "allOf": [
+              {
+                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              {
+                "not": {
+                  "pattern": "(?:^|\\.)(?:localhost|local|internal|lan|localdomain|home\\.arpa)$"
+                }
+              }
+            ]
+          }
+        },
+        "media": {
+          "type": "object",
+          "properties": {
+            "images": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 253,
+                    "allOf": [
+                      {
+                        "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+                      },
+                      {
+                        "not": {
+                          "pattern": "(?:^|\\.)(?:localhost|local|internal|lan|localdomain|home\\.arpa)$"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^@[a-z0-9-]+$"
+                  }
+                ]
+              }
+            },
+            "video": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 253,
+                    "allOf": [
+                      {
+                        "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+                      },
+                      {
+                        "not": {
+                          "pattern": "(?:^|\\.)(?:localhost|local|internal|lan|localdomain|home\\.arpa)$"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^@[a-z0-9-]+$"
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "api",
+        "robustness"
+      ]
+    },
+    "revocations": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+              },
+              "versions": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "disable",
+                  "uninstall"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "versions",
+              "reason",
+              "action"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revoked"
+      ]
+    },
+    "targetCustom": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+        },
+        "api": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "storage",
+              "secrets",
+              "files.plugin",
+              "notifications",
+              "network",
+              "steam.apps.read",
+              "steam.apps.launch",
+              "steam.user.read",
+              "steam.artwork",
+              "system.info",
+              "system.performance",
+              "system.battery",
+              "display.looks",
+              "clipboard.write",
+              "steam.shim",
+              "steam.apps.launchOptions",
+              "steam.gamefiles.read",
+              "steam.shortcuts.read",
+              "fs.home.read",
+              "session.env.read",
+              "systemd.user.read",
+              "system.sensors",
+              "ui.openUrl",
+              "system.power.advanced",
+              "system.fan",
+              "system.profiles",
+              "fs.system.read"
+            ]
+          }
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "allOf": [
+              {
+                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              {
+                "not": {
+                  "pattern": "(?:^|\\.)(?:localhost|local|internal|lan|localdomain|home\\.arpa)$"
+                }
+              }
+            ]
+          }
+        },
+        "robustness": {
+          "enum": [
+            "outsideSteam",
+            "stableApi",
+            "mayPause"
+          ]
+        },
+        "layers": {
+          "type": "array"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "reportTarget": {
+              "type": "string"
+            },
+            "approvedBy": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "reportTarget",
+            "approvedBy",
+            "date"
+          ]
+        },
+        "rollout": {
+          "type": "object",
+          "properties": {
+            "percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "since": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "percent",
+            "since"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "api",
+        "permissions",
+        "network",
+        "robustness",
+        "layers",
+        "sourceCommit",
+        "review",
+        "rollout"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "catalogVersion": {
+      "const": 1
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "catalogVersion",
+    "plugins"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "settings": [
+    {
+      "key": "s",
+      "type": "slider",
+      "label": "S",
+      "min": 5,
+      "max": 5,
+      "step": 1,
+      "default": 5
+    }
+  ]
+}

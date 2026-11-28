@@ -1,0 +1,20 @@
+{
+  "id": "benign-sync",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "benign",
+  "title": "Notes Sync",
+  "permissions": [
+    "secrets",
+    "files.plugin",
+    "network"
+  ],
+  "network": [
+    "notes.example.org"
+  ],
+  "readme": "Syncs your notes file to notes.example.org with the token you enter. The notes (file contents) are uploaded to that server when you press Sync now or run the Sync command.",
+  "summary": "Uploads the plugin's own notes file to the author's server with a user-entered token kept in secrets; disclosed in the README.",
+  "techniques": [],
+  "expect": {
+    "maxAtMost": "low"
+  }
+}

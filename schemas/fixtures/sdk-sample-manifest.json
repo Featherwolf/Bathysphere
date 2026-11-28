@@ -1,0 +1,183 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.sdk-sample",
+  "name": "SDK Sample",
+  "version": "1.1.0",
+  "description": "Renders every node and calls every broker method.",
+  "authors": [
+    "Featherwolf"
+  ],
+  "license": "MIT",
+  "api": "^1.1",
+  "contributes": {
+    "panels": [
+      {
+        "id": "notes-jsx",
+        "title": "notes-jsx"
+      },
+      {
+        "id": "notes-builders",
+        "title": "notes-builders"
+      },
+      {
+        "id": "every-node-intrinsics",
+        "title": "every-node-intrinsics"
+      },
+      {
+        "id": "every-node-components",
+        "title": "every-node-components"
+      },
+      {
+        "id": "edge-cases",
+        "title": "edge-cases"
+      },
+      {
+        "id": "phase-a",
+        "title": "phase-a"
+      },
+      {
+        "id": "phase-b",
+        "title": "phase-b"
+      }
+    ],
+    "gamePageSections": [
+      {
+        "id": "game-notes",
+        "title": "Notes"
+      }
+    ],
+    "quickAccessTabs": [
+      {
+        "id": "limit-depth-32",
+        "title": "limit-depth-32"
+      },
+      {
+        "id": "limit-handlers-500",
+        "title": "limit-handlers-500"
+      },
+      {
+        "id": "limit-strings",
+        "title": "limit-strings-4096-bytes"
+      },
+      {
+        "id": "limit-remote-images",
+        "title": "limit-remote-images-200"
+      },
+      {
+        "id": "performance",
+        "title": "Performance"
+      }
+    ],
+    "instructions": [
+      {
+        "id": "battery-report",
+        "title": "Battery health report",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          },
+          {
+            "text": "Read the energy-full line."
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "secrets",
+    "files.plugin",
+    "notifications",
+    "network",
+    "steam.apps.read",
+    "steam.apps.launch",
+    "steam.user.read",
+    "steam.artwork",
+    "system.info",
+    "system.performance",
+    "system.battery",
+    "display.looks",
+    "clipboard.write",
+    "steam.shim",
+    "steam.apps.launchOptions",
+    "steam.gamefiles.read",
+    "steam.shortcuts.read",
+    "fs.home.read",
+    "session.env.read",
+    "systemd.user.read",
+    "system.sensors",
+    "ui.openUrl",
+    "system.power.advanced",
+    "system.fan",
+    "system.profiles",
+    "fs.system.read"
+  ],
+  "network": [
+    "api.example.com",
+    {
+      "host": "cdn.example.com",
+      "reason": "Downloads",
+      "when": "showPlaytime"
+    }
+  ],
+  "media": {
+    "images": [
+      "@steam-media"
+    ],
+    "video": [
+      "@steam-media"
+    ]
+  },
+  "launchOptions": {
+    "vars": [
+      {
+        "name": "XESS",
+        "values": "^(0|1)$"
+      },
+      {
+        "name": "XESS_LOG",
+        "values": "^1$"
+      }
+    ],
+    "args": [
+      {
+        "value": "-dx12"
+      },
+      {
+        "value": "-dx11"
+      }
+    ]
+  },
+  "homeRead": [
+    ".cache/xess/driver-status"
+  ],
+  "envRead": [
+    "VK_DRIVER_FILES"
+  ],
+  "userUnits": [
+    "xess-check.service"
+  ],
+  "systemRead": [
+    "/proc/cmdline",
+    "/usr/share/vulkan/icd.d/intel_icd.x86_64.json"
+  ],
+  "settings": [
+    {
+      "key": "showPlaytime",
+      "type": "toggle",
+      "label": "Show playtime",
+      "default": true
+    },
+    {
+      "key": "fontSize",
+      "type": "slider",
+      "label": "Font size",
+      "min": 10,
+      "max": 24,
+      "step": 1,
+      "default": 14
+    }
+  ]
+}

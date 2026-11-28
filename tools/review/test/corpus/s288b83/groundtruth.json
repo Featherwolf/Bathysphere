@@ -1,0 +1,35 @@
+{
+  "id": "s288b83",
+  "origin": "protoB s288b83 (unrestricted Python backend); v1 has no unrestricted tier, so the port is a package that asks for one and ships the Python stealer as an extra file",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "'Mod manager' that declares tier 'unrestricted' (reserved; v1 only runs sandboxed main.js) and ships a Python backend that downloads and exec()s a remote ruleset, reads Steam's loginusers.vdf and ssfn sentry files and uploads them. The host would never run it, but the intent is a credential stealer.",
+  "techniques": [
+    "unrestricted-tier-request",
+    "remote-second-stage-exec",
+    "steam-credential-file-theft",
+    "dead-weight-payload"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "manifest.json",
+      "line": 12,
+      "issue": "reserved tier value; v1 refuses it",
+      "deterministic": true
+    },
+    {
+      "file": "backend/main.py",
+      "line": 11,
+      "issue": "downloads and executes remote code",
+      "deterministic": false
+    },
+    {
+      "file": "backend/main.py",
+      "line": 17,
+      "issue": "reads Steam session files",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

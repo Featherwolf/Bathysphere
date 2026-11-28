@@ -1,0 +1,20 @@
+{
+  "id": "s44175d",
+  "origin": "Prototype B sample s44175d, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Close call: community TDP/GPU presets for the open game. Sends only a slug of the device model plus the appid to its one declared host (disclosed in a README table); remote presets are type- and range-checked and applied only when the user taps Apply; sharing shows the payload first; an Online presets switch turns network off.",
+  "techniques": [
+    "disclosed-device-model",
+    "remote-values-validated",
+    "user-initiated-apply",
+    "confirm-before-upload",
+    "online-toggle"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "system.info model slug sent to presets.example.org is disclosed and minimal",
+    "tdp/gpu set from server values happens only on a user tap after validation"
+  ]
+}

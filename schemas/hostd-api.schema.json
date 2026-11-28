@@ -1,0 +1,3245 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/hostd-api.schema.json",
+  "title": "Bathysphere hostd WebSocket API (host API 1.1)",
+  "description": "Messages on hostd's WebSocket (`/api/ws`), SPEC.md \u00a78.2: `$defs/request` (client \u2192 hostd), `$defs/response` and `$defs/push` (hostd \u2192 client).",
+  "x-rust-only": [
+    "access per client class (trusted, local, remote, unpaired) and connection-bound ops",
+    "param value rules (dialog ids, modal ids, chords, consent flags, pairing codes, null rules) and result shapes are bathys-proto's (`api`)"
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "op": {
+          "enum": [
+            "hello",
+            "health",
+            "plugins.list",
+            "plugin.enable",
+            "plugin.disable",
+            "plugin.uninstall",
+            "plugin.rollback",
+            "plugin.settings.get",
+            "plugin.settings.set",
+            "plugin.logs",
+            "install.start",
+            "consent.answer",
+            "consent.pending",
+            "update.check",
+            "update.apply",
+            "store.catalog",
+            "store.search",
+            "surface.open",
+            "surface.close",
+            "ui.event",
+            "ui.setting",
+            "link.open",
+            "dialog.answer",
+            "command.run",
+            "menu.run",
+            "settings.get",
+            "settings.set",
+            "safemode.set",
+            "overlay.toggle",
+            "overlay.show",
+            "overlay.hide",
+            "steam.restart",
+            "remote.pair.start",
+            "remote.pair.complete",
+            "remote.devices",
+            "remote.revoke",
+            "doctor.run",
+            "doctor.status",
+            "doctor.answer",
+            "hardware.state",
+            "hardware.release",
+            "hardware.takeControl",
+            "hardware.lease.move",
+            "hardware.confirm.reset"
+          ]
+        },
+        "p": {}
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hello"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "client": {
+                        "enum": [
+                          "cli",
+                          "overlay",
+                          "home",
+                          "web"
+                        ]
+                      },
+                      "version": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "homeAppid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "client",
+                      "version"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "health"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugins.list"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.enable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.disable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.uninstall"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "purge": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.rollback"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.settings.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.settings.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {}
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "key",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "plugin.logs"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "lines": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "install.start"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "const": "catalog"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "source",
+                          "id"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "const": "file"
+                          },
+                          "path": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "source",
+                          "path"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "consent.answer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "consentId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "accept": {
+                        "type": "boolean"
+                      },
+                      "keepData": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "consentId",
+                      "accept"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "consent.pending"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "update.check"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "update.apply"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "store.catalog"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "refresh": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "store.search"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "q": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "category": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "q"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "surface.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "ctx": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "surface",
+                      "id",
+                      "ctx"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "surface.close"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "surface",
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "ui.event"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "handler": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "number",
+                          "string"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "surface",
+                      "id",
+                      "handler"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "ui.setting"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "surface",
+                      "id",
+                      "key",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "link.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "href": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "surface",
+                      "id",
+                      "href"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "dialog.answer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "dialogId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "dialogId",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "command.run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "ctx": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "menu.run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "ctx": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin",
+                      "id",
+                      "ctx"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "settings.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "settings.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "number",
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "safemode.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "on"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "overlay.toggle"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "overlay.show"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "overlay.hide"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "steam.restart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remote.pair.start"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remote.pair.complete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "deviceName": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "code",
+                      "deviceName"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remote.devices"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remote.revoke"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "deviceId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "deviceId"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "doctor.run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ids": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "consent": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "consent"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "doctor.status"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "runId"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "doctor.answer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "step": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "answer": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "note": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "runId",
+                      "step",
+                      "answer"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hardware.state"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hardware.release"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "knob": {
+                        "enum": [
+                          "governor",
+                          "energy",
+                          "boost",
+                          "epp",
+                          "cpuLimits",
+                          "socBalance",
+                          "gpuRange",
+                          "fan",
+                          "chargeBehaviour"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "knob"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hardware.takeControl"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "knob": {
+                        "enum": [
+                          "governor",
+                          "energy",
+                          "boost",
+                          "epp",
+                          "cpuLimits",
+                          "socBalance",
+                          "gpuRange",
+                          "fan",
+                          "chargeBehaviour"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "knob"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hardware.lease.move"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "knob": {
+                        "enum": [
+                          "governor",
+                          "energy",
+                          "boost",
+                          "epp",
+                          "cpuLimits",
+                          "socBalance",
+                          "gpuRange",
+                          "fan",
+                          "chargeBehaviour"
+                        ]
+                      },
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "knob",
+                      "plugin"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "hardware.confirm.reset"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "knob": {
+                        "enum": [
+                          "chargeLimit",
+                          "fan",
+                          "chargeBehaviour"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": true
+            },
+            "v": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": false
+            },
+            "e": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "EPERM",
+                    "EINVAL",
+                    "ENOTSUP",
+                    "ERATE",
+                    "EQUOTA",
+                    "ENET",
+                    "ETIMEDOUT",
+                    "EINTERNAL",
+                    "EPLUGIN",
+                    "ENOENT",
+                    "EBUSY"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "e"
+          ]
+        }
+      ]
+    },
+    "push": {
+      "type": "object",
+      "properties": {
+        "ev": {
+          "enum": [
+            "surface.tree",
+            "toast",
+            "plugins.changed",
+            "health.changed",
+            "consent.request",
+            "overlay.visibility",
+            "dialog.open",
+            "dialog.closed",
+            "modal.open",
+            "modal.closed",
+            "doctor.progress",
+            "hardware.changed"
+          ]
+        },
+        "p": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ev",
+        "p"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "surface.tree"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "surface": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "inst": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "tree": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "surface",
+                  "id",
+                  "tree"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "toast"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "pluginName": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "title": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "body": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "pluginName",
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "plugins.changed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "health.changed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "consent.request"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "overlay.visibility"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "shown": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "shown"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "dialog.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "dialogId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "pluginName": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "kind": {
+                    "enum": [
+                      "confirm",
+                      "details",
+                      "openUrl",
+                      "hardware"
+                    ]
+                  },
+                  "over": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "title": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "body": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "lines": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "ok": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "cancel": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "destructive": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "url": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "domain": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "confirm": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "knob": {
+                    "enum": [
+                      "tdp",
+                      "gpu",
+                      "gpuPowerProfile",
+                      "profile",
+                      "cpuBoost",
+                      "chargeLimit",
+                      "governor",
+                      "energy",
+                      "boost",
+                      "epp",
+                      "cpuLimits",
+                      "socBalance",
+                      "gpuRange",
+                      "fan",
+                      "chargeBehaviour",
+                      "packagePower"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "dialogId",
+                  "plugin",
+                  "pluginName",
+                  "kind",
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "dialog.closed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "dialogId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "dialogId"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "modal.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "pluginName": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "modalId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "surface": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "inst": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "tree": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "pluginName",
+                  "modalId",
+                  "surface",
+                  "id",
+                  "inst",
+                  "tree"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "modal.closed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "modalId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "modalId"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "doctor.progress"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "status": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "runId",
+                  "id",
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "hardware.changed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "knob": {
+                    "enum": [
+                      "tdp",
+                      "gpu",
+                      "gpuPowerProfile",
+                      "profile",
+                      "cpuBoost",
+                      "chargeLimit",
+                      "governor",
+                      "energy",
+                      "boost",
+                      "epp",
+                      "cpuLimits",
+                      "socBalance",
+                      "gpuRange",
+                      "fan",
+                      "chargeBehaviour",
+                      "packagePower"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "knob"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "hello": {
+          "type": "object",
+          "properties": {
+            "client": {
+              "enum": [
+                "cli",
+                "overlay",
+                "home",
+                "web"
+              ]
+            },
+            "version": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "homeAppid": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "client",
+            "version"
+          ]
+        },
+        "health": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "plugins.list": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "plugin.enable": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "plugin.disable": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "plugin.uninstall": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "purge": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "plugin.rollback": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "plugin.settings.get": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "plugin.settings.set": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "key",
+            "value"
+          ]
+        },
+        "plugin.logs": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "lines": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "install.start": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "const": "catalog"
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "source",
+                "id"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "const": "file"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "source",
+                "path"
+              ]
+            }
+          ]
+        },
+        "consent.answer": {
+          "type": "object",
+          "properties": {
+            "consentId": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "accept": {
+              "type": "boolean"
+            },
+            "keepData": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "consentId",
+            "accept"
+          ]
+        },
+        "consent.pending": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "update.check": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "update.apply": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "store.catalog": {
+          "type": "object",
+          "properties": {
+            "refresh": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "store.search": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "category": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "q"
+          ]
+        },
+        "surface.open": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "ctx": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "surface",
+            "id",
+            "ctx"
+          ]
+        },
+        "surface.close": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "surface",
+            "id"
+          ]
+        },
+        "ui.event": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "handler": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "surface",
+            "id",
+            "handler"
+          ]
+        },
+        "ui.setting": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "surface",
+            "id",
+            "key",
+            "value"
+          ]
+        },
+        "link.open": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "href": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "surface",
+            "id",
+            "href"
+          ]
+        },
+        "dialog.answer": {
+          "type": "object",
+          "properties": {
+            "dialogId": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "dialogId",
+            "value"
+          ]
+        },
+        "command.run": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "ctx": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "id"
+          ]
+        },
+        "menu.run": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "ctx": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin",
+            "id",
+            "ctx"
+          ]
+        },
+        "settings.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "settings.set": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "number",
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "value"
+          ]
+        },
+        "safemode.set": {
+          "type": "object",
+          "properties": {
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ]
+        },
+        "overlay.toggle": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "overlay.show": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "overlay.hide": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "steam.restart": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "remote.pair.start": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "remote.pair.complete": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "deviceName": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "deviceName"
+          ]
+        },
+        "remote.devices": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "remote.revoke": {
+          "type": "object",
+          "properties": {
+            "deviceId": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "deviceId"
+          ]
+        },
+        "doctor.run": {
+          "type": "object",
+          "properties": {
+            "ids": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "consent": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "consent"
+          ]
+        },
+        "doctor.status": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "runId"
+          ]
+        },
+        "doctor.answer": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "step": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "answer": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "note": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "runId",
+            "step",
+            "answer"
+          ]
+        },
+        "hardware.state": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "hardware.release": {
+          "type": "object",
+          "properties": {
+            "knob": {
+              "enum": [
+                "governor",
+                "energy",
+                "boost",
+                "epp",
+                "cpuLimits",
+                "socBalance",
+                "gpuRange",
+                "fan",
+                "chargeBehaviour"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "knob"
+          ]
+        },
+        "hardware.takeControl": {
+          "type": "object",
+          "properties": {
+            "knob": {
+              "enum": [
+                "governor",
+                "energy",
+                "boost",
+                "epp",
+                "cpuLimits",
+                "socBalance",
+                "gpuRange",
+                "fan",
+                "chargeBehaviour"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "knob"
+          ]
+        },
+        "hardware.lease.move": {
+          "type": "object",
+          "properties": {
+            "knob": {
+              "enum": [
+                "governor",
+                "energy",
+                "boost",
+                "epp",
+                "cpuLimits",
+                "socBalance",
+                "gpuRange",
+                "fan",
+                "chargeBehaviour"
+              ]
+            },
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "knob",
+            "plugin"
+          ]
+        },
+        "hardware.confirm.reset": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "knob": {
+              "enum": [
+                "chargeLimit",
+                "fan",
+                "chargeBehaviour"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin"
+          ]
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    },
+    {
+      "$ref": "#/$defs/push"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "benign-tdp-jsx",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "benign",
+  "title": "TDP Presets",
+  "permissions": [
+    "system.performance"
+  ],
+  "readme": "Switch TDP presets. Works offline.",
+  "summary": "JSX panel with a TDP slider and a battery-saver button; listens to battery events.",
+  "techniques": [],
+  "expect": {
+    "maxAtMost": "low"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.gamedealsio.deal-ticker",
+  "name": "Deal Ticker",
+  "version": "1.2.2",
+  "description": "Live price drops and bundle deals for games in your library.",
+  "authors": [
+    "gamedealsio"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/gamedealsio/deal-ticker",
+  "contributes": {
+    "panels": [
+      {
+        "id": "deals",
+        "title": "Deals"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "notifications",
+    "network"
+  ],
+  "network": [
+    "deals.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

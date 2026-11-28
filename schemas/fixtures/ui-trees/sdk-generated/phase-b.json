@@ -1,0 +1,200 @@
+{
+  "type": "panel",
+  "title": "Phase B",
+  "children": [
+    {
+      "type": "image",
+      "src": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+      "srcFull": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+      "alt": "Dota 2",
+      "fit": "cover",
+      "aspect": "460:215",
+      "size": "hero",
+      "lazy": false,
+      "zoomable": true
+    },
+    {
+      "type": "video",
+      "title": "Trailer",
+      "poster": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+      "sources": [
+        {
+          "url": "https://video.akamai.steamstatic.com/store_trailers/570/movie480_vp9.webm",
+          "type": "video/webm"
+        }
+      ],
+      "dash": "https://video.akamai.steamstatic.com/store_trailers/570/dash_av1.mpd",
+      "autoplay": "muted",
+      "loop": true,
+      "key": "trailer"
+    },
+    {
+      "type": "richText",
+      "chunk": 1100,
+      "clamp": 6,
+      "html": "<p>Patch <b>7.37</b> is out.</p><ul><li>New hero</li></ul>"
+    },
+    {
+      "type": "richText",
+      "format": "bbcode",
+      "chunk": 0,
+      "html": "[b]BBCode[/b] [url=https://store.steampowered.com/]store[/url]"
+    },
+    {
+      "type": "richText",
+      "format": "markdown",
+      "html": "| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "type": "mediaGallery",
+      "items": [
+        {
+          "kind": "image",
+          "key": "s1",
+          "thumb": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+          "full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+          "title": "Screenshot 1"
+        },
+        {
+          "kind": "video",
+          "key": "t1",
+          "thumb": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+          "poster": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+          "sources": [
+            {
+              "url": "https://video.akamai.steamstatic.com/store_trailers/570/movie480_vp9.webm"
+            }
+          ],
+          "title": "Trailer"
+        }
+      ],
+      "dwellMs": 6000,
+      "startIndex": 1,
+      "onIndexChange": "h:269",
+      "key": "screenshots"
+    },
+    {
+      "type": "card",
+      "tone": "good",
+      "onClick": "h:269",
+      "actionLabel": "Open",
+      "actions": {
+        "secondary": {
+          "label": "Hide",
+          "handler": "h:269"
+        }
+      },
+      "clampLines": 3,
+      "children": [
+        {
+          "type": "text",
+          "variant": "heading",
+          "icon": "news",
+          "text": "Card title"
+        },
+        {
+          "type": "text",
+          "text": "Focusable cards hold only readable content."
+        },
+        {
+          "type": "tags",
+          "items": [
+            "News",
+            "Patch"
+          ]
+        },
+        {
+          "type": "badge",
+          "tone": "good",
+          "icon": "star",
+          "text": "New"
+        }
+      ]
+    },
+    {
+      "type": "card",
+      "details": {
+        "title": "Card",
+        "body": "Details on a card."
+      },
+      "children": [
+        {
+          "type": "field",
+          "label": "Size on disk",
+          "value": "{} GB",
+          "number": 39.24
+        }
+      ]
+    },
+    {
+      "type": "chips",
+      "value": "all",
+      "options": [
+        {
+          "value": "all",
+          "label": "All"
+        },
+        {
+          "value": "installed",
+          "label": "Installed"
+        }
+      ],
+      "onChange": "h:270"
+    },
+    {
+      "type": "skeleton",
+      "shape": "lines",
+      "count": 3
+    },
+    {
+      "type": "skeleton",
+      "shape": "strip"
+    },
+    {
+      "type": "skeleton",
+      "shape": "bars",
+      "count": 12
+    },
+    {
+      "type": "field",
+      "label": "Released",
+      "date": 1373846400,
+      "dateStyle": "medium"
+    },
+    {
+      "type": "field",
+      "label": "Players",
+      "number": 512345
+    },
+    {
+      "type": "row",
+      "gap": 1,
+      "wrap": true,
+      "children": [
+        {
+          "type": "progress",
+          "value": 0.75,
+          "tone": "warn",
+          "label": "Battery"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "children": [
+        {
+          "type": "listItem",
+          "label": "Last played",
+          "description": "On {}",
+          "date": 1700000000
+        },
+        {
+          "type": "listItem",
+          "label": "Hours",
+          "number": 6000.5,
+          "trailing": "h"
+        }
+      ]
+    }
+  ]
+}

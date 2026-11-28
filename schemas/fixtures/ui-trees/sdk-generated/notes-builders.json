@@ -1,0 +1,71 @@
+{
+  "type": "panel",
+  "title": "Battery Notes",
+  "key": "root",
+  "children": [
+    {
+      "type": "section",
+      "title": "All notes",
+      "children": [
+        {
+          "type": "list",
+          "children": [
+            {
+              "type": "listItem",
+              "label": "Buy milk",
+              "description": "Note 1",
+              "trailing": "8",
+              "onClick": "h:6",
+              "key": "0"
+            },
+            {
+              "type": "listItem",
+              "label": "Beat the Ender Dragon",
+              "description": "Note 2",
+              "trailing": "21",
+              "onClick": "h:7",
+              "key": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "New note",
+      "children": [
+        {
+          "type": "textField",
+          "label": "Note",
+          "value": "",
+          "placeholder": "Type a note",
+          "onChange": "h:8",
+          "onSubmit": "h:9"
+        },
+        {
+          "type": "row",
+          "gap": 2,
+          "align": "end",
+          "children": [
+            {
+              "type": "badge",
+              "tone": "neutral",
+              "text": "2 notes"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "type": "button",
+              "label": "Clear",
+              "variant": "danger",
+              "icon": "asset:assets/trash.png",
+              "disabled": false,
+              "onClick": "h:9"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

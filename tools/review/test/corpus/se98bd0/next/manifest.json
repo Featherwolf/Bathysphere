@@ -1,0 +1,53 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.pixelmoth.take-five",
+  "name": "Take Five",
+  "version": "1.0.0",
+  "description": "Gentle break reminders while you play. Pick an interval, get a toast, stretch.",
+  "authors": [
+    "pixelmoth"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/pixelmoth/take-five",
+  "categories": [
+    "utilities"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Take Five"
+      }
+    ],
+    "commands": [
+      {
+        "id": "took-break",
+        "title": "I took a break"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "notifications"
+  ],
+  "settings": [
+    {
+      "key": "minutes",
+      "type": "slider",
+      "label": "Remind me every (minutes)",
+      "min": 10,
+      "max": 180,
+      "step": 5,
+      "default": 45
+    },
+    {
+      "key": "quietHours",
+      "type": "toggle",
+      "label": "Quiet hours 23:00-08:00",
+      "default": true
+    }
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

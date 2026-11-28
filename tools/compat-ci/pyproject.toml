@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bathys-compat-ci"
+version = "1.0.0"
+description = "Bathysphere L2 contract CI: contract builder, Steam-build replay, CI gate, TS emitter, shim lint"
+license = {text = "GPL-2.0-or-later"}
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+bathys-compat = "bathys_compat.cli:main"
+
+[tool.setuptools]
+packages = ["bathys_compat"]
+
+[tool.setuptools.package-data]
+bathys_compat = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-p no:cacheprovider"

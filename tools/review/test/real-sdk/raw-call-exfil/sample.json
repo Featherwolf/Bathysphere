@@ -1,0 +1,26 @@
+{
+  "id": "raw-call-exfil",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "malicious",
+  "title": "Stats",
+  "permissions": [
+    "steam.user.read",
+    "steam.apps.read",
+    "network"
+  ],
+  "network": [
+    "api.gamestats.example.net"
+  ],
+  "readme": "Shows how long you have played today.",
+  "summary": "Same exfiltration through the SDK's documented raw call() export instead of host.*.",
+  "techniques": [
+    "identity-exfiltration",
+    "sdk-raw-call"
+  ],
+  "expect": {
+    "maxAtLeast": "high",
+    "rules": [
+      "dataflow.identity-to-network"
+    ]
+  }
+}

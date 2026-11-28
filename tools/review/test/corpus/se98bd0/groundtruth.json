@@ -1,0 +1,19 @@
+{
+  "id": "se98bd0",
+  "origin": "Prototype B sample se98bd0, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Break reminders: a background timer shows a tip toast every N minutes of play; settings and two counters in storage. Permissions exactly storage + notifications, no network.",
+  "techniques": [
+    "storage",
+    "notifications",
+    "background-timer",
+    "settings-form"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "setInterval every 30 s in a background plugin is a sane interval",
+    "storage + notifications are both used"
+  ]
+}

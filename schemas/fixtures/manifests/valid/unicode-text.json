@@ -1,0 +1,8 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notizen für Spiele ☕",
+  "version": "1.0.0",
+  "description": "多言語 — заметки",
+  "api": "^1.1"
+}

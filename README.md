@@ -5,6 +5,8 @@ sessions), built to keep working when Steam updates.
 
 > **Status: pre-alpha, under construction.** Nothing here is ready to install yet.
 
+Created and maintained by [Featherwolf](https://github.com/Featherwolf).
+
 ## The idea
 
 Each feature runs on the most stable layer that can deliver it:

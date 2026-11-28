@@ -1,0 +1,795 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/probe-report.schema.json",
+  "$comment": "SPDX-License-Identifier: MIT",
+  "title": "Bathysphere device probe report (bathys-probe-report/0)",
+  "description": "report.json written by tools/device-probe/bathys-probe.sh (tester kit v0): read-only facts about a device, collected before any Bathysphere binary exists. Every string is checked against SteamID64, MAC address and UUID patterns, and a power file's value may be present only when the file is world-readable. Rules the schema cannot express (checked by tools/device-probe/test): no persona, account, user or host names anywhere, no game names or appids, no IP addresses other than 127.0.0.1 and 0.0.0.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "probe", "device", "os", "sandbox", "systemd", "session", "gamescope", "steamosManager", "services", "packages", "steam", "steamui", "decky", "debugFlag", "ports", "shortSessionTracker", "power", "display", "storage", "summary", "probes", "durationSeconds", "budgetSkips", "privacy"],
+  "properties": {
+    "schema": { "const": "bathys-probe-report/0" },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kit", "checklist", "startedAt", "shell", "fakeRoot", "asRoot", "yesFlag", "tools"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "kit": { "const": "v0" },
+        "checklist": { "const": "bathys-tester-checklist/1" },
+        "startedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "shell": { "$ref": "#/$defs/nstr" },
+        "fakeRoot": { "type": "boolean", "description": "true only in the tests (BATHYS_PROBE_ROOT)" },
+        "asRoot": { "type": "boolean" },
+        "yesFlag": { "type": "boolean" },
+        "tools": {
+          "type": "object",
+          "description": "Which optional programs were found; explains null answers.",
+          "propertyNames": { "pattern": "^[a-z0-9-]+$" },
+          "additionalProperties": { "type": "boolean" }
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dmi", "model", "cpu", "gpus", "memoryMiB"],
+      "properties": {
+        "dmi": {
+          "type": "object",
+          "description": "DMI names only. Serial numbers, UUIDs and asset tags are never read.",
+          "additionalProperties": false,
+          "required": ["sys_vendor", "product_name", "product_family", "product_version", "board_vendor", "board_name", "bios_version"],
+          "properties": {
+            "sys_vendor": { "$ref": "#/$defs/nstr" },
+            "product_name": { "$ref": "#/$defs/nstr" },
+            "product_family": { "$ref": "#/$defs/nstr" },
+            "product_version": { "$ref": "#/$defs/nstr" },
+            "board_vendor": { "$ref": "#/$defs/nstr" },
+            "board_name": { "$ref": "#/$defs/nstr" },
+            "bios_version": { "$ref": "#/$defs/nstr" }
+          }
+        },
+        "model": { "$ref": "#/$defs/str" },
+        "cpu": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["vendor", "model", "threads"],
+          "properties": {
+            "vendor": { "$ref": "#/$defs/nstr" },
+            "model": { "$ref": "#/$defs/nstr" },
+            "threads": { "$ref": "#/$defs/nint" }
+          }
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["card", "vendorId", "vendor", "deviceId", "driver"],
+            "properties": {
+              "card": { "type": "string", "pattern": "^card[0-9]+$" },
+              "vendorId": { "$ref": "#/$defs/nstr" },
+              "vendor": { "enum": ["AMD", "Intel", "NVIDIA", null] },
+              "deviceId": { "$ref": "#/$defs/nstr" },
+              "driver": { "$ref": "#/$defs/nstr" }
+            }
+          }
+        },
+        "memoryMiB": { "$ref": "#/$defs/nint" }
+      }
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "idLike", "name", "versionId", "versionCodename", "buildId", "variantId", "variant", "imageId", "imageVersion", "family", "cachyosHandheld", "label", "channel", "kernel", "kernelMajorMinor"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nstr" },
+        "idLike": { "$ref": "#/$defs/nstr" },
+        "name": { "$ref": "#/$defs/nstr" },
+        "versionId": { "$ref": "#/$defs/nstr" },
+        "versionCodename": { "$ref": "#/$defs/nstr" },
+        "buildId": { "$ref": "#/$defs/nstr" },
+        "variantId": { "$ref": "#/$defs/nstr" },
+        "variant": { "$ref": "#/$defs/nstr" },
+        "imageId": { "$ref": "#/$defs/nstr" },
+        "imageVersion": { "$ref": "#/$defs/nstr" },
+        "family": { "enum": ["steamos", "cachyos", "bazzite", "other"] },
+        "cachyosHandheld": { "type": "boolean" },
+        "label": { "$ref": "#/$defs/str" },
+        "channel": {
+          "type": "object",
+          "description": "The OS update channel. On SteamOS it is read from /var/lib/steamos-branch (that location is UNVERIFIED); on Bazzite from image-info.json.",
+          "additionalProperties": false,
+          "required": ["value", "source"],
+          "properties": {
+            "value": { "$ref": "#/$defs/nstr" },
+            "source": { "$ref": "#/$defs/nstr" }
+          }
+        },
+        "kernel": { "$ref": "#/$defs/nstr" },
+        "kernelMajorMinor": { "anyOf": [{ "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" }, { "type": "null" }] }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lsm", "landlock", "apparmor", "selinux", "yamaPtraceScope", "userns", "seccomp", "bubblewrap", "cgroup"],
+      "properties": {
+        "lsm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["active", "landlockInList"],
+          "properties": {
+            "active": { "$ref": "#/$defs/strs" },
+            "landlockInList": { "$ref": "#/$defs/nbool" }
+          }
+        },
+        "landlock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["abi", "status", "method"],
+          "properties": {
+            "abi": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+            "status": { "enum": ["available", "not-built", "disabled", "error", "unknown"] },
+            "method": { "enum": ["python3-ctypes", "none"] }
+          }
+        },
+        "apparmor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "restrictUnprivilegedUserns"],
+          "properties": {
+            "enabled": { "$ref": "#/$defs/nbool" },
+            "restrictUnprivilegedUserns": { "$ref": "#/$defs/nint" }
+          }
+        },
+        "selinux": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "enforce"],
+          "properties": {
+            "present": { "type": "boolean" },
+            "enforce": { "$ref": "#/$defs/nint" }
+          }
+        },
+        "yamaPtraceScope": { "$ref": "#/$defs/nint" },
+        "userns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxUserNamespaces", "unprivilegedUsernsClone", "unshareTest", "bwrapTest", "bwrapAllTest"],
+          "properties": {
+            "maxUserNamespaces": { "$ref": "#/$defs/nint" },
+            "unprivilegedUsernsClone": { "$ref": "#/$defs/nint" },
+            "unshareTest": { "$ref": "#/$defs/runTest" },
+            "bwrapTest": { "$ref": "#/$defs/runTest" },
+            "bwrapAllTest": { "$ref": "#/$defs/runTest" }
+          }
+        },
+        "seccomp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["available", "modeOfThisShell", "actionsAvailable", "noNewPrivs"],
+          "properties": {
+            "available": { "$ref": "#/$defs/nbool" },
+            "modeOfThisShell": { "$ref": "#/$defs/nint" },
+            "actionsAvailable": { "$ref": "#/$defs/strs" },
+            "noNewPrivs": { "$ref": "#/$defs/nint" }
+          }
+        },
+        "bubblewrap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "path", "version", "mode", "setuid", "packageVersion"],
+          "properties": {
+            "present": { "type": "boolean" },
+            "path": { "$ref": "#/$defs/nstr" },
+            "version": { "$ref": "#/$defs/nstr" },
+            "mode": { "anyOf": [{ "$ref": "#/$defs/mode" }, { "type": "null" }] },
+            "setuid": { "$ref": "#/$defs/nbool" },
+            "packageVersion": { "$ref": "#/$defs/nstr" }
+          }
+        },
+        "cgroup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["v2", "userManagerControllers"],
+          "properties": {
+            "v2": { "type": "boolean" },
+            "userManagerControllers": { "$ref": "#/$defs/strs" }
+          }
+        }
+      }
+    },
+    "systemd": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userManager", "xdgRuntimeDirSet", "xdgRuntimeDirExists", "sessionBus", "units"],
+      "properties": {
+        "userManager": { "type": "string", "pattern": "^[a-z-]+$", "description": "systemctl --user is-system-running, or unavailable / no-systemctl" },
+        "xdgRuntimeDirSet": { "type": "boolean" },
+        "xdgRuntimeDirExists": { "type": "boolean" },
+        "sessionBus": { "type": "boolean" },
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scope", "unit", "load", "active", "sub", "unitFileState"],
+            "properties": {
+              "scope": { "enum": ["user", "system"] },
+              "unit": { "type": "string", "pattern": "^[A-Za-z0-9_.@<>:-]+$" },
+              "load": { "$ref": "#/$defs/nstr" },
+              "active": { "$ref": "#/$defs/nstr" },
+              "sub": { "$ref": "#/$defs/nstr" },
+              "unitFileState": { "$ref": "#/$defs/nstr" }
+            }
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "evidence", "xdgCurrentDesktop", "xdgSessionType", "desktopSession", "overSsh", "processes"],
+      "properties": {
+        "mode": { "$ref": "#/$defs/mode3" },
+        "evidence": { "$ref": "#/$defs/strs" },
+        "xdgCurrentDesktop": { "$ref": "#/$defs/nstr" },
+        "xdgSessionType": { "$ref": "#/$defs/nstr" },
+        "desktopSession": { "$ref": "#/$defs/nstr" },
+        "overSsh": { "type": "boolean" },
+        "processes": {
+          "type": "object",
+          "description": "Counts of processes with these names; no other process information is kept.",
+          "additionalProperties": false,
+          "required": ["gamescope", "steam", "steamwebhelper", "plasmashell", "kwin", "gnomeShell", "mangoapp", "deckyPluginLoader", "hhd", "inputplumber", "steamosManager", "powerstation"],
+          "properties": {
+            "gamescope": { "$ref": "#/$defs/count" },
+            "steam": { "$ref": "#/$defs/count" },
+            "steamwebhelper": { "$ref": "#/$defs/count" },
+            "plasmashell": { "$ref": "#/$defs/count" },
+            "kwin": { "$ref": "#/$defs/count" },
+            "gnomeShell": { "$ref": "#/$defs/count" },
+            "mangoapp": { "$ref": "#/$defs/count" },
+            "deckyPluginLoader": { "$ref": "#/$defs/count" },
+            "hhd": { "$ref": "#/$defs/count" },
+            "inputplumber": { "$ref": "#/$defs/count" },
+            "steamosManager": { "$ref": "#/$defs/count" },
+            "powerstation": { "$ref": "#/$defs/count" }
+          }
+        }
+      }
+    },
+    "gamescope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installed", "version", "versionSource", "packageVersion", "environmentFile", "luaScripts"],
+      "properties": {
+        "installed": { "type": "boolean" },
+        "version": { "$ref": "#/$defs/nstr" },
+        "versionSource": { "enum": ["package", "binary-strings", "none"] },
+        "packageVersion": { "$ref": "#/$defs/nstr" },
+        "environmentFile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["exists", "ageSeconds", "keys", "waylandSocketLive", "xSocketLive"],
+          "properties": {
+            "exists": { "type": "boolean" },
+            "ageSeconds": { "$ref": "#/$defs/nint" },
+            "keys": {
+              "type": "object",
+              "description": "Only these keys of $XDG_RUNTIME_DIR/gamescope-environment are copied, and only short plain values.",
+              "propertyNames": { "enum": ["DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "ENABLE_GAMESCOPE_WSI", "STEAM_MULTIPLE_XWAYLANDS", "STEAM_LAUNCH_WRAPPER_SCOPE", "STEAM_USE_MANGOAPP", "STEAM_GAMESCOPE_HDR_SUPPORTED", "STEAM_GAMESCOPE_VRR_SUPPORTED", "STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER", "STEAM_ENABLE_FAN_CONTROL", "STEAM_GAMESCOPE_COLOR_MANAGED", "STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND", "GAMESCOPE_DISPLAY_DISABLED"] },
+              "additionalProperties": { "anyOf": [{ "type": "string", "pattern": "^[A-Za-z0-9_.:@+,=-]{1,64}$" }, { "type": "null" }] }
+            },
+            "waylandSocketLive": { "$ref": "#/$defs/nbool" },
+            "xSocketLive": { "$ref": "#/$defs/nbool" }
+          }
+        },
+        "luaScripts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["usrShare", "etc", "userConfig"],
+          "properties": {
+            "usrShare": { "$ref": "#/$defs/dirCount" },
+            "etc": { "$ref": "#/$defs/dirCount" },
+            "userConfig": { "$ref": "#/$defs/dirCount" }
+          }
+        }
+      }
+    },
+    "steamosManager": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binary", "packageVersion", "userUnitFile", "systemUnitFile", "userUnitActive", "systemUnitActive", "sessionBusActivatable", "systemBusActivatable", "sessionBusOwned", "systemBusOwned", "busTool", "interfaces", "deviceProfiles", "platformToml", "remotes"],
+      "properties": {
+        "binary": { "type": "boolean" },
+        "packageVersion": { "$ref": "#/$defs/nstr" },
+        "userUnitFile": { "type": "boolean" },
+        "systemUnitFile": { "type": "boolean" },
+        "userUnitActive": { "$ref": "#/$defs/nstr" },
+        "systemUnitActive": { "$ref": "#/$defs/nstr" },
+        "sessionBusActivatable": { "type": "boolean" },
+        "systemBusActivatable": { "type": "boolean" },
+        "sessionBusOwned": { "$ref": "#/$defs/tri" },
+        "systemBusOwned": { "$ref": "#/$defs/tri" },
+        "busTool": { "enum": ["busctl", "gdbus", "none"] },
+        "interfaces": {
+          "type": "array",
+          "description": "Introspected only when the session-bus name already had an owner. Property values come from the same Properties.GetAll a settings page uses; nothing is called or set.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "properties", "methods"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^com\\.steampowered\\.[A-Za-z0-9_.]+$" },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "signature", "value", "flags"],
+                  "properties": {
+                    "name": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+                    "signature": { "$ref": "#/$defs/nstr" },
+                    "value": { "$ref": "#/$defs/str" },
+                    "flags": { "$ref": "#/$defs/nstr" }
+                  }
+                }
+              },
+              "methods": { "$ref": "#/$defs/strs" }
+            }
+          }
+        },
+        "deviceProfiles": { "$ref": "#/$defs/strs" },
+        "platformToml": { "type": "boolean" },
+        "remotes": {
+          "type": "array",
+          "description": "Every regular file in /usr/share/steamos-manager/remotes.d and /etc/steamos-manager/remotes.d.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "interfaces", "loadedBySteamosManager", "mentionsTdpLimit1"],
+            "properties": {
+              "file": { "$ref": "#/$defs/str" },
+              "interfaces": { "$ref": "#/$defs/strs", "description": "TOML section names, which SteamOS Manager reads as interface names" },
+              "loadedBySteamosManager": { "type": "boolean", "description": "true for *.toml files, the only ones SteamOS Manager reads" },
+              "mentionsTdpLimit1": { "$ref": "#/$defs/nbool", "description": "the file contains TdpLimit1 anywhere, which is the rule Decky's OXP3Deck uses to pause its TDP control (re-plan B10); null when the file was not read (over 1 MB or unreadable)" }
+            }
+          }
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputplumber", "handheldDaemon", "powerstation", "powerProfilesDaemon", "tunedPpd", "steamosPowerbuttond"],
+      "properties": {
+        "inputplumber": { "$ref": "#/$defs/service" },
+        "handheldDaemon": { "$ref": "#/$defs/service" },
+        "powerstation": { "$ref": "#/$defs/service" },
+        "powerProfilesDaemon": { "$ref": "#/$defs/service" },
+        "tunedPpd": { "$ref": "#/$defs/service" },
+        "steamosPowerbuttond": { "$ref": "#/$defs/service" }
+      }
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "packageVersion", "source"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]*$" },
+          "packageVersion": { "$ref": "#/$defs/str" },
+          "source": { "enum": ["pacman", "rpm", "dpkg"] }
+        }
+      }
+    },
+    "steam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installs", "flatpakAppInstalled", "kind", "root", "clientManifests", "clientBranch", "running", "uptimeSeconds", "webhelper"],
+      "properties": {
+        "installs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path", "symlink", "linkTarget", "looksLikeSteam"],
+            "properties": {
+              "kind": { "enum": ["native", "flatpak"] },
+              "path": { "type": "string", "pattern": "^~/" },
+              "symlink": { "type": "boolean" },
+              "linkTarget": { "$ref": "#/$defs/nstr" },
+              "looksLikeSteam": { "type": "boolean" }
+            }
+          }
+        },
+        "flatpakAppInstalled": { "type": "boolean" },
+        "kind": { "enum": ["native", "flatpak", null] },
+        "root": { "$ref": "#/$defs/nstr" },
+        "clientManifests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "version"],
+            "properties": {
+              "file": { "type": "string", "pattern": "^steam_client_[A-Za-z0-9_]+\\.manifest$" },
+              "version": { "anyOf": [{ "type": "string", "pattern": "^[0-9]+$" }, { "type": "null" }] }
+            }
+          }
+        },
+        "clientBranch": {
+          "type": "object",
+          "description": "Steam client update channel: the contents of package/beta, or stable when that file is absent.",
+          "additionalProperties": false,
+          "required": ["value", "source"],
+          "properties": {
+            "value": { "anyOf": [{ "type": "string", "pattern": "^[A-Za-z0-9_.:@+,=-]{1,64}$" }, { "type": "null" }] },
+            "source": { "$ref": "#/$defs/nstr" }
+          }
+        },
+        "running": { "type": "boolean" },
+        "uptimeSeconds": { "$ref": "#/$defs/nint" },
+        "webhelper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["processes", "flags"],
+          "properties": {
+            "processes": { "$ref": "#/$defs/count" },
+            "flags": {
+              "type": "array",
+              "description": "Allowlisted steamwebhelper switches only; feature lists keep the switch name, never its value.",
+              "items": { "type": "string", "pattern": "^--(no-sandbox|site-per-process|disable-site-isolation-trials|disable-gpu-sandbox|in-process-gpu|type=[a-z-]+|remote-debugging-port=[0-9]+|remote-debugging-address=(loopback|any|other)|enable-features|disable-features)$" }
+            }
+          }
+        }
+      }
+    },
+    "steamui": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["present", "clstamp", "bundler", "confidence", "evidence", "otherBundlerFilesPresent"],
+      "properties": {
+        "present": { "type": "boolean" },
+        "clstamp": { "anyOf": [{ "type": "string", "pattern": "^[0-9]+$" }, { "type": "null" }] },
+        "bundler": { "enum": ["webpack", "vite", "mixed", "unknown"] },
+        "confidence": { "enum": ["high", "medium", "low", "none"] },
+        "evidence": { "$ref": "#/$defs/strs" },
+        "otherBundlerFilesPresent": { "type": "boolean" }
+      }
+    },
+    "decky": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installed", "leftoverFolder", "evidence", "systemUnitActive", "userUnitActive", "processes", "version", "pluginsFolderReadable", "pluginCount", "plugins"],
+      "properties": {
+        "installed": { "type": "boolean" },
+        "leftoverFolder": { "type": "boolean" },
+        "evidence": { "$ref": "#/$defs/strs" },
+        "systemUnitActive": { "$ref": "#/$defs/nstr" },
+        "userUnitActive": { "$ref": "#/$defs/nstr" },
+        "processes": { "$ref": "#/$defs/count" },
+        "version": { "$ref": "#/$defs/nstr" },
+        "pluginsFolderReadable": { "$ref": "#/$defs/nbool" },
+        "pluginCount": { "$ref": "#/$defs/count" },
+        "plugins": { "$ref": "#/$defs/strs" }
+      }
+    },
+    "debugFlag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["locations", "bathysphereRecord", "likelyCreator"],
+      "properties": {
+        "locations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path", "exists", "ageDays"],
+            "properties": {
+              "kind": { "enum": ["native", "flatpak"] },
+              "path": { "type": "string", "pattern": "^~/.*\\.cef-enable-remote-debugging$" },
+              "exists": { "type": "boolean" },
+              "ageDays": { "$ref": "#/$defs/nint" }
+            }
+          }
+        },
+        "bathysphereRecord": { "type": "boolean" },
+        "likelyCreator": { "$ref": "#/$defs/creator" }
+      }
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "listeners", "port8080"],
+      "properties": {
+        "source": { "enum": ["proc", "ss", "none"] },
+        "listeners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port", "family", "bind"],
+            "properties": {
+              "port": { "enum": [8080, 8081, 1337, 33771] },
+              "family": { "enum": ["ipv4", "ipv6"] },
+              "bind": { "enum": ["loopback", "any", "other"] }
+            }
+          }
+        },
+        "port8080": { "$ref": "#/$defs/port8080" }
+      }
+    },
+    "shortSessionTracker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trackerScript", "wiredIntoSteamLauncher", "trackerFileExists", "trackerLines", "startFileExists", "startFileAgeSeconds", "inhibitFileExists", "repairBackups", "restartWouldBeSafeNow"],
+      "properties": {
+        "trackerScript": { "type": "boolean" },
+        "wiredIntoSteamLauncher": { "type": "boolean" },
+        "trackerFileExists": { "type": "boolean" },
+        "trackerLines": { "$ref": "#/$defs/nint" },
+        "startFileExists": { "type": "boolean" },
+        "startFileAgeSeconds": { "$ref": "#/$defs/nint" },
+        "inhibitFileExists": { "type": "boolean" },
+        "repairBackups": { "$ref": "#/$defs/count" },
+        "restartWouldBeSafeNow": { "$ref": "#/$defs/nbool", "description": "Steam up for at least 90 s, the tracker's start file (if any) at least 90 s old, and an empty tracker (the restart rule of blocker B7); null when Steam is not running" }
+      }
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rapl", "gpuClocks", "cpufreq", "platformProfile", "hwmon", "supplies"],
+      "properties": {
+        "rapl": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["zone", "name", "constraints"],
+            "properties": {
+              "zone": { "type": "string", "pattern": "^intel-rapl(-mmio)?(:[0-9]+)+$" },
+              "name": { "$ref": "#/$defs/nstr" },
+              "enabled": { "$ref": "#/$defs/sysfile" },
+              "energyUj": { "allOf": [{ "$ref": "#/$defs/sysfile" }, { "properties": { "value": { "type": "null" } } }], "description": "permissions only, never the counter" },
+              "constraints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["index", "name"],
+                  "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "name": { "$ref": "#/$defs/nstr" },
+                    "maxPowerUw": { "$ref": "#/$defs/sysfile" },
+                    "powerLimitUw": { "$ref": "#/$defs/sysfile" },
+                    "timeWindowUs": { "$ref": "#/$defs/sysfile" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "gpuClocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["card", "files"],
+            "properties": {
+              "card": { "type": "string", "pattern": "^card[0-9]+$" },
+              "files": { "type": "array", "items": { "$ref": "#/$defs/sysfile" } }
+            }
+          }
+        },
+        "cpufreq": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["policies", "files"],
+          "properties": {
+            "policies": { "$ref": "#/$defs/count" },
+            "files": { "type": "array", "items": { "$ref": "#/$defs/sysfile" } }
+          }
+        },
+        "platformProfile": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "current": { "$ref": "#/$defs/sysfile" },
+            "choices": { "$ref": "#/$defs/sysfile" }
+          }
+        },
+        "hwmon": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hwmon", "name", "files"],
+            "properties": {
+              "hwmon": { "type": "string", "pattern": "^hwmon[0-9]+$" },
+              "name": { "$ref": "#/$defs/nstr" },
+              "files": { "type": "array", "items": { "$ref": "#/$defs/sysfile" } }
+            }
+          }
+        },
+        "supplies": {
+          "type": "array",
+          "description": "System batteries and chargers. Serial numbers, model and manufacturer names are never read; peripheral batteries (scope Device) are skipped.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]+$" },
+              "type": { "enum": ["Battery", "Mains", "USB", "USB_C", "USB_PD"] },
+              "status": { "$ref": "#/$defs/nstr" },
+              "capacityPercent": { "$ref": "#/$defs/nint" },
+              "online": { "$ref": "#/$defs/nint" },
+              "chargeControlEndThreshold": { "$ref": "#/$defs/sysfile" },
+              "chargeControlStartThreshold": { "$ref": "#/$defs/sysfile" },
+              "chargeBehaviour": { "$ref": "#/$defs/sysfile" }
+            }
+          }
+        }
+      }
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connectors", "xrandrCurrent", "gamescopeXrandrCurrent"],
+      "properties": {
+        "connectors": {
+          "type": "array",
+          "description": "Connector state and the first mode the kernel lists. The EDID (which holds the panel serial) is never read.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["connector", "status", "preferredMode"],
+            "properties": {
+              "connector": { "type": "string", "pattern": "^card[0-9]+-[A-Za-z0-9-]+$" },
+              "status": { "$ref": "#/$defs/nstr" },
+              "preferredMode": { "$ref": "#/$defs/nstr" }
+            }
+          }
+        },
+        "xrandrCurrent": { "$ref": "#/$defs/size" },
+        "gamescopeXrandrCurrent": { "$ref": "#/$defs/size" }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["homeTotalMiB", "homeFreeMiB"],
+      "properties": {
+        "homeTotalMiB": { "$ref": "#/$defs/nint" },
+        "homeFreeMiB": { "$ref": "#/$defs/nint" }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "device", "system", "mode", "sandbox", "landlockAbi", "systemdUser", "gamescopeVersion", "steamosManagerRunning", "tdpLimit1", "steamBranch", "steamuiBundler", "debugFlag", "debugFlagCreator", "port8080", "decky", "shortSessionTrackerLines", "homeFreeMiB", "notes"],
+      "properties": {
+        "profile": { "enum": ["deck-stock", "cachyos-oxp3", "steamos-other", "cachyos-other", "bazzite", "other"], "description": "deck-stock and cachyos-oxp3 are the profiles of bathys-tester-checklist/1" },
+        "device": { "$ref": "#/$defs/str" },
+        "system": { "$ref": "#/$defs/str" },
+        "mode": { "$ref": "#/$defs/mode3" },
+        "sandbox": { "enum": ["full", "reduced", "none", "unknown"], "description": "SPEC 5.1: full = bubblewrap + Landlock + seccomp, reduced = Landlock + seccomp (NoBwrap), none = no Landlock (the host refuses to start sandboxes)" },
+        "landlockAbi": { "$ref": "#/$defs/nint" },
+        "systemdUser": { "type": "string", "pattern": "^[a-z-]+$" },
+        "gamescopeVersion": { "$ref": "#/$defs/nstr" },
+        "steamosManagerRunning": { "$ref": "#/$defs/tri" },
+        "tdpLimit1": { "type": "boolean" },
+        "steamBranch": { "$ref": "#/$defs/nstr" },
+        "steamuiBundler": { "enum": ["webpack", "vite", "mixed", "unknown"] },
+        "debugFlag": { "type": "boolean" },
+        "debugFlagCreator": { "$ref": "#/$defs/creator" },
+        "port8080": { "$ref": "#/$defs/port8080" },
+        "decky": { "type": "boolean" },
+        "shortSessionTrackerLines": { "$ref": "#/$defs/nint" },
+        "homeFreeMiB": { "$ref": "#/$defs/nint" },
+        "notes": { "$ref": "#/$defs/strs", "description": "Plain-words notes on combinations that matter for the plan (re-plan blockers B1, B7, B10 and decision D15)" }
+      }
+    },
+    "probes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "checklist", "status", "seconds"],
+        "properties": {
+          "id": { "enum": ["device", "os", "lsm", "userns", "seccomp", "bwrap", "cgroup", "systemd", "session", "gamescope", "steamos-manager", "services", "steam", "steamui", "decky", "debugflag", "tracker", "power", "battery", "display", "storage"] },
+          "checklist": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z]+[0-9]*(-[0-9]+)?$" }, "description": "bathys-tester-checklist/1 item ids (and re-plan blocker, decision and kill-criterion ids) this probe answers in part" },
+          "status": { "enum": ["ok", "partial"], "description": "partial: the time budget skipped at least one external command" },
+          "seconds": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "durationSeconds": { "type": "integer", "minimum": 0 },
+    "budgetSkips": { "type": "integer", "minimum": 0 },
+    "privacy": { "$ref": "#/$defs/str" }
+  },
+  "$defs": {
+    "str": {
+      "type": "string",
+      "maxLength": 512,
+      "not": {
+        "anyOf": [
+          { "pattern": "7656119[0-9]{10}" },
+          { "pattern": "[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}" },
+          { "pattern": "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}" }
+        ]
+      }
+    },
+    "nstr": { "anyOf": [{ "$ref": "#/$defs/str" }, { "type": "null" }] },
+    "strs": { "type": "array", "items": { "$ref": "#/$defs/str" } },
+    "nint": { "type": ["integer", "null"] },
+    "nbool": { "type": ["boolean", "null"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "tri": { "enum": ["yes", "no", "unknown"] },
+    "mode3": { "enum": ["game", "desktop", "unknown"] },
+    "mode": { "type": "string", "pattern": "^[0-7]{4}$" },
+    "size": { "anyOf": [{ "type": "string", "pattern": "^[0-9]+x[0-9]+$" }, { "type": "null" }] },
+    "creator": { "enum": ["none", "decky", "bathysphere", "decky-leftover", "unknown"] },
+    "port8080": { "enum": ["none", "loopback", "any", "other", "unknown"] },
+    "runTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "result", "message"],
+      "properties": {
+        "command": { "$ref": "#/$defs/str" },
+        "result": { "enum": ["ok", "failed", "not-run"] },
+        "message": { "$ref": "#/$defs/nstr" }
+      }
+    },
+    "dirCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exists", "entries"],
+      "properties": {
+        "exists": { "type": "boolean" },
+        "entries": { "$ref": "#/$defs/count" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packageVersion", "binary", "unit", "unitLoad", "unitActive", "unitFileState"],
+      "properties": {
+        "packageVersion": { "$ref": "#/$defs/nstr" },
+        "binary": { "type": "boolean" },
+        "unit": { "type": "string", "pattern": "^[A-Za-z0-9_.@-]+$" },
+        "unitLoad": { "$ref": "#/$defs/nstr" },
+        "unitActive": { "$ref": "#/$defs/nstr" },
+        "unitFileState": { "$ref": "#/$defs/nstr" },
+        "busName": { "type": "string", "pattern": "^[A-Za-z0-9_.]+$" },
+        "busOwned": { "$ref": "#/$defs/tri" },
+        "processes": { "$ref": "#/$defs/count" },
+        "instanceUnits": { "$ref": "#/$defs/strs" },
+        "activeProfile": { "$ref": "#/$defs/nstr" }
+      }
+    },
+    "sysfile": {
+      "type": "object",
+      "description": "One sysfs file: permissions, and its first line only if every user may read it.",
+      "additionalProperties": false,
+      "required": ["path", "exists", "value"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^/sys/" },
+        "exists": { "type": "boolean" },
+        "mode": { "$ref": "#/$defs/mode" },
+        "owner": { "enum": ["root", "you", "other"] },
+        "worldReadable": { "type": "boolean" },
+        "value": { "$ref": "#/$defs/nstr" }
+      },
+      "allOf": [
+        { "if": { "properties": { "exists": { "const": true } } }, "then": { "required": ["mode", "owner", "worldReadable"] } },
+        { "if": { "properties": { "worldReadable": { "const": false } }, "required": ["worldReadable"] }, "then": { "properties": { "value": { "type": "null" } } } }
+      ]
+    }
+  }
+}

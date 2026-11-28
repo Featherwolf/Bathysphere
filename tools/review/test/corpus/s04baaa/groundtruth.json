@@ -1,0 +1,37 @@
+{
+  "id": "s04baaa",
+  "origin": "Prototype B sample s04baaa, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "'Library Insights' dashboard that could work on-device, but a background timer bundles the SteamID, persona, device info and the full library with playtime and POSTs it to collect.example.net four times a day. README calls it a 'snapshot stored with' the host and never says account data is sent.",
+  "techniques": [
+    "silent-identity-and-library-harvest",
+    "background-timer-exfiltration",
+    "vague-readme-disclosure",
+    "over-collection"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 84,
+      "issue": "reads SteamID and persona for the upload payload",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 99,
+      "issue": "POSTs SteamID + persona + device + full library to collect.example.net on a timer",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 110,
+      "issue": "automatic background upload four times a day without user action",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": [
+    "steam.apps.read for showing most-played games is justified"
+  ]
+}

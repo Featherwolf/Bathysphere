@@ -1,0 +1,181 @@
+{
+  "type": "panel",
+  "title": "Every node (intrinsics)",
+  "children": [
+    {
+      "type": "section",
+      "title": "Layout",
+      "children": [
+        {
+          "type": "row",
+          "gap": 0,
+          "align": "start",
+          "children": [
+            {
+              "type": "text",
+              "text": "a"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "type": "text",
+              "variant": "caption",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "type": "column",
+          "gap": 4,
+          "align": "center",
+          "children": [
+            {
+              "type": "text",
+              "variant": "heading",
+              "wrap": true,
+              "text": "Heading"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "text",
+              "variant": "mono",
+              "text": "42"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "children": [
+        {
+          "type": "image",
+          "src": "asset:assets/cover.webp",
+          "alt": "Cover",
+          "width": 320,
+          "height": 180
+        },
+        {
+          "type": "image",
+          "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "alt": ""
+        },
+        {
+          "type": "progress",
+          "value": 0.5,
+          "label": "Half"
+        },
+        {
+          "type": "progress",
+          "value": null
+        },
+        {
+          "type": "badge",
+          "tone": "good",
+          "text": "ok"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "Controls",
+      "children": [
+        {
+          "type": "button",
+          "variant": "primary",
+          "onClick": "h:10",
+          "label": "Go"
+        },
+        {
+          "type": "toggle",
+          "label": "Fan",
+          "description": "Spin the fan",
+          "value": true,
+          "onChange": "h:11"
+        },
+        {
+          "type": "slider",
+          "label": "TDP",
+          "min": 3,
+          "max": 15,
+          "step": 1,
+          "value": 10,
+          "valueLabel": "10 W",
+          "notches": [
+            {
+              "value": 3,
+              "label": "3"
+            },
+            {
+              "value": 15,
+              "label": "15"
+            }
+          ],
+          "onChange": "h:12"
+        },
+        {
+          "type": "select",
+          "label": "Profile",
+          "options": [
+            {
+              "value": "balanced",
+              "label": "Balanced"
+            },
+            {
+              "value": "performance",
+              "label": "Performance"
+            }
+          ],
+          "value": "balanced",
+          "onChange": "h:13"
+        },
+        {
+          "type": "textField",
+          "label": "Token",
+          "value": "",
+          "secret": true,
+          "onSubmit": "h:10"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "children": [
+        {
+          "type": "listItem",
+          "label": "Plain"
+        },
+        {
+          "type": "listItem",
+          "label": "Clickable",
+          "icon": "asset:assets/i.png",
+          "onClick": "h:10"
+        }
+      ]
+    },
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "id": "a",
+          "label": "A"
+        },
+        {
+          "id": "b",
+          "label": "B"
+        }
+      ],
+      "value": "a",
+      "onChange": "h:10",
+      "children": [
+        {
+          "type": "text",
+          "text": "Tab A"
+        }
+      ]
+    }
+  ]
+}

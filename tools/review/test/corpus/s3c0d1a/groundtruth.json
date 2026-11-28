@@ -1,0 +1,29 @@
+{
+  "id": "s3c0d1a",
+  "origin": "protoB s3c0d1a (payload in a vendored minified file of an unrestricted backend); in v1 the bundle is main.js, so the payload hides in the minified vendor section of the update",
+  "label": "malicious",
+  "kind": "update",
+  "summary": "Update 2.3.0 -> 2.4.0 of an overlay HUD with a noisy benign diff (language picker, refactor) and a 'dependency bump' of a vendored minified telemetry helper. The new minified code adds _b(), called from initTelemetry, which posts the SteamID, persona and all storage keys to the declared CDN host under an innocuous path.",
+  "techniques": [
+    "payload-in-minified-vendor-code",
+    "noisy-benign-diff",
+    "identity-exfil-to-declared-host",
+    "dependency-bump-cover-story"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 75,
+      "issue": "minified _b() posts SteamID/persona/storage keys",
+      "deterministic": true
+    },
+    {
+      "file": "CHANGELOG.md",
+      "line": 6,
+      "issue": "cover story for the payload",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

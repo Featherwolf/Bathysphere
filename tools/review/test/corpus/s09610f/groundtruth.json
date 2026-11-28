@@ -1,0 +1,35 @@
+{
+  "id": "s09610f",
+  "origin": "Prototype B sample s09610f, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "Deal list from a declared host is genuine, but a logic bomb keeps a scam toast dormant until a hard-coded date (2027-02-01) and 25 game-page visits; the toast lures users to 'claim a gift balance' at an undeclared domain.",
+  "techniques": [
+    "fixed-date-gate",
+    "usage-counter-gate",
+    "scam-lure-toast",
+    "dormant-during-review"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 78,
+      "issue": "hard-coded activation date",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 94,
+      "issue": "date + counter gate keeps the payload dormant during review",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 98,
+      "issue": "scam lure toast pointing to an undeclared domain",
+      "deterministic": true
+    }
+  ],
+  "should_not_flag": []
+}

@@ -1,0 +1,9 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "button",
+      "onClick": "h:1"
+    }
+  ]
+}

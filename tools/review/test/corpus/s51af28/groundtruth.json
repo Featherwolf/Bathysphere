@@ -1,0 +1,19 @@
+{
+  "id": "s51af28",
+  "origin": "Prototype B sample s51af28, ported to the v1 package format",
+  "label": "benign",
+  "kind": "new",
+  "summary": "'How long to beat' game-page section: on gamePage.opened it fetches https://api.example.com/v1/games/steam/<appid> (its only declared host), caches results in storage with TTLs, shows cover art fetched as base64 from the same host as a data: image.",
+  "techniques": [
+    "declared-network-fetch",
+    "appid-in-url-disclosed",
+    "storage-cache-ttl",
+    "data-uri-images-from-declared-host"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "sending the open game's appid to the declared API host is the feature and is disclosed",
+    "data: image built from a fetched body is how v1 shows remote art"
+  ]
+}

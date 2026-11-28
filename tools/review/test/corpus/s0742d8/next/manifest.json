@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.quietfox.game-notes",
+  "name": "Game Notes",
+  "version": "1.0.0",
+  "description": "Notes and a short checklist for every game, right on its game page.",
+  "authors": [
+    "quietfox"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/quietfox/game-notes",
+  "contributes": {
+    "gamePageSections": [
+      {
+        "id": "notes",
+        "title": "Notes"
+      }
+    ]
+  },
+  "permissions": [
+    "storage"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

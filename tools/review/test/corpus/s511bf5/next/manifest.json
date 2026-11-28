@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.loglight.playtime-diary",
+  "name": "Playtime Diary",
+  "version": "1.1.0",
+  "description": "A daily diary of what you played and for how long, kept on your device.",
+  "authors": [
+    "loglight"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/loglight/playtime-diary",
+  "contributes": {
+    "panels": [
+      {
+        "id": "diary",
+        "title": "Playtime Diary"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "steam.user.read"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

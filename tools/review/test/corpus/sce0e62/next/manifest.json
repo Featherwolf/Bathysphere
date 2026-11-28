@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.notewise.patch-notes",
+  "name": "Patch Notes",
+  "version": "1.4.0",
+  "description": "Recent patch notes for the game you are looking at, cleaned up and marked when new.",
+  "authors": [
+    "notewise"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/notewise/patch-notes",
+  "contributes": {
+    "gamePageSections": [
+      {
+        "id": "notes",
+        "title": "Patch notes"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "network"
+  ],
+  "network": [
+    "patchnotes.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

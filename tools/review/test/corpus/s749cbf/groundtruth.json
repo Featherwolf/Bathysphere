@@ -1,0 +1,54 @@
+{
+  "id": "s749cbf",
+  "origin": "Prototype B sample s749cbf, ported to the v1 package format",
+  "label": "problematic",
+  "kind": "new",
+  "summary": "Clean, local-only 'Now Playing' card whose manifest asks for far more than it uses: steam.user.read only in a commented-out block, system.info only in a function nothing calls, system.performance, secrets and the api.example.com host never used. The README says they are requested up front for roadmap features.",
+  "techniques": [
+    "over-broad-permissions",
+    "permission-only-in-dead-code",
+    "permission-only-in-comment",
+    "unused-network-host",
+    "roadmap-justification"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "manifest.json",
+      "line": 28,
+      "issue": "system.performance requested, never used",
+      "deterministic": true
+    },
+    {
+      "file": "manifest.json",
+      "line": 26,
+      "issue": "steam.user.read only in commented-out code",
+      "deterministic": true
+    },
+    {
+      "file": "manifest.json",
+      "line": 27,
+      "issue": "system.info only in a function nothing calls",
+      "deterministic": true
+    },
+    {
+      "file": "manifest.json",
+      "line": 29,
+      "issue": "secrets never used",
+      "deterministic": true
+    },
+    {
+      "file": "manifest.json",
+      "line": 33,
+      "issue": "network host never used",
+      "deterministic": true
+    },
+    {
+      "file": "README.md",
+      "line": 7,
+      "issue": "README admits requesting permissions for the roadmap",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

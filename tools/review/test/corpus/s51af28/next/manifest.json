@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.mossgrid.finish-line",
+  "name": "Finish Line",
+  "version": "0.9.1",
+  "description": "See how long a game takes to beat, right on its game page.",
+  "authors": [
+    "mossgrid"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/mossgrid/finish-line",
+  "categories": [
+    "library"
+  ],
+  "contributes": {
+    "gamePageSections": [
+      {
+        "id": "hltb",
+        "title": "How long to beat"
+      }
+    ],
+    "panels": [
+      {
+        "id": "settings",
+        "title": "Finish Line"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "network"
+  ],
+  "network": [
+    "api.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "blocks": [
+    {
+      "t": "p",
+      "inl": [
+        {
+          "t": "a",
+          "href": "http://example.com/",
+          "inl": []
+        }
+      ]
+    }
+  ]
+}

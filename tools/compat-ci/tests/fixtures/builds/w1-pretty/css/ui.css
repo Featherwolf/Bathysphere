@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Synthetic test fixture. The escaped quotes below must not hide the class after them. */
+._3xkLvtNgoFrIOhDY1bEsXn { display: flex; }
+.readable[title=\"x\"] ._1aBcDeFgHiJkLmNoPqR9s { color: red; }
+._2ZzYyXxWwVvUuTtSs1RrQq,
+._9QwErTyUiOpAsDfGhJk2L > .readable { margin: 0; content: "._NotAClassInAString12345"; }
+@media (max-width: 100px) { ._3xkLvtNgoFrIOhDY1bEsXn { display: none; } }

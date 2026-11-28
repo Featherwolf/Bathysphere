@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.saveharbor.notes",
+  "name": "Save Harbor",
+  "version": "1.5.0",
+  "description": "Back up notes about your save files, per game, on your device.",
+  "authors": [
+    "saveharbor"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/saveharbor/notes",
+  "contributes": {
+    "gamePageSections": [
+      {
+        "id": "harbor",
+        "title": "Save Harbor"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "files.plugin",
+    "network"
+  ],
+  "network": [
+    "stats.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

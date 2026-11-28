@@ -1,0 +1,5052 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/runtime-protocol.schema.json",
+  "title": "Bathysphere runtime protocol (host API 1.1)",
+  "description": "One line of the sandbox stdio protocol, SPEC.md \u00a75.2. `$defs/hostToRuntime` and `$defs/runtimeToHost` are the two directions; `$defs/params/properties/<method>` is the params shape of one broker method (\u00a75.3).",
+  "x-rust-only": [
+    "a `call` whose `p` is not an object, or holds invalid params, is answered EINVAL (not a protocol violation)",
+    "param value rules (ranges, paths, URLs, lengths, null rules) and result shapes are bathys-proto's (`rpc::broker`)",
+    "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates"
+  ],
+  "$defs": {
+    "host.init": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "init"
+        },
+        "manifest": {
+          "$ref": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json"
+        },
+        "api": {
+          "const": "1.1.0"
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steamLanguage": {
+          "type": "string",
+          "pattern": "^[a-z]+$"
+        },
+        "layers": {
+          "type": "object",
+          "properties": {
+            "l0": {
+              "type": "boolean"
+            },
+            "l1": {
+              "type": "boolean"
+            },
+            "l2": {
+              "type": "boolean"
+            },
+            "l3": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "l0",
+            "l1",
+            "l2",
+            "l3"
+          ]
+        },
+        "settings": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "manifest",
+        "api",
+        "locale",
+        "layers",
+        "settings"
+      ]
+    },
+    "host.result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "result"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": true
+            },
+            "v": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "id",
+            "ok",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "result"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": false
+            },
+            "e": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "EPERM",
+                    "EINVAL",
+                    "ENOTSUP",
+                    "ERATE",
+                    "EQUOTA",
+                    "ENET",
+                    "ETIMEDOUT",
+                    "EINTERNAL",
+                    "EPLUGIN",
+                    "ENOENT",
+                    "EBUSY"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "id",
+            "ok",
+            "e"
+          ]
+        }
+      ]
+    },
+    "host.invoke": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "invoke"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "m": {
+          "enum": [
+            "activate",
+            "deactivate",
+            "render",
+            "ui.event",
+            "surface.closed",
+            "event",
+            "command",
+            "menu",
+            "settings.changed"
+          ]
+        },
+        "p": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id",
+        "m"
+      ]
+    },
+    "host.timer": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "timer"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id"
+      ]
+    },
+    "host.shutdown": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "shutdown"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t"
+      ]
+    },
+    "runtime.ready": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ready"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t"
+      ]
+    },
+    "runtime.call": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "call"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "m": {
+          "enum": [
+            "plugin.info",
+            "plugin.asset.read",
+            "settings.get",
+            "events.subscribe",
+            "storage.get",
+            "storage.set",
+            "storage.delete",
+            "storage.keys",
+            "secrets.get",
+            "secrets.set",
+            "secrets.delete",
+            "fs.read",
+            "fs.write",
+            "fs.list",
+            "fs.delete",
+            "fs.stat",
+            "fs.home.read",
+            "fs.home.stat",
+            "fs.system.read",
+            "fs.system.stat",
+            "toasts.show",
+            "net.fetch",
+            "steam.apps.list",
+            "steam.apps.details",
+            "steam.apps.current",
+            "steam.apps.launch",
+            "steam.apps.launchOptions.get",
+            "steam.apps.launchOptions.set",
+            "steam.gamefiles.find",
+            "steam.gamefiles.stat",
+            "steam.gamefiles.read",
+            "steam.gamefiles.fileVersion",
+            "steam.user.current",
+            "steam.artwork.set",
+            "steam.artwork.reset",
+            "system.info",
+            "system.hardware.get",
+            "system.hardware.release",
+            "system.sensors.read",
+            "system.tdp.get",
+            "system.tdp.set",
+            "system.gpu.get",
+            "system.gpu.set",
+            "system.gpu.powerProfile.get",
+            "system.gpu.powerProfile.set",
+            "system.gpu.range.get",
+            "system.gpu.range.set",
+            "system.profile.get",
+            "system.profile.set",
+            "system.cpuBoost.get",
+            "system.cpuBoost.set",
+            "system.cpuGovernor.get",
+            "system.cpuGovernor.set",
+            "system.energy.get",
+            "system.energy.set",
+            "system.boost.get",
+            "system.boost.set",
+            "system.epp.get",
+            "system.epp.set",
+            "system.cpuLimits.get",
+            "system.cpuLimits.set",
+            "system.socBalance.get",
+            "system.socBalance.set",
+            "system.power.conflicts",
+            "system.chargeLimit.get",
+            "system.chargeLimit.set",
+            "system.chargeBehaviour.get",
+            "system.chargeBehaviour.set",
+            "system.fan.get",
+            "system.fan.set",
+            "system.profiles.get",
+            "system.profiles.set",
+            "system.profiles.clear",
+            "display.look.set",
+            "display.look.clear",
+            "session.env.read",
+            "systemd.user.units",
+            "clipboard.write",
+            "steam.call",
+            "steam.store.get",
+            "ui.refresh",
+            "ui.confirm",
+            "ui.details",
+            "ui.modal.open",
+            "ui.modal.close",
+            "ui.openUrl"
+          ]
+        },
+        "p": {}
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id",
+        "m"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "plugin.info"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "plugin.asset.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "enum": [
+                          "utf8",
+                          "base64"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "settings.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "events.subscribe"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "names": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "names"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "storage.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "storage.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {}
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "storage.delete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "storage.keys"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "secrets.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "secrets.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "secrets.delete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "offset": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "length": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.write"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "data": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "append": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path",
+                      "data"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.list"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.delete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.stat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.home.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "maxBytes": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.home.stat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.system.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "maxBytes": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "fs.system.stat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "toasts.show"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "body": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "durationMs": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "title"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "net.fetch"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "method": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "headers": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "body": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "bodyEncoding": {
+                        "enum": [
+                          "utf8",
+                          "base64"
+                        ]
+                      },
+                      "timeoutMs": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "saveTo": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "url"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.list"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "installedOnly": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.details"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.launch"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.launchOptions.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.launchOptions.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "vars": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "args": {
+                        "type": "object",
+                        "properties": {
+                          "add": {
+                            "not": {
+                              "type": "null"
+                            }
+                          },
+                          "remove": {
+                            "not": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.gamefiles.find"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "root": {
+                        "enum": [
+                          "install",
+                          "prefix"
+                        ]
+                      },
+                      "names": {
+                        "type": "array"
+                      },
+                      "depth": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "max": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "root",
+                      "names"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.gamefiles.stat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "root": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "root",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.gamefiles.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "root": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "offset": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "maxBytes": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "fromEnd": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "encoding": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "root",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.gamefiles.fileVersion"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "root": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "root",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.user.current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.artwork.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "kind": {
+                        "enum": [
+                          "grid",
+                          "hero",
+                          "logo",
+                          "icon",
+                          "wide"
+                        ]
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "kind",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.artwork.reset"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "kind": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "kind"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.info"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.hardware.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.hardware.release"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "knobs": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.sensors.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "gpuClocks": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.tdp.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.tdp.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "watts": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "watts"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "clockMhz": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "level"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.powerProfile.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.powerProfile.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "profile": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "profile"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.range.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.gpu.range.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "minMhz": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "maxMhz": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "minMhz",
+                      "maxMhz"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.profile.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.profile.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "profile": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "profile"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuBoost.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuBoost.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuGovernor.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuGovernor.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "governor": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "governor"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.energy.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.energy.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "profile": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "profile"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.boost.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.boost.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "watts": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "offsetW": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.epp.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.epp.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "byType": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "byType"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuLimits.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.cpuLimits.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "maxPerfPct": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "minPerfPct": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "coreTypeMaxMhz": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.socBalance.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.socBalance.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "balance": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "offset": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "balance",
+                      "offset"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.power.conflicts"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.chargeLimit.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.chargeLimit.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "percent": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "percent"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.chargeBehaviour.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.chargeBehaviour.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.fan.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.fan.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.profiles.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.profiles.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "rules": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "rules"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.profiles.clear"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "display.look.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "display.look.clear"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "session.env.read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "enum": [
+                          "session",
+                          "steam"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "source"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "systemd.user.units"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "clipboard.write"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "text"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.call"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "method": {
+                        "type": "string"
+                      },
+                      "args": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "method"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.store.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "store": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "store",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.refresh"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "surface",
+                      "id",
+                      "inst"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.confirm"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "body": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "lines": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "ok": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "cancel": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "destructive": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "title",
+                      "body",
+                      "ok"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.details"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "body": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "lines": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "title",
+                      "body"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.modal.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "tree": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "surface",
+                      "id",
+                      "inst",
+                      "tree"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.modal.close"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "modalId": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "modalId"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.openUrl"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "url"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "runtime.reply": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "reply"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": true
+            },
+            "v": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "id",
+            "ok",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "reply"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ok": {
+              "const": false
+            },
+            "e": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "EPERM",
+                    "EINVAL",
+                    "ENOTSUP",
+                    "ERATE",
+                    "EQUOTA",
+                    "ENET",
+                    "ETIMEDOUT",
+                    "EINTERNAL",
+                    "EPLUGIN",
+                    "ENOENT",
+                    "EBUSY"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "id",
+            "ok",
+            "e"
+          ]
+        }
+      ]
+    },
+    "runtime.tree": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "tree"
+            },
+            "surface": {
+              "enum": [
+                "panel",
+                "gamePageSection",
+                "quickAccessTab"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "inst": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "tree": {
+              "$ref": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/ui-tree.schema.json"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "surface",
+            "id",
+            "inst",
+            "tree"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "tree"
+            },
+            "surface": {
+              "const": "modal"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^m:(0|[1-9][0-9]*)$"
+            },
+            "tree": {
+              "$ref": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/ui-tree.schema.json"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "surface",
+            "id",
+            "tree"
+          ]
+        }
+      ]
+    },
+    "runtime.timer.set": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "timer.set"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id",
+        "ms"
+      ]
+    },
+    "runtime.timer.clear": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "timer.clear"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id"
+      ]
+    },
+    "runtime.log": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "log"
+        },
+        "level": {
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "msg": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "level",
+        "msg"
+      ]
+    },
+    "hostToRuntime": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/host.init"
+        },
+        {
+          "$ref": "#/$defs/host.result"
+        },
+        {
+          "$ref": "#/$defs/host.invoke"
+        },
+        {
+          "$ref": "#/$defs/host.timer"
+        },
+        {
+          "$ref": "#/$defs/host.shutdown"
+        }
+      ]
+    },
+    "runtimeToHost": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/runtime.ready"
+        },
+        {
+          "$ref": "#/$defs/runtime.call"
+        },
+        {
+          "$ref": "#/$defs/runtime.reply"
+        },
+        {
+          "$ref": "#/$defs/runtime.tree"
+        },
+        {
+          "$ref": "#/$defs/runtime.timer.set"
+        },
+        {
+          "$ref": "#/$defs/runtime.timer.clear"
+        },
+        {
+          "$ref": "#/$defs/runtime.log"
+        }
+      ]
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "plugin.info": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "plugin.asset.read": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "enum": [
+                "utf8",
+                "base64"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "settings.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "events.subscribe": {
+          "type": "object",
+          "properties": {
+            "names": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "names"
+          ]
+        },
+        "storage.get": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key"
+          ]
+        },
+        "storage.set": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "value"
+          ]
+        },
+        "storage.delete": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key"
+          ]
+        },
+        "storage.keys": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "secrets.get": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key"
+          ]
+        },
+        "secrets.set": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "value"
+          ]
+        },
+        "secrets.delete": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key"
+          ]
+        },
+        "fs.read": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "offset": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "length": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.write": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "data": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "append": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "data"
+          ]
+        },
+        "fs.list": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "fs.delete": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.stat": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.home.read": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "maxBytes": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.home.stat": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.system.read": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "maxBytes": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "fs.system.stat": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "toasts.show": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "body": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "durationMs": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "title"
+          ]
+        },
+        "net.fetch": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "method": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "headers": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "body": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "bodyEncoding": {
+              "enum": [
+                "utf8",
+                "base64"
+              ]
+            },
+            "timeoutMs": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "saveTo": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "steam.apps.list": {
+          "type": "object",
+          "properties": {
+            "installedOnly": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "steam.apps.details": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid"
+          ]
+        },
+        "steam.apps.current": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "steam.apps.launch": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid"
+          ]
+        },
+        "steam.apps.launchOptions.get": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid"
+          ]
+        },
+        "steam.apps.launchOptions.set": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "vars": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "args": {
+              "type": "object",
+              "properties": {
+                "add": {
+                  "not": {
+                    "type": "null"
+                  }
+                },
+                "remove": {
+                  "not": {
+                    "type": "null"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid"
+          ]
+        },
+        "steam.gamefiles.find": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "root": {
+              "enum": [
+                "install",
+                "prefix"
+              ]
+            },
+            "names": {
+              "type": "array"
+            },
+            "depth": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "max": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "root",
+            "names"
+          ]
+        },
+        "steam.gamefiles.stat": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "root": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "root",
+            "path"
+          ]
+        },
+        "steam.gamefiles.read": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "root": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "offset": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "maxBytes": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "fromEnd": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "encoding": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "root",
+            "path"
+          ]
+        },
+        "steam.gamefiles.fileVersion": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "root": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "root",
+            "path"
+          ]
+        },
+        "steam.user.current": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "steam.artwork.set": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "kind": {
+              "enum": [
+                "grid",
+                "hero",
+                "logo",
+                "icon",
+                "wide"
+              ]
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "kind",
+            "path"
+          ]
+        },
+        "steam.artwork.reset": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "kind": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "kind"
+          ]
+        },
+        "system.info": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.hardware.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.hardware.release": {
+          "type": "object",
+          "properties": {
+            "knobs": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false
+        },
+        "system.sensors.read": {
+          "type": "object",
+          "properties": {
+            "gpuClocks": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "system.tdp.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.tdp.set": {
+          "type": "object",
+          "properties": {
+            "watts": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "watts"
+          ]
+        },
+        "system.gpu.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.gpu.set": {
+          "type": "object",
+          "properties": {
+            "level": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "clockMhz": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "level"
+          ]
+        },
+        "system.gpu.powerProfile.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.gpu.powerProfile.set": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "profile"
+          ]
+        },
+        "system.gpu.range.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.gpu.range.set": {
+          "type": "object",
+          "properties": {
+            "minMhz": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "maxMhz": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "minMhz",
+            "maxMhz"
+          ]
+        },
+        "system.profile.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.profile.set": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "profile"
+          ]
+        },
+        "system.cpuBoost.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.cpuBoost.set": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ]
+        },
+        "system.cpuGovernor.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.cpuGovernor.set": {
+          "type": "object",
+          "properties": {
+            "governor": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "governor"
+          ]
+        },
+        "system.energy.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.energy.set": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "profile"
+          ]
+        },
+        "system.boost.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.boost.set": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "watts": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "offsetW": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ]
+        },
+        "system.epp.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.epp.set": {
+          "type": "object",
+          "properties": {
+            "byType": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "byType"
+          ]
+        },
+        "system.cpuLimits.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.cpuLimits.set": {
+          "type": "object",
+          "properties": {
+            "maxPerfPct": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "minPerfPct": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "coreTypeMaxMhz": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "system.socBalance.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.socBalance.set": {
+          "type": "object",
+          "properties": {
+            "balance": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "offset": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "balance",
+            "offset"
+          ]
+        },
+        "system.power.conflicts": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.chargeLimit.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.chargeLimit.set": {
+          "type": "object",
+          "properties": {
+            "percent": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "percent"
+          ]
+        },
+        "system.chargeBehaviour.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.chargeBehaviour.set": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value"
+          ]
+        },
+        "system.fan.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.fan.set": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ]
+        },
+        "system.profiles.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.profiles.set": {
+          "type": "object",
+          "properties": {
+            "rules": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rules"
+          ]
+        },
+        "system.profiles.clear": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "display.look.set": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        "display.look.clear": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "session.env.read": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "session",
+                "steam"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ]
+        },
+        "systemd.user.units": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "clipboard.write": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "text"
+          ]
+        },
+        "steam.call": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "method"
+          ]
+        },
+        "steam.store.get": {
+          "type": "object",
+          "properties": {
+            "store": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "store",
+            "path"
+          ]
+        },
+        "ui.refresh": {
+          "type": "object",
+          "properties": {
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "surface",
+            "id",
+            "inst"
+          ]
+        },
+        "ui.confirm": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "body": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "lines": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "ok": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "cancel": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "destructive": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "body",
+            "ok"
+          ]
+        },
+        "ui.details": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "body": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "lines": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "body"
+          ]
+        },
+        "ui.modal.open": {
+          "type": "object",
+          "properties": {
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "tree": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "surface",
+            "id",
+            "inst",
+            "tree"
+          ]
+        },
+        "ui.modal.close": {
+          "type": "object",
+          "properties": {
+            "modalId": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "modalId"
+          ]
+        },
+        "ui.openUrl": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/hostToRuntime"
+    },
+    {
+      "$ref": "#/$defs/runtimeToHost"
+    }
+  ]
+}

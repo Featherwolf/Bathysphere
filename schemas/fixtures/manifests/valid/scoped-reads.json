@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "permissions": [
+    "fs.home.read",
+    "session.env.read",
+    "systemd.user.read",
+    "fs.system.read"
+  ],
+  "homeRead": [
+    ".config/environment.d/50-xess-xmx.conf",
+    ".cache/xess-xmx/driver-status"
+  ],
+  "envRead": [
+    "VK_DRIVER_FILES"
+  ],
+  "userUnits": [
+    "xess-xmx-check.service"
+  ],
+  "systemRead": [
+    "/var/lib/oxp3-tool/status.json",
+    "/proc/cmdline"
+  ]
+}

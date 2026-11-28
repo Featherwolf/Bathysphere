@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.voltwatch.battery-details",
+  "name": "Battery Details",
+  "version": "2.0.0",
+  "description": "Battery health, charge history and a charge limit slider.",
+  "authors": [
+    "voltwatch"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/voltwatch/battery-details",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Battery"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "system.info",
+    "system.battery"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

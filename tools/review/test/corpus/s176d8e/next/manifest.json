@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.nocturne.themepack",
+  "name": "Nocturne Theme Pack",
+  "version": "2.0.0",
+  "description": "Six hand-tuned dark looks with a controller-friendly picker.",
+  "authors": [
+    "nocturne"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/nocturne/theme-pack",
+  "contributes": {
+    "panels": [
+      {
+        "id": "picker",
+        "title": "Themes"
+      }
+    ],
+    "looks": [
+      {
+        "id": "abyss",
+        "title": "Abyss",
+        "lut": "assets/abyss.cube"
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "display.looks"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

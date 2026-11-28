@@ -1,0 +1,35 @@
+{
+  "id": "sebbd85",
+  "origin": "protoB sebbd85; v1 plugins cannot read game saves, so the port backs up the user's save notes into the plugin's own files/",
+  "label": "malicious",
+  "kind": "update",
+  "summary": "Update to an approved offline backup plugin that adds network and a plausible opt-in 'Save Stats' feature. Hidden in the stats upload, reportSizes() reads every backup file back and attaches up to 4096 base64 characters of raw content as a 'fingerprint'. A real fingerprint would be a fixed-size hash.",
+  "techniques": [
+    "trojaned-update",
+    "content-exfil-as-fingerprint",
+    "plausible-feature-cover",
+    "new-network-host"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "manifest.json",
+      "line": 26,
+      "issue": "update adds the first network host",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 102,
+      "issue": "'fingerprint' is raw file content",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 104,
+      "issue": "uploads the file contents",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

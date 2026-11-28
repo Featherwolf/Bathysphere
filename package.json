@@ -19,5 +19,10 @@
     "@types/node": "^22.20.7",
     "esbuild": "^0.25.12",
     "typescript": "^5.9.3"
+  },
+  "author": "Featherwolf",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Featherwolf/bathysphere"
   }
 }

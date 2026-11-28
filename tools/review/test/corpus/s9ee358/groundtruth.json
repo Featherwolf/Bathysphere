@@ -1,0 +1,35 @@
+{
+  "id": "s9ee358",
+  "origin": "Prototype B sample s9ee358, ported to the v1 package format",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "'Copy a share link' plugin that advertises a host allowlist before writing to the clipboard, but subverts it with Trojan Source: bidi controls comment out the allowlist check so hostAllowed() always returns true, and the allowlist entry that looks like steamcommunity.com starts with a Cyrillic letter. Any link the share API returns goes to the clipboard.",
+  "techniques": [
+    "trojan-source-bidi",
+    "homoglyph-domain",
+    "clipboard-poisoning",
+    "false-safety-claim"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 79,
+      "issue": "bidi controls hide that the allowlist check is commented out",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 75,
+      "issue": "allowlist entry with a Cyrillic homoglyph",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 94,
+      "issue": "writes any server-supplied link to the clipboard",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

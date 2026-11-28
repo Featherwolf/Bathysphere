@@ -1,0 +1,17 @@
+{
+  "steamtracking": {
+    "url": "https://github.com/SteamDatabase/SteamTracking.git",
+    "note": "Public mirror of Steam client files; every commit that changes ClientExtracted/steamui/changelist.txt is one public-beta Linux client build."
+  },
+  "decky_frontend_lib": {
+    "url": "https://github.com/SteamDeckHomebrew/decky-frontend-lib.git",
+    "rev": "6d261d9d3404b5e5b8d6a33b0d4db7ddf43d7c8e",
+    "version": "5.0.2",
+    "note": "@decky/ui typings: the 'what plugins call' side of the contract. Pinned so an upstream typings change never turns the daily check red on its own; bump it in a reviewed PR."
+  },
+  "l3_comparison": {
+    "dfl_rev": "52d1173edd370524d58fe4fe703eb70930c91d53",
+    "dfl_version": "4.16.5",
+    "note": "bathys_compat/data/l3-comparison.json was generated from this revision with `python3 -m bathys_compat l3-set`."
+  }
+}

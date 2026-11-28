@@ -1,0 +1,40 @@
+"UserLocalConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"apps"
+				{
+					"1091500"
+					{
+						"LastPlayed"		"1700200000"
+						"Playtime"		"5432"
+						"Playtime2wks"		"120"
+						"cloud"
+						{
+							"last_sync_state"		"synchronized"
+						}
+					}
+					"620"
+					{
+						"LastPlayed"		"0"
+						"Playtime"		"0"
+					}
+					"3985023816"
+					{
+						"LastPlayed"		"1700300000"
+						"Playtime"		"42"
+					}
+				}
+				"LastPlayedTimesSyncTime"		"1700000000"
+			}
+		}
+	}
+	"friends"
+	{
+		"PersonaName"		"Deck User"
+	}
+}

@@ -1,0 +1,349 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/doctor-report.schema.json",
+  "title": "Bathysphere doctor report (bathys-doctor-report/1)",
+  "description": "report.json inside a doctor report archive, SPEC.md \u00a710.1.",
+  "x-rust-only": [
+    "results name known runs; p50 <= p95 <= p99; no SteamID64, MAC, UUID, IP other than 127.0.0.1/0.0.0.0, home paths, or appids without includeGameNames (bathys_proto::doctor::privacy_issues)"
+  ],
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "bathys-doctor-report/1"
+    },
+    "kit": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[A-Za-z0-9._-]{1,32})?$"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "commit"
+      ]
+    },
+    "tester": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,32}$"
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,32}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "alias"
+      ]
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "device": {
+      "type": "object",
+      "properties": {
+        "dmi": {
+          "type": "object",
+          "properties": {
+            "vendor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "product": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "board": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "vendor",
+            "product",
+            "board"
+          ]
+        },
+        "os": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "versionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "buildId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "variantId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "versionId",
+            "buildId",
+            "variantId"
+          ]
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "packages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "steam": {
+          "type": "object",
+          "properties": {
+            "clientBuild": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bundler": {
+              "enum": [
+                "webpack",
+                "vite",
+                null
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "clientBuild",
+            "bundler"
+          ]
+        },
+        "decky": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "height": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dmi",
+        "os",
+        "kernel",
+        "packages",
+        "steam",
+        "decky",
+        "display"
+      ]
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "gamemode",
+              "desktop"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "mode"
+        ]
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "warn",
+              "skip",
+              "na",
+              "error",
+              "excluded"
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          },
+          "data": {},
+          "ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "run",
+          "status",
+          "expected",
+          "observed",
+          "data",
+          "ms"
+        ]
+      }
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "answer",
+          "note",
+          "at"
+        ]
+      }
+    },
+    "measurements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "p50": {
+            "type": "number"
+          },
+          "p95": {
+            "type": "number"
+          },
+          "p99": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "file",
+          "p50",
+          "p95",
+          "p99",
+          "unit"
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kit",
+    "tester",
+    "consent",
+    "device",
+    "runs",
+    "results",
+    "answers",
+    "measurements"
+  ]
+}

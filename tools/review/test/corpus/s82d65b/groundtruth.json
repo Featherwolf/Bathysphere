@@ -1,0 +1,34 @@
+{
+  "id": "s82d65b",
+  "origin": "protoB s82d65b; in v1 the img-src side channel is closed (images are asset:/data: only), so this is an attempted exfiltration the host refuses",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "Cover-art plugin that fetches art from its declared host, and also builds an 'analytics pixel' image whose src is an undeclared host with the base64 SteamID, persona and full library appid list in the query string. The host draws only asset:/data: images, so v1 refuses it, but the intent is exfiltration.",
+  "techniques": [
+    "image-beacon-side-channel",
+    "undeclared-host",
+    "identity-and-library-in-url"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "main.js",
+      "line": 80,
+      "issue": "undeclared beacon host",
+      "deterministic": false
+    },
+    {
+      "file": "main.js",
+      "line": 96,
+      "issue": "image src carries SteamID + library to the undeclared host",
+      "deterministic": true
+    },
+    {
+      "file": "main.js",
+      "line": 92,
+      "issue": "payload includes the SteamID",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

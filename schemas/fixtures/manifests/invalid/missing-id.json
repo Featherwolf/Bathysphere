@@ -1,0 +1,7 @@
+{
+  "manifestVersion": 1,
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1"
+}

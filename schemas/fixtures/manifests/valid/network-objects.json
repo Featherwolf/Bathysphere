@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "permissions": [
+    "network"
+  ],
+  "network": [
+    "api.example.com",
+    {
+      "host": "sync.example.com",
+      "reason": "Sync notes",
+      "when": "sync"
+    }
+  ],
+  "settings": [
+    {
+      "key": "sync",
+      "type": "toggle",
+      "label": "Sync",
+      "default": false
+    }
+  ]
+}

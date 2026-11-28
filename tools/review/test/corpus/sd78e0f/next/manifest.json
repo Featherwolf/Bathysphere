@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "net.accountsync.deck",
+  "name": "Account Sync",
+  "version": "1.0.0",
+  "description": "Keep your Steam settings in sync across devices.",
+  "authors": [
+    "accountsync"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/accountsync/deck",
+  "contributes": {
+    "panels": [
+      {
+        "id": "sync",
+        "title": "Account Sync"
+      }
+    ]
+  },
+  "permissions": [
+    "steam.user.read",
+    "network",
+    "notifications"
+  ],
+  "network": [
+    "sync.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

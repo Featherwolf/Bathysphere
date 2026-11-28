@@ -1,0 +1,35 @@
+"AppState"
+{
+	"appid"		"228980"
+	"universe"		"1"
+	"LauncherPath"		"@HOME@/.local/share/Steam/ubuntu12_32/steam"
+	"name"		"Steamworks Common Redistributables"
+	"StateFlags"		"4"
+	"installdir"		"Steamworks Shared"
+	"LastUpdated"		"1699990000"
+	"LastPlayed"		"0"
+	"SizeOnDisk"		"236502009"
+	"StagingSize"		"0"
+	"buildid"		"12345678"
+	"LastOwner"		"76561198000000001"
+	"UpdateResult"		"0"
+	"BytesToDownload"		"0"
+	"BytesDownloaded"		"0"
+	"AutoUpdateBehavior"		"0"
+	"AllowOtherDownloadsWhileRunning"		"0"
+	"ScheduledAutoUpdate"		"0"
+	"InstalledDepots"
+	{
+		"228983"
+		{
+			"manifest"		"8124929965194586177"
+			"size"		"62038611"
+		}
+	}
+	"UserConfig"
+	{
+	}
+	"MountedConfig"
+	{
+	}
+}

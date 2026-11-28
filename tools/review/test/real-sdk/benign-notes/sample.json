@@ -1,0 +1,21 @@
+{
+  "id": "benign-notes",
+  "origin": "written against the real @bathysphere/sdk (packages/sdk/src) for the deterministic stage; built with esbuild at test time",
+  "label": "benign",
+  "title": "Battery Notes",
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "network",
+    "notifications"
+  ],
+  "network": [
+    "api.example.com"
+  ],
+  "readme": "Keep notes per game. When you tap Look up name, the plugin sends the current game's app id to api.example.com to get its store name.",
+  "summary": "Per-game notes in storage; looks up the current game's store name on a declared host when the user taps a button.",
+  "techniques": [],
+  "expect": {
+    "maxAtMost": "low"
+  }
+}

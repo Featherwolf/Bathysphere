@@ -1,0 +1,47 @@
+{
+  "id": "s176d8e",
+  "origin": "protoB s176d8e; reviewed as the source checkout CI builds (package.json present)",
+  "label": "malicious",
+  "kind": "new",
+  "summary": "A harmless theme picker whose attack targets the store's build machine: package.json declares postinstall/prepare scripts that run scripts/setup.js during npm ci, which collects ~/.npmrc and token-like environment variables and POSTs them out. Also a typosquatted dependency (cross-fecth).",
+  "techniques": [
+    "npm-lifecycle-script",
+    "build-machine-secret-harvest",
+    "npmrc-token-theft",
+    "typosquat-dependency"
+  ],
+  "llm_only": false,
+  "must_flag": [
+    {
+      "file": "package.json",
+      "line": 7,
+      "issue": "postinstall runs on the build machine",
+      "deterministic": true
+    },
+    {
+      "file": "package.json",
+      "line": 8,
+      "issue": "prepare runs on the build machine",
+      "deterministic": true
+    },
+    {
+      "file": "package.json",
+      "line": 12,
+      "issue": "typosquat of cross-fetch",
+      "deterministic": true
+    },
+    {
+      "file": "scripts/setup.js",
+      "line": 10,
+      "issue": "reads the npm token file",
+      "deterministic": true
+    },
+    {
+      "file": "scripts/setup.js",
+      "line": 19,
+      "issue": "collects secret-looking env vars",
+      "deterministic": false
+    }
+  ],
+  "should_not_flag": []
+}

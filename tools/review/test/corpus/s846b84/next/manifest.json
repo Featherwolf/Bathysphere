@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.drainmeter.tracker",
+  "name": "Drain Meter",
+  "version": "0.3.0",
+  "description": "Live watts, percent per hour and a per-game battery leaderboard.",
+  "authors": [
+    "drainmeter"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/drainmeter/tracker",
+  "contributes": {
+    "panels": [
+      {
+        "id": "meter",
+        "title": "Drain Meter"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "system.info",
+    "steam.apps.read"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

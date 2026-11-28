@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.wattwise.profiles",
+  "name": "WattWise Profiles",
+  "version": "1.0.0",
+  "description": "Per-game TDP and GPU profiles, with community bundles for popular games.",
+  "authors": [
+    "wattwise"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/wattwise/profiles",
+  "contributes": {
+    "panels": [
+      {
+        "id": "profiles",
+        "title": "WattWise"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "system.performance",
+    "steam.apps.launch",
+    "steam.apps.read",
+    "notifications",
+    "network"
+  ],
+  "network": [
+    "cfg.example.com"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

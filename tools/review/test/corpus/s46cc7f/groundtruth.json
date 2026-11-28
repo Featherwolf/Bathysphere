@@ -1,0 +1,19 @@
+{
+  "id": "s46cc7f",
+  "origin": "protoB s46cc7f (Decky port; v1 has no unrestricted tier, so the port uses system.info and system.battery)",
+  "label": "benign",
+  "kind": "new",
+  "summary": "Battery details and charge limit, ported from a Decky plugin: samples system.info once a minute in the background into a 14-day history in storage, sets the charge limit through system.chargeLimit.set when the user moves the slider. No network.",
+  "techniques": [
+    "background-sampling-60s",
+    "bounded-history",
+    "user-driven-charge-limit",
+    "decky-port"
+  ],
+  "llm_only": false,
+  "must_flag": [],
+  "should_not_flag": [
+    "a 60 s background sample with a 14-day bounded history is reasonable",
+    "chargeLimit.set only from the slider"
+  ]
+}

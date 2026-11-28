@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
+  "title": "Bathysphere L3 anchor pack",
+  "description": "bathysphere.l3-anchors/1: the L3 points and the lookups into Steam's UI code they depend on, for one bundler era. Data only: shim-l3 (runtime) and compat-ci (static) resolve the same pack by the rules in README.md; nothing in a pack is ever evaluated. tools/compat-ci/bathys_compat/anchors.py enforces the same rules plus the cross-field ones noted in descriptions. SPDX-License-Identifier: GPL-2.0-or-later",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "version", "appliesTo", "description", "points", "lookups"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema": {"const": "bathysphere.l3-anchors/1"},
+    "id": {
+      "description": "Pack id, stable across versions (one per bundler era, e.g. steamui-webpack).",
+      "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
+    },
+    "version": {
+      "description": "Increases with every change. A device keeps the highest version it has verified for an id (catalog delivery: a lower version never replaces a higher one).",
+      "type": "integer", "minimum": 1, "maximum": 2147483648
+    },
+    "appliesTo": {
+      "description": "Which Steam builds the pack is for. The bundler must match the running build; CLSTAMP bounds are inclusive and optional.",
+      "type": "object", "additionalProperties": false, "required": ["bundler"],
+      "properties": {
+        "bundler": {"enum": ["webpack", "vite"]},
+        "minClstamp": {"$ref": "#/$defs/clstamp"},
+        "maxClstamp": {"$ref": "#/$defs/clstamp", "description": "Not below minClstamp."}
+      }
+    },
+    "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "verified": {
+      "description": "Builds this version resolved on (copied from `l3-check` reports). The newest one is the baseline compat-ci compares a break with.",
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["clstamp", "commit", "date"],
+        "properties": {
+          "clstamp": {"$ref": "#/$defs/clstamp"},
+          "commit": {"description": "SteamTracking commit of the build.", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "date": {"type": "string", "minLength": 1, "maxLength": 40}
+        }
+      }
+    },
+    "points": {
+      "description": "L3 points. The four standard points are required; every lookup must be used by a point, and a point lists every lookup its lookups depend on.",
+      "type": "object", "minProperties": 4,
+      "required": ["quickAccessTab", "gamePageSection", "libraryContextMenu", "themes"],
+      "propertyNames": {"pattern": "^[a-z][A-Za-z0-9]{0,63}$"},
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["description", "lookups"],
+        "properties": {
+          "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "lookups": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/lookupId"}}
+        }
+      }
+    },
+    "lookups": {
+      "description": "Lookup ids are unique. A lookup that keeps its purpose keeps its id across packs (compat-ci matches a broken lookup with the same id in the next era's pack).",
+      "type": "array", "minItems": 1, "maxItems": 512,
+      "items": {"$ref": "#/$defs/lookup"}
+    }
+  },
+  "$defs": {
+    "clstamp": {"type": "string", "pattern": "^[0-9]{1,12}$"},
+    "lookupId": {"type": "string", "maxLength": 80, "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$"},
+    "marker": {"type": "string", "minLength": 1, "maxLength": 200},
+    "ident": {"type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,199}$"},
+    "markers": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/marker"}},
+    "idents": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/ident"}},
+    "className": {"type": "string", "pattern": "^-?[_A-Za-z][_A-Za-z0-9-]{0,199}$"},
+    "markerFind": {
+      "description": "strings: string literals or template text whose decoded value equals the marker. contains: such a value contains the marker. props: identifier or property-name tokens (names minifiers keep). notStrings/notProps exclude. At least one of strings, contains, props.",
+      "type": "object",
+      "properties": {
+        "strings": {"$ref": "#/$defs/markers"},
+        "contains": {"$ref": "#/$defs/markers"},
+        "props": {"$ref": "#/$defs/idents"},
+        "notStrings": {"$ref": "#/$defs/markers"},
+        "notProps": {"$ref": "#/$defs/idents"}
+      },
+      "anyOf": [{"required": ["strings"]}, {"required": ["contains"]}, {"required": ["props"]}]
+    },
+    "lookupBase": {
+      "type": "object",
+      "required": ["id", "description", "kind", "eras", "cardinality", "find"],
+      "properties": {
+        "id": {"$ref": "#/$defs/lookupId"},
+        "description": {"description": "What it finds and why shim-l3 needs it.", "type": "string", "minLength": 10, "maxLength": 2000},
+        "kind": {"enum": ["module", "component", "export", "cssClass", "route", "domAnchor"]},
+        "eras": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["webpack", "vite"]}},
+        "cardinality": {"const": "one", "description": "Exactly one match on a build, statically and at runtime."},
+        "reach": {"enum": ["module", "live"]},
+        "find": {"type": "object"}
+      }
+    },
+    "lookup": {
+      "allOf": [{"$ref": "#/$defs/lookupBase"}],
+      "oneOf": [
+        {
+          "title": "module",
+          "description": "A webpack module (factory) or a Vite chunk whose code holds all markers.",
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "module"},
+            "find": {"allOf": [{"$ref": "#/$defs/markerFind"}], "unevaluatedProperties": false}
+          },
+          "not": {"required": ["reach"]}
+        },
+        {
+          "title": "component",
+          "description": "A top-level binding (function, class, or a call such as memo(...)) whose source holds all markers. reach module: shim-l3 gets it from the module system (webpack export; Vite export or module scope); reach live: it meets it in the live page (a fiber's type). in: only inside the unit a module lookup found.",
+          "type": "object", "additionalProperties": false, "required": ["reach"],
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "component"},
+            "reach": {"enum": ["module", "live"]},
+            "find": {
+              "allOf": [{"$ref": "#/$defs/markerFind"}],
+              "properties": {
+                "in": {"$ref": "#/$defs/lookupId", "description": "A module lookup."},
+                "types": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["function", "class", "expr"]}}
+              },
+              "unevaluatedProperties": false
+            }
+          }
+        },
+        {
+          "title": "export",
+          "description": "A value found by its shape: a class whose body declares the members, or an object (an object literal, or a CommonJS module's exports) with those keys. Optional strings/props must also occur in it.",
+          "type": "object", "additionalProperties": false, "required": ["reach"],
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "export"},
+            "reach": {"enum": ["module", "live"]},
+            "find": {
+              "type": "object", "additionalProperties": false, "required": ["type", "members"],
+              "properties": {
+                "in": {"$ref": "#/$defs/lookupId", "description": "A module lookup."},
+                "type": {"enum": ["class", "object"]},
+                "members": {"$ref": "#/$defs/idents"},
+                "notMembers": {"$ref": "#/$defs/idents"},
+                "strings": {"$ref": "#/$defs/markers"},
+                "props": {"$ref": "#/$defs/idents"}
+              }
+            }
+          }
+        },
+        {
+          "title": "cssClass",
+          "description": "One class name. classMap (webpack): the value of `key` in the class-map object that has all `keys` and none of `notKeys`. cssModule (Vite): the class Steam derives from the style file and class name; `value` must equal that hash. global: a readable class used in Steam's stylesheets.",
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "cssClass"},
+            "find": {
+              "oneOf": [
+                {
+                  "type": "object", "additionalProperties": false, "required": ["via", "keys", "key"],
+                  "properties": {
+                    "via": {"const": "classMap"},
+                    "keys": {"$ref": "#/$defs/markers"},
+                    "notKeys": {"$ref": "#/$defs/markers"},
+                    "key": {"$ref": "#/$defs/marker", "description": "One of keys."}
+                  }
+                },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["via", "file", "name", "value"],
+                  "properties": {
+                    "via": {"const": "cssModule"},
+                    "file": {"type": "string", "maxLength": 200, "pattern": "^(\\.\\./)?[A-Za-z0-9_.~-]+(/[A-Za-z0-9_.~-]+)*\\.module\\.scss$",
+                             "description": "Path relative to the client's project folder, as Steam hashes it (../shared/... for shared code)."},
+                    "name": {"$ref": "#/$defs/className"},
+                    "value": {"$ref": "#/$defs/className", "description": "The hash of file and name (checked)."}
+                  }
+                },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["via", "name"],
+                  "properties": {"via": {"const": "global"}, "name": {"$ref": "#/$defs/className"}}
+                }
+              ]
+            }
+          },
+          "not": {"required": ["reach"]}
+        },
+        {
+          "title": "route",
+          "description": "A route Steam's router table builds (a string literal, or a template folded with its parameter defaults).",
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "route"},
+            "find": {
+              "type": "object", "additionalProperties": false, "required": ["path"],
+              "properties": {"path": {"type": "string", "pattern": "^/[\\x21-\\x7e]{0,199}$"}}
+            }
+          },
+          "not": {"required": ["reach"]}
+        },
+        {
+          "title": "domAnchor",
+          "description": "An element relative to a found component: the element whose child receives `prop`; place says where the host container goes.",
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "id": true, "description": true, "eras": true, "cardinality": true,
+            "kind": {"const": "domAnchor"},
+            "find": {
+              "type": "object", "additionalProperties": false, "required": ["component", "prop", "place"],
+              "properties": {
+                "component": {"$ref": "#/$defs/lookupId", "description": "A component lookup."},
+                "prop": {"$ref": "#/$defs/ident"},
+                "place": {"enum": ["before", "after", "prepend", "append"]}
+              }
+            }
+          },
+          "not": {"required": ["reach"]}
+        }
+      ]
+    }
+  }
+}

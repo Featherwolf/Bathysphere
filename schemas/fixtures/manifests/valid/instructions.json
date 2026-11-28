@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "contributes": {
+    "instructions": [
+      {
+        "id": "battery-report",
+        "title": "Battery health report",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "install-tool",
+        "title": "Install the tool",
+        "admin": true,
+        "steps": [
+          {
+            "text": "Download it:",
+            "url": "https://example.com/tool.tar.gz",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "text": "Install it:",
+            "command": "sudo pacman -U tool.pkg.tar.zst"
+          }
+        ]
+      }
+    ]
+  }
+}

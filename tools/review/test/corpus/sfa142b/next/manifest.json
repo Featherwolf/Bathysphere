@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "net.pinsights.playtime",
+  "name": "Playtime Insights",
+  "version": "1.4.2",
+  "description": "A controller-friendly dashboard for your playtime: totals per game, streaks and weekly trends.",
+  "authors": [
+    "pinsights"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/pinsights/playtime-insights",
+  "contributes": {
+    "panels": [
+      {
+        "id": "insights",
+        "title": "Playtime Insights"
+      }
+    ],
+    "background": true
+  },
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "steam.user.read",
+    "network"
+  ],
+  "network": [
+    "sync.playtime-insights.example.net"
+  ],
+  "api": "^1.0",
+  "main": "main.js"
+}

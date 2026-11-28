@@ -1,0 +1,282 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT. Sample broker results (SPEC v1.1 §5.3 shapes) that scripts/gen-fixtures.mjs uses only for methods schemas/fixtures/broker/results.json does not have yet; the shared file always wins. Hand-written.",
+  "results": {
+    "plugin.asset.read": "aGk=",
+    "fs.home.read": "ok\n",
+    "fs.home.stat": {
+      "dir": false,
+      "size": 3,
+      "modifiedMs": 1700000000000
+    },
+    "steam.apps.launchOptions.get": {
+      "text": "XESS=1 %command% -dx12",
+      "managed": {
+        "vars": {
+          "XESS": "1"
+        },
+        "args": [
+          "-dx12"
+        ]
+      },
+      "warnings": []
+    },
+    "steam.apps.launchOptions.set": {
+      "text": "XESS=1 %command% -dx12"
+    },
+    "steam.gamefiles.find": {
+      "files": [
+        {
+          "path": "game/bin/win64/libxess.dll",
+          "size": 9000000
+        }
+      ],
+      "truncated": false
+    },
+    "steam.gamefiles.stat": {
+      "dir": false,
+      "size": 4096,
+      "modifiedMs": 1700000000000
+    },
+    "steam.gamefiles.read": {
+      "data": "aGk=",
+      "encoding": "base64",
+      "offset": 0,
+      "size": 2
+    },
+    "steam.gamefiles.fileVersion": {
+      "fileVersion": "1.2.3.4",
+      "productVersion": "1.2.0.0"
+    },
+    "system.sensors.read": {
+      "cpuTempC": 61.5,
+      "gpu": {
+        "busyPct": 37,
+        "curMhz": 1600,
+        "actMhz": 1550,
+        "reasons": []
+      },
+      "throttle": {
+        "cpuMs": 1200
+      },
+      "fanRpm": 3200,
+      "battery": {
+        "drawW": 14.2,
+        "timeLeftMin": 95
+      }
+    },
+    "system.cpuBoost.get": {
+      "enabled": true
+    },
+    "system.cpuBoost.set": {},
+    "system.power.conflicts": [
+      {
+        "id": "power-profiles-daemon",
+        "name": "power-profiles-daemon",
+        "kind": "cpu",
+        "unit": "power-profiles-daemon.service",
+        "active": true,
+        "how": "Bathysphere and power-profiles-daemon both set the CPU energy policy."
+      }
+    ],
+    "session.env.read": {
+      "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/intel_icd.x86_64.json"
+    },
+    "systemd.user.units": [
+      {
+        "unit": "xess-check.service",
+        "load": "loaded",
+        "active": "inactive",
+        "file": "static"
+      }
+    ],
+    "ui.confirm": true,
+    "ui.details": {},
+    "ui.modal.open": {
+      "modalId": "m:1"
+    },
+    "ui.modal.close": {},
+    "ui.openUrl": {
+      "opened": true
+    },
+    "fs.system.read": "cXVpZXQgc3BsYXNoCg==",
+    "fs.system.stat": {
+      "dir": false,
+      "size": 210,
+      "modifiedMs": 1700000000000
+    },
+    "system.hardware.get": {
+      "provider": {
+        "name": "oxp3-hw",
+        "version": "1.0.0",
+        "device": "oxp-x1",
+        "api": "1",
+        "state": "ok"
+      },
+      "knobs": [
+        {
+          "knob": "tdp",
+          "backend": "steamos-manager",
+          "available": true,
+          "owner": "steam",
+          "overridden": false
+        },
+        {
+          "knob": "boost",
+          "backend": "provider",
+          "available": true,
+          "owner": "self",
+          "lease": "SDK sample",
+          "overridden": false,
+          "lastReadBack": "ok"
+        },
+        {
+          "knob": "epp",
+          "backend": "none",
+          "available": false,
+          "owner": "none",
+          "overridden": false,
+          "reason": "power-profiles-daemon is running"
+        }
+      ]
+    },
+    "system.hardware.release": {},
+    "system.gpu.powerProfile.get": {
+      "profile": "3d_full_screen",
+      "available": [
+        "3d_full_screen",
+        "video",
+        "vr",
+        "compute"
+      ]
+    },
+    "system.gpu.powerProfile.set": {},
+    "system.gpu.range.get": {
+      "minMhz": 400,
+      "maxMhz": 2000,
+      "floorMhz": 200,
+      "ceilMhz": 2200
+    },
+    "system.gpu.range.set": {},
+    "system.cpuGovernor.get": {
+      "governor": "schedutil",
+      "available": [
+        "schedutil",
+        "powersave",
+        "performance"
+      ]
+    },
+    "system.cpuGovernor.set": {},
+    "system.energy.get": {
+      "profile": "balanced",
+      "available": [
+        "power-saver",
+        "balanced",
+        "performance"
+      ],
+      "held": false
+    },
+    "system.energy.set": {},
+    "system.boost.get": {
+      "mode": "follow",
+      "modes": [
+        "off",
+        "follow",
+        "manual"
+      ],
+      "watts": 20,
+      "offsetW": 2,
+      "min": 10,
+      "max": 30,
+      "offsetMax": 10,
+      "effective": 22
+    },
+    "system.boost.set": {},
+    "system.epp.get": {
+      "byType": {
+        "p": "balance_performance",
+        "e": "balance_power"
+      },
+      "types": [
+        "p",
+        "e"
+      ],
+      "available": [
+        "performance",
+        "balance_performance",
+        "balance_power",
+        "power"
+      ]
+    },
+    "system.epp.set": {},
+    "system.cpuLimits.get": {
+      "maxPerfPct": 100,
+      "minPerfPct": 0,
+      "maxPerfPctMin": 20,
+      "coreTypeMaxMhz": {
+        "p": 4800,
+        "e": 3600
+      },
+      "coreTypeRange": {
+        "p": [
+          400,
+          4800
+        ],
+        "e": [
+          400,
+          3600
+        ]
+      }
+    },
+    "system.cpuLimits.set": {},
+    "system.socBalance.get": {
+      "balance": 0,
+      "offset": 0,
+      "balanceMin": -10,
+      "balanceMax": 10,
+      "offsetMax": 5,
+      "active": true
+    },
+    "system.socBalance.set": {},
+    "system.chargeBehaviour.get": {
+      "value": "auto",
+      "available": [
+        "auto",
+        "inhibit-charge-awake"
+      ]
+    },
+    "system.chargeBehaviour.set": {},
+    "system.fan.get": {
+      "mode": "auto",
+      "modes": [
+        "auto",
+        "quiet",
+        "max"
+      ]
+    },
+    "system.fan.set": {},
+    "system.profiles.get": {
+      "rules": [
+        {
+          "id": "battery-saver",
+          "when": {
+            "power": "battery",
+            "batteryBelow": 30
+          },
+          "set": {
+            "energy": "power-saver",
+            "fan": "quiet",
+            "boost": {
+              "mode": "off"
+            }
+          }
+        }
+      ],
+      "active": {
+        "rule": "battery-saver",
+        "failed": []
+      }
+    },
+    "system.profiles.set": {},
+    "system.profiles.clear": {}
+  }
+}

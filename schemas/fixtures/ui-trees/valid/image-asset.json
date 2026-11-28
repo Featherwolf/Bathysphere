@@ -1,0 +1,10 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "image",
+      "src": "asset:assets/cover.webp",
+      "alt": "cover"
+    }
+  ]
+}
