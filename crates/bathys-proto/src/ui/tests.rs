@@ -311,3 +311,232 @@ fn delivered_trees() {
     let card = error_card("Notes", &validate_tree(&json!({"type": "nope"})).unwrap_err());
     assert!(validate_tree(&card).is_ok());
 }
+
+fn delivered_kind(v: &Value) -> (String, UiErrorKind) {
+    let e = validate_delivered(v, false).unwrap_err();
+    (e.pointer, e.kind)
+}
+
+#[test]
+fn delivered_settings_are_expanded_controls() {
+    let toggle = json!({"type": "setting", "key": "sync", "label": "Sync", "control": "toggle", "value": true, "homeOnly": true});
+    let slider = json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 14, "min": 10, "max": 24, "step": 1});
+    let select = json!({"type": "setting", "key": "mode", "label": "Mode", "control": "select", "value": "b",
+        "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]});
+    let text = json!({"type": "setting", "key": "name", "label": "Name", "control": "text", "value": "Deck"});
+    let bare = json!({"type": "setting", "key": "old"});
+    let t = panel(vec![toggle.clone(), slider.clone(), select.clone(), text.clone(), bare.clone()]);
+    for shim in [false, true] {
+        validate_delivered(&t, shim).unwrap();
+    }
+    // A plugin cannot write the expanded form: it is hostd's.
+    assert!(matches!(kind(&panel(vec![text.clone()])), UiErrorKind::UnknownProp(p) if p == "control"));
+
+    let with = |base: &Value, k: &str, v: Value| {
+        let mut n = base.clone();
+        n[k] = v;
+        panel(vec![n])
+    };
+    let without = |base: &Value, k: &str| {
+        let mut n = base.clone();
+        n.as_object_mut().unwrap().remove(k);
+        panel(vec![n])
+    };
+    let invalid_prop = |t: &Value, ptr: &str, prop: &str| {
+        let (p, k) = delivered_kind(t);
+        assert_eq!(p, ptr, "{t}");
+        assert!(matches!(&k, UiErrorKind::InvalidProp { prop: x, .. } if x == prop), "{k:?} for {t}");
+    };
+    // The value has the control's type, within range or among the options.
+    invalid_prop(&with(&toggle, "value", json!("yes")), "/children/0/value", "value");
+    invalid_prop(&with(&slider, "value", json!(30)), "/children/0/value", "value");
+    invalid_prop(&with(&slider, "value", json!("14")), "/children/0/value", "value");
+    invalid_prop(&with(&slider, "max", json!(10)), "/children/0/max", "max");
+    invalid_prop(&with(&select, "value", json!("c")), "/children/0/value", "value");
+    invalid_prop(&with(&text, "value", json!(1)), "/children/0/value", "value");
+    invalid_prop(&with(&text, "control", json!("color")), "/children/0/control", "control");
+    invalid_prop(&with(&text, "label", json!("")), "/children/0/label", "label");
+    // Props of another control, and homeOnly on anything but a toggle.
+    invalid_prop(&with(&toggle, "min", json!(0)), "/children/0/min", "min");
+    invalid_prop(&with(&select, "step", json!(1)), "/children/0/step", "step");
+    invalid_prop(&with(&slider, "options", select["options"].clone()), "/children/0/options", "options");
+    invalid_prop(&with(&slider, "homeOnly", json!(true)), "/children/0/homeOnly", "homeOnly");
+    // Expanded props need `control`; `control` needs label, value and the control's props.
+    invalid_prop(&without(&toggle, "control"), "/children/0/homeOnly", "homeOnly");
+    invalid_prop(&with(&bare, "label", json!("Old")), "/children/0/label", "label");
+    assert_eq!(delivered_kind(&without(&text, "label")), ("/children/0".into(), UiErrorKind::MissingProp("label")));
+    assert_eq!(delivered_kind(&without(&text, "value")), ("/children/0".into(), UiErrorKind::MissingProp("value")));
+    assert_eq!(delivered_kind(&without(&slider, "step")), ("/children/0".into(), UiErrorKind::MissingProp("step")));
+    assert_eq!(delivered_kind(&without(&select, "options")), ("/children/0".into(), UiErrorKind::MissingProp("options")));
+    assert!(matches!(delivered_kind(&with(&text, "secret", json!(true))).1, UiErrorKind::UnknownProp(_)));
+
+    // The typed reader and writer agree with the wire form.
+    let read = delivered_settings(&t);
+    assert_eq!(read.len(), 4, "the bare node has no control to read");
+    assert_eq!(read[0], DeliveredSetting { key: "sync".into(), label: "Sync".into(), control: SettingControl::Toggle { value: true }, home_only: true });
+    assert_eq!(read[1].control, SettingControl::Slider { min: 10.0, max: 24.0, step: 1.0, value: 14.0 });
+    for (s, v) in read.iter().zip([&toggle, &slider, &select, &text]) {
+        assert_eq!(&s.to_value(), v);
+    }
+    // A typed delivered tree keeps the setting key.
+    let node = Node::from_delivered(&t).unwrap();
+    assert!(matches!(&node.children[1].kind, NodeKind::Setting { key } if key == "size"));
+}
+
+#[test]
+fn delivered_setting_from_the_manifest() {
+    use crate::manifest::{SelectOption, SettingDef};
+    let toggle = SettingDef::Toggle { key: "sync".into(), label: "Sync".into(), default: false };
+    let slider = SettingDef::Slider { key: "size".into(), label: "Size".into(), min: 0.0, max: 1.0, step: 0.25, default: 0.5 };
+    let select = SettingDef::Select {
+        key: "mode".into(),
+        label: "Mode".into(),
+        options: vec![SelectOption { value: "a".into(), label: "A".into() }, SelectOption { value: "b".into(), label: "B".into() }],
+        default: "a".into(),
+    };
+    let text = SettingDef::Text { key: "name".into(), label: "Name".into(), default: "x".into() };
+    let s = DeliveredSetting::from_def(&toggle, Some(&json!(true)), true);
+    assert_eq!(s.to_value(), json!({"type": "setting", "key": "sync", "label": "Sync", "control": "toggle", "value": true, "homeOnly": true}));
+    // A stored value the definition no longer accepts reads as the default; homeOnly is for toggles.
+    let s = DeliveredSetting::from_def(&slider, Some(&json!(7)), true);
+    assert_eq!(s.to_value(), json!({"type": "setting", "key": "size", "label": "Size", "control": "slider", "value": 0.5, "min": 0, "max": 1, "step": 0.25}));
+    let s = DeliveredSetting::from_def(&select, Some(&json!("b")), false);
+    assert_eq!(s.control, SettingControl::Select { options: vec![SelectOption { value: "a".into(), label: "A".into() }, SelectOption { value: "b".into(), label: "B".into() }], value: "b".into() });
+    let s = DeliveredSetting::from_def(&text, None, false);
+    assert_eq!(s.to_value()["value"], json!("x"));
+    for def in [&toggle, &slider, &select, &text] {
+        let t = panel(vec![DeliveredSetting::from_def(def, None, false).to_value()]);
+        validate_delivered(&t, true).unwrap_or_else(|e| panic!("{def:?}: {e}"));
+    }
+}
+
+#[test]
+fn delivered_strings_grow_only_where_hostd_formats() {
+    let band = "a".repeat(MAX_STRING_BYTES + MAX_FORMATTED_EXTRA_BYTES);
+    let over = "a".repeat(MAX_STRING_BYTES + 1);
+    for n in [
+        json!({"type": "text", "text": band}),
+        json!({"type": "listItem", "label": "l", "description": band}),
+        json!({"type": "field", "label": "l", "value": band}),
+    ] {
+        validate_delivered(&panel(vec![n.clone()]), false).unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+    let too_long = format!("{band}a");
+    assert!(matches!(delivered_kind(&panel(vec![json!({"type": "text", "text": too_long})])).1, UiErrorKind::StringTooLong { .. }));
+    // Every other string keeps the plugin tree's 4 KiB: labels, titles, option labels, keys.
+    for (n, ptr) in [
+        (json!({"type": "button", "label": over, "onClick": "h:1"}), "/children/0/label"),
+        (json!({"type": "text", "text": "x", "key": over}), "/children/0/key"),
+        (json!({"type": "section", "title": over}), "/children/0/title"),
+        (json!({"type": "listItem", "label": over}), "/children/0/label"),
+        (json!({"type": "select", "label": "s", "value": "a", "onChange": "h:1", "options": [{"value": "a", "label": over}]}), "/children/0/options/0/label"),
+        (json!({"type": "setting", "key": "t", "label": "T", "control": "text", "value": over}), "/children/0/value"),
+    ] {
+        let (p, k) = delivered_kind(&panel(vec![n.clone()]));
+        assert_eq!(p, ptr, "{n}");
+        assert!(matches!(k, UiErrorKind::StringTooLong { max: MAX_STRING_BYTES, .. }), "{n}: {k:?}");
+    }
+}
+
+#[test]
+fn delivered_doc_images_count_toward_remote_images() {
+    let img = |i: usize| json!({"type": "image", "src": format!("https://img.example.com/{i}.png"), "alt": ""});
+    let doc = |srcs: &[&str]| {
+        let mut blocks: Vec<Value> = srcs.iter().map(|s| json!({"t": "img", "src": s, "alt": ""})).collect();
+        blocks.push(json!({"t": "p", "inl": [{"t": "img", "src": "https://img.example.com/inline.png", "alt": ""}]}));
+        blocks.push(json!({"t": "clip", "sources": [{"url": "https://video.example.com/c.webm"}], "poster": "https://img.example.com/poster.png"}));
+        json!({"type": "richText", "chunk": 1100, "doc": {"v": 1, "blocks": blocks}})
+    };
+    // 197 node images + 3 distinct doc images (block, inline, clip poster) = 200.
+    let mut kids: Vec<Value> = (0..197).map(img).collect();
+    kids.push(doc(&["https://img.example.com/block.png", "https://img.example.com/0.png"]));
+    assert_eq!(validate_delivered(&panel(kids.clone()), false).unwrap().remote_images, 200, "a URL also in a node counts once");
+    // One more distinct doc image: the clip poster after it is the 201st, and the pointer names it.
+    kids[197] = doc(&["https://img.example.com/block.png", "https://img.example.com/new.png"]);
+    let (p, k) = delivered_kind(&panel(kids.clone()));
+    assert_eq!(k, UiErrorKind::TooManyRemoteImages);
+    assert_eq!(p, "/children/197/doc/blocks/3/poster");
+    // The poster counts too.
+    kids[197] = doc(&["https://img.example.com/block.png"]);
+    kids.push(img(500));
+    let (p, k) = delivered_kind(&panel(kids));
+    assert_eq!((p.as_str(), k), ("/children/198/src", UiErrorKind::TooManyRemoteImages));
+    let refs = richtext::validate_doc_refs(&doc(&["https://img.example.com/b.png"])["doc"]).unwrap().1;
+    assert_eq!(
+        refs.images,
+        [
+            ("/blocks/0/src".to_owned(), "https://img.example.com/b.png".to_owned()),
+            ("/blocks/1/inl/0/src".to_owned(), "https://img.example.com/inline.png".to_owned()),
+            ("/blocks/2/poster".to_owned(), "https://img.example.com/poster.png".to_owned()),
+        ]
+    );
+}
+
+fn fixture_dir(rel: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fixtures/ui-trees").join(rel)
+}
+
+fn json_files(dir: &std::path::Path) -> Vec<(String, Value)> {
+    let mut out: Vec<(String, Value)> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json") && p.file_name().is_some_and(|n| n != "expectations.json"))
+        .map(|p| {
+            let v = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            (p.file_name().unwrap().to_string_lossy().into_owned(), v)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// The shared delivered fixtures (schemas/fixtures/ui-trees/delivered, written by
+/// packages/renderer `npm run fixtures:delivered`) are delivered trees for every renderer.
+#[test]
+fn shared_delivered_fixtures_are_valid_delivered_trees() {
+    let files = json_files(&fixture_dir("delivered"));
+    assert!(files.len() >= 26, "found {}", files.len());
+    let mut settings = 0;
+    for (name, tree) in &files {
+        validate_delivered(tree, false).unwrap_or_else(|e| panic!("{name}: {e}"));
+        Node::from_delivered(tree).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Every expanded setting reads back to the same node.
+        for s in delivered_settings(tree) {
+            let mut found = false;
+            fn walk(v: &Value, s: &DeliveredSetting, found: &mut bool) {
+                if v.get("type") == Some(&json!("setting")) && v.get("key") == Some(&json!(s.key)) && v.get("control").is_some() {
+                    assert_eq!(&s.to_value(), v, "the typed setting writes the fixture's node");
+                    *found = true;
+                }
+                for c in v.get("children").and_then(Value::as_array).into_iter().flatten() {
+                    walk(c, s, found);
+                }
+            }
+            walk(tree, &s, &mut found);
+            assert!(found);
+            settings += 1;
+        }
+    }
+    assert!(settings >= 8, "expanded settings in the fixtures: {settings}");
+    let all = files.iter().find(|(n, _)| n == "settings--all-controls.json").expect("settings fixture");
+    let controls: Vec<&str> = delivered_settings(&all.1).iter().map(|s| s.control.name()).collect();
+    assert_eq!(controls, ["toggle", "toggle", "slider", "slider", "select", "text"]);
+    assert!(delivered_settings(&all.1)[0].home_only, "the `when` toggle");
+    let bare = files.iter().find(|(n, _)| n == "settings--legacy-bare.json").expect("legacy fixture");
+    assert!(delivered_settings(&bare.1).is_empty(), "an older hostd's bare setting nodes stay valid");
+}
+
+/// schemas/fixtures/ui-trees/delivered-invalid: each fails with the expected pointer and code
+/// (the renderer's gate is tested against the same file).
+#[test]
+fn shared_invalid_delivered_fixtures_fail_where_expected() {
+    let dir = fixture_dir("delivered-invalid");
+    let exp: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("expectations.json")).unwrap()).unwrap();
+    let files = json_files(&dir);
+    assert_eq!(files.len(), exp["invalid"].as_object().unwrap().len());
+    for (name, tree) in files {
+        let want = &exp["invalid"][&name];
+        let e = validate_delivered(&tree, false).err().unwrap_or_else(|| panic!("{name} is valid"));
+        assert_eq!((e.pointer.as_str(), e.kind.code()), (want["pointer"].as_str().unwrap(), want["code"].as_str().unwrap()), "{name}: {e}");
+    }
+}

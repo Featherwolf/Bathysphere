@@ -1,0 +1,151 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "blocks": [
+            {
+              "blocks": [
+                {
+                  "blocks": [
+                    {
+                      "blocks": [
+                        {
+                          "blocks": [
+                            {
+                              "blocks": [
+                                {
+                                  "blocks": [
+                                    {
+                                      "blocks": [
+                                        {
+                                          "blocks": [
+                                            {
+                                              "blocks": [
+                                                {
+                                                  "blocks": [
+                                                    {
+                                                      "blocks": [
+                                                        {
+                                                          "inl": [
+                                                            {
+                                                              "s": "deep text",
+                                                              "t": "text"
+                                                            }
+                                                          ],
+                                                          "t": "p"
+                                                        }
+                                                      ],
+                                                      "t": "quote"
+                                                    }
+                                                  ],
+                                                  "t": "quote"
+                                                }
+                                              ],
+                                              "t": "quote"
+                                            }
+                                          ],
+                                          "t": "quote"
+                                        }
+                                      ],
+                                      "t": "quote"
+                                    }
+                                  ],
+                                  "t": "quote"
+                                }
+                              ],
+                              "t": "quote"
+                            }
+                          ],
+                          "t": "quote"
+                        }
+                      ],
+                      "t": "quote"
+                    }
+                  ],
+                  "t": "quote"
+                }
+              ],
+              "t": "quote"
+            }
+          ],
+          "t": "quote"
+        }
+      ],
+      "t": "quote"
+    },
+    {
+      "items": [
+        [
+          {
+            "items": [
+              [
+                {
+                  "items": [
+                    [
+                      {
+                        "items": [
+                          [
+                            {
+                              "items": [
+                                [
+                                  {
+                                    "items": [
+                                      [
+                                        {
+                                          "items": [
+                                            [
+                                              {
+                                                "items": [
+                                                  [
+                                                    {
+                                                      "items": [
+                                                        [
+                                                          {
+                                                            "inl": [
+                                                              {
+                                                                "s": "deep list",
+                                                                "t": "text"
+                                                              }
+                                                            ],
+                                                            "t": "p"
+                                                          }
+                                                        ]
+                                                      ],
+                                                      "t": "ul"
+                                                    }
+                                                  ]
+                                                ],
+                                                "t": "ul"
+                                              }
+                                            ]
+                                          ],
+                                          "t": "ul"
+                                        }
+                                      ]
+                                    ],
+                                    "t": "ul"
+                                  }
+                                ]
+                              ],
+                              "t": "ul"
+                            }
+                          ]
+                        ],
+                        "t": "ul"
+                      }
+                    ]
+                  ],
+                  "t": "ul"
+                }
+              ]
+            ],
+            "t": "ul"
+          }
+        ]
+      ],
+      "t": "ul"
+    }
+  ],
+  "v": 1
+}

@@ -248,3 +248,24 @@ mod tests {
         assert_eq!(e.code, ErrorCode::Einval);
     }
 }
+
+#[cfg(test)]
+mod compiled {
+    use bathys_proto::callable::PluginCallable;
+
+    #[test]
+    fn the_compiled_list_is_the_crate_file_and_the_shim_copy_equals_it() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_file = std::fs::read_to_string(dir.join("../bathys-steam/plugin-callable.json")).unwrap();
+        assert_eq!(crate::steam::PLUGIN_CALLABLE_JSON, crate_file, "compiled in from crates/bathys-steam");
+        let shim_copy = std::fs::read_to_string(dir.join("../../packages/shim/src/plugin-callable.json")).unwrap();
+        assert_eq!(
+            shim_copy, crate_file,
+            "packages/shim/src/plugin-callable.json must equal the crate's file byte for byte"
+        );
+        // Goal 1 ships an empty list (D-PLUGIN-CALLABLE): every steam.call / steam.store.get is EPERM.
+        let list = PluginCallable::parse(crate::steam::PLUGIN_CALLABLE_JSON).unwrap();
+        assert!(list.methods.is_empty() && list.stores.is_empty(), "{list:?}");
+        assert!(crate::steam::compiled_callable().methods.is_empty());
+    }
+}

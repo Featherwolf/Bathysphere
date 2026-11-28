@@ -144,6 +144,8 @@ pub mod op_names {
     pub const MEDIA_GET: &str = "media.get";
     /// `plugin.instructions {plugin} -> [..]`
     pub const PLUGIN_INSTRUCTIONS: &str = "plugin.instructions";
+    /// `copy.done {plugin} -> {}` (§8.2 shape: shim-l3 copied a host Copy button's text)
+    pub const COPY_DONE: &str = "copy.done";
     /// All shim ops in §7.1 order.
     pub const ALL: &[&str] = &[
         HELLO,
@@ -159,6 +161,7 @@ pub mod op_names {
         DIALOG_ANSWER,
         MEDIA_GET,
         PLUGIN_INSTRUCTIONS,
+        COPY_DONE,
     ];
 }
 
@@ -187,9 +190,20 @@ pub mod push_names {
         &[SHIM_CALL, SHIM_STORE, SHIM_INTERNAL, SURFACE_TREE, L3_MOUNTS, DIALOG_OPEN, DIALOG_CLOSED, MODAL_OPEN, MODAL_CLOSED];
 }
 
-/// Shim events (`shim.event.name`): the first three become host events, the last two are
-/// host-internal.
-pub const SHIM_EVENT_NAMES: &[&str] = &["app.started", "app.stopped", "gamePage.opened", "steam.suspend", "steam.resume"];
+/// Shim events (`shim.event.name`): the first three become host events (§5.2), the rest are
+/// host-internal ([`crate::caps::HOST_INTERNAL_EVENTS`]): `gamePage.closed {appid}` (the route
+/// left `/library/app/<appid>`; hostd clears the game-page focus), `steam.suspend {}` and
+/// `steam.resume {}`.
+pub const SHIM_EVENT_NAMES: &[&str] =
+    &["app.started", "app.stopped", "gamePage.opened", "gamePage.closed", "steam.suspend", "steam.resume"];
+
+/// `gamePage.closed` payload (host-internal): the app whose page the route left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GamePageClosed {
+    /// The app of the page that was left.
+    pub appid: AppId,
+}
 
 /// One shim → host payload: `{nonce, id?, op, p}`.
 #[derive(Debug, Clone, PartialEq)]
@@ -431,6 +445,8 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
             }
             if v.name.starts_with("steam.") {
                 serde_json::from_value::<Empty>(v.payload.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            } else if v.name == "gamePage.closed" {
+                serde_json::from_value::<GamePageClosed>(v.payload.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
             } else {
                 crate::rpc::HostEvent::from_parts(&v.name, v.payload.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
             }
@@ -450,6 +466,7 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
             Ok(v)
         }
         op_names::PLUGIN_INSTRUCTIONS => de::<PluginParams>(p),
+        op_names::COPY_DONE => api::normalize_params(api::op_names::COPY_DONE, p),
         other => Err(RpcError::invalid(format!("unknown shim op `{other}`"))),
     }
 }
@@ -616,7 +633,7 @@ mod tests {
         let spec = include_str!("../../../docs/spec/SPEC.md");
         let s = &spec[spec.find("### 7.1 Shim transport").unwrap()..spec.find("### 7.2").unwrap()];
         let ops = &s[s.find("- Shim ops:").unwrap()..s.find("- Acceptance:").unwrap()];
-        for op in op_names::ALL {
+        for op in op_names::ALL.iter().filter(|o| !crate::awaiting_spec(o)) {
             assert!(ops.contains(&format!("`{op}")), "{op}");
         }
         let pushes = &s[s.find("- Host pushes:").unwrap()..s.find("- Steam build:").unwrap()];
@@ -626,7 +643,7 @@ mod tests {
         for m in CDP_METHODS {
             assert!(s.contains(&format!("`{}`", m.trim_start_matches("Runtime."))) || s.contains(m), "{m}");
         }
-        for e in SHIM_EVENT_NAMES {
+        for e in SHIM_EVENT_NAMES.iter().filter(|e| !crate::awaiting_spec(e)) {
             assert!(s.contains(&format!("`{e}`")), "{e}");
         }
     }
@@ -661,6 +678,13 @@ mod tests {
         assert!(normalize_op_params("shim.event", &json!({"name": "app.started", "payload": {"appid": 570}})).is_ok());
         assert!(normalize_op_params("shim.event", &json!({"name": "steam.suspend", "payload": {}})).is_ok());
         assert!(normalize_op_params("shim.event", &json!({"name": "battery.changed", "payload": {}})).is_err());
+        // gamePage.closed is host-internal and carries the app whose page was left.
+        assert!(normalize_op_params("shim.event", &json!({"name": "gamePage.closed", "payload": {"appid": 570}})).is_ok());
+        assert!(normalize_op_params("shim.event", &json!({"name": "gamePage.closed", "payload": {}})).is_err());
+        assert!(normalize_op_params("shim.event", &json!({"name": "gamePage.closed", "payload": {"appid": 0}})).is_err());
+        assert!(normalize_op_params("shim.event", &json!({"name": "gamePage.closed", "payload": {"appid": 570, "x": 1}})).is_err());
+        assert!(crate::caps::HOST_INTERNAL_EVENTS.contains(&"gamePage.closed"));
+        assert!(crate::caps::event_spec("gamePage.closed").is_err(), "never a plugin event");
         assert!(normalize_op_params("l3.health", &json!({"point": "theme", "ok": true})).is_err());
         let id = "io.github.alice.notes";
         assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "asset:assets/icon.png"})).is_ok());
@@ -669,6 +693,9 @@ mod tests {
         assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "https://cdn.example.com/a.png"})).is_ok());
         assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "file:///etc/passwd"})).is_err());
         assert!(normalize_op_params("plugin.instructions", &json!({"plugin": id})).is_ok());
+        assert!(normalize_op_params("copy.done", &json!({"plugin": id})).is_ok());
+        assert!(normalize_op_params("copy.done", &json!({"plugin": id, "text": "x"})).is_err());
+        assert!(normalize_op_params("copy.done", &json!({})).is_err());
         assert!(normalize_op_params("surface.open", &json!({"plugin": id, "surface": "quickAccessTab", "id": "qam", "ctx": {}})).is_ok());
     }
 

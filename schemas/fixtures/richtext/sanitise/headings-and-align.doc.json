@@ -1,0 +1,105 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "One",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Two",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Three",
+          "t": "text"
+        }
+      ],
+      "level": 2,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Four",
+          "t": "text"
+        }
+      ],
+      "level": 2,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Five",
+          "t": "text"
+        }
+      ],
+      "level": 3,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Six",
+          "t": "text"
+        }
+      ],
+      "level": 3,
+      "t": "h"
+    },
+    {
+      "align": "center",
+      "inl": [
+        {
+          "s": "Centred",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "align": "right",
+      "inl": [
+        {
+          "s": "Right",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "align": "justify",
+      "inl": [
+        {
+          "s": "Justified heading",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Not a kept alignment",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

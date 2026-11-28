@@ -12,7 +12,7 @@
 //       }
 //   }
 //
-// Mutants of the delivered fixtures (test/fixtures/delivered) come from a seeded generator
+// Mutants of the delivered fixtures (schemas/fixtures/ui-trees/delivered) come from a seeded generator
 // (SEED=<n> to vary it), so runs are reproducible. Exit status 1 on any verdict disagreement.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -34,11 +34,11 @@ const { checkDeliveredTree } = await import(pathToFileURL(tmp).href);
 let seed = Number(process.env.SEED ?? 0x9e3779b9) >>> 0;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 const pick = (a) => a[Math.floor(rnd() * a.length)];
-const dir = join(root, "test/fixtures/delivered");
+const dir = join(root, "../../schemas/fixtures/ui-trees/delivered");
 const bases = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
 const TYPES = ["panel", "section", "row", "column", "text", "image", "divider", "spacer", "progress", "badge", "button", "toggle", "slider", "select", "textField", "list", "listItem", "tabs", "code", "callout", "instructions", "setting", "video", "richText", "mediaGallery", "card", "chips", "skeleton", "tags", "field"];
-const VALUES = [null, 0, 1, -1, 2.5, 4097, true, false, "", "x", "h:1", "h:01", "neutral", "start", [], {}, ["a"], { title: "t", body: "b" }, "x".repeat(4100), "x".repeat(4300), "data:image/png;base64,AAAA", `data-sha256:${"a".repeat(64)}`, `data-sha256:${"A".repeat(64)}`, "https://cdn.example.com/a.png", "https://cdn.example.com:8443/a.png", "asset:a.png", "asset:../a.png", { v: 1, blocks: [] }, { v: 2, blocks: [] }];
-const PROPS = ["key", "text", "label", "value", "onClick", "onChange", "src", "alt", "doc", "chunk", "clamp", "date", "number", "html", "children", "tone", "variant", "items", "options", "details", "actions", "focusStop", "secret", "poster", "sources", "dash", "size", "width", "aspect", "zzz"];
+const VALUES = [null, 0, 1, -1, 2.5, 4097, true, false, "", "x", "h:1", "h:01", "neutral", "start", "toggle", "slider", "select", "text", [], {}, ["a"], [{ value: "x", label: "X" }], { title: "t", body: "b" }, "x".repeat(4100), "x".repeat(4300), "data:image/png;base64,AAAA", `data-sha256:${"a".repeat(64)}`, `data-sha256:${"A".repeat(64)}`, "https://cdn.example.com/a.png", "https://cdn.example.com:8443/a.png", "asset:a.png", "asset:../a.png", { v: 1, blocks: [] }, { v: 2, blocks: [] }];
+const PROPS = ["key", "text", "label", "value", "onClick", "onChange", "src", "alt", "doc", "chunk", "clamp", "date", "number", "html", "children", "tone", "variant", "items", "options", "details", "actions", "focusStop", "secret", "poster", "sources", "dash", "size", "width", "aspect", "control", "homeOnly", "min", "max", "step", "zzz"];
 
 function nodes(t, out = []) {
   if (t && typeof t === "object" && !Array.isArray(t)) {

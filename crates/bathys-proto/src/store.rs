@@ -25,6 +25,35 @@ pub const CATALOG_VERSION: u32 = 1;
 /// Length of `rollout.installSeed` in bytes (64 hex characters).
 pub const INSTALL_SEED_BYTES: usize = 32;
 
+/// File types a package may hold under `assets/` (§3.1): images (png, jpg, jpeg, webp), json,
+/// cube (3D LUT) and txt. Anything else there (a ReShade `.fx`, a script, an archive) refuses the
+/// package.
+pub const ASSET_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "json", "cube", "txt"];
+
+/// Most bytes all files under `assets/` may hold together (§3.1).
+pub const MAX_ASSETS_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Check the `assets/` part of a package's file list (§3.1): every regular file under `assets/`
+/// has one of [`ASSET_EXTENSIONS`] (compared exactly), and their sizes add up to at most
+/// [`MAX_ASSETS_BYTES`]. `files` are `(path, size)` of the package's regular files, paths as in
+/// the archive without a leading `./`. Returns the first problem.
+pub fn check_package_assets<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Result<(), String> {
+    let mut total: u64 = 0;
+    for (path, size) in files {
+        let Some(rest) = path.strip_prefix("assets/") else { continue };
+        let ext = rest.rsplit_once('.').filter(|(stem, _)| !stem.is_empty() && !stem.ends_with('/'));
+        match ext {
+            Some((_, ext)) if ASSET_EXTENSIONS.contains(&ext) => {}
+            _ => return Err(format!("`{path}`: files under assets/ must end in .{} (§3.1)", ASSET_EXTENSIONS.join(", ."))),
+        }
+        total = total.saturating_add(size);
+        if total > MAX_ASSETS_BYTES {
+            return Err(format!("assets/ holds more than {} MiB", MAX_ASSETS_BYTES / (1024 * 1024)));
+        }
+    }
+    Ok(())
+}
+
 /// `packages/<id>/<id>-<version>.bpk`.
 pub fn package_target(id: &PluginId, version: &Version) -> String {
     format!("packages/{id}/{id}-{version}.bpk")
@@ -245,6 +274,7 @@ pub enum RevocationAction {
 
 /// One revocation: `{"id", "versions": "<semver range>", "reason", "action"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Revocation {
     /// Plugin id.
     pub id: PluginId,
@@ -264,14 +294,109 @@ impl Revocation {
     }
 }
 
-/// `targets/index/revocations.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Longest revocation `reason`, in characters.
+pub const MAX_REVOCATION_REASON_CHARS: usize = 300;
+
+/// Is `s` a Hw1 `ProviderName` (`^[a-z0-9][a-z0-9-]{0,31}$`, `schemas/hw1.xml`)?
+pub fn is_provider_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=32).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// One `providers` entry of `revocations.json`: hostd refuses Hw1 provider `name` at versions in
+/// `versions` (§4 Revocation, §11.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderRevocation {
+    /// The provider's `ProviderName` ([`is_provider_name`]), compared exactly.
+    pub name: String,
+    /// `ProviderVersion` range.
+    pub versions: VersionReq,
+    /// Shown on the removal card.
+    pub reason: String,
+}
+
+impl ProviderRevocation {
+    /// Does this entry refuse `name`@`version`? Pre-releases inside the range are covered too.
+    pub fn covers(&self, name: &str, version: &Version) -> bool {
+        self.name == name && range_contains(&self.versions, version)
+    }
+}
+
+/// `targets/index/revocations.json` (§9.1): plugin versions to disable or uninstall, and Hw1
+/// provider versions hostd refuses. Decoding is strict ([`Revocations::validate`]): a list the
+/// client cannot read must not silently revoke less.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Revocations {
     /// Revoked versions.
     pub revoked: Vec<Revocation>,
+    /// Refused provider versions (absent when there are none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<ProviderRevocation>,
+}
+
+impl<'de> Deserialize<'de> for Revocations {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            revoked: Vec<Revocation>,
+            #[serde(default)]
+            providers: Vec<ProviderRevocation>,
+        }
+        let m = <serde_json::Map<String, serde_json::Value> as Deserialize>::deserialize(d)?;
+        let raw: Raw = serde_json::from_value(serde_json::Value::Object(m)).map_err(serde::de::Error::custom)?;
+        let r = Revocations { revoked: raw.revoked, providers: raw.providers };
+        r.validate().map_err(serde::de::Error::custom)?;
+        Ok(r)
+    }
+}
+
+fn check_reason(at: &str, r: &str) -> Result<(), String> {
+    if r.trim().is_empty() {
+        return Err(format!("{at}.reason is blank"));
+    }
+    if r.chars().count() > MAX_REVOCATION_REASON_CHARS {
+        return Err(format!("{at}.reason is longer than {MAX_REVOCATION_REASON_CHARS} characters"));
+    }
+    if crate::rules::has_control(r) {
+        return Err(format!("{at}.reason holds control characters"));
+    }
+    Ok(())
 }
 
 impl Revocations {
+    /// Parse and check `revocations.json`.
+    pub fn parse(bytes: &[u8]) -> Result<Revocations, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "revocations.json: not UTF-8".to_owned())?;
+        if let Some(dup) = crate::strict::find_duplicate_key(text).map_err(|e| format!("revocations.json: {e}"))? {
+            return Err(format!("revocations.json: member `{}` appears twice", dup.pointer));
+        }
+        serde_json::from_str(text).map_err(|e| format!("revocations.json: {e}"))
+    }
+
+    /// The rules the types do not carry: every `reason` is 1–300 characters without control
+    /// characters and not blank; every provider `name` is a `ProviderName`.
+    pub fn validate(&self) -> Result<(), String> {
+        for (i, r) in self.revoked.iter().enumerate() {
+            check_reason(&format!("revoked[{i}]"), &r.reason)?;
+        }
+        for (i, p) in self.providers.iter().enumerate() {
+            if !is_provider_name(&p.name) {
+                return Err(format!("providers[{i}].name must match ^[a-z0-9][a-z0-9-]{{0,31}}$"));
+            }
+            check_reason(&format!("providers[{i}]"), &p.reason)?;
+        }
+        Ok(())
+    }
+
+    /// The entry refusing provider `name`@`version`, if any.
+    pub fn find_provider(&self, name: &str, version: &Version) -> Option<&ProviderRevocation> {
+        self.providers.iter().find(|p| p.covers(name, version))
+    }
+
     /// The strongest revocation covering `id`@`version` (`uninstall` beats `disable`).
     pub fn find(&self, id: &str, version: &Version) -> Option<&Revocation> {
         self.revoked.iter().filter(|r| r.covers(id, version)).max_by_key(|r| r.action)

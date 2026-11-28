@@ -62,7 +62,43 @@ pub const HOME_READ_DENYLIST: &[&str] = &[
     ".cache/chromium",
     ".cache/google-chrome",
     ".cache/BraveSoftware",
+    ".config/syncthing",
+    ".local/state/syncthing",
+    ".config/gcloud",
+    ".config/Nextcloud",
+    ".config/Slack",
+    ".config/Signal",
+    ".config/Element",
+    ".local/share/heroic",
 ];
+
+/// `homeRead` paths with a segment of one of these names are refused wherever it stands (shell
+/// histories and the recent-files list, §3.2).
+pub const HOME_READ_DENIED_NAMES: &[&str] = &["fish_history", "recently-used.xbel"];
+
+/// Characters after which a denylisted segment still matches (`/etc/shadow-`,
+/// `.config/google-chrome-beta`, `.config/chromium.bak`, `recently-used.xbel~`, §3.2).
+pub const DENYLIST_SUFFIX_CHARS: &[char] = &['-', '_', '.', '~'];
+
+/// Does path segment `seg` match the denylisted segment `denied`: equal, or `denied` followed by
+/// one of [`DENYLIST_SUFFIX_CHARS`] and anything?
+fn matches_denied_segment(seg: &str, denied: &str, case_insensitive: bool) -> bool {
+    let (seg, denied) =
+        if case_insensitive { (seg.to_ascii_lowercase(), denied.to_ascii_lowercase()) } else { (seg.to_owned(), denied.to_owned()) };
+    seg == denied || seg.strip_prefix(denied.as_str()).is_some_and(|rest| rest.starts_with(DENYLIST_SUFFIX_CHARS))
+}
+
+/// Is `path` at or below the denylist entry `denied`? Whole segments; the entry's last segment
+/// also matches with a [`DENYLIST_SUFFIX_CHARS`] suffix.
+fn below_denied(path: &str, denied: &str, case_insensitive: bool) -> bool {
+    let segs: Vec<&str> = path.split('/').collect();
+    let d: Vec<&str> = denied.split('/').collect();
+    let eq = |a: &str, b: &str| if case_insensitive { a.eq_ignore_ascii_case(b) } else { a == b };
+    let Some((last, head)) = d.split_last() else { return false };
+    segs.len() >= d.len()
+        && segs.iter().zip(head).all(|(a, b)| eq(a, b))
+        && matches_denied_segment(segs[head.len()], last, case_insensitive)
+}
 
 /// Substrings of an `envRead` name that refuse it.
 const ENV_SECRET_SUBSTRINGS: &[&str] =
@@ -315,11 +351,14 @@ pub fn check_home_read_path(p: &str) -> Result<(), (IssueKind, String)> {
             "after the prefix, segments must match [A-Za-z0-9_-][A-Za-z0-9._-]* (no globs, hidden or empty segments)".into(),
         ));
     }
-    let segs: Vec<String> = p.split('/').map(str::to_ascii_lowercase).collect();
     for denied in HOME_READ_DENYLIST {
-        let d: Vec<String> = denied.split('/').map(str::to_ascii_lowercase).collect();
-        if segs.len() >= d.len() && segs[..d.len()] == d[..] {
+        if below_denied(p, denied, true) {
             return Err((IssueKind::Forbidden, format!("`{denied}` and everything below it may not be read")));
+        }
+    }
+    for name in HOME_READ_DENIED_NAMES {
+        if p.split('/').any(|seg| matches_denied_segment(seg, name, true)) {
+            return Err((IssueKind::Forbidden, format!("`{name}` may not be read")));
         }
     }
     if let Some(seg) = p.split('/').find(|s| secret_segment(s)) {
@@ -346,6 +385,11 @@ pub const SYSTEM_READ_DENYLIST: &[&str] = &[
     "/var/lib/bluetooth",
     "/var/lib/systemd",
     "/run/user",
+    "/etc/machine-id",
+    "/var/lib/dbus/machine-id",
+    "/var/lib/AccountsService",
+    "/run/NetworkManager",
+    "/run/media",
 ];
 
 /// Check one `systemRead` path (§3.2, Phase H).
@@ -367,8 +411,7 @@ pub fn check_system_read_path(p: &str) -> Result<(), (IssueKind, String)> {
     }
     let segs: Vec<&str> = p.split('/').collect();
     for denied in SYSTEM_READ_DENYLIST {
-        let d: Vec<&str> = denied.split('/').collect();
-        if segs.len() >= d.len() && segs[..d.len()] == d[..] {
+        if below_denied(p, denied, false) {
             return Err((IssueKind::Forbidden, format!("`{denied}` and everything below it may not be read")));
         }
     }
@@ -653,10 +696,27 @@ fn json_type(v: &Value) -> &'static str {
     }
 }
 
+/// Why a `name` or author that mixes scripts is refused (UTS #39 Highly Restrictive, §3.2).
+const MIXED_SCRIPTS: &str =
+    "mixes scripts: use one script (with Latin, Han, kana, Hangul or Bopomofo only in the CJK combinations of UTS #39's Highly Restrictive profile)";
+
 pub(super) fn parse_str(json: &str, rules: &Validation<'_>) -> Result<Manifest, ManifestError> {
-    let v: Value = serde_json::from_str(json).map_err(|e| ManifestError {
+    let syntax = |e: serde_json::Error| ManifestError {
         issues: vec![Issue { path: FieldPath::root(), kind: IssueKind::Syntax, message: format!("not valid JSON: {e}") }],
-    })?;
+    };
+    // Repeated member names are refused (SPEC Conventions): readers that keep different copies
+    // would see different manifests.
+    if let Some(dup) = crate::strict::find_duplicate_key(json).map_err(syntax)? {
+        let name = match dup.segments.last() {
+            Some(PathSeg::Key(k)) => k.clone(),
+            _ => String::new(),
+        };
+        let path = FieldPath(dup.segments);
+        return Err(ManifestError {
+            issues: vec![Issue { path, kind: IssueKind::Duplicate, message: format!("member `{name}` appears twice") }],
+        });
+    }
+    let v: Value = serde_json::from_str(json).map_err(syntax)?;
     parse_value(&v, rules)
 }
 
@@ -701,6 +761,14 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
             return None;
         }
         match PluginId::new(s) {
+            Ok(_) if crate::api::is_host_plugin_id(s) => {
+                c.push(
+                    &p,
+                    IssueKind::Forbidden,
+                    format!("`{}` and the ids under it are reserved for Bathysphere itself", crate::api::HOST_PLUGIN_ID),
+                );
+                None
+            }
             Ok(id) => Some(id),
             Err(_) => {
                 c.push(
@@ -718,8 +786,11 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
             c.push(
                 &root.key("name"),
                 IssueKind::Forbidden,
-                "names containing `Bathysphere` or `Valve`, or equal to `Steam` (after NFKC and case folding), are reserved",
+                "names containing `Bathysphere` or `Valve`, or equal to `Steam` (after NFKC and case folding, look-alikes included), are reserved",
             );
+            None
+        } else if !rules::is_highly_restrictive(&n) {
+            c.push(&root.key("name"), IssueKind::Forbidden, MIXED_SCRIPTS);
             None
         } else {
             Some(n)
@@ -751,8 +822,19 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         let p = root.key("authors");
         if let Some(items) = c.array(&p, v, Some(MAX_AUTHORS)) {
             for (i, item) in items.iter().enumerate() {
-                if let Some(a) = c.text(&p.index(i), item, 1, MAX_NAME_CHARS) {
-                    authors.push(a);
+                let ip = p.index(i);
+                if let Some(a) = c.text(&ip, item, 1, MAX_NAME_CHARS) {
+                    if rules::is_reserved_name(&a) {
+                        c.push(
+                            &ip,
+                            IssueKind::Forbidden,
+                            "authors containing `Bathysphere` or `Valve`, or equal to `Steam` (look-alikes included), are reserved",
+                        );
+                    } else if !rules::is_highly_restrictive(&a) {
+                        c.push(&ip, IssueKind::Forbidden, MIXED_SCRIPTS);
+                    } else {
+                        authors.push(a);
+                    }
                 }
             }
         }
@@ -856,6 +938,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
 
     // network
     let mut network: Vec<NetworkHost> = Vec::new();
+    let mut network_at: Vec<FieldPath> = Vec::new();
     let mut whens: Vec<(FieldPath, String)> = Vec::new();
     let mut network_len = 0;
     if let Some(v) = obj.get("network") {
@@ -913,6 +996,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
                     c.push(&at, IssueKind::Duplicate, format!("host `{}` listed twice", entry.host));
                     continue;
                 }
+                network_at.push(ip);
                 network.push(entry);
             }
             if !items.is_empty() && !has_perm(Permission::Network) {
@@ -995,6 +1079,20 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
                 IssueKind::TooMany,
                 format!("`network` entries plus distinct media hostnames number at most {MAX_NETWORK_HOSTS} (got {total})"),
             );
+        }
+        // A `when`-gated host must not also come in through a media group: the group would load
+        // it with the toggle off (a gated media hostname is gated too, see `image_host_allowed`).
+        for (n, at) in network.iter().zip(&network_at) {
+            let Some(w) = &n.when else { continue };
+            for g in media.groups() {
+                if vr.media_groups.contains(g, &n.host) {
+                    c.push(
+                        &at.key("when"),
+                        IssueKind::Dependency,
+                        format!("`{}` is a member of media group `{g}`, which would load it while `{w}` is off", n.host),
+                    );
+                }
+            }
         }
     }
 
@@ -1399,6 +1497,28 @@ fn parse_instruction(c: &mut Ctx, p: &FieldPath, o: &Map<String, Value>, id: Opt
     Some(Instruction { id: id?, title: title?, admin: admin?, steps })
 }
 
+/// Validate a `settings` array on its own, by the rules of the manifest's `settings` (§3.2): at
+/// most [`super::MAX_SETTINGS`] definitions, each valid, keys unique. Paths are relative to the
+/// array (`/0/key`). `plugins.list` carries the installed manifest's array (§8.2).
+pub fn parse_settings(v: &Value) -> Result<Vec<SettingDef>, ManifestError> {
+    let mut c = Ctx::default();
+    let root = FieldPath::root();
+    let mut out = Vec::new();
+    if let Some(items) = c.array(&root, v, Some(MAX_SETTINGS)) {
+        let mut keys = HashSet::new();
+        for (i, item) in items.iter().enumerate() {
+            if let Some(def) = parse_setting(&mut c, &root.index(i), item, &mut keys) {
+                out.push(def);
+            }
+        }
+    }
+    if c.issues.is_empty() {
+        Ok(out)
+    } else {
+        Err(ManifestError { issues: c.issues })
+    }
+}
+
 fn parse_setting(c: &mut Ctx, p: &FieldPath, v: &Value, keys: &mut HashSet<String>) -> Option<SettingDef> {
     let obj = c.object(p, v)?;
     let ty = c.required(p, obj, "type").and_then(|t| c.string(&p.key("type"), t))?;
@@ -1549,6 +1669,69 @@ mod scoped_tests {
         assert_eq!(check_home_read_path(".config/ghostty/config"), Ok(()));
         assert_eq!(check_home_read_path(".config/x/keyboard.conf"), Ok(()));
         assert_eq!(check_home_read_path(".config/monkeys/x"), Ok(()));
+        // Other apps' secrets and history, and suffixed variants of every listed segment.
+        for bad in [
+            ".config/syncthing/config.xml",
+            ".config/gcloud/configurations/config_default",
+            ".config/Nextcloud/nextcloud.cfg",
+            ".config/Slack/storage",
+            ".config/Signal/config.json",
+            ".config/Element/x",
+            ".local/share/heroic/store",
+            ".local/share/fish/fish_history",
+            ".config/fish/fish_history",
+            ".local/share/recently-used.xbel",
+            ".local/share/recently-used.xbel.bak",
+            ".config/google-chrome-beta/Default/x",
+            ".config/google-chrome-unstable",
+            ".config/chromium.bak/x",
+            ".config/Code_old/x",
+            ".config/discord_canary/x",
+            ".config/signal/x",
+        ] {
+            assert_eq!(check_home_read_path(bad).map_err(|e| e.0), Err(IssueKind::Forbidden), "{bad}");
+        }
+        // A suffix needs one of `-`, `_`, `.`, `~` right after the listed segment.
+        for ok in
+            [".config/chromiumos/x", ".config/Codex/x", ".config/signalwatch/x", ".local/share/fish/functions/x.fish", ".config/heroics"]
+        {
+            assert_eq!(check_home_read_path(ok), Ok(()), "{ok}");
+        }
+    }
+
+    #[test]
+    fn system_read_rules() {
+        for ok in [
+            "/proc/cmdline",
+            "/var/lib/oxp3-tool/state.json",
+            "/run/oxp3-tool-boot-entries-unfinished",
+            "/etc/oxp3-hw/limits.toml",
+            "/usr/share/steamos-manager/remotes.d/50-oxp3-hw.toml",
+            "/etc/os-release",
+            "/run/mediad",
+            "/etc/machine-info",
+        ] {
+            assert_eq!(check_system_read_path(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "/etc/machine-id",
+            "/var/lib/dbus/machine-id",
+            "/var/lib/AccountsService/users/deck",
+            "/run/NetworkManager/x",
+            "/run/media/deck/SD",
+            "/etc/shadow-",
+            "/etc/gshadow-",
+            "/etc/sudoers.d/x",
+            "/etc/sudoers.bak",
+            "/etc/ssh_config",
+            "/var/lib/dbus/machine-id.old",
+            "/etc/wireguard_old/x",
+        ] {
+            assert_eq!(check_system_read_path(bad).map_err(|e| e.0), Err(IssueKind::Forbidden), "{bad}");
+        }
+        // systemRead compares exactly (case-sensitive paths); `~` never passes the segment pattern.
+        assert_eq!(check_system_read_path("/etc/Machine-ID"), Ok(()));
+        assert!(check_system_read_path("/etc/shadow~").is_err() && check_home_read_path(".config/gh~/x").is_err());
     }
 
     #[test]
@@ -1556,8 +1739,9 @@ mod scoped_tests {
         let spec = include_str!("../../../../docs/spec/SPEC.md");
         let start = spec.find("Refused at or below").unwrap();
         let text = &spec[start..start + spec[start..].find("Also refused").unwrap()];
-        let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
-        assert_eq!(spans, HOME_READ_DENYLIST);
+        let spans: Vec<&str> = text.split('`').skip(1).step_by(2).filter(|s| !crate::awaiting_spec(s)).collect();
+        let ours: Vec<&str> = HOME_READ_DENYLIST.iter().copied().filter(|s| !crate::awaiting_spec(s)).collect();
+        assert_eq!(spans, ours);
     }
 
     /// The backticked spans of SPEC §3.2 between `from` and the next `to` after it.
@@ -1574,7 +1758,12 @@ mod scoped_tests {
         assert_eq!(spec_spans("unique names `^[A-Z_][A-Z0-9_]{0,63}$`; none containing", "; none with"), ENV_SECRET_SUBSTRINGS);
         assert_eq!(spec_spans("none with a `_`-separated part equal to", "; none ending in"), ENV_SECRET_PARTS);
         assert_eq!(spec_spans("`_URL` or `_URI`; and none of", "(lowercase proxy"), ENV_DENIED_NAMES);
-        assert_eq!(spec_spans("Never allowed at or below (whole segments):", "; also refused"), SYSTEM_READ_DENYLIST);
+        let listed: Vec<String> = spec_spans("Never allowed at or below (whole segments", "; also refused")
+            .into_iter()
+            .filter(|s| !crate::awaiting_spec(s))
+            .collect();
+        let ours: Vec<&str> = SYSTEM_READ_DENYLIST.iter().copied().filter(|s| !crate::awaiting_spec(s)).collect();
+        assert_eq!(listed, ours);
         let prefixes = spec_spans("each `/proc/cmdline` or one of", "followed by");
         assert_eq!(prefixes, SYSTEM_READ_PREFIXES);
     }

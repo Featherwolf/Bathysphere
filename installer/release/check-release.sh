@@ -212,6 +212,9 @@ if [ -n "$SRC_COMMIT" ]; then
 fi
 
 # --- layout -------------------------------------------------------------------------------------
+# A dirty build (SOURCE-NOTE) holds files that need not match the source tarball.
+DIRTY=0
+[ -f "$R/SOURCE-NOTE" ] && DIRTY=1
 need_file() { # <path> <mode string>
   local m
   m="$(mode_of "$1")"
@@ -240,10 +243,27 @@ only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay
 only share "share/" bathysphere
 only share/bathysphere "share/bathysphere/" runtime.wasm media.wasm web shim l3 media-groups.json root.json
 only share/bathysphere/shim "share/bathysphere/shim/" shim.js shim-l3.js
-for p in "$R"/share/bathysphere/l3/*; do
-  [ -e "$p" ] || continue
-  if ! [[ "$(basename "$p")" =~ ^[0-9]{1,12}\.json$ ]] || [ ! -f "$p" ]; then fail "share/bathysphere/l3/ holds $(basename "$p"), not a <clstamp>.json pack"; fi
-  grep -q '"bathysphere.l3-datapack/1"' "$p" || fail "share/bathysphere/l3/$(basename "$p") is not a bathysphere.l3-datapack/1 pack"
+# L3 anchor packs (SPEC §7.3): exactly steamui-webpack.json and steamui-vite.json, each a
+# bathysphere.l3-anchors/1 pack whose id is its file name, the same bytes as
+# packages/shim-l3/anchors/{webpack,vite}.json in the source tarball. Without them L3 (the
+# game-page section and the Quick Access tab) never starts.
+only share/bathysphere/l3 "share/bathysphere/l3/" steamui-webpack.json steamui-vite.json
+for era in webpack vite; do
+  f="share/bathysphere/l3/steamui-$era.json"
+  if [ ! -f "$R/$f" ] || [ -L "$R/$f" ]; then
+    fail "missing $f (the $era anchor pack): L3 would never start on $era Steam builds"
+    continue
+  fi
+  need_file "$f" -rw-r--r--
+  { grep -Eq '"schema": *"bathysphere\.l3-anchors/1"' "$R/$f" && grep -Eq '"id": *"steamui-'"$era"'"' "$R/$f" &&
+    grep -Eq '"bundler": *"'"$era"'"' "$R/$f"; } || fail "$f is not the bathysphere.l3-anchors/1 pack steamui-$era for $era builds"
+  if [ ! -f "$S/packages/shim-l3/anchors/$era.json" ]; then
+    fail "$f: the source tarball has no packages/shim-l3/anchors/$era.json to compare with"
+  elif ! cmp -s "$R/$f" "$S/packages/shim-l3/anchors/$era.json"; then
+    if [ $DIRTY -eq 1 ]; then warn "$f differs from packages/shim-l3/anchors/$era.json in the source tarball (dirty build)"; else fail "$f differs from packages/shim-l3/anchors/$era.json in the source tarball"; fi
+  else
+    ok "$f: the $era anchor pack, as in the source tarball"
+  fi
 done
 [ -f "$R/share/bathysphere/media-groups.json" ] && { grep -q '"bathysphere.media-groups/1"' "$R/share/bathysphere/media-groups.json" || fail "media-groups.json has the wrong schema"; }
 # LICENSES/: the repository's LICENSES/*.txt (from the src tarball) and THIRD-PARTY-NOTICES.txt.
@@ -258,11 +278,11 @@ for f in runtime.wasm media.wasm; do
   [ "$(od -An -tx1 -N8 "$R/share/bathysphere/$f" 2>/dev/null | tr -d ' ')" = 0061736d01000000 ] || fail "share/bathysphere/$f is not a wasm module"
 done
 [ "$(grep -c '__BATHYS_SHIM_BINDING__' "$R/share/bathysphere/shim/shim.js")" = 1 ] || fail "shim.js does not carry its binding placeholder exactly once"
-[ "$(grep -c '"__BATHYS_L3_BOOT__"' "$R/share/bathysphere/shim/shim-l3.js")" = 1 ] || fail "shim-l3.js does not carry its boot placeholder exactly once"
+# shim-l3.js carries no placeholder: hostd evaluates it to its start function and starts it through
+# the shim's handler (SPEC §7.1), the boot object passed as a value.
+! grep -q '__BATHYS_' "$R/share/bathysphere/shim/shim-l3.js" || fail "shim-l3.js carries a placeholder (an old bundle: hostd starts shim-l3 through the shim's handler)"
 
 # The installer's files (dist-files): present, and the same as in the source tarball.
-DIRTY=0
-[ -f "$R/SOURCE-NOTE" ] && DIRTY=1
 [ -n "$DIST_FILES" ] || DIST_FILES="$S/installer/dist-files"
 declare -A listed=()
 if [ -f "$DIST_FILES" ]; then

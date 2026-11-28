@@ -31,6 +31,7 @@ declare module "playwright" {
     newCDPSession(page: Page): Promise<CDPSession>;
     close(): Promise<void>;
     route(url: string, handler: (route: Route) => Promise<void> | void): Promise<void>;
+    grantPermissions(permissions: string[], o?: { origin?: string }): Promise<void>;
   }
   export interface Browser {
     newContext(o?: { viewport?: { width: number; height: number }; deviceScaleFactor?: number }): Promise<BrowserContext>;

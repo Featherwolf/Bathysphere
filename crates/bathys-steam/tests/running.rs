@@ -16,7 +16,14 @@ fn fake_proc_tree() {
     assert!(!scan.steam_running());
 
     // Steam itself, and its web helper with a Steam app id in its environment (ignored).
-    fake_process(p, 100, "steam", &["/home/deck/.local/share/Steam/ubuntu12_32/steam", "-gamepadui"], Some(&["HOME=/home/deck"]), 10);
+    fake_process(
+        p,
+        100,
+        "steam",
+        &["/home/deck/.local/share/Steam/ubuntu12_32/steam", "-gamepadui"],
+        Some(&["HOME=/home/deck"]),
+        10,
+    );
     fake_process(p, 101, "steamwebhelper", &["./steamwebhelper"], Some(&["SteamAppId=7"]), 11);
     assert!(scan.steam_running());
     assert_eq!(scan.steam_pid(), Some(100));
@@ -27,7 +34,15 @@ fn fake_proc_tree() {
         p,
         200,
         "reaper",
-        &["/home/deck/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch", "AppId=1091500", "--", "/x/steam-launch-wrapper", "--", "/x/game"],
+        &[
+            "/home/deck/.local/share/Steam/ubuntu12_32/reaper",
+            "SteamLaunch",
+            "AppId=1091500",
+            "--",
+            "/x/steam-launch-wrapper",
+            "--",
+            "/x/game",
+        ],
         None,
         500,
     );

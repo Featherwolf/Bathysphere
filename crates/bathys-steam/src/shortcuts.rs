@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::fsutil::{atomic_write, read_bounded};
+use crate::fsutil::{atomic_write, backup_once, read_bounded};
 use crate::vdf::binary::{Document, Map, Value};
 
 /// Launch-option token prefix that marks a shortcut as Bathysphere's.
@@ -51,7 +51,8 @@ pub const LOCAL_APPID_FLAG: u32 = 0x8000_0000;
 pub const SHORTCUT_GAMEID_TYPE: u64 = 0x0200_0000;
 /// Largest `shortcuts.vdf` we read.
 pub const MAX_SHORTCUTS_FILE: u64 = 32 * 1024 * 1024;
-/// File name of the backup written next to `shortcuts.vdf` before each change.
+/// Suffix of the backup next to `shortcuts.vdf`: the file as it was before Bathysphere first
+/// changed it (written once, never replaced; see [`upsert_owned_shortcut`]).
 pub const BACKUP_SUFFIX: &str = ".bathysphere-backup";
 
 /// `crc32(exe + app_name) | 0x80000000`, with `exe` exactly as stored (including quotes).
@@ -75,9 +76,7 @@ pub fn is_shortcut_appid(appid: u32) -> bool {
 /// Quote a path the way Steam stores `Exe` and `StartDir`: `"<path>"`. Paths containing `"`
 /// or NUL, or that are not UTF-8, are rejected.
 pub fn quote_path(p: &Path) -> Result<String> {
-    let s = p
-        .to_str()
-        .ok_or_else(|| Error::InvalidArgument(format!("path is not UTF-8: {}", p.display())))?;
+    let s = p.to_str().ok_or_else(|| Error::InvalidArgument(format!("path is not UTF-8: {}", p.display())))?;
     if s.contains('"') {
         return Err(Error::InvalidArgument(format!("path contains a quote: {s}")));
     }
@@ -244,11 +243,8 @@ impl ShortcutSpec {
     }
 
     fn launch_options_with_token(&self) -> String {
-        let base: Vec<&str> = self
-            .launch_options
-            .split_whitespace()
-            .filter(|t| !t.starts_with(OWNER_TOKEN_PREFIX))
-            .collect();
+        let base: Vec<&str> =
+            self.launch_options.split_whitespace().filter(|t| !t.starts_with(OWNER_TOKEN_PREFIX)).collect();
         let mut s = base.join(" ");
         if !s.is_empty() {
             s.push(' ');
@@ -381,7 +377,8 @@ impl ShortcutsFile {
         }
 
         let existing = self.find_owned(&spec.key);
-        let used: Vec<u32> = self.list().iter().filter(|s| s.owner_key.as_deref() != Some(&spec.key)).map(|s| s.appid).collect();
+        let used: Vec<u32> =
+            self.list().iter().filter(|s| s.owner_key.as_deref() != Some(&spec.key)).map(|s| s.appid).collect();
         let before = self.doc.clone();
         let map = self.shortcuts_map_mut();
 
@@ -444,7 +441,9 @@ impl ShortcutsFile {
             if entry.get("appid").is_some() {
                 entry.set("appid", Value::Int32(appid as i32));
             } else {
-                entry.entries.insert(0, crate::vdf::binary::Entry { key: b"appid".to_vec(), value: Value::Int32(appid as i32) });
+                entry
+                    .entries
+                    .insert(0, crate::vdf::binary::Entry { key: b"appid".to_vec(), value: Value::Int32(appid as i32) });
             }
         }
         entry.set("AppName", Value::string(&spec.app_name));
@@ -461,10 +460,8 @@ impl ShortcutsFile {
         }
         let tag_map = entry.get_map_mut("tags").expect("ensured");
         for t in &tags {
-            let present = tag_map
-                .entries
-                .iter()
-                .any(|e| e.value.as_string_lossy().is_some_and(|v| v.eq_ignore_ascii_case(t)));
+            let present =
+                tag_map.entries.iter().any(|e| e.value.as_string_lossy().is_some_and(|v| v.eq_ignore_ascii_case(t)));
             if !present {
                 let next = tag_map
                     .entries
@@ -487,9 +484,10 @@ impl ShortcutsFile {
         let target = self.find_owned(key)?;
         let map = self.shortcuts_map_mut();
         map.entries.retain(|e| {
-            let ours = e.value.as_map().is_some_and(|m| {
-                m.get_string("LaunchOptions").and_then(|l| owner_key_of(&l)).as_deref() == Some(key)
-            });
+            let ours = e
+                .value
+                .as_map()
+                .is_some_and(|m| m.get_string("LaunchOptions").and_then(|l| owner_key_of(&l)).as_deref() == Some(key));
             !ours
         });
         Some(target.appid)
@@ -510,7 +508,10 @@ pub struct ShortcutWrite {
     pub changed: bool,
     /// The file.
     pub path: PathBuf,
-    /// Backup of the previous file, if one was written.
+    /// The backup of the file as it was before Bathysphere's first change, when this write
+    /// created it (`None` when there was no file, or a backup was already there: the first one
+    /// is kept, and a file at that path Bathysphere did not make is never replaced). The caller
+    /// records a created backup in the install manifest.
     pub backup: Option<PathBuf>,
     /// Steam was running during the write.
     pub steam_running: bool,
@@ -528,18 +529,22 @@ pub fn backup_path(shortcuts_vdf: &Path) -> PathBuf {
     shortcuts_vdf.with_file_name(name)
 }
 
+/// Write `file` to `path`. Before the first change, the file as it was is copied to
+/// [`backup_path`]; later writes keep that first backup, and nothing is written there when
+/// anything (a file Bathysphere did not make, a directory, or a symlink, which is never followed)
+/// is already at that path. Returns the backup path when this write created it.
 fn write_file(path: &Path, file: &ShortcutsFile) -> Result<Option<PathBuf>> {
     let dir = path.parent().ok_or_else(|| Error::InvalidArgument(format!("{} has no parent", path.display())))?;
     std::fs::create_dir_all(dir).map_err(|e| Error::io("create dir", dir, e))?;
     let backup = backup_path(path);
-    let had_old = path.exists();
-    atomic_write(path, &file.to_bytes(), Some(&backup))?;
-    Ok(had_old.then_some(backup))
+    let created = backup_once(path, &backup)?;
+    atomic_write(path, &file.to_bytes())?;
+    Ok(created.then_some(backup))
 }
 
 /// Load `path`, create or update our shortcut, and write it back atomically (temp file, fsync,
-/// rename) after copying the previous file to [`backup_path`]. Nothing is written if the file
-/// already matches. `steam_running` is reported back with a warning, because Steam may
+/// rename); the first change copies the file as it was to [`backup_path`] (kept from then on).
+/// Nothing is written if the file already matches. `steam_running` is reported back with a warning, because Steam may
 /// overwrite the file with its in-memory copy.
 pub fn upsert_owned_shortcut(path: &Path, spec: &ShortcutSpec, steam_running: bool) -> Result<ShortcutWrite> {
     let mut file = ShortcutsFile::load(path)?;
@@ -596,7 +601,10 @@ mod tests {
         assert_eq!(owner_key_of("--bathys-shortcut=Home"), None);
         assert_eq!(owner_key_of("--bathys-shortcut="), None);
         assert_eq!(owner_key_of("-x --bathys-shortcutx=home"), None);
-        let spec = ShortcutSpec { launch_options: "--mode home --bathys-shortcut=old".into(), ..ShortcutSpec::home("/x/bathys-overlay") };
+        let spec = ShortcutSpec {
+            launch_options: "--mode home --bathys-shortcut=old".into(),
+            ..ShortcutSpec::home("/x/bathys-overlay")
+        };
         assert_eq!(spec.launch_options_with_token(), "--mode home --bathys-shortcut=home");
     }
 }

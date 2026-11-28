@@ -35,8 +35,9 @@ pub use allowlists::{
 };
 pub use instructions::{admin_reason, runs_code, tokenize as shell_tokenize, Token as ShellToken, Unparseable, ADMIN_WORDS, PIPE_SHELLS};
 pub use parse::{
-    check_env_read_name, check_home_read_path, check_system_read_path, check_user_unit, FieldPath, Issue, IssueKind, ManifestError, PathSeg,
-    HOME_READ_DENYLIST, HOME_READ_PREFIXES, MAX_MANIFEST_BYTES, SYSTEM_READ_DENYLIST, SYSTEM_READ_PREFIXES,
+    check_env_read_name, check_home_read_path, check_system_read_path, check_user_unit, parse_settings, FieldPath, Issue, IssueKind,
+    ManifestError, PathSeg, DENYLIST_SUFFIX_CHARS, HOME_READ_DENIED_NAMES, HOME_READ_DENYLIST, HOME_READ_PREFIXES, MAX_MANIFEST_BYTES,
+    SYSTEM_READ_DENYLIST, SYSTEM_READ_PREFIXES,
 };
 pub use permission::{Permission, UnknownPermission, NOT_IN_V1_1};
 
@@ -696,7 +697,40 @@ impl Serialize for MediaSource {
     }
 }
 
-/// `media` (§3.2, §6.4).
+/// Is `s` a media group name (`@` followed by `[a-z0-9-]+`)?
+pub fn is_media_group_name(s: &str) -> bool {
+    s.strip_prefix('@').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+}
+
+impl MediaSource {
+    /// Parse one entry: a group name (`@…`) or an exact public hostname (§3.2).
+    pub fn parse(s: &str) -> Result<MediaSource, String> {
+        if s.starts_with('@') {
+            if is_media_group_name(s) {
+                Ok(MediaSource::Group(s.to_owned()))
+            } else {
+                Err(format!("`{s}` is not a media group name (`@` followed by [a-z0-9-])"))
+            }
+        } else {
+            crate::rules::check_hostname(s).map(|()| MediaSource::Host(s.to_owned())).map_err(|e| format!("`{s}`: {e}"))
+        }
+    }
+}
+
+/// A validating decode: a group name or an exact public hostname. Whether a group exists
+/// depends on the host's `media-groups.json` ([`Manifest::parse_with`] checks that).
+impl<'de> Deserialize<'de> for MediaSource {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        MediaSource::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
+
+/// `media` (§3.2, §6.4). Its `Deserialize` checks the shape rules that need no host data:
+/// only `images` and `video`, at most [`MAX_MEDIA_ENTRIES`] unique entries each, valid entries
+/// ([`MediaSource`]), and only groups in `video` (v1.1). That a hostname needs the `network`
+/// permission, the combined host count and group existence are manifest rules
+/// ([`Manifest::parse`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Media {
     /// Image sources.
@@ -705,6 +739,34 @@ pub struct Media {
     /// Video sources (only `@steam-media` in v1.1).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub video: Vec<MediaSource>,
+}
+
+impl<'de> Deserialize<'de> for Media {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            #[serde(default)]
+            images: Vec<MediaSource>,
+            #[serde(default)]
+            video: Vec<MediaSource>,
+        }
+        let m = <::serde_json::Map<String, Value> as Deserialize>::deserialize(d)?;
+        let raw: Raw = serde_json::from_value(Value::Object(m)).map_err(serde::de::Error::custom)?;
+        for (name, list) in [("images", &raw.images), ("video", &raw.video)] {
+            if list.len() > MAX_MEDIA_ENTRIES {
+                return Err(serde::de::Error::custom(format!("`{name}` has at most {MAX_MEDIA_ENTRIES} entries")));
+            }
+            let mut seen = std::collections::HashSet::new();
+            if let Some(dup) = list.iter().find(|s| !seen.insert(s.as_str())) {
+                return Err(serde::de::Error::custom(format!("`{}` listed twice in `{name}`", dup.as_str())));
+            }
+        }
+        if let Some(h) = raw.video.iter().find(|s| matches!(s, MediaSource::Host(_))) {
+            return Err(serde::de::Error::custom(format!("in v1.1 `video` may contain only groups (`{}`)", h.as_str())));
+        }
+        Ok(Media { images: raw.images, video: raw.video })
+    }
 }
 
 impl Media {
@@ -748,6 +810,22 @@ impl Media {
     /// May a renderer play video from `host`?
     pub fn allows_video_host(&self, host: &str, groups: &MediaGroups) -> bool {
         allows(&self.video, host, groups)
+    }
+}
+
+/// May hostd fetch an image from `host` for this plugin right now (§3.2, §6.4)? The host must be
+/// on `media.images` (directly or through a listed group), and a hostname that is also a `when`
+/// network entry loads only while that toggle is true in `settings` (otherwise the renderer draws
+/// the placeholder). A manifest cannot gate a host that one of its media groups contains (it is
+/// refused at parse), so a group member is never gated.
+pub fn image_host_allowed(m: &Manifest, groups: &MediaGroups, settings: &Map<String, Value>, host: &str) -> bool {
+    if !m.media.allows_image_host(host, groups) {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
+    match m.network.iter().find(|n| n.host == host).and_then(|n| n.when.as_deref()) {
+        Some(toggle) => settings.get(toggle) == Some(&Value::Bool(true)),
+        None => true,
     }
 }
 
@@ -1240,6 +1318,23 @@ pub enum SettingDef {
         /// Initial value.
         default: String,
     },
+}
+
+/// Decodes one definition by the manifest rules (§3.2), so a `SettingDef` read from another
+/// message (`plugins.list`) is always valid.
+impl<'de> Deserialize<'de> for SettingDef {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        let mut defs = parse_settings(&Value::Array(vec![v])).map_err(serde::de::Error::custom)?;
+        defs.pop().ok_or_else(|| serde::de::Error::custom("no setting definition"))
+    }
+}
+
+/// `deserialize_with` for a whole `settings` array ([`parse_settings`]: the count and key
+/// uniqueness too).
+pub fn deserialize_settings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SettingDef>, D::Error> {
+    let v = Value::deserialize(d)?;
+    parse_settings(&v).map_err(serde::de::Error::custom)
 }
 
 fn ser_num<S: Serializer>(n: &f64, s: S) -> Result<S::Ok, S::Error> {

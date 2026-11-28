@@ -6,7 +6,7 @@ import { DashError, fillTemplate, parseDurationSec } from "../src/dash.js";
 import { checkDeliveredTree } from "../src/gate.js";
 import { blockLen, groupBlocks, splitBlock } from "../src/richtext.js";
 import type { Block } from "../src/nodes.js";
-import { codeBanners } from "../src/shell.js";
+import { adminReason, codeBanners } from "../src/shell.js";
 import { charLength, utf8Length } from "../src/text.js";
 import { stepValue } from "../src/views.js";
 
@@ -93,6 +93,67 @@ describe("gate: delivered-only rules", () => {
     assert.equal(checkDeliveredTree(p({ type: "richText", chunk: 50, doc }))?.code, "invalid-prop", "chunk 0 or 80..2000");
     assert.equal(checkDeliveredTree(p({ type: "richText", chunk: 1100, doc: { v: 1, blocks: [{ t: "p", inl: [{ t: "a", href: "http://x.example.com/", inl: [] }] }] } }))?.pointer, "/children/0/doc/blocks/0/inl/0/href");
   });
+  test("setting: the expanded node follows its control's rules; the bare node stays valid", () => {
+    const toggle = { type: "setting", key: "sync", label: "Sync", control: "toggle", value: true, homeOnly: true };
+    const slider = { type: "setting", key: "size", label: "Size", control: "slider", value: 14, min: 10, max: 24, step: 1 };
+    const select = { type: "setting", key: "mode", label: "Mode", control: "select", value: "b", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] };
+    const text = { type: "setting", key: "name", label: "Name", control: "text", value: "Deck" };
+    assert.equal(checkDeliveredTree(p(toggle, slider, select, text, { type: "setting", key: "old" })), null);
+    const at = (n: object): { pointer: string; code: string } | null => {
+      const e = checkDeliveredTree(p(n));
+      return e && { pointer: e.pointer, code: e.code };
+    };
+    assert.deepEqual(at({ ...toggle, value: "yes" }), { pointer: "/children/0/value", code: "invalid-prop" });
+    assert.deepEqual(at({ ...slider, value: 30 }), { pointer: "/children/0/value", code: "invalid-prop" });
+    assert.deepEqual(at({ ...slider, max: 10 }), { pointer: "/children/0/max", code: "invalid-prop" });
+    assert.deepEqual(at({ ...select, value: "c" }), { pointer: "/children/0/value", code: "invalid-prop" });
+    assert.deepEqual(at({ ...text, control: "color" }), { pointer: "/children/0/control", code: "invalid-prop" });
+    assert.deepEqual(at({ ...text, label: "" }), { pointer: "/children/0/label", code: "invalid-prop" });
+    assert.deepEqual(at({ ...toggle, min: 0 }), { pointer: "/children/0/min", code: "invalid-prop" });
+    assert.deepEqual(at({ ...slider, homeOnly: true }), { pointer: "/children/0/homeOnly", code: "invalid-prop" });
+    assert.deepEqual(at({ ...select, options: [{ value: "b", label: "B" }, { value: "b", label: "C" }] }), { pointer: "/children/0/options/1/value", code: "invalid-prop" });
+    const { control: _c, ...noControl } = toggle;
+    assert.deepEqual(at(noControl), { pointer: "/children/0/homeOnly", code: "invalid-prop" });
+    const { label: _l, ...noLabel } = text;
+    assert.deepEqual(at(noLabel), { pointer: "/children/0", code: "missing-prop" });
+    const { step: _s, ...noStep } = slider;
+    assert.deepEqual(at(noStep), { pointer: "/children/0", code: "missing-prop" });
+    assert.deepEqual(at({ ...text, secret: true }), { pointer: "/children/0/secret", code: "unknown-prop" });
+  });
+  test("only formatted props get the 128-byte band; doc images count toward the 200 remote images", () => {
+    const band = "a".repeat(4096 + 128);
+    assert.equal(checkDeliveredTree(p({ type: "text", text: band }), ), null);
+    assert.equal(checkDeliveredTree(p({ type: "listItem", label: "l", description: band })), null);
+    assert.equal(checkDeliveredTree(p({ type: "field", label: "l", value: band })), null);
+    assert.deepEqual(checkDeliveredTree(p({ type: "text", text: band + "a" }))?.code, "string-too-long");
+    const over = "a".repeat(4097);
+    for (const [n, ptr] of [
+      [{ type: "button", label: over, onClick: "h:1" }, "/children/0/label"],
+      [{ type: "section", title: over }, "/children/0/title"],
+      [{ type: "select", label: "s", value: "a", onChange: "h:1", options: [{ value: "a", label: over }] }, "/children/0/options/0/label"],
+      [{ type: "setting", key: "t", label: "T", control: "text", value: over }, "/children/0/value"],
+    ] as const) {
+      const e = checkDeliveredTree(p(n));
+      assert.deepEqual(e && { pointer: e.pointer, code: e.code }, { pointer: ptr, code: "string-too-long" }, JSON.stringify(n).slice(0, 60));
+    }
+    const img = (i: number): object => ({ type: "image", src: `https://img.example.com/${i}.png`, alt: "" });
+    const doc = (srcs: string[]): object => ({
+      type: "richText",
+      chunk: 1100,
+      doc: {
+        v: 1,
+        blocks: [
+          ...srcs.map((src) => ({ t: "img", src, alt: "" })),
+          { t: "p", inl: [{ t: "img", src: "https://img.example.com/inline.png", alt: "" }] },
+          { t: "clip", sources: [{ url: "https://video.example.com/c.webm" }], poster: "https://img.example.com/poster.png" },
+        ],
+      },
+    });
+    const kids: object[] = Array.from({ length: 197 }, (_, i) => img(i));
+    assert.equal(checkDeliveredTree(p(...kids, doc(["https://img.example.com/block.png", "https://img.example.com/0.png"]))), null, "200 distinct");
+    const e = checkDeliveredTree(p(...kids, doc(["https://img.example.com/block.png", "https://img.example.com/new.png"])));
+    assert.deepEqual(e && { pointer: e.pointer, code: e.code }, { pointer: "/children/197/doc/blocks/3/poster", code: "too-many-remote-images" });
+  });
   test("an own __proto__ key is an unknown prop, not a prototype", () => {
     const tree = JSON.parse('{"type":"panel","children":[{"type":"spacer","__proto__":{"onClick":"h:1"}}]}');
     assert.deepEqual(checkDeliveredTree(tree)?.pointer, "/children/0/__proto__");
@@ -117,5 +178,26 @@ describe("code banners", () => {
     assert.deepEqual(codeBanners("systemctl --user restart x\nsystemctl restart y"), { admin: true, runsCode: false });
     assert.deepEqual(codeBanners("echo 'unclosed"), { admin: true, runsCode: true });
     assert.deepEqual(codeBanners("upower --dump"), { admin: false, runsCode: false });
+  });
+
+  // bathys_proto::manifest::instructions tests the same cases beyond the shared fixture.
+  test("command words built by expansion, and what is only an argument or a redirect target", () => {
+    for (const [cmd, admin] of [
+      ["$X", true],
+      ["FOO=1 \"$CMD\" x", true],
+      ["FOO=$HOME env", false],
+      ["FOO=1 `x`", true],
+      ["echo `id` `date`", false],
+      ["echo x >$HOME/.profile", false],
+      ["cat < $HOME/x | grep y", false],
+      ["echo x > $HOME/a; $HOME/bin/tool", true],
+      ["flatpak info org.x.App", false],
+      ["flatpak remote-modify --no-gpg-verify x", true],
+      ["machinectl list", false],
+    ] as const) {
+      assert.equal(adminReason(cmd) !== undefined, admin, cmd);
+    }
+    assert.equal(adminReason("flatpak install -y flathub org.x.App"), "it runs `flatpak install` without `--user`");
+    assert.equal(adminReason("X=su; ${X}do true"), "its command word `${X}do` is built by expansion");
   });
 });

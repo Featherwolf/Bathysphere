@@ -86,6 +86,59 @@ test("webpack: react-dom/client is not taken for core.reactDom (notMembers); a c
   assert.equal(res.get("gamePage.containerClass")!.value, rig.value("gamePage.containerClass"));
 });
 
+test("class exports: a subclass exported next to the class is another class (Steam's TextField module)", async () => {
+  // webpack build 7857b7d4's module 50777 exports TextField and `class A extends j extends TextField`;
+  // Vite build eadba96c's TextField chunk exports TextField and a subclass. A subclass reaches the
+  // statics through its prototype chain; only the class that holds them itself is the lookup's value.
+  const p = pack("webpack");
+  const ids = ["renderer.textField", "contextMenu.menuItem"];
+  const rig = webpackRig(p, { subclass: ids });
+  const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
+  for (const id of ids) {
+    const r = res.get(id)!;
+    assert.equal(r.status, "resolved", `${id}: ${r.reason ?? ""}`);
+    assert.equal(r.value, rig.value(id), id);
+  }
+  for (const pt of ["gamePageSection", "quickAccessTab", "libraryContextMenu"]) assert.deepEqual(res.point(pt), { ok: true }, pt);
+  const lk = p.lookups.find((l) => l.id === "renderer.textField") as Lookup & { kind: "export" };
+  const vm = await import("node:vm");
+  const [Base, Sub, Deeper, Shadow] = vm.runInThisContext(`(() => {
+    class TextField { static validateUrl() {} static validateEmail() {} }
+    class Sub extends TextField {}
+    class Deeper extends Sub {}
+    class Shadow extends TextField { static validateUrl() {} }
+    return [TextField, Sub, Deeper, Shadow];
+  })()`) as (new () => object)[];
+  assert.equal(res.exportMatches(lk, Base), true, "the class itself");
+  assert.equal(res.exportMatches(lk, Sub), false, "a subclass");
+  assert.equal(res.exportMatches(lk, Deeper), false, "a subclass of a subclass");
+  assert.equal(res.exportMatches(lk, Shadow), false, "a subclass that redeclares one member only");
+  // notMembers are counted the same way: an inherited one does not exclude the subclass
+  const not = { ...lk, find: { type: "class" as const, members: ["validateUrl"], notMembers: ["validateEmail"] } };
+  assert.equal(res.exportMatches(not, Base), false);
+  assert.equal(res.exportMatches(not, Shadow), true);
+  // a live instance counts inherited members: an instance of a subclass is an instance of the class
+  const node = p.lookups.find((l) => l.id === "nav.focusNode") as Lookup & { kind: "export" };
+  const NodeSub = vm.runInThisContext(`(() => {
+    class Node { constructor() { this.m_rgChildren = []; this.m_Parent = null; this.m_element = null; } AddChild() {} RemoveChild() {} }
+    return class RootNode extends Node {};
+  })()`) as new () => object;
+  assert.equal(res.exportMatches(node, new NodeSub()), true, "an instance of a subclass");
+
+  // Vite: the UI chunk exports the class and a subclass of it
+  const vp = pack("vite");
+  const vlk = vp.lookups.find((l) => l.id === "renderer.textField") as Lookup & { kind: "export" };
+  const src = exportSource(vlk, "renderer_textField");
+  const values: Record<string, unknown> = {};
+  values["renderer_textField"] = vm.runInThisContext(src);
+  values["renderer_textFieldSub"] = vm.runInThisContext(`(B) => class extends B {}`)(values["renderer_textField"]);
+  const sources = { "renderer.textField": src, "renderer.textFieldSub": "class extends renderer_textField {}" };
+  const vres = await resolve(vp, { era: "vite", modules: new ViteRegistry(viteRig(values, sources).env), slicer: slicer(), styleClasses: async () => styles(vp) });
+  const t = vres.get("renderer.textField")!;
+  assert.equal(t.status, "resolved", t.reason ?? "");
+  assert.equal(t.value, values["renderer_textField"]);
+});
+
 test("dependencies: a component `in` a missing module is blocked, and so is everything after it", async () => {
   const lookups = [
     { id: "ui.module", description: "a module holding the marker", kind: "module", eras: ["webpack"], cardinality: "one", find: { strings: ["NoSuchMarkerAnywhere"] } },
@@ -146,8 +199,16 @@ test("vite: chunk discovery, CommonJS wrappers, exports, a lazy chunk is never i
       values[lk.id.replace(/\W/g, "_")] = vmod.runInThisContext(src);
     }
   }
-  // the Quick Access renderer is not exported (Vite keeps it in module scope)
-  const rig = viteRig(values, sources, { unexported: ["qam_browserView"] });
+  // Steam's Vite builds keep the Quick Access renderers in module scope only, so the shipped pack
+  // gives them live reach: they are matched in the live page, with no degraded note
+  for (const id of ["qam.browserView", "qam.embedded"]) {
+    const lk = p.lookups.find((l) => l.id === id)!;
+    assert.equal(lk.kind === "component" && lk.reach, "live", `${id} has live reach in the Vite pack`);
+    const src = componentSource(lk as Lookup & { kind: "component" }, id.replace(/\W/g, "_"));
+    sources[id] = src;
+    values[id.replace(/\W/g, "_")] = vmod.runInThisContext(`(${src})`);
+  }
+  const rig = viteRig(values, sources, { unexported: ["qam_browserView", "qam_embedded"] });
   const reg = new ViteRegistry(rig.env);
   const disc = await reg.discover();
   assert.equal(disc.all.length, 4);
@@ -156,16 +217,33 @@ test("vite: chunk discovery, CommonJS wrappers, exports, a lazy chunk is never i
   assert.equal(res.get("core.react")!.status, "resolved");
   assert.equal(res.get("core.react")!.value, rig.react, "React through the exported CommonJS wrapper");
   assert.equal(res.get("core.reactDom")!.status, "resolved");
-  for (const id of ["renderer.focusable", "renderer.dialogButton", "renderer.modalRoot", "renderer.showModal", "renderer.textField", "qam.embedded", "contextMenu.menuItem"]) {
+  const client = res.get("core.reactDomClient")!;
+  assert.equal(client.status, "resolved", "react-dom/client through its exported CommonJS wrapper");
+  assert.equal(typeof (client.value as { createRoot?: unknown }).createRoot, "function");
+  assert.notEqual(client.value, res.get("core.reactDom")!.value, "react-dom/client is not react-dom");
+  for (const id of ["renderer.focusable", "renderer.dialogButton", "renderer.modalRoot", "renderer.showModal", "renderer.textField", "contextMenu.menuItem"]) {
     const r = res.get(id)!;
     assert.equal(r.status, "resolved", `${id}: ${r.reason ?? ""}`);
     assert.equal(r.value, values[id.replace(/\W/g, "_")], id);
   }
-  const bv = res.get("qam.browserView")!;
+  for (const id of ["qam.browserView", "qam.embedded"]) {
+    const r = res.get(id)!;
+    assert.equal(r.status, "live", id);
+    assert.equal(r.via, "live", id);
+    assert.equal((r.value as (v: unknown) => boolean)(values[id.replace(/\W/g, "_")]), true, id);
+  }
+  assert.deepEqual(res.notes(), [], "nothing degraded with the shipped Vite pack");
+  // a module-reach component that no loaded chunk exports is matched in the live page anyway,
+  // and that is a degraded note
+  const raw = JSON.parse(readFileSync(join(PKG, "anchors/vite.json"), "utf8")) as { lookups: { id: string; reach?: string }[] };
+  for (const l of raw.lookups) if (l.id === "qam.browserView") l.reach = "module";
+  const modPack = validatePack(raw);
+  const resMod = await resolve(modPack, { era: "vite", modules: new ViteRegistry(viteRig(values, sources, { unexported: ["qam_browserView", "qam_embedded"] }).env), slicer: slicer(), styleClasses: async () => styles(modPack) });
+  const bv = resMod.get("qam.browserView")!;
   assert.equal(bv.status, "live");
   assert.equal(bv.via, "live-fallback");
   assert.equal((bv.value as (v: unknown) => boolean)(values["qam_browserView"]), true);
-  assert.deepEqual(res.notes(), ["qam.browserView is matched in the live page"]);
+  assert.deepEqual(resMod.notes(), ["qam.browserView is matched in the live page"]);
   for (const id of ["theme.appDetailsRoot", "theme.qamContainer", "gamePage.containerClass", "theme.gpfocus"]) assert.equal(res.get(id)!.status, "resolved", id);
   assert.ok(!rig.imported.some((u) => u.includes("lazy")), "the lazy chunk was not imported");
   // once the browser has fetched it, it is a loaded chunk

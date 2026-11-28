@@ -1,0 +1,5 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT. The plugin media rules every case in this directory is sanitised with (manifest `media`, §3.2), with the host's built-in media groups (@steam-media).",
+  "images": ["@steam-media", "img.example.com"],
+  "video": ["@steam-media"]
+}

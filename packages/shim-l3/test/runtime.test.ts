@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // shim-l3's own runtime pieces without a browser: the L3 tree preprocessing checked against the
 // headless renderer's stop ids, health reporting, the media cache, and the port to hostd through
-// the real L2 shim (packages/shim's unit-test rig: binding, nonce, attach by injection tag).
+// the real L2 shim (packages/shim's unit-test rig: binding, nonce, the port from the handler).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHeadlessRenderer } from "@bathysphere/renderer/headless";
 import { rig, until } from "../../shim/test/harness";
 import { Health } from "../src/health";
-import { Host, injectionTag, type Port } from "../src/host";
+import { Host, type Port } from "../src/host";
 import { parseBoot, startL3 } from "../src/l3";
 import { isSteamMedia, Media, type BlobApi } from "../src/media";
 import { HOST_LINE_SECRET, HOST_LINE_SETTING, placeholderTree, preprocess } from "../src/render/preprocess";
@@ -140,15 +140,19 @@ test("boot: hostd's boot object is checked strictly", () => {
   assert.deepEqual(parseBoot({ clstamp: "1", bundler: "vite", pack: [1, 2] }), { clstamp: "1", bundler: "vite", packs: [1, 2] });
 });
 
-test("port: shim-l3 attaches to the live L2 shim of its injection only, reports health through it, and stops when replaced", async () => {
+test("port: shim-l3 starts with the port the live L2 shim hands out once, reports health through it, and stops with the shim", async () => {
   const r = rig();
-  r.root["CustomEvent"] = CustomEvent;
-  // no nonce, wrong nonce: inert, nothing sent
-  assert.equal(startL3("__BATHYS_SHIM_NONCE__", {}, { root: r.root }).status, "inert: no nonce");
-  assert.equal(startL3("b".repeat(64), {}, { root: r.root }).status, "inert: no shim for this injection");
+  // no port, or not a port: inert, nothing sent
   const before = r.sent.length;
-  const a = startL3(r.nonce, { clstamp: "1", bundler: "webpack", pack: {} }, { root: r.root });
+  assert.equal(startL3(null, {}, { root: r.root }).status, "inert: no port");
+  assert.equal(startL3({ send() {} }, {}, { root: r.root }).status, "inert: no port");
+  assert.equal(startL3(null, {}, { root: r.root }).pack, null);
+  assert.equal(r.sent.length, before);
+  // what hostd does: start(this.l3port(), boot) on the shim's handler
+  const a = startL3(r.handler.l3port(), { clstamp: "1", bundler: "webpack", pack: {} }, { root: r.root });
   assert.match(a.status, /^bathysphere shim-l3 0\.1\.0: started$/);
+  assert.equal(a.pack, null, "the pack was refused: none taken");
+  assert.equal(r.handler.l3State(), "attached");
   await until(() => r.msgs().slice(before).some((m) => m.op === "l3.health"));
   const health = r.msgs().slice(before).filter((m) => m.op === "l3.health");
   assert.equal(health.length, 1);
@@ -156,21 +160,15 @@ test("port: shim-l3 attaches to the live L2 shim of its injection only, reports 
   assert.equal(health[0]!.p["point"], "resolver");
   assert.equal(health[0]!.p["ok"], false);
   assert.match(String(health[0]!.p["reason"]), /cannot tell Steam's bundler/);
-  // the event detail carries the tag, never the nonce
-  let seen: unknown = null;
-  r.root.addEventListener("bathysphere-shim", (e) => (seen = (e as CustomEvent).detail), { once: true });
-  const b = startL3(r.nonce, "__BATHYS_L3_BOOT__", { root: r.root });
-  assert.equal((seen as { tag: string }).tag, injectionTag(r.nonce));
-  assert.ok(!JSON.stringify(seen).includes(r.nonce));
-  // the second attach closed the first port: the first instance stopped
-  assert.equal(a.l3!.isStopped, true);
-  assert.equal(b.l3!.isStopped, false);
-  await until(() => r.msgs().filter((m) => m.op === "l3.health").length === 2);
-  assert.match(String(r.msgs().filter((m) => m.op === "l3.health")[1]!.p["reason"]), /boot object is missing/);
-  // a new L2 injection replaces the shim: its port closes and shim-l3 stops
+  // a second start in the same injection gets no port: shim-l3 installs once per injection
+  const b = startL3(r.handler.l3port(), "__BATHYS_L3_BOOT__", { root: r.root });
+  assert.equal(b.status, "inert: no port");
+  assert.equal(a.l3!.isStopped, false);
+  // hostd stops the shim (re-injection): its port closes and shim-l3 stops
   r.inject();
-  await until(() => b.l3!.isStopped);
-  assert.equal(b.l3!.isStopped, true);
+  await until(() => a.l3!.isStopped);
+  assert.equal(a.l3!.isStopped, true);
+  assert.equal(r.handler.l3State(), "stopped");
 });
 
 test("host: requests resolve with v and reject with HostError; pushes are dispatched by ev", async () => {

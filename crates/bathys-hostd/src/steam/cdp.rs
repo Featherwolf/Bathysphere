@@ -12,7 +12,10 @@
 //!    id and origin again before each re-injection;
 //! 4. once per listener (Steam start), opens a DevTools WebSocket with
 //!    `Origin: http://example.invalid` and closes it at once (`cdp.originCheck`);
-//! 5. while injected, probes the handler object with `Runtime.getProperties`: a reload or a
+//! 5. after opening the injection's WebSocket and before sending anything on it, checks that the
+//!    far end of the connection is a socket one of the checked owners holds
+//!    ([`listener::peer_held_by`]): the listener could have changed hands since the check;
+//! 6. while injected, probes the handler object with `Runtime.getProperties`: a reload or a
 //!    destroyed execution context makes the `objectId` dead, and the shim is injected again with
 //!    a new binding name and nonce, `Runtime.removeBinding` of the previous name first.
 //!
@@ -22,10 +25,12 @@
 //! each exactly once; hostd replaces them with the JSON strings of the injection's binding name
 //! and nonce (a bundle with another count is refused) and keeps the `objectId` of the handler
 //! object it evaluates to (the shim copies the binding into its closure and deletes the global;
-//! nothing stays on `window`). `shim-l3.js` is evaluated later the same way, with the nonce
-//! (shim-l3 attaches to the live shim through a nonce-checked page event), the L3 boot object
-//! ([`PLACEHOLDER_L3_BOOT`]: the matching data pack and the build) and, if present, the binding
-//! name embedded.
+//! nothing stays on `window`). Before an injection ends or is replaced, hostd stops its instance
+//! through the handler ([`STOP_FUNCTION`]). `shim-l3.js` carries no placeholder: hostd evaluates
+//! it (`returnByValue: false`) to shim-l3's start function and starts it through the shim's
+//! handler ([`L3_START_FUNCTION`], the boot object as a value argument); the handler hands its
+//! shim-l3 port out once per injection, and [`L3_STATE_FUNCTION`] says whether it has. Neither
+//! shim listens on `window`.
 //!
 //! Shim → host payloads arrive as `Runtime.bindingCalled` and are untrusted: a wrong binding
 //! name, a wrong nonce, another execution context than the one of the injection's first valid
@@ -354,22 +359,117 @@ impl CdpLink {
         lock(&self.inner.state).inj.as_ref().and_then(|i| i.hello.clone())
     }
 
-    /// Load shim-l3 into injection `n`: `l3` is the bundle text, `boot` the L3 boot object (data
-    /// only: the data pack and the build).
-    pub async fn load_l3(&self, n: u64, l3: &str, boot: &Value) -> RpcResult<()> {
-        let (session, binding, nonce) = {
-            let st = lock(&self.inner.state);
-            let i =
-                st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).ok_or_else(|| not_supported("the shim"))?;
-            (i.session.clone(), i.binding.clone(), i.nonce.clone())
-        };
-        let src = l3_source(l3, &binding, &nonce, boot)?;
-        let t = self.inner.cfg.request_timeout;
-        let opts =
-            EvaluateOptions { await_promise: false, return_by_value: true, user_gesture: false, timeout: Some(t) };
-        session.evaluate_raw(&src, &opts).await.map_err(|e| cdp_err("shim-l3", &e))?;
-        Ok(())
+    fn ready_session(&self, n: u64) -> RpcResult<(CdpSession, String)> {
+        let st = lock(&self.inner.state);
+        let i = st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).ok_or_else(|| not_supported("the shim"))?;
+        Ok((i.session.clone(), i.handler.clone()))
     }
+
+    /// Load shim-l3 into injection `n`, waiting at most `timeout`: evaluate `l3` (the bundle
+    /// text) to its start function, then start it through the shim's handler with `boot` (data
+    /// only: the build and the anchor packs). Returns what shim-l3 answered: its status
+    /// (`inert: no port` when the shim had already handed out its port in this injection) and
+    /// which of `boot.pack` it took.
+    pub async fn load_l3(&self, n: u64, l3: &str, boot: &Value, timeout: Duration) -> RpcResult<L3Start> {
+        let (session, handler) = self.ready_session(n)?;
+        let opts = EvaluateOptions {
+            await_promise: false,
+            return_by_value: false,
+            user_gesture: false,
+            timeout: Some(timeout),
+        };
+        let start = session.evaluate_raw(l3, &opts).await.map_err(|e| cdp_err("shim-l3", &e))?;
+        let Some(start_id) = start.object_id.filter(|_| start.object_type == "function") else {
+            return Err(internal("shim-l3.js did not evaluate to its start function"));
+        };
+        let r = call_on(
+            &session,
+            &handler,
+            L3_START_FUNCTION,
+            json!([{"objectId": start_id}, {"value": boot}]),
+            timeout,
+            "shim-l3",
+        )
+        .await;
+        let _ = session.call_with_timeout("Runtime.releaseObject", json!({"objectId": start_id}), timeout).await;
+        L3Start::parse(&r?).ok_or_else(|| internal("shim-l3 returned no status"))
+    }
+
+    /// Where shim-l3 stands in injection `n` (`none`, `attached` or `stopped`, from the shim's
+    /// handler).
+    pub async fn l3_state(&self, n: u64) -> RpcResult<String> {
+        let (session, handler) = self.ready_session(n)?;
+        match call_on(&session, &handler, L3_STATE_FUNCTION, json!([]), self.inner.cfg.request_timeout, "l3State")
+            .await?
+        {
+            Value::String(s) => Ok(s),
+            _ => Err(internal("the shim gave no shim-l3 state")),
+        }
+    }
+}
+
+/// What shim-l3's start function answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct L3Start {
+    /// `bathysphere shim-l3 <version>: started`, or `inert: <why>`.
+    pub status: String,
+    /// The pack it took.
+    pub pack: PackTaken,
+}
+
+/// Which of the boot packs shim-l3 took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackTaken {
+    /// The one at this index of `boot.pack`.
+    Index(usize),
+    /// None (it refused them all, or it did not start).
+    None,
+    /// It did not say (a bundle that answers a bare status string).
+    Unknown,
+}
+
+impl L3Start {
+    /// `{status, pack}` (`pack` an index or null), or a bare status string; anything else (an
+    /// index that is no integer) is refused.
+    pub fn parse(v: &Value) -> Option<L3Start> {
+        match v {
+            Value::String(s) => Some(L3Start { status: s.clone(), pack: PackTaken::Unknown }),
+            Value::Object(o) => {
+                let status = o.get("status")?.as_str()?.to_owned();
+                let pack = match o.get("pack") {
+                    None => PackTaken::Unknown,
+                    Some(Value::Null) => PackTaken::None,
+                    Some(i) => PackTaken::Index(usize::try_from(i.as_u64()?).ok()?),
+                };
+                Some(L3Start { status, pack })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `Runtime.callFunctionOn` on `object` with `args`, by value.
+async fn call_on(
+    session: &CdpSession,
+    object: &str,
+    function: &str,
+    args: Value,
+    timeout: Duration,
+    what: &str,
+) -> RpcResult<Value> {
+    let r = session
+        .call_with_timeout(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object, "functionDeclaration": function, "arguments": args,
+                   "returnByValue": true, "awaitPromise": false}),
+            timeout,
+        )
+        .await
+        .map_err(|e| cdp_err(what, &e))?;
+    if r.get("exceptionDetails").is_some() {
+        return Err(internal(format!("{what} threw")));
+    }
+    Ok(r.get("result").and_then(|o| o.get("value")).cloned().unwrap_or(Value::Null))
 }
 
 fn cdp_err(what: &str, e: &bathys_steam::cdp::CdpError) -> RpcError {
@@ -386,14 +486,17 @@ fn cdp_err(what: &str, e: &bathys_steam::cdp::CdpError) -> RpcError {
 pub const PLACEHOLDER_BINDING: &str = "\"__BATHYS_SHIM_BINDING__\"";
 /// The nonce placeholder (a JSON string literal, exactly once).
 pub const PLACEHOLDER_NONCE: &str = "\"__BATHYS_SHIM_NONCE__\"";
-/// shim-l3's boot-object placeholder (a JSON string literal, exactly once), replaced by
-/// `{clstamp, bundler, pack}` as JSON.
-pub const PLACEHOLDER_L3_BOOT: &str = "\"__BATHYS_L3_BOOT__\"";
+/// How hostd starts shim-l3: called on the shim's handler with shim-l3's start function and the
+/// boot object; the handler hands out its port once per injection.
+pub const L3_START_FUNCTION: &str = "function(start, boot){return start(this.l3port(), boot)}";
+/// Where shim-l3 stands (`none`, `attached`, `stopped`), called on the shim's handler.
+pub const L3_STATE_FUNCTION: &str = "function(){return this.l3State()}";
+/// How hostd stops the shim of an injection it ends or replaces, called on the shim's handler.
+pub const STOP_FUNCTION: &str = "function(){this.stop()}";
 
-fn replace_once(text: &str, placeholder: &str, value: &str, required: bool, what: &str) -> RpcResult<String> {
+fn replace_once(text: &str, placeholder: &str, value: &str, what: &str) -> RpcResult<String> {
     match text.matches(placeholder).count() {
         1 => Ok(text.replacen(placeholder, value, 1)),
-        0 if !required => Ok(text.to_owned()),
         _ => Err(internal(format!("{what} is not a Bathysphere bundle (placeholder count)"))),
     }
 }
@@ -405,16 +508,8 @@ fn js_string(s: &str) -> String {
 /// The `Runtime.evaluate` text of an injection: `shim.js` with the binding name and nonce in
 /// place of its placeholders (each must occur exactly once).
 pub fn injection_source(bundle: &str, binding: &str, nonce: &str) -> RpcResult<String> {
-    let s = replace_once(bundle, PLACEHOLDER_BINDING, &js_string(binding), true, "shim.js")?;
-    replace_once(&s, PLACEHOLDER_NONCE, &js_string(nonce), true, "shim.js")
-}
-
-/// The `Runtime.evaluate` text of shim-l3: the nonce and the boot object in place of their
-/// placeholders (exactly once each), the binding name where the bundle has one.
-pub fn l3_source(bundle: &str, binding: &str, nonce: &str, boot: &Value) -> RpcResult<String> {
-    let s = replace_once(bundle, PLACEHOLDER_NONCE, &js_string(nonce), true, "shim-l3.js")?;
-    let s = replace_once(&s, PLACEHOLDER_L3_BOOT, &boot.to_string(), true, "shim-l3.js")?;
-    replace_once(&s, PLACEHOLDER_BINDING, &js_string(binding), false, "shim-l3.js")
+    let s = replace_once(bundle, PLACEHOLDER_BINDING, &js_string(binding), "shim.js")?;
+    replace_once(&s, PLACEHOLDER_NONCE, &js_string(nonce), "shim.js")
 }
 
 fn response_json(id: u64, r: &RpcResult<Value>) -> String {
@@ -621,6 +716,22 @@ impl Inner {
         let source = injection_source(&bundle, &binding, &nonce)?;
         let t = this.cfg.request_timeout;
         let session = CdpSession::connect_with_timeout(&ws, t).await.map_err(|e| cdp_err("connect", &e))?;
+        // The listener could have changed hands since it was checked: the far end of this
+        // connection must be held by one of the checked owners before anything is sent on it.
+        let owners = lock(&this.state).owners.as_ref().map(|(_, o)| o.clone());
+        let proc_root = this.cfg.listener.proc_root.clone();
+        let held = match (owners, session.addrs()) {
+            (Some(owners), Some((ours, theirs))) => {
+                tokio::task::spawn_blocking(move || listener::peer_held_by(&proc_root, ours, theirs, &owners))
+                    .await
+                    .unwrap_or(false)
+            }
+            _ => false,
+        };
+        if !held {
+            session.close().await;
+            return Err(internal("the DevTools connection is not held by the checked Steam process"));
+        }
         let mut events = session.events();
         let prev = lock(&this.state).prev_binding.clone();
         if let Some(prev) = prev {
@@ -926,6 +1037,12 @@ impl Inner {
         let early = matches!(reason, LostReason::Reload | LostReason::SteamExit)
             && !expected
             && inj.injected_at.elapsed() < this.cfg.early;
+        // Stop the instance through its handler (it unregisters from Steam, closes shim-l3's port
+        // and answers nothing more); a dead object (reload) or a gone session fails at once.
+        if !inj.session.is_closed() {
+            let t = this.cfg.request_timeout.min(Duration::from_secs(2));
+            let _ = call_on(&inj.session, &inj.handler, STOP_FUNCTION, json!([]), t, "stop").await;
+        }
         inj.session.close().await;
         tracing::info!(injection = inj.n, ?reason, early, "shim injection ended");
         if let Some(ev) = this.events() {
@@ -1084,11 +1201,35 @@ mod tests {
         // A bundle without the placeholders, or with two of one, is refused.
         assert!(injection_source("(function(){ return {}; })()", b, &n).is_err());
         assert!(injection_source(&format!("{bundle}{bundle}"), b, &n).is_err());
-        // shim-l3: nonce and boot required, binding optional.
-        let l3 = "(function (nonce, boot) { })(\"__BATHYS_SHIM_NONCE__\", \"__BATHYS_L3_BOOT__\")";
-        let s = l3_source(l3, b, &n, &json!({"clstamp": "1", "pack": {"symbols": {}}})).unwrap();
-        assert!(s.contains("{\"clstamp\":\"1\",\"pack\":{\"symbols\":{}}}"));
-        assert!(l3_source("(function(){})()", b, &n, &json!({})).is_err());
+    }
+
+    #[test]
+    fn handler_functions_match_the_shim_bundle() {
+        // The shim's build records what hostd calls on its handler (packages/shim/dist/shim.meta.json).
+        let meta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim/dist/shim.meta.json");
+        let Ok(text) = std::fs::read_to_string(&meta) else {
+            eprintln!("SKIP: packages/shim is not built");
+            return;
+        };
+        let meta: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(meta["receiveFunction"], RECEIVE_FUNCTION);
+        assert_eq!(meta["l3StartFunction"], L3_START_FUNCTION);
+        assert_eq!(meta["stopFunction"], STOP_FUNCTION);
+    }
+
+    #[test]
+    fn the_l3_start_answer() {
+        let p = |v: Value| L3Start::parse(&v);
+        assert_eq!(
+            p(json!({"status": "bathysphere shim-l3 0.1.0: started", "pack": 1})),
+            Some(L3Start { status: "bathysphere shim-l3 0.1.0: started".into(), pack: PackTaken::Index(1) })
+        );
+        assert_eq!(p(json!({"status": "inert: no port", "pack": null})).unwrap().pack, PackTaken::None);
+        assert_eq!(p(json!({"status": "started"})).unwrap().pack, PackTaken::Unknown);
+        assert_eq!(p(json!("bathysphere shim-l3 0.1.0: started")).unwrap().pack, PackTaken::Unknown);
+        for bad in [json!(null), json!(3), json!({"pack": 0}), json!({"status": 1}), json!({"status": "s", "pack": -1}), json!({"status": "s", "pack": 1.5}), json!({"status": "s", "pack": "0"})] {
+            assert_eq!(p(bad.clone()), None, "{bad}");
+        }
     }
 
     #[test]

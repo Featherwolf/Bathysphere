@@ -1,6 +1,6 @@
 [package]
 name = "bathys-steam"
-description = "Bathysphere L0 Steam integration (VDF, library, users, shortcuts, artwork, launch, running app) and the CDP client/injector used for L2/L3"
+description = "Bathysphere L0 Steam integration (VDF, library, users, shortcuts, artwork, launch, running app) and the CDP client used for L2/L3"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

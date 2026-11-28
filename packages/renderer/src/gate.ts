@@ -12,9 +12,14 @@
  * - no `date`, `dateStyle` or `number` (formatted by hostd), `text.text` required;
  * - `data-sha256:<64 hex>` references in place of `data:` image URLs (a `data:` URL is invalid);
  * - `richText` as `{type, key?, chunk, clamp?, doc}` with a valid sanitised `doc`;
- * - strings up to 4 KiB + 128 bytes (formatting may lengthen them), keys and handler ids 4 KiB;
+ * - `setting` expanded by hostd to `{key, label, control, value, min?, max?, step?, options?,
+ *   homeOnly?}` (or the bare `{key}` of an older hostd), with the control's rules and the
+ *   manifest's rules for a setting's key, label, options and text value;
+ * - `text.text`, `listItem.description` and `field.value` up to 4 KiB + 128 bytes (hostd formats
+ *   `date`/`number` into them), every other string 4 KiB;
  * - the compact JSON ≤ 2 MiB, one `doc` ≤ 512 KiB;
- * - node count, depth, unique keys, handler and remote image counts, panel/list placement,
+ * - node count, depth, unique keys, handler and remote image counts (richText images and clip
+ *   posters included), panel/list placement,
  *   children only on containers, no focusable node inside an interactive card.
  */
 import { containsFocusable, mediaUrlProblem, NODE_PROPS, validateWireTree } from "@bathysphere/sdk";
@@ -51,6 +56,9 @@ const KNOWN = new Set([
   "slider", "select", "textField", "list", "listItem", "tabs", "code", "callout", "instructions", "setting", "video",
   "richText", "mediaGallery", "card", "chips", "skeleton", "tags", "field",
 ]);
+/** What hostd adds to a delivered `setting` (bathys_proto::ui::SETTING_EXPANDED_PROPS, code point order). */
+const SETTING_EXPANDED = ["control", "homeOnly", "label", "max", "min", "options", "step", "value"];
+const SETTING_CONTROLS = ["toggle", "slider", "select", "text"];
 /** A valid stand-in for a `data-sha256:` reference when the SDK checks the image rules. */
 const DATA_STANDIN = "data:image/png;base64,AAAA";
 const DATA_REF = /^data-sha256:[0-9a-f]{64}$/;
@@ -86,25 +94,19 @@ function truncateBytes(s: string, max: number): string {
   return out;
 }
 
+/** The props hostd formats `date`/`number` into, by node type (bathys_proto::ui formatted props). */
+const FORMATTED_PROP: Record<string, string> = { text: "text", listItem: "description", field: "value" };
+
 /**
- * The SDK checks strings against 4 KiB; a delivered string may be 128 bytes longer (formatting may
- * lengthen it). Strings in that band are shortened for the SDK; longer ones are left for the SDK to
- * report, in its order of checks.
+ * The SDK checks strings against 4 KiB; a formatted prop of a delivered node may be 128 bytes
+ * longer (hostd formats `date`/`number` into it). Such a string in that band is shortened for the
+ * SDK; a longer one is left for the SDK to report, in its order of checks.
  */
-function fitStrings(v: unknown): unknown {
+function fitFormatted(v: unknown): unknown {
   const max = DELIVERED_LIMITS.maxStringBytes;
-  if (typeof v === "string") {
-    const n = utf8Length(v);
-    return n > max && n <= max + DELIVERED_LIMITS.maxFormattedExtraBytes ? truncateBytes(v, max) : v;
-  }
-  if (Array.isArray(v)) return v.map((x) => fitStrings(x));
-  if (isObj(v)) {
-    // Null prototype: an own `__proto__` key stays an own key (and stays an unknown field).
-    const o: Obj = Object.create(null) as Obj;
-    for (const [k, x] of Object.entries(v)) o[k] = fitStrings(x);
-    return o;
-  }
-  return v;
+  if (typeof v !== "string") return v;
+  const n = utf8Length(v);
+  return n > max && n <= max + DELIVERED_LIMITS.maxFormattedExtraBytes ? truncateBytes(v, max) : v;
 }
 
 /** The props a delivered node of `type` may carry (the SDK's plugin props, adjusted for delivery). */
@@ -113,7 +115,124 @@ function deliveredProps(type: string): Set<string> {
   let props: readonly string[] = base;
   if (FORMATTED.has(type)) props = base.filter((p) => p !== "date" && p !== "dateStyle" && p !== "number");
   if (type === "richText") props = ["chunk", "clamp", "doc"];
+  if (type === "setting") props = [...base, ...SETTING_EXPANDED];
   return new Set([...props, "type", "children", ...(type === "setting" ? [] : ["key"])]);
+}
+
+/** One expanded `setting` prop's own rules (bathys_proto::ui PropKind of each). */
+function settingProp(k: string, v: unknown, pp: string): void {
+  const bad = (reason: string): never => fail(pp, "invalid-prop", `invalid \`${k}\`: ${reason}`);
+  const str = (x: unknown, p: string): string => {
+    if (typeof x !== "string") fail(p, "invalid-prop", `invalid \`${k}\`: must be a string`);
+    if (utf8Length(x as string) > DELIVERED_LIMITS.maxStringBytes) fail(p, "string-too-long", "string longer than 4 KiB");
+    return x as string;
+  };
+  switch (k) {
+    case "label": {
+      const n = [...str(v, pp)].length;
+      if (n < 1 || n > 64) bad("must be 1 to 64 characters");
+      return;
+    }
+    case "control":
+      if (typeof v !== "string" || !SETTING_CONTROLS.includes(v)) bad(`must be one of ${SETTING_CONTROLS.join(", ")}`);
+      return;
+    case "value":
+      if (typeof v === "string") str(v, pp);
+      else if (typeof v !== "boolean" && typeof v !== "number") bad("must be a boolean, a number or a string");
+      return;
+    case "min":
+    case "max":
+      if (typeof v !== "number") bad("must be a number");
+      return;
+    case "step":
+      if (typeof v !== "number" || !(v > 0)) bad("must be a number greater than 0");
+      return;
+    case "homeOnly":
+      if (typeof v !== "boolean") bad("must be a boolean");
+      return;
+    case "options": {
+      if (!Array.isArray(v)) bad("must be an array");
+      const items = v as unknown[];
+      const values: string[] = [];
+      items.forEach((it, i) => {
+        const ip = `${pp}/${i}`;
+        if (!isObj(it)) fail(ip, "invalid-prop", `invalid \`${k}\`: items must be objects`);
+        const o = it as Obj;
+        for (const f of Object.keys(o).sort(byCodePoint)) {
+          if (f !== "value" && f !== "label") fail(`${ip}/${esc(f)}`, "invalid-prop", `invalid \`${k}\`: unknown item field \`${f}\``);
+        }
+        for (const f of ["value", "label"]) {
+          if (!(f in o)) fail(`${ip}/${f}`, "invalid-prop", `invalid \`${k}\`: item is missing \`${f}\``);
+          str(o[f], `${ip}/${f}`);
+        }
+        values.push(o.value as string);
+      });
+      if (items.length < 1 || items.length > 64) bad("must have 1 to 64 options");
+      const seen = new Set<string>();
+      values.forEach((x, i) => {
+        if (seen.has(x)) fail(`${pp}/${i}/value`, "invalid-prop", `invalid \`${k}\`: \`value\` values must be unique`);
+        seen.add(x);
+      });
+      return;
+    }
+  }
+}
+
+/** The rules across an expanded `setting`'s props (bathys_proto::ui delivered_setting_checks). */
+function settingChecks(n: Obj, pointer: string): void {
+  const at = (k: string): string => `${pointer}/${k}`;
+  const control = n.control;
+  if (typeof control !== "string") {
+    const k = SETTING_EXPANDED.find((x) => x in n);
+    if (k !== undefined) fail(at(k), "invalid-prop", `invalid \`${k}\`: an expanded setting needs \`control\``);
+    return;
+  }
+  const own = control === "toggle" ? ["homeOnly"] : control === "slider" ? ["max", "min", "step"] : control === "select" ? ["options"] : [];
+  for (const k of SETTING_EXPANDED) {
+    if (k in n && !["control", "label", "value"].includes(k) && !own.includes(k)) {
+      fail(at(k), "invalid-prop", `invalid \`${k}\`: not a prop of a ${control} setting`);
+    }
+  }
+  for (const k of ["label", "value", ...own.filter((x) => x !== "homeOnly")]) {
+    if (!(k in n)) fail(pointer, "missing-prop", `missing prop \`${k}\``);
+  }
+  const v = n.value;
+  const fits = control === "toggle" ? typeof v === "boolean" : control === "slider" ? typeof v === "number" : typeof v === "string";
+  if (!fits) fail(at("value"), "invalid-prop", `invalid \`value\`: a ${control} setting's value does not have its type`);
+  if (control === "slider") {
+    const [min, max, x] = [n.min as number, n.max as number, v as number];
+    if (min >= max) fail(at("max"), "invalid-prop", "invalid `max`: must be greater than `min`");
+    if (x < min || x > max) fail(at("value"), "invalid-prop", "invalid `value`: must be within [min, max]");
+  }
+  if (control === "select" && !(n.options as Obj[]).some((o) => o.value === v)) {
+    fail(at("value"), "invalid-prop", "invalid `value`: must be one of the option values");
+  }
+  // What the manifest rules for settings (§3.2) guarantee of anything hostd fills in.
+  if (typeof n.key !== "string" || !SETTING_KEY.test(n.key)) fail(at("key"), "invalid-prop", "invalid `key`: must be a setting key (^[a-zA-Z][a-zA-Z0-9_]{0,31}$)");
+  settingText(n.label, at("label"), "label", 1, 64);
+  if (control === "select") {
+    (n.options as Obj[]).forEach((o, i) => {
+      for (const f of ["value", "label"]) settingText(o[f], `${pointer}/options/${i}/${f}`, "options", 1, 64);
+    });
+  }
+  if (control === "text") settingText(v, at("value"), "value", 0, 1024);
+}
+
+/** A manifest setting key. */
+const SETTING_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
+// General_Category Cc, Cf, Zl, Zp, Co, Cs or Cn (SPEC Conventions), as bathys_proto::rules. The
+// engine's Unicode tables stand in for proto's generated ones: they can differ for code points
+// assigned in a newer Unicode version than one of the two knows (Cn).
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}]/u;
+
+/** Manifest text (bathys_proto::rules::check_text): `min`–`max` characters, no control characters, not blank. */
+function settingText(v: unknown, pointer: string, prop: string, min: number, max: number): void {
+  if (typeof v !== "string") fail(pointer, "invalid-prop", `invalid \`${prop}\`: must be a string`);
+  const s = v as string;
+  const n = [...s].length;
+  if (n < min || n > max) fail(pointer, "invalid-prop", `invalid \`${prop}\`: must be ${min} to ${max} characters`);
+  if (CONTROL.test(s)) fail(pointer, "invalid-prop", `invalid \`${prop}\`: must not contain control characters`);
+  if (min > 0 && /^\p{White_Space}*$/u.test(s)) fail(pointer, "invalid-prop", `invalid \`${prop}\`: must not be blank`);
 }
 
 /** Replace `data-sha256:` references (and reject `data:` URLs) in an image-rule prop. */
@@ -135,12 +254,14 @@ export interface DocStats {
   images: number;
   clips: number;
   links: string[];
+  /** Remote image URLs (block and inline `img` `src`, clip `poster`) with their pointer in the doc. */
+  imageRefs: { pointer: string; url: string }[];
 }
 
 /** Validate a delivered richText `doc`; throws a pointer relative to the doc. */
 export function checkDoc(doc: unknown): DocStats {
   const L = DELIVERED_LIMITS;
-  const stats: DocStats = { nodes: 0, images: 0, clips: 0, links: [] };
+  const stats: DocStats = { nodes: 0, images: 0, clips: 0, links: [], imageRefs: [] };
   const derr = (p: string, reason: string): never => {
     throw new Fail({ pointer: p, code: "invalid-prop", message: `invalid \`doc\`: ${reason}` });
   };
@@ -201,7 +322,7 @@ export function checkDoc(doc: unknown): DocStats {
       case "img":
         only(o, p, ["t", "src", "alt"]);
         image(p);
-        https(o, p, "src");
+        stats.imageRefs.push({ pointer: `${p}/src`, url: https(o, p, "src") });
         str(o, p, "alt");
         return;
       default:
@@ -263,7 +384,7 @@ export function checkDoc(doc: unknown): DocStats {
       case "img":
         only(o, p, ["t", "src", "alt", "w", "h"]);
         image(p);
-        https(o, p, "src");
+        stats.imageRefs.push({ pointer: `${p}/src`, url: https(o, p, "src") });
         str(o, p, "alt");
         for (const k of ["w", "h"]) if (k in o && !dim.test(str(o, p, k))) derr(`${p}/${k}`, "must match ^[0-9]{1,4}%?$");
         return;
@@ -280,7 +401,7 @@ export function checkDoc(doc: unknown): DocStats {
           https(so, sp, "url");
           if ("type" in so && utf8Length(str(so, sp, "type")) > 128) derr(`${sp}/type`, "at most 128 bytes");
         });
-        if ("poster" in o) https(o, p, "poster");
+        if ("poster" in o) stats.imageRefs.push({ pointer: `${p}/poster`, url: https(o, p, "poster") });
         return;
       }
       default:
@@ -381,15 +502,21 @@ function pluginForm(n: Obj, pointer: string, st: WalkState): Obj {
         }
       }, () => undefined);
     }
+    if (type === "setting" && SETTING_EXPANDED.includes(k)) {
+      own(() => settingProp(k, v, pp), () => undefined);
+      continue;
+    }
     if (type === "richText" && k === "doc") {
       out.html = "x";
       own(() => {
+        let stats: DocStats;
         try {
-          checkDoc(v);
+          stats = checkDoc(v);
         } catch (e) {
           if (e instanceof Fail) fail(`${pp}${e.e.pointer}`, e.e.code, e.e.message);
           throw e;
         }
+        for (const r of stats.imageRefs) countRemote(st, r.url, `${pp}${r.pointer}`);
       }, () => undefined);
       continue;
     }
@@ -401,8 +528,9 @@ function pluginForm(n: Obj, pointer: string, st: WalkState): Obj {
       }, () => (out[k] = DATA_STANDIN));
     } else if (type === "mediaGallery" && k === "items" && Array.isArray(v)) {
       out[k] = v.map((it, i) => {
-        if (!isObj(it)) return fitStrings(it);
-        const c = fitStrings(it) as Obj;
+        if (!isObj(it)) return it;
+        // Null prototype: an own `__proto__` key stays an own key (and stays an unknown field).
+        const c = Object.assign(Object.create(null) as Obj, it);
         for (const f of ["thumb", "full", "poster"]) {
           if (f in it) {
             const fp = `${pp}/${i}/${f}`;
@@ -415,7 +543,7 @@ function pluginForm(n: Obj, pointer: string, st: WalkState): Obj {
         }
         return c;
       });
-    } else out[k] = k === "type" ? v : fitStrings(v);
+    } else out[k] = FORMATTED_PROP[type] === k ? fitFormatted(v) : v;
   }
   // Required in delivered form: stand-ins let the SDK check every other rule first (the host
   // checks props, then required props); the missing prop is reported after it (see sdkCheck).
@@ -508,6 +636,7 @@ function walk(v: unknown, pointer: string, depth: number, parent: string | null,
   const form = pluginForm(v, pointer, st);
   sdkCheck(form, pointer, st);
   deliveredRequired(v, pointer);
+  if (type === "setting") settingChecks(v, pointer);
   if ("children" in v) {
     const cp = `${pointer}/children`;
     const children = v.children;

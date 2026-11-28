@@ -10,7 +10,7 @@ use bathys_proto::callable::{CORE_STORES, NEVER_WORDS, READ_PREFIXES};
 use bathys_proto::doctor::{CheckStatus, REQUIRED_CONSENT_FLAGS};
 use bathys_proto::hardware::{ChangeReason, Knob};
 use bathys_proto::manifest::{ConsentField, ContributionKind, LaunchVarAllowlist, MediaGroups, Surface, NOT_IN_V1_1};
-use bathys_proto::rpc::broker::{CHARGE_BEHAVIOURS, FAN_MODES, FAN_REVERTS, POWER_CONFLICT_IDS};
+use bathys_proto::rpc::broker::{CHARGE_BEHAVIOURS, FAN_MODES, FAN_READ_ONLY_MODES, FAN_REVERTS, POWER_CONFLICT_IDS};
 use bathys_proto::rpc::{event_names, invoke_methods};
 use bathys_proto::ui::{richtext, NodeType, PropKind, ICONS};
 use bathys_proto::{caps, shim, ErrorCode, Permission, SurfaceKind};
@@ -58,7 +58,18 @@ fn tables() -> Value {
         "notInV1_1": NOT_IN_V1_1,
         "methods": caps::METHODS.iter().map(|m| json!({"name": m.name, "permission": m.permission.map(|p| p.as_str())})).collect::<Vec<_>>(),
         "events": caps::EVENTS.iter().map(|e| json!({"name": e.name, "permission": e.permission.map(|p| p.as_str())})).collect::<Vec<_>>(),
+        "widens": caps::WIDENS.iter().map(|w| json!({"permission": w.permission.as_str(), "methods": w.methods, "adds": w.adds})).collect::<Vec<_>>(),
+        "hostInternalEvents": caps::HOST_INTERNAL_EVENTS,
         "eventNames": event_names::ALL,
+        "runtime": {
+            "memoryLimitMb": {
+                "min": bathys_proto::rpc::MEMORY_LIMIT_MB_RANGE.start(),
+                "max": bathys_proto::rpc::MEMORY_LIMIT_MB_RANGE.end(),
+                "default": bathys_proto::rpc::DEFAULT_MEMORY_LIMIT_MB,
+            },
+            "maxJsonDepth": bathys_proto::rpc::codec::MAX_JSON_DEPTH,
+            "maxLineBytes": bathys_proto::rpc::codec::MAX_LINE_BYTES,
+        },
         "invokeMethods": invoke_methods::ALL,
         "errorCodes": ErrorCode::ALL.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
         "surfaces": Surface::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
@@ -73,6 +84,7 @@ fn tables() -> Value {
         "changeReasons": ChangeReason::ALL.iter().map(|r| r.as_str()).collect::<Vec<_>>(),
         "chargeBehaviours": CHARGE_BEHAVIOURS,
         "fanModes": FAN_MODES,
+        "fanReadOnlyModes": FAN_READ_ONLY_MODES,
         "fanReverts": FAN_REVERTS,
         "powerConflictIds": POWER_CONFLICT_IDS,
         "icons": ICONS,
@@ -113,9 +125,43 @@ fn tables() -> Value {
             "requiredConsentFlags": REQUIRED_CONSENT_FLAGS,
             "kits": bathys_proto::doctor::KITS,
         },
+        "store": {
+            "providerNamePattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+            "maxRevocationReasonChars": bathys_proto::store::MAX_REVOCATION_REASON_CHARS,
+        },
         "launchVars": LaunchVarAllowlist::builtin(),
+        "pluginCallable": plugin_callable(),
         "mediaGroups": groups,
     })
+}
+
+/// The plugin-callable allowlist hostd compiles in (`crates/bathys-steam/plugin-callable.json`,
+/// §7.2), checked by the proto loader. codemod and tools/review read it from proto-tables.json.
+fn plugin_callable() -> Value {
+    let text = include_str!("../../bathys-steam/plugin-callable.json");
+    bathys_proto::callable::PluginCallable::parse(text).expect("crates/bathys-steam/plugin-callable.json is a valid allowlist");
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn plugin_callable_is_empty_for_v1_1_and_the_shim_copy_matches() {
+    // Goal 1 ships no plugin-callable entries (D-PLUGIN-CALLABLE); the shim embeds a byte-equal copy.
+    let list = plugin_callable();
+    assert_eq!(list, json!({"schema": bathys_proto::callable::SCHEMA, "methods": {}, "stores": {}}));
+    assert_eq!(
+        include_str!("../../bathys-steam/plugin-callable.json"),
+        include_str!("../../../packages/shim/src/plugin-callable.json"),
+        "packages/shim/src/plugin-callable.json must equal crates/bathys-steam/plugin-callable.json"
+    );
+}
+
+#[test]
+fn provider_name_pattern_matches_the_rust_rule() {
+    let pattern = tables()["store"]["providerNamePattern"].as_str().unwrap().to_owned();
+    let re = regex::Regex::new(&pattern).unwrap();
+    for name in ["oxp3-hw", "a", "0", "a-", &"a".repeat(32), &"a".repeat(33), "", "-a", "A", "a_b", "a.b", "é"] {
+        assert_eq!(re.is_match(name), bathys_proto::store::is_provider_name(name), "{name:?}");
+    }
 }
 
 #[test]

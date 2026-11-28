@@ -16,7 +16,11 @@ export type RendererEvent =
   | { kind: "ui.setting"; key: string; value: unknown; modalId?: string }
   /** `link.open {href}`: the user opened a richText link (only when links are enabled). */
   | { kind: "link.open"; href: string; modalId?: string }
-  /** The host Copy button of a `code` node or a Run-this-yourself step: copy `text` through hostd. */
+  /**
+   * The host Copy button of a `code` node or a Run-this-yourself step (§6.2, D-COPY-PATH): the host
+   * writes `text` to the clipboard, then reports it with `copy.done {plugin}` (which starts the
+   * 60 s `clipboard.write` lockout, §5.3). The renderer has shown the Copied toast.
+   */
   | { kind: "copy"; text: string; modalId?: string }
   /** `dialog.answer {dialogId, value}` for a host dialog opened with `openDialog`. */
   | { kind: "dialog.answer"; dialogId: string; value: boolean | null }
@@ -133,6 +137,8 @@ export interface Strings {
   neverRuns: string;
   openInNewTab: string;
   openUrlWarning: string;
+  /** The accessible name of a URL's QR code (`{url}`). */
+  qrCode: string;
   from: string;
   secretField: string;
 }
@@ -155,6 +161,14 @@ export interface RendererOptions {
   canPlayVideo?: (url: string) => boolean;
   /** `fetch` for DASH manifests and segments (default: the window's fetch). */
   dashFetch?: typeof fetch;
+  /**
+   * Fetches the media URLs `media` returned (hostd's `/plugin-assets/` and `/media/`) with the
+   * connection's credentials (§8.1: `Authorization`, no cookie). When set, every image, icon and
+   * poster is drawn from a `blob:` URL of the fetched body instead of loading the URL itself; a
+   * `null` result or a rejection draws the placeholder. Leave it out where the URL loads as is
+   * (shim-l3's resolver already returns `blob:` URLs).
+   */
+  mediaFetch?: (url: string) => Promise<Blob | null>;
   /** The plugin holds `ui.openUrl`: richText links are activatable (else plain text, §6.4). */
   linksEnabled?: boolean;
   /** Host-drawn setting controls for `setting` nodes. */
@@ -233,8 +247,8 @@ export interface Renderer {
   openDialog(dialog: HostDialog): void;
   /** `dialog.closed`. */
   closeDialog(dialogId: string): void;
-  /** `toast`. */
-  toast(title: string, body?: string): void;
+  /** A `toast` push: shown for `durationMs` (1,000–10,000 ms; default 4,000). */
+  toast(title: string, body?: string, durationMs?: number): void;
   setTheme(theme: Theme): void;
   /** The surface is shown or hidden (pauses autoplay, §6.4). */
   setVisible(visible: boolean): void;

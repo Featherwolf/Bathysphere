@@ -287,6 +287,9 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
                     })
                     .collect(),
                 late_replies: rt.late_replies,
+                settings: Vec::new(),
+                icon: None,
+                shim_calls_suspended: false,
             }
         })
         .collect()
@@ -313,6 +316,8 @@ pub async fn health(state: &ApiState) -> Health {
         web: WebHealth { bound: state.tcp.loopback().is_some() },
         l3: steam.l3,
         safe_mode: ctx.safe_mode().on(),
+        focus_appid: None,
+        media: None,
     }
 }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The shim against a fake SteamClient and fake stores: start-up, hello, every L2 push, events,
-// re-injection and the shim-l3 port.
+// re-injection (hostd stops the old instance through its handler), the handler's shim-l3 port,
+// and that no page event reaches either.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { INERT, injectionTag, SHIM_EVENT } from "../src/shim";
+import { INERT } from "../src/shim";
 import { flush } from "./clock";
 import { binding, makeRoot, nonce, rig, until, type Msg, type Rig } from "./harness";
 
@@ -82,7 +83,7 @@ test("placeholders not replaced, or no binding: an inert handler, nothing touche
     [binding(), "z".repeat(64)],
   ] as const) {
     const before = r.sent.length;
-    const h = r.inject(b, n).handler;
+    const h = r.inject(b, n, { stop: false }).handler;
     assert.equal(h, INERT);
     assert.equal(r.sent.length, before, "no hello");
   }
@@ -219,28 +220,20 @@ test("shim.internal launchOptions.set: the only write, made only on request", as
   assert.equal(r.fake.callsOf("Apps.SetAppLaunchOptions").length, 1);
 });
 
-test("shim.internal extension reads: apps.current, apps.list, apps.details, user.current", async () => {
+test("shim.internal has only the launch-option ops: the old extension reads are refused and read nothing", async () => {
   const r = rig();
-  assert.equal((await r.ask("shim.internal", { id: 1, op: "apps.current" })).v, null);
   r.fake.notifyLifetime(570, 1, true);
-  assert.deepEqual((await r.ask("shim.internal", { id: 2, op: "apps.current" })).v, { appid: 570, name: "Dota 2" });
-  const list = (await r.ask("shim.internal", { id: 3, op: "apps.list" })).v as { appid: number; name: string; isShortcut: boolean }[];
-  assert.deepEqual(list.map((a) => a.appid), [570, 620, 413150, 3000000001]);
-  assert.deepEqual(list[0], { appid: 570, name: "Dota 2", installed: true, isShortcut: false, sizeOnDisk: 40000000000, lastPlayed: 1764000000, playtimeMinutes: 90 });
-  assert.equal(list[3]!.name, "Emulator � shortcut", "lone surrogate replaced");
-  assert.equal(list[3]!.isShortcut, true);
-  const installed = (await r.ask("shim.internal", { id: 4, op: "apps.list", installedOnly: true })).v as { appid: number }[];
-  assert.deepEqual(installed.map((a) => a.appid), [570, 413150, 3000000001]);
-  const d = (await r.ask("shim.internal", { id: 5, op: "apps.details", appid: 413150 })).v;
-  assert.deepEqual(d, { appid: 413150, name: "Stardew Valley", installed: true, isShortcut: false, sizeOnDisk: 1000, playtimeMinutes: 90, buildId: 1234, lastUpdated: 1763000000 });
-  assert.equal(errCode(await r.ask("shim.internal", { id: 6, op: "apps.details", appid: 12345 })), "ENOENT");
-  assert.deepEqual((await r.ask("shim.internal", { id: 7, op: "user.current" })).v, { steamid: "76561198000000001", persona: "Wolf" });
-  r.fake.steamId = null;
-  assert.equal((await r.ask("shim.internal", { id: 8, op: "user.current" })).v, null);
-  assert.equal(errCode(await r.ask("shim.internal", { id: 9, op: "apps.list", installedOnly: "yes" })), "EINVAL");
-  // A library too large for one 1 MiB message.
-  for (let i = 0; i < 12_000; i++) r.fake.apps.set(100000 + i, { appid: 100000 + i, display_name: `Game number ${i} with a long name`, app_type: 1, installed: true, size_on_disk: "123456789", rt_last_time_played: 1764000000, minutes_playtime_forever: 1 });
-  assert.equal(errCode(await r.ask("shim.internal", { id: 10, op: "apps.list" })), "EQUOTA");
+  for (const [i, p] of [
+    { op: "apps.current" },
+    { op: "apps.list" },
+    { op: "apps.list", installedOnly: true },
+    { op: "apps.details", appid: 413150 },
+    { op: "user.current" },
+  ].entries()) {
+    const res = await r.ask("shim.internal", { id: 1 + i, ...p });
+    assert.equal(errCode(res), "EINVAL", JSON.stringify(p));
+    assert.equal(res.v, undefined);
+  }
 });
 
 test("app.started / app.stopped: once per app, instances counted, shortcuts via the store", async () => {
@@ -296,12 +289,23 @@ test("gamePage.opened from the main window's route and from SharedJSContext's ow
   route("/routes/library/app/570");
   route("/routes/library/app/620");
   assert.deepEqual(r.events("gamePage.opened").map((m) => m.p.payload), [{ appid: 570 }, { appid: 570 }, { appid: 620 }]);
+  // gamePage.closed: once per page left, before the next page's gamePage.opened
+  const pages = () => r.events().filter((m) => String(m.p.name).startsWith("gamePage.")).map((m) => [m.p.name, m.p.payload]);
+  assert.deepEqual(pages(), [
+    ["gamePage.opened", { appid: 570 }],
+    ["gamePage.closed", { appid: 570 }],
+    ["gamePage.opened", { appid: 570 }],
+    ["gamePage.closed", { appid: 570 }],
+    ["gamePage.opened", { appid: 620 }],
+  ]);
   // The popup called "SP Overlay: 570" (a game-page-looking location) is not the main window.
   route("/about:blank");
+  assert.deepEqual(r.events("gamePage.closed").pop()!.p.payload, { appid: 620 }, "the route left 620");
   (r.root.location as { pathname: string }).pathname = "/routes/library/app/413150";
   assert.equal(r.events("gamePage.opened").length, 3, "no event before the poll or a navigation event");
   r.clock.advance(250);
   assert.deepEqual(r.events("gamePage.opened").pop()!.p.payload, { appid: 413150 });
+  assert.equal(r.events("gamePage.closed").length, 3);
   (r.root.location as { pathname: string }).pathname = "/routes/library/app/0";
   (r.root.navigation as EventTarget).dispatchEvent(new Event("currententrychange"));
   (r.root.location as { pathname: string }).pathname = "/routes/library/app/99999999999";
@@ -363,51 +367,59 @@ test("the same injection evaluated twice is inert and the live instance keeps ru
   assert.equal(again.handler, INERT, "the live handler is never handed out");
   assert.equal(r.msgs().filter((m) => m.op === "hello").length, hellos, "no second hello");
   assert.equal(r.fake.activeRegistrations(), 3, "nothing registered twice, nothing stopped");
-  // hostd adding the same binding again before evaluating: the new instance replaces the old.
+  assert.equal(r.handler.l3State(), "none");
+  // hostd stopping the instance and adding the same binding again: a new instance takes over.
   const third = r.inject(r.binding, r.nonce);
   assert.notEqual(third.handler, r.handler);
+  assert.equal(r.handler.l3State(), "stopped");
   assert.equal(r.msgs().filter((m) => m.op === "hello").length, hellos + 1);
   assert.equal(r.fake.activeRegistrations(), 3, "still one live instance");
-  // A different injection whose binding is missing: older instances stop, the evaluation is inert.
-  assert.equal(r.inject(binding(), nonce("f"), { addBinding: false }).handler, INERT);
+  // Page code taking the next binding before the evaluation: the evaluation is inert.
+  third.handler.stop();
+  r.root["b" + "e".repeat(32)] = () => {};
+  const taken = "b" + "e".repeat(32);
+  delete r.root[taken];
+  assert.equal(r.inject(taken, nonce("f"), { addBinding: false }).handler, INERT);
   assert.equal(r.fake.activeRegistrations(), 0);
+  // stop() on a stopped or inert handler is harmless.
+  third.handler.stop();
+  INERT.stop();
+  assert.equal(INERT.l3port(), null);
+  assert.equal(INERT.l3State(), "stopped");
 });
 
-test("replace events: the same injection keeps running and hands nothing out, any other stops the shim; junk is ignored", () => {
-  const r = rig();
-  for (const detail of [null, 5, { v: 2, kind: "replace" }, { v: 1, kind: "other" }, { v: 1, kind: "attach", tag: "x" }]) {
-    r.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail }));
-  }
-  assert.equal(r.fake.activeRegistrations(), 3);
-  // Page code forging the "same injection" event (it saw the tag in shim-l3's attach) gets nothing.
+test("neither shim listens on window: page events stop nothing and hand nothing out", () => {
+  const root = makeRoot();
+  const listening: string[] = [];
+  const add = root.addEventListener.bind(root);
+  root.addEventListener = (type: string, ...rest: unknown[]) => {
+    listening.push(type);
+    return (add as (...a: unknown[]) => void)(type, ...rest);
+  };
+  const r = rig({ root });
+  assert.deepEqual(listening, ["popstate"], "only the route watch's navigation observation");
   const handed: unknown[] = [];
   const grab = (h: unknown): void => void handed.push(h);
-  r.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail: { v: 1, kind: "replace", tag: injectionTag(r.nonce), fresh: false, existing: grab, accept: grab } }));
+  for (const detail of [
+    null,
+    { v: 1, kind: "replace", fresh: true },
+    { v: 1, kind: "replace", fresh: false, tag: "00000000", existing: grab },
+    { v: 1, kind: "attach", tag: "00000000", accept: grab },
+    { v: 1, kind: "attach", nonce: r.nonce, accept: grab },
+  ]) {
+    r.root.dispatchEvent(new CustomEvent("bathysphere-shim", { detail }));
+  }
   assert.deepEqual(handed, [], "no handler or port handed to the event's sender");
   assert.equal(r.fake.activeRegistrations(), 3, "and it keeps running");
-  r.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail: { v: 1, kind: "replace", tag: injectionTag(nonce("d")), fresh: false } }));
-  assert.equal(r.fake.activeRegistrations(), 0, "another injection stops it");
-  const r2 = rig();
-  r2.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail: { v: 1, kind: "replace", tag: injectionTag(r2.nonce), fresh: true } }));
-  assert.equal(r2.fake.activeRegistrations(), 0, "a fresh injection with the same nonce replaces it too");
-});
-
-test("events carry a tag, never the nonce or the binding name", () => {
-  const root = makeRoot();
+  assert.equal(r.handler.l3State(), "none");
+  // A second injection says nothing on window either.
   const seen: string[] = [];
-  root.addEventListener(SHIM_EVENT, (ev) => seen.push(JSON.stringify((ev as CustomEvent).detail)));
-  const r = rig({ root });
-  const next = r.inject();
-  assert.ok(seen.length >= 2);
-  for (const s of seen) {
-    for (const secret of [r.nonce, next.nonce, r.binding, next.binding]) assert.ok(!s.includes(secret), s);
-  }
-  assert.match(injectionTag(r.nonce), /^[0-9a-f]{8}$/);
-  assert.notEqual(injectionTag(r.nonce), injectionTag(next.nonce));
-  assert.equal(injectionTag("a".repeat(64)), injectionTag("a".repeat(64)));
+  root.addEventListener("bathysphere-shim", (ev) => seen.push(JSON.stringify((ev as CustomEvent).detail)));
+  r.inject();
+  assert.deepEqual(seen, []);
 });
 
-test("shim-l3 port: attach by nonce, L3 ops out, L3 pushes and responses in, closed on replace", async () => {
+test("shim-l3 port: once per injection from the handler, L3 ops out, L3 pushes and responses in, closed on stop", async () => {
   const r = rig();
   interface Port {
     send(op: string, p: unknown): boolean;
@@ -416,11 +428,12 @@ test("shim-l3 port: attach by nonce, L3 ops out, L3 pushes and responses in, clo
     onClose(fn: () => void): void;
     isClosed(): boolean;
   }
-  const box: { port: Port | null } = { port: null };
-  r.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail: { v: 1, kind: "attach", tag: injectionTag(nonce("e")), accept: () => assert.fail("wrong tag") } }));
-  r.root.dispatchEvent(new CustomEvent(SHIM_EVENT, { detail: { v: 1, kind: "attach", tag: injectionTag(r.nonce), accept: (p: Port) => (box.port = p) } }));
-  const port = box.port;
+  assert.equal(r.handler.l3State(), "none");
+  const port = r.handler.l3port() as Port | null;
   assert.ok(port, "port handed over");
+  assert.equal(r.handler.l3State(), "attached");
+  assert.equal(r.handler.l3port(), null, "only once per injection");
+  assert.equal(r.handler.l3port(), null);
   const got: unknown[] = [];
   port.onMessage((m: unknown) => got.push(m));
   assert.equal(port.send("l3.health", { point: "resolver", ok: true }), true);
@@ -448,11 +461,17 @@ test("shim-l3 port: attach by nonce, L3 ops out, L3 pushes and responses in, clo
   let closed = false;
   port.onClose(() => (closed = true));
   const open = port.request("surface.open", { plugin: "io.github.a.b", surface: "quickAccessTab", id: "q", ctx: {} });
-  r.inject();
+  // hostd re-injecting stops this instance through its handler: the port closes.
+  const next = r.inject();
   assert.equal(closed, true);
   assert.equal(port.isClosed(), true);
+  assert.equal(r.handler.l3State(), "stopped");
+  assert.equal(r.handler.l3port(), null, "a stopped shim hands out nothing");
   await assert.rejects(open, (e: unknown) => (e as { code: string }).code === "EINTERNAL");
   assert.equal(port.send("l3.health", { point: "resolver", ok: true }), false);
+  // The new injection has its own port.
+  assert.equal(next.handler.l3State(), "none");
+  assert.ok(next.handler.l3port());
 });
 
 test("malformed host messages are dropped", async () => {

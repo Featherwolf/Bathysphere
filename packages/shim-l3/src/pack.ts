@@ -362,28 +362,29 @@ export function applies(pack: Pack, bundler: Era, clstamp: string | null): { ok:
 
 /**
  * The pack to use among those hostd sent: valid, applying to this client, the highest `version`
- * of its `id`. Exactly one id must remain (two eras' packs never both apply: their bundlers
- * differ). Returns the pack or why there is none.
+ * of its `id`, the first one on a tie. Exactly one id must remain (two eras' packs never both
+ * apply: their bundlers differ). Returns the pack and its index in `candidates` (hostd's health
+ * names that pack), or why there is none.
  */
-export function choosePack(candidates: unknown[], bundler: Era, clstamp: string | null): { pack: Pack } | { error: string } {
-  const valid: Pack[] = [];
+export function choosePack(candidates: unknown[], bundler: Era, clstamp: string | null): { pack: Pack; index: number } | { error: string } {
+  const valid: { pack: Pack; index: number }[] = [];
   const problems: string[] = [];
   candidates.slice(0, 16).forEach((c, i) => {
     try {
       const p = validatePack(c, `pack[${i}]`);
       const a = applies(p, bundler, clstamp);
-      if (a.ok) valid.push(p);
+      if (a.ok) valid.push({ pack: p, index: i });
       else problems.push(`${p.id}: ${a.why}`);
     } catch (e) {
       problems.push(e instanceof PackError ? e.message : `pack[${i}]: invalid`);
     }
   });
-  const best = new Map<string, Pack>();
-  for (const p of valid) {
-    const b = best.get(p.id);
-    if (!b || p.version > b.version) best.set(p.id, p);
+  const best = new Map<string, { pack: Pack; index: number }>();
+  for (const v of valid) {
+    const b = best.get(v.pack.id);
+    if (!b || v.pack.version > b.pack.version) best.set(v.pack.id, v);
   }
-  if (best.size === 1) return { pack: [...best.values()][0]! };
+  if (best.size === 1) return [...best.values()][0]!;
   if (best.size > 1) return { error: `more than one pack applies (${[...best.keys()].sort().join(", ")})` };
   return { error: problems.length ? `no pack applies (${problems.join("; ")})` : "no data pack" };
 }

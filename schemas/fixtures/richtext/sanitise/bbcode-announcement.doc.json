@@ -1,0 +1,113 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Hello everyone!",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "s": "Today's update fixes ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "s": "stuttering",
+          "t": "text"
+        },
+        {
+          "s": " on Steam Deck and adds a ",
+          "t": "text"
+        },
+        {
+          "i": true,
+          "s": "new",
+          "t": "text"
+        },
+        {
+          "s": " photo mode.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "Fixes",
+          "t": "text"
+        }
+      ],
+      "level": 2,
+      "t": "h"
+    },
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "Shader cache rebuilds no longer freeze the game",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "Controller glyphs show the right buttons",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ]
+      ],
+      "t": "ul"
+    },
+    {
+      "inl": [
+        {
+          "t": "br"
+        },
+        {
+          "s": "See the ",
+          "t": "text"
+        },
+        {
+          "href": "https://store.steampowered.com/news/app/570",
+          "inl": [
+            {
+              "s": "full notes",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": ".",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "alt": "",
+          "src": "https://clan.akamai.steamstatic.com/images/2/banner.jpg",
+          "t": "img"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

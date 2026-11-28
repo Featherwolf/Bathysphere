@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The §7.2 lists: plugin-callable.json holds read-only contract methods with a known arity and
-// a valid permission, none of them on the never-list; host-internal.json lists only contract
-// methods and core stores, and every contract method the shim's own code calls; the never-list
-// data agrees with bathys-proto and the spec.
+// The §7.2 lists: the shipped plugin-callable.json is empty for goal 1 (D-PLUGIN-CALLABLE) and
+// byte-equal to hostd's crates/bathys-steam/plugin-callable.json; the rules every entry must meet
+// (read-only contract methods with a known arity and a valid permission, none on the never-list)
+// are checked on the test fixture these unit tests are built with
+// (test/plugin-callable.fixture.json); host-internal.json lists only contract methods and core
+// stores, and every contract method the shim's own code calls; the never-list data agrees with
+// bathys-proto and the spec.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CONTRACT } from "../src/contract.generated";
+import { L3_OPS } from "../src/l3port";
 import { HOST_INTERNAL, isPluginCallable, isReadOnlyName, methodNever, NEVER, neverKey, PLUGIN_CALLABLE, STORE_PATH } from "../src/lists";
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,7 +59,7 @@ test("never-list.json matches SPEC §7.2", () => {
   assert.ok(s.includes(`\`stores\` never lists \`${NEVER.neverStore}\``));
 });
 
-test("plugin-callable.json: read-only contract methods with a known arity, none on the never-list", () => {
+test("plugin-callable rules (on the test fixture): read-only contract methods with a known arity, none on the never-list", () => {
   const perms = permissions();
   assert.ok(perms.has("steam.apps.read") && perms.has("system.info"), "permission names parsed");
   assert.equal(PLUGIN_CALLABLE.schema, "bathysphere.plugin-callable/1");
@@ -172,11 +176,20 @@ test("every contract method the shim's code names is on host-internal.json", () 
   for (const m of Object.keys(HOST_INTERNAL.methods)) assert.ok(named.has(m), `${m} is listed but unused`);
 });
 
-test("the embedded copy equals hostd's plugin-callable.json when that file exists", (t) => {
-  const p = join(repo, "crates/bathys-steam/plugin-callable.json");
-  if (!existsSync(p)) {
-    t.skip("crates/bathys-steam/plugin-callable.json does not exist yet (owned by bathys-steam)");
-    return;
-  }
-  assert.deepEqual(JSON.parse(readFileSync(p, "utf8")), PLUGIN_CALLABLE);
+test("the shipped plugin-callable.json is empty (goal 1) and byte-equal to hostd's crates/bathys-steam/plugin-callable.json", () => {
+  const shim = read("packages/shim/src/plugin-callable.json");
+  assert.equal(shim, read("crates/bathys-steam/plugin-callable.json"), "hostd's file is the authority; the shim's copy equals it byte for byte");
+  const list = JSON.parse(shim) as { schema: string; methods: object; stores: object };
+  assert.equal(list.schema, "bathysphere.plugin-callable/1");
+  assert.deepEqual(Object.keys(list.methods), [], "no method is reviewed for goal 1");
+  assert.deepEqual(Object.keys(list.stores), [], "no store member is reviewed for goal 1");
+  // The fixture the tests are built with is another file.
+  assert.notDeepEqual(PLUGIN_CALLABLE.methods, {}, "the unit tests run with test/plugin-callable.fixture.json");
+});
+
+test("shim-l3's port sends exactly bathys-proto's shim ops other than the L2 shim's own", () => {
+  // schemas/gen/proto-tables.json is generated from bathys-proto (shim::op_names::ALL)
+  const tables = JSON.parse(read("schemas/gen/proto-tables.json")) as { shim: { ops: string[] } };
+  const l2 = ["hello", "shim.result", "shim.event"];
+  assert.deepEqual([...L3_OPS], tables.shim.ops.filter((op) => !l2.includes(op)));
 });

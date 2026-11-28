@@ -117,16 +117,40 @@ pub const OS_BRANCH_WORD: &str = "OSBranch";
 pub const FORBIDDEN_SEGMENTS: [&str; 3] = ["__proto__", "prototype", "constructor"];
 
 /// The §7.2 host-internal methods: the shim uses them for hostd; plugins cannot name them.
+/// `packages/shim/src/host-internal.json` lists the same names (a test compares them).
 pub const HOST_INTERNAL_METHODS: [&str; 5] = [
     "Apps.SetAppLaunchOptions",
     "Apps.RegisterForAppDetails",
     "GameSessions.RegisterForAppLifetimeNotifications",
-    "System.RegisterForOnSuspendRequest",
-    "System.RegisterForOnResumeFromSuspend",
+    // `steam.suspend` and `steam.resume`: the L2 contract's suspend and resume registrations.
+    "User.RegisterForPrepareForSystemSuspendProgress",
+    "User.RegisterForResumeSuspendedGamesProgress",
 ];
 
-/// The §7.2 host-internal store reads: the main window's `location` through `g_PopupManager`.
-pub const HOST_INTERNAL_STORES: [&str; 1] = ["g_PopupManager"];
+/// The §7.2 host-internal store reads, as `(store, members)`: Steam's main window through
+/// `g_PopupManager` (`GetPopups`, `GetName`, and that window's `location` and `navigation`, the
+/// route watch for `gamePage.opened`/`gamePage.closed`), and the running app from `SteamUIStore`
+/// (`MainRunningAppID`, or `m_runningAppIDs` where the getter is missing). Plugins cannot name
+/// them: `g_PopupManager` is not a §7 store at all, and the `SteamUIStore` members are refused
+/// ([`member_never`]).
+pub const HOST_INTERNAL_STORES: &[(&str, &[&str])] = &[
+    ("g_PopupManager", &["GetPopups", "GetName", "window.location", "window.navigation"]),
+    ("SteamUIStore", &["MainRunningAppID", "m_runningAppIDs"]),
+];
+
+/// The §7 SharedJSContext globals the shim reads for hostd: `CLSTAMP` (read only; `hello.steamBuild`,
+/// and its property kind tells `hello.bundler`), and SharedJSContext's own `location` and
+/// `navigation` (the route watch where Steam's router keeps its history there instead of in the
+/// main window).
+pub const HOST_INTERNAL_GLOBALS: [&str; 3] = ["CLSTAMP", "location", "navigation"];
+
+/// Is `path` of `store` a host-internal member (one of [`HOST_INTERNAL_STORES`], or a path
+/// below one)?
+pub fn is_host_internal_member(store: &str, path: &str) -> bool {
+    HOST_INTERNAL_STORES
+        .iter()
+        .any(|(s, members)| *s == store && members.iter().any(|m| path == *m || path.strip_prefix(m).is_some_and(|r| r.starts_with('.'))))
+}
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
     hay.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
@@ -259,6 +283,9 @@ pub fn member_never(store: &str, path: &str) -> Option<NeverReason> {
     }
     if let Some(w) = never_word(store) {
         return Some(NeverReason::Word(w));
+    }
+    if is_host_internal_member(store, path) {
+        return Some(NeverReason::HostInternal);
     }
     path.split('.').find_map(key_never)
 }
@@ -646,7 +673,7 @@ mod tests {
         for p in READ_PREFIXES {
             assert!(s.contains(&format!("|{p}|")) || s.contains(&format!("({p}|")) || s.contains(&format!("|{p})")), "{p}");
         }
-        for m in HOST_INTERNAL_METHODS {
+        for m in HOST_INTERNAL_METHODS.iter().filter(|m| !crate::awaiting_spec(m)) {
             assert!(s.contains(&format!("`{m}`")), "{m}");
         }
         assert!(s.contains("`stores` never lists `securitystore`"));
@@ -665,15 +692,63 @@ mod tests {
     }
 
     #[test]
+    fn shim_host_internal_json_equals_proto() {
+        // packages/shim/src/host-internal.json lists exactly the host-internal methods, store
+        // members and globals of this module (§7.2).
+        let v: Value = serde_json::from_str(include_str!("../../../packages/shim/src/host-internal.json")).unwrap();
+        assert_eq!(v["schema"], "bathysphere.shim-host-internal/1");
+        let keys = |o: &Value| -> Vec<String> {
+            let mut k: Vec<String> = o.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let mut methods: Vec<String> = HOST_INTERNAL_METHODS.iter().map(|m| (*m).to_owned()).collect();
+        methods.sort();
+        assert_eq!(keys(&v["methods"]), methods);
+        let mut stores: Vec<String> = HOST_INTERNAL_STORES.iter().map(|(s, _)| (*s).to_owned()).collect();
+        stores.sort();
+        assert_eq!(keys(&v["stores"]), stores);
+        for (store, members) in HOST_INTERNAL_STORES {
+            let mut m: Vec<String> = members.iter().map(|m| (*m).to_owned()).collect();
+            m.sort();
+            assert_eq!(keys(&v["stores"][store]), m, "{store}");
+        }
+        let mut globals: Vec<String> = HOST_INTERNAL_GLOBALS.iter().map(|g| (*g).to_owned()).collect();
+        globals.sort();
+        assert_eq!(keys(&v["globals"]), globals);
+    }
+
+    #[test]
+    fn host_internal_members_are_refused() {
+        assert_eq!(member_never("SteamUIStore", "MainRunningAppID"), Some(NeverReason::HostInternal));
+        assert_eq!(member_never("SteamUIStore", "m_runningAppIDs.size"), Some(NeverReason::HostInternal));
+        assert_eq!(member_never("SteamUIStore", "MainRunningAppIDX"), None, "segment-wise");
+        assert_eq!(member_never("g_PopupManager", "GetPopups"), Some(NeverReason::HostInternal));
+        // The User registrations are refused twice over (writes in `User.*`, and host-internal).
+        for m in HOST_INTERNAL_METHODS {
+            assert!(method_never(m).is_some(), "{m}");
+        }
+        let mut l = list();
+        l.stores
+            .entry("SteamUIStore".into())
+            .or_default()
+            .insert("MainRunningAppID".into(), Entry { reason: "x".into(), since: "1.1".into(), permission: Permission::SteamAppsRead });
+        let code = check_store_get(&l, |_| true, "SteamUIStore", "MainRunningAppID").unwrap_err().code;
+        assert_eq!(code, ErrorCode::Eperm, "a host-internal member is refused even when listed");
+    }
+
+    #[test]
     fn real_contract_agrees() {
         let c = L2Contract::parse(CONTRACT).unwrap();
         let stores: Vec<&str> = c.stores.iter().map(String::as_str).collect();
         assert_eq!(stores, CORE_STORES, "§7 store list equals compat-ci's");
-        // SPEC v1.1 §7.2 names two System suspend/resume registrations that the contract of the
-        // committed Steam build does not have (a spec issue reported with this change); every
-        // other host-internal method is a contract method.
+        // Every host-internal method is a contract method.
         let missing: Vec<&str> = HOST_INTERNAL_METHODS.iter().copied().filter(|m| !c.methods.contains_key(*m)).collect();
-        assert_eq!(missing, ["System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend"]);
+        assert!(missing.is_empty(), "{missing:?}");
+        // The host-internal stores are §7 stores, except g_PopupManager (the main window).
+        for (store, _) in HOST_INTERNAL_STORES {
+            assert!(CORE_STORES.contains(store) || *store == "g_PopupManager", "{store}");
+        }
         assert!(list().check_against(&c).is_empty(), "{:?}", list().check_against(&c));
         // The never-list leaves a sensible set of read-only methods with a known arity.
         let callable: Vec<&String> = c

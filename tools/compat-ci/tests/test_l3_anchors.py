@@ -321,6 +321,85 @@ def test_pack_validation_rejects(mutate, msg):
         anchors.validate(p)
 
 
+def _patched(base, ops):
+    """Apply a corpus mutant's edits (see packages/shim-l3/test/pack.test.ts) to a copy of its base."""
+    root = copy.deepcopy(base)
+    for op in ops:
+        if "set" in op and not op["set"]:
+            root = copy.deepcopy(op["value"])
+            continue
+        path = op.get("set", op.get("del", op.get("splice")))
+        parent = path if "splice" in op else path[:-1]
+        x = root
+        for k in parent:
+            x = x[k]
+        if "splice" in op:
+            x[op["at"]:op["at"] + op["remove"]] = copy.deepcopy(op["insert"])
+        elif "del" in op:
+            del x[path[-1]]
+        else:
+            x[path[-1]] = copy.deepcopy(op["value"])
+    return root
+
+
+def test_shim_l3_mutant_corpus_gets_the_same_verdicts():
+    """Mutants of the shipped packs with packages/shim-l3's verdicts: compat-ci must agree on
+    every one, newline and non-ASCII leaves included, and refuse with PackError, never a crash."""
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "l3", "pack-mutants.json")
+    with open(path, encoding="utf-8") as f:
+        corpus = json.load(f)
+    assert corpus["schema"] == "bathysphere.l3-pack-mutants/1"
+    assert len(corpus["mutants"]) >= 1000
+    differ, crashes = [], []
+    for i, m in enumerate(corpus["mutants"]):
+        pack = _patched(corpus["bases"][m["base"]], m["ops"])
+        try:
+            anchors.validate(pack)
+            ok = True
+        except anchors.PackError:
+            ok = False
+        except Exception as e:                       # noqa: BLE001 (the point is to catch any crash)
+            crashes.append((i, type(e).__name__, str(e)[:120]))
+            continue
+        if ok != m["valid"]:
+            differ.append((i, m["ops"]))
+    assert crashes == []
+    assert differ == []
+    # the corpus exercises both outcomes, and the newline/non-ASCII leaves
+    assert 50 < sum(m["valid"] for m in corpus["mutants"]) < len(corpus["mutants"]) - 200
+    leaves = json.dumps([m["ops"] for m in corpus["mutants"]])
+    assert "abc\\n" in leaves and "foo\\u00e9" in leaves
+
+
+@pytest.mark.parametrize("value", ["abc\n", "a1\n", "foo\u00e9", "\u0661\u0662"])
+def test_patterns_match_whole_ascii_strings(value):
+    """`$` must not match before a final newline, and `\\w`/digits must be ASCII only."""
+    for mutate in (lambda p: p.update(id=value),
+                   lambda p: p["lookups"][2]["find"].update(props=[value]),
+                   lambda p: p["appliesTo"].update(minClstamp=value),
+                   lambda p: p["lookups"][4]["find"].update(path="/" + value)):
+        p = make_pack("webpack")
+        mutate(p)
+        with pytest.raises(anchors.PackError):
+            anchors.validate(p)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda p: p["lookups"][3].update(find=["t.anchor"]),
+    lambda p: p["lookups"][3]["find"].update(component=["t.overview"]),
+    lambda p: p["lookups"][3]["find"].update(component={"x": 1}),
+    lambda p: p["lookups"][6].update(kind="cssClass", find="x"),
+    lambda p: p["lookups"][2]["find"].update(**{"in": ["t.library"]}),
+    lambda p: p["lookups"][0]["find"].update(**{"in": ["t.module"]}),
+    lambda p: p["lookups"][0]["find"].update(**{"in": 5}),
+])
+def test_malformed_values_are_refused_not_crashed(mutate):
+    p = make_pack("webpack")
+    mutate(p)
+    with pytest.raises(anchors.PackError):
+        anchors.validate(p)
+
+
 def test_dependency_cycle_is_rejected():
     p = make_pack("webpack")
     p["lookups"].append(_lk("t.c1", "component", {"in": "t.c2", "strings": ["x"]}, "module"))
@@ -437,6 +516,20 @@ def test_reach_module_needs_an_export(builds, tmp_path):
     assert c["identity"]["binding"] == "MenuItem" and "not reachable" in c["why"]
     # a live lookup does not need one
     assert r["t.overview"]["status"] == "resolved"
+
+
+def test_a_subclass_exported_next_to_the_class_is_another_class(tmp_path):
+    # Steam's TextField module exports TextField and a subclass of it. A class lookup counts the
+    # members a class body declares, so the subclass never matches (shim-l3 counts own members at
+    # runtime, the same rule: packages/shim-l3/test/resolver.test.ts).
+    src = WP_LIBRARY.replace("n.d(t, { A: () => Overview, M: () => j, R: () => routes });",
+                             "n.d(t, { A: () => Overview, M: () => j, S: () => Sub, R: () => routes });")
+    src = src.replace("      let j = MenuItem;", "      class Sub extends MenuItem {}\n      let j = MenuItem;")
+    assert "S: () => Sub" in src and "class Sub extends MenuItem" in src
+    d = write_build(str(tmp_path / "sub"), {"library.js": src, "css/library.css": WP_CSS}, "1010")
+    r = lookups(check(d, make_pack("webpack")))["t.menuItem"]
+    assert r["status"] == "resolved", r
+    assert r["result"]["binding"] == "MenuItem"
 
 
 def test_markers_never_match_comments_or_partial_tokens(tmp_path):

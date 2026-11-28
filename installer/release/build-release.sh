@@ -6,7 +6,7 @@
 # pre-release.
 #
 #   build-release.sh [--version VER] [--out DIR] [--allow-dirty] [--skip-build]
-#                    [--installer-dir DIR] [--l3-packs DIR] [--help]
+#                    [--installer-dir DIR] [--help]
 #
 # Writes into DIR (default <repo>/out/release):
 #   bathysphere-<ver>-x86_64.tar.gz   install.sh, uninstall.sh, bin/, share/, LICENSES/, ...
@@ -63,7 +63,6 @@ OUT=""
 ALLOW_DIRTY=0
 SKIP_BUILD=0
 INSTALLER_DIR=""
-L3_PACKS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
@@ -71,13 +70,10 @@ while [ $# -gt 0 ]; do
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --installer-dir) [ $# -ge 2 ] || die "--installer-dir needs a value"; INSTALLER_DIR="$2"; shift 2 ;;
-    --l3-packs) [ $# -ge 2 ] || die "--l3-packs needs a value"; L3_PACKS="$2"; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
-# The packs are copied by the build step, so --skip-build would silently keep the old ones.
-[ $SKIP_BUILD -eq 0 ] || [ -z "$L3_PACKS" ] || die "--l3-packs needs a full build; leave out --skip-build"
 
 need git cargo rustc node npm tar gzip sha256sum readelf find sort xargs df
 tar --version 2>/dev/null | head -1 | grep -q 'GNU tar' || die "GNU tar is required"
@@ -285,17 +281,21 @@ build_all() {
   cp -R -- "$SRC/apps/web/dist/." "$share/web/"
   cp -- "$SRC/packages/shim/dist/shim.js" "$share/shim/shim.js"
   cp -- "$SRC/packages/shim-l3/dist/shim-l3.js" "$share/shim/shim-l3.js"
-  # L3 data packs (bathysphere.l3-datapack/1, what hostd reads): only from --l3-packs. compat-ci
-  # does not build them yet, so l3/ is empty and L3 reports "no data pack" (README.md).
-  if [ -n "$L3_PACKS" ]; then
-    local p
-    for p in "$L3_PACKS"/*.json; do
-      [ -f "$p" ] || continue
-      node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if (j.schema!=="bathysphere.l3-datapack/1") { console.error(process.argv[1]+": not a bathysphere.l3-datapack/1 pack"); process.exit(1) }' "$p"
-      [[ "$(basename "$p")" =~ ^[0-9]{1,12}\.json$ ]] || die "$p: L3 packs are named <clstamp>.json"
-      cp -- "$p" "$share/l3/"
-    done
-  fi
+  # L3 anchor packs (bathysphere.l3-anchors/1, SPEC §7.3): the two packs compat-ci verifies,
+  # packages/shim-l3/anchors/{webpack,vite}.json, shipped as <id>.json. hostd reads every *.json
+  # in l3/ and hands the packs that apply to the running Steam build to shim-l3.
+  local era id
+  for era in webpack vite; do
+    id="$(node -e '
+      const [f, era] = process.argv.slice(1);
+      const j = JSON.parse(require("fs").readFileSync(f, "utf8"));
+      const ok = j && j.schema === "bathysphere.l3-anchors/1" && typeof j.id === "string" && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(j.id) &&
+        Number.isInteger(j.version) && j.version >= 1 && j.appliesTo && j.appliesTo.bundler === era;
+      if (!ok) { console.error(f + ": not a bathysphere.l3-anchors/1 pack for " + era + " builds"); process.exit(1); }
+      process.stdout.write(j.id);' "$SRC/packages/shim-l3/anchors/$era.json" "$era")" || die "packages/shim-l3/anchors/$era.json is not a $era anchor pack"
+    [ ! -e "$share/l3/$id.json" ] || die "two anchor packs have the id $id"
+    cp -- "$SRC/packages/shim-l3/anchors/$era.json" "$share/l3/$id.json"
+  done
   # media-groups.json and root.json are not shipped: there is no source for them yet (README.md).
 
   step "third-party notices"

@@ -92,23 +92,27 @@ rule says what is counted, and the self-tests (SPEC §7.3) catch the rest.
   factories in `__webpack_require__.m`, reached by pushing a probe chunk onto
   `webpackChunksteamui` (as @decky/ui 4 did), and their exports through `__webpack_require__(id)`.
 - Vite: one ES module chunk file. Runtime: the chunks the page loads (`script[type=module]`,
-  `link[rel=modulepreload]`, each chunk's `__vite__mapDeps` list); their exports through
-  `import(<the same URL>)` (already evaluated, so nothing runs again) and their module-scope
-  variables through the `[[Scopes]]` "Module" scope of an exported function, which hostd reads with
-  `Runtime.getProperties` (SPEC §7.1; Decky's v4 scope resolver does the same).
+  `link[rel=modulepreload]`, each chunk's `__vite__mapDeps` list) and their exports through
+  `import(<the same URL>)` (already evaluated, so nothing runs again), including the values of
+  exported rolldown CommonJS wrappers (`require_react`, react-dom/client's wrapper), which are
+  called to get their module's exports. Page code cannot read a chunk's module scope, and SPEC v1.1
+  gives hostd no op to read it for shim-l3 (`[[Scopes]]` reading waits for v1.2).
 
 **Reach** (`component`, `export`): `module` means shim-l3 takes the value from the module system:
 webpack, the binding is exported (`n.d(t, {a: () => X})`, `module.exports`, or an alias
-`let j = X` that is exported); Vite, it is exported, or it is a module-scope variable used
-somewhere else in its chunk (V8 keeps those in the module context that `[[Scopes]]` shows).
-`live` means shim-l3 meets the value in the live page instead (a fiber's `type`, a node's
-prototype), so no export is needed.
+`let j = X` that is exported); Vite, it is exported, or its CommonJS module is returned by an
+exported wrapper. `live` means shim-l3 meets the value in the live page instead (a fiber's `type`,
+a node's prototype), so no export is needed. compat-ci reports a Vite binding that is neither as
+reach `scope` (module scope only): give such a lookup `reach: live` (the Vite pack does for
+`qam.browserView` and `qam.embedded`), or point it at an exported wrapper. A `reach: module`
+lookup that shim-l3 can only match on the live page anyway is used that way (`via:
+live-fallback`) and makes the resolver report degraded.
 
 | kind | finds | static (compat-ci) | runtime (shim-l3) |
 |---|---|---|---|
 | `module` | a unit | a unit whose code holds every marker | `String(factory)` (webpack) / the chunk's source text fetched from its own URL (Vite), tokenised the same way |
-| `component` | a function or class | a top-level binding of a unit (function, class, or a wrapper call such as `memo(function...)`) whose source holds every marker; `types` restricts it; `in` restricts it to the unit a `module` lookup found | `reach: module`: the unit's exports (and Vite module scope) whose `toString()` (or `.type`, `.render`, `.prototype.render` of a wrapper) holds every marker. `reach: live`: a fiber in the page whose `type` (or `type.type`/`type.render`) source holds every marker |
-| `export` | a value by shape | `type: class`: a top-level class whose body declares every `members` name (methods, accessors, fields, static members); `type: object`: an object literal with those keys, or a CommonJS module that assigns them to its exports (webpack factory's `exports`, Vite's `__commonJS` wrapper) | `type: class`: a function value whose `prototype` (or itself, for static members) has every member; `type: object`: an object value with every key. Same reach rules. Members inherited or added at runtime count at runtime only; pick declared members |
+| `component` | a function or class | a top-level binding of a unit (function, class, or a wrapper call such as `memo(function...)`) whose source holds every marker; `types` restricts it; `in` restricts it to the unit a `module` lookup found | `reach: module`: the unit's exports whose `toString()` (or `.type`, `.render`, `.prototype.render` of a wrapper) holds every marker. `reach: live`: a fiber in the page whose `type` (or `type.type`/`type.render`) source holds every marker |
+| `export` | a value by shape | `type: class`: a top-level class whose body declares every `members` name (methods, accessors, fields, static members); `type: object`: an object literal with those keys, or a CommonJS module that assigns them to its exports (webpack factory's `exports`, Vite's `__commonJS` wrapper) | `type: class`: a function value that has every member itself, as an own static or an own member of its `prototype` (a subclass that inherits them is another class and does not match); a live instance may inherit them. `type: object`: an object value with every key. Same reach rules. Members added at runtime count at runtime only; pick declared members |
 | `cssClass` | a class name | `classMap`: an object literal with every `keys` key and none of `notKeys`, string values, reachable as an export; the result is the value of `key`. `cssModule`: `value` must equal Steam's hash of `file` + `name` and appear in a stylesheet selector (or, unstyled, as a string in code). `global`: a readable class in a stylesheet selector | `classMap`: an exported object with those keys (@decky/ui's `findClassModule`). `cssModule` and `global`: the class appears in a selector of `document.styleSheets` (`value` is used as is; shim-l3 need not hash) |
 | `route` | a route path | a string literal equal to `path`, or a template literal that folds to it: template text, `${x ?? "default"}`, `${NAME}` bound to a string, `${fn(x)}` bound to `(x) => \`...\``, nearest definition in the same unit | the main window's `location.pathname` matches the pattern (`:param` is one non-empty segment) while a game page is open (route watch, SPEC §7) |
 | `domAnchor` | where the host element goes | inside the `component` lookup's binding, exactly one object key `prop` (a JSX/`jsx()` props object) | in the component's fiber subtree, the fiber whose `memoizedProps` has own key `prop`; its nearest host ancestor (an `Element`) is the anchor; `place` is `before`/`after`/`prepend`/`append` relative to it; only an anchor with `offsetParent !== null` counts (Steam keeps old pages mounted) |

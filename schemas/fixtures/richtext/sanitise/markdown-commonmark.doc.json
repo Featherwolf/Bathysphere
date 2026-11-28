@@ -1,0 +1,194 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Release notes",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Some ",
+          "t": "text"
+        },
+        {
+          "i": true,
+          "s": "emphasis",
+          "t": "text"
+        },
+        {
+          "s": ", ",
+          "t": "text"
+        },
+        {
+          "b": true,
+          "s": "strong",
+          "t": "text"
+        },
+        {
+          "s": ", ",
+          "t": "text"
+        },
+        {
+          "code": true,
+          "s": "code",
+          "t": "text"
+        },
+        {
+          "s": " and a ",
+          "t": "text"
+        },
+        {
+          "href": "https://a.example.com/notes",
+          "inl": [
+            {
+              "s": "link",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": ". A script link and an ",
+          "t": "text"
+        },
+        {
+          "href": "https://a.example.com/auto",
+          "inl": [
+            {
+              "s": "https://a.example.com/auto",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": " autolink.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "Lists",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "one",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "two",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          },
+          {
+            "items": [
+              [
+                {
+                  "inl": [
+                    {
+                      "s": "nested",
+                      "t": "text"
+                    }
+                  ],
+                  "t": "p"
+                }
+              ],
+              [
+                {
+                  "inl": [
+                    {
+                      "s": "list",
+                      "t": "text"
+                    }
+                  ],
+                  "t": "p"
+                }
+              ]
+            ],
+            "t": "ol"
+          }
+        ]
+      ],
+      "t": "ul"
+    },
+    {
+      "blocks": [
+        {
+          "inl": [
+            {
+              "s": "A quote over two lines",
+              "t": "text"
+            }
+          ],
+          "t": "p"
+        }
+      ],
+      "t": "quote"
+    },
+    {
+      "t": "pre",
+      "text": "code block\n  indented\n"
+    },
+    {
+      "inl": [
+        {
+          "alt": "Shot",
+          "src": "https://img.example.com/shot.png",
+          "t": "img"
+        },
+        {
+          "s": " Refused",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "t": "hr"
+    },
+    {
+      "inl": [
+        {
+          "s": "Hard break at the end of this line",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "s": "next line.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

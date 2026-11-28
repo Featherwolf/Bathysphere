@@ -1,0 +1,32 @@
+{
+  "blocks": [
+    {
+      "poster": "https://cdn.akamai.steamstatic.com/p1.jpg",
+      "sources": [
+        {
+          "url": "https://video.akamai.steamstatic.com/store_trailers/1.webm"
+        }
+      ],
+      "t": "clip"
+    },
+    {
+      "sources": [
+        {
+          "type": "video/mp4",
+          "url": "https://video.akamai.steamstatic.com/2.mp4"
+        }
+      ],
+      "t": "clip"
+    },
+    {
+      "inl": [
+        {
+          "s": "Before after.",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

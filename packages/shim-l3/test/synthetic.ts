@@ -65,6 +65,11 @@ export interface Tweak {
   twice?: string[];
   /** Also re-export the same value from a second module (still exactly one value). */
   reexport?: string[];
+  /**
+   * For `type: class` exports: the same module also exports a subclass of the class, which
+   * reaches every member through its prototype chain (Steam's TextField module does).
+   */
+  subclass?: string[];
 }
 
 /**
@@ -103,7 +108,8 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
         // the module itself is the object (CommonJS), like React's
         modules[mid] = factory(`function (m, e, n) { m.exports = ${src}; }`);
       } else {
-        modules[mid] = factory(`function (m, e, n) { const X = ${src};\n Object.defineProperty(e, "Q", { enumerable: true, get: () => X }); }`);
+        const sub = tweak.subclass?.includes(lk.id) ? `\n class S${mid} extends X {}\n Object.defineProperty(e, "S", { enumerable: true, get: () => S${mid} });` : "";
+        modules[mid] = factory(`function (m, e, n) { const X = ${src};${sub}\n Object.defineProperty(e, "Q", { enumerable: true, get: () => X }); }`);
       }
       expected.set(lk.id, mid);
     } else if (lk.kind === "cssClass" && lk.find.via === "classMap") {

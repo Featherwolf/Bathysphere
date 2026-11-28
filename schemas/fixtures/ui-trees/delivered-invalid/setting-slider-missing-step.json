@@ -1,0 +1,15 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "fontSize",
+      "label": "Font size",
+      "control": "slider",
+      "value": 18,
+      "min": 10,
+      "max": 24
+    }
+  ]
+}

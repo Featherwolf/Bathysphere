@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-vite",
-  "version": 1,
+  "version": 2,
   "appliesTo": {
     "bundler": "vite"
   },
@@ -42,6 +42,7 @@
       "lookups": [
         "core.react",
         "core.reactDom",
+        "core.reactDomClient",
         "nav.focusNode",
         "renderer.focusable",
         "renderer.dialogButton",
@@ -99,7 +100,7 @@
     },
     {
       "id": "core.reactDom",
-      "description": "ReactDOM's exports object with createPortal: the game-page slot and the Quick Access tab portal plugin trees into host-owned elements (T0). The react-dom/client module (createRoot) is excluded.",
+      "description": "ReactDOM's exports object (createPortal, flushSync): the react-dom Steam renders with, next to core.react. shim-l3 never portals into Steam's tree (SPEC 7.3); the game-page slot's root comes from core.reactDomClient, which this lookup excludes (createRoot, hydrateRoot).",
       "kind": "export",
       "eras": [
         "webpack",
@@ -117,6 +118,26 @@
         "notMembers": [
           "createRoot",
           "hydrateRoot"
+        ]
+      }
+    },
+    {
+      "id": "core.reactDomClient",
+      "description": "react-dom/client's exports object (createRoot). The game-page slot renders plugin trees in its own React root on a host-owned element, with Steam's React, never through a portal into Steam's tree (SPEC 7.3). Steam's builds keep only createRoot (hydrateRoot is tree-shaken); react-dom itself (createPortal) is excluded.",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "type": "object",
+        "members": [
+          "createRoot"
+        ],
+        "notMembers": [
+          "createPortal"
         ]
       }
     },
@@ -236,14 +257,14 @@
     },
     {
       "id": "qam.browserView",
-      "description": "The Quick Access menu renderer used when the menu is a browser view (the gamepad UI's normal case). The chain-safe wrapper wraps this component's type; Decky's TabsHook patches the same one (T18).",
+      "description": "The Quick Access menu renderer used when the menu is a browser view (the gamepad UI's normal case). The chain-safe wrapper wraps this component's type; Decky's TabsHook patches the same one (T18). Vite builds do not export it (it lives in module scope only), so shim-l3 meets it in the live page as the menu's fiber type.",
       "kind": "component",
       "eras": [
         "webpack",
         "vite"
       ],
       "cardinality": "one",
-      "reach": "module",
+      "reach": "live",
       "find": {
         "strings": [
           "QuickAccessMenuBrowserView"
@@ -252,14 +273,14 @@
     },
     {
       "id": "qam.embedded",
-      "description": "The embedded Quick Access menu renderer (the other mode of the same menu), wrapped the same way.",
+      "description": "The embedded Quick Access menu renderer (the other mode of the same menu), wrapped the same way. Vite builds do not export it (it lives in module scope only), so shim-l3 meets it in the live page as the menu's fiber type.",
       "kind": "component",
       "eras": [
         "webpack",
         "vite"
       ],
       "cardinality": "one",
-      "reach": "module",
+      "reach": "live",
       "find": {
         "strings": [
           "QuickAccessMenuEmbedded"

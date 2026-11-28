@@ -1,0 +1,270 @@
+{
+  "blocks": [
+    {
+      "inl": [
+        {
+          "s": "Patch 1.2",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "s": "Changes",
+          "t": "text"
+        }
+      ],
+      "level": 1,
+      "t": "h"
+    },
+    {
+      "inl": [
+        {
+          "b": true,
+          "s": "bold",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "i": true,
+          "s": "italic",
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "s": "under",
+          "t": "text",
+          "u": true
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "s": "struck",
+          "strike": true,
+          "t": "text"
+        },
+        {
+          "s": " ",
+          "t": "text"
+        },
+        {
+          "s": "strike",
+          "strike": true,
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "inl": [
+        {
+          "s": "A paragraph with ",
+          "t": "text"
+        },
+        {
+          "href": "https://store.steampowered.com/app/570",
+          "inl": [
+            {
+              "s": "a link",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": " and ",
+          "t": "text"
+        },
+        {
+          "href": "https://a.example.com/bare",
+          "inl": [
+            {
+              "s": "https://a.example.com/bare",
+              "t": "text"
+            }
+          ],
+          "t": "a"
+        },
+        {
+          "s": ".",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "t": "hr"
+    },
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "first",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "second with ",
+                "t": "text"
+              },
+              {
+                "b": true,
+                "s": "bold",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ]
+      ],
+      "t": "ul"
+    },
+    {
+      "items": [
+        [
+          {
+            "inl": [
+              {
+                "s": "one",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ],
+        [
+          {
+            "inl": [
+              {
+                "s": "two",
+                "t": "text"
+              }
+            ],
+            "t": "p"
+          }
+        ]
+      ],
+      "t": "ol"
+    },
+    {
+      "blocks": [
+        {
+          "inl": [
+            {
+              "s": "Quoted text",
+              "t": "text"
+            }
+          ],
+          "t": "p"
+        }
+      ],
+      "t": "quote"
+    },
+    {
+      "t": "pre",
+      "text": "a < b && c > d"
+    },
+    {
+      "inl": [
+        {
+          "s": "[b]not bold[/b]",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "alt": "",
+          "src": "https://clan.akamai.steamstatic.com/images/1/a.png",
+          "t": "img"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "rows": [
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "Mode",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            },
+            {
+              "inl": [
+                {
+                  "s": "FPS",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "Quality",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            },
+            {
+              "inl": [
+                {
+                  "s": "40",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        }
+      ],
+      "t": "table"
+    },
+    {
+      "inl": [
+        {
+          "s": "[unknown]stays as text[/unknown] script link",
+          "t": "text"
+        },
+        {
+          "t": "br"
+        },
+        {
+          "s": "<b>html is text</b>",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    }
+  ],
+  "v": 1
+}

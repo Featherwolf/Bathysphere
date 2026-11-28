@@ -32,7 +32,7 @@ try {
     target: "es2022",
     charset: "utf8",
     loader: { ".css": "text" },
-    banner: { js: `${SPDX}\n// @bathysphere/renderer. Contains code adapted from EnhancedGV (BSD-3-Clause); see NOTICE.` },
+    banner: { js: `${SPDX}\n// @bathysphere/renderer. Contains code adapted from EnhancedGV (BSD-3-Clause) and Project Nayuki's QR Code generator (MIT); see NOTICE.` },
     legalComments: "inline",
     logLevel: "warning",
     mainFields: ["module", "main"],

@@ -258,7 +258,7 @@ mod tests {
         for (port, expected, host, origin) in cases {
             let scheme = if *port == TcpPort::Lan { "https" } else { "http" };
             let ours = check_host_origin(scheme, expected, *host, *origin).is_ok();
-            let proto = check_tcp_request(*port, *host, *origin, &lan).is_ok();
+            let proto = check_tcp_request(*port, port.default_port(), *host, *origin, &lan).is_ok();
             assert_eq!(ours, proto, "{port:?} {host:?} {origin:?}");
         }
     }

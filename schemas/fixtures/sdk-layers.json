@@ -73,6 +73,15 @@
       },
       "robustness": "outsideSteam"
     },
+    "media-host-gated-by-when.json": {
+      "layers": {
+        "l0": false,
+        "l1": true,
+        "l2": false,
+        "l3": false
+      },
+      "robustness": "outsideSteam"
+    },
     "media-hosts.json": {
       "layers": {
         "l0": false,

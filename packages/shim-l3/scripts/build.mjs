@@ -3,20 +3,20 @@
 // after shim.js (SPEC §7.3), and dist/shim-l3.meta.json (placeholders, size, SHA-256).
 //
 // esbuild bundles src/entry.ts (with @bathysphere/renderer) as an IIFE assigned to a variable; the
-// build wraps it in a function taking the nonce and the boot object, so the whole file is one
-// expression statement and nothing is declared on window:
+// build wraps it in a function that returns the entry's start function, so the whole file is one
+// expression statement, nothing is declared on window, and nothing runs until hostd calls start:
 //
-//   (function (nonce, boot) {
+//   (function () {
 //   "use strict";
 //   var __bathysL3Module = (() => { ... })();
-//   return __bathysL3Module.start(nonce, boot);
-//   })("__BATHYS_SHIM_NONCE__", "__BATHYS_L3_BOOT__")
+//   return __bathysL3Module.start;
+//   })()
 //
-// hostd (crates/bathys-hostd src/steam/cdp.rs l3_source) replaces the quoted nonce placeholder
-// with the nonce as a JSON string and the quoted boot placeholder with the boot object as JSON
-// (`{clstamp, bundler, pack}`), each exactly once; the binding-name placeholder is optional for
-// hostd and this bundle has none (shim-l3 never needs the binding: it talks through the shim's
-// port). Unreplaced placeholders make the bundle evaluate to an inert status.
+// hostd (crates/bathys-hostd src/steam/cdp.rs load_l3) evaluates it with returnByValue false and
+// starts it through the L2 shim's handler: Runtime.callFunctionOn on the handler with
+// `function(start, boot){return start(this.l3port(), boot)}`, the start function's objectId and
+// the boot object (`{clstamp, bundler, pack: [<anchor pack>, ...]}`) as a value. The bundle carries
+// no placeholder: shim-l3 never needs the binding or the nonce, it talks through the shim's port.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,9 +27,7 @@ import { build } from "esbuild";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-export const PLACEHOLDER_NONCE = "__BATHYS_SHIM_NONCE__";
-export const PLACEHOLDER_BOOT = "__BATHYS_L3_BOOT__";
-const PLACEHOLDER_BINDING = "__BATHYS_SHIM_BINDING__";
+const PLACEHOLDERS = ["__BATHYS_SHIM_NONCE__", "__BATHYS_L3_BOOT__", "__BATHYS_SHIM_BINDING__"];
 const GLOBAL = "__bathysL3Module";
 
 const r = await build({
@@ -47,7 +45,7 @@ const r = await build({
 });
 const inner = r.outputFiles[0].text.trimEnd().replace(/^"use strict";\n/, "");
 if (!inner.startsWith(`var ${GLOBAL} = `)) throw new Error("unexpected esbuild IIFE shape");
-for (const p of [PLACEHOLDER_NONCE, PLACEHOLDER_BOOT, PLACEHOLDER_BINDING]) {
+for (const p of PLACEHOLDERS) {
   if (inner.includes(p)) throw new Error(`placeholder ${p} occurs inside the bundle body`);
 }
 if (/sourceMappingURL/.test(inner)) throw new Error("bundle must not reference a source map");
@@ -56,21 +54,19 @@ const header = [
   "// SPDX-License-Identifier: GPL-2.0-or-later",
   `// @bathysphere/shim-l3 ${pkg.version}: Bathysphere's L3 points and in-Steam renderer (SPEC 7.3).`,
   "// Copyright (c) 2026 Featherwolf. Contains code adapted from EnhancedGV (BSD-3-Clause) and",
-  "// @bathysphere/renderer (MIT); see NOTICE. hostd replaces the two placeholders at the end.",
+  "// @bathysphere/renderer (MIT); see NOTICE. It evaluates to the start function hostd calls on the",
+  "// L2 shim's handler: start(this.l3port(), boot).",
 ].join("\n");
-const text = `${header}\n(function (nonce, boot) {\n"use strict";\n${inner}\nreturn ${GLOBAL}.start(nonce, boot);\n})(${JSON.stringify(PLACEHOLDER_NONCE)}, ${JSON.stringify(PLACEHOLDER_BOOT)})\n`;
+const text = `${header}\n(function () {\n"use strict";\n${inner}\nreturn ${GLOBAL}.start;\n})()\n`;
 
-const count = (s, p) => s.split(p).length - 1;
-for (const p of [`"${PLACEHOLDER_NONCE}"`, `"${PLACEHOLDER_BOOT}"`]) {
-  if (count(text, p) !== 1) throw new Error(`${p} must occur exactly once in shim-l3.js`);
+for (const p of PLACEHOLDERS) {
+  if (text.includes(p)) throw new Error(`shim-l3.js must not carry the placeholder ${p}`);
 }
-if (count(text, PLACEHOLDER_BINDING) !== 0) throw new Error("shim-l3.js must not carry the binding placeholder");
-// It compiles as a classic script, as is and the way hostd embeds the values, with the
-// injector's suffix appended.
-const sample = text
-  .replace(`"${PLACEHOLDER_NONCE}"`, JSON.stringify("a".repeat(64)))
-  .replace(`"${PLACEHOLDER_BOOT}"`, JSON.stringify({ clstamp: "1", bundler: "vite", pack: { schema: "x" } }));
-for (const t of [text, sample]) new vm.Script(`${t}\n;var {} = ((() => {})(), {});\n//# sourceURL=bathysphere://inject/shim-l3`, { filename: "shim-l3.js" });
+// It compiles as a classic script and evaluates to a function, without running anything else.
+const fn = new vm.Script(text, { filename: "shim-l3.js" }).runInNewContext({});
+if (typeof fn !== "function" || fn.length !== 2) throw new Error("shim-l3.js must evaluate to start(port, boot)");
+const inert = fn(null, {});
+if (inert?.status !== "inert: no port" || inert?.pack !== null) throw new Error("start without a port must be inert and take no pack");
 
 mkdirSync(dist, { recursive: true });
 const sha256 = createHash("sha256").update(text).digest("hex");
@@ -81,9 +77,10 @@ const meta = {
   file: "shim-l3.js",
   bytes: Buffer.byteLength(text),
   sha256,
-  placeholders: { nonce: `"${PLACEHOLDER_NONCE}"`, boot: `"${PLACEHOLDER_BOOT}"` },
-  boot: "{clstamp, bundler, pack}: pack is a bathysphere.l3-anchors/1 pack (or a list of them)",
-  evaluatesTo: "a status string",
+  placeholders: {},
+  boot: "{clstamp, bundler, pack}: pack is a list of bathysphere.l3-anchors/1 packs (or one pack)",
+  evaluatesTo: "the start function start(port, boot), which returns {status, pack}: a status string and the index in boot.pack of the pack shim-l3 took (null: none)",
+  startFunction: "function(start, boot){return start(this.l3port(), boot)}",
 };
 for (const [name, data] of [["shim-l3.js", text], ["shim-l3.meta.json", `${JSON.stringify(meta, null, 2)}\n`]]) {
   const to = join(dist, name);

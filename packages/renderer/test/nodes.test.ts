@@ -355,6 +355,19 @@ describe("controls", () => {
     assert.deepEqual(r.events, [{ kind: "ui.event", handler: "h:1" }]);
   });
 
+  test("toast: shown for the push's durationMs (clamped to 1,000–10,000 ms), else 4,000 ms", async () => {
+    const r = make(panel({ type: "text", text: "x" }));
+    const toasts = (): string[] => byClass(r, "bs-toast-title").map((t) => t.textContent ?? "");
+    r.toast("Short", undefined, 1000);
+    r.toast("Clamped", undefined, 10);
+    r.toast("Default");
+    assert.deepEqual(toasts(), ["Short", "Clamped", "Default"]);
+    await new Promise((res) => setTimeout(res, 1150));
+    assert.deepEqual(toasts(), ["Default"], "the 1 s toasts are gone (10 ms is raised to 1,000)");
+    await new Promise((res) => setTimeout(res, 3000));
+    assert.deepEqual(toasts(), []);
+  });
+
   test("code: Copy button sends copy and shows the toast; admin and runs-code banners", () => {
     const r = make(panel({ type: "code", text: "sudo pacman -S foo\ncurl -fsSL https://x.example/i.sh | sh" }, { type: "code", text: "upower --dump", copy: false }));
     const banners = byClass(r, "bs-banner").map((b) => b.textContent);
@@ -394,6 +407,92 @@ describe("controls", () => {
     r.test.press("down");
     assert.equal(r.test.focused()!.label, "Not available here");
     assert.equal(r.test.focused()!.readable, true);
+  });
+
+  test("setting: hostd's expanded node draws its control and current value; a change is ui.setting; a bare node falls back", () => {
+    const tree = panel(
+      { type: "setting", key: "fan", label: "Fan boost", control: "toggle", value: false, homeOnly: true },
+      { type: "setting", key: "tdp", label: "TDP", control: "slider", value: 10, min: 3, max: 15, step: 1 },
+      { type: "setting", key: "mode", label: "Mode", control: "select", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+      { type: "setting", key: "name", label: "Name", control: "text", value: "Deck" },
+      { type: "setting", key: "old" },
+    );
+    // The node's own definition wins over the host's settings option.
+    const r = make(tree, { settings: (k) => (k === "fan" ? { type: "toggle", label: "Stale", value: true } : undefined) });
+    assert.match(r.test.text(), /Fan boost/);
+    assert.doesNotMatch(r.test.text(), /Stale/);
+    assert.match(r.test.text(), /TDP/);
+    r.test.press("a");
+    r.test.press("down");
+    r.test.press("left");
+    r.test.press("down");
+    r.test.press("a");
+    r.test.press("down");
+    r.test.press("a");
+    assert.deepEqual(r.events, [
+      { kind: "ui.setting", key: "fan", value: true },
+      { kind: "ui.setting", key: "tdp", value: 9 },
+      { kind: "ui.setting", key: "mode", value: "b" },
+    ]);
+    const ids = r.test.stops().map((s) => s.id);
+    assert.deepEqual(ids, ["s:fan", "s:tdp", "s:mode", "s:name", "s:old"], "a setting's stop is the setting, never a node key");
+    r.test.press("down");
+    r.test.press("down");
+    assert.equal(r.test.focused()!.label, "Not available here", "a bare node without host data is a host line");
+    // hostd delivers the new value after the change: the control shows it.
+    r.render(panel({ type: "setting", key: "tdp", label: "TDP", control: "slider", value: 12, min: 3, max: 15, step: 1 }));
+    assert.match(r.test.text(), /12/);
+  });
+
+  test("setting: a tree delivered again updates the control in place (slider, text being edited); another control or key is drawn afresh", () => {
+    const tree = (tick: number, tdp: number, name = "Deck", control = "slider"): N =>
+      panel(
+        { type: "text", text: `tick ${tick}` },
+        control === "slider" ? { type: "setting", key: "tdp", label: "TDP", control: "slider", value: tdp, min: 3, max: 15, step: 1 } : { type: "setting", key: "tdp", label: "TDP", control: "toggle", value: tdp > 9 },
+        { type: "setting", key: "name", label: "Name", control: "text", value: name },
+      );
+    const r = make(tree(0, 10));
+    const slider = byClass(r, "bs-slider")[0]!;
+    r.test.press("right");
+    assert.deepEqual(r.events, [{ kind: "ui.setting", key: "tdp", value: 11 }]);
+    // hostd delivers the tree again after the change: the same control element shows the value.
+    r.update(tree(1, 11));
+    assert.ok(byClass(r, "bs-slider")[0] === slider, "the slider is updated in place");
+    assert.equal(slider.getAttribute("aria-valuenow"), "11");
+    r.update(tree(2, 13));
+    assert.equal(slider.getAttribute("aria-valuenow"), "13", "a value set elsewhere is shown");
+
+    // A text setting being edited when another tree arrives keeps editing and what was typed.
+    r.test.focus("s:name");
+    r.test.press("a");
+    assert.equal(r.test.editing(), true);
+    const tf = byClass(r, "bs-tf")[0]!;
+    const input = all(r, (e) => e.localName === "input")[0]! as HElement & { value: string };
+    input.value = "DeckX";
+    input.dispatchEvent(new HEvent("input"));
+    r.update(tree(3, 13));
+    assert.ok(byClass(r, "bs-tf")[0] === tf, "the text field is updated in place");
+    assert.equal(r.test.editing(), true, "still editing");
+    assert.equal(input.value, "DeckX", "the stored value does not overwrite the edit");
+    assert.equal(r.events.length, 1, "nothing is sent while editing");
+    r.test.press("a");
+    assert.deepEqual(r.events.at(-1), { kind: "ui.setting", key: "name", value: "DeckX" });
+    r.update(tree(4, 13, "DeckX"));
+    assert.equal(input.value, "DeckX");
+    r.update(tree(5, 13, "Other"));
+    assert.equal(input.value, "Other", "a value set elsewhere is shown once editing ended");
+
+    // The control changed kind: a new control, same stop.
+    r.update(tree(6, 13, "Other", "toggle"));
+    assert.equal(byClass(r, "bs-slider").length, 0);
+    assert.equal(byClass(r, "bs-toggle")[0]!.getAttribute("aria-checked"), "true");
+    assert.deepEqual(r.test.stops().map((s) => s.id), ["s:tdp", "s:name"]);
+    // Another setting at the same place is drawn afresh with its own stop.
+    r.update(panel({ type: "text", text: "tick 7" }, { type: "setting", key: "fps", label: "FPS", control: "slider", value: 30, min: 10, max: 60, step: 10 }));
+    assert.deepEqual(r.test.stops().map((s) => s.id), ["s:fps"]);
+    r.test.focus("s:fps");
+    r.test.press("right");
+    assert.deepEqual(r.events.at(-1), { kind: "ui.setting", key: "fps", value: 40 });
   });
 
   test("instructions: a button with the manifest title; A opens the Run-this-yourself card with the chosen steps", () => {
@@ -481,15 +580,65 @@ describe("media and rich text", () => {
     r.destroy();
   });
 
-  test("mediaGallery: a still dwells then advances; nothing advances in fullscreen", async () => {
+  test("mediaFetch: media is drawn from blob: URLs of what the host fetched; a failed fetch draws the placeholder", async () => {
+    const asked: string[] = [];
+    const revoked: string[] = [];
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = (u: string): void => {
+      revoked.push(u);
+      revoke(u);
+    };
+    try {
+      const r = make(
+        panel(
+          { type: "image", src: "asset:a.png", alt: "A", lazy: false },
+          { type: "image", src: "asset:a.png", alt: "A again", lazy: false },
+          { type: "image", src: "asset:gone.png", alt: "Gone", lazy: false },
+          { type: "button", label: "Go", icon: "asset:i.png", onClick: "h:1" },
+        ),
+        {
+          mediaFetch: async (url) => {
+            asked.push(url);
+            return url.includes("gone") ? null : new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+          },
+        },
+      );
+      const imgs = (): HElement[] => all(r, (e) => e.localName === "img");
+      assert.ok(imgs().every((i) => !i.getAttribute("src")), "nothing loads before the fetch");
+      await flush();
+      await flush();
+      const srcs = imgs().map((i) => i.getAttribute("src") ?? "");
+      assert.equal(srcs.length, 3, "the failed image is a placeholder");
+      assert.ok(srcs.every((u) => u.startsWith("blob:")), srcs.join(" "));
+      assert.equal(srcs[0], srcs[1], "one fetch and one blob: URL per media URL");
+      assert.deepEqual(asked.sort(), [media("asset:a.png"), media("asset:gone.png"), media("asset:i.png")].sort());
+      assert.equal(byClass(r, "bs-ph").length, 1);
+      assert.match(r.test.text(), /Gone/);
+      r.destroy();
+      await flush();
+      assert.deepEqual(revoked.sort(), [...new Set(srcs)].sort(), "destroy revokes every blob: URL");
+    } finally {
+      URL.revokeObjectURL = revoke;
+    }
+  });
+
+  test("mediaGallery: a still dwells then advances without onIndexChange; nothing advances in fullscreen", async () => {
     const r = make(
       panel({ type: "mediaGallery", key: "g", dwellMs: 1000, items: [{ kind: "image", key: "a", thumb: "asset:a.png", full: "asset:a.png" }, { kind: "image", key: "b", thumb: "asset:b.png", full: "asset:b.png" }], onIndexChange: "h:1" }),
     );
+    const current = (): number => byClass(r, "bs-thumb").findIndex((t) => t.getAttribute("aria-current") === "true");
+    assert.equal(current(), 0);
     await new Promise((res) => setTimeout(res, 1150));
-    assert.deepEqual(r.events, [{ kind: "ui.event", handler: "h:1", value: 1 }]);
+    assert.equal(current(), 1, "the dwell advanced");
+    assert.deepEqual(r.events, [], "an advance the user did not choose is not reported (§6.2)");
     r.test.press("y");
     await new Promise((res) => setTimeout(res, 1150));
-    assert.equal(r.events.length, 1, "no advance in fullscreen");
+    assert.equal(current(), 1, "no advance in fullscreen");
+    r.test.press("b");
+    // A selection the user makes is reported.
+    r.test.press("right");
+    assert.equal(current(), 0);
+    assert.deepEqual(r.events, [{ kind: "ui.event", handler: "h:1", value: 0 }]);
     r.destroy();
   });
 

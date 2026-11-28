@@ -354,6 +354,55 @@ describe("text fields, popups, pointer", () => {
     await page.context().close();
   });
 
+  test("dragging a slider setting while hostd delivers each new value again keeps going", async () => {
+    const { page } = await openPage(env);
+    const node = (v: number) => ({ type: "setting", key: "tdp", label: "TDP", control: "slider", value: v, min: 0, max: 100, step: 1 });
+    await mount(page, { type: "panel", children: [node(10)] });
+    // Like hostd: every ui.setting comes back as a new tree with that value.
+    await page.evaluate(() => {
+      const bs = window.__bs;
+      let seen = 0;
+      (window as unknown as { __echo: number }).__echo = window.setInterval(() => {
+        for (const r of bs.events.slice(seen)) {
+          const e = r.e as { kind: string; value?: number };
+          if (e.kind === "ui.setting") bs.r!.update({ type: "panel", children: [{ type: "setting", key: "tdp", label: "TDP", control: "slider", value: e.value, min: 0, max: 100, step: 1 }] });
+        }
+        seen = bs.events.length;
+      }, 5);
+    });
+    const box = (await page.locator(".bs-slider .bs-track").boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.1, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(box.x + box.width * (0.1 + i * 0.08), y);
+      await page.waitForTimeout(25);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(50);
+    await page.evaluate(() => clearInterval((window as unknown as { __echo: number }).__echo));
+    const values = (await events(page)).map((x) => x.e).filter((e) => e.kind === "ui.setting").map((e) => e.value as number);
+    assert.ok(values.length >= 10, `one value per move: ${JSON.stringify(values)}`);
+    assert.equal(values.at(-1), 90);
+    assert.equal(await page.locator(".bs-slider .bs-ctl-value").textContent(), "90");
+    await page.context().close();
+  });
+
+  test("a text setting being edited keeps the caret and the typed text when a tree arrives", async () => {
+    const { page } = await openPage(env);
+    const tree = (tick: number) => ({ type: "panel", children: [{ type: "text", text: `tick ${tick}` }, { type: "setting", key: "name", label: "Name", control: "text", value: "Deck" }] });
+    await mount(page, tree(0));
+    await key(page, "Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.type("ab");
+    await page.evaluate((t) => window.__bs.r!.update(t), tree(1));
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "INPUT");
+    await page.keyboard.type("cd");
+    await key(page, "Enter");
+    assert.deepEqual((await events(page)).map((x) => x.e).filter((e) => e.kind === "ui.setting"), [{ kind: "ui.setting", key: "name", value: "Deckabcd" }]);
+    await page.context().close();
+  });
+
   test("a click focuses and activates; Q/E switch tabs", async () => {
     const { page } = await openPage(env);
     await mount(page, sample());

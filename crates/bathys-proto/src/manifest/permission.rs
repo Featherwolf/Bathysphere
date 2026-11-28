@@ -21,7 +21,7 @@ macro_rules! permissions {
         }
 
         impl Permission {
-            /// Every permission, in §3.3 table order (v1.1 adds the last eight).
+            /// Every permission, in §3.3 table order (v1.1 adds the last twelve).
             pub const ALL: &'static [Permission] = &[$(Permission::$variant),*];
 
             /// The stable name used in manifests, the API and the catalog.

@@ -12,7 +12,7 @@
 //! setting) the client may not use → `EPERM`. The shim does not use this API: it talks to hostd
 //! over CDP only ([`crate::shim`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -20,8 +20,8 @@ use serde_json::{Map, Value};
 
 use crate::layers::{LayerState, Robustness, SurfaceStatus};
 use crate::manifest::{
-    CommandDef, ConsentChange, ConsentField, Contributes, GamePageSectionDef, Instruction, LookDef, Manifest, MediaGroups,
-    MenuEntryDef, PanelDef, Permission, PluginId, QuickAccessTabDef, Surface, SurfaceKind,
+    CommandDef, ConsentChange, ConsentField, Contributes, GamePageSectionDef, Instruction, LookDef, Manifest, MediaGroups, MenuEntryDef,
+    PanelDef, Permission, PluginId, QuickAccessTabDef, SettingDef, Surface, SurfaceKind,
 };
 use crate::rpc::broker::{Empty, Opened};
 use crate::rpc::{AppId, ErrorCode, FocusCtx, LogLevel, Outcome, RpcError};
@@ -58,8 +58,10 @@ pub const ASSET_CSP: &str = "sandbox; default-src 'none'";
 /// Paths the LAN port serves (prefixes ending in `/` cover everything below).
 pub const LAN_PATHS: &[&str] = &["/", "/app/", "/plugin-assets/", "/media/", "/api/ws"];
 
-/// The `Content-Security-Policy` of `/` and `/app/*` (§8.1), with `media-src` listing the https
-/// origin of each `@steam-media` member.
+/// The `Content-Security-Policy` of `/` and `/app/*` (§8.1). `media-src` and `connect-src` list
+/// the https origin of each `@steam-media` member: the web UI's DASH player fetches manifests and
+/// segments from them (`connect-src`) and plays them through Media Source Extensions (`blob:` in
+/// `media-src`).
 pub fn web_ui_csp(groups: &MediaGroups) -> String {
     let media: Vec<String> = groups
         .members(crate::manifest::STEAM_MEDIA)
@@ -67,10 +69,10 @@ pub fn web_ui_csp(groups: &MediaGroups) -> String {
         .iter()
         .map(|h| format!("https://{h}"))
         .collect();
+    let origins = media.join(" ");
     format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src {}; connect-src 'self'; \
-         font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        media.join(" ")
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob: {origins}; \
+         connect-src 'self' {origins}; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 }
 
@@ -88,16 +90,45 @@ pub enum TcpPort {
     Lan,
 }
 
-/// Check `Host` and `Origin` of a TCP request (§8.1): `Host` must be `127.0.0.1:33771` on the
-/// loopback port, or one of `lan_ips` (the device's interface addresses, IPv6 in brackets) with
-/// `:33772` on the LAN port; `Origin` must be absent or equal the scheme and `Host` of the
-/// request, and is never Steam's page. Failures are 403 (`EPERM`).
-pub fn check_tcp_request(port: TcpPort, host: Option<&str>, origin: Option<&str>, lan_ips: &[&str]) -> Result<(), RpcError> {
+impl TcpPort {
+    /// The port the listener binds in production ([`crate::paths::TCP_PORT`],
+    /// [`crate::paths::REMOTE_PORT`]).
+    pub const fn default_port(self) -> u16 {
+        match self {
+            TcpPort::Loopback => crate::paths::TCP_PORT,
+            TcpPort::Lan => crate::paths::REMOTE_PORT,
+        }
+    }
+
+    /// `http` on the loopback port, `https` on the LAN port.
+    pub const fn scheme(self) -> &'static str {
+        match self {
+            TcpPort::Loopback => "http",
+            TcpPort::Lan => "https",
+        }
+    }
+}
+
+/// Check `Host` and `Origin` of a TCP request (§8.1) that arrived on the listener `port` bound to
+/// `bound_port` (33771 and 33772 in production, [`TcpPort::default_port`]; tests bind ephemeral
+/// ports): `Host` must be `127.0.0.1:<bound_port>` on the loopback port, or one of `lan_ips` (the
+/// device's interface addresses, IPv6 in brackets) with `:<bound_port>` on the LAN port; `Origin`
+/// must be absent or equal the scheme and `Host` of the request, and is never Steam's page.
+/// Failures are 403 (`EPERM`).
+pub fn check_tcp_request(
+    port: TcpPort,
+    bound_port: u16,
+    host: Option<&str>,
+    origin: Option<&str>,
+    lan_ips: &[&str],
+) -> Result<(), RpcError> {
     let deny = |why: &str| Err(RpcError::new(ErrorCode::Eperm, why.to_owned()));
     let Some(host) = host else { return deny("missing Host") };
-    let (scheme, ok_host) = match port {
-        TcpPort::Loopback => ("http", host == "127.0.0.1:33771"),
-        TcpPort::Lan => ("https", host.strip_suffix(":33772").is_some_and(|ip| lan_ips.contains(&ip))),
+    let suffix = format!(":{bound_port}");
+    let scheme = port.scheme();
+    let ok_host = match port {
+        TcpPort::Loopback => host.strip_suffix(suffix.as_str()) == Some("127.0.0.1"),
+        TcpPort::Lan => host.strip_suffix(suffix.as_str()).is_some_and(|ip| lan_ips.contains(&ip)),
     };
     if !ok_host {
         return deny("Host does not name this listener");
@@ -411,6 +442,8 @@ pub mod op_names {
     pub const UI_SETTING: &str = "ui.setting";
     /// `link.open`
     pub const LINK_OPEN: &str = "link.open";
+    /// `copy.done` (a renderer copied text of a host Copy button)
+    pub const COPY_DONE: &str = "copy.done";
     /// `dialog.answer`
     pub const DIALOG_ANSWER: &str = "dialog.answer";
     /// `command.run`
@@ -480,6 +513,7 @@ pub mod op_names {
         UI_EVENT,
         UI_SETTING,
         LINK_OPEN,
+        COPY_DONE,
         DIALOG_ANSWER,
         COMMAND_RUN,
         MENU_RUN,
@@ -531,6 +565,8 @@ pub mod push_names {
     pub const DOCTOR_PROGRESS: &str = "doctor.progress";
     /// `hardware.changed {knob}` (Phase H)
     pub const HARDWARE_CHANGED: &str = "hardware.changed";
+    /// `consent.resolved {consentId, accepted}` (the consent's outcome)
+    pub const CONSENT_RESOLVED: &str = "consent.resolved";
 
     /// The pushes listed in §8.2, in order.
     pub const ALL: &[&str] = &[
@@ -546,6 +582,7 @@ pub mod push_names {
         MODAL_CLOSED,
         DOCTOR_PROGRESS,
         HARDWARE_CHANGED,
+        CONSENT_RESOLVED,
     ];
 
     /// May a client of this class receive push `ev` at all? (`dialog.*` and `modal.*` also go
@@ -792,6 +829,39 @@ pub struct HardwareHealth {
     pub daemons: Vec<DaemonHealth>,
     /// Every knob (as `system.hardware.get`, with bus names and plugin ids).
     pub knobs: Vec<HostKnob>,
+    /// Problems the hardware probes found (Home lists them), at most
+    /// [`MAX_HARDWARE_WARNINGS`] of at most [`MAX_HARDWARE_WARNING_CHARS`] characters; absent
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_hardware_warnings")]
+    pub warnings: Vec<String>,
+}
+
+/// At most this many `health.hardware.warnings` …
+pub const MAX_HARDWARE_WARNINGS: usize = 8;
+/// … of at most this many characters each.
+pub const MAX_HARDWARE_WARNING_CHARS: usize = 300;
+
+fn de_hardware_warnings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let w = Vec::<String>::deserialize(d)?;
+    if w.len() > MAX_HARDWARE_WARNINGS {
+        return Err(serde::de::Error::custom(format!("at most {MAX_HARDWARE_WARNINGS} hardware warnings")));
+    }
+    if w.iter().any(|x| x.is_empty() || x.chars().count() > MAX_HARDWARE_WARNING_CHARS) {
+        return Err(serde::de::Error::custom(format!("a hardware warning is 1 to {MAX_HARDWARE_WARNING_CHARS} characters")));
+    }
+    Ok(w)
+}
+
+/// Trim probe warnings to what `health.hardware.warnings` carries: the first
+/// [`MAX_HARDWARE_WARNINGS`] non-empty ones, each cut to [`MAX_HARDWARE_WARNING_CHARS`]
+/// characters.
+pub fn hardware_warnings<S: AsRef<str>>(all: &[S]) -> Vec<String> {
+    all.iter()
+        .map(AsRef::as_ref)
+        .filter(|w| !w.trim().is_empty())
+        .take(MAX_HARDWARE_WARNINGS)
+        .map(|w| w.chars().take(MAX_HARDWARE_WARNING_CHARS).collect())
+        .collect()
 }
 
 /// `health.hardware.ppd`.
@@ -1070,6 +1140,35 @@ pub struct L3Health {
     pub points: Vec<PointHealth>,
 }
 
+/// `health.media.state`: the media worker (§5.1, §6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaState {
+    /// Not running; it starts on the next image.
+    Idle,
+    /// Running.
+    Running,
+    /// Cannot run (`reason` says why); every image draws the placeholder.
+    Unavailable,
+}
+
+/// `health.media`: the media worker and its counters since hostd started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaHealth {
+    /// Worker state.
+    pub state: MediaState,
+    /// Why it is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Images re-encoded.
+    pub images: u64,
+    /// Images refused or failed (bad data, too large, worker errors).
+    pub errors: u64,
+    /// Images that hit the decode budget.
+    pub timeouts: u64,
+}
+
 /// `health` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1098,6 +1197,13 @@ pub struct Health {
     pub l3: L3Health,
     /// Safe mode is on.
     pub safe_mode: bool,
+    /// The app of the current focus context (§5.2): the game page Steam shows, else the running
+    /// game. Absent when there is none (or an older hostd).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub focus_appid: Option<AppId>,
+    /// The media worker (absent from hosts that do not report it).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub media: Option<MediaHealth>,
 }
 
 /// Where `null` is allowed in op results.
@@ -1117,6 +1223,8 @@ pub fn result_null_rules(op: &str) -> &'static [NullRule] {
         op_names::INSTALL_START | op_names::CONSENT_PENDING | op_names::UPDATE_APPLY | op_names::PLUGIN_ROLLBACK => {
             &[NullRule::Field("launchOptions")]
         }
+        // The delivered tree is checked by the UI validator (`progress.value` may be null).
+        op_names::SURFACE_OPEN => &[NullRule::Tree("/tree")],
         _ => &[],
     }
 }
@@ -1265,7 +1373,7 @@ impl From<&Contributes> for ContributesView {
 }
 
 /// One `plugins.list` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginEntry {
     /// Plugin id.
@@ -1292,6 +1400,18 @@ pub struct PluginEntry {
     pub surfaces: Vec<SurfaceEntry>,
     /// Dropped late replies (§5.2).
     pub late_replies: u64,
+    /// The installed manifest's `settings` (the settings form is generated from them, §8.3);
+    /// absent when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::manifest::deserialize_settings")]
+    pub settings: Vec<SettingDef>,
+    /// A hostd path that serves the re-encoded manifest `icon` (as [`PluginSummary::icon`]);
+    /// absent when the manifest has none.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub icon: Option<String>,
+    /// `steam.call` and `steam.store.get` are suspended by the crash breaker (§4);
+    /// `plugin.enable` on the enabled plugin lifts it. Absent means false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shim_calls_suspended: bool,
 }
 
 /// `{id}` params (`plugin.enable/disable/rollback`, `plugin.settings.get`, `update.apply`).
@@ -1857,6 +1977,34 @@ impl Check for LinkOpenParams {
     }
 }
 
+/// The plugin id that host dialogs, toasts and leases that belong to no plugin are drawn under
+/// (the Steam restart confirm, hostd's own hardware holds). The id and every id under it
+/// (`io.github.featherwolf.bathysphere.*`) are reserved: no manifest may use them (§3.2).
+pub const HOST_PLUGIN_ID: &str = "io.github.featherwolf.bathysphere";
+/// The name drawn with [`HOST_PLUGIN_ID`].
+pub const HOST_PLUGIN_NAME: &str = "Bathysphere";
+
+/// Is `id` [`HOST_PLUGIN_ID`] or an id under it?
+pub fn is_host_plugin_id(id: &str) -> bool {
+    id.strip_prefix(HOST_PLUGIN_ID).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// At most this many `copy.done` per second per connection (§8.2).
+pub const COPY_DONE_PER_SECOND: u32 = 4;
+
+/// `copy.done` params: a renderer copied the text of a host-drawn Copy button (a `code` node or a
+/// "Run this yourself" card) of an installed plugin, and hostd starts that plugin's 60 s
+/// `clipboard.write` lockout (§5.3, §6.2). Any authenticated client may send it; the renderer
+/// copies the text itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyDoneParams {
+    /// The plugin whose text was copied (installed, else `EINVAL`).
+    pub plugin: PluginId,
+}
+
+impl Check for CopyDoneParams {}
+
 /// Is `s` a dialog id (128 random bits as 32 lowercase hex)?
 pub fn is_dialog_id(s: &str) -> bool {
     crate::rules::is_lower_hex(s, 32)
@@ -2122,6 +2270,23 @@ pub struct ToastPush {
     /// Body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// How long renderers show it: the plugin's `toasts.show` `durationMs` (1000–10000), else
+    /// [`crate::rpc::broker::limits::TOAST_DEFAULT_MS`]. hostd always sends it; a push without it
+    /// (an older hostd) means the default.
+    #[serde(default = "default_toast_ms", deserialize_with = "de_toast_ms")]
+    pub duration_ms: u32,
+}
+
+fn default_toast_ms() -> u32 {
+    crate::rpc::broker::limits::TOAST_DEFAULT_MS
+}
+
+fn de_toast_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let ms = u32::deserialize(d)?;
+    if !(1000..=10_000).contains(&ms) {
+        return Err(serde::de::Error::custom("`durationMs` must be 1000 to 10000"));
+    }
+    Ok(ms)
 }
 
 /// `overlay.visibility` push.
@@ -2243,6 +2408,19 @@ pub struct DoctorProgressPush {
     pub status: crate::doctor::CheckStatus,
 }
 
+/// `consent.resolved` push: a consent request was answered, or withdrawn because the install it
+/// belonged to ended. hostd sends it to every client that got the `consent.request` and to the
+/// connection whose `install.start`, `update.apply` or `plugin.rollback` created it, so a web
+/// client learns the outcome of a consent another client answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConsentResolvedPush {
+    /// The consent id (32 lowercase hex).
+    pub consent_id: String,
+    /// `true` when the user accepted it (the change was applied).
+    pub accepted: bool,
+}
+
 /// `hardware.changed` push (that knob's `hardware.state` entry changed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2257,7 +2435,12 @@ pub fn check_push(p: &Push) -> Result<(), String> {
     fn de<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
         serde_json::from_value::<T>(v.clone()).map(|_| ()).map_err(|e| e.to_string())
     }
-    let nulls: &[NullRule] = if p.ev == n::CONSENT_REQUEST { &[NullRule::Field("launchOptions")] } else { &[] };
+    let nulls: &[NullRule] = match p.ev.as_str() {
+        n::CONSENT_REQUEST => &[NullRule::Field("launchOptions")],
+        // The delivered tree is checked by the UI validator (`progress.value` may be null).
+        n::SURFACE_TREE | n::MODAL_OPEN => &[NullRule::Tree("/tree")],
+        _ => &[],
+    };
     crate::strict::check_nulls(&p.p, nulls)?;
     match p.ev.as_str() {
         n::SURFACE_TREE => {
@@ -2267,6 +2450,13 @@ pub fn check_push(p: &Push) -> Result<(), String> {
         n::TOAST => de::<ToastPush>(&p.p),
         n::PLUGINS_CHANGED | n::HEALTH_CHANGED => de::<Empty>(&p.p),
         n::CONSENT_REQUEST => de::<ConsentRequest>(&p.p),
+        n::CONSENT_RESOLVED => {
+            let r: ConsentResolvedPush = serde_json::from_value(p.p.clone()).map_err(|e| e.to_string())?;
+            if !crate::rules::is_lower_hex(&r.consent_id, 32) {
+                return Err("`consentId` must be 32 lowercase hex".into());
+            }
+            Ok(())
+        }
         n::OVERLAY_VISIBILITY => de::<OverlayVisibility>(&p.p),
         n::DIALOG_OPEN => {
             let d: DialogOpenPush = serde_json::from_value(p.p.clone()).map_err(|e| e.to_string())?;
@@ -2666,6 +2856,8 @@ pub mod ops {
         UiSetting = n::UI_SETTING: UiSettingParams => Empty;
         /// `link.open {plugin, surface, id, inst, href} -> {opened}`
         LinkOpen = n::LINK_OPEN: LinkOpenParams => Opened;
+        /// `copy.done {plugin} -> {}`
+        CopyDone = n::COPY_DONE: CopyDoneParams => Empty;
         /// `dialog.answer {dialogId, value} -> {}`
         DialogAnswer = n::DIALOG_ANSWER: DialogAnswerParams => Empty;
         /// `command.run {plugin, id, ctx?}`
@@ -2733,6 +2925,30 @@ pub struct StateFile {
     pub home_appid: Option<AppId>,
     /// Host settings.
     pub settings: HostSettings,
+    /// Plugin setting values the user changed (§3.2 `settings`; defaults are not stored).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_settings: BTreeMap<PluginId, Map<String, Value>>,
+    /// Remembered hardware confirms (§4), per plugin.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hardware_confirms: BTreeMap<PluginId, HardwareConfirms>,
+    /// Plugins suspended after 5 crashes in 10 minutes (§4), until the user enables them again.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub suspended: BTreeSet<PluginId>,
+    /// Plugins whose `steam.call`/`steam.store.get` the crash breaker suspended (§4), until
+    /// `plugin.enable` on the enabled plugin lifts it.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub shim_calls_suspended: BTreeSet<PluginId>,
+}
+
+/// Hardware confirms a plugin has accepted (§4 "Hardware confirms"), as `state.json` keeps them:
+/// needed once per plugin version; a new version starts empty.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HardwareConfirms {
+    /// The plugin version the confirms were given for.
+    pub version: String,
+    /// Knobs confirmed (`fan`, `chargeBehaviour`, `chargeLimit`).
+    pub knobs: BTreeSet<crate::hardware::Knob>,
 }
 
 #[cfg(test)]

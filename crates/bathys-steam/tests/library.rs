@@ -123,7 +123,10 @@ async fn facade_current_user_respects_live_active_process() {
     let steam = env.steam();
     // pid 4242 is not alive: the stale ActiveUser is ignored, MostRecent wins.
     let u = steam.current_user().await.unwrap().unwrap();
-    assert_eq!(serde_json::to_value(&u).unwrap(), json!({"steamid": "76561198000000001", "persona": "Deck \"Captain\" User"}));
+    assert_eq!(
+        serde_json::to_value(&u).unwrap(),
+        json!({"steamid": "76561198000000001", "persona": "Deck \"Captain\" User"})
+    );
     assert_eq!(steam.current_account_id().await.unwrap(), MAIN_ACCOUNT);
     // Steam (pid 4242) is running with the second account logged in.
     fake_process(&env.proc, 4242, "steam", &["/home/deck/.local/share/Steam/ubuntu12_32/steam", "-gamepadui"], None, 1);
@@ -147,10 +150,7 @@ async fn facade_apps_list_and_details() {
         serde_json::to_value(ra).unwrap(),
         json!({"appid": RETROARCH_APPID, "name": "RetroArch", "installed": true, "lastPlayed": 1700300000u64, "playtimeMinutes": 42})
     );
-    let with_own = steam
-        .apps_list(AppListOptions { include_own_shortcuts: true, ..Default::default() })
-        .await
-        .unwrap();
+    let with_own = steam.apps_list(AppListOptions { include_own_shortcuts: true, ..Default::default() }).await.unwrap();
     assert_eq!(with_own.len(), 9);
     let only_steam = steam
         .apps_list(AppListOptions { installed_only: true, include_shortcuts: false, ..Default::default() })
@@ -175,7 +175,14 @@ async fn facade_current_app_and_launch() {
     let env = fixture_env();
     let steam = env.steam();
     assert!(steam.current_app().await.unwrap().is_none());
-    fake_process(&env.proc, 300, "reaper", &["/x/ubuntu12_32/reaper", "SteamLaunch", "AppId=1091500", "--", "/x/game"], None, 100);
+    fake_process(
+        &env.proc,
+        300,
+        "reaper",
+        &["/x/ubuntu12_32/reaper", "SteamLaunch", "AppId=1091500", "--", "/x/game"],
+        None,
+        100,
+    );
     let cur = steam.current_app().await.unwrap().unwrap();
     assert_eq!(serde_json::to_value(&cur).unwrap(), json!({"appid": 1091500, "name": "Cyberpunk 2077"}));
     let id = RETROARCH_APPID.to_string();

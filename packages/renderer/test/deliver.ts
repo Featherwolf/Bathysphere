@@ -3,7 +3,10 @@
  * Turns a plugin tree into the delivered tree hostd would send (SPEC §6, §6.2, §6.4), for the
  * shared fixtures: `date`/`number` formatted into the text (en, UTC, as ICU would), `data:` image
  * URLs replaced by `data-sha256:<hex>`, every `richText` replaced by `{type, key?, chunk, clamp?,
- * doc}` with a sanitised document from schemas/fixtures/richtext/valid (round robin within the tree). Test code only.
+ * doc}` with a sanitised document from schemas/fixtures/richtext/valid (round robin within the tree),
+ * every `setting` expanded to its control and current value from a manifest (by default
+ * schemas/fixtures/sdk-sample-manifest.json at its defaults; `homeOnly` for a `when` toggle). Test
+ * code only.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -18,6 +21,30 @@ export const RICH_DOCS: { name: string; doc: unknown }[] = readdirSync(join(FIXT
   .map((f) => ({ name: f, doc: JSON.parse(readFileSync(join(FIXTURES, "richtext/valid", f), "utf8")) }));
 
 let docCounter = 0;
+
+/** What `setting` nodes are delivered from: a manifest's `settings` and `network`, and the current values. */
+export interface SettingsSource {
+  settings: Obj[];
+  network?: unknown[];
+  values?: Record<string, unknown>;
+}
+
+export const SAMPLE_MANIFEST = JSON.parse(readFileSync(join(FIXTURES, "sdk-sample-manifest.json"), "utf8")) as { settings: Obj[]; network?: unknown[] };
+
+let settingsSource: SettingsSource = SAMPLE_MANIFEST;
+
+/** hostd's expansion of `{type: "setting", key}` (bathys_proto::ui::DeliveredSetting::from_def). */
+function setting(key: string): Obj {
+  const def = settingsSource.settings.find((d) => d.key === key);
+  // Not in this manifest (a tree checked without one): the bare node, as an older hostd sends it.
+  if (!def) return { type: "setting", key };
+  const when = (settingsSource.network ?? []).some((n) => typeof n === "object" && n !== null && (n as Obj).when === key);
+  const out: Obj = { type: "setting", key, label: def.label, control: def.type, value: settingsSource.values?.[key] ?? def.default };
+  if (def.type === "slider") Object.assign(out, { min: def.min, max: def.max, step: def.step });
+  if (def.type === "select") out.options = def.options;
+  if (def.type === "toggle" && when) out.homeOnly = true;
+  return out;
+}
 
 function formatDate(sec: number, style: string): string {
   return new Intl.DateTimeFormat("en-US", { dateStyle: style as "short" | "medium" | "long", timeZone: "UTC" }).format(new Date(sec * 1000));
@@ -62,6 +89,7 @@ function node(n: unknown): unknown {
       return c;
     });
   }
+  if (type === "setting" && typeof o.key === "string") return setting(o.key);
   if (type === "richText") {
     const d: Obj = { type: "richText" };
     if ("key" in o) d.key = o.key;
@@ -76,7 +104,8 @@ function node(n: unknown): unknown {
 }
 
 /** Deterministic per tree: richText nodes take the sample docs round robin, from the first, in reading order. */
-export function deliver<T = unknown>(tree: unknown): T {
+export function deliver<T = unknown>(tree: unknown, settings: SettingsSource = SAMPLE_MANIFEST): T {
   docCounter = 0;
+  settingsSource = settings;
   return node(JSON.parse(JSON.stringify(tree))) as T;
 }

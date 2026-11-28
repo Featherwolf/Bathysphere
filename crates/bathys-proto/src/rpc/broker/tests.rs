@@ -66,6 +66,11 @@ fn nulls_only_where_written() {
     bad("steam.apps.launchOptions.set", json!({"appid": 570, "vars": null}));
     bad("fs.read", json!({"path": "a.txt", "encoding": null}));
     bad("net.fetch", json!({"url": "https://api.example.com/", "headers": {"x-a": null}}));
+    // A modal tree is the UI validator's: an indeterminate progress bar (`value: null`) passes
+    // the envelope check; a null beside the tree does not.
+    let busy = json!({"type": "panel", "children": [{"type": "progress", "value": null}]});
+    ok("ui.modal.open", json!({"surface": "panel", "id": "main", "inst": 1, "tree": busy}));
+    bad("ui.modal.open", json!({"surface": "panel", "id": null, "inst": 1, "tree": busy}));
     res_ok("steam.apps.current", json!(null));
     res_ok("steam.user.current", json!(null));
     res_ok("storage.get", json!(null));
@@ -185,6 +190,17 @@ fn system_methods() {
     bad("system.cpuBoost.set", json!({"enabled": "no"}));
     ok("system.chargeLimit.set", json!({"percent": 80}));
     bad("system.chargeLimit.set", json!({"percent": 101}));
+    // Fan: `manual` is a read-back only (another writer's duty): reported, never offered or set.
+    res_ok("system.fan.get", json!({"mode": "manual", "modes": ["auto", "quiet", "max"]}));
+    res_ok("system.fan.get", json!({"mode": "max", "modes": ["auto", "quiet", "max"], "reverted": "sleep"}));
+    let fan =
+        |mode: &str, modes: &[&str]| Fan { mode: mode.into(), modes: modes.iter().map(|m| (*m).to_owned()).collect(), reverted: None };
+    assert!(fan("manual", &["auto", "quiet", "max"]).validate().is_ok());
+    assert!(fan("manual", &["auto", "manual"]).validate().is_err(), "never offered");
+    assert!(fan("turbo", &["auto"]).validate().is_err());
+    bad("system.fan.set", json!({"mode": "manual"}));
+    ok("system.fan.set", json!({"mode": "quiet"}));
+    assert!(FAN_READ_ONLY_MODES.iter().all(|m| !FAN_MODES.contains(m)));
     res_ok("system.power.conflicts", json!([{"id": "power-profiles-daemon", "name": "power-profiles-daemon", "kind": "cpu", "unit": "power-profiles-daemon.service", "active": true, "how": "Stop it"}]));
     res_bad("system.power.conflicts", json!([{"id": "x", "name": "x", "kind": "maybe", "active": true, "how": "x"}]));
     for id in POWER_CONFLICT_IDS {

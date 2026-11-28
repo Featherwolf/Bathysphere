@@ -122,7 +122,13 @@
     },
     {
       "type": "setting",
-      "key": "fontSize"
+      "key": "fontSize",
+      "label": "Font size",
+      "control": "slider",
+      "value": 14,
+      "min": 10,
+      "max": 24,
+      "step": 1
     },
     {
       "type": "video",

@@ -146,6 +146,39 @@ expect "a missing media.wasm fails" 1 "missing share/bathysphere/media.wasm" "$d
 d="$(new extra)"; unpack "$d"; echo x >"$d/x/$TOP/bin/helper"; chmod 0755 "$d/x/$TOP/bin/helper"; payload "$d"; pack "$d"
 expect "an extra file in bin/ fails" 1 "bin/ holds unexpected entries: helper" "$d"
 
+# The L3 anchor packs (share/bathysphere/l3/): both present, nothing else, each the right pack.
+L3="share/bathysphere/l3"
+d="$(new l3missing)"; unpack "$d"; rm "$d/x/$TOP/$L3/steamui-vite.json"; payload "$d"; pack "$d"
+expect "a missing Vite anchor pack fails" 1 "missing $L3/steamui-vite.json" "$d"
+
+d="$(new l3datapack)"; unpack "$d"
+printf '{"schema": "bathysphere.l3-datapack/1", "steamui": {"clstamp": "11272995", "bundler": "vite"}, "symbols": {}}\n' >"$d/x/$TOP/$L3/11272995.json"
+payload "$d"; pack "$d"
+expect "an old data pack in l3/ fails" 1 "$L3/ holds unexpected entries: 11272995.json" "$d"
+
+d="$(new l3schema)"; unpack "$d"; sed -i 's|"bathysphere.l3-anchors/1"|"bathysphere.l3-datapack/1"|' "$d/x/$TOP/$L3/steamui-webpack.json"; payload "$d"; pack "$d"
+expect "a webpack pack of another schema fails" 1 "$L3/steamui-webpack.json is not the bathysphere.l3-anchors/1 pack steamui-webpack" "$d"
+
+d="$(new l3swap)"; unpack "$d"; cp "$d/x/$TOP/$L3/steamui-vite.json" "$d/x/$TOP/$L3/steamui-webpack.json"; payload "$d"; pack "$d"
+expect "the Vite pack under the webpack name fails" 1 "$L3/steamui-webpack.json is not the bathysphere.l3-anchors/1 pack steamui-webpack" "$d"
+
+d="$(new l3changed)"; unpack "$d"; sed -i 's|"version": \([0-9]*\),|"version": 99\1,|' "$d/x/$TOP/$L3/steamui-vite.json"; payload "$d"
+if [ -f "$d/x/$TOP/SOURCE-NOTE" ]; then
+  pack "$d"
+  out="$("$CHECK" "$d" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -eq 0 ] && grep -qF "warn: $L3/steamui-vite.json differs from packages/shim-l3/anchors/vite.json in the source tarball (dirty build)" <<<"$out"; then
+    PASS=$((PASS + 1)); echo "pass: a pack that differs from the source warns on a dirty build"
+  else
+    FAILED=$((FAILED + 1)); echo "FAIL: a pack that differs from the source warns on a dirty build (exit $rc)"
+  fi
+else
+  pack "$d"
+  expect "a pack that differs from the source fails" 1 "$L3/steamui-vite.json differs from packages/shim-l3/anchors/vite.json in the source tarball" "$d"
+fi
+
+d="$(new l3old)"; unpack "$d"; printf '\n("__BATHYS_SHIM_NONCE__", "__BATHYS_L3_BOOT__")\n' >>"$d/x/$TOP/share/bathysphere/shim/shim-l3.js"; payload "$d"; pack "$d"
+expect "a shim-l3.js with the old placeholders fails" 1 "shim-l3.js carries a placeholder" "$d"
+
 d="$(new dirty)"; unpack "$d"; [ -f "$d/x/$TOP/SOURCE-NOTE" ] || { echo "test" >"$d/x/$TOP/SOURCE-NOTE"; payload "$d"; }; pack "$d"
 expect "--publish refuses a dirty build" 1 "not publishable" "$d" --publish
 

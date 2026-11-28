@@ -7,7 +7,8 @@
  * an image fullscreen, X mutes, Y toggles fullscreen, B leaves it, left/right on the hero browse in
  * place, the thumbnail strip is a horizontal focus row with the selected thumb centred, stills
  * dwell then advance, a playing video advances only when it ends, nothing advances in fullscreen
- * (a video that ended there advances on exit), a single item loops.
+ * (a video that ended there advances on exit), a single item loops. Only the user's selections
+ * are reported with `onIndexChange`.
  */
 import { later } from "./timer.js";
 import type { ActionSpec } from "./focus.js";
@@ -27,12 +28,13 @@ export function imageEl(ctx: Ctx, ref: string, alt: string, kind: "image" | "ful
   const url = ctx.core.media(ref, kind);
   if (!url) return placeholder();
   const img = h(doc, "img", { class: cls, alt, decoding: "async", role: alt ? undefined : "presentation" });
-  img.addEventListener("error", () => {
+  const fail = (): void => {
     const ph = placeholder();
     copySize(img, ph);
     img.parentNode?.replaceChild(ph, img);
-  });
-  if (!lazy) img.setAttribute("src", url);
+  };
+  img.addEventListener("error", fail);
+  if (!lazy) ctx.core.setSrc(img, "src", url, fail);
   else {
     let done = false;
     const stop = ctx.core.observeVisibility(
@@ -41,7 +43,7 @@ export function imageEl(ctx: Ctx, ref: string, alt: string, kind: "image" | "ful
       (v) => {
         if (v && !done) {
           done = true;
-          img.setAttribute("src", url);
+          ctx.core.setSrc(img, "src", url, fail);
           stop();
         }
       },
@@ -316,14 +318,18 @@ export class GalleryView extends BaseView<N.MediaGalleryNode> {
     if (n > 1) this.select((this.index.get() + 1) % n, false);
   }
 
-  /** Select item `i`; `user` selections retry a failed video once (§6.4). */
+  /**
+   * Select item `i`. `user` selections (left/right on the hero, A on a thumbnail) retry a failed
+   * video once and are the only ones reported with `onIndexChange` (§6.2): the dwell and a video's
+   * end advance the gallery without telling the plugin.
+   */
   select(i: number, user: boolean): void {
     const n = this.node.items.length;
     if (i < 0 || i >= n) return;
     const changed = i !== this.index.get();
     this.index.set(i);
     this.show(user);
-    if (changed) {
+    if (changed && user) {
       this.ctx.fire(this.node.onIndexChange, i);
     }
   }

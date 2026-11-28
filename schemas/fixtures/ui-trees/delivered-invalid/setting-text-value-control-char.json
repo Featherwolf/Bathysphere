@@ -1,0 +1,13 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "nickname",
+      "label": "Nickname",
+      "control": "text",
+      "value": "Deck‮"
+    }
+  ]
+}

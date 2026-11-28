@@ -1,0 +1,90 @@
+{
+  "blocks": [
+    {
+      "rows": [
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "Setting",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            },
+            {
+              "inl": [
+                {
+                  "s": "Value",
+                  "t": "text"
+                }
+              ],
+              "th": true
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "FPS ",
+                  "t": "text"
+                },
+                {
+                  "b": true,
+                  "s": "limit",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            },
+            {
+              "inl": [
+                {
+                  "s": "60",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "wide",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        }
+      ],
+      "t": "table"
+    },
+    {
+      "rows": [
+        {
+          "cells": [
+            {
+              "inl": [
+                {
+                  "s": "no tbody",
+                  "t": "text"
+                }
+              ],
+              "th": false
+            }
+          ]
+        }
+      ],
+      "t": "table"
+    }
+  ],
+  "v": 1
+}

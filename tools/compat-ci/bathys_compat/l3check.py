@@ -326,7 +326,7 @@ class BuildIndex:
     # ------------------------------------------------------------------ reachability
     def referenced(self, f: JsFile, b: Binding) -> bool:
         """Is the binding's name used anywhere else in its file? (Then V8 keeps it in the
-        module's context, which the runtime reads through [[Scopes]].)"""
+        module's context, so it is not tree-shaken; page code still cannot read it.)"""
         key = (f.path, b.name, b.name_pos)
         hit = self._ref_cache.get(key)
         if hit is None:
@@ -344,9 +344,11 @@ class BuildIndex:
         return hit
 
     def reach_of(self, f: JsFile, u: Unit, b: Binding) -> str | None:
-        """How the runtime reaches a top-level binding through the module system:
-        "export" (webpack export getter / ES export) or "scope" (Vite module scope via
-        [[Scopes]]); None if it cannot."""
+        """How a top-level binding is held by the module system: "export" (webpack export
+        getter / ES export) or "scope" (a Vite module-scope variable used elsewhere in its chunk);
+        None if neither. Page code cannot read module scope: shim-l3 reaches a "scope" binding
+        only through an exported CommonJS wrapper (React, react-dom) or, for `reach: live`
+        lookups, in the live page."""
         if b.exported:
             return "export"
         if self.era == "vite" and self.referenced(f, b):

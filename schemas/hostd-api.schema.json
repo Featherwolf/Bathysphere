@@ -41,6 +41,7 @@
             "ui.event",
             "ui.setting",
             "link.open",
+            "copy.done",
             "dialog.answer",
             "command.run",
             "menu.run",
@@ -1015,6 +1016,42 @@
           "if": {
             "properties": {
               "op": {
+                "const": "copy.done"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
                 "const": "dialog.answer"
               }
             }
@@ -1922,7 +1959,8 @@
             "modal.open",
             "modal.closed",
             "doctor.progress",
-            "hardware.changed"
+            "hardware.changed",
+            "consent.resolved"
           ]
         },
         "p": {
@@ -2017,6 +2055,11 @@
                     "not": {
                       "type": "null"
                     }
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 10000
                   }
                 },
                 "additionalProperties": false,
@@ -2426,6 +2469,37 @@
                 "additionalProperties": false,
                 "required": [
                   "knob"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "consent.resolved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "consentId": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "consentId",
+                  "accepted"
                 ]
               }
             }
@@ -2888,6 +2962,20 @@
             "surface",
             "id",
             "href"
+          ]
+        },
+        "copy.done": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin"
           ]
         },
         "dialog.answer": {

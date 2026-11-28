@@ -1,0 +1,10 @@
+<img src=x onerror="alert(1)">
+<img src="https://img.example.com/ok.png" onerror="alert(2)" alt="ok">
+<a href=" https://a.example.com/space">leading space</a>
+<a href="https://user:pass@a.example.com/">userinfo</a>
+<a href="https://a.example.com:8443/">port</a>
+<p style="background:url(javascript:alert(1)); text-align: left">style injection</p>
+<!-- a comment --><![CDATA[ cdata ]]>
+<p>unclosed <b>bold <i>both</p>
+<p>&lt;script&gt;alert(3)&lt;/script&gt; as text</p>
+<a href="https://a.example.com/&#x6a;avascript:">encoded path is fine</a>

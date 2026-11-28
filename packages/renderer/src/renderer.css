@@ -1362,6 +1362,14 @@ img.bs-icon {
 }
 
 .bs-url b { color: var(--bs-text); font-weight: 800; }
+/* Dark modules on light in both themes (the SVG draws its own white square and quiet zone). */
+.bs-qr {
+  display: block;
+  width: calc(176 * var(--bs-lpx));
+  height: calc(176 * var(--bs-lpx));
+  margin: var(--bs-gap-1) 0;
+  border-radius: calc(4 * var(--bs-lpx));
+}
 .bs-warning { color: var(--bs-warn); font-weight: 600; }
 
 .bs-options {

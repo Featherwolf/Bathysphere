@@ -6,15 +6,16 @@
 //! - [`list_targets`] / [`TargetMatcher`]: the HTTP `/json` target list and the rule Decky Loader
 //!   uses to pick Steam's `SharedJSContext` target.
 //! - [`CdpSession`]: an async WebSocket client with `Runtime.evaluate` and event subscription.
-//! - [`Injector`]: keeps scripts injected into the `SharedJSContext` across reloads and Steam
-//!   restarts, and reports its status through a `tokio::sync::watch` channel.
+//!
+//! There is no injector here: hostd injects the shim itself on a [`CdpSession`] with `Runtime`
+//! methods only (SPEC §7.1: a per-injection binding, `returnByValue: false` for the handler's
+//! `objectId`, no `Page` domain, nothing left on `window`).
 //!
 //! Everything here is tokio-based and cancellation-safe at the call level (dropping a future
 //! abandons that call only).
 
 pub mod flag;
 mod http;
-pub mod injector;
 pub mod session;
 pub mod target;
 
@@ -23,7 +24,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-pub use injector::{InjectScript, Injector, InjectorConfig, InjectorHandle, InjectorState, InjectorStatus};
 pub use session::{CdpEvent, CdpSession, EvaluateOptions, RemoteObject};
 pub use target::{find_target, list_targets, TargetInfo, TargetMatcher};
 

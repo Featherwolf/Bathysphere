@@ -1,23 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // @layer L3
 // shim-l3's line to hostd: the port the live L2 shim hands out (packages/shim README "shim-l3").
-// shim.js took the binding off `window` before shim-l3 runs, so shim-l3 dispatches an "attach"
-// event tagged with the injection's tag (FNV-1a of the nonce, never the nonce itself) and the shim
-// of that injection accepts with a port that sends only the §7.1 L3 ops. The port closes when the
-// shim stops or is replaced, or when a later shim-l3 attaches; shim-l3 then tears everything down.
+// shim.js took the binding off `window` before shim-l3 runs, so hostd starts shim-l3 through the
+// shim's handler (`start(this.l3port(), boot)`, Runtime.callFunctionOn on the handler's objectId):
+// the shim hands its port out once per injection, and nothing goes through `window`. The port
+// sends only the §7.1 L3 ops and closes when the shim stops; shim-l3 then tears everything down.
 import { clip, get, isBag, isObject } from "./util";
-
-export const SHIM_EVENT = "bathysphere-shim";
-
-/** FNV-1a (32-bit) over the nonce's characters, 8 lowercase hex digits (packages/shim injectionTag). */
-export function injectionTag(nonce: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < nonce.length; i++) {
-    h ^= nonce.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, "0");
-}
 
 export interface Port {
   send(op: string, p: unknown): boolean;
@@ -27,31 +15,9 @@ export interface Port {
   isClosed(): boolean;
 }
 
-function isPort(v: unknown): v is Port {
+/** Is `v` the shim's port (the five functions shim-l3 uses)? */
+export function isPort(v: unknown): v is Port {
   return isBag(v) && ["send", "request", "onMessage", "onClose", "isClosed"].every((k) => typeof get(v, k) === "function");
-}
-
-/** Ask the live shim of this injection for a port. Null when no shim of this injection answers. */
-export function attachPort(root: unknown, nonce: string): Port | null {
-  const Ev = get(root, "CustomEvent");
-  const dispatch = get(root, "dispatchEvent");
-  if (typeof Ev !== "function" || typeof dispatch !== "function") return null;
-  let port: Port | null = null;
-  const detail = Object.freeze({
-    v: 1,
-    kind: "attach",
-    tag: injectionTag(nonce),
-    accept(p: unknown): void {
-      if (port === null && isPort(p)) port = p;
-    },
-  });
-  try {
-    const ev = Reflect.construct(Ev as new (t: string, o: object) => Event, [SHIM_EVENT, { detail }]);
-    Reflect.apply(dispatch, root, [ev]);
-  } catch {
-    return null;
-  }
-  return port;
 }
 
 /** An error hostd answered with (`{code, message}`). */

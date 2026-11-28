@@ -426,7 +426,25 @@ impl Paths {
     pub fn token_path(&self) -> PathBuf {
         self.runtime_dir.join("token")
     }
+
+    /// `$XDG_RUNTIME_DIR/gamescope-environment` (§2, read only): the file SteamOS's
+    /// `gamescope-session` writes and session units read (`EnvironmentFile=-%t/gamescope-environment`),
+    /// next to the runtime directory. Under `BATHYS_HOME` it is `<BATHYS_HOME>/run/gamescope-environment`,
+    /// so tests never read the real session's file.
+    pub fn gamescope_environment_file(&self) -> PathBuf {
+        if self.isolated {
+            return self.runtime_dir.join(GAMESCOPE_ENVIRONMENT_FILE);
+        }
+        self.runtime_dir
+            .parent()
+            .map(|p| p.join(GAMESCOPE_ENVIRONMENT_FILE))
+            .unwrap_or_else(|| self.runtime_dir.join(GAMESCOPE_ENVIRONMENT_FILE))
+    }
 }
+
+/// The name of the gamescope session's environment file in `$XDG_RUNTIME_DIR`
+/// ([`Paths::gamescope_environment_file`]).
+pub const GAMESCOPE_ENVIRONMENT_FILE: &str = "gamescope-environment";
 
 #[cfg(test)]
 mod tests {
@@ -454,6 +472,7 @@ mod tests {
         assert_eq!(p.logs_dir(), Path::new("/home/deck/.local/state/bathysphere/logs"));
         assert_eq!(p.socket_path(), Path::new("/run/user/1000/bathysphere/hostd.sock"));
         assert_eq!(p.token_path(), Path::new("/run/user/1000/bathysphere/token"));
+        assert_eq!(p.gamescope_environment_file(), Path::new("/run/user/1000/gamescope-environment"));
         assert!(!p.isolated);
 
         let id = PluginId::new("io.github.alice.notes").unwrap();
@@ -515,6 +534,7 @@ mod tests {
         assert_eq!(p.state_dir, Path::new("/tmp/t1/state"));
         assert_eq!(p.runtime_dir, Path::new("/tmp/t1/run"));
         assert_eq!(p.socket_path(), Path::new("/tmp/t1/run/hostd.sock"));
+        assert_eq!(p.gamescope_environment_file(), Path::new("/tmp/t1/run/gamescope-environment"), "never the real session's file");
         assert_eq!(p.prefix, Path::new("/home/deck/.local/lib/bathysphere"), "prefix is not redirected");
         // Without HOME everything still resolves under BATHYS_HOME.
         let p = Paths::from_vars(vars(&[("BATHYS_HOME", "/tmp/t2")])).unwrap();

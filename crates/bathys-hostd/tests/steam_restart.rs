@@ -111,6 +111,10 @@ async fn a_running_game_needs_a_confirmed_dialog() {
     send_restart(&mut home, 900).await;
     let d = home.push_named("dialog.open", Duration::from_secs(5)).await.expect("a host dialog");
     assert_eq!(d.p["title"], "Restart Steam?");
+    // Drawn under the reserved host id (§3.2), which no plugin manifest may use.
+    assert_eq!(d.p["plugin"], bathys_proto::api::HOST_PLUGIN_ID);
+    assert_eq!(d.p["pluginName"], bathys_proto::api::HOST_PLUGIN_NAME);
+    assert!(bathys_proto::api::is_host_plugin_id(d.p["plugin"].as_str().unwrap()));
     assert!(d.p["body"].as_str().unwrap().contains("Portal 2"), "{}", d.p);
     assert_eq!(d.p["destructive"], true);
     let dialog_id = d.p["dialogId"].as_str().unwrap().to_owned();

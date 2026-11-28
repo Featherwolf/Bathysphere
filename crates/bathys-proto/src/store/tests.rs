@@ -136,6 +136,39 @@ fn revocations() {
     assert!(serde_json::from_value::<Revocations>(bad).is_err(), "invalid plugin id");
     let bad = json!({"revoked": [{"id": "a.b.c", "versions": "*", "reason": "", "action": "delete"}]});
     assert!(serde_json::from_value::<Revocations>(bad).is_err(), "unknown action");
+    // Strict: unknown fields, blank or overlong reasons and bad provider names are errors.
+    let provider = json!({"name": "oxp3-hw", "versions": "<0.2.0", "reason": "writes the wrong fan register"});
+    let mut with = json.clone();
+    with["providers"] = json!([provider]);
+    let revs = Revocations::parse(with.to_string().as_bytes()).unwrap();
+    assert_eq!(serde_json::to_value(&revs).unwrap(), with);
+    assert_eq!(revs.find_provider("oxp3-hw", &v("0.1.0")).unwrap().reason, "writes the wrong fan register");
+    assert!(revs.find_provider("oxp3-hw", &v("0.2.0")).is_none());
+    assert!(revs.find_provider("oxp3-hw", &v("0.2.0-rc.1")).is_some(), "pre-releases inside the range");
+    assert!(revs.find_provider("other", &v("0.1.0")).is_none());
+    assert!(serde_json::to_value(Revocations::default()).unwrap().get("providers").is_none());
+    for (ptr, bad) in [
+        ("/extra", json!(1)),
+        ("/revoked/0/extra", json!(1)),
+        ("/revoked/0/reason", json!("  ")),
+        ("/revoked/0/reason", json!("r".repeat(301))),
+        ("/revoked/0/reason", json!("a\u{7}b")),
+        ("/providers/0/name", json!("OXP3-HW")),
+        ("/providers/0/name", json!("-x")),
+        ("/providers/0/name", json!("a".repeat(33))),
+        ("/providers/0/versions", json!("nope")),
+        ("/providers/0/reason", json!("")),
+        ("/providers/0/x", json!(1)),
+    ] {
+        let mut b = with.clone();
+        let (parent, key) = ptr.rsplit_once('/').unwrap();
+        let target = if parent.is_empty() { &mut b } else { b.pointer_mut(parent).unwrap() };
+        target[key] = bad.clone();
+        assert!(Revocations::parse(b.to_string().as_bytes()).is_err(), "{ptr}: {bad}");
+    }
+    assert!(is_provider_name("oxp3-hw") && is_provider_name("a") && !is_provider_name("") && !is_provider_name("a_b"));
+    let twice = r#"{"revoked": [{"id": "a.b.c", "versions": "*", "reason": "x", "action": "disable", "action": "uninstall"}]}"#;
+    assert!(Revocations::parse(twice.as_bytes()).unwrap_err().contains("/revoked/0/action"));
 }
 
 fn manifest() -> Manifest {
@@ -272,5 +305,35 @@ fn revocation_ranges_at_u64_limits_do_not_overflow() {
         for (version, covered) in *expect {
             assert_eq!(range_contains(&req, &v(version)), *covered, "{range} ∋ {version}");
         }
+    }
+}
+
+#[test]
+fn package_assets() {
+    let ok = [
+        ("manifest.json", 10),
+        ("main.js", 100),
+        ("assets/icon.png", 10),
+        ("assets/warm.cube", 10),
+        ("assets/a/b.jpeg", 1),
+        ("assets/strings.json", 1),
+        ("assets/notes.txt", 1),
+        ("assets/x.webp", 1),
+        ("assets/x.jpg", 1),
+        ("i18n/de.json", 1),
+    ];
+    assert_eq!(check_package_assets(ok), Ok(()));
+    for bad in ["assets/shader.fx", "assets/x.js", "assets/x.PNG", "assets/noext", "assets/.png", "assets/x.png.zip", "assets/dir/.json"] {
+        assert!(check_package_assets([(bad, 1)]).is_err(), "{bad}");
+    }
+    assert!(check_package_assets([("assets/a.png", MAX_ASSETS_BYTES), ("assets/b.png", 0)]).is_ok());
+    assert!(check_package_assets([("assets/a.png", MAX_ASSETS_BYTES), ("assets/b.png", 1)]).is_err());
+    // Files outside assets/ are not asset files (main.js and i18n have their own rules).
+    assert!(check_package_assets([("README.md", 1), ("x.fx", 1)]).is_ok());
+    // The list matches §3.1 (plus jpeg, which §3.2 and §6.2 accept for icons and images).
+    let spec = include_str!("../../../../docs/spec/SPEC.md");
+    let line = spec.lines().find(|l| l.starts_with("assets/")).unwrap();
+    for ext in ASSET_EXTENSIONS.iter().filter(|e| **e != "jpeg") {
+        assert!(line.contains(ext), "{ext}: {line}");
     }
 }

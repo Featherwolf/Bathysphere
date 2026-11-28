@@ -168,7 +168,7 @@ async fn catalog_provider_revocations_reach_hardware() {
     let store = FakeStore::new(b.paths().clone());
     store.set_catalog(CatalogSnapshot {
         catalog: bathys_proto::store::Catalog { catalog_version: 1, plugins: vec![] },
-        revocations: bathys_proto::store::Revocations { revoked: vec![] },
+        revocations: bathys_proto::store::Revocations { revoked: vec![], providers: vec![] },
         provider_revocations: vec![ProviderRevocation {
             name: "fake-hw".into(),
             versions: semver::VersionReq::parse("<2.0.0").unwrap(),

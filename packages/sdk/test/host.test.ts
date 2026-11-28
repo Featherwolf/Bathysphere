@@ -509,6 +509,7 @@ describe("errors", () => {
     assert.equal(runtime.available, false);
     assert.equal(runtime.manifest, undefined);
     assert.equal(runtime.steamLanguage, undefined);
+    assert.equal(runtime.api, undefined);
   });
 
   test("isHostError recognises HostErrors from another SDK copy by shape", () => {
@@ -525,6 +526,7 @@ describe("runtime info and log", () => {
   test("runtime exposes manifest, layers, locale and steamLanguage from the bridge", () => {
     assert.equal(runtime.available, true);
     assert.equal(runtime.bridgeVersion, 1);
+    assert.equal(runtime.api, "1.1.0", "the host API version (init.api)");
     assert.equal(runtime.manifest!.id, "io.github.test.sample");
     assert.deepEqual(runtime.layers, { l0: true, l1: true, l2: false, l3: false });
     assert.equal(runtime.locale, "en");

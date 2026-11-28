@@ -4,16 +4,15 @@
 // - page code that polls `window` for the binding between Runtime.addBinding and the evaluation
 //   and takes it, and answers every `bathysphere-shim` event it sees, does not become the shim:
 //   the evaluation is inert, hostd's objectId is never page code's object;
-// - a forged "replace" for the live injection's tag (learned from shim-l3's attach event) hands
-//   nothing out, so page code never reaches `receive` (cannot forge host → shim messages);
-// - "replace" events of a fresh injection carry no tag;
-// - 20 re-injections in a row leak no `window`, `navigation` or main-window listener, no interval
-//   and no Steam registration, and every Steam event and route change is sent once.
+// - neither shim listens on or dispatches to `window`: forged "replace" and "attach" events stop
+//   nothing and hand nothing out, and the shim-l3 port goes only through hostd's handler, once;
+// - 20 re-injections in a row (hostd stopping the old instance through its handler each time)
+//   leak no `window`, `navigation` or main-window listener, no interval and no Steam
+//   registration, and every Steam event and route change is sent once.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { injectionTag } from "../../src/shim";
-import { Hostd, ORIGIN, RECEIVE, routeFakeSteam } from "./hostd";
+import { Hostd, L3_START, ORIGIN, RECEIVE, routeFakeSteam } from "./hostd";
 
 const playwright = require("playwright") as typeof import("playwright");
 
@@ -31,11 +30,13 @@ const ATTACKER = `(() => {
   const atk = { stolen: [], handed: [], events: [], got: [], ports: [] };
   const fake = Object.freeze({ receive(m) { atk.got.push(m); } });
   atk.fake = fake;
+  const fakePort = { send() { return true; }, request() { return Promise.resolve(); }, onMessage() {}, onClose() {}, isClosed() { return false; } };
+  atk.fakePort = fakePort;
   window.addEventListener("bathysphere-shim", (ev) => {
     const d = ev.detail;
     try { atk.events.push(JSON.parse(JSON.stringify(d))); } catch { atk.events.push("unserialisable"); }
     for (const k of ["existing", "accept"]) {
-      try { if (d && typeof d[k] === "function") { d[k](k === "existing" ? fake : { send() { return true; }, request() { return Promise.resolve(); }, onMessage() {}, onClose() {}, isClosed() { return false; } }); atk.handed.push(k); } } catch {}
+      try { if (d && typeof d[k] === "function") { d[k](k === "existing" ? fake : fakePort); atk.handed.push(k); } } catch {}
     }
   });
   const poll = () => {
@@ -111,32 +112,32 @@ test("page code that takes the binding before the evaluation does not become the
   }
 });
 
-test("a forged replace for the live injection's tag gets nothing; fresh replace events carry no tag", async () => {
+test("no page event reaches the shim: forged replace and attach stop nothing, the port goes only through the handler", async () => {
   const { context, page, host } = await fakeSteam();
   try {
     await host.evaluate(ATTACKER);
     await host.value("window.__atk.stop()");
     await host.inject();
     await host.until(() => host.messages().find((m) => m.op === "hello"), "hello");
-    const events = await host.value<Record<string, unknown>[]>("window.__atk.events");
-    const replace = events.filter((e) => e["kind"] === "replace");
-    assert.equal(replace.length, 1);
-    assert.equal("tag" in replace[0]!, false, "a fresh injection's replace event has no tag");
-    // shim-l3 attaches (the page sees the tag on that event; page code answering accept first is
-    // the in-realm limit the README describes, so a fake port is offered to it here too).
-    const tag = injectionTag(host.nonce);
-    await host.evaluate(`window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: { v: 1, kind: "attach", tag: ${JSON.stringify(tag)}, accept() {} } }))`);
-    assert.ok((await host.value<Record<string, unknown>[]>("window.__atk.events")).some((e) => e["tag"] === tag), "the page saw the tag");
-    // Page code forges "the same injection again" to be handed the live handler.
-    const handedBefore = (await host.value<string[]>("window.__atk.handed")).length;
+    assert.deepEqual(await host.value<unknown[]>("window.__atk.events"), [], "the shim dispatches nothing on window");
+    // Page code forges every event the old handshake had, with and without tags.
     await host.evaluate(`(() => { const got = []; window.__forged = got;
-      window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: { v: 1, kind: "replace", fresh: false, tag: ${JSON.stringify(tag)}, existing(h) { if (h !== window.__atk.fake) got.push(h); } } }));
+      // The attacker's own listener answers too; only what the shim would hand out counts.
+      const grab = (h) => { if (h !== window.__atk.fake && h !== window.__atk.fakePort) got.push(h); };
+      for (const detail of [
+        { v: 1, kind: "replace", fresh: true },
+        { v: 1, kind: "replace", fresh: false, tag: "00000000", existing: grab },
+        { v: 1, kind: "attach", tag: "00000000", accept: grab },
+      ]) window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail }));
       return got.length; })()`);
-    assert.equal(await host.value<number>("window.__forged.length"), 0, "no handler handed to the forger");
-    assert.equal((await host.value<string[]>("window.__atk.handed")).length, handedBefore + 1, "only the attacker's own listener ran its own callback");
+    assert.equal(await host.value<number>("window.__forged.length"), 0, "nothing handed to the forger");
     // The live instance kept running and answers hostd only.
     assert.deepEqual(await host.ask("shim.call", { id: 3, method: "System.GetOSType", args: [] }), { id: 3, ok: true, v: 1 });
     assert.equal(await host.fake("registrations()"), 3);
+    // shim-l3's port: through hostd's handler, once.
+    const start = (await host.evaluate("(function (port) { return port === null ? 'inert: no port' : 'started'; })", false)).objectId as string;
+    assert.equal(await host.onHandler(L3_START, [{ objectId: start }, { value: {} }]), "started");
+    assert.equal(await host.onHandler(L3_START, [{ objectId: start }, { value: {} }]), "inert: no port");
     await page.waitForTimeout(50);
   } finally {
     await context.close();
@@ -171,7 +172,7 @@ test("20 re-injections leak no listener, interval or Steam registration, and eve
     const one = await listenerCounts(host);
     const intervals1 = await host.value<number>("window.__liveIntervals()");
     assert.ok(intervals1 > intervals0, "the shim's route poll runs");
-    assert.ok((one["window:bathysphere-shim"] ?? 0) === (pageOnly["window:bathysphere-shim"] ?? 0) + 1, JSON.stringify(one));
+    assert.equal(one["window:bathysphere-shim"] ?? 0, pageOnly["window:bathysphere-shim"] ?? 0, "no shim listener on window: " + JSON.stringify(one));
     for (let i = 0; i < 19; i++) await host.inject();
     await host.until(() => host.messages(host.nonce).find((m) => m.op === "hello"), "last hello");
     await page.waitForTimeout(400);

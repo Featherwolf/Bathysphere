@@ -263,6 +263,8 @@ export interface DocDrawContext {
   doc: Doc;
   links: boolean;
   media: (ref: string) => string | null;
+  /** Point `attr` of `el` at a URL from `media` (CoreApi.setSrc). */
+  setSrc: (el: Element, attr: "src" | "poster", url: string, onError?: () => void) => void;
   canPlay: (s: VideoSource) => boolean;
   observe: (el: Element, cb: (visible: boolean) => void) => () => void;
   dispose: (d: () => void) => void;
@@ -312,8 +314,10 @@ export function drawInlines(c: DocDrawContext, parent: Element, xs: Inline[]): v
       case "img": {
         const url = c.media(x.src);
         if (url) {
-          const img = h(doc, "img", { class: "bs-rich-img bs-rich-img-inline", src: url, alt: x.alt, decoding: "async", loading: "lazy" });
-          img.addEventListener("error", () => img.parentNode?.replaceChild(doc.createTextNode(x.alt), img));
+          const img = h(doc, "img", { class: "bs-rich-img bs-rich-img-inline", alt: x.alt, decoding: "async", loading: "lazy" });
+          const fail = (): void => void img.parentNode?.replaceChild(doc.createTextNode(x.alt), img);
+          img.addEventListener("error", fail);
+          c.setSrc(img, "src", url, fail);
           parent.appendChild(img);
         } else if (x.alt) parent.appendChild(doc.createTextNode(x.alt));
         break;
@@ -379,10 +383,12 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
     case "img": {
       const url = c.media(b.src);
       if (!url) return b.alt ? h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt) : null;
-      const img = h(doc, "img", { class: "bs-rich-img", src: url, alt: b.alt, decoding: "async", loading: "lazy" });
+      const img = h(doc, "img", { class: "bs-rich-img", alt: b.alt, decoding: "async", loading: "lazy" });
       dimension(img, "width", b.w);
       dimension(img, "height", b.h);
-      img.addEventListener("error", () => img.parentNode?.replaceChild(h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt), img));
+      const fail = (): void => void img.parentNode?.replaceChild(h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt), img);
+      img.addEventListener("error", fail);
+      c.setSrc(img, "src", url, fail);
       return img;
     }
     case "clip": {
@@ -391,7 +397,14 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
       const probe = doc.createElement("video") as HTMLVideoElement;
       const source = typeof probe.canPlayType === "function" ? b.sources.find((s) => c.canPlay(s) && (s.type === undefined || probe.canPlayType(s.type) !== "")) : undefined;
       const posterUrl = b.poster ? c.media(b.poster) : null;
-      if (!source) return posterUrl ? h(doc, "img", { class: "bs-rich-img", src: posterUrl, alt: "", decoding: "async" }) : null;
+      const posterImg = (url: string): Element => {
+        const img = h(doc, "img", { class: "bs-rich-img", alt: "", decoding: "async" });
+        const fail = (): void => void img.parentNode?.removeChild(img);
+        img.addEventListener("error", fail);
+        c.setSrc(img, "src", url, fail);
+        return img;
+      };
+      if (!source) return posterUrl ? posterImg(posterUrl) : null;
       const v = probe;
       v.className = "bs-rich-clip";
       v.muted = true;
@@ -402,10 +415,10 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
       v.controls = false;
       v.preload = "metadata";
       v.disablePictureInPicture = true;
-      if (posterUrl) v.poster = posterUrl;
+      if (posterUrl) c.setSrc(v, "poster", posterUrl);
       v.src = source.url;
       v.addEventListener("error", () => {
-        if (posterUrl) v.parentNode?.replaceChild(h(doc, "img", { class: "bs-rich-img", src: posterUrl, alt: "", decoding: "async" }), v);
+        if (posterUrl) v.parentNode?.replaceChild(posterImg(posterUrl), v);
         else v.parentNode?.removeChild(v);
       });
       c.dispose(
@@ -434,6 +447,7 @@ export class RichTextView extends BaseView<RichTextNode> {
       doc,
       links: core.opts.linksEnabled === true,
       media: (ref) => core.media(ref, "rich"),
+      setSrc: (el, attr, url, onError) => core.setSrc(el, attr, url, onError),
       canPlay: (s) => core.canPlayVideo(s.url),
       observe: (el, cb) => core.observeVisibility(el, 0.5, cb),
       dispose: (d) => this.disposers.push(d),

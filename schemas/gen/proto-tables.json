@@ -191,6 +191,9 @@
     "os",
     "firmware"
   ],
+  "fanReadOnlyModes": [
+    "manual"
+  ],
   "fanReverts": [
     "temperature",
     "sensor",
@@ -206,6 +209,11 @@
     "system.profiles"
   ],
   "hostApiVersion": "1.1.0",
+  "hostInternalEvents": [
+    "gamePage.closed",
+    "steam.suspend",
+    "steam.resume"
+  ],
   "hostSettingsKeys": [
     "catalogUrl",
     "autoUpdate",
@@ -1874,6 +1882,10 @@
     },
     {
       "access": "any",
+      "name": "copy.done"
+    },
+    {
+      "access": "any",
       "name": "dialog.answer"
     },
     {
@@ -2071,6 +2083,11 @@
       "name": "fs.system.read"
     }
   ],
+  "pluginCallable": {
+    "methods": {},
+    "schema": "bathysphere.plugin-callable/1",
+    "stores": {}
+  },
   "powerConflictIds": [
     "thermald",
     "power-profiles-daemon",
@@ -2097,7 +2114,8 @@
     "modal.open",
     "modal.closed",
     "doctor.progress",
-    "hardware.changed"
+    "hardware.changed",
+    "consent.resolved"
   ],
   "richtext": {
     "bbcodeTags": [
@@ -2192,11 +2210,21 @@
     "schema": "bathysphere.richtext-doc/1",
     "version": 1
   },
+  "runtime": {
+    "maxJsonDepth": 128,
+    "maxLineBytes": 1048576,
+    "memoryLimitMb": {
+      "default": 64,
+      "max": 4096,
+      "min": 16
+    }
+  },
   "shim": {
     "events": [
       "app.started",
       "app.stopped",
       "gamePage.opened",
+      "gamePage.closed",
       "steam.suspend",
       "steam.resume"
     ],
@@ -2215,7 +2243,8 @@
       "menu.run",
       "dialog.answer",
       "media.get",
-      "plugin.instructions"
+      "plugin.instructions",
+      "copy.done"
     ],
     "pushes": [
       "shim.call",
@@ -2228,6 +2257,10 @@
       "modal.open",
       "modal.closed"
     ]
+  },
+  "store": {
+    "maxRevocationReasonChars": 300,
+    "providerNamePattern": "^[a-z0-9][a-z0-9-]{0,31}$"
   },
   "surfaceKinds": [
     "panel",
@@ -2248,5 +2281,22 @@
     "maxRichTextHtmlBytes": 262144,
     "maxStringBytes": 4096,
     "maxTreeBytes": 524288
-  }
+  },
+  "widens": [
+    {
+      "adds": "the shortcut field to steam.apps.details results and shortcuts to steam.apps.list",
+      "methods": [
+        "steam.apps.list",
+        "steam.apps.details"
+      ],
+      "permission": "steam.shortcuts.read"
+    },
+    {
+      "adds": "the packageW field to system.sensors.read results",
+      "methods": [
+        "system.sensors.read"
+      ],
+      "permission": "system.power.advanced"
+    }
+  ]
 }

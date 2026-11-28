@@ -507,8 +507,14 @@ impl Validate for ChargeBehaviourSetParams {
     }
 }
 
-/// Fan modes a backend may offer (§5.3).
+/// Fan modes a backend may offer (§5.3): the values of `system.fan.get` `modes`, and the only
+/// ones `system.fan.set` (and a `system.profiles` rule's `fan`) accepts.
 pub const FAN_MODES: [&str; 5] = ["auto", "quiet", "max", "os", "firmware"];
+/// Fan modes `system.fan.get` `mode` may report that are never offered and never accepted:
+/// `manual` is a Hw1 provider's read-back of a manual duty that is neither its quiet nor its full
+/// duty (another writer's, a stopped fan included; `schemas/hw1.xml` FanMode). It is never in
+/// `modes`; `system.fan.set {mode: "manual"}` is `EINVAL`.
+pub const FAN_READ_ONLY_MODES: [&str; 1] = ["manual"];
 /// `system.fan.get.reverted` values.
 pub const FAN_REVERTS: [&str; 5] = ["temperature", "sensor", "sleep", "disconnect", "stop"];
 
@@ -529,6 +535,12 @@ impl Validate for Fan {
     fn validate(&self) -> Result<(), RpcError> {
         if self.reverted.as_deref().is_some_and(|r| !FAN_REVERTS.contains(&r)) {
             return Err(RpcError::new(ErrorCode::Einternal, "bad `reverted`"));
+        }
+        if !FAN_MODES.contains(&self.mode.as_str()) && !FAN_READ_ONLY_MODES.contains(&self.mode.as_str()) {
+            return Err(RpcError::new(ErrorCode::Einternal, format!("unknown fan mode `{}`", self.mode)));
+        }
+        if let Some(m) = self.modes.iter().find(|m| !FAN_MODES.contains(&m.as_str())) {
+            return Err(RpcError::new(ErrorCode::Einternal, format!("`modes` holds `{m}`, which is not a settable mode")));
         }
         Ok(())
     }

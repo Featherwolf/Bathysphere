@@ -8,10 +8,9 @@
 //! in the set (§8.3), so "the running game" while Home has focus is the newest one that is not
 //! Home, which is the one that ran before Home.
 //!
-//! The game page on screen (the last `gamePage.opened`) comes first in the focus ctx. The shim
-//! reports only that a page was opened, not that the route left it, so the page focus ends on
-//! the next app start or stop, `steam.suspend`, or the loss of the shim (a spec gap reported to
-//! the integrator).
+//! The game page on screen (the last `gamePage.opened`) comes first in the focus ctx. It ends
+//! when the route leaves that page (the host-internal `gamePage.closed {appid}`, §7.1), on the
+//! next app start or stop, on `steam.suspend`, or with the loss of the shim.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -195,6 +194,16 @@ impl Tracker {
         true
     }
 
+    /// The route left the game page of `appid` (L2 `gamePage.closed`): the page focus ends if it
+    /// is that page. Returns whether it ended.
+    pub fn game_page_closed(&mut self, appid: u32) -> bool {
+        if self.source != Source::L2 || appid == 0 || self.game_page != Some(appid) {
+            return false;
+        }
+        self.game_page = None;
+        true
+    }
+
     /// The page focus ends (Steam suspends, the shim is gone).
     pub fn clear_game_page(&mut self) {
         self.game_page = None;
@@ -268,6 +277,31 @@ mod tests {
         assert_eq!(t.apply_scan(&[], &h), vec![Change::Stopped(AppId(620))]);
         // L2 notifications are ignored while L0 is the source.
         assert_eq!(t.l2_started(5, &h), None);
+    }
+
+    #[test]
+    fn leaving_the_game_page_ends_its_focus() {
+        let mut t = Tracker::default();
+        let h = home(&[]);
+        t.set_source(Source::L2, &[(620, 1)], &h);
+        assert!(t.game_page_opened(440, &h));
+        assert_eq!(t.focus().appid, Some(AppId(440)));
+        // Another page's close (out of order) and appid 0 change nothing.
+        assert!(!t.game_page_closed(570));
+        assert!(!t.game_page_closed(0));
+        assert_eq!(t.focus().appid, Some(AppId(440)));
+        // The route left 440: the focus is the running game again (Quick Access "This game").
+        assert!(t.game_page_closed(440));
+        assert_eq!(t.focus().appid, Some(AppId(620)));
+        assert!(!t.game_page_closed(440), "once");
+        // Straight to another page: closed for the old one, then opened for the new one.
+        assert!(t.game_page_opened(440, &h));
+        assert!(t.game_page_closed(440));
+        assert!(t.game_page_opened(570, &h));
+        assert_eq!(t.focus().appid, Some(AppId(570)));
+        // Only while L2 is the source.
+        t.set_source(Source::L0, &[], &h);
+        assert!(!t.game_page_closed(570));
     }
 
     #[test]

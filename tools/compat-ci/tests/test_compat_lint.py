@@ -310,3 +310,106 @@ def test_absurd_nesting_is_refused_not_crashed():
     for src in ("x = " + "`${" * 3000 + "1" + "}`" * 3000 + ";\n", "const s = `a ${ f(\n" * 3000):
         out = lint_source(src, "deep.ts", allow)
         assert [(f.rule, f.verdict) for f in out] == [("unparseable", "error")]
+
+
+# ---------------------------------------------------------------- host-internal and plugin-callable lists
+def _lists(methods=(), stores=(), callable_methods=(), callable_stores=()):
+    from bathys_compat.lint import Lists
+    return Lists({
+        "host-internal": {"schema": "bathysphere.shim-host-internal/1",
+                          "methods": {k: {"use": "x"} for k in methods},
+                          "stores": {k: {"m": {"use": "x"}} for k in stores}},
+        "plugin-callable": {"schema": "bathysphere.plugin-callable/1",
+                            "methods": {k: {"reason": "x"} for k in callable_methods},
+                            "stores": {k: {} for k in callable_stores}},
+    })
+
+
+def test_lists_rule_flags_contract_keys_and_stores_on_neither_list():
+    allow = Allowlist(C.load(C.DEFAULT_CONTRACT))
+    src = ('import { call, store } from "./adapter";\n'
+           'call("Apps.SetAppLaunchOptions", 1, "x");\n'
+           'call("Apps.RunGame", "1", "", -1, 100);\n'
+           'store("SteamUIStore");\n'
+           'store("appStore");\n'
+           'call("System.GetOSType");\n')
+    # without lists the contract alone decides: all clean
+    assert [f for f in lint_source(src, "f.ts", allow) if f.verdict == "error"] == []
+    lists = _lists(methods=["Apps.SetAppLaunchOptions"], stores=["SteamUIStore"],
+                   callable_methods=["System.GetOSType"])
+    out = [(f.rule, f.line, f.what) for f in lint_source(src, "f.ts", allow, lists=lists) if f.verdict == "error"]
+    assert out == [("unlisted-method", 3, "Apps.RunGame"), ("unlisted-store", 5, "appStore")]
+    assert "host-internal" in next(f.why for f in lint_source(src, "f.ts", allow, lists=lists)
+                                   if f.rule == "unlisted-method")
+
+
+def test_lists_rule_checks_the_adapters_static_names_and_skips_l3_files():
+    allow = Allowlist(C.load(C.DEFAULT_CONTRACT))
+    adapter = '// @layer L2-adapter\nexport const run = () => SteamClient.Apps.RunGame("1", "", -1, 100);\n'
+    out = [(f.rule, f.what) for f in lint_source(adapter, "a.ts", allow, lists=_lists()) if f.verdict == "error"]
+    assert out == [("unlisted-method", "Apps.RunGame")]
+    l3 = '// @layer L3\ncall("Apps.RunGame");\nconst s = appStore;\n'
+    assert [f for f in lint_source(l3, "l3.ts", allow, lists=_lists()) if f.verdict == "error"] == []
+
+
+def test_committed_shim_is_on_its_lists_and_the_generated_module_is_exempt(tmp_path):
+    from conftest import REPO_ROOT
+    from bathys_compat.lint import Lists
+    shim = os.path.join(REPO_ROOT, "packages", "shim")
+    hi = os.path.join(shim, "src", "host-internal.json")
+    pc = os.path.join(REPO_ROOT, "crates", "bathys-steam", "plugin-callable.json")
+    lists = Lists.load(hi, pc)
+    rep = lint_paths([shim], C.load(C.DEFAULT_CONTRACT), max_layer="L2", lists=lists)
+    assert rep["summary"]["errors"] == 0, to_text(rep)
+    assert rep["options"]["lists"] is True
+    # every method and store on the host-internal list is one the shim names
+    used = {f["what"].removeprefix("SteamClient.") for f in rep["findings"]
+            if f["rule"] in ("steamclient-key", "steamclient", "store")
+            and not f["file"].endswith("contract.generated.ts")}
+    with open(hi, encoding="utf-8") as f:
+        doc = json.load(f)
+    assert set(doc["methods"]) | set(doc["stores"]) <= used
+    # a copy of the generated module that differs from emit-ts output is linted like any file
+    gen = os.path.join(shim, "src", "contract.generated.ts")
+    with open(gen, encoding="utf-8") as f:
+        text = f.read()
+    stale = tmp_path / "contract.generated.ts"
+    stale.write_text(text.replace("GENERATED FILE", "GENERATED  FILE", 1), encoding="utf-8")
+    rep2 = lint_paths([str(stale)], C.load(C.DEFAULT_CONTRACT), max_layer="L2", lists=lists)
+    assert errors(rep2)["unlisted-method"] > 100
+    assert lint_paths([gen], C.load(C.DEFAULT_CONTRACT), max_layer="L2", lists=lists)["summary"]["errors"] == 0
+
+
+def test_lists_are_checked_when_loaded(tmp_path):
+    from bathys_compat.lint import ListError, Lists
+    good = {"schema": "bathysphere.plugin-callable/1", "methods": {}, "stores": {}}
+    for bad, msg in (({"schema": "bathysphere.shim-host-internal/2", "methods": {}, "stores": {}}, "schema"),
+                     ({"schema": "bathysphere.shim-host-internal/1", "methods": [], "stores": {}}, "objects"),
+                     ({"schema": "bathysphere.shim-host-internal/1", "methods": {"RunGame": {}}, "stores": {}},
+                      "Namespace.Method"),
+                     ({"schema": "bathysphere.shim-host-internal/1", "methods": {"Apps.Rİ": {}}, "stores": {}},
+                      "Namespace.Method"),
+                     ({"schema": "bathysphere.shim-host-internal/1", "methods": {}, "stores": {"x": []}}, "store")):
+        with pytest.raises(ListError, match=msg):
+            Lists({"host-internal": bad, "plugin-callable": good})
+    hi = tmp_path / "hi.json"
+    hi.write_text("{", encoding="utf-8")
+    with pytest.raises(ListError):
+        Lists.load(str(hi), str(hi))
+
+
+def test_cli_lint_with_lists(tmp_path, capsys):
+    from conftest import REPO_ROOT
+    shim = os.path.join(REPO_ROOT, "packages", "shim")
+    hi = os.path.join(shim, "src", "host-internal.json")
+    pc = os.path.join(REPO_ROOT, "crates", "bathys-steam", "plugin-callable.json")
+    assert main(["lint", shim, "--max-layer", "L2", "--host-internal", hi, "--plugin-callable", pc]) == 0
+    with open(hi, encoding="utf-8") as f:
+        doc = json.load(f)
+    del doc["methods"]["Apps.SetAppLaunchOptions"]
+    minus = tmp_path / "hi.json"
+    minus.write_text(json.dumps(doc), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["lint", shim, "--max-layer", "L2", "--host-internal", str(minus), "--plugin-callable", pc]) == 1
+    assert "[unlisted-method] Apps.SetAppLaunchOptions" in capsys.readouterr().out
+    assert main(["lint", shim, "--host-internal", hi]) == 2

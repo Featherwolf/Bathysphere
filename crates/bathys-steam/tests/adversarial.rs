@@ -110,8 +110,10 @@ async fn hostile_devtools_http_responses() {
     let ep = |port| CdpEndpoint::localhost(port);
     let t = Duration::from_secs(2);
     // A chunk size that overflows usize arithmetic after a first chunk.
-    let port =
-        serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n[\r\nffffffffffffffff\r\n]\r\n0\r\n\r\n".to_vec()).await;
+    let port = serve(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n[\r\nffffffffffffffff\r\n]\r\n0\r\n\r\n".to_vec(),
+    )
+    .await;
     assert!(matches!(list_targets(&ep(port), t).await, Err(CdpError::InvalidResponse(_))));
     // A chunk size that is not hex.
     let port = serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n".to_vec()).await;
@@ -227,10 +229,9 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
 fn placeholder_login_user_is_not_current() {
     // Bazzite's steam-tweaks seeds loginusers.vdf with a placeholder (AccountName only) so that
     // Steam runs its first-run setup.
-    let doc = text::parse(
-        "\"users\"\n{\n\t\"76561202255233022\"\n\t{\n\t\t\"AccountName\"\t\t\"bazzite-setup\"\n\t}\n}\n",
-    )
-    .unwrap();
+    let doc =
+        text::parse("\"users\"\n{\n\t\"76561202255233022\"\n\t{\n\t\t\"AccountName\"\t\t\"bazzite-setup\"\n\t}\n}\n")
+            .unwrap();
     let list = users::parse_login_users(&doc);
     assert_eq!(list.len(), 1, "it is still listed");
     assert!(users::pick_current_user(&list, None).is_none(), "but never picked as the current user");
@@ -315,7 +316,8 @@ async fn cancelled_writes_stay_serialized() {
     let steam = env.steam();
     let n = 24;
     for i in 0..n {
-        let spec = ShortcutSpec { key: format!("k{i}"), app_name: format!("App {i}"), ..ShortcutSpec::home("/opt/b/x") };
+        let spec =
+            ShortcutSpec { key: format!("k{i}"), app_name: format!("App {i}"), ..ShortcutSpec::home("/opt/b/x") };
         let s = steam.clone();
         // Polled once (takes the lock, starts the blocking work), then dropped.
         let _ = tokio::time::timeout(Duration::ZERO, s.upsert_shortcut(spec)).await;
@@ -347,7 +349,14 @@ async fn facade_rejects_app_zero_and_hides_home_from_current_app() {
     // MostRecent user (39734273) is current.
     let w = steam.upsert_shortcut(ShortcutSpec::home("/opt/b/bathys-overlay")).await.unwrap();
     let home_id = w.appid.to_string();
-    fake_process(&env.proc, 300, "reaper", &["reaper", "SteamLaunch", &format!("AppId={home_id}"), "--", "x"], None, 900);
+    fake_process(
+        &env.proc,
+        300,
+        "reaper",
+        &["reaper", "SteamLaunch", &format!("AppId={home_id}"), "--", "x"],
+        None,
+        900,
+    );
     assert_eq!(steam.running_games().await.unwrap()[0].appid, w.appid, "running_games is unfiltered");
     assert!(steam.current_app().await.unwrap().is_none(), "the Home app is not a game");
     // A real game started from Home is reported.

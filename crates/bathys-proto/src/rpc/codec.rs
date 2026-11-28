@@ -19,6 +19,39 @@ use serde::Serialize;
 /// Maximum bytes per line, excluding the `\n` (§5.2: 1 MiB).
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 
+/// A line nests at most this many arrays and objects, the envelope included (`{}` is depth 1,
+/// §5.2). [`decode_line`] refuses a deeper line (a protocol violation from a runtime); `JSON.parse`
+/// inside a plugin may nest deeper, but a value a plugin sends must fit.
+pub const MAX_JSON_DEPTH: usize = 128;
+
+/// The deepest nesting of arrays and objects in `text` (brackets inside strings do not count).
+/// For text that is not JSON the result is only an upper bound of what a parser would reach.
+pub fn json_nesting_depth(text: &[u8]) -> usize {
+    let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
+    for &b in text {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
 /// Framing or decoding failure.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
@@ -77,7 +110,20 @@ pub fn decode_line_with_limit<T: DeserializeOwned>(line: &[u8], max: usize) -> R
         return Err(CodecError::LineTooLong { max });
     }
     let text = std::str::from_utf8(line).map_err(|_| CodecError::NotUtf8)?;
-    Ok(serde_json::from_str(text)?)
+    // The depth rule is checked here, explicitly, rather than left to serde_json's built-in
+    // recursion limit (which refuses 128 levels already): a line of exactly MAX_JSON_DEPTH levels
+    // decodes, a deeper one is refused before parsing.
+    let depth = json_nesting_depth(line);
+    if depth > MAX_JSON_DEPTH {
+        return Err(CodecError::Json(<serde_json::Error as serde::de::Error>::custom(format!(
+            "line nests {depth} arrays and objects; at most {MAX_JSON_DEPTH} allowed"
+        ))));
+    }
+    let mut de = serde_json::Deserializer::from_str(text);
+    de.disable_recursion_limit();
+    let v: T = serde::Deserialize::deserialize(&mut de)?;
+    de.end()?;
+    Ok(v)
 }
 
 /// Shared state of the two readers.
@@ -323,6 +369,32 @@ mod tests {
         assert!(matches!(decode_line::<RuntimeToHost>(b"{\"t\":\"nope\"}"), Err(CodecError::Json(_))));
         assert!(matches!(decode_line::<RuntimeToHost>(b"[1,2]"), Err(CodecError::Json(_))));
         assert!(matches!(decode_line::<RuntimeToHost>(b"{\"t\":\"ready\"} {\"t\":\"ready\"}"), Err(CodecError::Json(_))));
+    }
+
+    #[test]
+    fn nesting_limit_is_128_levels_envelope_included() {
+        // A `storage.set` call whose value nests to exactly `depth` levels in total.
+        let call = |depth: usize| {
+            let inner = depth - 2; // the envelope and `p`
+            format!(
+                "{{\"t\":\"call\",\"id\":1,\"m\":\"storage.set\",\"p\":{{\"key\":\"k\",\"value\":{}{}}}}}",
+                "[".repeat(inner),
+                "]".repeat(inner)
+            )
+        };
+        assert_eq!(json_nesting_depth(call(128).as_bytes()), 128);
+        assert!(decode_line::<RuntimeToHost>(call(128).as_bytes()).is_ok(), "128 levels decode");
+        let err = decode_line::<RuntimeToHost>(call(129).as_bytes()).unwrap_err();
+        assert!(err.to_string().contains("at most 128"), "{err}");
+        assert!(decode_line::<RuntimeToHost>(call(1000).as_bytes()).is_err());
+        // Brackets inside strings do not count; escaped quotes do not end a string.
+        let s = format!("{{\"t\":\"log\",\"level\":\"info\",\"msg\":\"\\\"{}\"}}", "[".repeat(500));
+        assert_eq!(json_nesting_depth(s.as_bytes()), 1);
+        assert!(decode_line::<RuntimeToHost>(s.as_bytes()).is_ok());
+        // serde_json's own limit stops at 127 levels; the explicit check is what decides.
+        let raw = format!("{}{}", "[".repeat(128), "]".repeat(128));
+        assert!(serde_json::from_str::<serde_json::Value>(&raw).is_err());
+        assert!(decode_line::<serde_json::Value>(raw.as_bytes()).is_ok());
     }
 
     #[test]

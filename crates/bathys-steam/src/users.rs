@@ -164,9 +164,10 @@ pub fn pick_current_user(users: &[LoginUser], active: Option<ActiveProcess>) -> 
             return Some(u);
         }
     }
-    users.iter().find(|u| u.most_recent).or_else(|| {
-        users.iter().filter(|u| u.timestamp.is_some_and(|t| t != 0)).max_by_key(|u| u.timestamp)
-    })
+    users
+        .iter()
+        .find(|u| u.most_recent)
+        .or_else(|| users.iter().filter(|u| u.timestamp.is_some_and(|t| t != 0)).max_by_key(|u| u.timestamp))
 }
 
 /// Account ids that have a `userdata/<id>` folder.

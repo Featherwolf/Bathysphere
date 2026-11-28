@@ -307,13 +307,7 @@ impl<'a> Lexer<'a> {
                 let mut s = String::new();
                 loop {
                     match self.bump() {
-                        None => {
-                            return Err(ParseError {
-                                line,
-                                column,
-                                message: "unterminated quoted string".into(),
-                            })
-                        }
+                        None => return Err(ParseError { line, column, message: "unterminated quoted string".into() }),
                         Some('"') => break,
                         Some('\\') => match self.chars.peek().copied() {
                             Some(e) => {
@@ -352,11 +346,7 @@ impl<'a> Lexer<'a> {
                 loop {
                     match self.bump() {
                         None | Some('\n') => {
-                            return Err(ParseError {
-                                line,
-                                column,
-                                message: "unterminated conditional".into(),
-                            })
+                            return Err(ParseError { line, column, message: "unterminated conditional".into() })
                         }
                         Some(']') => break,
                         Some(ch) => s.push(ch),
@@ -450,11 +440,7 @@ pub fn parse(src: &str) -> Result<Object, ParseError> {
                         parent.entries.push(Entry { key, value: Value::String(value), condition });
                     }
                     Some((Tok::Close, l, c)) | Some((Tok::Cond(_), l, c)) => {
-                        return Err(ParseError {
-                            line: l,
-                            column: c,
-                            message: format!("key {key:?} has no value"),
-                        })
+                        return Err(ParseError { line: l, column: c, message: format!("key {key:?} has no value") })
                     }
                 }
             }

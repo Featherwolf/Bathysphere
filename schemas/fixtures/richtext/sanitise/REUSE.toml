@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Licence annotation for the sanitiser inputs, which cannot carry an SPDX comment without changing
+# what is sanitised.
+version = 1
+
+[[annotations]]
+path = ["*.html", "*.bbcode", "*.md"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Bathysphere contributors"
+SPDX-License-Identifier = "MIT"

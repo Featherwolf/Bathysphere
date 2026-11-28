@@ -221,12 +221,10 @@ impl ProcScanner {
     /// Every running game found by any method, one entry per (appid, source), newest first.
     pub fn running_games(&self) -> Vec<RunningGame> {
         let mut found: Vec<RunningGame> = Vec::new();
-        let mut push = |g: RunningGame| {
-            match found.iter_mut().find(|f| f.appid == g.appid && f.source == g.source) {
-                Some(f) if f.start_time >= g.start_time => {}
-                Some(f) => *f = g,
-                None => found.push(g),
-            }
+        let mut push = |g: RunningGame| match found.iter_mut().find(|f| f.appid == g.appid && f.source == g.source) {
+            Some(f) if f.start_time >= g.start_time => {}
+            Some(f) => *f = g,
+            None => found.push(g),
         };
         for pid in self.pids() {
             let Some(st) = self.stat(pid) else { continue };
@@ -289,13 +287,18 @@ mod tests {
         assert_eq!(appid_from_reaper_cmdline(&["reaper", "AppId=620", "SteamLaunch", "--"]), None);
         assert_eq!(appid_from_reaper_cmdline(&["reaper", "SteamLaunch", "AppId=0", "--"]), None);
         assert_eq!(appid_from_reaper_cmdline(&["reaper", "SteamLaunch", "--", "AppId=7"]), None);
-        assert_eq!(appid_from_reaper_cmdline(&["reaper", "SteamLaunch", "AppId=3000000000", "--"]), Some(3_000_000_000));
+        assert_eq!(
+            appid_from_reaper_cmdline(&["reaper", "SteamLaunch", "AppId=3000000000", "--"]),
+            Some(3_000_000_000)
+        );
     }
 
     #[test]
     fn cgroup_and_env() {
         assert_eq!(
-            appid_from_cgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-steam-app1091500-4242.scope\n"),
+            appid_from_cgroup(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-steam-app1091500-4242.scope\n"
+            ),
             Some(1091500)
         );
         assert_eq!(appid_from_cgroup("0::/user.slice/session-2.scope\n"), None);

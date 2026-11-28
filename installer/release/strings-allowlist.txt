@@ -23,3 +23,7 @@ bin/bathys-hostd            2 /root/
 # bathys-overlay's "Install a local package" field shows /home/deck/plugin.bpk as its placeholder
 # (src/screens.rs).
 bin/bathys-overlay          1 /home/
+
+# The Vite anchor pack's theme.qamContainer lookup names the Steam style file its class name is
+# hashed from: src/js/steampal/home/quickaccess/quickaccessmenu.module.scss (Steam's project path).
+share/bathysphere/l3/steamui-vite.json 1 /home/

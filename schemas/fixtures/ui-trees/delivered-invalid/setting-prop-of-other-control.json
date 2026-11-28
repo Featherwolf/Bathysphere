@@ -1,0 +1,15 @@
+{
+  "type": "panel",
+  "title": "Delivered",
+  "children": [
+    {
+      "type": "setting",
+      "key": "sync",
+      "label": "Sync with the server",
+      "control": "toggle",
+      "value": false,
+      "homeOnly": true,
+      "min": 0
+    }
+  ]
+}

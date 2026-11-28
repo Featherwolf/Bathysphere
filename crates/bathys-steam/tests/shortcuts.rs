@@ -145,6 +145,48 @@ fn create_update_remove_only_ours() {
 }
 
 #[test]
+fn the_first_backup_is_kept_and_a_backup_path_bathysphere_did_not_make_is_never_written() {
+    let env = fixture_env();
+    let path = env.user_config(MAIN_ACCOUNT).join("shortcuts.vdf");
+    let original = fs::read(&path).unwrap();
+    let backup = backup_path(&path);
+    // The first change backs up the file as it was; later changes keep that backup.
+    let w = upsert_owned_shortcut(&path, &spec(), false).unwrap();
+    assert_eq!(w.backup.as_deref(), Some(backup.as_path()));
+    let moved = ShortcutSpec { exe: PathBuf::from("/opt/bathysphere/bin/bathys-overlay"), ..spec() };
+    let w2 = upsert_owned_shortcut(&path, &moved, false).unwrap();
+    assert!(w2.changed && w2.backup.is_none(), "the first backup is kept");
+    let r = remove_owned_shortcut(&path, "home", false).unwrap().unwrap();
+    assert!(r.backup.is_none());
+    assert_eq!(fs::read(&backup).unwrap(), original, "still the file from before Bathysphere's first change");
+
+    // A file at the backup path that Bathysphere did not make is never replaced.
+    fs::write(&backup, b"the user's own notes").unwrap();
+    let w = upsert_owned_shortcut(&path, &spec(), false).unwrap();
+    assert!(w.changed && w.backup.is_none());
+    assert_eq!(fs::read(&backup).unwrap(), b"the user's own notes");
+    remove_owned_shortcut(&path, "home", false).unwrap().unwrap();
+
+    // A symlink there is never followed: the file it points to is untouched, and nothing is
+    // created through a dangling one.
+    fs::remove_file(&backup).unwrap();
+    let victim = env.root().join("victim.txt");
+    fs::write(&victim, b"precious").unwrap();
+    std::os::unix::fs::symlink(&victim, &backup).unwrap();
+    let w = upsert_owned_shortcut(&path, &spec(), false).unwrap();
+    assert!(w.changed && w.backup.is_none());
+    assert_eq!(fs::read(&victim).unwrap(), b"precious");
+    assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_symlink(), "the link stays as it was");
+    remove_owned_shortcut(&path, "home", false).unwrap().unwrap();
+    fs::remove_file(&backup).unwrap();
+    let nowhere = env.root().join("nowhere.txt");
+    std::os::unix::fs::symlink(&nowhere, &backup).unwrap();
+    upsert_owned_shortcut(&path, &spec(), false).unwrap();
+    assert!(!nowhere.exists(), "nothing written through a dangling link");
+    assert!(fs::read(&path).map(|b| !b.is_empty()).unwrap(), "the shortcut was still written");
+}
+
+#[test]
 fn missing_file_is_created_without_backup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("userdata/5/config/shortcuts.vdf");

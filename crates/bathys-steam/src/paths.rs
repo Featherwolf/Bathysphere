@@ -141,10 +141,7 @@ pub fn candidates(home: &Path) -> Vec<(PathBuf, InstallKind)> {
 
 /// True if `dir` looks like a Steam installation.
 pub fn looks_like_steam_root(dir: &Path) -> bool {
-    dir.is_dir()
-        && ["steamapps", "userdata", "config", "ubuntu12_32", "steam.sh"]
-            .iter()
-            .any(|n| dir.join(n).exists())
+    dir.is_dir() && ["steamapps", "userdata", "config", "ubuntu12_32", "steam.sh"].iter().any(|n| dir.join(n).exists())
 }
 
 /// All Steam installations under `home`, deduplicated, native ones first.

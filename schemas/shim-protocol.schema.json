@@ -34,7 +34,8 @@
             "menu.run",
             "dialog.answer",
             "media.get",
-            "plugin.instructions"
+            "plugin.instructions",
+            "copy.done"
           ]
         },
         "p": {
@@ -164,6 +165,7 @@
                       "app.started",
                       "app.stopped",
                       "gamePage.opened",
+                      "gamePage.closed",
                       "steam.suspend",
                       "steam.resume"
                     ]
@@ -383,6 +385,22 @@
                 "required": [
                   "plugin"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "copy.done"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "$ref": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/hostd-api.schema.json#/$defs/params/properties/copy.done"
               }
             }
           }

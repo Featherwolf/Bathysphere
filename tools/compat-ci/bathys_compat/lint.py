@@ -24,6 +24,13 @@ L3-only (allowed only in files marked `// @layer L3`, which belong in `packages/
   allowed (it is the adapter's job) but ties the adapter to the contract like any dynamic
   SteamClient access.
 
+On the lists (with `--host-internal` and `--plugin-callable`, SPEC §7.2)
+  in L2 files, every contract key the shim names and every core store it reads must be on
+  the host-internal list (packages/shim/src/host-internal.json) or the plugin-callable list
+  (crates/bathys-steam/plugin-callable.json): a contract method or store on neither list is
+  something the shim touches that no list accounts for. The generated contract module
+  (byte-equal to `emit-ts` output) is data, not use, and is exempt.
+
 Forbidden everywhere
   dynamic code (`eval` in any form, `Function(...)`, `.constructor(...)`, string timers,
   script elements, workers, `document.write`, `javascript:` URLs), escaped identifiers
@@ -185,6 +192,52 @@ class Allowlist:
         self.namespaces = set(contract.get("namespaces") or []) | {k.split(".")[0] for k in self.methods}
         self.store_re = re.compile(r"(?<![\w$])(" + "|".join(sorted(map(re.escape, self.stores), key=len, reverse=True))
                                    + r")(?![\w$])") if self.stores else None
+
+
+LIST_SCHEMAS = {"host-internal": "bathysphere.shim-host-internal/1", "plugin-callable": "bathysphere.plugin-callable/1"}
+
+
+class ListError(ValueError):
+    pass
+
+
+class Lists:
+    """The methods and stores the shim may touch (SPEC §7.2): the union of the host-internal
+    list and the plugin-callable list."""
+
+    def __init__(self, docs: dict[str, dict]):
+        self.methods: dict[str, str] = {}
+        self.stores: dict[str, str] = {}
+        for which, doc in docs.items():
+            where = f"the {which} list"
+            if not isinstance(doc, dict) or doc.get("schema") != LIST_SCHEMAS[which]:
+                raise ListError(f"{where}: schema must be {LIST_SCHEMAS[which]!r}")
+            methods, stores = doc.get("methods"), doc.get("stores")
+            if not isinstance(methods, dict) or not isinstance(stores, dict):
+                raise ListError(f"{where}: methods and stores must be objects")
+            for k in methods:
+                if not re.fullmatch(r"[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*", k, re.ASCII):
+                    raise ListError(f"{where}: {k!r} is not a Namespace.Method key")
+                self.methods.setdefault(k, which)
+            for k, members in stores.items():
+                if not re.fullmatch(r"[A-Za-z_$][\w$]*", k, re.ASCII) or not isinstance(members, dict):
+                    raise ListError(f"{where}: store {k!r} must be a name with an object of members")
+                self.stores.setdefault(k, which)
+
+    @classmethod
+    def load(cls, host_internal: str, plugin_callable: str) -> "Lists":
+        docs = {}
+        for which, path in (("host-internal", host_internal), ("plugin-callable", plugin_callable)):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    docs[which] = json.load(f)
+            except (OSError, ValueError) as e:
+                raise ListError(f"{path}: {e}") from None
+        return cls(docs)
+
+
+LIST_HINT = ("on neither the host-internal nor the plugin-callable list (SPEC §7.2): add it, with "
+             "its use, to packages/shim/src/host-internal.json, or stop using it")
 
 
 def _hashed_in_source(tok: str) -> bool:
@@ -433,13 +486,30 @@ def _expr_end(s: str, i: int, limit: int = 2000) -> int:
 
 # ---------------------------------------------------------------------------- the lint
 def lint_source(src: str, rel: str, allow: Allowlist, *, default_layer: str = "L2",
-                max_layer: str = "L3") -> list[Finding]:
+                max_layer: str = "L3", lists: Lists | None = None) -> list[Finding]:
+    """Lint one file. With `lists`, contract keys and core stores in L2 files must also be on
+    the host-internal or plugin-callable list."""
     try:
-        return _lint_source(src, rel, allow, default_layer=default_layer, max_layer=max_layer)
+        out = _lint_source(src, rel, allow, default_layer=default_layer, max_layer=max_layer)
     except RecursionError:
         # Only absurd nesting (thousands of nested template literals) gets here. Fail closed.
         return [Finding(rel, 1, 1, "unparseable", "unknown", "error", rel[-80:],
                         "nested too deeply for the lint to read; it cannot be checked, so it is refused")]
+    if lists is None or file_layer(src, default_layer)[0] == "L3":
+        return out
+    extra = []
+    for f in out:
+        if f.verdict != "ok-L2":
+            continue
+        if f.rule in ("steamclient-key", "steamclient"):
+            key = f.what.removeprefix("SteamClient.")
+            if key not in lists.methods:
+                extra.append(Finding(f.file, f.line, f.col, "unlisted-method", "L2", "error", key,
+                                     "contract method " + LIST_HINT))
+        elif f.rule == "store" and f.what not in lists.stores:
+            extra.append(Finding(f.file, f.line, f.col, "unlisted-store", "L2", "error", f.what,
+                                 "core store " + LIST_HINT))
+    return sorted(out + extra, key=lambda f: (f.line, f.col, f.rule))
 
 
 def _lint_source(src: str, rel: str, allow: Allowlist, *, default_layer: str = "L2",
@@ -779,8 +849,12 @@ def iter_sources(paths: list[str], *, include_tests: bool = False):
 
 
 def lint_paths(paths: list[str], contract: dict, *, default_layer: str = "L2", max_layer: str = "L3",
-               include_tests: bool = False) -> dict:
+               include_tests: bool = False, lists: Lists | None = None) -> dict:
     allow = Allowlist(contract)
+    generated = None
+    if lists is not None:
+        from .emit_ts import render
+        generated = render(contract)
     findings: list[Finding] = []
     nfiles = 0
     layers: Counter = Counter()
@@ -789,13 +863,16 @@ def lint_paths(paths: list[str], contract: dict, *, default_layer: str = "L2", m
         with open(full, encoding="utf-8", errors="replace") as f:
             src = f.read()
         layers[file_layer(src, default_layer)[0]] += 1
-        findings += lint_source(src, rel, allow, default_layer=default_layer, max_layer=max_layer)
+        # the generated contract module lists every contract key: data, not use
+        use_lists = lists if src != generated else None
+        findings += lint_source(src, rel, allow, default_layer=default_layer, max_layer=max_layer, lists=use_lists)
     c = Counter(f.verdict for f in findings)
     return {
         "schema": "bathysphere.shim-lint/1",
         "paths": paths,
         "contract": {"steam_build": contract.get("steam_build"), "methods": len(contract["methods"])},
-        "options": {"default_layer": default_layer, "max_layer": max_layer, "include_tests": include_tests},
+        "options": {"default_layer": default_layer, "max_layer": max_layer, "include_tests": include_tests,
+                    "lists": lists is not None},
         "files": nfiles,
         "files_by_layer": dict(layers),
         "summary": {"touchpoints": len(findings), "ok-L2": c["ok-L2"], "ok-L3": c["ok-L3"], "errors": c["error"]},

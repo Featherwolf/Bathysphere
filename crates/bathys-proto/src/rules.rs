@@ -406,11 +406,109 @@ pub fn nfkc_casefold(s: &str) -> String {
     folded.nfkc().filter(|c| !is_default_ignorable(*c)).collect()
 }
 
-/// Reserved plugin names (§3.2): after NFKC and case folding the name contains `bathysphere` or
-/// `valve`, or is exactly `steam` (surrounding whitespace ignored).
+/// The UTS #39 skeleton of `s` (NFD, each code point replaced by its confusables.txt prototype,
+/// NFD again), with the confusables that can spell a reserved word (`confusable_tables.rs`).
+fn skeleton(s: &str) -> String {
+    use crate::confusable_tables::CONFUSABLES;
+    let mut out = String::with_capacity(s.len());
+    for c in s.nfd() {
+        match CONFUSABLES.binary_search_by_key(&(c as u32), |e| e.0) {
+            Ok(i) => out.push_str(CONFUSABLES[i].1),
+            Err(_) => out.push(c),
+        }
+    }
+    out.nfd().collect()
+}
+
+/// The form the reserved-name rule compares: skeleton, NFKC case folding, skeleton again, NFKC case
+/// folding again (so look-alikes in either case count: `vaIve`, `Ѕteam`, `bаthysphere` with a
+/// Cyrillic `а`), then without combining marks (`Bàthysphere`).
+pub fn reserved_form(s: &str) -> String {
+    let once = nfkc_casefold(&skeleton(&s.nfkc().collect::<String>()));
+    let twice = nfkc_casefold(&skeleton(&once));
+    twice.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).collect()
+}
+
+/// Reserved plugin names and authors (§3.2): after NFKC and case folding the text contains
+/// `bathysphere` or `valve`, or is exactly `steam` (surrounding whitespace ignored), or its
+/// [`reserved_form`] (UTS #39 skeletons) does the same with the reserved words' forms.
 pub fn is_reserved_name(name: &str) -> bool {
     let f = nfkc_casefold(name);
-    f.contains("bathysphere") || f.contains("valve") || f.trim() == "steam"
+    if f.contains("bathysphere") || f.contains("valve") || f.trim() == "steam" {
+        return true;
+    }
+    let r = reserved_form(name);
+    r.contains(&reserved_form("bathysphere")) || r.contains(&reserved_form("valve")) || r.trim() == reserved_form("steam")
+}
+
+/// A code point's augmented Script_Extensions set (UTS #39 §5.1), or `None` for Common and
+/// Inherited, which go with every script.
+fn augmented_scripts(c: char) -> Option<Vec<u16>> {
+    use crate::confusable_tables::{SCRIPTS, SCRIPT_EXTENSIONS, SCRIPT_NAMES};
+    let cp = c as u32;
+    let idx = |name: &str| SCRIPT_NAMES.iter().position(|n| *n == name).map(|i| i as u16);
+    let mut set: Vec<u16> = match SCRIPT_EXTENSIONS.binary_search_by(|e| {
+        if e.1 < cp {
+            std::cmp::Ordering::Less
+        } else if e.0 > cp {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }) {
+        Ok(i) => SCRIPT_EXTENSIONS[i].2.to_vec(),
+        Err(_) => match SCRIPTS.binary_search_by(|e| {
+            if e.1 < cp {
+                std::cmp::Ordering::Less
+            } else if e.0 > cp {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        }) {
+            Ok(i) => vec![SCRIPTS[i].2],
+            Err(_) => idx("Zzzz").into_iter().collect(),
+        },
+    };
+    if set.iter().any(|s| Some(*s) == idx("Zyyy") || Some(*s) == idx("Zinh")) {
+        return None;
+    }
+    // Han goes with Japanese, Korean and Bopomofo writing; kana with Japanese; Hangul with Korean.
+    let has = |set: &[u16], n: &str| idx(n).is_some_and(|i| set.contains(&i));
+    let (hanb, jpan, kore) = (HANB, JPAN, KORE);
+    let mut extra = Vec::new();
+    if has(&set, "Hani") {
+        extra.extend([hanb, jpan, kore]);
+    }
+    if has(&set, "Hira") || has(&set, "Kana") {
+        extra.push(jpan);
+    }
+    if has(&set, "Hang") {
+        extra.push(kore);
+    }
+    if has(&set, "Bopo") {
+        extra.push(hanb);
+    }
+    set.extend(extra);
+    Some(set)
+}
+
+/// Pseudo-script ids for the UTS #39 augmentation (above every Script index).
+const HANB: u16 = 1000;
+const JPAN: u16 = 1001;
+const KORE: u16 = 1002;
+
+/// Does `s` meet the UTS #39 Highly Restrictive profile (§3.2, for `name` and `authors`): all of
+/// it in one script (Common and Inherited code points go with any), or covered by Latin with Han
+/// and Hiragana and Katakana, Latin with Han and Bopomofo, or Latin with Han and Hangul?
+pub fn is_highly_restrictive(s: &str) -> bool {
+    let sets: Vec<Vec<u16>> = s.chars().filter_map(augmented_scripts).collect();
+    let Some((first, rest)) = sets.split_first() else { return true };
+    if first.iter().any(|sc| rest.iter().all(|other| other.contains(sc))) {
+        return true;
+    }
+    let latin = crate::confusable_tables::SCRIPT_NAMES.iter().position(|n| *n == "Latn").map(|i| i as u16);
+    [HANB, JPAN, KORE].iter().any(|combo| sets.iter().all(|set| set.contains(combo) || latin.is_some_and(|l| set.contains(&l))))
 }
 
 #[cfg(test)]
@@ -619,5 +717,46 @@ mod tests {
             assert!(!is_reserved_name(ok), "{ok:?}");
         }
         assert_eq!(nfkc_casefold("Straße ﬁ"), "strasse fi");
+        // Look-alikes (UTS #39 skeletons): Cyrillic and Greek letters, digits and capitals that
+        // read as the reserved words, and accents.
+        for bad in [
+            "B\u{430}thysphere", // Cyrillic а
+            "\u{405}team",       // Cyrillic Ѕ
+            "St\u{435}am",       // Cyrillic е
+            "vaIve tools",       // capital I for l
+            "va1ve",             // digit one for l
+            "Stearn",            // rn for m
+            "B\u{E0}thysphere",  // à
+            "\u{475}alve",       // Cyrillic izhitsa for v
+            "Bath\u{443}sphere", // Cyrillic у for y
+        ] {
+            assert!(is_reserved_name(bad), "{bad:?}");
+        }
+        for ok in ["Steam Notes", "Valley", "Bathtub", "Seam", "Stern", "Notizen für Spiele"] {
+            assert!(!is_reserved_name(ok), "{ok:?}");
+        }
+        assert_eq!(crate::confusable_tables::CONFUSABLES_VERSION, crate::unicode_tables::UNICODE_VERSION);
+    }
+
+    #[test]
+    fn highly_restrictive() {
+        for ok in [
+            "Battery Notes",
+            "Notizen für Spiele ☕",
+            "Заметки",
+            "笔记 Notes",
+            "ノート Notes 日本",
+            "메모 Notes 漢字",
+            "注音ㄅㄆ Notes",
+            "Alice Example",
+            "",
+            "123 – 456",
+            "Ελληνικά",
+        ] {
+            assert!(is_highly_restrictive(ok), "{ok:?}");
+        }
+        for bad in ["B\u{430}ttery", "Notes заметки", "Alpha βeta", "ノート 메모", "Notes \u{5D0}"] {
+            assert!(!is_highly_restrictive(bad), "{bad:?}");
+        }
     }
 }

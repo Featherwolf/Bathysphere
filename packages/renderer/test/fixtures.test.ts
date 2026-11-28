@@ -14,23 +14,33 @@ import { checkDeliveredTree, checkDoc } from "../src/gate.js";
 import { createHeadlessRenderer } from "../src/headless.js";
 import { adminReason, runsCode, tokenize } from "../src/shell.js";
 import { deliver, RICH_DOCS } from "./deliver.js";
-import { FIXTURES } from "./paths.js";
+import { invalidCases, validCases } from "./delivered-cases.js";
+import { FIXTURES, PKG } from "./paths.js";
 
 type Obj = Record<string, unknown>;
 
 const UI = join(FIXTURES, "ui-trees");
+/** The one delivered tree apps/web still reads from the renderer's old fixture directory. */
+const LEGACY_COPY = "sdk-generated--phase-b.json";
 const read = (p: string): unknown => JSON.parse(readFileSync(p, "utf8"));
 const utf8 = (s: string): number => Buffer.byteLength(s, "utf8");
 
+const FORMATTED: Record<string, string> = { text: "text", listItem: "description", field: "value" };
+
 /**
- * Whether the tree has a string of 4 KiB + 1 to 4 KiB + 128 bytes: invalid in a plugin tree, valid in
- * a delivered one (hostd's date/number formatting may lengthen strings by up to 128 bytes, §6.2).
+ * Whether the tree has a `text.text`, `listItem.description` or `field.value` of 4 KiB + 1 to
+ * 4 KiB + 128 bytes: invalid in a plugin tree, valid in a delivered one (hostd formats `date` and
+ * `number` into these props, which may lengthen them by up to 128 bytes, §6.2). Every other string
+ * has the same 4 KiB limit in both forms.
  */
 function inDeliveredBand(v: unknown): boolean {
-  if (typeof v === "string") return utf8(v) > 4096 && utf8(v) <= 4224;
   if (Array.isArray(v)) return v.some(inDeliveredBand);
-  if (typeof v === "object" && v !== null) return Object.values(v).some(inDeliveredBand);
-  return false;
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Obj;
+  const prop = typeof o.type === "string" ? FORMATTED[o.type] : undefined;
+  const s = prop === undefined ? undefined : o[prop];
+  if (typeof s === "string" && utf8(s) > 4096 && utf8(s) <= 4224) return true;
+  return Array.isArray(o.children) && o.children.some(inDeliveredBand);
 }
 
 function hostCheck(tree: unknown): { code: string; pointer: string } | null {
@@ -101,18 +111,62 @@ describe("shared valid fixtures, delivered", () => {
   }
 });
 
-describe("delivered fixtures (test/fixtures/delivered)", () => {
-  const dir = join(FIXTURES, "../../packages/renderer/test/fixtures/delivered");
-  test("are up to date with the shared fixtures (npm run fixtures:delivered) and pass the gate", () => {
+describe("delivered fixtures (schemas/fixtures/ui-trees/delivered)", () => {
+  const dir = join(UI, "delivered");
+  const cases = validCases();
+  test("are up to date with the shared fixtures and test/delivered-cases.ts (npm run fixtures:delivered) and pass the gate", () => {
     const files = jsonFiles(dir);
-    assert.ok(files.length >= 20);
+    const want = [...jsonFiles(join(UI, "valid")).map((f) => `valid--${f}`), ...jsonFiles(join(UI, "sdk-generated")).map((f) => `sdk-generated--${f}`), ...Object.keys(cases)].sort();
+    assert.deepEqual(files, want, "the generated set of files");
     for (const f of files) {
       const [src, name] = f.split("--") as [string, string];
-      const fresh = deliver(read(join(UI, src, name)));
+      const fresh = f in cases ? cases[f] : deliver(read(join(UI, src, name)));
       assert.deepEqual(read(join(dir, f)), fresh, `${f} is stale`);
       assert.equal(checkDeliveredTree(fresh), null, f);
     }
   });
+  test("the copy apps/web's fake hostd reads (test/fixtures/delivered) matches the shared fixture", () => {
+    const legacy = join(PKG, "test/fixtures/delivered");
+    assert.deepEqual(jsonFiles(legacy), [LEGACY_COPY]);
+    assert.equal(readFileSync(join(legacy, LEGACY_COPY), "utf8"), readFileSync(join(dir, LEGACY_COPY), "utf8"));
+  });
+  test("every one renders without an error card, and every focusable node has a stop", () => {
+    for (const f of jsonFiles(dir)) {
+      const tree = read(join(dir, f));
+      const r = renderDelivered(tree, f);
+      assertStops(r, tree, f);
+      r.destroy();
+    }
+  });
+  test("expanded settings draw their controls; homeOnly and bare settings stay readable", () => {
+    const r = renderDelivered(read(join(dir, "settings--all-controls.json")), "settings");
+    const text = r.test.text();
+    for (const label of ["Sync with the server", "Show badges", "Font size", "Opacity", "Store region", "Nickname"]) assert.ok(text.includes(label), label);
+    assert.ok(!text.includes("Not available here"));
+    r.destroy();
+    const bare = renderDelivered(read(join(dir, "settings--legacy-bare.json")), "legacy");
+    assert.equal(bare.test.text().split("Not available here").length - 1, 6, "an older hostd's bare nodes are host lines");
+    bare.destroy();
+  });
+});
+
+describe("invalid delivered fixtures (schemas/fixtures/ui-trees/delivered-invalid)", () => {
+  const dir = join(UI, "delivered-invalid");
+  const exp = (read(join(dir, "expectations.json")) as { invalid: Record<string, { pointer: string; code: string }> }).invalid;
+  const cases = invalidCases();
+  test("are up to date with test/delivered-cases.ts", () => {
+    assert.deepEqual(jsonFiles(dir).filter((f) => f !== "expectations.json"), Object.keys(cases).sort());
+    for (const [f, c] of Object.entries(cases)) {
+      assert.deepEqual(read(join(dir, f)), c.tree, `${f} is stale`);
+      assert.deepEqual(exp[f], { pointer: c.pointer, code: c.code }, `${f}: expectation`);
+    }
+  });
+  for (const f of Object.keys(cases).sort()) {
+    test(`the gate stops ${f} where the host does`, () => {
+      const err = checkDeliveredTree(read(join(dir, f)));
+      assert.deepEqual(err && { pointer: err.pointer, code: err.code }, exp[f]);
+    });
+  }
 });
 
 describe("shared invalid fixtures never reach the views", () => {
@@ -124,8 +178,8 @@ describe("shared invalid fixtures never reach the views", () => {
       assert.ok(want, `no expectation for ${f}`);
       // 1. hostd validates the plugin tree first (the SDK runs the same rules) and sends an error card.
       assert.deepEqual(hostCheck(raw), { code: want.code, pointer: want.pointer }, `${f}: host check`);
-      // 2. The renderer's own gate stops it as well. A string in the 4 KiB + 128 B band is legal in a
-      //    delivered tree, so there the gate is shown to stop the string once it is past that band.
+      // 2. The renderer's own gate stops it as well. A formatted prop in the 4 KiB + 128 B band is
+      //    legal in a delivered tree, so there the gate is shown to stop it once it is past that band.
       let tree = raw;
       if (inDeliveredBand(raw)) {
         assert.equal(checkDeliveredTree(raw), null, `${f}: delivered trees allow 4 KiB + 128 B strings`);
@@ -202,6 +256,44 @@ describe("richText doc fixtures", () => {
       assert.ok(err);
       assert.equal(err.code, "invalid-prop");
       assert.equal(err.pointer, `/children/0/doc${exp[f]!.pointer}`);
+    });
+  }
+});
+
+describe("richText sanitiser fixtures (schemas/fixtures/richtext/sanitise)", () => {
+  const dir = join(FIXTURES, "richtext/sanitise");
+  const docs = readdirSync(dir).filter((f) => f.endsWith(".doc.json")).sort();
+  test("there is a doc for every input", () => {
+    const inputs = readdirSync(dir).filter((f) => /\.(html|bbcode|md)$/.test(f) && f !== "README.md").map((f) => f.replace(/\.[a-z]+$/, ""));
+    assert.ok(docs.length >= 15, `${docs.length} docs`);
+    assert.deepEqual(docs.map((f) => f.replace(/\.doc\.json$/, "")), inputs.sort());
+  });
+  for (const f of docs) {
+    test(`${f} draws every word and image of the doc`, () => {
+      const doc = read(join(dir, f));
+      const tree = { type: "panel", children: [{ type: "richText", key: "rt", chunk: 1100, doc }] };
+      assert.equal(checkDeliveredTree(tree), null, f);
+      const asked: string[] = [];
+      const r = createHeadlessRenderer({ pluginName: "Fixture", linksEnabled: true, media: (ref) => (asked.push(ref), `/media/test?u=${encodeURIComponent(ref)}`) });
+      r.render(tree);
+      assert.equal(r.test.error(), null, f);
+      const text = r.test.text().replace(/\s+/g, " ");
+      const words: string[] = [];
+      const images: string[] = [];
+      const walk = (v: unknown): void => {
+        if (Array.isArray(v)) return v.forEach(walk);
+        if (typeof v !== "object" || v === null) return;
+        const o = v as Obj;
+        if (o.t === "text" && typeof o.s === "string") words.push(...o.s.split(/\s+/).filter(Boolean));
+        if (o.t === "pre" && typeof o.text === "string") words.push(...o.text.split(/\s+/).filter(Boolean));
+        if (o.t === "img" && typeof o.src === "string") images.push(o.src);
+        if (o.t === "clip" && typeof o.poster === "string") images.push(o.poster);
+        Object.values(o).forEach(walk);
+      };
+      walk(doc);
+      for (const w of words) assert.ok(text.includes(w), `${f}: "${w}" is not drawn`);
+      for (const src of images) assert.ok(asked.includes(src), `${f}: ${src} was not resolved`);
+      r.destroy();
     });
   }
 });

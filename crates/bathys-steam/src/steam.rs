@@ -184,7 +184,9 @@ impl Inner {
                             name: s.app_name,
                             installed: true,
                             size_on_disk: None,
-                            last_played: st.last_played.or((s.last_play_time != 0).then_some(u64::from(s.last_play_time))),
+                            last_played: st
+                                .last_played
+                                .or((s.last_play_time != 0).then_some(u64::from(s.last_play_time))),
                             playtime_minutes: st.playtime_minutes,
                         });
                     }

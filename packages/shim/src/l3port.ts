@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The port shim-l3 uses to reach hostd (SPEC §7.1, §7.3).
 //
-// hostd draws one binding name and nonce per injection and evaluates shim.js, then shim-l3.js,
-// with both embedded. shim.js copies the binding into its closure and deletes the global, so
-// shim-l3 cannot call it directly: it asks the live shim for a port by dispatching
-//   window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: {
-//     v: 1, kind: "attach", tag, accept(port) { ... } } }))
-// (`tag` = injectionTag(nonce), never the nonce: every listener on `window` sees the event) and
-// the shim whose tag matches calls `accept(port)` synchronously. A later attach replaces
-// the earlier port (closing it), and every port closes when the shim stops or is replaced.
+// hostd draws one binding name and nonce per injection and evaluates shim.js with both embedded.
+// shim.js copies the binding into its closure and deletes the global, so shim-l3 cannot call it
+// directly. Instead hostd evaluates shim-l3.js to its start function and calls it through the
+// shim's handler (Runtime.callFunctionOn on the handler's objectId):
+//   function (start, boot) { return start(this.l3port(), boot); }
+// The handler hands the port out once per injection (every later l3port() call gets null), and
+// only hostd holds the handler, so page code can neither take the port nor stand in for it. The
+// port closes when the shim stops.
 //
 // The port sends only the L3 renderer's ops, with the injection's nonce added by the shim, and
 // receives every host message that is not for the L2 shim: the L3 pushes (surface.tree, l3.mounts,
@@ -28,6 +28,7 @@ export const L3_OPS: readonly string[] = [
   "dialog.answer",
   "media.get",
   "plugin.instructions",
+  "copy.done",
 ];
 
 export interface L3Port {

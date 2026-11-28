@@ -166,6 +166,7 @@ fn hostd_api_same_verdict() {
         json!({"id": 7, "op": "doctor.run", "p": {"consent": {"l2": true}}}),
         json!({"id": 8, "op": "hardware.lease.move", "p": {"knob": "fan", "plugin": plugin}}),
         json!({"id": 9, "op": "settings.set", "p": {"key": "overlay.chord", "value": null}}),
+        json!({"id": 10, "op": "copy.done", "p": {"plugin": plugin}}),
     ];
     for r in good {
         let op = r["op"].as_str().unwrap();
@@ -178,6 +179,7 @@ fn hostd_api_same_verdict() {
         json!({"id": 1, "op": "hello", "p": {"client": "shim", "version": "1"}}),
         json!({"id": 1, "op": "install.start", "p": {"source": "web"}}),
         json!({"id": 1, "op": "hardware.release", "p": {"knob": "rgb"}}),
+        json!({"id": 1, "op": "copy.done", "p": {"plugin": plugin, "text": "x"}}),
     ];
     for r in bad {
         let op = r["op"].as_str().unwrap();
@@ -189,6 +191,10 @@ fn hostd_api_same_verdict() {
         json!({"ev": "hardware.changed", "p": {"knob": "boost"}}),
         json!({"ev": "modal.closed", "p": {"plugin": plugin, "modalId": "m:1"}}),
         json!({"ev": "doctor.progress", "p": {"runId": "r1", "id": "K1", "status": "warn"}}),
+        json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved", "durationMs": 4000}}),
+        json!({"ev": "consent.resolved", "p": {"consentId": "0123456789abcdef0123456789abcdef", "accepted": true}}),
+        json!({"ev": "surface.tree", "p": {"plugin": plugin, "surface": "panel", "id": "main", "inst": 1,
+                                           "tree": {"type": "panel", "children": [{"type": "progress", "value": null}]}}}),
     ];
     for p in pushes {
         assert!(api::check_push(&api::Push { ev: p["ev"].as_str().unwrap().into(), p: p["p"].clone() }).is_ok(), "Rust: {p}");
@@ -242,6 +248,18 @@ fn allowlists_and_doctor_documents_same_verdict() {
         assert!(PluginCallable::from_value(bad.clone()).is_err(), "{bad}");
         assert!(!callable.is_valid(&bad), "{bad}");
     }
+    // The v1.1 host lists as exported for other tools (schemas/fixtures/allowlists/).
+    let dir = schemas_dir().join("fixtures/allowlists");
+    let file = |n: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(dir.join(n)).unwrap()).unwrap() };
+    let pc = file("plugin-callable.json");
+    assert!(PluginCallable::from_value(pc.clone()).is_ok() && callable.is_valid(&pc), "{}", schema_errors(&callable, &pc));
+    assert_eq!(pc, serde_json::from_str::<Value>(include_str!("../../bathys-steam/plugin-callable.json")).unwrap());
+    let lv = file("launch-vars.json");
+    assert!(vars.is_valid(&lv), "{}", schema_errors(&vars, &lv));
+    assert_eq!(lv, serde_json::to_value(LaunchVarAllowlist::builtin()).unwrap());
+    let mg = file("media-groups.json");
+    assert!(groups.is_valid(&mg), "{}", schema_errors(&groups, &mg));
+    assert_eq!(mg, serde_json::to_value(MediaGroups::builtin()).unwrap());
     let report_v = validator(&reg, "doctor-report.schema.json");
     let report = std::fs::read_to_string(schemas_dir().join("fixtures/doctor/report.json")).unwrap();
     assert!(DoctorReport::parse(&report).is_ok());

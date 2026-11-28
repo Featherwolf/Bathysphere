@@ -638,6 +638,7 @@ impl Core {
             plugin_name: name,
             title: "Stopped after repeated crashes".into(),
             body: Some("Turn it on again on its page in Bathysphere Home.".into()),
+            duration_ms: bathys_proto::rpc::broker::limits::TOAST_DEFAULT_MS,
         };
         self.ctx.clients().broadcast(&Push::new(push_names::TOAST, &toast));
     }

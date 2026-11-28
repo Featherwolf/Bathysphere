@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Anchor pack validation (src/pack.ts) is a port of compat-ci's bathys_compat.anchors.validate:
 // the shipped packs are valid, and on thousands of mutants of them both validators give the same
-// verdict (run through python3 when it and compat-ci are present). Also the Vite CSS-module class
-// hash against the README's worked examples and compat-ci's xxh.py, `applies` and `choosePack`.
+// verdict (run through python3 when it and compat-ci are present). A sample of the mutants is
+// kept as a corpus in compat-ci (tests/fixtures/l3/pack-mutants.json, with this validator's
+// verdicts), which compat-ci's own tests replay; this test checks the corpus still has this
+// validator's verdicts, and BATHYS_WRITE_PACK_MUTANTS=1 rewrites it. Also the Vite CSS-module
+// class hash against the README's worked examples and compat-ci's xxh.py, `applies` and
+// `choosePack`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -174,6 +178,76 @@ function mutate(pack: Json, r: () => number, lax: boolean): Json {
   return p;
 }
 
+// ---------------------------------------------------------------- the mutant corpus
+const CORPUS = join(COMPAT, "tests/fixtures/l3/pack-mutants.json");
+const CORPUS_SCHEMA = "bathysphere.l3-pack-mutants/1";
+type Path = (string | number)[];
+/** One edit: set (or add) a value at a path, delete a key, or splice an array. */
+type Op = { set: Path; value: Json } | { del: Path } | { splice: Path; at: number; remove: number; insert: Json[] };
+
+/** The edits that turn `a` into `b` (small: arrays are spliced, not replaced). */
+function diff(a: Json, b: Json, at: Path = [], out: Op[] = []): Op[] {
+  const obj = (v: Json): v is { [k: string]: Json } => !!v && typeof v === "object" && !Array.isArray(v);
+  if (obj(a) && obj(b)) {
+    for (const k of Object.keys(a)) if (!(k in b)) out.push({ del: [...at, k] });
+    for (const k of Object.keys(b)) {
+      if (!(k in a)) out.push({ set: [...at, k], value: b[k]! });
+      else diff(a[k]!, b[k]!, [...at, k], out);
+    }
+  } else if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length === b.length) a.forEach((x, i) => diff(x, b[i]!, [...at, i], out));
+    else {
+      let pre = 0;
+      while (pre < a.length && pre < b.length && JSON.stringify(a[pre]) === JSON.stringify(b[pre])) pre++;
+      let suf = 0;
+      while (suf < a.length - pre && suf < b.length - pre && JSON.stringify(a[a.length - 1 - suf]) === JSON.stringify(b[b.length - 1 - suf])) suf++;
+      out.push({ splice: at, at: pre, remove: a.length - pre - suf, insert: b.slice(pre, b.length - suf) });
+    }
+  } else if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ set: at, value: b });
+  return out;
+}
+
+function patch(base: Json, ops: Op[]): Json {
+  let root = structuredClone(base);
+  for (const op of ops) {
+    const path = "set" in op ? op.set : "del" in op ? op.del : op.splice;
+    if ("set" in op && path.length === 0) {
+      root = structuredClone(op.value);
+      continue;
+    }
+    const parent = "splice" in op ? path : path.slice(0, -1);
+    let x = root as Record<string | number, Json>;
+    for (const k of parent) x = x[k] as Record<string | number, Json>;
+    if ("splice" in op) (x as unknown as Json[]).splice(op.at, op.remove, ...structuredClone(op.insert));
+    else if ("del" in op) delete x[path[path.length - 1]!];
+    else x[path[path.length - 1]!] = structuredClone(op.value);
+  }
+  return root;
+}
+
+interface Corpus {
+  schema: string;
+  note: string;
+  bases: Record<string, Json>;
+  mutants: { base: string; ops: Op[]; valid: boolean }[];
+}
+
+/** The corpus: the first 600 mutants of each pack and every newline/Unicode one, with this validator's verdicts. */
+function makeCorpus(mutants: Json[], lax: Json[], eras: string[], perEra: number, laxPerEra: number): Corpus {
+  const out: Corpus = {
+    schema: CORPUS_SCHEMA,
+    note: "Mutants of the shipped anchor packs with packages/shim-l3's verdicts (valid or not). Written by packages/shim-l3/test/pack.test.ts with BATHYS_WRITE_PACK_MUTANTS=1; replayed by tests/test_l3_anchors.py.",
+    bases: Object.fromEntries(eras.map((e) => [e, PACKS[e as keyof typeof PACKS] as Json])),
+    mutants: [],
+  };
+  eras.forEach((era, i) => {
+    const base = PACKS[era as keyof typeof PACKS] as Json;
+    const pick = [...mutants.slice(i * perEra, i * perEra + 600), ...lax.slice(i * laxPerEra, (i + 1) * laxPerEra)];
+    for (const m of pick) out.mutants.push({ base: era, ops: diff(base, m), valid: jsVerdict(m) === true });
+  });
+  return out;
+}
+
 test("the shipped packs are valid, in dependency order, and agree with compat-ci", () => {
   for (const [era, p] of Object.entries(PACKS)) {
     const v = validatePack(structuredClone(p));
@@ -207,20 +281,52 @@ test("differential: thousands of pack mutants get the same verdict from the shim
   }
   const differ = mutants.map((m, i) => ({ i, js: js[i], py: py[i], m })).filter((x) => (x.js === true) !== (x.py === true));
   assert.equal(differ.length, 0, `verdicts differ:\n${differ.slice(0, 3).map((d) => `#${d.i} js=${JSON.stringify(d.js)} py=${JSON.stringify(d.py)}`).join("\n")}`);
-  // compat-ci raises AttributeError/TypeError instead of PackError on some malformed packs (a
-  // compat-ci issue: its CLI would crash rather than report); for the verdict that is a refusal.
-  const crashKinds = new Set(py.filter((v): v is string => typeof v === "string" && v.startsWith("crash")).map((v) => v.split(":").slice(0, 2).join(":")));
-  // The lax-leaf mutants: wherever compat-ci and the shim differ, the shim is the stricter one.
+  // compat-ci refuses a malformed pack with PackError, never by crashing
+  const crashes = py.filter((v): v is string => typeof v === "string" && v.startsWith("crash"));
+  assert.deepEqual(crashes.slice(0, 3), [], "compat-ci raises nothing but PackError");
+  // newline and non-ASCII leaves: compat-ci matches whole strings in ASCII, as the shim does
   const jsLax = lax.map(jsVerdict);
   const pyLax = pythonVerdicts(lax)!;
-  let laxer = 0;
-  jsLax.forEach((v, i) => {
-    if ((v === true) !== (pyLax[i] === true)) {
-      assert.equal(v === true, false, `mutant ${i}: the shim accepts what compat-ci refuses`);
-      laxer++;
+  const laxDiffer = jsLax.map((v, i) => ({ i, js: v, py: pyLax[i] })).filter((x) => (x.js === true) !== (x.py === true));
+  assert.equal(laxDiffer.length, 0, `newline/Unicode verdicts differ:\n${laxDiffer.slice(0, 3).map((d) => `#${d.i} js=${JSON.stringify(d.js)} py=${JSON.stringify(d.py)}`).join("\n")}`);
+  assert.ok(pyLax.every((v) => !(typeof v === "string" && v.startsWith("crash"))));
+  t.diagnostic(`${mutants.length + lax.length} mutants, ${valid} valid, all verdicts agree`);
+});
+
+test("compat-ci's mutant corpus has this validator's verdicts (BATHYS_WRITE_PACK_MUTANTS=1 rewrites it)", (t) => {
+  const mutants: Json[] = [];
+  const lax: Json[] = [];
+  const eras = Object.keys(PACKS);
+  for (const [i, p] of Object.values(PACKS).entries()) {
+    const r = rng(0xb47 + i);
+    for (let n = 0; n < 2500; n++) mutants.push(mutate(p as Json, r, false));
+    for (let n = 0; n < 200; n++) lax.push(mutate(p as Json, r, true));
+  }
+  // the edits reproduce every mutant exactly
+  for (const [i, era] of eras.entries()) {
+    const base = PACKS[era as keyof typeof PACKS] as Json;
+    for (const m of [...mutants.slice(i * 2500, i * 2500 + 200), ...lax.slice(i * 200, i * 200 + 50)]) {
+      assert.deepEqual(patch(base, diff(base, m)), m);
     }
-  });
-  t.diagnostic(`${mutants.length} mutants, ${valid} valid, all verdicts agree; ${laxer}/${lax.length} newline/Unicode mutants accepted only by compat-ci; compat-ci crash kinds: ${[...crashKinds].sort().join(", ") || "none"}`);
+  }
+  if (process.env["BATHYS_WRITE_PACK_MUTANTS"] === "1") {
+    // one mutant per line, so a regenerated corpus diffs readably
+    const c = makeCorpus(mutants, lax, eras, 2500, 200);
+    const head = JSON.stringify({ schema: c.schema, note: c.note, bases: c.bases }, null, 1).replace(/\n}$/, "");
+    writeFileSync(CORPUS, `${head},\n "mutants": [\n${c.mutants.map((m) => "  " + JSON.stringify(m)).join(",\n")}\n ]\n}\n`);
+    t.diagnostic(`wrote ${CORPUS}`);
+  }
+  if (!existsSync(CORPUS)) {
+    t.skip("tools/compat-ci not available");
+    return;
+  }
+  const corpus = JSON.parse(readFileSync(CORPUS, "utf8")) as Corpus;
+  assert.equal(corpus.schema, CORPUS_SCHEMA);
+  assert.ok(corpus.mutants.length >= 1000, "a corpus of some size");
+  const stale = corpus.mutants.map((m, i) => ({ i, m })).filter(({ m }) => (jsVerdict(patch(corpus.bases[m.base]!, m.ops)) === true) !== m.valid);
+  assert.equal(stale.length, 0, `the corpus has other verdicts than this validator for ${stale.length} mutants (first #${stale[0]?.i}); if the change is intended, rewrite it with BATHYS_WRITE_PACK_MUTANTS=1`);
+  const valid = corpus.mutants.filter((m) => m.valid).length;
+  assert.ok(valid > 50 && valid < corpus.mutants.length - 200, `a useful mix of valid (${valid}) and invalid mutants`);
 });
 
 test("CSS module class names: the README's worked examples and compat-ci's xxh.py", () => {
@@ -269,11 +375,17 @@ test("applies: bundler and CLSTAMP range", () => {
 test("choosePack: valid, applying, highest version of one id; never two ids", () => {
   const w = structuredClone(PACKS.webpack);
   const v = structuredClone(PACKS.vite);
-  const w2 = { ...structuredClone(PACKS.webpack), version: 2 };
+  const w2 = { ...structuredClone(PACKS.webpack), version: 99 };
   let r = choosePack([w, v], "webpack", "1");
-  assert.ok("pack" in r && r.pack.id === "steamui-webpack");
+  assert.ok("pack" in r && r.pack.id === "steamui-webpack" && r.index === 0);
   r = choosePack([w, w2, v], "webpack", "1");
-  assert.ok("pack" in r && r.pack.version === 2);
+  assert.ok("pack" in r && r.pack.version === 99 && r.index === 1);
+  // a tie keeps the first; a refused pack (a field the schema does not have) never counts, so
+  // the index names the pack in use (hostd's health reports it)
+  r = choosePack([v, w2, { ...w2 }], "webpack", "1");
+  assert.ok("pack" in r && r.index === 1);
+  r = choosePack([{ ...structuredClone(PACKS.webpack), version: 100, notAPackField: true }, w2], "webpack", "1");
+  assert.ok("pack" in r && r.pack.version === 99 && r.index === 1);
   r = choosePack([w, v], "vite", null);
   assert.ok("pack" in r && r.pack.id === "steamui-vite");
   r = choosePack([w, { ...structuredClone(PACKS.webpack), id: "other" }], "webpack", null);

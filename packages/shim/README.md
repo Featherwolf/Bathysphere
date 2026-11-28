@@ -40,34 +40,34 @@ Per injection (§7.1):
 3. Replace the two placeholders (each occurs exactly once; the build checks it) with the binding
    name and the nonce. Both values are plain hex, so no escaping is needed.
 4. `Runtime.evaluate` the result with `returnByValue: false`. The completion value is the shim's
-   handler object, `Object.freeze({receive(m)})`; keep its `objectId`. bathys-steam's `Injector`
-   marker suffix (`;var {} = (<record>, {});` plus a `sourceURL` comment) may be appended: it does
-   not change the completion value. (The `Injector` as committed evaluates with `returnByValue:
-   true`, which yields no `objectId`; hostd's ShimLink has to evaluate with `returnByValue: false`.)
+   handler object, `Object.freeze({receive(m), l3port(), l3State(), stop()})`; keep its `objectId`.
+   It is the only way in: nothing else of the shim is reachable from the page.
 5. Host → shim: `Runtime.callFunctionOn {objectId, functionDeclaration: "function(m){this.receive(m)}",
    arguments: [{value: "<json>"}]}`. `receive` takes the JSON text (a string) and never throws.
 6. Shim → host: `Runtime.bindingCalled` payloads, one JSON object each, at most 1 MiB.
+7. Before hostd ends or replaces the injection (L2 off, shutdown, another target, no hello, a
+   re-injection): `Runtime.callFunctionOn {objectId, functionDeclaration: "function(){this.stop()}"}`
+   (a dead object after a reload is ignored).
 
-After evaluation nothing of the shim is on `window`: the binding property is deleted and the only
-new global is the `Injector`'s own marker. The shim listens for one `CustomEvent` type on `window`
-(`bathysphere-shim`, below).
+After evaluation nothing of the shim is on `window`: the binding property is deleted and no global
+is added. Neither shim listens on `window` or dispatches events there, so page code in
+`SharedJSContext` cannot stop the shim, take the shim-l3 port or learn the injection's values from
+page events.
 
 Evaluating more than once is safe:
 
-- **Re-injection** (new binding and nonce, e.g. after a hostd restart, or to the same document after
-  `set_scripts`): the new instance takes its binding off `window`, then announces itself with a
-  `replace` event; every older instance stops for good: it unregisters every Steam callback, stops
-  the route watch, cancels pending reads, closes the shim-l3 port and answers nothing more.
+- **Re-injection** (new binding and nonce): hostd stops the previous instance through its handler
+  (`stop()`), then injects. A stopped instance unregisters every Steam callback, stops the route
+  watch, cancels pending reads, closes the shim-l3 port and answers nothing more. After a hostd
+  crash the previous instance cannot be reached; its binding calls reach no one, and it stays until
+  Steam reloads the page.
 - **The same injection evaluated again** (same binding and nonce; hostd never does this, it draws
   new values for every injection): the evaluation is inert, the live instance keeps running and
-  nothing runs twice. A live instance never hands its handler to anyone (an earlier version handed
-  it back on this path, which let page code that forged the event, or that took the binding before
-  the evaluation, reach `receive` or stand in for the shim): the objectId hostd got from the
-  evaluation that created it is the only reference.
+  nothing runs twice. A live instance never hands its handler to anyone: the objectId hostd got
+  from the evaluation that created it is the only reference.
 - **Placeholders not replaced, or the binding missing** (including page code taking the binding
   off `window` between `Runtime.addBinding` and the evaluation): the bundle evaluates to an inert
-  handler and sends nothing, so hostd never hears a hello and re-injects. (A missing binding still
-  stops older instances: hostd removed their binding.)
+  handler and sends nothing, so hostd never hears a hello and re-injects.
 - **Reload**: the document and its instances are gone; hostd re-injects as usual.
 
 ## Messages
@@ -78,7 +78,7 @@ Shim → host, `{nonce, id?, op, p}`:
 |---|---|---|
 | `hello` | `{steamBuild, bundler, contract: {ok, missing, arity}}` (with `id`) | first message of every instance |
 | `shim.result` | `{id, ok: true, v}` or `{id, ok: false, e: {code, message}}` | answers `shim.call`, `shim.store`, `shim.internal` |
-| `shim.event` | `{name, payload}` | `app.started {appid}`, `app.stopped {appid}`, `gamePage.opened {appid}`, `steam.suspend {}`, `steam.resume {}` |
+| `shim.event` | `{name, payload}` | `app.started {appid}`, `app.stopped {appid}`, `gamePage.opened {appid}`, `gamePage.closed {appid}`, `steam.suspend {}`, `steam.resume {}` |
 | L3 ops | §7.1 shapes | only from shim-l3 through its port (below) |
 
 - `hello.steamBuild` is the page's `CLSTAMP` (`""` when the page has none); hostd only cross-checks
@@ -115,20 +115,6 @@ containing a never-list word (or `LaunchOption`) are left out. Depth ≤ 8 (deep
 yielding through a `MessageChannel` between slices (background timer throttling does not slow
 it); 256 KiB written or 20,000 values visited → `EQUOTA`.
 
-### Read-only extension ops (not in SPEC v1.1)
-
-`shim.internal` also answers four read-only ops from core stores with member probing. SPEC v1.1
-serves `steam.apps.*` and `steam.user.current` from L0, and bathys-proto's `InternalOp` has only the
-two launch-option ops, so hostd does not send these today; they are here for a spec change, not
-used by anything yet, and documented as a deviation in the build report.
-
-| op | params | result |
-|---|---|---|
-| `apps.current` | — | `{appid, name}` or `null` (`SteamUIStore.MainRunningAppID`, else `m_runningAppIDs[0]`) |
-| `apps.list` | `installedOnly?` | `[{appid, name, installed, isShortcut, sizeOnDisk?, lastPlayed?, playtimeMinutes?}]` sorted by appid (`appStore.allApps`); hostd would remove shortcuts without `steam.shortcuts.read` and Home's shortcut |
-| `apps.details` | `appid` | the same plus `buildId?`, `lastUpdated?` (`appStore`, `appDetailsStore`); `ENOENT` for an unknown app |
-| `user.current` | — | `{steamid, persona}` or `null` (`App.m_CurrentUser.strSteamID`, else `friendStore.currentUserSteamID`; persona from `friendStore.m_FriendsUIFriendStore.self.display_name`) |
-
 ## Events
 
 - `app.started` / `app.stopped`: `GameSessions.RegisterForAppLifetimeNotifications`
@@ -146,6 +132,10 @@ used by anything yet, and documented as a deviation in the build report.
   seen through the Navigation API's `currententrychange` on both windows, `popstate`, and a 250 ms
   poll. One event each time a game page comes on screen (another appid, or the same after leaving).
   No router or history patching.
+- `gamePage.closed` (host-internal): the same watch, once when the route leaves
+  `/library/app/<appid>`, with that appid; on a move straight to another game page it comes before
+  that page's `gamePage.opened`. hostd ends the game-page focus of the `{appid?}` ctx with it
+  (Quick Access "This game"); plugins never receive it.
 - `steam.suspend` / `steam.resume` (host-internal): SPEC §7.2 names
   `System.RegisterForOnSuspendRequest` / `System.RegisterForOnResumeFromSuspend`, which are not in
   the contract; the shim uses the contract's `User.RegisterForPrepareForSystemSuspendProgress` and
@@ -165,46 +155,41 @@ used by anything yet, and documented as a deviation in the build report.
 
 ## shim-l3
 
-hostd evaluates `shim-l3.js` after `shim.js` with the same binding name and nonce, but the binding
-is already gone from `window`. shim-l3 asks the live shim for a port:
+hostd evaluates `shim-l3.js` (which carries no placeholder) with `returnByValue: false`; it
+evaluates to shim-l3's start function. hostd then starts it through the shim's handler:
 
-```js
-// FNV-1a (32-bit) over the nonce's characters, 8 lowercase hex digits (shim.ts injectionTag).
-function injectionTag(nonce) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < nonce.length; i++) { h ^= nonce.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, "0");
-}
-window.dispatchEvent(new CustomEvent("bathysphere-shim", { detail: {
-  v: 1, kind: "attach", tag: injectionTag(nonce), accept(port) { /* keep it */ } } }));
+```
+Runtime.callFunctionOn {objectId: <the shim's handler>,
+  functionDeclaration: "function(start, boot){return start(this.l3port(), boot)}",
+  arguments: [{objectId: <the start function>}, {value: <boot object>}], returnByValue: true}
 ```
 
-`bathysphere-shim` events reach every listener on `window`, so they carry this tag and never the
-nonce or a binding name (the nonce is what makes a binding payload acceptable to hostd). The
-instance with that tag calls `accept(port)` synchronously. `port.send(op, p)` (no id) and
-`port.request(op, p)` (id; resolves `v`, rejects `{code, message}`) accept only the L3 ops of §7.1
-(`l3.health`, `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `menu.run`,
-`dialog.answer`, `media.get`, `plugin.instructions`); the shim adds the nonce. `port.onMessage(fn)`
-receives every host push that is not `shim.call`/`shim.store`/`shim.internal` (`surface.tree` and
-`modal.open` up to 4 MiB). `port.onClose(fn)` runs when the shim stops or is replaced; a later
-attach replaces the port. The binding name and nonce authenticate nothing (§7.1): code in
-`SharedJSContext` that hooks the realm's intrinsics can read the nonce, code that knows the tag
-can attach, and any code can dispatch a `replace` event that stops the shim; hostd treats
-everything from the binding as untrusted either way.
+`l3port()` hands out the port once per injection (every later call, and any call on a stopped or
+inert handler, gets `null`), so shim-l3 installs at most once per injection; `l3State()` says
+`none` (no port handed out yet), `attached` or `stopped`, which hostd polls after a start that
+timed out. `port.send(op, p)` (no id) and `port.request(op, p)` (id; resolves `v`, rejects
+`{code, message}`) accept only the L3 ops of §7.1 (`l3.health`, `surface.open`, `surface.close`,
+`ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer`, `media.get`,
+`plugin.instructions`); the shim adds the nonce. `port.onMessage(fn)` receives every host push that
+is not `shim.call`/`shim.store`/`shim.internal` (`surface.tree` and `modal.open` up to 4 MiB).
+`port.onClose(fn)` runs when the shim stops. The binding name and nonce authenticate nothing
+(§7.1): code in `SharedJSContext` that hooks the realm's intrinsics can read the nonce, and hostd
+treats everything from the binding as untrusted either way.
 
 ## Tests
 
 - `test/*.test.ts` (node:test, `npm run test:unit`): the lists against the contract, bathys-proto and
   the spec; serialisation rules; every push, error and event against a fake `SteamClient` and fake
-  stores (`test/fake-steam.ts`) with a manual clock; re-injection and the shim-l3 port.
+  stores (`test/fake-steam.ts`) with a manual clock; re-injection (the old instance stopped through
+  its handler), the handler's shim-l3 port, and that page events reach neither.
 - `test/browser/cdp.test.ts` (Playwright, `npm run test:browser`): a fake `SharedJSContext` page at
   `https://steamloopback.host` with the same fake Steam and a same-origin iframe as the main window;
-  `dist/shim.js` injected over a CDP session exactly as above (Runtime domain only, the `Injector`
-  suffix appended), every message exercised, re-injected with new values, evaluated twice with the
-  same values, and re-injected after a reload.
+  `dist/shim.js` injected over a CDP session exactly as above (Runtime domain only), every message
+  exercised, a shim-l3 stand-in started through the handler, re-injected with new values, evaluated
+  twice with the same values, and re-injected after a reload.
 - `test/browser/hostile.test.ts` (Playwright): page code in the fake `SharedJSContext` that steals
-  the binding between `Runtime.addBinding` and the evaluation, forges `replace` and `attach`
-  events, and listens to every `bathysphere-shim` event; 20 re-injections in a row with
+  the binding between `Runtime.addBinding` and the evaluation, forges the old handshake's `replace`
+  and `attach` events, and listens to every `bathysphere-shim` event; 20 re-injections in a row with
   `window` listeners, timers and Steam registrations counted, and each event delivered once. It also writes every binding payload to
   `.test-out/binding-payloads.jsonl`; decoding that file with bathys-proto's
   `shim::decode_binding_payload` and `shim::normalize_op_params` accepts all of them.

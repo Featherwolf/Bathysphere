@@ -13,7 +13,7 @@ installs. It runs on a maintainer machine or in CI, never on the device.
 | `licence-allowlist.txt` | Reviewed licence gaps: crates that ship no licence file, and where their text comes from. |
 | `strings-allowlist.txt` | Reviewed code literals that contain `/home/` or `/root/` (counted per file). |
 | `notices/` | Upstream licence texts: toolchain libraries (musl, wasi-libc, libunwind) and crates that ship none. |
-| `test-check-release.sh` | Breaks copies of a built release in 29 ways and checks that `check-release.sh` catches each. |
+| `test-check-release.sh` | Breaks copies of a built release in 35 ways and checks that `check-release.sh` catches each. |
 | `test-build-release.sh` | Runs `build-release.sh` in a scratch clone with a stand-in `cargo build` (copies a real build's artifacts) and checks what it does. |
 
 ## Cutting a pre-release
@@ -55,8 +55,7 @@ Options: `--version VER` (default: the workspace version in `Cargo.toml`; a diff
 renames the files, the binaries still report the workspace version), `--out DIR` (default
 `out/release`), `--allow-dirty`, `--skip-build` (reuse the last build's artifacts, see below),
 `--installer-dir DIR` (take the installer files and `dist-files` from DIR instead of the source;
-for tests), `--l3-packs DIR` (ship the `bathysphere.l3-datapack/1` packs in DIR as
-`share/bathysphere/l3/<clstamp>.json`; needs a full build).
+for tests).
 
 After a change to the installer scripts, `--skip-build` repacks in under a minute: it stages the
 source again and takes the new installer files. It refuses when the artifacts no longer match:
@@ -101,7 +100,10 @@ used: `.cargo/config.toml` compiles QuickJS with the system clang and the wasi-l
    `--allow-dirty`. Everything is built from there, so the repository is never written to.
    Unchanged files keep their time stamps between runs so cargo's rebuild check stays right.
 4. `npm ci`, then builds `packages/sdk`, `packages/renderer`, `packages/shim`, `packages/shim-l3`
-   and `apps/web` with their own `build` scripts.
+   and `apps/web` with their own `build` scripts, and copies the L3 anchor packs
+   `packages/shim-l3/anchors/webpack.json` and `vite.json` to `share/bathysphere/l3/<id>.json`
+   (`steamui-webpack.json`, `steamui-vite.json`) after checking that each is a
+   `bathysphere.l3-anchors/1` pack for its bundler.
 5. One `cargo build --locked` per line of `artifacts.tsv`, so each binary gets the features of its
    own package only (built together, hostd would get wasmtime and the image decoders through
    feature unification). Build paths are remapped (`--remap-path-prefix` for the staged source,
@@ -135,7 +137,7 @@ used: `.cargo/config.toml` compiles QuickJS with the system clang and the wasi-l
 | `share/bathysphere/media.wasm` | The media worker (`bathys-media`, wasm32-wasip1, `release`). |
 | `share/bathysphere/web/` | The `apps/web` build (served by hostd). |
 | `share/bathysphere/shim/shim.js`, `shim-l3.js` | The L2 and L3 bundles hostd injects into Steam. |
-| `share/bathysphere/l3/` | L3 data packs; empty today (see below). |
+| `share/bathysphere/l3/steamui-webpack.json`, `steamui-vite.json` | The L3 anchor packs (`bathysphere.l3-anchors/1`, SPEC §7.3) compat-ci verifies, byte for byte `packages/shim-l3/anchors/webpack.json` and `vite.json`. hostd hands the packs that apply to the running Steam build to shim-l3; without them L3 (the Quick Access tab, the game-page section) never starts. Nothing else is in `l3/`. |
 | `LICENSES/` | The repository's `LICENSES/*.txt` and `THIRD-PARTY-NOTICES.txt`. |
 
 No symlinks, hard links, devices, absolute paths or `..`; owner and group 0; every mtime is
@@ -160,18 +162,23 @@ libm, libgcc_s, libudev (and the old libdl, libpthread, librt names) and its hig
 version is within the ceiling; no shipped file contains `/home/`, `/root/`, `@users.noreply` or
 any build-machine path `build-release.sh` passes with `--forbid` (the repository, the staged
 source, the target dir, `CARGO_HOME`, `RUSTUP_HOME`, `$HOME/` and the git e-mail); no ELF section
-is compressed (that check reads raw bytes); and `THIRD-PARTY-NOTICES.txt` names every crate
-whose source path appears in a binary.
+is compressed (that check reads raw bytes); `THIRD-PARTY-NOTICES.txt` names every crate
+whose source path appears in a binary; and `share/bathysphere/l3/` holds exactly
+`steamui-webpack.json` and `steamui-vite.json`, each the `bathysphere.l3-anchors/1` pack of its
+bundler and the same bytes as `packages/shim-l3/anchors/` in the source tarball (only a warning
+for a dirty build).
 
 Some code literals contain `/home/` or `/root/` on purpose: the doctor's redaction of
 `/home/<user>` and `/var/home/<user>`, the report check that refuses a home path, Steam's own
-`~/.steam/root/` in the doctor checklist, and the overlay's `/home/deck/plugin.bpk` placeholder.
+`~/.steam/root/` in the doctor checklist, the overlay's `/home/deck/plugin.bpk` placeholder, and
+the Steam style file `src/js/steampal/home/quickaccess/...` the Vite anchor pack names.
 `strings-allowlist.txt` lists each with its exact count per file; any other count fails, so a new
 occurrence (or a real build path) is always looked at. `test-check-release.sh <release dir>` runs
 `check-release.sh` against broken copies (a symlink, a hard link, wrong modes or owner, an mtime,
 a path outside the top directory or with `..`, bad hashes, a build path, an e-mail, a dynamic
 musl binary, a low glibc ceiling, an extra library, a crate missing from the notices, a wrong
-`VERSION`, a missing or extra file, `--publish` on a dirty build, a `-dirty` name without its
+`VERSION`, a missing or extra file, a missing, swapped, old-format or changed L3 anchor pack, a shim-l3.js that still carries placeholders,
+`--publish` on a dirty build, a `-dirty` name without its
 `SOURCE-NOTE`, a build path in a compressed section, a source tarball that lacks files, is not a
 git archive or is of another commit than the binaries, a source tarball that cannot be compared
 with git under `--publish`).
@@ -180,8 +187,9 @@ with git under `--publish`).
 about five minutes, without compiling the workspace: cargo gets `BATHYS_COMMIT`, a test build is
 named `-dirty`, `build-info.txt` names the C compilers and, after `--skip-build`, the rustc that
 built the artifacts, rquickjs-sys builds offline with the script's environment, `--skip-build`
-refuses a changed recipe, a new commit or `--l3-packs`, a failed check leaves nothing behind,
-and binaries built from another commit fail the check of a clean build.
+refuses a changed recipe or a new commit, a full build ships exactly the two anchor packs and
+refuses a source pack of another schema, a failed check leaves nothing behind, and binaries built
+from another commit fail the check of a clean build.
 
 ## Files that are not shipped yet
 
@@ -192,11 +200,6 @@ and binaries built from another commit fail the check of a clean build.
   Without it the store client refuses to configure (`StoreError::Config` → hostd `NoCatalog`,
   `ENOTSUP`) and the catalog is simply unavailable. Goal 1 installs plugins as developer-mode
   local packages (`bathys install --file`), which do not need it.
-- L3 data packs: hostd reads `bathysphere.l3-datapack/1` packs (`crates/bathys-hostd/src/steam/l3.rs`),
-  and nothing builds them yet; compat-ci keeps `bathysphere.l3-anchors/1` packs in
-  `packages/shim-l3/anchors/`, which hostd would reject. So `l3/` is empty, and with L3 switched
-  on hostd reports L3 `unavailable` ("no data pack for Steam build ..."); Quick Access tabs and
-  game-page sections fall back to L1 panels. `--l3-packs DIR` ships packs once they exist.
 
 ## glibc ceiling
 

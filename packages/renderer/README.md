@@ -14,7 +14,8 @@ const r = createRenderer(document.getElementById("app")!, {
   media: (ref, kind) => `/media/${pluginId}?u=${encodeURIComponent(ref)}`, // asset:, data-sha256:, https:
   canPlayVideo: (url) => steamMediaOrigins.has(new URL(url).origin),       // @steam-media only
   linksEnabled: granted.includes("ui.openUrl"),
-  settings: (key) => settingDescriptor(key),   // for `setting` nodes
+  mediaFetch: (url) => fetchWithToken(url),     // Promise<Blob | null>: media drawn from blob: URLs (§8.1, no cookie)
+  settings: (key) => settingDescriptor(key),   // bare `setting` nodes only (hostd expands them)
   instructions: (id) => instructionData(id),   // for `instructions` nodes
   theme: "auto",                               // "dark" | "light" | "auto" | { mode, tokens, scale }
   input: { keyboard: true, gamepad: true, pointer: true },
@@ -24,7 +25,7 @@ r.render(openResult.tree);   // surface.open: a new instance (UI state reset, fo
 r.update(push.tree);         // surface.tree: same instance (state kept, focus restored by key or path)
 r.openModal(m.modalId, m.tree, m.pluginName); r.updateModal(id, tree); r.closeModal(id);
 r.openDialog(dialogOpenPush); r.closeDialog(dialogId);
-r.toast(title, body);
+r.toast(title, body, durationMs);   // a toast push; durationMs 1,000–10,000 (default 4,000)
 r.setVisible(false);         // surface hidden: playing video pauses
 r.destroy();
 ```
@@ -39,7 +40,7 @@ modal tree (send them with `surface: "modal", id: modalId`).
 | `{kind: "ui.event", handler, value?}` | `ui.event {plugin, surface, id, inst, handler, value?}` |
 | `{kind: "ui.setting", key, value}` | `ui.setting` (a host-drawn `setting` control changed) |
 | `{kind: "link.open", href}` | `link.open` (only emitted when `linksEnabled`) |
-| `{kind: "copy", text}` | copy through hostd (the renderer shows the §6.2 toast) |
+| `{kind: "copy", text}` | write `text` to the clipboard, then send `copy.done {plugin}` (the renderer shows the §6.2 toast) |
 | `{kind: "dialog.answer", dialogId, value}` | `dialog.answer`; for an `openUrl` dialog `true` also means "open `url` in a new tab with `noopener,noreferrer`" (the renderer never opens URLs) |
 | `{kind: "modal.close", modalId}` | `surface.close {surface: "modal", id: modalId}` |
 | `{kind: "section.toggle", key, open}` | informational (the plugin's `onToggle` arrives as `ui.event`) |
@@ -58,7 +59,12 @@ Every node of §6.1, Phase A and B, from the delivered form (`date`/`number` alr
   administrator and "Downloads or runs code" banners, computed with a port of hostd's shell checks).
 - Controls: button, toggle, slider (left/right by `step`, 400/50 ms repeat, notches), select (host
   popup), textField (A edits, `secret` masked, echo-safe controlled value), chips (one stop per chip,
-  shown at once), instructions (the Run-this-yourself card), setting (host-drawn control → `ui.setting`).
+  shown at once), instructions (the Run-this-yourself card), setting (the control hostd delivered:
+  label, `control`, current value, slider range, select options; a change is `ui.setting`; its stop
+  id is `s:<setting key>`; the same setting with the same control in a new tree is updated in place,
+  so a slider drag or a text edit goes on while hostd delivers the tree again, and a text setting
+  being edited keeps what was typed until editing ends; a bare `{type, key}` from an older hostd uses
+  the `settings` option, else a "Not available here" line).
 - Media: video (ladder: `sources` in order, then `dash` through a small MSE player adapted from
   EnhancedGV, then the poster; 12 s no-frame skip, 40 s give-up, one retry on an explicit selection;
   muted autoplay only while ≥ 50% visible and the surface is shown; one playing video per surface;
@@ -168,8 +174,13 @@ The same `test` object exists on the browser renderer (`renderer.test`).
   never traps or closes the surface; a held D-pad steps through in order; screenshots
   `gamepad-{1280x800,1920x1200}-{top,middle,bottom,thumb,popup,dialog,fullscreen}.png`.
 
-`test/fixtures/delivered/` holds the delivered form of the shared valid fixtures
-(`npm run fixtures:delivered`); `bathys_proto::ui::validate_delivered` accepts all of them.
+`npm run fixtures:delivered` writes the shared delivered fixtures: `schemas/fixtures/ui-trees/delivered/`
+(the shared valid fixtures in delivered form, with expanded settings, plus `settings--*` and
+`limits--*` cases from `test/delivered-cases.ts`) and `schemas/fixtures/ui-trees/delivered-invalid/`
+(each with the pointer and code in `expectations.json`). `bathys_proto::ui` tests and this package's
+tests check both sets, and `scripts/diff-delivered.mjs <checker>` compares the gate with
+`validate_delivered` on mutants of them. It also keeps a copy of `sdk-generated--phase-b.json` in
+`test/fixtures/delivered/`, which apps/web's fake hostd reads.
 
 Screenshots (deviceScaleFactor 1) in `test/screenshots/`: `sample-{dark,light}-{1280x800,1920x1200}.png`
 (top of the sample panel, slider focused), `…-media.png` (gallery hero focused), `…-list.png` (list,
