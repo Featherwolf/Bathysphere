@@ -2,21 +2,24 @@
 //! The HTTP router of every listener (§8.1). Owner: M4.
 //!
 //! Order for each request: method (`GET` only, else 405); on TCP the `Host`/`Origin` rule
-//! (403), the LAN path allowlist (404), then authentication ([`super::auth`]; a presented but
-//! invalid credential is 403); then the path:
+//! (`bathys_proto::api::check_tcp_request` with the listener's bound port, 403), the LAN path
+//! allowlist (404), then authentication ([`super::auth`]; a presented but invalid credential is
+//! 403); then the path:
 //!
 //! | path | unix socket | loopback port | LAN port |
 //! |---|---|---|---|
-//! | `/api/ws` | peer-cred checked client | token or cookie (web UI) | device token or cookie (paired phone); without one an *unpaired* connection that may only `remote.pair.complete` |
-//! | `/`, `/app/*` | served | token or cookie; `/` with a token sets the cookie | served without a token (the pairing page); `/` with a device token sets the cookie |
-//! | `/plugin-assets/<id>/<path>`, `/media/<id>?u=` | served | token or cookie | device token or cookie |
+//! | `/api/ws` | peer-cred checked client | token (bearer or the `bathysphere.token.` subprotocol; web UI) | device token the same way (paired phone); without one an *unpaired* connection that may only `remote.pair.complete` |
+//! | `/`, `/app/*` | served | served (the page and its code hold no data; a presented token must be valid) | served (the pairing page) |
+//! | `/plugin-assets/<id>/<path>`, `/media/<id>?u=` | served | `Authorization: Bearer` token | `Authorization: Bearer` device token |
 //!
-//! Every TCP response carries `Cross-Origin-Resource-Policy: same-origin`; no response ever
-//! carries a CORS header or the token. Plugin images are served only as re-encoded PNG or WebP
-//! from the media worker, and only what [`crate::broker::Media`] allows (a raster package asset
-//! under `assets/`, a remote URL or `data-sha256:` reference currently in a delivered tree, the
-//! icon of a pending consent's package); anything else is 404 and the renderer draws its
-//! placeholder.
+//! There are no cookies (a browser sends a 127.0.0.1 cookie to every port, other uids'
+//! services included): the web UI fetches assets and media with `Authorization` and draws them
+//! from `blob:` URLs. Every TCP response carries `Cross-Origin-Resource-Policy: same-origin`;
+//! no response ever carries a CORS header or the token. Plugin images are served only as
+//! re-encoded PNG or WebP from the media worker, and only what [`crate::broker::Media`] allows
+//! (a raster package asset under `assets/`, a remote URL or `data-sha256:` reference currently
+//! in a delivered tree, the icon of a pending consent's package); anything else is 404 and the
+//! renderer draws its placeholder.
 
 use std::sync::Arc;
 
@@ -30,17 +33,18 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
 
-use bathys_proto::api::{lan_path_allowed, CORP, WS_PATH};
+use bathys_proto::api::{check_tcp_request, lan_path_allowed, TcpPort, CORP, WS_PATH};
 
-use super::auth::{check_host_origin, ct_eq, session_cookie, single_header, Authed, Presented, Principal, Refused};
+use super::auth::{ct_eq, single_header, Authed, Presented, Principal, Refused, WS_PROTOCOL};
 use super::server::{ApiState, MAX_CLIENT_MESSAGE_BYTES};
 use super::session;
+use super::tcp::UnauthSlot;
 use super::statics::{image_response, plain, web_content_type, web_file, web_response, Body, MAX_WEB_FILE_BYTES};
 use crate::broker::ImageWant;
 use crate::types::{Endpoint, ErrorCode, PluginId, RpcError};
 
 /// Which listener a connection came through.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Via {
     /// `hostd.sock`, with the peer's credentials (already checked).
     Unix {
@@ -53,11 +57,16 @@ pub enum Via {
     Loopback {
         /// `127.0.0.1:<port>`.
         host: String,
+        /// The connection's place among its peer's unauthenticated ones, given back at its
+        /// first authenticated request.
+        slot: Option<Arc<UnauthSlot>>,
     },
     /// The LAN port (HTTPS); `host` is the interface address the connection arrived on.
     Lan {
         /// `<ip>:<port>`.
         host: String,
+        /// As for [`Via::Loopback`].
+        slot: Option<Arc<UnauthSlot>>,
     },
 }
 
@@ -105,28 +114,27 @@ fn authenticate(state: &ApiState, lan: bool, p: &Presented) -> Result<Option<Aut
     if p.malformed {
         return Err(Refused);
     }
-    if let Some(t) = p.token()? {
-        if lan {
-            return match state.pairing.authenticate(state.ctx.clock(), t) {
-                Some(id) => Ok(Some(Authed { who: Principal::Device(id), by_token: true })),
-                None => Err(Refused),
-            };
-        }
-        let ok = state.token().is_some_and(|ours| ct_eq(ours.as_bytes(), t.as_bytes()));
-        return if ok { Ok(Some(Authed { who: Principal::Local, by_token: true })) } else { Err(Refused) };
+    let Some(t) = p.token()? else { return Ok(None) };
+    if lan {
+        return match state.pairing.authenticate(state.ctx.clock(), t) {
+            Some(id) => Ok(Some(Authed { who: Principal::Device(id) })),
+            None => Err(Refused),
+        };
     }
-    // A stale cookie (hostd restarted, device revoked) is no credential: the request counts as
-    // unauthenticated and the page renews its cookie with its stored token.
-    for sid in &p.cookies {
-        match (lan, state.sessions.lookup(sid)) {
-            (false, Some(Principal::Local)) => return Ok(Some(Authed { who: Principal::Local, by_token: false })),
-            (true, Some(Principal::Device(id))) if state.pairing.touch(state.ctx.clock(), &id) => {
-                return Ok(Some(Authed { who: Principal::Device(id), by_token: false }))
-            }
-            _ => {}
-        }
+    let ok = state.token().is_some_and(|ours| ct_eq(ours.as_bytes(), t.as_bytes()));
+    if ok {
+        Ok(Some(Authed { who: Principal::Local }))
+    } else {
+        Err(Refused)
     }
-    Ok(None)
+}
+
+/// The §8.1 `Host`/`Origin` rule for a TCP listener whose `Host` is `<ip>:<bound port>`.
+pub fn tcp_host_origin_ok(lan: bool, listener_host: &str, host: Option<&str>, origin: Option<&str>) -> bool {
+    let Some((ip, port)) = listener_host.rsplit_once(':') else { return false };
+    let Ok(port) = port.parse::<u16>() else { return false };
+    let kind = if lan { TcpPort::Lan } else { TcpPort::Loopback };
+    check_tcp_request(kind, port, host, origin, &[ip]).is_ok()
 }
 
 async fn route_inner(
@@ -144,22 +152,28 @@ async fn route_inner(
     let query = req.uri().query().map(str::to_owned);
     let access = match via {
         Via::Unix { uid, pid } => Access::Unix { uid: *uid, pid: *pid },
-        Via::Loopback { host } | Via::Lan { host } => {
+        Via::Loopback { host, slot } | Via::Lan { host, slot } => {
             let lan = matches!(via, Via::Lan { .. });
-            let scheme = if lan { "https" } else { "http" };
             let (Ok(h), Ok(o)) =
                 (single_header(req.headers(), &header::HOST), single_header(req.headers(), &header::ORIGIN))
             else {
                 return forbidden();
             };
-            if check_host_origin(scheme, host, h, o).is_err() {
+            if !tcp_host_origin_ok(lan, host, h, o) {
                 return forbidden();
             }
             if lan && !lan_path_allowed(&path) {
                 return not_found();
             }
             match authenticate(state, lan, &Presented::of(req.headers(), &path, query.as_deref())) {
-                Ok(auth) => Access::Tcp { lan, auth },
+                Ok(auth) => {
+                    if auth.is_some() {
+                        if let Some(s) = slot {
+                            s.authenticated();
+                        }
+                    }
+                    Access::Tcp { lan, auth }
+                }
                 Err(Refused) => return forbidden(),
             }
         }
@@ -188,10 +202,7 @@ async fn route_inner(
         return upgrade(state.clone(), endpoint, stop, req, slot);
     }
     if path == "/" || path.starts_with("/app/") {
-        if matches!(access, Access::Tcp { lan: false, auth: None }) {
-            return forbidden();
-        }
-        return web(state, &path, &access);
+        return web(state, &path);
     }
     if !access.authenticated() {
         return forbidden();
@@ -205,7 +216,7 @@ async fn route_inner(
     not_found()
 }
 
-fn web(state: &ApiState, path: &str, access: &Access) -> Response<Body> {
+fn web(state: &ApiState, path: &str) -> Response<Body> {
     let dir = state.ctx.paths().web_dir();
     let Some(file) = web_file(&dir, path) else { return not_found() };
     let Some(ct) = file.file_name().and_then(|n| n.to_str()).and_then(web_content_type) else { return not_found() };
@@ -216,21 +227,7 @@ fn web(state: &ApiState, path: &str, access: &Access) -> Response<Body> {
             return not_found();
         }
     };
-    let mut r = web_response(bytes, ct, &state.csp);
-    // §8.1: a valid token on `/` sets the session cookie (never the token itself).
-    if let Access::Tcp { lan, auth: Some(Authed { who, by_token: true }) } = access {
-        if path == "/" {
-            match state.sessions.create(who.clone()) {
-                Ok(sid) => {
-                    if let Ok(v) = HeaderValue::from_str(&session_cookie(&sid, *lan)) {
-                        r.headers_mut().insert(header::SET_COOKIE, v);
-                    }
-                }
-                Err(e) => tracing::error!(error = %e, "cannot create a session"),
-            }
-        }
-    }
-    r
+    web_response(bytes, ct, &state.csp)
 }
 
 fn single_query(query: Option<&str>, key: &str) -> Result<Option<String>, ()> {
@@ -324,6 +321,9 @@ fn upgrade(
     let (true, Some(key), true) = (upgrade, key, version_ok) else {
         return plain(StatusCode::BAD_REQUEST, "expected a WebSocket upgrade\n");
     };
+    // Select the API's subprotocol when offered: a browser that offered its token as a
+    // subprotocol needs one selected, and the token one is never echoed.
+    let protocol = Presented::of(req.headers(), WS_PATH, None).offers_ws_protocol;
     let on_upgrade = hyper::upgrade::on(req);
     tokio::spawn(async move {
         match on_upgrade.await {
@@ -346,12 +346,37 @@ fn upgrade(
     if let Ok(v) = HeaderValue::from_str(&derive_accept_key(&key)) {
         h.insert(header::SEC_WEBSOCKET_ACCEPT, v);
     }
+    if protocol {
+        h.insert(header::SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(WS_PROTOCOL));
+    }
     r
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HOSTD-TCP-HOST-CHECK: proto's rule with the listener's bound port (ephemeral in tests).
+    #[test]
+    fn host_and_origin_follow_proto_with_the_bound_port() {
+        let lo = "127.0.0.1:45001";
+        assert!(tcp_host_origin_ok(false, lo, Some(lo), None));
+        assert!(tcp_host_origin_ok(false, lo, Some(lo), Some("http://127.0.0.1:45001")));
+        assert!(!tcp_host_origin_ok(false, lo, Some("127.0.0.1:33771"), None), "the bound port, not the default");
+        assert!(!tcp_host_origin_ok(false, lo, Some("localhost:45001"), None));
+        assert!(!tcp_host_origin_ok(false, lo, Some(lo), Some("https://127.0.0.1:45001")));
+        assert!(!tcp_host_origin_ok(false, lo, Some(lo), Some("https://steamloopback.host")));
+        assert!(!tcp_host_origin_ok(false, lo, None, None));
+        let lan = "192.168.1.5:45002";
+        assert!(tcp_host_origin_ok(true, lan, Some(lan), Some("https://192.168.1.5:45002")));
+        assert!(!tcp_host_origin_ok(true, lan, Some(lan), Some("http://192.168.1.5:45002")));
+        assert!(!tcp_host_origin_ok(true, lan, Some("192.168.1.6:45002"), None), "another interface's address");
+        assert!(!tcp_host_origin_ok(true, lan, Some("rebind.example:45002"), None));
+        let v6 = "[fe80::1]:45002";
+        assert!(tcp_host_origin_ok(true, v6, Some(v6), None));
+        // Production ports.
+        assert!(tcp_host_origin_ok(false, "127.0.0.1:33771", Some("127.0.0.1:33771"), None));
+    }
 
     #[test]
     fn raster_assets_only() {

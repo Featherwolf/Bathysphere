@@ -20,7 +20,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use super::auth::{peer_allowed, Sessions};
+use super::auth::peer_allowed;
 use super::doctor::Doctor;
 use super::http::{route, Via};
 use super::overlay::Overlay;
@@ -42,7 +42,8 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 /// The window `copy.done` is counted in (§8.2: at most 4 per second per connection).
 pub const COPY_DONE_WINDOW: Duration = Duration::from_secs(1);
 
-/// A client must send its request headers within this.
+/// A unix-socket client must send its request headers within this (TCP clients:
+/// [`super::tcp::TCP_HEADER_TIMEOUT`]).
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Unpaired LAN WebSocket sessions (they may only send `remote.pair.complete`) open at once.
@@ -66,8 +67,6 @@ pub struct ApiState {
     /// Configuration.
     pub cfg: ApiConfig,
     token: RwLock<Option<String>>,
-    /// TCP cookie sessions.
-    pub sessions: Sessions,
     /// Remote pairing and devices.
     pub pairing: Pairing,
     lan_cert: Mutex<Option<LanCert>>,
@@ -145,9 +144,8 @@ impl ApiState {
         self.copies.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
-    /// A device is revoked or expired: forget its cookie sessions and end its connections.
+    /// A device is revoked or expired: end its connections.
     pub fn drop_device(&self, device_id: &str) {
-        self.sessions.revoke_device(device_id);
         for t in self.conns.lock().unwrap_or_else(|p| p.into_inner()).values() {
             if t.device.as_deref() == Some(device_id) {
                 let _ = t.kill.send(true);
@@ -184,7 +182,6 @@ impl HostApi {
             overlay: Arc::new(Overlay::new(ctx.clone(), config.overlay.clone())),
             doctor: Doctor::new(ctx.clone(), config.doctor.clone()),
             token: RwLock::new(None),
-            sessions: Sessions::default(),
             lan_cert: Mutex::new(None),
             csp,
             conns: Mutex::new(BTreeMap::new()),
@@ -340,6 +337,7 @@ pub(super) async fn serve_http<I>(state: Arc<ApiState>, io: I, via: Via, stop: w
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let header_timeout = if matches!(via, Via::Unix { .. }) { HEADER_READ_TIMEOUT } else { super::tcp::TCP_HEADER_TIMEOUT };
     let svc_stop = stop.clone();
     let service = service_fn(move |req: hyper::Request<Incoming>| {
         let state = state.clone();
@@ -349,7 +347,7 @@ where
     });
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_READ_TIMEOUT)
+        .header_read_timeout(header_timeout)
         .max_buf_size(64 * 1024)
         .serve_connection(TokioIo::new(io), service)
         .with_upgrades();
