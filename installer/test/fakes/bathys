@@ -5,7 +5,8 @@
 # `bathys home remove` the way crates/bathys-cli/src/home.rs does: refused (exit 4) while a
 # process named "steam" of this user runs; the shortcut goes into the first Steam root's
 # userdata/<account>/config/shortcuts.vdf (binary VDF, one entry with the launch option
-# --bathys-shortcut=home); before the first change the previous file is copied to
+# --bathys-shortcut=home) and is removed from every account of every Steam root; before the
+# first change the previous file is copied to
 # shortcuts.vdf.bathysphere-backup, never over anything already at that path (bathys-steam
 # links a temporary file into place). Before it writes, it records in the install manifest what
 # the write creates, as crates/bathys-cli/src/home.rs does: missing folders as {"dir"}, a missing
@@ -65,11 +66,20 @@ def steam_running():
     return False
 
 
-def steam_root():
+def steam_roots():
+    """Every Steam installation, deduplicated, in candidate order (native ones first)."""
+    out = []
     for c in CANDIDATES:
         if os.path.isdir(c) and any(os.path.exists(os.path.join(c, d)) for d in ("userdata", "config", "steamapps")):
-            return os.path.realpath(c)
-    return None
+            r = os.path.realpath(c)
+            if r not in out:
+                out.append(r)
+    return out
+
+
+def steam_root():
+    roots = steam_roots()
+    return roots[0] if roots else None
 
 
 def root_aliases(root):
@@ -337,23 +347,26 @@ def home_remove(args):
     if steam_running():
         print(RUNNING, file=sys.stderr)
         return 4
-    root = steam_root()
-    if root is None:
+    roots = steam_roots()
+    if not roots:
         print("no Steam installation found in your home folder", file=sys.stderr)
         return 1
     a = appid()
     blob = b"\x0099\x00" + entry_bytes(a)
     removed = False
-    for acc in accounts(root):
-        vdf = os.path.join(root, "userdata", acc, "config", "shortcuts.vdf")
-        if not os.path.exists(vdf):
-            continue
-        with open(vdf, "rb") as f:
-            data = f.read()
-        if blob in data:
-            added = record(root, plan(root, acc, vdf), None)
-            settle(added, write_vdf(vdf, data.replace(blob, b"")))
-            removed = True
+    # Every account of every Steam installation (a shortcut made in Flatpak Steam before a
+    # native Steam appeared is still removed).
+    for root in roots:
+        for acc in accounts(root):
+            vdf = os.path.join(root, "userdata", acc, "config", "shortcuts.vdf")
+            if not os.path.exists(vdf):
+                continue
+            with open(vdf, "rb") as f:
+                data = f.read()
+            if blob in data:
+                added = record(root, plan(root, acc, vdf), None)
+                settle(added, write_vdf(vdf, data.replace(blob, b"")))
+                removed = True
     if removed:
         forget([{"shortcut": a}])
         print('Removed the "Bathysphere" shortcut (appid %d).' % a)

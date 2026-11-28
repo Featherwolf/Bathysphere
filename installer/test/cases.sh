@@ -14,7 +14,7 @@ kill_uninstall kill_bare manifest_forms corrupt hostile keep_data dry_run steam_
 steam_at_install systemd_down manager_env home_checks platform xdg_custom usage decky artwork
 installed_copy flags warnings accounts backup_kept linked_config symlink_targets shell_options
 runtime_dir cli_interrupted reports_link newline_entry novdf steam_elsewhere type_change cdpath
-verify_leftovers slow_hostd kill_backup home_present backup_recorded source_note"
+verify_leftovers slow_hostd kill_backup home_present backup_recorded source_note every_root"
 
 TL='~'
 
@@ -1719,4 +1719,32 @@ c_source_note() {
 	if grep -q -F '0.1.0' "$INST/README.txt"; then
 		t_fail "README.txt names one version"
 	fi
+}
+
+# Home was added while only Flatpak Steam was there, and a native Steam appeared before the
+# uninstall (`bathys home add` prefers it): `bathys home remove` still takes the shortcut out of
+# Flatpak Steam, and both Steam folders end as they were.
+c_every_root() {
+	t_new_world
+	t_fp="$H/.var/app/com.valvesoftware.Steam/data/Steam"
+	mkdir -p "$t_fp/userdata/12345678/config" "$t_fp/steamapps"
+	printf '\000shortcuts\000\0000\000\001AppName\000My Game\000\001Exe\000"/usr/bin/mygame"\000\010\010\010' \
+		>"$t_fp/userdata/12345678/config/shortcuts.vdf"
+	t_paths
+	python3 "$HERE/helpers/snap.py" "$H/.var" >"$W/flatpak.before"
+	t_run "$REL1/install.sh"
+	t_rc 0 "install with Flatpak Steam only"
+	tr '\000' '\n' <"$t_fp/userdata/12345678/config/shortcuts.vdf" | grep -q -e '--bathys-shortcut=home' ||
+		t_fail "no Home shortcut in Flatpak Steam's shortcuts.vdf"
+	mkdir -p "$H/.local/share/Steam/userdata/12345678/config" "$H/.local/share/Steam/steamapps"
+	python3 "$HERE/helpers/snap.py" "$H/.local/share/Steam" >"$W/native.before"
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall after a native Steam appeared"
+	t_out "Nothing left."
+	python3 "$HERE/helpers/snap.py" "$H/.var" >"$W/flatpak.after"
+	python3 "$HERE/helpers/snap.py" "$H/.local/share/Steam" >"$W/native.after"
+	cmp -s "$W/flatpak.before" "$W/flatpak.after" || t_fail "Flatpak Steam's folder changed: $(diff "$W/flatpak.before" "$W/flatpak.after" | head -n 4)"
+	cmp -s "$W/native.before" "$W/native.after" || t_fail "native Steam's folder changed"
+	t_run "$REL1/bathys-verify-clean"
+	t_rc 0 "verify-clean"
 }

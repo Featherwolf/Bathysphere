@@ -109,7 +109,13 @@ fn to_run(o: Output) -> Run {
 
 /// Write a minimal fake Steam install under `home` with one account; returns the Steam root.
 pub fn fake_steam(home: &Path, account: u32) -> PathBuf {
-    let root = home.join(".local/share/Steam");
+    fake_steam_at(&home.join(".local/share/Steam"), account)
+}
+
+/// [`fake_steam`] at the Steam root `root` (e.g. Flatpak Steam's
+/// `~/.var/app/com.valvesoftware.Steam/data/Steam`).
+pub fn fake_steam_at(root: &Path, account: u32) -> PathBuf {
+    let root = root.to_owned();
     for d in ["steamapps", "config", &format!("userdata/{account}/config")] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }

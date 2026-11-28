@@ -383,42 +383,59 @@ pub fn add(cx: &HomeCtx) -> Result<Done, Fail> {
     })
 }
 
-/// `bathys home remove`.
+/// `bathys home remove`: the shortcut goes from every account (or the `--account` one) of every
+/// Steam installation in the home folder, so a shortcut `home add` made in Flatpak Steam before a
+/// native Steam appeared (which `home add` then prefers) is still removed.
 pub fn remove(cx: &HomeCtx) -> Result<Done, Fail> {
     if cx.steam_running {
         return Err(Fail::new(EXIT_REFUSED, RUNNING_REFUSAL));
     }
-    let (root, accounts) = root_and_accounts(cx)?;
-    let targets: Vec<u32> = match cx.account {
-        Some(_) => vec![pick_account(cx, &root, &accounts)?],
-        None => accounts,
-    };
-    let rec = Recorder::new(cx, &root);
+    let roots = bathys_steam::paths::discover_roots(&cx.home);
+    if roots.is_empty() {
+        root_and_accounts(cx)?;
+    }
+    let mut work: Vec<(SteamRoot, Vec<u32>)> = Vec::new();
+    for root in roots {
+        let accounts = bathys_steam::users::userdata_accounts(&root);
+        let targets = match cx.account {
+            Some(a) => accounts.into_iter().filter(|x| *x == a).collect(),
+            None => accounts,
+        };
+        work.push((root, targets));
+    }
+    if cx.account.is_some() && work.iter().all(|(_, t)| t.is_empty()) {
+        return Err(Fail::new(EXIT_USAGE, "--account names no Steam account on this device"));
+    }
     let mut removed = Vec::new();
     let mut recorded = Vec::new();
-    for a in targets {
-        let vdf = root.shortcuts_vdf(a);
-        if !vdf.exists() {
-            continue;
-        }
-        let cannot = |e: bathys_steam::Error| Fail::new(EXIT_FAILED, format!("cannot update {}: {e}", vdf.display()));
-        // Only a file that holds our shortcut is written (and backed up first).
-        if ShortcutsFile::load(&vdf).map_err(cannot)?.find_owned(HOME_KEY).is_none() {
-            continue;
-        }
-        let added = rec.record(&plan(&root, a, &vdf)?, None)?;
-        match shortcuts::remove_owned_shortcut(&vdf, HOME_KEY, false) {
-            Ok(w) => {
-                rec.settle(&added, w.as_ref().is_some_and(|w| w.backup.is_some()))?;
-                if let Some(w) = w {
-                    removed.push(w);
-                    recorded
-                        .extend(added.into_iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))));
-                }
+    for (root, targets) in &work {
+        let rec = Recorder::new(cx, root);
+        for &a in targets {
+            let vdf = root.shortcuts_vdf(a);
+            if !vdf.exists() {
+                continue;
             }
-            Err(e) => {
-                rec.undo(&added);
-                return Err(cannot(e));
+            let cannot =
+                |e: bathys_steam::Error| Fail::new(EXIT_FAILED, format!("cannot update {}: {e}", vdf.display()));
+            // Only a file that holds our shortcut is written (and backed up first).
+            if ShortcutsFile::load(&vdf).map_err(cannot)?.find_owned(HOME_KEY).is_none() {
+                continue;
+            }
+            let added = rec.record(&plan(root, a, &vdf)?, None)?;
+            match shortcuts::remove_owned_shortcut(&vdf, HOME_KEY, false) {
+                Ok(w) => {
+                    rec.settle(&added, w.as_ref().is_some_and(|w| w.backup.is_some()))?;
+                    if let Some(w) = w {
+                        removed.push(w);
+                        recorded.extend(
+                            added.into_iter().filter(|e| im::entry_path(e).is_some_and(|p| !absent(Path::new(p)))),
+                        );
+                    }
+                }
+                Err(e) => {
+                    rec.undo(&added);
+                    return Err(cannot(e));
+                }
             }
         }
     }

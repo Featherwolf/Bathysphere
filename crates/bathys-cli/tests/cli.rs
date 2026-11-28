@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bathys_steam::shortcuts::{ShortcutsFile, HOME_KEY};
 use serde_json::{json, Value};
 use support::fake_hostd::{FakeHostd, LOCAL, WEATHER};
-use support::{fake_steam, Sandbox};
+use support::{fake_steam, fake_steam_at, Sandbox};
 
 fn no_violations(h: &FakeHostd) {
     let v = h.st().violations.clone();
@@ -1080,6 +1080,48 @@ fn home_records_what_it_creates() {
     std::fs::write(acct.join("config/shortcuts.vdf"), junk).unwrap();
     assert_eq!(sb.run(&["home", "add"]).code, 1);
     assert!(bathys_doctor::install_manifest::read(&manifest_file).unwrap_or_default().is_empty());
+}
+
+/// Home is removed from every Steam installation it is in: a shortcut `home add` made while
+/// only Flatpak Steam was there is still removed after a native Steam appears (which `home add`
+/// now prefers), and uninstall's rules then leave both Steam folders as they were.
+#[test]
+fn home_remove_clears_every_steam_installation() {
+    let sb = Sandbox::new();
+    std::fs::write(sb.bh().join("prefix/bin/bathys-overlay"), b"#!/bin/sh\n").unwrap();
+    let manifest_file = sb.bh().join("state/install-manifest.json");
+    let account = 52079950u32;
+    let flatpak = sb.home().join(".var/app/com.valvesoftware.Steam");
+    let fp = fake_steam_at(&flatpak.join("data/Steam"), account);
+    let fp_vdf = fp.join(format!("userdata/{account}/config/shortcuts.vdf"));
+    let flatpak_before = tree(&flatpak);
+    let r = sb.run(&["home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(ShortcutsFile::load(&fp_vdf).unwrap().find_owned(HOME_KEY).is_some());
+
+    let native = fake_steam(&sb.home(), account);
+    let native_before = tree(&native);
+    let r = sb.run(&["--json", "home", "remove"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(
+        ShortcutsFile::load(&fp_vdf).unwrap().find_owned(HOME_KEY).is_none(),
+        "the Flatpak Steam shortcut is gone: {}",
+        r.out
+    );
+    assert_eq!(r.json()["removed"].as_array().map(Vec::len), Some(1), "{}", r.out);
+    assert_eq!(sb.run(&["home", "remove"]).out, "There is no Bathysphere Home shortcut in your Steam library.\n");
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&flatpak), flatpak_before, "Flatpak Steam's folder is as it was");
+    assert_eq!(tree(&native), native_before, "native Steam's folder is untouched");
+
+    // --account picks the account in every installation that has it; one none has is refused.
+    let r = sb.run(&["home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(native.join(format!("userdata/{account}/config/shortcuts.vdf")).is_file(), "add prefers native Steam");
+    assert_eq!(sb.run(&["home", "remove", "--account", "7"]).code, 2);
+    let r = sb.run(&["home", "remove", "--account", &account.to_string()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.starts_with("Removed the \"Bathysphere\" shortcut"), "{}", r.out);
 }
 
 /// A `shortcuts.vdf` with the kinds of entries users have: a game with tags, play time and odd
