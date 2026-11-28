@@ -45,6 +45,12 @@ pub struct Args {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage(pub String);
 
+/// `-5`, `-0.5`, `-.5`, `-1e3`: a value (a slider setting below zero), never an option.
+fn is_negative_number(t: &str) -> bool {
+    let body = &t[1..];
+    body.starts_with(|c: char| c.is_ascii_digit() || c == '.') && body.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
 impl Args {
     /// Parse `argv` (without the program name).
     pub fn parse(argv: &[String]) -> Result<Args, Usage> {
@@ -52,7 +58,7 @@ impl Args {
         let mut it = argv.iter();
         let mut rest = false;
         while let Some(t) = it.next() {
-            if rest || t == "-" || !t.starts_with('-') {
+            if rest || t == "-" || !t.starts_with('-') || is_negative_number(t) {
                 a.words.push(t.clone());
                 continue;
             }
@@ -202,5 +208,21 @@ mod tests {
         let a = p(&["plugins", "uninstall", "a.b", "--purge"]).unwrap();
         assert!(a.flag("purge"));
         assert!(a.only(&["purge"]).is_ok() && a.only(&[]).is_err());
+    }
+
+    /// A negative number is a value, not an option: `plugins settings <id> <slider> -5` sets a
+    /// slider whose range is below zero without needing `--`.
+    #[test]
+    fn negative_numbers_are_words() {
+        for n in ["-5", "-0.5", "-.5", "-10", "-1e3"] {
+            let a = p(&["plugins", "settings", "a.b", "level", n]).unwrap();
+            assert_eq!(a.words, ["plugins", "settings", "a.b", "level", n], "{n}");
+            assert!(a.opts.is_empty(), "{n}");
+        }
+        assert_eq!(p(&["x", "--lines", "-3"]).unwrap().opt("lines"), Some("-3"));
+        for bad in ["-x", "-5x", "--5", "-.", "-e3", "-"] {
+            let r = p(&["x", bad]);
+            assert!(r.is_err() || r.unwrap().words == ["x", "-"], "{bad}");
+        }
     }
 }

@@ -168,8 +168,14 @@ fn render(form: Form, mut doc: Value, text: &str, old: &[Value], new: &[Value]) 
             doc["entries"] = Value::Array(new.to_vec());
             format!("{}\n", serde_json::to_string_pretty(&doc).unwrap_or_default())
         }
-        // Only appended: the existing lines stay as they were written.
-        Form::Lines if new.len() >= old.len() && new[..old.len()] == *old => {
+        // Only appended to a file that is one entry per line: the existing lines stay as they
+        // were written. (A single object over several lines is rewritten below: a line after it
+        // would leave a file in no form.)
+        Form::Lines
+            if new.len() >= old.len()
+                && new[..old.len()] == *old
+                && text.lines().filter(|l| !l.trim().is_empty()).count() == old.len() =>
+        {
             let mut t = text.to_owned();
             if !t.is_empty() && !t.ends_with('\n') {
                 t.push('\n');
@@ -334,6 +340,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"dir\":\"/a\"}\n{\"dir\":\"/b\"}\n");
     }
 
+    /// A single object written over several lines is the line form with one entry: a writer
+    /// rewrites it one entry per line, so every reader (this one, manifest.awk) can still read
+    /// it. Appending a line after the pretty-printed object would leave a file in no form.
+    #[test]
+    fn a_pretty_single_object_is_rewritten_one_entry_per_line() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("m.json");
+        std::fs::write(&p, "{\n  \"path\": \"/home/d/.local/lib/bathysphere\"\n}\n").unwrap();
+        assert!(append(&p, shortcut_entry(9)).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "{\"path\":\"/home/d/.local/lib/bathysphere\"}\n{\"shortcut\":9}\n"
+        );
+        let e = read(&p).expect("still readable");
+        assert_eq!((e.len(), e[0].path(), e[1].shortcut()), (2, Some("/home/d/.local/lib/bathysphere"), Some(9)));
+        assert!(append(&p, dir_entry("/b")).unwrap(), "and writable");
+        assert_eq!(read(&p).unwrap().len(), 3);
+    }
+
     #[test]
     fn edit_and_entry_helpers() {
         let d = tempfile::tempdir().unwrap();
@@ -399,5 +424,74 @@ mod tests {
         drop(held);
         assert!(w.join().unwrap());
         assert!(t0.elapsed() >= Duration::from_millis(200));
+    }
+
+    const WRITER_ENV: &str = "BATHYS_TEST_MANIFEST_WRITER";
+
+    /// The writer process of [`concurrent_writer_processes_in_every_form`]; does nothing unless
+    /// that test started it (`<manifest path>|<first appid>`).
+    #[test]
+    fn manifest_writer_child() {
+        let Some(spec) = std::env::var_os(WRITER_ENV) else { return };
+        let spec = spec.into_string().unwrap();
+        let (path, base) = spec.rsplit_once('|').unwrap();
+        let base: u32 = base.parse().unwrap();
+        for i in 0..25 {
+            append(Path::new(path), shortcut_entry(base + i)).unwrap();
+        }
+    }
+
+    /// Writers in separate processes (and threads of this one, at the same time) never lose an
+    /// entry, in every form a manifest can have, and the form is kept.
+    #[test]
+    fn concurrent_writer_processes_in_every_form() {
+        let exe = std::env::current_exe().unwrap();
+        let forms = [
+            ("array", "[]\n"),
+            ("object", "{\"version\": 1, \"entries\": [{\"dir\": \"/a\"}]}\n"),
+            ("lines", "{\"path\":\"/x\"}\n{\"dir\":\"/y\"}\n"),
+            ("one object", "{\"dir\": \"/z\"}"),
+            ("one object over lines", "{\n  \"dir\": \"/z\"\n}\n"),
+        ];
+        for (form, init) in forms {
+            let d = tempfile::tempdir().unwrap();
+            let p = d.path().join("install-manifest.json");
+            std::fs::write(&p, init).unwrap();
+            let before = read(&p).unwrap().len();
+            let kids: Vec<_> = (1..=4u32)
+                .map(|k| {
+                    std::process::Command::new(&exe)
+                        .args(["--exact", "install_manifest::tests::manifest_writer_child", "--test-threads=1", "-q"])
+                        .env(WRITER_ENV, format!("{}|{}", p.display(), k * 1000))
+                        .stdout(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            let threads: Vec<_> = (5..=6u32)
+                .map(|k| {
+                    let p = p.clone();
+                    std::thread::spawn(move || {
+                        for i in 0..25 {
+                            append(&p, shortcut_entry(k * 1000 + i)).unwrap();
+                        }
+                    })
+                })
+                .collect();
+            for mut k in kids {
+                assert!(k.wait().unwrap().success(), "{form}: a writer failed");
+            }
+            for t in threads {
+                t.join().unwrap();
+            }
+            let e = read(&p).unwrap_or_else(|| panic!("{form}: unreadable after the writers"));
+            assert_eq!(e.len(), before + 150, "{form}: every entry is there");
+            let text = std::fs::read_to_string(&p).unwrap();
+            match form {
+                "array" => assert!(serde_json::from_str::<Value>(&text).unwrap().is_array(), "{form}"),
+                "object" => assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["version"], 1, "{form}"),
+                _ => assert_eq!(text.lines().count(), before + 150, "{form}: one entry per line"),
+            }
+        }
     }
 }

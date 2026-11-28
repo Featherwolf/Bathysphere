@@ -312,6 +312,11 @@ sys.stdout.write(json.dumps({"code": os.waitstatus_to_exitcode(status), "out": b
     /// A built package readable by the user, of `version` with `permissions` (the `hello`
     /// fixture, its manifest changed and packed again).
     fn package(&self, version: &str, permissions: &[&str]) -> (PathBuf, String) {
+        self.package_with(version, permissions, |_| {})
+    }
+
+    /// [`World::package`] with the manifest changed further by `edit`.
+    fn package_with(&self, version: &str, permissions: &[&str], edit: impl FnOnce(&mut Value)) -> (PathBuf, String) {
         let out = self.root.join(format!("pkgs-{version}"));
         std::fs::create_dir_all(&out).unwrap();
         chmod(&out, 0o755);
@@ -320,6 +325,7 @@ sys.stdout.write(json.dumps({"code": os.waitstatus_to_exitcode(status), "out": b
         let mut m: Value = serde_json::from_slice(&std::fs::read(&mf).unwrap()).unwrap();
         m["version"] = version.into();
         m["permissions"] = json!(permissions);
+        edit(&mut m);
         std::fs::write(&mf, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
         let bytes = bathys_store::package::write::pack_dir(&p.dir).unwrap();
         let bpk = out.join(format!("{ID}-{version}.bpk"));
@@ -501,5 +507,220 @@ fn the_cli_consent_prompt_on_a_terminal() {
     assert_eq!(r.code, 0, "{r:?}\n--- hostd ---\n{}", w.log());
     assert_eq!(w.plugins().len(), 1);
     assert_eq!(w.bathys(&["consent", "list"]).out, "No consent request is waiting.\n");
+    w.stop();
+}
+
+/// Unattended answers against the real hostd: `--accept-permissions` must be exactly the
+/// requested set and every pin given must match the request. A refused `install`, update or
+/// rollback declines its request (nothing installed or changed, nothing left pending); a refused
+/// `consent answer` leaves the request pending.
+#[test]
+fn unattended_pins_are_checked_against_the_real_hostd() {
+    let Some(mut w) = World::new() else { return };
+    assert_eq!(w.bathys(&["settings", "set", "developerMode", "on"]).code, 0);
+    let (bpk, sha) = w.package("1.0.0", &["storage", "network", "notifications"]);
+    let (bpk2, sha2) = w.package("1.0.1", &["storage", "network"]);
+    let (pkg, pkg2) = (bpk.to_str().unwrap().to_owned(), bpk2.to_str().unwrap().to_owned());
+    let none_waiting = |w: &World, what: &str| {
+        assert_eq!(w.bathys(&["consent", "list"]).out, "No consent request is waiting.\n", "{what}");
+    };
+    let refused = |w: &World, file: &str, args: &[&str], why: &str| -> Run {
+        let mut argv = vec!["--yes", "install", "--file", file];
+        argv.extend_from_slice(args);
+        let r = w.bathys(&argv);
+        assert_eq!(r.code, 4, "{args:?}: {r:?}\n--- hostd ---\n{}", w.log());
+        assert!(r.err.contains(why), "{args:?}: wanted {why:?} in {r:?}");
+        none_waiting(w, &format!("{args:?} declined its request"));
+        r
+    };
+
+    // The permission list: one missing, one extra, an unknown name, none, or no list at all.
+    let pin = ["--accept-sha256", sha.as_str()];
+    for (list, why) in [
+        ("storage,network", "not in --accept-permissions: notifications"),
+        ("storage,network,notifications,clipboard.write", "not requested: clipboard.write"),
+        ("storage,network,bogus", "`bogus` is not a permission"),
+        ("none", "different permission set"),
+    ] {
+        refused(&w, &pkg, &["--accept-permissions", list, pin[0], pin[1]], why);
+    }
+    refused(&w, &pkg, &pin, "--yes needs --accept-permissions");
+    assert!(w.plugins().is_empty());
+
+    // The pins: none, another package's checksum, a malformed one, a digest one character off;
+    // and every pin given must match, also next to a right one.
+    let d = digest_of(&refused(&w, &pkg, &["--accept-permissions", PERMS], "--accept-consent").out);
+    let mut off = d.clone();
+    let last = if off.ends_with('0') { '1' } else { '0' };
+    off.replace_range(63.., &last.to_string());
+    refused(&w, &pkg, &["--accept-permissions", PERMS, "--accept-sha256", &sha2], "does not match --accept-sha256");
+    refused(&w, &pkg, &["--accept-permissions", PERMS, "--accept-sha256", "zz"], "does not match --accept-sha256");
+    refused(&w, &pkg, &["--accept-permissions", PERMS, "--accept-consent", &off], "differs");
+    refused(&w, &pkg, &["--accept-permissions", PERMS, "--accept-consent", &d, "--accept-sha256", &sha2], "SHA-256");
+    refused(&w, &pkg, &["--accept-permissions", PERMS, "--accept-consent", &off, "--accept-sha256", &sha], "differs");
+    assert!(w.plugins().is_empty(), "nothing was installed");
+
+    // The digest alone pins the request (in any case, the list in any order).
+    let t0 = Instant::now();
+    let r = w.bathys(&[
+        "--yes",
+        "install",
+        "--file",
+        &pkg,
+        "--accept-permissions",
+        "notifications,storage,network",
+        "--accept-consent",
+        &d.to_uppercase(),
+    ]);
+    assert_eq!(r.code, 0, "{r:?}\n--- hostd ---\n{}", w.log());
+    assert!(t0.elapsed() >= Duration::from_secs(1), "the answer waited for the input delay");
+    assert_eq!(w.plugins()[0]["version"], "1.0.0");
+
+    // An update pinned with the digest of the request a script reviewed for 1.0.0: declined.
+    refused(&w, &pkg2, &["--accept-permissions", "storage,network", "--accept-consent", &d], "differs");
+    assert_eq!(w.plugins()[0]["version"], "1.0.0", "the update was declined");
+
+    // `consent answer`: a refusal leaves the request pending; the right pins answer it.
+    let (code, _) = w.on_pty(&["install", "--file", &pkg2], &[("Input is ignored for one second.", "<KILL>")]);
+    assert_eq!(code, -9);
+    let v = w.bathys(&["--json", "consent", "list"]).json();
+    assert_eq!(v.as_array().map(Vec::len), Some(1), "{v}");
+    let cid = v[0]["consentId"].as_str().unwrap().to_owned();
+    assert_eq!(v[0]["sha256"].as_str(), Some(sha2.as_str()), "{v}");
+    for (list, sha_pin, why) in [
+        ("storage,network", sha.as_str(), "does not match --accept-sha256"),
+        (PERMS, sha2.as_str(), "not requested: notifications"),
+    ] {
+        let r =
+            w.bathys(&["consent", "answer", &cid, "--yes", "--accept-permissions", list, "--accept-sha256", sha_pin]);
+        assert_eq!(r.code, 4, "{r:?}");
+        assert!(r.err.contains(why) && r.err.contains("stays pending"), "{r:?}");
+        let v = w.bathys(&["--json", "consent", "list"]).json();
+        assert_eq!(v[0]["consentId"].as_str(), Some(cid.as_str()), "still pending: {v}");
+    }
+    let r = w.bathys(&[
+        "consent",
+        "answer",
+        &cid,
+        "--yes",
+        "--accept-permissions",
+        "storage,network",
+        "--accept-sha256",
+        &sha2,
+    ]);
+    assert_eq!(r.code, 0, "{r:?}\n--- hostd ---\n{}", w.log());
+    assert_eq!(w.plugins()[0]["version"], "1.0.1");
+    none_waiting(&w, "answered");
+
+    // A rollback pinned with a digest one character off is declined: 1.0.1 stays.
+    let r = w.bathys(&["plugins", "rollback", ID, "--yes", "--accept-permissions", PERMS, "--accept-consent", &off]);
+    assert_eq!(r.code, 4, "{r:?}\n--- hostd ---\n{}", w.log());
+    assert!(r.err.contains("differs"), "{r:?}");
+    none_waiting(&w, "the rollback's request was declined");
+    assert_eq!(w.plugins()[0]["version"], "1.0.1");
+    w.stop();
+}
+
+/// The other commands against the real hostd: `l3 add` only in developer mode (hostd's answer
+/// while it runs, its `state.json` while it is stopped), `plugins settings` on a plugin with
+/// settings (a slider below zero needs no `--`), and `consent decline`.
+#[test]
+fn other_commands_against_the_real_hostd() {
+    let Some(mut w) = World::new() else { return };
+    let pack = |name: &str, id: &str| {
+        let p = w.root.join(name);
+        let v = json!({"schema": "bathysphere.l3-anchors/1", "id": id, "version": 7,
+                       "appliesTo": {"bundler": "webpack", "minClstamp": "100"}, "lookups": {}});
+        std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+        chmod(&p, 0o644);
+        p
+    };
+    let (p1, p2) = (pack("pack1.json", "e2e-pack"), pack("pack2.json", "e2e-pack-two"));
+    let l3 = w.home.join("data/l3");
+    let r = w.bathys(&["l3", "add", p1.to_str().unwrap()]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("developer mode"), "{r:?}");
+    assert!(!l3.exists(), "nothing written");
+    assert_eq!(w.bathys(&["settings", "set", "developerMode", "on"]).code, 0);
+    let r = w.bathys(&["l3", "add", p1.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.contains("e2e-pack@7 (webpack)"), "{}", r.out);
+    assert_eq!(std::fs::read(l3.join("e2e-pack.json")).unwrap(), std::fs::read(&p1).unwrap());
+    let bad = w.root.join("bad.json");
+    std::fs::write(&bad, br#"{"schema": "bathysphere.l3-datapack/1", "id": "x", "version": 1, "appliesTo": {}}"#)
+        .unwrap();
+    chmod(&bad, 0o644);
+    let r = w.bathys(&["l3", "add", bad.to_str().unwrap()]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(r.err.contains("is not an anchor pack hostd loads"), "{r:?}");
+    // hostd stopped: the CLI reads the state.json hostd wrote.
+    w.stop();
+    let r = w.bathys(&["l3", "add", p2.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(l3.join("e2e-pack-two.json").is_file());
+    w.start();
+    assert_eq!(w.bathys(&["settings", "set", "developerMode", "off"]).code, 0);
+    w.stop();
+    std::fs::remove_file(l3.join("e2e-pack-two.json")).unwrap();
+    let r = w.bathys(&["l3", "add", p2.to_str().unwrap()]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(!l3.join("e2e-pack-two.json").exists());
+    w.start();
+    assert_eq!(w.bathys(&["settings", "set", "developerMode", "on"]).code, 0);
+
+    // plugins settings.
+    let (bpk, sha) = w.package_with("1.0.0", &["storage", "network"], |m| {
+        m["settings"] = json!([
+            {"type": "toggle", "key": "sync", "label": "Sync", "default": false},
+            {"type": "slider", "key": "level", "label": "Level", "min": -10, "max": 10, "step": 1, "default": 0},
+            {"type": "select", "key": "mode", "label": "Mode", "default": "dark",
+             "options": [{"value": "dark", "label": "Dark"}, {"value": "light", "label": "Light"}]},
+            {"type": "text", "key": "note", "label": "Note", "default": ""}
+        ]);
+    });
+    let r = w.bathys(&[
+        "--yes",
+        "install",
+        "--file",
+        bpk.to_str().unwrap(),
+        "--accept-permissions",
+        "storage,network",
+        "--accept-sha256",
+        &sha,
+    ]);
+    assert_eq!(r.code, 0, "{r:?}\n--- hostd ---\n{}", w.log());
+    let r = w.bathys(&["--json", "plugins", "settings", ID]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(r.json(), json!({"sync": false, "level": 0, "mode": "dark", "note": ""}), "the defaults");
+    for (key, raw) in [("sync", "on"), ("level", "-5"), ("mode", "light"), ("note", "hello there")] {
+        let r = w.bathys(&["plugins", "settings", ID, key, raw]);
+        assert_eq!(r.code, 0, "{key} {raw}: {r:?}\n--- hostd ---\n{}", w.log());
+    }
+    assert_eq!(w.bathys(&["plugins", "settings", ID, "level"]).out, "-5\n");
+    for (key, raw) in
+        [("level", "11"), ("level", "-11"), ("level", "x"), ("mode", "pink"), ("sync", "maybe"), ("nope", "1")]
+    {
+        let r = w.bathys(&["plugins", "settings", ID, key, raw]);
+        assert_eq!(r.code, 2, "{key} {raw}: {r:?}");
+    }
+    assert_eq!(
+        w.bathys(&["--json", "plugins", "settings", ID]).json(),
+        json!({"sync": true, "level": -5, "mode": "light", "note": "hello there"}),
+        "hostd kept the values"
+    );
+
+    // consent decline, and ids that are not waiting.
+    let (bpk2, _) = w.package("1.0.1", &["storage", "network", "notifications"]);
+    let (code, _) =
+        w.on_pty(&["install", "--file", bpk2.to_str().unwrap()], &[("Input is ignored for one second.", "<KILL>")]);
+    assert_eq!(code, -9);
+    let v = w.bathys(&["--json", "consent", "list"]).json();
+    let cid = v[0]["consentId"].as_str().unwrap().to_owned();
+    let r = w.bathys(&["consent", "decline", &cid]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(w.bathys(&["consent", "list"]).out, "No consent request is waiting.\n");
+    assert_eq!(w.plugins()[0]["version"], "1.0.0");
+    assert_eq!(w.bathys(&["consent", "answer", &cid, "--yes"]).code, 1, "no longer waiting");
+    assert_eq!(w.bathys(&["consent", "decline", "not an id"]).code, 2);
     w.stop();
 }
