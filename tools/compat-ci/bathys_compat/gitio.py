@@ -13,11 +13,25 @@ import os
 import subprocess
 from dataclasses import dataclass
 from typing import Iterable, Iterator
+import datetime as _dt
 
 # Hardening for plumbing calls on a clone we did not create: never run an fsmonitor
 # hook, never page, never prompt for credentials.
 _GIT_BASE = ["git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "--no-pager"]
 
+
+
+def normalize_iso_date(s: str) -> str:
+    """Canonical form of a strict ISO 8601 date from git (%aI).
+
+    git releases disagree on UTC: older ones print "+00:00", newer ones "Z". Reports and
+    contract.json must not depend on the git version, so both become "+00:00". The offset
+    of other time zones is kept. Unparseable input is returned unchanged.
+    """
+    try:
+        return _dt.datetime.fromisoformat(s.replace("Z", "+00:00") if s.endswith("Z") else s).isoformat()
+    except ValueError:
+        return s
 
 class GitError(RuntimeError):
     """A git command failed or the repository is not usable."""
@@ -81,7 +95,7 @@ class GitRepo:
         return out or None
 
     def commit_date(self, commit: str) -> str:
-        return self.run_text("log", "-1", "--format=%aI", commit, "--").strip()
+        return normalize_iso_date(self.run_text("log", "-1", "--format=%aI", commit, "--").strip())
 
     def shallow_boundary(self) -> set[str]:
         """Commits at the shallow boundary: their diff against a parent is unknown."""
@@ -114,7 +128,7 @@ class GitRepo:
         for line in self.run_text(*args).splitlines():
             parts = line.split()
             if len(parts) == 2:
-                res.append((parts[0], parts[1]))
+                res.append((parts[0], normalize_iso_date(parts[1])))
         return res
 
     def ls_tree(self, commit: str, path: str) -> list[TreeEntry]:

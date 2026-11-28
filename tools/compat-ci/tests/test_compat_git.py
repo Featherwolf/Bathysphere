@@ -157,3 +157,12 @@ def test_cli_fetch_builds(remote, tmp_path, capsys):
 def test_not_a_repo(tmp_path):
     with pytest.raises(GitError):
         GitRepo(str(tmp_path))
+
+
+def test_normalize_iso_date_is_independent_of_git_version():
+    from bathys_compat.gitio import normalize_iso_date
+    # git 2.43 prints "+00:00" for UTC, git 2.56 prints "Z"; both must give the same string.
+    assert normalize_iso_date("2026-01-12T00:00:00Z") == "2026-01-12T00:00:00+00:00"
+    assert normalize_iso_date("2026-01-12T00:00:00+00:00") == "2026-01-12T00:00:00+00:00"
+    assert normalize_iso_date("2026-01-12T09:30:00-08:00") == "2026-01-12T09:30:00-08:00"
+    assert normalize_iso_date("not a date") == "not a date"
