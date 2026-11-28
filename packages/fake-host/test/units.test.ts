@@ -229,8 +229,10 @@ describe("§7.2 host-internal names", () => {
   });
 
   test("plugins cannot name them", () => {
-    assert.equal(methodNever("User.RegisterForPrepareForSystemSuspendProgress"), "host-internal; plugins cannot name it");
-    assert.equal(methodNever("User.RegisterForResumeSuspendedGamesProgress"), "host-internal; plugins cannot name it");
+    // bathys_proto `method_never` checks the `User.*` write rule first.
+    assert.equal(methodNever("User.RegisterForPrepareForSystemSuspendProgress"), "writes in `User.*` are never callable");
+    assert.equal(methodNever("Apps.RegisterForAppDetails"), "host-internal; plugins cannot name it");
+    assert.equal(methodNever("GameSessions.RegisterForAppLifetimeNotifications"), "host-internal; plugins cannot name it");
     assert.equal(methodNever("System.RegisterForOnSuspendRequest"), "System power, format and reboot methods are never callable");
     assert.equal(memberNever("SteamUIStore", "MainRunningAppID"), "host-internal; plugins cannot name it");
     assert.equal(memberNever("g_PopupManager", "window.location.pathname"), "host-internal; plugins cannot name it");
