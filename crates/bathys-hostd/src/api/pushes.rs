@@ -4,7 +4,7 @@
 //! | event | push |
 //! |---|---|
 //! | `PluginsChanged`, `PluginStateChanged`, `ShimCallsSuspended` | `plugins.changed {}` |
-//! | `HealthChanged`, `SettingChanged` (renderers re-read settings with health) | `health.changed {}` |
+//! | `HealthChanged` (also the media worker's state), `SettingChanged` (renderers re-read settings with health), `FocusChanged` (`health.focusAppid`) | `health.changed {}` |
 //! | `HardwareStateChanged {knob}` | `hardware.changed {knob}` |
 //!
 //! `plugins.changed` and `health.changed` carry no data, so a burst is coalesced into one push
@@ -48,7 +48,7 @@ pub async fn run(state: Arc<ApiState>, mut stop: watch::Receiver<bool>) {
                 match e {
                     Some(Received::Event(ev)) => match ev {
                         Event::PluginsChanged | Event::PluginStateChanged { .. } | Event::ShimCallsSuspended { .. } => plugins = true,
-                        Event::HealthChanged | Event::SettingChanged { .. } => health = true,
+                        Event::HealthChanged | Event::SettingChanged { .. } | Event::FocusChanged { .. } => health = true,
                         Event::HardwareStateChanged { knob } => {
                             knobs.insert(knob);
                         }

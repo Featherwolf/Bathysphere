@@ -340,8 +340,8 @@ pub async fn health(state: &ApiState) -> Health {
         web: WebHealth { bound: state.tcp.loopback().is_some() },
         l3: steam.l3,
         safe_mode: ctx.safe_mode().on(),
-        focus_appid: None,
-        media: None,
+        focus_appid: svc.steam.focus_ctx().appid,
+        media: Some(svc.media.health()),
     }
 }
 

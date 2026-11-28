@@ -254,6 +254,11 @@ pub trait Media: Send + Sync {
     /// Re-encode raw image bytes (≤ 10 MiB) that hostd read itself (artwork, §5.3
     /// `steam.artwork.set`). Errors: `EQUOTA`, `EINVAL` (refused), `ENOTSUP` (no media worker).
     async fn reencode(&self, bytes: Vec<u8>, want: ImageWant) -> RpcResult<EncodedImage>;
+
+    /// `health.media` (§8.2): the worker's state (`idle` until the first image and after an
+    /// idle stop, `running`, `unavailable` with the reason) and the images re-encoded, refused
+    /// or failed, and timed out since hostd started. A change of state sends `health.changed`.
+    fn health(&self) -> bathys_proto::api::MediaHealth;
 }
 
 /// What [`build`] returns.

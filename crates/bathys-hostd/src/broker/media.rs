@@ -41,6 +41,7 @@ use tokio::sync::{oneshot, Semaphore};
 use tokio::time::Instant;
 
 use bathys_media::client::{Encoded, MediaConfig, MediaError, MediaWorker};
+use bathys_proto::api::{MediaHealth, MediaState};
 use bathys_media::frame::{Format, Request};
 use bathys_proto::manifest::MediaGroups;
 use bathys_proto::paths::Paths;
@@ -128,6 +129,41 @@ pub struct HostMedia {
     groups: MediaGroups,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     admission: Mutex<Admission>,
+    health: Arc<Mutex<HealthCell>>,
+}
+
+/// What `health.media` is built from (§8.2): the worker thread's outcome and hostd's counters
+/// since it started.
+#[derive(Default)]
+struct HealthCell {
+    /// The worker, once the thread has made it (status is read from other threads).
+    worker: Option<Arc<MediaWorker>>,
+    /// Why the worker cannot run (the thread refused every request).
+    refused: Option<String>,
+    images: u64,
+    errors: u64,
+    timeouts: u64,
+    /// The state last reported, so a change sends `health.changed`.
+    last: Option<MediaState>,
+}
+
+impl HealthCell {
+    fn snapshot(&self, enabled: bool) -> MediaHealth {
+        let (state, reason) = if !enabled {
+            (MediaState::Unavailable, Some("no media worker is configured".to_owned()))
+        } else if let Some(why) = &self.refused {
+            (MediaState::Unavailable, Some(why.clone()))
+        } else {
+            match self.worker.as_ref().map(|w| w.status()) {
+                Some(st) if st.paused_for.is_some() => {
+                    (MediaState::Unavailable, Some("paused after repeated crashes".to_owned()))
+                }
+                Some(st) if st.running => (MediaState::Running, None),
+                _ => (MediaState::Idle, None),
+            }
+        };
+        MediaHealth { state, reason, images: self.images, errors: self.errors, timeouts: self.timeouts }
+    }
 }
 
 impl fmt::Debug for HostMedia {
@@ -159,9 +195,16 @@ fn encoded(e: Encoded) -> EncodedImage {
 }
 
 /// The worker thread: decides isolation once, then serves every request in order.
-fn worker_thread(settings: MediaSettings, cache_root: PathBuf, uid: u32, rx: mpsc::Receiver<Job>) {
+fn worker_thread(
+    settings: MediaSettings,
+    cache_root: PathBuf,
+    uid: u32,
+    rx: mpsc::Receiver<Job>,
+    health: Arc<Mutex<HealthCell>>,
+) {
     let refuse = |rx: mpsc::Receiver<Job>, why: String| {
         tracing::error!(why = %why, "the media worker cannot run; images draw placeholders");
+        health.lock().unwrap_or_else(|p| p.into_inner()).refused = Some(why.clone());
         while let Ok(job) = rx.recv() {
             let _ = job.reply.send(Err(MediaError::Spawn(why.clone())));
         }
@@ -191,9 +234,10 @@ fn worker_thread(settings: MediaSettings, cache_root: PathBuf, uid: u32, rx: mps
     }
     cfg.on_stderr = Some(Arc::new(|line: &str| tracing::debug!(line, "media worker")));
     let worker = match MediaWorker::new(cfg) {
-        Ok(w) => w,
+        Ok(w) => Arc::new(w),
         Err(e) => return refuse(rx, e.to_string()),
     };
+    health.lock().unwrap_or_else(|p| p.into_inner()).worker = Some(worker.clone());
     while let Ok(job) = rx.recv() {
         let _ = job.reply.send(worker.request(&job.bytes, job.want));
     }
@@ -217,6 +261,26 @@ impl HostMedia {
             groups: MediaGroups::builtin(),
             jobs: Mutex::new(None),
             admission: Mutex::new(Admission::default()),
+            health: Arc::new(Mutex::new(HealthCell::default())),
+        }
+    }
+
+    /// Count one re-encoding outcome and send `health.changed` when the worker's state changed.
+    fn note(&self, r: &Result<Encoded, MediaError>) {
+        let health = {
+            let mut h = self.health.lock().unwrap_or_else(|p| p.into_inner());
+            match r {
+                Ok(_) => h.images += 1,
+                Err(MediaError::Timeout(_)) => h.timeouts += 1,
+                Err(_) => h.errors += 1,
+            }
+            let now = h.snapshot(self.settings.enabled);
+            (h.last.replace(now.state) != Some(now.state)).then_some(())
+        };
+        if health.is_some() {
+            if let Ok(sh) = self.shared() {
+                sh.ctx.emit(crate::events::Event::HealthChanged);
+            }
         }
     }
 
@@ -230,6 +294,7 @@ impl HostMedia {
             return Err(rpc_err(ErrorCode::Enotsup, "the media worker is not available"));
         }
         if bytes.len() > MAX_IMAGE_BYTES {
+            self.note(&Err(MediaError::InputTooLarge(bytes.len())));
             return Err(rpc_err(ErrorCode::Equota, "the image is over 10 MiB"));
         }
         let (reply, rx) = oneshot::channel();
@@ -239,9 +304,10 @@ impl HostMedia {
             if jobs.is_none() {
                 let (tx, jrx) = mpsc::channel();
                 let (settings, root, uid) = (self.settings.clone(), self.paths.cache_dir.clone(), self.uid);
+                let health = self.health.clone();
                 std::thread::Builder::new()
                     .name("bathys-media-client".into())
-                    .spawn(move || worker_thread(settings, root, uid, jrx))
+                    .spawn(move || worker_thread(settings, root, uid, jrx, health))
                     .map_err(|e| internal(format!("cannot start the media thread: {e}")))?;
                 *jobs = Some(tx);
             }
@@ -251,10 +317,9 @@ impl HostMedia {
                 return Err(rpc_err(ErrorCode::Enotsup, "the media worker is not available"));
             }
         }
-        rx.await
-            .map_err(|_| rpc_err(ErrorCode::Enotsup, "the media worker is not available"))?
-            .map(encoded)
-            .map_err(media_err)
+        let r = rx.await.map_err(|_| rpc_err(ErrorCode::Enotsup, "the media worker is not available"))?;
+        self.note(&r);
+        r.map(encoded).map_err(media_err)
     }
 
     fn classify(reference: &str) -> RpcResult<Source> {
@@ -569,6 +634,10 @@ impl Media for HostMedia {
 
     async fn reencode(&self, bytes: Vec<u8>, want: ImageWant) -> RpcResult<EncodedImage> {
         self.encode(bytes, want).await
+    }
+
+    fn health(&self) -> MediaHealth {
+        self.health.lock().unwrap_or_else(|p| p.into_inner()).snapshot(self.settings.enabled)
     }
 }
 
