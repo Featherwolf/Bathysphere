@@ -17,13 +17,13 @@
 //! 5. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
 //!    `caps::IN_FLIGHT_LIMITS`, counted (`ERATE`; `ui.refresh` per surface instance); a call
 //!    refused here keeps its activation;
-//! 5a. the activation is consumed (`EPERM` if another call took it in between);
-//! 6. [`route`]: core methods here; `steam.*`, `fs.home.*`, `fs.system.*`,
+//! 6. the activation is consumed (`EPERM` if another call took it in between);
+//! 7. [`route`]: core methods here; `steam.*`, `fs.home.*`, `fs.system.*`,
 //!    `session.env.read`, `systemd.user.units` → [`crate::steam::SteamService::call`];
 //!    `system.*`, `display.look.*` → [`crate::hardware::Hardware::call`];
-//! 7. `rpc::broker::normalize_result`: a result of the wrong shape never reaches the plugin
+//! 8. `rpc::broker::normalize_result`: a result of the wrong shape never reaches the plugin
 //!    (`EINTERNAL`);
-//! 8. log `{method, plugin, ms, code}` at debug — never params, results, or secret values (§4);
+//! 9. log `{method, plugin, ms, code}` at debug — never params, results, or secret values (§4);
 //!    an unknown method name is logged as `(unknown)`, never as the plugin's text.
 //!
 //! Core methods (M2 files): `plugin.info`, `settings.get`, `events.subscribe`
