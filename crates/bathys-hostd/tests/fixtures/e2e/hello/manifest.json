@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.e2e.hello",
+  "name": "E2E Hello",
+  "version": "1.0.0",
+  "description": "End-to-end test plugin for bathys-hostd: a counter kept in storage, a fetch, a toast and a runaway loop.",
+  "authors": ["Featherwolf"],
+  "license": "GPL-2.0-or-later",
+  "api": "^1.1",
+  "main": "main.js",
+  "categories": ["testing"],
+  "contributes": { "panels": [{ "id": "main", "title": "E2E Hello" }] },
+  "permissions": ["storage", "network", "notifications"],
+  "network": [{ "host": "api.example.com", "reason": "Fetch a greeting for the end-to-end test" }]
+}

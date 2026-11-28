@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.e2e.hostile",
+  "name": "E2E Hostile",
+  "version": "1.0.0",
+  "description": "End-to-end test plugin for bathys-hostd that misbehaves: undeclared methods and hosts, oversized trees, floods.",
+  "authors": ["Featherwolf"],
+  "license": "GPL-2.0-or-later",
+  "api": "^1.1",
+  "main": "main.js",
+  "contributes": { "panels": [{ "id": "main", "title": "E2E Hostile" }] },
+  "permissions": ["storage", "network", "notifications"],
+  "network": ["api.example.com"]
+}

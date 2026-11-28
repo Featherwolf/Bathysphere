@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.e2e.steamapp",
+  "name": "E2E Running Game",
+  "version": "1.0.0",
+  "description": "End-to-end test plugin for bathys-hostd: shows the running game, which comes from the L2 shim when it is healthy.",
+  "authors": ["Featherwolf"],
+  "license": "GPL-2.0-or-later",
+  "api": "^1.1",
+  "main": "main.js",
+  "contributes": { "panels": [{ "id": "main", "title": "Running game" }] },
+  "permissions": ["steam.apps.read"],
+  "events": ["app.started"]
+}

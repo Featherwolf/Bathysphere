@@ -1,0 +1,1190 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Surface instances, modals and tree delivery (§5.2 "Surface instances", §5.3 modals and host
+//! dialogs, §6.2 handler ids, §8.2 connection-bound ops).
+//!
+//! - One instance per (plugin, surface, id) for panels and Quick Access tabs and per (plugin,
+//!   surface, id, appid) for game-page sections, with an `inst` that is never reused within a
+//!   hostd run. `render` is sent when the first connection opens it; later openers join and get
+//!   the latest tree; `surface.closed` is sent after the last connection closed it or went away.
+//! - Each connection showing an instance (or the modal) has its own newest and previous delivered
+//!   tree, which `ui.event` handlers, `ui.setting` keys and `link.open` hrefs are checked against.
+//! - Trees are pushed at most 10 per second per instance to Home, the overlay and web clients and
+//!   4 per second to shim-l3; a newer tree replaces one still queued (latest wins). A tree is
+//!   converted for delivery only when it is about to be sent.
+//! - One modal per plugin (`m:<n>`), shown on the parent's most recent connection; closing the
+//!   parent closes it.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, OnceLock};
+
+use serde_json::Value;
+use tokio::sync::watch;
+use tokio::time::{Duration, Instant};
+
+use bathys_proto::api::{
+    push_names, CommandRunParams, LinkOpenParams, MenuRunParams, ModalClosedPush, ModalOpenPush, Push,
+    SurfaceCloseParams, SurfaceOpenParams, SurfaceOpenResult, SurfaceTreePush, UiEventParams, UiSettingParams,
+};
+use bathys_proto::rpc::broker::Opened;
+use bathys_proto::rpc::{
+    CommandParams, Invoke, LogLevel, MenuParams, RenderParams, SurfaceClosedParams, UiEventParams as InvokeUiEvent,
+    SHIM_TREES_PER_SECOND, TREES_PER_SECOND,
+};
+use bathys_proto::ui::NodeType;
+
+use super::deliver::{deliver, status_card, DeliverCtx, Delivered, HandlerInfo};
+use super::lifecycle::{Core, Slot, StartPolicy};
+use super::run::InvokeFail;
+use super::DialogTarget;
+use crate::broker::UserActivation;
+use crate::types::{
+    rpc_err, AppId, ConnId, ErrorCode, FocusCtx, Permission, PluginCtx, PluginId, RenderCtx, RpcResult, RunId, Surface,
+    SurfaceKey, SurfaceKind, SurfaceRef,
+};
+
+/// What a tree belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// A surface instance.
+    Inst(u64),
+    /// The modal (by id).
+    Modal(String),
+}
+
+/// Rate class of a connection (§5.2: 10 trees/s, 4 to shim-l3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Home, the overlay, web clients.
+    Normal = 0,
+    /// shim-l3.
+    Shim = 1,
+}
+
+impl Class {
+    fn per_second(self) -> usize {
+        match self {
+            Class::Normal => TREES_PER_SECOND as usize,
+            Class::Shim => SHIM_TREES_PER_SECOND as usize,
+        }
+    }
+}
+
+/// What the supervisor keeps about a connection showing something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnMeta {
+    /// Rate class and delivered form.
+    pub class: Class,
+    /// Home or the overlay (hardware confirms).
+    pub home_or_overlay: bool,
+}
+
+/// The newest and previous tree delivered to one connection.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    /// Newest.
+    pub newest: Option<Arc<Delivered>>,
+    /// The one before.
+    pub previous: Option<Arc<Delivered>>,
+}
+
+impl View {
+    fn push(&mut self, d: Arc<Delivered>) {
+        self.previous = self.newest.replace(d);
+    }
+
+    fn both(&self) -> impl Iterator<Item = &Arc<Delivered>> {
+        self.newest.iter().chain(self.previous.iter())
+    }
+}
+
+/// A tree waiting to be delivered (converted once, on first use).
+pub struct Pending {
+    seq: u64,
+    raw: Option<Value>,
+    plugin: Option<Arc<PluginCtx>>,
+    locale: String,
+    delivered: OnceLock<Arc<Delivered>>,
+}
+
+impl Pending {
+    /// A host-written tree (already delivered form).
+    pub fn host(seq: u64, d: Delivered) -> Pending {
+        let cell = OnceLock::new();
+        let _ = cell.set(Arc::new(d));
+        Pending { seq, raw: None, plugin: None, locale: String::new(), delivered: cell }
+    }
+
+    /// A plugin tree.
+    pub fn plugin(seq: u64, raw: Value, plugin: Arc<PluginCtx>, locale: String) -> Pending {
+        Pending { seq, raw: Some(raw), plugin: Some(plugin), locale, delivered: OnceLock::new() }
+    }
+}
+
+/// Connections showing an instance or a modal, and their trees.
+#[derive(Default)]
+pub struct Shown {
+    /// Connections and what they are.
+    pub conns: BTreeMap<ConnId, ConnMeta>,
+    /// Their delivered trees.
+    pub views: HashMap<ConnId, View>,
+    /// The latest tree the plugin sent (for joiners).
+    pub latest: Option<Arc<Pending>>,
+    pushers: [Option<watch::Sender<Option<Arc<Pending>>>>; 2],
+    /// Collapsible section open state by key (§6.2).
+    pub sections: HashMap<String, bool>,
+}
+
+impl Shown {
+    fn with(conn: ConnId, meta: ConnMeta) -> Shown {
+        let mut s = Shown::default();
+        s.conns.insert(conn, meta);
+        s
+    }
+
+    fn handler(&self, conn: ConnId, h: u64) -> Option<HandlerInfo> {
+        self.views.get(&conn)?.both().find_map(|d| d.handlers.get(&h).cloned())
+    }
+}
+
+/// One surface instance.
+pub struct Instance {
+    /// `inst`.
+    pub inst: u64,
+    /// Kind.
+    pub kind: SurfaceKind,
+    /// Contribution id.
+    pub id: String,
+    /// The app of a game-page section.
+    pub appid: Option<AppId>,
+    /// The ctx of its latest `render`.
+    pub ctx: RenderCtx,
+    /// Who shows it.
+    pub shown: Shown,
+    /// The first render is in progress: openers that join wait for this. Trees the plugin
+    /// pushes meanwhile are older than the render's reply and are dropped.
+    pub opening: Option<watch::Sender<Option<RpcResult<()>>>>,
+}
+
+/// The plugin's modal.
+pub struct Modal {
+    /// `m:<n>`.
+    pub id: String,
+    /// The run that opened it.
+    pub run: RunId,
+    /// Parent instance.
+    pub parent: u64,
+    /// Parent kind.
+    pub parent_kind: SurfaceKind,
+    /// Parent contribution id.
+    pub parent_id: String,
+    /// The connection it is shown on.
+    pub conn: ConnId,
+    /// Its tree.
+    pub shown: Shown,
+}
+
+fn not_open() -> crate::types::RpcError {
+    rpc_err(ErrorCode::Eperm, "this connection does not have that surface open")
+}
+
+fn shown_mut<'a>(slot: &'a mut Slot, t: &Target) -> Option<&'a mut Shown> {
+    match t {
+        Target::Inst(i) => slot.instances.get_mut(i).map(|x| &mut x.shown),
+        Target::Modal(id) => slot.modal.as_mut().filter(|m| m.id == *id).map(|m| &mut m.shown),
+    }
+}
+
+/// Which instance or modal an op names, if `conn` shows it.
+fn bound_target(slot: &Slot, conn: ConnId, surface: Surface, id: &str, inst: Option<u64>) -> Option<Target> {
+    if surface.is_modal() {
+        return slot.modal.as_ref().filter(|m| m.id == id && m.conn == conn).map(|m| Target::Modal(m.id.clone()));
+    }
+    let i = slot.instances.get(&inst?)?;
+    (Some(i.kind) == surface.kind() && i.id == id && i.opening.is_none() && i.shown.conns.contains_key(&conn))
+        .then_some(Target::Inst(i.inst))
+}
+
+fn shown<'a>(slot: &'a Slot, t: &Target) -> Option<&'a Shown> {
+    match t {
+        Target::Inst(i) => slot.instances.get(i).map(|x| &x.shown),
+        Target::Modal(id) => slot.modal.as_ref().filter(|m| m.id == *id).map(|m| &m.shown),
+    }
+}
+
+/// Is `value` of the right type for the handler (§8.2: per node type)?
+fn value_fits(info: &HandlerInfo, v: Option<&Value>) -> bool {
+    match (info.node_type, info.prop) {
+        (_, "onClick" | "actions") => v.is_none(),
+        (_, "onToggle") | (NodeType::Toggle, "onChange") => v.is_some_and(Value::is_boolean),
+        (NodeType::Slider, "onChange") => v.and_then(Value::as_f64).is_some_and(f64::is_finite),
+        (_, "onIndexChange") => v.is_some_and(|x| x.as_u64().is_some()),
+        (_, "onChange" | "onSubmit") => v.is_some_and(Value::is_string),
+        _ => false,
+    }
+}
+
+impl Core {
+    fn conn_meta(&self, conn: ConnId) -> Option<ConnMeta> {
+        let info = self.ctx.clients().info(conn)?;
+        Some(ConnMeta {
+            class: if info.is_shim() { Class::Shim } else { Class::Normal },
+            home_or_overlay: info.is_home_or_overlay(),
+        })
+    }
+
+    /// The plugin context to run with, or why not (safe mode, registry).
+    fn runnable(&self, plugin: &PluginId) -> RpcResult<Arc<PluginCtx>> {
+        if self.ctx.safe_mode().on() {
+            return Err(rpc_err(ErrorCode::Eperm, "Bathysphere is in safe mode: plugins do not run"));
+        }
+        self.ctx.svc().registry.runnable(plugin)
+    }
+
+    fn tree_push(plugin: &PluginId, target: &Target, kind: Option<SurfaceKind>, id: &str, tree: Value) -> Push {
+        let (surface, id, inst) = match target {
+            Target::Inst(i) => (kind.map(Surface::from).unwrap_or(Surface::Panel), id.to_owned(), Some(*i)),
+            Target::Modal(m) => (Surface::Modal, m.clone(), None),
+        };
+        Push::new(push_names::SURFACE_TREE, &SurfaceTreePush { plugin: plugin.clone(), surface, id, inst, tree })
+    }
+
+    fn target_names(slot: &Slot, t: &Target) -> Option<(Option<SurfaceKind>, String)> {
+        match t {
+            Target::Inst(i) => slot.instances.get(i).map(|x| (Some(x.kind), x.id.clone())),
+            Target::Modal(m) => slot.modal.as_ref().filter(|x| x.id == *m).map(|x| (None, x.id.clone())),
+        }
+    }
+
+    /// Make `pending` the target's latest tree and hand it to its pushers (spawned on demand).
+    pub fn publish(
+        self: &Arc<Self>,
+        slot: &mut Slot,
+        plugin: &PluginId,
+        target: Target,
+        pending: Arc<Pending>,
+        _pushes: &mut Vec<(ConnId, Push)>,
+    ) {
+        let Some(sh) = shown_mut(slot, &target) else { return };
+        sh.latest = Some(pending.clone());
+        for class in [Class::Normal, Class::Shim] {
+            if !sh.conns.values().any(|m| m.class == class) {
+                continue;
+            }
+            let idx = class as usize;
+            let alive = sh.pushers[idx].as_ref().is_some_and(|tx| !tx.is_closed());
+            if !alive {
+                let (tx, rx) = watch::channel(None);
+                sh.pushers[idx] = Some(tx);
+                tokio::spawn(self.clone().pusher(plugin.clone(), target.clone(), class, rx));
+            }
+            if let Some(tx) = &sh.pushers[idx] {
+                tx.send_replace(Some(pending.clone()));
+            }
+        }
+    }
+
+    /// One pusher per (target, class): latest wins, at most `class.per_second()` per second.
+    async fn pusher(
+        self: Arc<Self>,
+        plugin: PluginId,
+        target: Target,
+        class: Class,
+        mut rx: watch::Receiver<Option<Arc<Pending>>>,
+    ) {
+        let max = class.per_second();
+        let mut sent: VecDeque<Instant> = VecDeque::new();
+        loop {
+            if rx.changed().await.is_err() {
+                return;
+            }
+            let now = Instant::now();
+            while sent.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1)) {
+                sent.pop_front();
+            }
+            if sent.len() >= max {
+                if let Some(first) = sent.front() {
+                    tokio::time::sleep_until(*first + Duration::from_secs(1)).await;
+                }
+            }
+            let Some(pending) = rx.borrow_and_update().clone() else { continue };
+            if !self.deliver_class(&plugin, &target, class, &pending) {
+                return;
+            }
+            sent.push_back(Instant::now());
+            while sent.len() > max {
+                sent.pop_front();
+            }
+        }
+    }
+
+    /// Convert `pending` (once) with the target's section state.
+    fn materialize(&self, plugin: &PluginId, target: &Target, pending: &Pending) -> Arc<Delivered> {
+        if let Some(d) = pending.delivered.get() {
+            return d.clone();
+        }
+        let (Some(raw), Some(pctx)) = (&pending.raw, &pending.plugin) else {
+            return Arc::new(Delivered::host(Value::Null));
+        };
+        let mut sections = {
+            let mut st = self.lock();
+            st.slots.get_mut(plugin).and_then(|s| shown_mut(s, target)).map(|s| s.sections.clone()).unwrap_or_default()
+        };
+        let formatter = self.formatters.get(&pending.locale);
+        let tree_ctx = pctx.manifest.tree_context();
+        let cx = DeliverCtx {
+            plugin_name: pctx.name(),
+            manifest: &pctx.manifest,
+            tree_ctx: &tree_ctx,
+            formatter: &formatter,
+            groups: &self.groups,
+        };
+        let d = deliver(raw, &cx, &mut sections);
+        if let Some(e) = &d.error {
+            self.host_log(plugin, LogLevel::Warn, &format!("invalid UI tree (error card shown): {e}"));
+        }
+        {
+            let mut st = self.lock();
+            if let Some(sh) = st.slots.get_mut(plugin).and_then(|s| shown_mut(s, target)) {
+                for (k, v) in sections {
+                    sh.sections.entry(k).or_insert(v);
+                }
+            }
+        }
+        let _ = pending.delivered.set(Arc::new(d));
+        pending.delivered.get().cloned().unwrap_or_else(|| Arc::new(Delivered::host(Value::Null)))
+    }
+
+    /// Deliver `pending` to every connection of `class` showing the target; `false` when the
+    /// target is gone.
+    fn deliver_class(&self, plugin: &PluginId, target: &Target, class: Class, pending: &Arc<Pending>) -> bool {
+        let d = self.materialize(plugin, target, pending);
+        let pushes = {
+            let mut st = self.lock();
+            let Some(slot) = st.slots.get_mut(plugin) else { return false };
+            let Some((kind, id)) = Self::target_names(slot, target) else { return false };
+            let Some(sh) = shown_mut(slot, target) else { return false };
+            if sh.latest.as_ref().is_some_and(|l| l.seq > pending.seq) {
+                // Superseded while it was converted: the newer tree follows.
+                return true;
+            }
+            let mut pushes = Vec::new();
+            for (conn, meta) in &sh.conns {
+                if meta.class == class {
+                    sh.views.entry(*conn).or_default().push(d.clone());
+                    pushes.push((
+                        *conn,
+                        Self::tree_push(plugin, target, kind, &id, d.tree_for(class == Class::Shim).clone()),
+                    ));
+                }
+            }
+            pushes
+        };
+        self.send_pushes(pushes);
+        true
+    }
+
+    /// Push `pending` (a host card) to every connection showing an instance, then close every
+    /// instance without `surface.closed` (the sandbox is gone or going).
+    pub fn final_tree_and_close(
+        &self,
+        slot: &mut Slot,
+        plugin: &PluginId,
+        pending: &Arc<Pending>,
+        pushes: &mut Vec<(ConnId, Push)>,
+    ) {
+        let d = pending.delivered.get().cloned();
+        if let Some(d) = d {
+            for i in slot.instances.values() {
+                let t = Target::Inst(i.inst);
+                for (conn, meta) in &i.shown.conns {
+                    pushes.push((
+                        *conn,
+                        Self::tree_push(plugin, &t, Some(i.kind), &i.id, d.tree_for(meta.class == Class::Shim).clone()),
+                    ));
+                }
+            }
+        }
+        for (_, i) in std::mem::take(&mut slot.instances) {
+            if let Some(tx) = i.opening {
+                let _ = tx.send(Some(Err(rpc_err(ErrorCode::Ebusy, "the plugin stopped"))));
+            }
+        }
+        slot.by_key.clear();
+    }
+
+    /// Close the modal without telling the plugin; returns the `modal.closed` push.
+    pub fn take_modal(&self, slot: &mut Slot, plugin: &PluginId) -> Vec<(ConnId, Push)> {
+        match slot.modal.take() {
+            Some(m) => vec![(
+                m.conn,
+                Push::new(push_names::MODAL_CLOSED, &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id }),
+            )],
+            None => Vec::new(),
+        }
+    }
+
+    /// Send `surface.closed` (no reply awaited beyond its timeout; failures logged).
+    fn surface_closed(self: &Arc<Self>, plugin: &PluginId, surface: Surface, id: String, inst: Option<u64>) {
+        let Some(run) = self.lock().slots.get(plugin).and_then(Slot::ready_run) else { return };
+        let inv = Invoke::SurfaceClosed(SurfaceClosedParams { surface, id, inst });
+        if let Ok(p) = run.send_invoke(&inv) {
+            let core = self.clone();
+            let plugin = plugin.clone();
+            let pause = self.pause_check(&plugin);
+            let t = self.config.timing.handler_timeout;
+            tokio::spawn(async move {
+                if let Err(InvokeFail::Rpc(e)) = p.wait(t, Some(pause)).await {
+                    core.host_log(
+                        &plugin,
+                        LogLevel::Warn,
+                        &format!("surface.closed failed: {}: {}", e.code, e.message),
+                    );
+                }
+            });
+        }
+    }
+
+    /// Remove an instance nobody shows any more; returns what to tell the plugin and renderers.
+    fn close_instance(
+        &self,
+        slot: &mut Slot,
+        plugin: &PluginId,
+        inst: u64,
+        closed: &mut Vec<(Surface, String, Option<u64>)>,
+        pushes: &mut Vec<(ConnId, Push)>,
+    ) {
+        let Some(i) = slot.instances.remove(&inst) else { return };
+        slot.by_key.retain(|_, v| *v != inst);
+        if let Some(tx) = i.opening {
+            let _ = tx.send(Some(Err(rpc_err(ErrorCode::Ebusy, "the surface was closed while opening"))));
+        }
+        closed.push((Surface::from(i.kind), i.id.clone(), Some(inst)));
+        if slot.modal.as_ref().is_some_and(|m| m.parent == inst) {
+            if let Some(m) = slot.modal.take() {
+                pushes.push((
+                    m.conn,
+                    Push::new(
+                        push_names::MODAL_CLOSED,
+                        &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() },
+                    ),
+                ));
+                closed.push((Surface::Modal, m.id, None));
+            }
+        }
+    }
+
+    fn after_close(
+        self: &Arc<Self>,
+        plugin: &PluginId,
+        closed: Vec<(Surface, String, Option<u64>)>,
+        pushes: Vec<(ConnId, Push)>,
+        nothing_left: bool,
+    ) {
+        self.send_pushes(pushes);
+        // Modals first: the plugin learns about the modal before its parent.
+        let mut closed = closed;
+        closed.sort_by_key(|(s, _, _)| !s.is_modal());
+        for (s, id, inst) in closed {
+            self.surface_closed(plugin, s, id, inst);
+        }
+        if nothing_left {
+            self.ctx.svc().dialogs.close_for_plugin(plugin);
+        }
+    }
+
+    /// A connection went away: it shows nothing any more.
+    pub fn conn_closed(self: &Arc<Self>, conn: ConnId) {
+        let mut work = Vec::new();
+        {
+            let mut st = self.lock();
+            for (plugin, slot) in st.slots.iter_mut() {
+                slot.recent.retain(|c| *c != conn);
+                let mut closed = Vec::new();
+                let mut pushes = Vec::new();
+                let showed = slot.conn_shows(conn);
+                if !showed {
+                    continue;
+                }
+                if slot.modal.as_ref().is_some_and(|m| m.conn == conn) {
+                    if let Some(m) = slot.modal.take() {
+                        closed.push((Surface::Modal, m.id, None));
+                    }
+                }
+                let insts: Vec<u64> = slot.instances.keys().copied().collect();
+                for inst in insts {
+                    let empty = match slot.instances.get_mut(&inst) {
+                        Some(i) => {
+                            let removed = i.shown.conns.remove(&conn).is_some();
+                            i.shown.views.remove(&conn);
+                            removed && i.shown.conns.is_empty()
+                        }
+                        None => false,
+                    };
+                    if empty {
+                        self.close_instance(slot, plugin, inst, &mut closed, &mut pushes);
+                    }
+                }
+                work.push((plugin.clone(), closed, pushes, !slot.shows_anything()));
+            }
+        }
+        for (plugin, closed, pushes, nothing_left) in work {
+            self.after_close(&plugin, closed, pushes, nothing_left);
+        }
+    }
+
+    /// The focus ctx changed (after the debounce): re-render panels and Quick Access tabs whose
+    /// ctx differs.
+    pub fn focus_changed(self: &Arc<Self>, ctx: FocusCtx) {
+        let mut todo = Vec::new();
+        {
+            let mut st = self.lock();
+            for (plugin, slot) in st.slots.iter_mut() {
+                for i in slot.instances.values_mut() {
+                    if i.kind.has_app_ctx() || i.opening.is_some() || i.ctx == RenderCtx::Focus(ctx) {
+                        continue;
+                    }
+                    i.ctx = RenderCtx::Focus(ctx);
+                    todo.push((plugin.clone(), i.inst));
+                }
+            }
+        }
+        for (plugin, inst) in todo {
+            let core = self.clone();
+            tokio::spawn(async move { core.rerender(&plugin, Target::Inst(inst), false).await });
+        }
+    }
+
+    /// `render` an open instance again and publish the tree (`ui.refresh`, ctx changes, a
+    /// restart after a crash).
+    pub async fn rerender(self: &Arc<Self>, plugin: &PluginId, target: Target, after_restart: bool) {
+        let Target::Inst(inst) = target else { return };
+        let job = {
+            let st = self.lock();
+            st.slots.get(plugin).and_then(|slot| {
+                let run = slot.ready_run()?;
+                let i = slot.instances.get(&inst).filter(|i| i.opening.is_none())?;
+                Some((run, i.kind, i.id.clone(), i.ctx.clone()))
+            })
+        };
+        let Some((run, kind, id, ctx)) = job else { return };
+        let inv = Invoke::Render(RenderParams { surface: kind, id, inst, ctx });
+        let pending = match run.invoke(&inv, self.config.timing.render_timeout, None).await {
+            Ok(tree) => Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()),
+            Err(e) => {
+                let e = e.into_rpc();
+                self.host_log(plugin, LogLevel::Warn, &format!("render failed: {}: {}", e.code, e.message));
+                if !after_restart {
+                    return;
+                }
+                let name = run.plugin.name().to_owned();
+                Pending::host(
+                    self.next_tree_seq(),
+                    status_card(&name, "bad", &format!("{name} could not show this page: {}", e.message)),
+                )
+            }
+        };
+        let mut pushes = Vec::new();
+        let mut st = self.lock();
+        if let Some(slot) = st.slots.get_mut(plugin) {
+            if slot.instances.contains_key(&inst) {
+                self.publish(slot, plugin, Target::Inst(inst), Arc::new(pending), &mut pushes);
+            }
+        }
+        drop(st);
+        self.send_pushes(pushes);
+    }
+
+    /// A `tree` message from `run` (§5.2): dropped unless the instance or modal is open.
+    pub fn on_tree(
+        self: &Arc<Self>,
+        run: &Arc<super::run::RunShared>,
+        surface: Surface,
+        id: String,
+        inst: Option<u64>,
+        tree: Value,
+    ) {
+        let plugin = &run.plugin.id;
+        let mut pushes = Vec::new();
+        let mut st = self.lock();
+        let Some(slot) = st.slots.get_mut(plugin) else { return };
+        if !slot.run.as_ref().is_some_and(|r| Arc::ptr_eq(r, run)) {
+            return;
+        }
+        let target = if surface.is_modal() {
+            match &slot.modal {
+                Some(m) if m.id == id && m.run == run.id => Target::Modal(id),
+                _ => return,
+            }
+        } else {
+            match inst.and_then(|n| slot.instances.get(&n)) {
+                Some(i) if Some(i.kind) == surface.kind() && i.id == id => Target::Inst(i.inst),
+                _ => return,
+            }
+        };
+        if let Target::Inst(n) = &target {
+            if slot.instances.get(n).is_some_and(|i| i.opening.is_some()) {
+                return;
+            }
+        }
+        let pending =
+            Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
+        self.publish(slot, plugin, target, pending, &mut pushes);
+        drop(st);
+        self.send_pushes(pushes);
+    }
+
+    // --- renderer ops ------------------------------------------------------------------------
+
+    /// `surface.open` (§8.2).
+    pub async fn open_surface(self: &Arc<Self>, conn: ConnId, p: &SurfaceOpenParams) -> RpcResult<SurfaceOpenResult> {
+        let pctx = self.runnable(&p.plugin)?;
+        if !pctx.manifest.has_surface(p.surface, &p.id) {
+            return Err(rpc_err(ErrorCode::Enoent, format!("`{}` has no {} `{}`", p.plugin, p.surface.as_str(), p.id)));
+        }
+        let meta = self.conn_meta(conn).ok_or_else(|| rpc_err(ErrorCode::Einval, "connection is gone"))?;
+        let steam = self.ctx.svc().steam.clone();
+        let (ctx, appid) = if p.surface.has_app_ctx() {
+            let appid =
+                p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a game-page section needs `ctx.appid`"))?;
+            (RenderCtx::App(steam.app_ctx(appid).await?), Some(appid))
+        } else {
+            (RenderCtx::Focus(steam.focus_ctx()), None)
+        };
+        let key = SurfaceKey { plugin: p.plugin.clone(), surface: p.surface, id: p.id.clone(), appid };
+        let shim = meta.class == Class::Shim;
+        for _ in 0..4 {
+            let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
+            enum Step {
+                Join(u64, Option<Arc<Pending>>),
+                Wait(watch::Receiver<Option<RpcResult<()>>>),
+                Render(u64),
+            }
+            let step = {
+                let mut st = self.lock();
+                let slot = st.slot(&p.plugin);
+                match slot.by_key.get(&key).copied() {
+                    Some(inst) => match slot.instances.get_mut(&inst) {
+                        Some(i) if i.opening.is_some() => {
+                            Step::Wait(i.opening.as_ref().map(|tx| tx.subscribe()).expect("opening"))
+                        }
+                        Some(i) => {
+                            i.shown.conns.insert(conn, meta);
+                            let latest = i.shown.latest.clone();
+                            slot.touch(conn);
+                            Step::Join(inst, latest)
+                        }
+                        None => {
+                            slot.by_key.remove(&key);
+                            continue;
+                        }
+                    },
+                    None => {
+                        slot.next_inst += 1;
+                        let inst = slot.next_inst;
+                        let (tx, _rx) = watch::channel(None);
+                        slot.instances.insert(
+                            inst,
+                            Instance {
+                                inst,
+                                kind: p.surface,
+                                id: p.id.clone(),
+                                appid,
+                                ctx: ctx.clone(),
+                                shown: Shown::with(conn, meta),
+                                opening: Some(tx),
+                            },
+                        );
+                        slot.by_key.insert(key.clone(), inst);
+                        slot.touch(conn);
+                        Step::Render(inst)
+                    }
+                }
+            };
+            match step {
+                Step::Join(inst, latest) => {
+                    let latest = latest.unwrap_or_else(|| {
+                        let name = pctx.name().to_owned();
+                        Arc::new(Pending::host(
+                            self.next_tree_seq(),
+                            status_card(&name, "neutral", &format!("{name} is loading.")),
+                        ))
+                    });
+                    let d = self.materialize(&p.plugin, &Target::Inst(inst), &latest);
+                    let mut st = self.lock();
+                    if let Some(i) = st.slots.get_mut(&p.plugin).and_then(|s| s.instances.get_mut(&inst)) {
+                        i.shown.views.entry(conn).or_default().push(d.clone());
+                    }
+                    return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
+                }
+                Step::Wait(mut rx) => {
+                    while rx.borrow_and_update().is_none() {
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Step::Render(inst) => {
+                    let inv =
+                        Invoke::Render(RenderParams { surface: p.surface, id: p.id.clone(), inst, ctx: ctx.clone() });
+                    match run.invoke(&inv, self.config.timing.render_timeout, None).await {
+                        Ok(tree) => {
+                            let pending = Arc::new(Pending::plugin(
+                                self.next_tree_seq(),
+                                tree,
+                                run.plugin.clone(),
+                                run.locale.bcp47.clone(),
+                            ));
+                            let d = self.materialize(&p.plugin, &Target::Inst(inst), &pending);
+                            let mut st = self.lock();
+                            let Some(slot) = st.slots.get_mut(&p.plugin) else {
+                                return Err(rpc_err(ErrorCode::Ebusy, "the plugin stopped"));
+                            };
+                            let Some(i) = slot.instances.get_mut(&inst) else {
+                                return Err(rpc_err(ErrorCode::Ebusy, "the surface was closed while opening"));
+                            };
+                            i.shown.views.entry(conn).or_default().push(d.clone());
+                            i.shown.latest = Some(pending);
+                            if let Some(tx) = i.opening.take() {
+                                let _ = tx.send(Some(Ok(())));
+                            }
+                            drop(st);
+                            return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
+                        }
+                        Err(fail) => {
+                            let e = fail.clone().into_rpc();
+                            {
+                                let mut st = self.lock();
+                                let slot = st.slot(&p.plugin);
+                                if let Some(i) = slot.instances.remove(&inst) {
+                                    if let Some(tx) = i.opening {
+                                        let _ = tx.send(Some(Err(e.clone())));
+                                    }
+                                }
+                                slot.by_key.retain(|_, v| *v != inst);
+                            }
+                            match fail {
+                                InvokeFail::Gone { expected: true } => continue,
+                                InvokeFail::Gone { expected: false } => return Err(e),
+                                InvokeFail::Rpc(_) => {
+                                    self.host_log(
+                                        &p.plugin,
+                                        LogLevel::Warn,
+                                        &format!("render failed: {}: {}", e.code, e.message),
+                                    );
+                                    self.surface_closed(&p.plugin, Surface::from(p.surface), p.id.clone(), Some(inst));
+                                    return Err(e);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Err(rpc_err(ErrorCode::Ebusy, "the surface could not be opened; try again"))
+    }
+
+    /// `surface.close` (also `surface: "modal"`, §8.2).
+    pub async fn close_surface(self: &Arc<Self>, conn: ConnId, p: &SurfaceCloseParams) -> RpcResult<()> {
+        let (closed, pushes, nothing_left) = {
+            let mut st = self.lock();
+            let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
+            let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
+            let mut closed = Vec::new();
+            let mut pushes = Vec::new();
+            match target {
+                Target::Modal(_) => {
+                    if let Some(m) = slot.modal.take() {
+                        pushes.push((
+                            m.conn,
+                            Push::new(
+                                push_names::MODAL_CLOSED,
+                                &ModalClosedPush { plugin: p.plugin.clone(), modal_id: m.id.clone() },
+                            ),
+                        ));
+                        closed.push((Surface::Modal, m.id, None));
+                    }
+                }
+                Target::Inst(inst) => {
+                    let empty = slot.instances.get_mut(&inst).is_some_and(|i| {
+                        i.shown.conns.remove(&conn);
+                        i.shown.views.remove(&conn);
+                        i.shown.conns.is_empty()
+                    });
+                    if empty {
+                        self.close_instance(slot, &p.plugin, inst, &mut closed, &mut pushes);
+                    } else if slot.modal.as_ref().is_some_and(|m| m.parent == inst && m.conn == conn) {
+                        // The modal's connection closed its parent: the modal goes too.
+                        if let Some(m) = slot.modal.take() {
+                            pushes.push((
+                                m.conn,
+                                Push::new(
+                                    push_names::MODAL_CLOSED,
+                                    &ModalClosedPush { plugin: p.plugin.clone(), modal_id: m.id.clone() },
+                                ),
+                            ));
+                            closed.push((Surface::Modal, m.id, None));
+                        }
+                    }
+                }
+            }
+            (closed, pushes, !slot.shows_anything())
+        };
+        self.after_close(&p.plugin, closed, pushes, nothing_left);
+        Ok(())
+    }
+
+    /// `ui.event` (§8.2, §6.2).
+    pub async fn ui_event(self: &Arc<Self>, conn: ConnId, p: &UiEventParams) -> RpcResult<()> {
+        let info = {
+            let mut st = self.lock();
+            let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
+            let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
+            let sh = shown(slot, &target).ok_or_else(not_open)?;
+            let info = sh.handler(conn, p.handler.0).ok_or_else(|| {
+                rpc_err(ErrorCode::Einval, "that handler is not in a tree delivered for this surface")
+            })?;
+            if !value_fits(&info, p.value.as_ref()) {
+                return Err(rpc_err(
+                    ErrorCode::Einval,
+                    format!("`value` does not fit a {} `{}` handler", info.node_type, info.prop),
+                ));
+            }
+            if let (Some(k), Some(Value::Bool(open))) = (&info.section_key, &p.value) {
+                if let Some(sh) = shown_mut(slot, &target) {
+                    sh.sections.insert(k.clone(), *open);
+                }
+            }
+            slot.touch(conn);
+            info
+        };
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
+        self.ctx.svc().broker.record_activation(
+            &p.plugin,
+            UserActivation::UiEvent { node_type: info.node_type.as_str().to_owned(), prop: info.prop.to_owned() },
+        );
+        let inv = Invoke::UiEvent(InvokeUiEvent {
+            surface: p.surface,
+            id: p.id.clone(),
+            inst: p.inst,
+            handler: p.handler,
+            value: p.value.clone(),
+        });
+        let pause = self.pause_check(&p.plugin);
+        run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
+            .await
+            .map(|_| ())
+            .map_err(InvokeFail::into_rpc)
+    }
+
+    /// `ui.setting` (§8.2, §6.2).
+    pub async fn ui_setting(self: &Arc<Self>, conn: ConnId, p: &UiSettingParams) -> RpcResult<()> {
+        let shim = {
+            let st = self.lock();
+            let slot = st.slots.get(&p.plugin).ok_or_else(not_open)?;
+            let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
+            let sh = shown(slot, &target).ok_or_else(not_open)?;
+            let known = sh.views.get(&conn).is_some_and(|v| v.both().any(|d| d.settings.contains(&p.key)));
+            if !known {
+                return Err(rpc_err(ErrorCode::Einval, "that setting is not in a tree delivered for this surface"));
+            }
+            sh.conns.get(&conn).is_some_and(|m| m.class == Class::Shim)
+        };
+        let rec = self
+            .ctx
+            .svc()
+            .registry
+            .get(&p.plugin)
+            .ok_or_else(|| rpc_err(ErrorCode::Enoent, "the plugin is not installed"))?;
+        if shim && rec.ctx.manifest.is_when_toggle(&p.key) {
+            return Err(rpc_err(ErrorCode::Eperm, "change this in Bathysphere Home"));
+        }
+        self.ctx.set_plugin_setting(&rec.ctx.manifest, &p.key, &p.value).map(|_| ())
+    }
+
+    /// `link.open` (§8.2, §6.4).
+    pub async fn link_open(self: &Arc<Self>, conn: ConnId, p: &LinkOpenParams) -> RpcResult<Opened> {
+        {
+            let st = self.lock();
+            let slot = st.slots.get(&p.plugin).ok_or_else(not_open)?;
+            let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
+            let sh = shown(slot, &target).ok_or_else(not_open)?;
+            let known = sh.views.get(&conn).is_some_and(|v| v.both().any(|d| d.links.contains(&p.href)));
+            if !known {
+                return Err(rpc_err(ErrorCode::Einval, "that link is not in a document delivered for this surface"));
+            }
+        }
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
+        if !run.plugin.has(Permission::UiOpenUrl) {
+            return Err(rpc_err(ErrorCode::Eperm, "links open only for plugins with the ui.openUrl permission"));
+        }
+        // The press is the activation of the ui.openUrl flow it starts (§8.2) and is spent on
+        // it: the broker does not record it for any other call.
+        self.ctx.svc().broker.open_link(&run.plugin, conn, &p.href).await
+    }
+
+    /// `command.run` (§8.2).
+    pub async fn run_command(self: &Arc<Self>, conn: ConnId, p: &CommandRunParams) -> RpcResult<()> {
+        let pctx = self.runnable(&p.plugin)?;
+        if !pctx.manifest.contributes.commands.iter().any(|c| c.id == p.id) {
+            return Err(rpc_err(ErrorCode::Enoent, format!("`{}` has no command `{}`", p.plugin, p.id)));
+        }
+        let steam = self.ctx.svc().steam.clone();
+        let ctx = match p.ctx {
+            Some(c) => {
+                if let Some(appid) = c.appid {
+                    steam.app_ctx(appid).await?;
+                }
+                c
+            }
+            None => steam.focus_ctx(),
+        };
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
+        self.lock().slot(&p.plugin).touch(conn);
+        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
+        let inv = Invoke::Command(CommandParams { id: p.id.clone(), ctx });
+        let pause = self.pause_check(&p.plugin);
+        run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
+            .await
+            .map(|_| ())
+            .map_err(InvokeFail::into_rpc)
+    }
+
+    /// `menu.run` (§8.2).
+    pub async fn run_menu(self: &Arc<Self>, conn: ConnId, p: &MenuRunParams) -> RpcResult<()> {
+        let pctx = self.runnable(&p.plugin)?;
+        if !pctx.manifest.contributes.library_context_menu.iter().any(|c| c.id == p.id) {
+            return Err(rpc_err(ErrorCode::Enoent, format!("`{}` has no menu entry `{}`", p.plugin, p.id)));
+        }
+        let appid = p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "`menu.run` needs `ctx.appid`"))?;
+        let ctx = self.ctx.svc().steam.app_ctx(appid).await?;
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
+        self.lock().slot(&p.plugin).touch(conn);
+        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
+        let inv = Invoke::Menu(MenuParams { id: p.id.clone(), ctx });
+        let pause = self.pause_check(&p.plugin);
+        run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
+            .await
+            .map(|_| ())
+            .map_err(InvokeFail::into_rpc)
+    }
+
+    // --- queries ---------------------------------------------------------------------------
+
+    /// Is this instance (or modal) open on some connection?
+    pub fn is_open(&self, s: &SurfaceRef) -> bool {
+        let st = self.lock();
+        let Some(slot) = st.slots.get(&s.plugin) else { return false };
+        if s.surface.is_modal() {
+            return slot.modal.as_ref().is_some_and(|m| m.id == s.id);
+        }
+        s.inst.and_then(|n| slot.instances.get(&n)).is_some_and(|i| {
+            Some(i.kind) == s.surface.kind() && i.id == s.id && i.opening.is_none() && !i.shown.conns.is_empty()
+        })
+    }
+
+    /// Has the plugin any open surface?
+    pub fn has_open_surface(&self, plugin: &PluginId) -> bool {
+        self.lock().slots.get(plugin).is_some_and(Slot::shows_anything)
+    }
+
+    /// Has the plugin a surface open in Home or the overlay?
+    pub fn has_home_or_overlay_surface(&self, plugin: &PluginId) -> bool {
+        let st = self.lock();
+        let Some(slot) = st.slots.get(plugin) else { return false };
+        slot.modal.as_ref().is_some_and(|m| m.shown.conns.values().any(|c| c.home_or_overlay))
+            || slot.instances.values().any(|i| i.shown.conns.values().any(|c| c.home_or_overlay))
+    }
+
+    /// The connection a host dialog of the plugin goes to (§5.3).
+    pub fn dialog_target(&self, plugin: &PluginId, which: DialogTarget) -> Option<ConnId> {
+        let st = self.lock();
+        let slot = st.slots.get(plugin)?;
+        let meta = |conn: ConnId| -> Option<ConnMeta> {
+            slot.modal
+                .as_ref()
+                .and_then(|m| m.shown.conns.get(&conn).copied())
+                .or_else(|| slot.instances.values().find_map(|i| i.shown.conns.get(&conn).copied()))
+        };
+        let fits = |m: ConnMeta| which == DialogTarget::AnyRenderer || m.home_or_overlay;
+        if let Some(m) = &slot.modal {
+            if meta(m.conn).is_some_and(fits) {
+                return Some(m.conn);
+            }
+        }
+        for conn in &slot.recent {
+            if meta(*conn).is_some_and(fits) {
+                return Some(*conn);
+            }
+        }
+        if which == DialogTarget::HomeOrOverlay {
+            return slot
+                .instances
+                .values()
+                .flat_map(|i| i.shown.conns.iter())
+                .find(|(_, m)| m.home_or_overlay)
+                .map(|(c, _)| *c);
+        }
+        None
+    }
+
+    /// `ui.refresh`.
+    pub fn refresh(self: &Arc<Self>, s: &SurfaceRef) -> RpcResult<()> {
+        if !self.is_open(s) || s.surface.is_modal() {
+            return Err(rpc_err(ErrorCode::Einval, "that surface instance is not open"));
+        }
+        let Some(inst) = s.inst else { return Err(rpc_err(ErrorCode::Einval, "missing `inst`")) };
+        let core = self.clone();
+        let plugin = s.plugin.clone();
+        tokio::spawn(async move { core.rerender(&plugin, Target::Inst(inst), false).await });
+        Ok(())
+    }
+
+    /// `ui.modal.open`.
+    pub async fn open_modal(self: &Arc<Self>, parent: &SurfaceRef, tree: Value) -> RpcResult<String> {
+        let plugin = parent.plugin.clone();
+        let not_parent = || rpc_err(ErrorCode::Einval, "the parent surface instance is not open");
+        let (id, conn, meta, kind, parent_id, inst, pending) = {
+            let mut st = self.lock();
+            let slot = st.slots.get_mut(&plugin).ok_or_else(not_parent)?;
+            let run = slot.ready_run().ok_or_else(not_parent)?;
+            let inst = parent.inst.filter(|_| !parent.surface.is_modal()).ok_or_else(not_parent)?;
+            let i = slot.instances.get(&inst).ok_or_else(not_parent)?;
+            if Some(i.kind) != parent.surface.kind()
+                || i.id != parent.id
+                || i.opening.is_some()
+                || i.shown.conns.is_empty()
+            {
+                return Err(not_parent());
+            }
+            if slot.modal.is_some() {
+                return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a modal open"));
+            }
+            let conn = slot
+                .recent
+                .iter()
+                .find(|c| i.shown.conns.contains_key(c))
+                .copied()
+                .or_else(|| i.shown.conns.keys().next_back().copied())
+                .ok_or_else(not_parent)?;
+            let meta = i.shown.conns[&conn];
+            let (kind, parent_id) = (i.kind, i.id.clone());
+            slot.modal_seq += 1;
+            let id = format!("m:{}", slot.modal_seq);
+            slot.modal = Some(Modal {
+                id: id.clone(),
+                run: run.id,
+                parent: inst,
+                parent_kind: kind,
+                parent_id: parent_id.clone(),
+                conn,
+                shown: Shown::with(conn, meta),
+            });
+            let pending =
+                Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
+            (id, conn, meta, kind, parent_id, inst, pending)
+        };
+        let target = Target::Modal(id.clone());
+        let d = self.materialize(&plugin, &target, &pending);
+        {
+            let mut st = self.lock();
+            let Some(m) = st.slots.get_mut(&plugin).and_then(|s| s.modal.as_mut()).filter(|m| m.id == id) else {
+                return Err(rpc_err(ErrorCode::Einval, "the modal was closed while opening"));
+            };
+            m.shown.views.entry(conn).or_default().push(d.clone());
+            m.shown.latest = Some(pending);
+        }
+        let push = ModalOpenPush {
+            plugin: plugin.clone(),
+            plugin_name: self.plugin_name(&plugin),
+            modal_id: id.clone(),
+            surface: kind,
+            id: parent_id,
+            inst,
+            tree: d.tree_for(meta.class == Class::Shim).clone(),
+        };
+        self.ctx.clients().send(conn, &Push::new(push_names::MODAL_OPEN, &push));
+        Ok(id)
+    }
+
+    /// `ui.modal.close`.
+    pub async fn close_modal(self: &Arc<Self>, plugin: &PluginId, modal_id: &str) -> RpcResult<()> {
+        let n: u64 = modal_id
+            .strip_prefix("m:")
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) && !(d.len() > 1 && d.starts_with('0')))
+            .and_then(|d| d.parse().ok())
+            .ok_or_else(|| rpc_err(ErrorCode::Einval, "no such modal"))?;
+        let (closed, pushes) = {
+            let mut st = self.lock();
+            let slot = st.slot(plugin);
+            if n == 0 || n > slot.modal_seq {
+                return Err(rpc_err(ErrorCode::Einval, "no such modal"));
+            }
+            match slot.modal.take() {
+                Some(m) if m.id == modal_id => {
+                    let push = Push::new(
+                        push_names::MODAL_CLOSED,
+                        &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() },
+                    );
+                    (vec![(Surface::Modal, m.id, None)], vec![(m.conn, push)])
+                }
+                other => {
+                    slot.modal = other;
+                    (Vec::new(), Vec::new())
+                }
+            }
+        };
+        let nothing_left = !self.has_open_surface(plugin);
+        self.after_close(plugin, closed, pushes, nothing_left);
+        Ok(())
+    }
+
+    /// Is `reference` in a tree of the plugin currently delivered to some renderer (§6.4)?
+    pub fn delivered_media(&self, plugin: &PluginId, reference: &str) -> bool {
+        let st = self.lock();
+        let Some(slot) = st.slots.get(plugin) else { return false };
+        let in_shown =
+            |s: &Shown| s.views.values().filter_map(|v| v.newest.as_ref()).any(|d| d.media.contains(reference));
+        slot.modal.as_ref().is_some_and(|m| in_shown(&m.shown)) || slot.instances.values().any(|i| in_shown(&i.shown))
+    }
+
+    /// The data URL behind a delivered `data-sha256:<hex>` reference.
+    pub fn delivered_data_url(&self, plugin: &PluginId, sha256_hex: &str) -> Option<String> {
+        let st = self.lock();
+        let slot = st.slots.get(plugin)?;
+        let find = |s: &Shown| {
+            s.views
+                .values()
+                .filter_map(|v| v.newest.as_ref())
+                .find_map(|d| d.data_urls.get(sha256_hex).map(|u| u.to_string()))
+        };
+        slot.modal
+            .as_ref()
+            .and_then(|m| find(&m.shown))
+            .or_else(|| slot.instances.values().find_map(|i| find(&i.shown)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(t: NodeType, prop: &'static str) -> HandlerInfo {
+        HandlerInfo { node_type: t, prop, section_key: None }
+    }
+
+    #[test]
+    fn values_per_handler() {
+        use serde_json::json;
+        assert!(value_fits(&info(NodeType::Button, "onClick"), None));
+        assert!(!value_fits(&info(NodeType::Button, "onClick"), Some(&json!(1))));
+        assert!(value_fits(&info(NodeType::Toggle, "onChange"), Some(&json!(true))));
+        assert!(!value_fits(&info(NodeType::Toggle, "onChange"), Some(&json!("x"))));
+        assert!(value_fits(&info(NodeType::Slider, "onChange"), Some(&json!(0.5))));
+        assert!(value_fits(&info(NodeType::Select, "onChange"), Some(&json!("a"))));
+        assert!(value_fits(&info(NodeType::TextField, "onSubmit"), Some(&json!("t"))));
+        assert!(value_fits(&info(NodeType::MediaGallery, "onIndexChange"), Some(&json!(3))));
+        assert!(!value_fits(&info(NodeType::MediaGallery, "onIndexChange"), Some(&json!(-1))));
+        assert!(value_fits(&info(NodeType::Section, "onToggle"), Some(&json!(false))));
+        assert!(value_fits(&info(NodeType::ListItem, "actions"), None));
+    }
+}

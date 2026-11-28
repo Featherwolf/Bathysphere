@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! M1 supervisor: plugin lifecycle, sandboxes and the §5.2 runtime protocol driver.
+//!
+//! **Owner: M1.** This file is the contract other modules build against: change the
+//! [`Supervisor`] trait only additively during the parallel phase (new methods with a default,
+//! or agreed with the integrator). The implementation lives in [`basic`] and any new files in
+//! `src/supervisor/`.
+//!
+//! What M1 implements (SPEC §4 "Registry & lifecycle", §5.2, §6):
+//! - one sandbox per active plugin through [`crate::launcher::RuntimeLauncher`]; `init`
+//!   (manifest, api, locale and `steamLanguage` from [`crate::steam::SteamService::locale`],
+//!   layers from [`crate::ctx::HostCtx::layers_for`], settings from
+//!   [`crate::ctx::HostCtx::plugin_settings`], plus `memoryLimitMb`), `ready`, `activate`;
+//! - the protocol: strict line decoding (`bathys_proto::rpc::decode_runtime_line`), every
+//!   violation kills the sandbox and counts as a crash; `call` → [`crate::broker::Broker::call`]
+//!   (answered in order of completion, ids unique while pending); `invoke` with the §5.2
+//!   timeouts (paused while a dialog or modal of the plugin is open:
+//!   [`crate::broker::Dialogs::has_open`] and its own modal state); late replies counted;
+//!   `timer.set`/`timer.clear` (≤ 1,000 active, timers do not keep a sandbox alive); `log`
+//!   (50 lines/s, 4 KiB per line, per-plugin log file ≤ 1 MiB with one rotation, `plugin.logs`);
+//!   `tree` (validated with `bathys_proto::ui::validate_tree_with`, delivered, ≤ 10/s per
+//!   instance to Home/overlay/web and ≤ 4/s to shim-l3, latest wins);
+//! - lazy start (surface opened incl. L3 mounts, command or menu, a manifest event,
+//!   `background: true` at session start); idle stop after 60 s with no open surface, modal or
+//!   dialog and nothing pending; crash backoff 1 s, 5 s, 30 s, and suspension after 5 crashes in
+//!   10 minutes (persisted in `StateExt::suspended`, emitted as
+//!   [`crate::events::Event::PluginDeactivated`] with `CrashSuspended`);
+//! - surface instances (one per (plugin, surface, id[, appid])), `inst` numbering, `render` on
+//!   first open and on `{appid?}` ctx change (250 ms debounce), `surface.closed` after the last
+//!   connection closed it, the newest and previous delivered tree per instance (handler, setting
+//!   and link checks), modals (`m:<n>`, one per plugin), the dialog target connection;
+//! - delivered trees (§6.2, §6.4, §7.1): `date`/`number` formatted in the init locale,
+//!   `data:` URLs replaced by `data-sha256:` references, `richText` sanitised into `doc`, secret
+//!   `textField` values removed for shim-l3, an error card for an invalid tree; the set of media
+//!   references currently delivered ([`Supervisor::delivered_media`]);
+//! - event delivery: [`crate::events::Event::Plugin`] from the bus to every plugin whose
+//!   effective set (manifest `events` ∪ runtime subscription) has the name and whose permission
+//!   is granted; `steam.apps.running` on entering the set and at sandbox start.
+//!
+//! Files: [`lifecycle`] (slots, lifecycle, crashes, events, the bus listener), [`run`] (one sandbox
+//! run: the §5.2 protocol driver), [`surfaces`] (instances, modals, rate-limited tree pushes,
+//! renderer ops), [`deliver`] (plugin trees → delivered trees), [`format`](mod@format) (`date`/`number`,
+//! ICU4X), [`richtext`] (the §6.4 sanitiser), [`logs`] (per-plugin logs), [`basic`] (the
+//! [`Supervisor`] implementation).
+//!
+//! Tests: unit tests in each file, and integration tests through `tests/harness` with the
+//! native runtime and the real sandbox (`HarnessBuilder::native_runtime`,
+//! `HarnessBuilder::sandbox`) in `tests/supervisor_*.rs`.
+
+pub mod basic;
+pub mod deliver;
+pub mod format;
+pub mod lifecycle;
+pub mod logs;
+pub mod richtext;
+pub mod run;
+pub mod surfaces;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use bathys_proto::api::{
+    CommandRunParams, IsolationReport, KernelHealth, LinkOpenParams, LogEntry, MenuRunParams, SurfaceCloseParams,
+    SurfaceOpenParams, SurfaceOpenResult, UiEventParams, UiSettingParams,
+};
+use bathys_proto::paths::Paths;
+use bathys_proto::rpc::broker::Opened;
+use bathys_proto::rpc::HostEvent;
+
+use crate::ctx::HostCtx;
+use crate::launcher::{production_launcher, RefusingLauncher, RuntimeLauncher};
+use crate::types::{ConnId, DeactivateReason, PluginId, RpcResult, RuntimeStatus, SurfaceRef};
+use crate::Component;
+
+/// M1 configuration.
+#[derive(Debug, Clone)]
+pub struct SupervisorConfig {
+    /// Starts runtimes.
+    pub launcher: Arc<dyn RuntimeLauncher>,
+    /// Wasm linear-memory cap per plugin in MiB (§5.1 default 64).
+    pub memory_limit_mb: u32,
+    /// Lifecycle timing (§4, §5.2). Production uses [`Timing::default`]; tests shorten it.
+    pub timing: Timing,
+    /// The time zone delivered `date`s are shown in (`None`: the device's, §6.2).
+    pub time_zone: Option<jiff::tz::TimeZone>,
+}
+
+/// Lifecycle timing. The defaults are the spec's values; tests shorten them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Timing {
+    /// Idle stop after this long with nothing open or pending (§4: 60 s).
+    pub idle_stop: Duration,
+    /// How often a run checks whether it is idle.
+    pub idle_check: Duration,
+    /// Restart backoff after the 1st, 2nd and later crashes (§4: 1 s, 5 s, 30 s).
+    pub backoff: [Duration; 3],
+    /// Crashes are counted over this window (§4: 10 minutes) …
+    pub crash_window: Duration,
+    /// … and this many suspend the plugin (§4: 5).
+    pub crash_limit: usize,
+    /// `ready` must arrive within this after `init`.
+    pub ready_timeout: Duration,
+    /// After `shutdown`, the process is killed if it has not exited within this.
+    pub exit_grace: Duration,
+    /// `render` (§5.2: 5 s).
+    pub render_timeout: Duration,
+    /// `activate` (§5.2: 5 s).
+    pub activate_timeout: Duration,
+    /// `deactivate` (§5.2: 2 s).
+    pub deactivate_timeout: Duration,
+    /// `ui.event`, `surface.closed`, `command`, `menu`, `event`, `settings.changed` (§5.2: 30 s,
+    /// paused while a host dialog or modal of the plugin is open).
+    pub handler_timeout: Duration,
+    /// A user request waits for a crash backoff at most this long (else `EBUSY`).
+    pub interactive_backoff_wait: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        use bathys_proto::rpc::{invoke_methods as m, invoke_timeout};
+        Timing {
+            idle_stop: Duration::from_secs(60),
+            idle_check: Duration::from_secs(1),
+            backoff: [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30)],
+            crash_window: Duration::from_secs(600),
+            crash_limit: 5,
+            ready_timeout: Duration::from_secs(10),
+            exit_grace: Duration::from_secs(2),
+            render_timeout: invoke_timeout(m::RENDER),
+            activate_timeout: invoke_timeout(m::ACTIVATE),
+            deactivate_timeout: invoke_timeout(m::DEACTIVATE),
+            handler_timeout: invoke_timeout(m::UI_EVENT),
+            interactive_backoff_wait: Duration::from_secs(5),
+        }
+    }
+}
+
+impl SupervisorConfig {
+    /// The installed sandbox (§5.1).
+    pub fn production(paths: &Paths) -> SupervisorConfig {
+        SupervisorConfig {
+            launcher: production_launcher(paths),
+            memory_limit_mb: bathys_sandbox::DEFAULT_MEMORY_LIMIT_MB,
+            timing: Timing::default(),
+            time_zone: None,
+        }
+    }
+
+    /// Tests: refuse every launch until the test chooses a launcher (the harness's
+    /// `with_native_runtime` / `with_sandbox`).
+    pub fn fake(_paths: &Paths) -> SupervisorConfig {
+        SupervisorConfig {
+            launcher: Arc::new(RefusingLauncher::new("no runtime launcher configured for this test")),
+            memory_limit_mb: bathys_sandbox::DEFAULT_MEMORY_LIMIT_MB,
+            timing: Timing::default(),
+            time_zone: Some(jiff::tz::TimeZone::UTC),
+        }
+    }
+}
+
+/// Which renderer connections may receive a host dialog (§5.3 "Host dialogs").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogTarget {
+    /// Any renderer showing a surface of the plugin (ui.confirm, ui.details, openUrl).
+    AnyRenderer,
+    /// Only Home or the overlay (hardware confirms, §4).
+    HomeOrOverlay,
+}
+
+/// The supervisor contract.
+#[async_trait]
+pub trait Supervisor: Component {
+    // --- renderer ops (§8.2). `conn` is the requesting connection (an API client or a shim
+    //     injection); params are already decoded and access-checked by the caller. ------------
+
+    /// `surface.open`: build the full §5.2 ctx (game-page sections: the app ctx from
+    /// [`crate::steam::SteamService::app_ctx`]; others: `{appid?}` from
+    /// [`crate::steam::SteamService::focus_ctx`]), start the sandbox if needed, open or join the
+    /// instance, `render` (5 s), validate and deliver the tree; record `conn` as the most recent
+    /// interacting connection. Errors: `ENOENT` (plugin or contribution unknown), `EPERM`
+    /// (plugin disabled, suspended or revoked; safe mode), `ENOTSUP` (no sandbox available),
+    /// `ETIMEDOUT` (render timed out), `EPLUGIN` (render threw). An invalid tree is not an
+    /// error: the result carries the error card.
+    async fn open_surface(&self, conn: ConnId, p: &SurfaceOpenParams) -> RpcResult<SurfaceOpenResult>;
+
+    /// `surface.close` (also `surface: "modal"`): `conn` stops showing the instance; after the
+    /// last connection, send `surface.closed` (§5.2). Errors: `EPERM` when `conn` does not have
+    /// it open (§8.2 connection-bound ops).
+    async fn close_surface(&self, conn: ConnId, p: &SurfaceCloseParams) -> RpcResult<()>;
+
+    /// `ui.event`: `handler` must be in the newest or previous delivered tree of the instance
+    /// (`EINVAL`), `conn` must have it open (`EPERM`). Records a user activation with
+    /// [`crate::broker::Broker::record_activation`] (node type and prop of the handler), then
+    /// invokes `ui.event` (30 s, paused under dialogs). Never logs `textField {secret: true}`
+    /// values (§4).
+    async fn ui_event(&self, conn: ConnId, p: &UiEventParams) -> RpcResult<()>;
+
+    /// `ui.setting`: `key` must be in a `setting` node of the instance's delivered tree and the
+    /// value of its type (`EINVAL`); from shim-l3 a `when` toggle is `EPERM`. Applies it with
+    /// [`crate::ctx::HostCtx::set_plugin_setting`].
+    async fn ui_setting(&self, conn: ConnId, p: &UiSettingParams) -> RpcResult<()>;
+
+    /// `link.open`: `href` must be a link of a `doc` delivered for the instance (`EINVAL`);
+    /// then [`crate::broker::Broker::open_link`] with this op as the user activation.
+    async fn link_open(&self, conn: ConnId, p: &LinkOpenParams) -> RpcResult<Opened>;
+
+    /// `command.run`: start the sandbox if needed and invoke `command {id, ctx}` (30 s). Counts
+    /// as a user activation for `steam.apps.launch`. Errors as [`Supervisor::open_surface`].
+    async fn run_command(&self, conn: ConnId, p: &CommandRunParams) -> RpcResult<()>;
+
+    /// `menu.run`: as [`Supervisor::run_command`] with the full app ctx; from the shim only for
+    /// an entry of the latest `l3.mounts` push (M3 checks that before calling).
+    async fn run_menu(&self, conn: ConnId, p: &MenuRunParams) -> RpcResult<()>;
+
+    // --- events -------------------------------------------------------------------------------
+
+    /// Deliver a §5.2 event to every plugin that may receive it, starting stopped sandboxes for
+    /// manifest `events` (never for runtime subscriptions). M1's bus listener calls this for
+    /// each [`crate::events::Event::Plugin`]; tests may call it directly.
+    async fn deliver_event(&self, ev: &HostEvent);
+
+    // --- queries and commands used by the broker (M2) ------------------------------------------
+
+    /// Is this surface instance (or modal) of the plugin open on some connection now?
+    fn is_open(&self, s: &SurfaceRef) -> bool;
+
+    /// Has the plugin any open surface (any renderer)? (`system.*.set` needs one, §3.3.)
+    fn has_open_surface(&self, plugin: &PluginId) -> bool;
+
+    /// Has the plugin a surface open in Home or the overlay? (Hardware confirms, §4.)
+    fn has_home_or_overlay_surface(&self, plugin: &PluginId) -> bool;
+
+    /// The connection a host dialog of the plugin goes to (§5.3): the renderer connection that
+    /// most recently sent a `ui.event`, command or `surface.open` for the plugin and still shows
+    /// one of its surfaces; a dialog over a modal goes to the modal's connection. `None` when
+    /// there is none (the caller answers `EINVAL`, or `EBUSY` for hardware confirms).
+    fn dialog_target(&self, plugin: &PluginId, which: DialogTarget) -> Option<ConnId>;
+
+    /// `ui.refresh`: the instance must be open (`EINVAL`); render again and push. The 4/s per
+    /// instance limit is the broker's (`ERATE`).
+    async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()>;
+
+    /// `ui.modal.open`: `parent` names an open, non-modal instance of the plugin (`EINVAL`);
+    /// a second modal is `EBUSY`. Validates and delivers `tree` (root `panel`) to the parent's
+    /// most recent connection (`modal.open` push) and returns the new modal id `m:<n>`.
+    async fn open_modal(&self, parent: &SurfaceRef, tree: Value) -> RpcResult<String>;
+
+    /// `ui.modal.close`: close it (`modal.closed` push, then `surface.closed {surface: "modal"}`);
+    /// an id never issued → `EINVAL`, an already closed one → `Ok`.
+    async fn close_modal(&self, plugin: &PluginId, modal_id: &str) -> RpcResult<()>;
+
+    /// `events.subscribe` after the broker's `caps::check_subscribe`: replace the runtime
+    /// subscription set of the plugin's current sandbox run.
+    fn set_subscriptions(&self, plugin: &PluginId, names: Vec<String>) -> RpcResult<()>;
+
+    // --- status --------------------------------------------------------------------------------
+
+    /// `plugins.list` `state` and `lateReplies` for the plugin.
+    fn status(&self, plugin: &PluginId) -> RuntimeStatus;
+
+    /// `plugin.logs {id, lines?}`: the most recent lines of the plugin's log, oldest first.
+    /// Errors: `ENOENT` for an unknown plugin.
+    fn logs(&self, plugin: &PluginId, lines: Option<u32>) -> RpcResult<Vec<LogEntry>>;
+
+    /// `health.isolation`: the last sandbox's report (`None` before the first).
+    fn last_isolation(&self) -> Option<IsolationReport>;
+
+    /// `health.kernel` (from the launcher's probes).
+    fn kernel(&self) -> KernelHealth;
+
+    /// Is `reference` (a remote URL, `asset:<path>` or `data-sha256:<hex>`) in a tree of the
+    /// plugin currently delivered to some renderer? (§6.4: media is served only then.)
+    fn delivered_media(&self, plugin: &PluginId, reference: &str) -> bool;
+
+    /// The data URL behind a delivered `data-sha256:<hex>` reference of the plugin.
+    fn delivered_data_url(&self, plugin: &PluginId, sha256_hex: &str) -> Option<String>;
+
+    // --- lifecycle commands (M4 registry) ------------------------------------------------------
+
+    /// Stop the plugin's sandbox now (`deactivate` 2 s, `shutdown`, kill) and close its surfaces
+    /// and modals; dialogs resolve as cancelled. Used on disable, uninstall, revocation, update.
+    async fn stop_plugin(&self, plugin: &PluginId, reason: DeactivateReason);
+
+    /// The user enabled a suspended plugin again: clear the crash history and the suspension.
+    async fn clear_suspension(&self, plugin: &PluginId);
+}
+
+/// Build M1's supervisor.
+pub fn build(ctx: &HostCtx, config: SupervisorConfig) -> Arc<dyn Supervisor> {
+    Arc::new(basic::BasicSupervisor::new(ctx.clone(), config))
+}

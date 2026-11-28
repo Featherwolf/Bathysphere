@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! M4 consent: pending consent requests (§4 "Consent", §8.2 `ConsentRequest`).
+//!
+//! **Owner: M4.** Internal to M4: the registry creates requests ([`build_request`]) and keeps
+//! them in a [`ConsentStore`] until a trusted client answers (`consent.answer`, checked by
+//! `api::check_access`) or they expire; the API pushes `consent.request` to trusted clients only
+//! (`push_names::receivable`). Rules kept here:
+//!
+//! - **All or nothing**: a request is accepted or declined as a whole; accepting grants every
+//!   permission the manifest requests (the registry writes the grants).
+//! - **The prompt's content comes from the package**: the request is built from the validated
+//!   manifest of the staged (or, for a rollback, installed) version, plus host-written parts:
+//!   the robustness label, the hardware lines from [`crate::hardware::Hardware::consent_lines`]
+//!   (this device's envelope, or "Not available on this device"), the media group members from
+//!   hostd's `media-groups.json`, the re-encoded icon path, `sha256` and `source: "file"` for
+//!   local packages, the update diff and `replacesSource`.
+//! - **Input delay**: an `accept: true` that arrives within [`INPUT_DELAY`] of the request is
+//!   refused with `EBUSY` and the request stays pending (§4: prompts ignore input for the first
+//!   1 s; enforced here too so no client can accept a prompt the user never saw).
+//! - **One pending request per plugin**: a new request for the same plugin replaces the old one
+//!   (whose staged package the caller discards).
+//! - **Expiry**: requests older than [`CONSENT_TTL`] are dropped and their staged packages
+//!   discarded.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use semver::Version;
+use tokio::time::Instant;
+
+use bathys_proto::api::{ConsentContext, ConsentRequest};
+use bathys_proto::manifest::{ConsentChange, MediaGroups};
+use bathys_proto::paths::Paths;
+
+use crate::ctx::HostCtx;
+use crate::registry::StagedPackage;
+use crate::types::{Manifest, PluginId};
+use crate::util::random;
+
+/// §4: prompts ignore input for the first second.
+pub const INPUT_DELAY: Duration = Duration::from_secs(1);
+/// How long a request waits for an answer before it is dropped (the spec sets no limit; a
+/// staged package must not stay around for ever).
+pub const CONSENT_TTL: Duration = Duration::from_secs(15 * 60);
+/// Most requests pending at once (one per plugin; the spec sets no limit). Each holds a staged
+/// package of up to 50 MiB in memory, and a web client may start catalog installs, so beyond
+/// this the oldest request is dropped (its package discarded) for the new one.
+pub const MAX_PENDING: usize = 16;
+
+/// What a pending consent would do once accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentAction {
+    /// A first install.
+    Install,
+    /// An update of an installed plugin (or a reinstall at another version).
+    Update,
+    /// A rollback to the previous installed version.
+    Rollback,
+}
+
+/// One pending consent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingConsent {
+    /// The request as clients see it (`consentId` included).
+    pub request: ConsentRequest,
+    /// What accepting does.
+    pub action: ConsentAction,
+    /// The manifest the user is asked to consent to.
+    pub manifest: Arc<Manifest>,
+    /// The staged package to install (`None` when the version is already installed: a rollback,
+    /// or an update to a version kept from before a rollback).
+    pub staged: Option<StagedPackage>,
+    /// The installed version to make current when `staged` is `None`.
+    pub target: Option<Version>,
+    /// When it was created, Unix ms.
+    pub created_ms: u64,
+    /// When it was created, monotonic (input delay and expiry).
+    pub created_at: Instant,
+}
+
+impl PendingConsent {
+    /// The plugin it is for.
+    pub fn plugin(&self) -> &PluginId {
+        &self.manifest.id
+    }
+}
+
+/// Pending consents by id.
+#[derive(Debug, Default)]
+pub struct ConsentStore {
+    pending: Mutex<BTreeMap<String, PendingConsent>>,
+}
+
+impl ConsentStore {
+    /// An empty store.
+    pub fn new() -> ConsentStore {
+        ConsentStore::default()
+    }
+
+    /// A fresh consent id: 128 random bits as 32 lowercase hex.
+    pub fn new_id() -> std::io::Result<String> {
+        random::try_hex(16)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, PendingConsent>> {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Add a pending consent (keyed by `request.consent_id`). Returns the requests it replaces
+    /// (an older pending request for the same plugin, and the oldest ones beyond
+    /// [`MAX_PENDING`]), whose staged packages the caller discards.
+    pub fn insert(&self, p: PendingConsent) -> Vec<PendingConsent> {
+        let mut map = self.lock();
+        let old: Vec<String> = map.iter().filter(|(_, x)| x.plugin() == p.plugin()).map(|(k, _)| k.clone()).collect();
+        let mut replaced: Vec<PendingConsent> = old.into_iter().filter_map(|k| map.remove(&k)).collect();
+        while map.len() >= MAX_PENDING {
+            let Some(oldest) = map.iter().min_by_key(|(_, x)| (x.created_at, x.created_ms)).map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            replaced.extend(map.remove(&oldest));
+        }
+        map.insert(p.request.consent_id.clone(), p);
+        replaced
+    }
+
+    /// `consent.pending`: every pending request, oldest first.
+    pub fn list(&self) -> Vec<ConsentRequest> {
+        let mut v: Vec<PendingConsent> = self.lock().values().cloned().collect();
+        v.sort_by_key(|p| (p.created_at, p.created_ms));
+        v.into_iter().map(|p| p.request).collect()
+    }
+
+    /// A copy of one pending consent.
+    pub fn get(&self, consent_id: &str) -> Option<PendingConsent> {
+        self.lock().get(consent_id).cloned()
+    }
+
+    /// Remove and return a pending consent (an answer takes it exactly once).
+    pub fn take(&self, consent_id: &str) -> Option<PendingConsent> {
+        self.lock().remove(consent_id)
+    }
+
+    /// Remove and return every pending consent of `plugin` (uninstall, revocation).
+    pub fn take_for_plugin(&self, plugin: &PluginId) -> Vec<PendingConsent> {
+        let mut map = self.lock();
+        let ids: Vec<String> = map.iter().filter(|(_, p)| p.plugin() == plugin).map(|(k, _)| k.clone()).collect();
+        ids.into_iter().filter_map(|k| map.remove(&k)).collect()
+    }
+
+    /// Remove every pending consent older than `ttl` at `now` and return them (the caller
+    /// discards their staged packages).
+    pub fn expire(&self, now: Instant, ttl: Duration) -> Vec<PendingConsent> {
+        let mut map = self.lock();
+        let old: Vec<String> = map
+            .iter()
+            .filter(|(_, p)| now.saturating_duration_since(p.created_at) > ttl)
+            .map(|(k, _)| k.clone())
+            .collect();
+        old.into_iter().filter_map(|k| map.remove(&k)).collect()
+    }
+
+    /// Remove and return every pending consent (shutdown).
+    pub fn drain(&self) -> Vec<PendingConsent> {
+        std::mem::take(&mut *self.lock()).into_values().collect()
+    }
+
+    /// Number of pending requests.
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// No pending requests?
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+}
+
+/// hostd's media groups (`$prefix/share/bathysphere/media-groups.json`, else the built-in v1.1
+/// groups); a broken file falls back to the built-in groups and is logged.
+pub fn load_media_groups(paths: &Paths) -> MediaGroups {
+    let path = paths.media_groups_file();
+    match crate::util::fs::read_limited(&path, 256 * 1024) {
+        Ok(bytes) => match String::from_utf8(bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|t| MediaGroups::parse(&t).map_err(|e| e.to_string()))
+        {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::error!(error = %e, "media-groups.json is invalid; using the built-in groups");
+                MediaGroups::builtin()
+            }
+        },
+        Err(_) => MediaGroups::builtin(),
+    }
+}
+
+/// The host path that serves the re-encoded icon of a pending consent's package (§8.2
+/// `plugin.icon`): `/plugin-assets/<id>/<icon>?consent=<consentId>`.
+pub fn icon_path(m: &Manifest, consent_id: &str) -> Option<String> {
+    m.icon.as_ref().map(|icon| format!("/plugin-assets/{}/{icon}?consent={consent_id}", m.id))
+}
+
+/// What a request needs beyond the manifest.
+#[derive(Debug, Clone, Default)]
+pub struct RequestOptions {
+    /// A local (`source: "file"`) package.
+    pub local: bool,
+    /// SHA-256 of the package (shown for local packages only).
+    pub sha256: Option<String>,
+    /// The installed version and the change, for updates and rollbacks.
+    pub update: Option<(String, ConsentChange)>,
+    /// A local package replaces a catalog-installed plugin, or the reverse.
+    pub replaces_source: bool,
+}
+
+/// Build the `ConsentRequest` the prompt shows for `m` (§4, §8.2).
+pub fn build_request(
+    ctx: &HostCtx,
+    groups: &MediaGroups,
+    consent_id: String,
+    m: &Manifest,
+    o: RequestOptions,
+) -> ConsentRequest {
+    let hardware_lines = ctx
+        .svc()
+        .hardware
+        .consent_lines(m)
+        .into_iter()
+        .filter(|h| !h.lines.is_empty())
+        .map(|h| (h.permission, h.lines))
+        .collect();
+    let icon = icon_path(m, &consent_id);
+    let c = ConsentContext {
+        consent_id,
+        local: o.local,
+        sha256: if o.local { o.sha256 } else { None },
+        icon,
+        update: o.update,
+        replaces_source: o.replaces_source,
+        hardware_lines,
+    };
+    ConsentRequest::new(m, c, groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::store::StageId;
+    use crate::types::PackageSource;
+
+    const M: &str = r#"{"manifestVersion":1,"id":"io.example.consent.one","name":"One","version":"1.0.0",
+        "description":"d","api":"^1.1","icon":"assets/icon.png","permissions":["storage","system.fan","network"],
+        "network":["api.example.com",{"host":"sync.example.com","reason":"Sync","when":"sync"}],
+        "media":{"images":["@steam-media"]},
+        "settings":[{"key":"sync","type":"toggle","label":"Sync","default":false}]}"#;
+
+    fn pending(id: &str, m: &Manifest, at: Instant) -> PendingConsent {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let request = build_request(&ctx, &MediaGroups::builtin(), id.to_owned(), m, RequestOptions::default());
+        PendingConsent {
+            request,
+            action: ConsentAction::Install,
+            manifest: Arc::new(m.clone()),
+            staged: Some(StagedPackage {
+                stage: StageId(1),
+                manifest: Arc::new(m.clone()),
+                source: PackageSource::Catalog,
+                sha256: "00".repeat(32),
+                size: 1,
+            }),
+            target: None,
+            created_ms: 1,
+            created_at: at,
+        }
+    }
+
+    #[test]
+    fn ids_are_128_bit_hex() {
+        let id = ConsentStore::new_id().unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(bathys_proto::api::is_dialog_id(&id), "same shape as dialog ids");
+    }
+
+    #[tokio::test]
+    async fn request_shows_hosts_groups_hardware_and_icon() {
+        let m = Manifest::parse(M).unwrap();
+        let p = pending("0123456789abcdef0123456789abcdef", &m, Instant::now());
+        let r = &p.request;
+        assert_eq!(r.source, PackageSource::Catalog);
+        assert_eq!(r.sha256, None, "sha256 only for local packages");
+        assert_eq!(r.network.len(), 2);
+        assert_eq!(r.network[1].when.as_deref(), Some("sync"));
+        assert_eq!(r.media.groups["@steam-media"].len(), 27, "every member of the group is shown");
+        assert_eq!(r.hardware.len(), 1, "one entry per hardware permission");
+        assert!(!r.hardware[0].lines.is_empty());
+        assert_eq!(
+            r.plugin.icon.as_deref(),
+            Some("/plugin-assets/io.example.consent.one/assets/icon.png?consent=0123456789abcdef0123456789abcdef")
+        );
+        // The wire form is a valid ConsentRequest.
+        let v = serde_json::to_value(r).unwrap();
+        bathys_proto::api::check_push(&bathys_proto::api::Push { ev: "consent.request".into(), p: v }).unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_pending_per_plugin_take_once_and_expiry() {
+        let m = Manifest::parse(M).unwrap();
+        let s = ConsentStore::new();
+        let t0 = Instant::now();
+        assert!(s.insert(pending("a".repeat(32).as_str(), &m, t0)).is_empty());
+        let replaced = s.insert(pending("b".repeat(32).as_str(), &m, t0));
+        assert_eq!(replaced.len(), 1, "a second request for the same plugin replaces the first");
+        assert_eq!(s.len(), 1);
+        assert!(s.take(&"a".repeat(32)).is_none());
+        assert!(s.get(&"b".repeat(32)).is_some());
+        assert!(s.expire(t0 + CONSENT_TTL, CONSENT_TTL).is_empty(), "not older than the ttl yet");
+        assert_eq!(s.expire(t0 + CONSENT_TTL + Duration::from_millis(1), CONSENT_TTL).len(), 1);
+        assert!(s.is_empty());
+        s.insert(pending("c".repeat(32).as_str(), &m, t0));
+        assert_eq!(s.take_for_plugin(&m.id).len(), 1);
+        assert!(s.list().is_empty());
+    }
+
+    /// Attack: a web client starts a catalog install of every plugin in the catalog, each one
+    /// pinning a staged package in memory for 15 minutes. At most [`MAX_PENDING`] stay; the
+    /// oldest are handed back for discarding.
+    #[tokio::test]
+    async fn pending_requests_are_bounded() {
+        let s = ConsentStore::new();
+        let t0 = Instant::now();
+        let mut dropped = Vec::new();
+        for i in 0..MAX_PENDING + 5 {
+            let text = M.replace("io.example.consent.one", &format!("io.example.consent.p{i}"));
+            let m = Manifest::parse(&text).unwrap();
+            let id = format!("{i:032x}");
+            dropped.extend(s.insert(pending(&id, &m, t0 + Duration::from_millis(i as u64))));
+        }
+        assert_eq!(s.len(), MAX_PENDING);
+        assert_eq!(dropped.len(), 5, "the oldest requests are returned so their packages are discarded");
+        assert_eq!(dropped[0].request.consent_id, format!("{:032x}", 0));
+        assert!(s.get(&format!("{:032x}", MAX_PENDING + 4)).is_some(), "the newest is kept");
+    }
+}
