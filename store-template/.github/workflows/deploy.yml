@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# deploy: serve the newest `published` branch from the hosting target (README "Hosting"), then
+# check what users get. Called by release.yml, timestamp.yml and revoke.yml after they push, or by
+# hand. Repository variable CATALOG_HOSTING picks the target: `pages` (default) or `r2`.
+#
+# Every deploy takes the branch as it is when the deploy starts, so the last deploy to run serves
+# the newest catalog even when two finish out of order. No signing key is ever in these jobs: the
+# hosting target is not trusted (clients verify everything with TUF); what it can do at worst is
+# serve old or no files, which clients detect as a rollback or freeze.
+name: deploy
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pages:
+    name: GitHub Pages
+    if: vars.CATALOG_HOSTING == '' || vars.CATALOG_HOSTING == 'pages'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: catalog-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: false
+
+      - name: Stage metadata/ and targets/
+        run: ci/stage-site.sh catalog "$RUNNER_TEMP/site"
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment
+
+  r2:
+    name: Cloudflare R2
+    if: vars.CATALOG_HOSTING == 'r2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: catalog-deploy
+      cancel-in-progress: false
+    # Holds R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY: an R2 API token with object read and write
+    # on the catalog bucket only. Variables R2_ACCOUNT_ID and R2_BUCKET name the bucket.
+    environment: r2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: false
+
+      - name: Stage metadata/ and targets/
+        run: ci/stage-site.sh catalog "$RUNNER_TEMP/site"
+
+      - name: Upload in TUF order (targets first, timestamp.json last)
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: ci/deploy-r2.sh "$RUNNER_TEMP/site"
+
+  live-check:
+    name: check what users get
+    needs: [pages, r2]
+    if: always() && (needs.pages.result == 'success' || needs.r2.result == 'success') && vars.CATALOG_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: catalog
+          persist-credentials: false
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Build bathys-catalog at the pinned commit
+        run: ci/setup-tools.sh --catalog >>"$GITHUB_ENV"
+
+      # Mirror the live catalog like a client walks it and verify it against the first root (the
+      # one hostd pins). CDNs cache for a few minutes, so an older timestamp is retried.
+      - name: Mirror and verify the live catalog
+        env:
+          CATALOG_URL: ${{ vars.CATALOG_URL }}
+        run: |
+          # The root to trust is the pinned one (ci/pins.env), not whatever the branch holds.
+          node ci/check-published.mjs catalog "$(sed -n 's/^CATALOG_ROOT_SHA256=//p' ci/pins.env)"
+          want="$(jq -r .signed.version catalog/metadata/timestamp.json)"
+          for attempt in 1 2 3 4 5 6; do
+            rm -rf "$RUNNER_TEMP/live"
+            if node ci/mirror.mjs "$CATALOG_URL" "$RUNNER_TEMP/live" &&
+              [ "$(jq -r .signed.version "$RUNNER_TEMP/live/metadata/timestamp.json")" -ge "$want" ] &&
+              "$BATHYS_CATALOG" verify "$RUNNER_TEMP/live" --root catalog/metadata/1.root.json; then
+              echo "live catalog verifies (timestamp version >= $want)"
+              exit 0
+            fi
+            echo "attempt $attempt: the live catalog is not there yet; waiting for caches"
+            sleep 120
+          done
+          echo "::error::the live catalog at $CATALOG_URL does not verify or is older than the published branch"
+          exit 1

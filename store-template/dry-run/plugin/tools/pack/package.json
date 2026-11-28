@@ -1,0 +1,7 @@
+{
+  "name": "dry-run-pack",
+  "version": "1.0.0",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "bin": { "bathys-plugin": "bin.js" }
+}

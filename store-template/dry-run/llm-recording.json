@@ -1,0 +1,23 @@
+{
+ "schema": "bathys-review/recording@1",
+ "calls": [
+  {
+   "purpose": "review",
+   "response": {
+    "stopReason": "end_turn",
+    "text": "{\"verdict\": {\"recommendation\": \"human-review\", \"summary\": \"Dry-run recording: no model was called. This response only exercises the LLM stage of the pipeline.\"}, \"behaviour\": {\"what_it_does\": \"Shows one stored note in a panel.\", \"data_leaving_device\": [], \"network_destinations\": []}, \"permissions\": [{\"permission\": \"storage\", \"used\": true, \"justified\": true, \"reason\": \"keeps the note\"}], \"findings\": [], \"questions_for_author\": []}",
+    "model": "dry-run-recording",
+    "fallbackUsed": false
+   }
+  },
+  {
+   "purpose": "refute",
+   "response": {
+    "stopReason": "end_turn",
+    "text": "{\"items\": []}",
+    "model": "dry-run-recording",
+    "fallbackUsed": false
+   }
+  }
+ ]
+}

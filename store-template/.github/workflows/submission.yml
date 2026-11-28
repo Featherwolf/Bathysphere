@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# submission: build and review a plugin submission (SPEC §9.3; README "Submission pipeline").
+#
+# Two ways in, with different trust:
+#
+# - pull_request (a pull request that changes submissions/**, also from forks). UNTRUSTED: a pull
+#   request can change this file and every script it runs, so these runs get no secret and a
+#   read-only token, and nothing they produce is ever used to publish. They give the author the
+#   standard check status (does it validate, build in the sandbox and pass the store check?) and
+#   a deterministic review artifact. Fork pull requests from first-time contributors also wait
+#   for a maintainer's "Approve and run" (repository setting, README "Repository settings").
+#
+# - workflow_dispatch (a maintainer: Actions > submission > Run workflow, branch main, the pull
+#   request number). TRUSTED: this file and the scripts come from main; the pull request's
+#   submission file is read from its head as data; the build runs in the same sandbox in a job
+#   with no secret; the LLM stage runs in the `llm-review` environment, the only place the
+#   Anthropic API key exists, and reads the package as data. Its artifact
+#   trusted-review-<id>-<first 16 hex of the submission file's sha256> holds report.md, which the
+#   maintainer reads before approving, and the build that release.yml compares against.
+#
+# Public output: the check status and the artifacts. No comments, no labels, no job summary with
+# findings, and build output only with every line prefixed (README "What is public").
+name: submission
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: ["submissions/**"]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number to review"
+        required: true
+        type: number
+      llm:
+        description: "Run the LLM review (uses Anthropic API credit)"
+        type: boolean
+        default: true
+      force_llm:
+        description: "Run the LLM review again although this submission file already has one"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: submission-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  BATHYS_SANDBOX: docker
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      submission: ${{ steps.validate.outputs.submission }}
+      id: ${{ steps.validate.outputs.id }}
+      sha16: ${{ steps.validate.outputs.sha16 }}
+      pr: ${{ steps.pr.outputs.number }}
+    steps:
+      - name: Trusted runs start from the default branch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::run this workflow on $DEFAULT_BRANCH"
+            exit 1
+          fi
+
+      # pull_request: the merge commit (HEAD) and the base (HEAD^1). workflow_dispatch: main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Find the pull request's change
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_INPUT: ${{ inputs.pr }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            number="$PR_NUMBER" author="$PR_AUTHOR"
+            base="$(git rev-parse HEAD^1)" head="$(git rev-parse HEAD)"
+          else
+            number="$PR_INPUT"
+            [[ "$number" =~ ^[0-9]{1,9}$ ]] || { echo "::error::not a pull request number"; exit 1; }
+            info="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" \
+              --jq '{state, merged, base: .base.ref, head: .head.sha, author: .user.login}')"
+            jq -e '.state == "open" or .merged == true' <<<"$info" >/dev/null ||
+              { echo "::error::pull request $number is closed without being merged"; exit 1; }
+            [ "$(jq -r .base <<<"$info")" = "$DEFAULT_BRANCH" ] ||
+              { echo "::error::pull request $number does not target $DEFAULT_BRANCH"; exit 1; }
+            head="$(jq -r .head <<<"$info")" author="$(jq -r .author <<<"$info")"
+            # The default branch's history and the pull request's head: enough for the merge base.
+            git fetch -q --no-tags --unshallow origin \
+              "+refs/pull/$number/head:refs/remotes/pr/head" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+            [ "$(git rev-parse refs/remotes/pr/head)" = "$head" ] ||
+              { echo "::error::the pull request changed while this run started; run it again"; exit 1; }
+            base="$(git merge-base "origin/$DEFAULT_BRANCH" "$head")"
+          fi
+          echo "number=$number" >>"$GITHUB_OUTPUT"
+          { echo "PR_HEAD=$head"; echo "PR_BASE=$base"; echo "PR_AUTHOR_LOGIN=$author"; } >>"$GITHUB_ENV"
+
+      - name: One submission file, valid, from an allowed author
+        id: validate
+        run: |
+          path="$(ci/changed-submissions.sh "$PR_BASE" "$PR_HEAD")"
+          git show "$PR_HEAD:$path" >"$RUNNER_TEMP/submission.json"
+          sub="$(node ci/validate-submission.mjs "$RUNNER_TEMP/submission.json" --name "$path")"
+          ci/governance.sh author "$PR_AUTHOR_LOGIN"
+          {
+            echo "submission=$sub"
+            echo "id=$(jq -r .id <<<"$sub")"
+            echo "sha16=$(jq -r '.sha256[:16]' <<<"$sub")"
+          } >>"$GITHUB_OUTPUT"
+
+  build:
+    name: build in the sandbox
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Fetch the source at the submitted commit
+        env:
+          SUBMISSION: ${{ needs.validate.outputs.submission }}
+        run: ci/fetch-source.sh "$(jq -r .repo <<<"$SUBMISSION")" "$(jq -r .commit <<<"$SUBMISSION")" "$RUNNER_TEMP/src" >>"$GITHUB_ENV"
+
+      # ci/sandbox-build.sh: npm ci --ignore-scripts with network, then the build command in a
+      # container with --network none (only loopback; probed before the build), unprivileged,
+      # read-only root, no job environment. See SUBMITTING.md "Build contract".
+      - name: Build (npm ci, then no network)
+        env:
+          SUBMISSION: ${{ needs.validate.outputs.submission }}
+        run: |
+          BUILD_CMD="$(jq -r .cmd <<<"$SUBMISSION")" \
+          SUBMISSION_ID="$(jq -r .id <<<"$SUBMISSION")" \
+          SOURCE_REPO="$(jq -r .repo <<<"$SUBMISSION")" \
+          SOURCE_COMMIT="$(jq -r .commit <<<"$SUBMISSION")" \
+          SUBMISSION_SHA256="$(jq -r .sha256 <<<"$SUBMISSION")" \
+            ci/sandbox-build.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/build"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: |
+            ${{ runner.temp }}/build/package.bpk
+            ${{ runner.temp }}/build/build.json
+            ${{ runner.temp }}/build/build.log
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  review:
+    name: review (deterministic) and store check
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The last approved versions, for the version check and the update diff.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: published
+          path: published
+          persist-credentials: false
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      # Before anything from the submission is on this machine: only Bathysphere at the pin runs.
+      - name: Build tools/review and bathys-catalog at the pinned commit
+        run: ci/setup-tools.sh >>"$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: ${{ runner.temp }}/build
+
+      - name: Fetch the source again (read as data, for the build-machine checks)
+        env:
+          SUBMISSION: ${{ needs.validate.outputs.submission }}
+        run: ci/fetch-source.sh "$(jq -r .repo <<<"$SUBMISSION")" "$(jq -r .commit <<<"$SUBMISSION")" "$RUNNER_TEMP/src" >/dev/null
+
+      - name: Review and store check
+        env:
+          SUBMISSION: ${{ needs.validate.outputs.submission }}
+          BATHYS_LLM_MAX_CHARS: ${{ vars.LLM_MAX_CHARS || '400000' }}
+        run: |
+          PUBLISHED_DIR="$GITHUB_WORKSPACE/published" SOURCE_DIR="$RUNNER_TEMP/src" \
+            ci/review.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/review"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          retention-days: 30
+
+      # A trusted run without the LLM stage: the deterministic review is the trusted review.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && !inputs.llm
+        with:
+          name: trusted-review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          retention-days: 90
+
+  llm-review:
+    name: LLM review (trusted)
+    needs: [validate, review]
+    if: github.event_name == 'workflow_dispatch' && inputs.llm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The only job that can read ANTHROPIC_API_KEY: an environment secret of `llm-review`, whose
+    # deployment branch policy allows main only (README "Keys and environments"). It never runs
+    # code from the submission.
+    environment: llm-review
+    # One LLM review at a time in the repository (a spend limit, README "LLM review").
+    concurrency:
+      group: llm-review
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: One LLM review per submission file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: trusted-review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+          FORCE: ${{ inputs.force_llm }}
+        run: |
+          n="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$NAME" \
+            --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [ "$n" -gt 0 ] && [ "$FORCE" != true ]; then
+            echo "::error::this submission file already has a trusted review ($NAME); run with force_llm to spend on another"
+            exit 1
+          fi
+
+      - name: Read pins
+        id: pins
+        run: echo "node=$(sed -n 's/^NODE_VERSION=//p' ci/pins.env)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+
+      - name: Build tools/review at the pinned commit
+        run: ci/setup-tools.sh --review >>"$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+          path: ${{ runner.temp }}/review
+
+      - name: LLM review and refuter passes
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BATHYS_LLM_MAX_TOKENS: ${{ vars.LLM_MAX_TOKENS || '32000' }}
+          BATHYS_LLM_EFFORT: ${{ vars.LLM_EFFORT || 'high' }}
+          BATHYS_LLM_MODEL: ${{ vars.LLM_MODEL }}
+        run: ci/llm-review.sh "$RUNNER_TEMP/review"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trusted-review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Where the report is
+        env:
+          NAME: trusted-review-${{ needs.validate.outputs.id }}-${{ needs.validate.outputs.sha16 }}
+        run: echo "Trusted review uploaded as artifact $NAME of run $GITHUB_RUN_ID (report.md inside)." >>"$GITHUB_STEP_SUMMARY"

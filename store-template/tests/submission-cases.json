@@ -1,0 +1,247 @@
+{
+ "$comment": "SPDX-License-Identifier: GPL-2.0-or-later. Cases for ci/validate-submission.mjs and schemas/submission.schema.json; tests/schema-agreement.mjs runs both. `valid` is the validator's verdict, `schemaValid` the schema's when it differs (what only the validator can see).",
+ "cases": [
+  {
+   "name": "minimal",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": true,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "with $schema, cmd, .git and a SHA-256 commit",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://codeberg.org/example/alpha.git\",\n    \"commit\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n  },\n  \"build\": {\n    \"cmd\": \"npm run build && npm run pack\"\n  },\n  \"$schema\": \"../schemas/submission.schema.json\"\n}\n",
+   "valid": true,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "GitLab subgroup path",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://gitlab.com/group/sub/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": true,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "unknown top-level field",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {},\n  \"homepage\": \"https://example.org\"\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "unknown source field",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"branch\": \"main\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "unknown build field",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"npm run build\",\n    \"dir\": \"plugin\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "build missing",
+   "text": "{\"id\": \"io.example.alpha.beta\", \"source\": {\"repo\": \"https://github.com/example/alpha\", \"commit\": \"0123456789abcdef0123456789abcdef01234567\"}}",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "source missing",
+   "text": "{\"id\": \"io.example.alpha.beta\", \"build\": {}}",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "not an object",
+   "text": "[]\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "abbreviated commit",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789ab\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "upper-case commit",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789ABCDEF0123456789ABCDEF01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "branch name as commit",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"main\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "http repository",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"http://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "credentials in the URL",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://user:token@github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "IP literal host",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://192.168.1.10/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "single-label host",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://gitserver/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": ".local host",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://git.local/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": ".internal host",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://code.corp.internal/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "localhost",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://localhost/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "port in the URL",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com:8443/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "query string",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha?ref=x\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "fragment",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha#main\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "one path segment",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "nine path segments",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://gitlab.com/a/b/c/d/e/f/g/h/i\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "dot-dot segment",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/../alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "hidden segment",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/.alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "upper-case host",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://GitHub.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "trailing slash",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha/\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "upper-case id",
+   "text": "{\n  \"id\": \"io.Example.alpha\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/io.Example.alpha.json"
+  },
+  {
+   "name": "two-label id",
+   "text": "{\n  \"id\": \"example.alpha\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "path": "submissions/example.alpha.json"
+  },
+  {
+   "name": "cmd with a newline",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"npm run build\\ncurl evil\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "cmd with a tab",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"npm\\trun build\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "empty cmd",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "cmd too long",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "cmd not a string",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": [\n      \"npm\",\n      \"run\",\n      \"build\"\n    ]\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "cmd non-ASCII",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"npm run bu\\u00efld\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "duplicate key",
+   "text": "{\"id\":\"io.example.alpha.beta\",\"id\":\"io.example.other.one\",\"source\":{\"repo\":\"https://github.com/example/alpha\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\"},\"build\":{}}\n",
+   "valid": false,
+   "schemaValid": true,
+   "path": "submissions/io.example.other.one.json"
+  },
+  {
+   "name": "file name differs from id",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n",
+   "valid": false,
+   "schemaValid": true,
+   "path": "submissions/io.example.other.json"
+  },
+  {
+   "name": "lone surrogate escape",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {\n    \"cmd\": \"npm run build \\ud800\"\n  }\n}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  },
+  {
+   "name": "trailing data",
+   "text": "{\n  \"id\": \"io.example.alpha.beta\",\n  \"source\": {\n    \"repo\": \"https://github.com/example/alpha\",\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\"\n  },\n  \"build\": {}\n}\n{}\n",
+   "valid": false,
+   "path": "submissions/io.example.alpha.beta.json"
+  }
+ ]
+}

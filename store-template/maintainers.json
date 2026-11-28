@@ -1,0 +1,6 @@
+{
+  "$comment": "SPDX-License-Identifier: GPL-2.0-or-later. Catalog maintainers (GOVERNANCE.md). Keep in sync with the required reviewers of the `release` and `llm-review` environments. Public submissions open automatically once two maintainers are listed (SPEC 9.3); until then the submission pipeline accepts pull requests from maintainers only.",
+  "maintainers": [
+    { "github": "Featherwolf", "name": "Featherwolf" }
+  ]
+}
