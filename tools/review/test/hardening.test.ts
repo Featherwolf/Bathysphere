@@ -15,6 +15,7 @@ import { buildBundle } from "../src/bundle.js";
 import { checkPackage } from "../src/check.js";
 import { analyzeJs } from "../src/js-analysis.js";
 import { runLlmStage, type LlmClient, type LlmRequest, type LlmResponse, type ReviewOutput } from "../src/llm.js";
+import { findProtoWasm } from "../src/proto-wasm.js";
 import { validateManifest } from "../src/manifest.js";
 import { loadPackage } from "../src/pkg.js";
 import { renderReport } from "../src/report.js";
@@ -314,12 +315,19 @@ describe("manifest validation agrees with bathys-proto's fixtures", () => {
   // expectations.json names the JSON Pointer bathys-proto reports for each invalid fixture: the
   // built-in rules must refuse it at that place (for the right reason), not because of some other
   // field they do not know.
-  const expectations = exists ? (JSON.parse(fs.readFileSync(path.join(root, "expectations.json"), "utf8")) as { invalid: Record<string, { pointer: string; kind: string }> }).invalid : {};
+  const expectations = exists ? (JSON.parse(fs.readFileSync(path.join(root, "expectations.json"), "utf8")) as { invalid: Record<string, { pointer: string; kind: string; schemaSkip?: string }> }).invalid : {};
+  // The rules expectations.json marks Rust-only (UTS #39 look-alikes, the Highly Restrictive
+  // profile) are delegated to bathys-proto's wasm by design (src/proto-wasm.ts `text`); those
+  // fixtures run with the module.
+  const wasm = findProtoWasm();
+  const rustOnly = (f: string) => /Rust-only/.test(expectations[f]?.schemaSkip ?? "");
   for (const mode of ["built-in rules", "with the schema"] as const) {
     it(`valid fixtures pass and invalid ones are rejected (${mode})`, { skip: exists ? false : "schemas/fixtures not present" }, () => {
       for (const kind of ["valid", "invalid"]) {
         for (const f of fs.readdirSync(path.join(root, kind))) {
-          const r = validateManifest(fs.readFileSync(path.join(root, kind, f), "utf8"), anyFile, mode === "built-in rules" ? { schemaPath: null, protoWasm: null } : { protoWasm: null });
+          if (kind === "invalid" && rustOnly(f) && !wasm) continue;
+          const protoWasm = kind === "invalid" && rustOnly(f) ? wasm : null;
+          const r = validateManifest(fs.readFileSync(path.join(root, kind, f), "utf8"), anyFile, mode === "built-in rules" ? { schemaPath: null, protoWasm } : { protoWasm });
           const errors = r.findings.filter((x) => x.severity === "high" || x.severity === "critical");
           if (kind === "valid") assert.deepEqual(errors.map((e) => `${e.rule}: ${e.message}`), [], `${kind}/${f}`);
           else {

@@ -39,6 +39,8 @@ export { applyLaunchOptions, getLaunchOptions, parse as parseLaunchOptions, quot
 export { find, findAll, handlersOf, locateHandler, textContent, walk } from "./tree.js";
 export type { NodeQuery, WireNode } from "./tree.js";
 export { PROTO_TABLES } from "./tables.js";
+export { HOST_RELEASE_VERSION } from "./version.js";
+export { HOST_INTERNAL_METHODS, HOST_INTERNAL_STORES, isHostInternalMember, memberNever, methodNever } from "./callable.js";
 export { startPreview, rendererDist } from "./dev/preview.js";
 export type { PreviewOptions, PreviewServer } from "./dev/preview.js";
 export { deliver } from "./dev/deliver.js";

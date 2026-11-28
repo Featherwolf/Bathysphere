@@ -2,10 +2,11 @@
 // `create` from the template (every variant), its substitutions and refusals, and the whole loop
 // on each created project: validate, build, the project's own tests through `test`, pack.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { analyze, buildProject, checkoutPackages, CliError, createProject, loadProject, packProject, protoValidateManifest, runTests, TEMPLATE_VARIANTS, templateDir, variantDirs } from "@bathysphere/plugin-cli";
+import { analyze, buildProject, checkoutPackages, CliError, createProject, loadProject, packProject, protoValidateManifest, remoteToHttps, runTests, SOURCE_PLACEHOLDER, TEMPLATE_VARIANTS, templateDir, variantDirs } from "@bathysphere/plugin-cli";
 import { FakeHost } from "@bathysphere/fake-host";
 import { PKG, REPO, runtimeBin, tmp, writeFiles } from "./helpers.js";
 
@@ -29,6 +30,8 @@ describe("create", () => {
         for (const f of files.filter((x) => !x.endsWith(".png"))) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\{\{\s*[A-Za-z]+\s*\}\}/, f);
         const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
         assert.deepEqual([m.id, m.authors], [r.id, ["Ada Lovelace"]]);
+        // No git remote around the temporary directory: the placeholder source, which validate explains.
+        assert.equal(m.source, `${SOURCE_PLACEHOLDER}my-${variant}`);
         assert.equal(protoValidateManifest(readFileSync(join(dir, "manifest.json"), "utf8")).ok, true);
         assert.match(readFileSync(join(dir, "LICENSE"), "utf8"), /Copyright \(c\) 2026 Ada Lovelace/);
         const pj = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
@@ -40,6 +43,7 @@ describe("create", () => {
         const project = loadProject(dir);
         const a = await analyze(project, { review: false });
         assert.deepEqual(a.diagnostics.filter((d) => d.severity === "error"), []);
+        assert.deepEqual(a.diagnostics.filter((d) => d.code === "manifest.source-placeholder").map((d) => d.pointer), ["/source"]);
         assert.deepEqual(a.diagnostics.filter((d) => d.code.startsWith("permissions.")), [], "the template's permissions match its calls");
         assert.equal(a.summary!.robustness, variant === "game-page" ? "mayPause" : "outsideSteam");
 
@@ -161,11 +165,38 @@ describe("create", () => {
     }
   });
 
-  test("the bundled template is the repository's template/ when it exists, else the built-in one", () => {
+  test("the bundled template is the repository's template/ (there is no built-in copy)", () => {
     const dir = templateDir();
-    const source = readFileSync(join(dir, ".source"), "utf8").trim();
-    assert.ok(source === "template" || source === "packages/plugin-cli/templates", source);
+    assert.equal(readFileSync(join(dir, ".source"), "utf8").trim(), "template");
+    assert.equal(existsSync(join(PKG, "templates")), false, "packages/plugin-cli/templates was removed");
     for (const v of TEMPLATE_VARIANTS) assert.ok(variantDirs(dir, v).length > 0);
+  });
+
+  test("source: --source, else the git origin remote of the enclosing repository (as https), else the placeholder", async () => {
+    const t = tmp();
+    try {
+      const a = await createProject(join(t.dir, "given"), { source: "https://codeberg.org/ada/given", deps: "registry" });
+      assert.equal(JSON.parse(readFileSync(join(a.dir, "manifest.json"), "utf8")).source, "https://codeberg.org/ada/given");
+      const repo = join(t.dir, "repo");
+      writeFiles(repo, { "README.md": "x\n" });
+      const git = (...args: string[]) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+      if (git("init", "-q").status !== 0) return;
+      git("remote", "add", "origin", "git@github.com:ada/plugins.git");
+      const b = await createProject(join(repo, "notes"), { deps: "registry" });
+      assert.equal(JSON.parse(readFileSync(join(b.dir, "manifest.json"), "utf8")).source, "https://github.com/ada/plugins");
+      const v = await analyze(loadProject(b.dir), { review: false });
+      assert.ok(!v.diagnostics.some((d) => d.code === "manifest.source-placeholder"));
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  test("remoteToHttps turns git remotes into https URLs without credentials", () => {
+    assert.equal(remoteToHttps("git@github.com:o/r.git"), "https://github.com/o/r");
+    assert.equal(remoteToHttps("ssh://git@gitlab.example.org:2222/group/sub/r.git"), "https://gitlab.example.org/group/sub/r");
+    assert.equal(remoteToHttps("https://user:tok@github.com/o/r.git\n"), "https://github.com/o/r");
+    assert.equal(remoteToHttps("/srv/git/r.git"), undefined);
+    assert.equal(remoteToHttps("https://github.com/o/../r"), undefined);
   });
 });
 

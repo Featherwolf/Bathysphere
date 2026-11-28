@@ -112,4 +112,56 @@ mod tests {
             "L0-9 is for the OXP3 only"
         );
     }
+
+    #[test]
+    fn overlay_items_have_their_own_profile() {
+        // D-KIT-V1-SCOPE: goal 1 does not use the overlay, so kit v1 does not ask about it.
+        let c = checklist();
+        assert!(c.profiles.contains_key("overlay"));
+        for id in ["L0-7", "L1-1", "L1-2", "L1-3", "L1-4", "L1-5", "L1-6", "L1-9", "L1-11", "L1-12"] {
+            let i = c.items.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.profiles, ["overlay"], "{id}");
+        }
+        for i in c.profile("v1") {
+            let words =
+                format!("{} {}", i.question, i.steps.iter().map(|s| s.say.as_str()).collect::<Vec<_>>().join(" "));
+            assert!(!words.contains("the panel") && !words.contains("overlay window"), "{}: {words}", i.id);
+        }
+    }
+
+    #[test]
+    fn the_key_echo_app_is_homes_key_test_screen() {
+        // D-KEY-TEST-APP: no separate 'Bathysphere Key Test' app or keyecho mode exists.
+        let json = CHECKLIST_JSON.to_ascii_lowercase();
+        assert!(!json.contains("key test'") && !json.contains("keyecho") && !json.contains("bathysphere key test"));
+        let c = checklist();
+        let steps: Vec<&HumanStep> = c.items.iter().flat_map(|i| &i.steps).collect();
+        for id in ["L1-1.a", "L1-1.c", "L1-2.a"] {
+            let s = steps.iter().find(|s| s.id == id).unwrap();
+            assert!(s.say.contains("Key test screen"), "{id}: {}", s.say);
+        }
+    }
+
+    #[test]
+    fn signoff_and_sandbox_items() {
+        let c = checklist();
+        let item = |id: &str| c.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("{id}"));
+        // SB-DEVICE-SCOPE: on the Deck and the OXP3, automatic.
+        for id in ["HS8", "HS9", "SO5"] {
+            let i = item(id);
+            assert_eq!((i.kind, i.profiles.as_slice()), (ItemKind::Auto, ["v1".to_owned()].as_slice()), "{id}");
+            assert!(applies_to(i, "deck-stock") && applies_to(i, "cachyos-oxp3"), "{id}");
+        }
+        // DEVICE-SIGNOFF: owner-only steps are for the OXP3; the in-Steam ones are kit v2.
+        for id in ["SO3", "SO8", "SO9", "SO10"] {
+            assert!(!applies_to(item(id), "deck-stock") && applies_to(item(id), "cachyos-oxp3"), "{id}");
+        }
+        for id in ["SO11", "SO12"] {
+            assert_eq!(item(id).profiles, ["v2"], "{id}");
+            assert!(item(id).consent.iter().any(|f| f == "l2"), "{id}");
+        }
+        for id in ["SO1", "SO2", "SO4", "SO6", "SO7"] {
+            assert!(applies_to(item(id), "deck-stock") && applies_to(item(id), "cachyos-oxp3"), "{id}");
+        }
+    }
 }

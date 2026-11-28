@@ -18,6 +18,7 @@ import { fromBase64, inlineSize, isValidUtf8, MAX_INLINE_BYTES, parseWebUrl, toB
 import { PROTO_TABLES } from "../tables.js";
 import type { MethodContext, MethodImpl } from "./broker.js";
 import { filesUsage } from "./data.js";
+import { HOST_RELEASE_VERSION } from "../version.js";
 
 const DROPPED = new Set(["host", "connection", "cookie", "accept-encoding", "content-length", "transfer-encoding", "te", "upgrade", "keep-alive", "user-agent"]);
 const RESPONSE_MAX = 5 * 1024 * 1024;
@@ -188,7 +189,8 @@ export const netMethods: Record<string, MethodImpl> = {
       headers[l] = v;
     }
     const body = p.body === undefined ? new Uint8Array(0) : p.bodyEncoding === "base64" ? (p.body === "" ? new Uint8Array(0) : fromBase64(p.body as string)) : utf8(p.body as string);
-    headers["user-agent"] = `Bathysphere/${PROTO_TABLES.hostApiVersion} (${ctx.host.manifest.id})`;
+    // §5.4: the release version (hostd's CARGO_PKG_VERSION, `hello.hostVersion`), not the API version.
+    headers["user-agent"] = `Bathysphere/${HOST_RELEASE_VERSION} (${ctx.host.manifest.id})`;
     headers["accept-encoding"] = "gzip, br";
     if (body.length > 0 || ["POST", "PUT", "PATCH"].includes(method)) headers["content-length"] = String(body.length);
     const req: NetRequest = { url, method, headers, body };

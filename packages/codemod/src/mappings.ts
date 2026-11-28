@@ -5,6 +5,8 @@
  * provides for each module, react-icons -> SPEC §6.7 icon names, SteamClient methods, browser
  * globals, and the Steam internals that are L3-only.
  */
+import { loadPluginCallable } from "./callable.js";
+
 export type Confidence = "high" | "medium" | "low" | "none";
 
 // ------------------------------------------------------------------------------------------------
@@ -453,9 +455,11 @@ export interface SteamMapping {
   feature?: string;
 }
 
-/** Read-only methods on the plugin-callable allowlist (packages/shim/src/plugin-callable.json, SPEC §7.2): none in
- * the first release (D-PLUGIN-CALLABLE). */
-export const PLUGIN_CALLABLE: Readonly<Record<string, string>> = {};
+/** Read-only methods on the plugin-callable allowlist (SPEC §7.2) and their permission: the list hostd compiles in,
+ * loaded from bathys-proto's export (src/callable.ts); none in the first release (D-PLUGIN-CALLABLE). */
+export const PLUGIN_CALLABLE: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(loadPluginCallable().methods).map(([k, v]) => [k, v.permission]),
+);
 
 export const STEAM_CLIENT: Readonly<Record<string, SteamMapping>> = {
   "Apps.RegisterForAppDetails": { mapping: "host.steam.apps.details(appid) once, adapted to Steam's field names (unAppID, strDisplayName, iInstallFolder, …); later changes are not reported", confidence: "medium", permission: "steam.apps.read", feature: "steam-apps" },

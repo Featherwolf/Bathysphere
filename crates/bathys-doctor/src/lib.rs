@@ -280,6 +280,9 @@ pub fn collect(cfg: &DoctorConfig, opts: &RunOptions) -> Result<Collected, Docto
     if wants("L2-1") {
         record("cdp", binaries::cdp(b, &facts), &mut log);
     }
+    if wants("SO5") {
+        record("homeMemory", binaries::home_memory(&cfg.env), &mut log);
+    }
     let inputs = results::Inputs { facts: &facts, probes: &probes, consent: &consent };
     let results: Vec<ReportResult> = items.iter().filter_map(|i| results::result_for(i, &inputs, "r1")).collect();
     // Which commands ran (program and first argument only).

@@ -16,6 +16,7 @@ import {
   type NetFixtures,
 } from "../fixtures.js";
 import { relPathProblem, utf8 } from "../rules.js";
+import { PROTO_TABLES } from "../tables.js";
 
 /** A file in an in-memory tree. */
 export type MemNode = { kind: "file"; bytes: Uint8Array; mode: number; modifiedMs: number } | { kind: "dir"; modifiedMs: number } | { kind: "symlink"; target: string };
@@ -190,6 +191,7 @@ export class BrokerState {
       knobs[k] = value;
     }
     this.knobs = knobs as KnobState;
+    checkFanFixture(this.knobs.fan);
     for (const [k, holder] of Object.entries(d.leases ?? {})) this.leases.set(k, holder);
     this.readBack = new Map(Object.entries(d.readBack ?? {}));
     this.env = { session: fixtures.env?.session ?? {}, steam: fixtures.env?.steam === undefined ? {} : fixtures.env.steam };
@@ -211,4 +213,19 @@ export class BrokerState {
     else if ("content" in f) writeFileSync(to, f.content);
     else throw new Error(`fixtures.files: ${path}: symlinks are not supported in files/`);
   }
+}
+
+/**
+ * `system.fan.get` as a Hw1 provider may report it (bathys_proto `Fan::validate`): `modes` holds
+ * only settable modes; `mode` is one of them or a read-only mode (`manual`: another writer's
+ * manual duty, which is never offered and never accepted by `system.fan.set`).
+ */
+function checkFanFixture(fan: KnobState["fan"]): void {
+  if (!fan) return;
+  const settable = PROTO_TABLES.fanModes as readonly string[];
+  const readOnly = PROTO_TABLES.fanReadOnlyModes as readonly string[];
+  const bad = fan.modes.find((m) => !settable.includes(m));
+  if (bad !== undefined) throw new Error(`fixtures.device.knobs.fan: \`modes\` holds ${JSON.stringify(bad)}, which is not a settable mode (${settable.join(", ")})`);
+  if (!settable.includes(fan.mode) && !readOnly.includes(fan.mode)) throw new Error(`fixtures.device.knobs.fan: unknown fan mode ${JSON.stringify(fan.mode)}`);
+  if (fan.reverted !== undefined && !(PROTO_TABLES.fanReverts as readonly string[]).includes(fan.reverted)) throw new Error(`fixtures.device.knobs.fan: bad \`reverted\` ${JSON.stringify(fan.reverted)}`);
 }

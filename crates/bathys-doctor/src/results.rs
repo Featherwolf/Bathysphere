@@ -45,7 +45,7 @@ pub struct Inputs<'a> {
     /// Kit v0 facts.
     pub facts: &'a Facts,
     /// Binary probes by id (`selftest`, `coldStart`, `memoryMax`, `mediaTiming`, `cdp`, `gamescope`,
-    /// `home`, `install`, `hostd`).
+    /// `home`, `homeMemory`, `install`, `hostd`).
     pub probes: &'a BTreeMap<String, Probe>,
     /// Resolved consent.
     pub consent: &'a BTreeMap<String, bool>,
@@ -238,6 +238,7 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
         "HS7" => from_probe("coldStart"),
         "HS8" => from_probe("memoryMax"),
         "HS9" => from_probe("mediaTiming"),
+        "SO5" => from_probe("homeMemory"),
         "L0-1" => {
             let mut d = section(f, "steamosManager");
             d["writes"] = json!(

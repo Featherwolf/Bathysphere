@@ -573,7 +573,7 @@ pub fn version_place(parent: &str, key: &str) -> bool {
 /// its last word is one of [`VERSION_KEYS`], compared without case: `gamescope version`,
 /// `Kernel`, `Installed (package version)`.
 pub fn text_label_is_version(label: &str) -> bool {
-    let last = label.split(|c: char| c.is_whitespace() || "()[]".contains(c)).filter(|w| !w.is_empty()).last();
+    let last = label.split(|c: char| c.is_whitespace() || "()[]".contains(c)).rfind(|w| !w.is_empty());
     last.is_some_and(|w| VERSION_KEYS.iter().any(|k| k.eq_ignore_ascii_case(w)))
 }
 
@@ -636,7 +636,9 @@ mod tests {
         // What the redaction left is exactly what the privacy check accepts.
         assert_eq!(bathys_proto::doctor::privacy_issues(&v, false), Vec::<String>::new());
         // The rule is proto's: the place, then the private ranges.
-        for (parent, key) in [("$", "version"), ("$.device.packages", "x"), ("$.a", "gamescopeVersion"), ("$", "kernel")] {
+        for (parent, key) in
+            [("$", "version"), ("$.device.packages", "x"), ("$.a", "gamescopeVersion"), ("$", "kernel")]
+        {
             for ip in [[3, 16, 30, 2], [10, 0, 0, 7], [192, 168, 0, 9], [1, 0, 0, 85], [172, 31, 0, 1]] {
                 assert_eq!(
                     version_place(parent, key) && !is_private_ipv4(ip),

@@ -92,6 +92,39 @@ export function snapshot(name: string, actual: string): { ok: boolean; expected?
   return { ok: expected === actual, expected };
 }
 
+/** A digest of the files' paths and bytes under `dir` (no times; node_modules and .git left out). */
+export function contentDigest(dir: string): string {
+  const h = createHash("sha256");
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      if (name === "node_modules" || name === ".git") continue;
+      const p = join(d, name);
+      const st = lstatSync(p);
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile()) h.update(`${relative(dir, p).split(sep).join("/")}\0${st.size}\0`).update(readFileSync(p));
+    }
+  };
+  walk(dir);
+  return h.digest("hex");
+}
+
+/**
+ * Is `digest` the pinned revision of input `name` (test/snapshots/inputs.json)? UPDATE_SNAPSHOTS=1
+ * (or no pin yet) records it.
+ */
+export function pinnedInput(name: string, digest: string): { ok: true } | { ok: false; why: string } {
+  const file = join(SNAPSHOTS, "inputs.json");
+  const pins = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
+  if (process.env.UPDATE_SNAPSHOTS === "1" || pins[name] === undefined) {
+    pins[name] = digest;
+    mkdirSync(SNAPSHOTS, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(Object.fromEntries(Object.entries(pins).sort(([a], [b]) => a.localeCompare(b))), null, 2)}\n`);
+    return { ok: true };
+  }
+  if (pins[name] === digest) return { ok: true };
+  return { ok: false, why: `${name} is not the pinned revision (content ${digest.slice(0, 12)}, pinned ${pins[name]!.slice(0, 12)}); UPDATE_SNAPSHOTS=1 re-pins it` };
+}
+
 /** The first differing line of two texts, for assertion messages. */
 export function firstDiff(a: string, b: string): string {
   const la = a.split("\n");

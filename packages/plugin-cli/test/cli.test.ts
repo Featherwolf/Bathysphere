@@ -3,7 +3,7 @@
 // (the project's own node:test files with @bathysphere/fake-host importable).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { findTestFiles, loadProject, runTests } from "@bathysphere/plugin-cli";
@@ -65,6 +65,23 @@ describe("bathys-plugin", () => {
       assert.match(human.stdout, new RegExp(`sha256 ${pj.sha256}`), "packing again gives the same bytes");
     } finally {
       t.cleanup();
+    }
+  });
+
+  test("validate says so when tools/review is in the checkout but not built (no silent fallback)", () => {
+    const p = project({ "src/main.js": BRIDGE_MAIN, "tools/review/package.json": '{"name":"@bathysphere/review"}\n' });
+    try {
+      const v = cli(["validate", "--json"], p.dir, { BATHYS_REVIEW_CLI: join(p.dir, "no-such-cli.js") });
+      assert.equal(v.code, 0, v.stderr);
+      const r = JSON.parse(v.stdout) as { diagnostics: { code: string; message: string }[]; permissionSource?: string };
+      const d = r.diagnostics.find((x) => x.code === "review.unbuilt");
+      assert.ok(d, JSON.stringify(r.diagnostics));
+      assert.match(d.message, /npm run build -w tools\/review/);
+      // Turned off on purpose: no warning.
+      const off = JSON.parse(cli(["validate", "--json"], p.dir, NO_REVIEW).stdout) as { diagnostics: { code: string }[] };
+      assert.ok(!off.diagnostics.some((x) => x.code === "review.unbuilt"));
+    } finally {
+      p.cleanup();
     }
   });
 
@@ -131,11 +148,19 @@ describe("the bin (bin/bathys-plugin.js)", () => {
       const r = run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["validate", "--json"], t.dir);
       assert.equal(r.code, 0, r.stderr);
       assert.equal(r.stdout, '["validate","--json"]', "stdout carries only the command's output");
-      assert.match(r.stderr, /building @bathysphere\/renderer, @bathysphere\/fake-host, @bathysphere\/plugin-cli first/);
+      assert.match(r.stderr, /building @bathysphere\/renderer \(not built yet\), @bathysphere\/fake-host \(not built yet\), @bathysphere\/plugin-cli \(not built yet\) first/);
       assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\n");
       // Built now: the next run builds nothing.
       assert.equal(run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["x"], t.dir).stdout, '["x"]');
       assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\n");
+      // A source change after the last build rebuilds that package and the ones after it, not the ones before.
+      const later = new Date(Date.now() + 5000);
+      writeFiles(pk, { "fake-host/src/host.ts": "// changed\n" });
+      utimesSync(join(pk, "fake-host", "src", "host.ts"), later, later);
+      const s2 = run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["y"], t.dir);
+      assert.equal(s2.stdout, '["y"]');
+      assert.match(s2.stderr, /building @bathysphere\/fake-host \(sources changed since its last build\), @bathysphere\/plugin-cli \(a package it uses was rebuilt\) first/);
+      assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\nfake-host\nplugin-cli\n");
     } finally {
       t.cleanup();
     }

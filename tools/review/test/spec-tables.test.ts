@@ -14,12 +14,18 @@ import {
   ACTIVATION_WINDOWS, ALL_METHODS, ALWAYS_ALLOWED_MESSAGES, ALWAYS_ALLOWED_METHODS, BRIDGE_MEMBERS, CONSENT_FIELDS, CONTRIBUTION_LAYER, ERROR_CODES,
   EVENTS, HARDWARE_CONSENT_PERMISSIONS, HOST_API_VERSION, HOST_INTERNAL_EVENTS, KNOWN_EVENTS, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
   METHOD_PERMISSION, NOT_IN_V1_1, PACKAGE_LIMITS, PERMISSIONS, PERMISSION_BASE_LAYER, PERMISSION_METHODS, PROFILE_RULE_KNOBS, SYSTEM_SET_METHODS, UI_HANDLER_PROPS,
-  UI_NODE_TYPES,
+  UI_NODE_TYPES, WIDENS,
 } from "../src/spec.js";
-import { CONTRIB_FIELDS, ENV_DENIED_NAMES, ENV_SECRET_PARTS, ENV_SECRET_SUBSTRINGS, HOME_READ_DENYLIST, HOME_READ_PREFIXES, SYSTEM_READ_DENYLIST, SYSTEM_READ_PREFIXES, TOP_KEYS } from "../src/manifest.js";
-import { ADMIN_WORDS, PIPE_SHELLS } from "../src/instructions.js";
 import {
-  BUILTIN_CALLABLE, HOST_INTERNAL_METHODS, KEY_WORDS, NEVER_METHODS, NEVER_METHOD_PREFIXES, NEVER_NAMESPACES, NEVER_STORE, NEVER_WORDS, NEVER_WRITES_IN, OS_BRANCH_WORD,
+  CONTRIB_FIELDS, DENYLIST_SUFFIX_CHARS, ENV_DENIED_NAMES, ENV_SECRET_PARTS, ENV_SECRET_SUBSTRINGS, HOME_READ_DENIED_NAMES, HOME_READ_DENYLIST, HOME_READ_PREFIXES,
+  SYSTEM_READ_DENYLIST, SYSTEM_READ_PREFIXES, TOP_KEYS,
+} from "../src/manifest.js";
+import {
+  ADMIN_WORDS, COMMAND_STRING_PROGRAMS, FLATPAK_SYSTEM_SUBCOMMANDS, MACHINECTL_SHELLS, MAX_COMMAND_NESTING, PIPE_SHELLS, PIPE_WRAPPERS, RESERVED_COMMAND_PREFIXES,
+  SYSTEM_BUS_OPTIONS, SYSTEM_BUS_PROGRAMS, USER_FLAG_PROGRAMS, WRAPPERS,
+} from "../src/instructions.js";
+import {
+  BUILTIN_CALLABLE, HOST_INTERNAL_METHODS, HOST_INTERNAL_STORES, KEY_WORDS, NEVER_METHODS, NEVER_METHOD_PREFIXES, NEVER_NAMESPACES, NEVER_STORE, NEVER_WORDS, NEVER_WRITES_IN, OS_BRANCH_WORD,
   READ_PREFIXES, SYSTEM_POWER_WORDS,
 } from "../src/callable.js";
 import { CLASS_NAMES, PROPERTY_NAMES, PROPERTY_VALUES, REGEX_SYNTAX_VERSION } from "../src/unicode-props.js";
@@ -46,6 +52,9 @@ interface ProtoTables {
   errorCodes: string[];
   callable: { neverWords: string[]; readPrefixes: string[]; coreStores: string[] };
   knobs: { name: string; permission: string }[];
+  widens: { permission: string; methods: string[]; adds: string }[];
+  pluginCallable: { methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> };
+  hostInternalEvents: string[];
 }
 
 const TABLES = at("schemas", "gen", "proto-tables.json");
@@ -109,6 +118,12 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
     assert.deepEqual(READ_PREFIXES, tables().callable.readPrefixes);
     assert.ok(tables().callable.coreStores.includes(NEVER_STORE));
   });
+
+  it("widening permissions (caps::WIDENS), the shipped plugin-callable list and the host-internal events", () => {
+    assert.deepEqual(WIDENS.map((w) => ({ permission: w.permission, methods: [...w.methods], adds: w.adds })), tables().widens.map((w) => ({ permission: w.permission, methods: w.methods, adds: w.adds })));
+    assert.deepEqual(BUILTIN_CALLABLE, { methods: tables().pluginCallable.methods, stores: tables().pluginCallable.stores });
+    assert.deepEqual([...HOST_INTERNAL_EVENTS], tables().hostInternalEvents);
+  });
 });
 
 describe("tables equal the bathys-proto sources", () => {
@@ -130,14 +145,28 @@ describe("tables equal the bathys-proto sources", () => {
     assert.deepEqual(HOME_READ_DENYLIST, rustStrings(parse, "HOME_READ_DENYLIST"));
     assert.deepEqual(SYSTEM_READ_PREFIXES, rustStrings(parse, "SYSTEM_READ_PREFIXES"));
     assert.deepEqual(SYSTEM_READ_DENYLIST, rustStrings(parse, "SYSTEM_READ_DENYLIST"));
+    assert.deepEqual(HOME_READ_DENIED_NAMES, rustStrings(parse, "HOME_READ_DENIED_NAMES"));
+    const suffix = /DENYLIST_SUFFIX_CHARS: &\[char\] = &\[([^\]]*)\];/.exec(fs.readFileSync(parse, "utf8"));
+    assert.ok(suffix, "DENYLIST_SUFFIX_CHARS");
+    assert.deepEqual(DENYLIST_SUFFIX_CHARS, [...suffix[1]!.matchAll(/'(.)'/g)].map((m) => m[1]!));
     assert.deepEqual(ENV_SECRET_SUBSTRINGS, rustStrings(parse, "ENV_SECRET_SUBSTRINGS"));
     assert.deepEqual(ENV_SECRET_PARTS, rustStrings(parse, "ENV_SECRET_PARTS"));
     assert.deepEqual(ENV_DENIED_NAMES, rustStrings(parse, "ENV_DENIED_NAMES"));
   });
 
   it("manifest/instructions.rs, allowlists.rs, callable.rs", { skip: skipUnless(path.join(PROTO, "manifest", "instructions.rs"), path.join(PROTO, "callable.rs")) }, () => {
-    assert.deepEqual(ADMIN_WORDS, rustStrings(path.join(PROTO, "manifest", "instructions.rs"), "ADMIN_WORDS"));
-    assert.deepEqual(PIPE_SHELLS, rustStrings(path.join(PROTO, "manifest", "instructions.rs"), "PIPE_SHELLS"));
+    const ins = path.join(PROTO, "manifest", "instructions.rs");
+    const lists: Record<string, readonly string[]> = {
+      ADMIN_WORDS, PIPE_SHELLS, FLATPAK_SYSTEM_SUBCOMMANDS, USER_FLAG_PROGRAMS, SYSTEM_BUS_PROGRAMS, SYSTEM_BUS_OPTIONS, MACHINECTL_SHELLS, RESERVED_COMMAND_PREFIXES,
+      COMMAND_STRING_PROGRAMS, PIPE_WRAPPERS,
+    };
+    for (const [name, value] of Object.entries(lists)) assert.deepEqual([...value], rustStrings(ins, name), name);
+    const insSrc = fs.readFileSync(ins, "utf8");
+    assert.equal(MAX_COMMAND_NESTING, Number(/MAX_COMMAND_NESTING: usize = (\d+);/.exec(insSrc)![1]));
+    const body = /pub const WRAPPERS: &\[Wrapper\] = &\[([\s\S]*?)\n\];/.exec(insSrc)![1]!;
+    const strs = (b: string) => [...b.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]!);
+    const rows = [...body.matchAll(/wrapper\(\s*"([^"]+)",\s*&\[([\s\S]*?)\],\s*(\d+),?\s*\)/g)].map((m) => ({ name: m[1]!, argOptions: strs(m[2]!), operands: Number(m[3]) }));
+    assert.deepEqual(WRAPPERS.map((w) => ({ name: w.name, argOptions: [...w.argOptions], operands: w.operands })), rows);
     assert.deepEqual(LAUNCH_VARS, rustStrings(path.join(PROTO, "manifest", "allowlists.rs"), "V1_1_LAUNCH_VARS"));
     const callable = path.join(PROTO, "callable.rs");
     assert.deepEqual(NEVER_NAMESPACES, rustStrings(callable, "NEVER_NAMESPACES"));
@@ -145,6 +174,10 @@ describe("tables equal the bathys-proto sources", () => {
     assert.deepEqual(NEVER_METHOD_PREFIXES, rustStrings(callable, "NEVER_METHOD_PREFIXES"));
     assert.deepEqual(SYSTEM_POWER_WORDS, rustStrings(callable, "SYSTEM_POWER_WORDS"));
     assert.deepEqual(HOST_INTERNAL_METHODS, rustStrings(callable, "HOST_INTERNAL_METHODS"));
+    const stores = /HOST_INTERNAL_STORES: &\[\(&str, &\[&str\]\)\] = &\[([\s\S]*?)\n\];/.exec(fs.readFileSync(callable, "utf8"));
+    assert.ok(stores, "HOST_INTERNAL_STORES");
+    const parsed = Object.fromEntries([...stores[1]!.matchAll(/\("([^"]+)",\s*&\[([^\]]*)\]\)/g)].map((m) => [m[1]!, [...m[2]!.matchAll(/"([^"]*)"/g)].map((x) => x[1]!)]));
+    assert.deepEqual(HOST_INTERNAL_STORES, parsed);
   });
 
   it("manifest/permission.rs base layers agree with the Layer cells of §3.3", { skip: skipUnless(path.join(PROTO, "manifest", "permission.rs")) }, () => {
@@ -181,8 +214,9 @@ describe("tables equal the runtime, store and shim", () => {
   });
 
   const SHIM = at("packages", "shim", "src");
-  it("the plugin-callable copy equals packages/shim/src/plugin-callable.json, the never-list never-list.json", { skip: skipUnless(path.join(SHIM, "plugin-callable.json"), path.join(SHIM, "never-list.json")) }, () => {
-    const pc = JSON.parse(fs.readFileSync(path.join(SHIM, "plugin-callable.json"), "utf8")) as { methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> };
+  const CALLABLE = at("crates", "bathys-steam", "plugin-callable.json");
+  it("the plugin-callable copy equals crates/bathys-steam/plugin-callable.json (what hostd compiles in), the never-list never-list.json", { skip: skipUnless(CALLABLE, path.join(SHIM, "never-list.json")) }, () => {
+    const pc = JSON.parse(fs.readFileSync(CALLABLE, "utf8")) as { methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> };
     assert.deepEqual(BUILTIN_CALLABLE.methods, Object.fromEntries(Object.entries(pc.methods).map(([k, v]) => [k, { permission: v.permission }])));
     assert.deepEqual(BUILTIN_CALLABLE.stores, Object.fromEntries(Object.entries(pc.stores).map(([s, ms]) => [s, Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, { permission: v.permission }]))])));
     const nl = JSON.parse(fs.readFileSync(path.join(SHIM, "never-list.json"), "utf8")) as Record<string, unknown>;

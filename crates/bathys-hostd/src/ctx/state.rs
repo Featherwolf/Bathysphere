@@ -354,6 +354,43 @@ mod tests {
         assert!(matches!(StateStore::load(&p, 2).unwrap().1, LoadOutcome::Corrupt { .. }));
     }
 
+    /// An upgrade keeps a `state.json` the previous hostd wrote: the `StateFile` object it then
+    /// had (without the four plugin-facing keys) with `StateExt`'s camelCase keys added beside
+    /// it. It loads with every value and is written back unchanged.
+    #[test]
+    fn a_state_file_from_the_previous_hostd_loads_unchanged() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("state.json");
+        let a = id("io.example.a.b");
+        let mut f = StateFile::default();
+        f.enabled.push(a.clone());
+        f.granted.insert(a.clone(), vec![Permission::Storage]);
+        f.consented.insert(a.clone(), "1.2.0".into());
+        f.open_url_approvals.insert(a.clone(), vec!["example.com".into()]);
+        f.home_appid = Some(AppId(3_000_000_123));
+        f.settings.rollout.install_seed = Some(bathys_proto::store::format_install_seed(&[9; 32]));
+        let mut old = serde_json::to_value(&f).unwrap();
+        let o = old.as_object_mut().unwrap();
+        o.insert("pluginSettings".into(), serde_json::json!({"io.example.a.b": {"k": true, "n": 3}}));
+        o.insert(
+            "hardwareConfirms".into(),
+            serde_json::json!({"io.example.a.b": {"version": "1.2.0", "knobs": ["chargeLimit", "fan"]}}),
+        );
+        o.insert("suspended".into(), serde_json::json!(["io.example.a.b"]));
+        o.insert("shimCallsSuspended".into(), serde_json::json!(["io.example.a.b"]));
+        std::fs::write(&p, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        let (s, o) = StateStore::load(&p, 1).unwrap();
+        assert_eq!(o, LoadOutcome::Loaded, "not moved aside as corrupt");
+        let doc = s.snapshot();
+        assert!(doc.is_enabled(&a) && doc.url_approved(&a, "example.com"));
+        assert_eq!(doc.ext.plugin_settings[&a]["n"], Value::from(3));
+        assert_eq!(doc.ext.hardware_confirms[&a].knobs.len(), 2);
+        assert!(doc.ext.suspended.contains(&a) && doc.ext.shim_calls_suspended.contains(&a));
+        s.update(|_| Ok(())).unwrap();
+        let back: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(back, old);
+    }
+
     #[test]
     fn refused_update_changes_nothing() {
         let d = tempfile::tempdir().unwrap();

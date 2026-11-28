@@ -7,17 +7,24 @@
  * 2. unknown method → `EINVAL`;
  * 3. permission not granted, or its base layer not declared → `EPERM`;
  * 4. params (`./params.ts`) → `EINVAL` / `EQUOTA`;
- * 5. per-method rate and in-flight limits → `ERATE`;
- * 6. the method: a responder if one is set for it, else the in-memory fake with its state rules
- *    (user activation, open surface, quotas, allowlists, layer health, ...).
+ * 5. for the methods of `ACTIVATION_WINDOWS`, their own pre-checks (the `clipboard.write` lockout,
+ *    `ui.openUrl`'s URL and open surface), then the user activation is peeked, not consumed
+ *    → `EPERM` (such a refusal counts towards no rate limit);
+ * 6. per-method rate and in-flight limits → `ERATE` (a call refused here keeps its activation);
+ * 7. the activation is consumed;
+ * 8. the method: a responder if one is set for it (it stands in for the method's state rules,
+ *    the activation of 5 and 7 included), else the in-memory fake with its state rules (open
+ *    surface, quotas, allowlists, layer health, ...).
+ *
+ * This is hostd's order (crates/bathys-hostd/src/broker/mod.rs, SPEC §5.3).
  */
 import type { Layers, Manifest, SettingValue } from "@bathysphere/sdk";
 import type { Clock } from "../clock.js";
 import { BrokerError, isErrorCode, type ErrorCode } from "../errors.js";
 import type { Fixtures } from "../fixtures.js";
-import { wire } from "../rules.js";
+import { parseWebUrl, wire } from "../rules.js";
 import { PROTO_TABLES } from "../tables.js";
-import { Limiter } from "./limits.js";
+import { ACTIVATION_WINDOWS, Limiter } from "./limits.js";
 import { normalizeParams } from "./params.js";
 import type { BrokerState } from "./state.js";
 
@@ -51,6 +58,8 @@ export interface HostServices {
   closeModal(modalId: string): void;
   /** Shows a host dialog and resolves with the user's answer (throws `BrokerError` `EBUSY`/`EINVAL`). */
   openDialog(d: DialogRequest): Promise<unknown>;
+  /** Is there a user activation for `method` newer than `windowMs`? (Peeks; does not consume it.) */
+  hasActivation(method: string, windowMs: number): boolean;
   /** Consumes a user activation for `method` newer than `windowMs`; false when there is none. */
   consumeActivation(method: string, windowMs: number): boolean;
   /** `events.subscribe`: replace the runtime subscription set. */
@@ -118,6 +127,18 @@ export class Broker {
     }
   }
 
+  /** Checks that come before an activation is consumed, so a call refused for another reason does not use up the user's action. */
+  private beforeActivation(method: string, params: Record<string, unknown>): void {
+    if (method === "clipboard.write" && this.host.clock.now() - this.state.lastHostCopy < 60_000) {
+      throw new BrokerError("EPERM", "clipboard.write is refused for 60 s after a host Copy button was used");
+    }
+    if (method === "ui.openUrl") {
+      const u = parseWebUrl(params.url as string, 2048);
+      if (typeof u === "string") throw new BrokerError("EINVAL", `\`url\`: ${u}`);
+      if (!this.host.anySurfaceOpen()) throw new BrokerError("EINVAL", "ui.openUrl needs an open surface of the plugin");
+    }
+  }
+
   /** Handle one call; resolves with the outcome (never rejects). */
   async handle(method: string, p: unknown): Promise<{ ok: true; v: unknown } | { ok: false; e: { code: ErrorCode; message: string } }> {
     let release: (() => void) | undefined;
@@ -127,6 +148,16 @@ export class Broker {
       }
       this.authorize(method);
       const params = normalizeParams(method, p);
+      // The activation is peeked before the rate limits and consumed after them: a call refused
+      // for want of one does not count, and one refused by a rate limit keeps it.
+      // A responder stands in for the method and its state rules (the activation included).
+      const responded = Object.prototype.hasOwnProperty.call(this.options.responders ?? {}, method);
+      const window = !responded && Object.prototype.hasOwnProperty.call(ACTIVATION_WINDOWS, method) ? ACTIVATION_WINDOWS[method]! : undefined;
+      const noActivation = (w: number) => new BrokerError("EPERM", `\`${method}\` needs a user action of the plugin in the last ${w / 1000} s`);
+      if (window !== undefined) {
+        this.beforeActivation(method, params);
+        if (!this.host.hasActivation(method, window)) throw noActivation(window);
+      }
       if (this.options.rateLimits) {
         const inst = method === "ui.refresh" ? `${String(params.surface)}\u0000${String(params.id)}\u0000${String(params.inst)}` : undefined;
         const hit = this.limiter.rate(method, inst);
@@ -135,6 +166,7 @@ export class Broker {
         if (typeof slot === "string") throw new BrokerError("ERATE", slot);
         release = slot;
       }
+      if (window !== undefined && !this.host.consumeActivation(method, window)) throw noActivation(window);
       const ctx: MethodContext = {
         method,
         host: this.host,

@@ -1,0 +1,24 @@
+{
+  "schema": "bathysphere.plugin-callable/1",
+  "methods": {
+    "Apps.GetPlaytime": {
+      "reason": "Test fixture only (v1.1 ships an empty list): show playtime figures next to plugin content.",
+      "since": "1.1",
+      "permission": "steam.apps.read"
+    },
+    "System.GetOSType": {
+      "reason": "Test fixture only: tell SteamOS from other operating systems.",
+      "since": "1.1",
+      "permission": "system.info"
+    }
+  },
+  "stores": {
+    "SteamUIStore": {
+      "m_mainInstanceUIMode": {
+        "reason": "Test fixture only: Game Mode or Desktop Mode.",
+        "since": "1.1",
+        "permission": "steam.apps.read"
+      }
+    }
+  }
+}

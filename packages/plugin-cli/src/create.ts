@@ -2,8 +2,8 @@
 /**
  * `bathys-plugin create <dir>`: a new plugin project from the template, with substitutions.
  *
- * The template (`dist/template/`, copied at build time from the repository's `template/`, or from
- * this package's built-in `templates/` while the repository has none):
+ * The template (`dist/template/`, copied at build time from the repository's `template/`,
+ * BSD-3-Clause like the projects made from it):
  *
  * ```
  * template.json        optional: {"variants": {"<name>": ["<dir>", …]}}: the directories copied,
@@ -17,13 +17,16 @@
  * `{{year}}`, `{{packageName}}`, `{{sdkVersion}}`, `{{fakeHostVersion}}` and
  * `{{pluginCliVersion}}` are replaced (JSON-escaped inside `.json`, `.ts`, `.tsx`, `.js` and
  * `.jsx` files); a file named `_gitignore` becomes `.gitignore`. Afterwards `manifest.json` gets
- * the id, name, description and author even if the template spelled them differently, and
+ * the id, name, description, author and `source` (`--source`, else the git `origin` remote of
+ * the repository it is created in, else a placeholder `validate` reports) even if the template
+ * spelled them differently, and
  * `package.json` its name, author and the Bathysphere packages: version ranges, or, when this CLI
  * runs from a Bathysphere source checkout, `file:` paths to that checkout's packages. The new
  * manifest is validated with bathys-proto before anything is written; the project appears in one
  * rename.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -32,6 +35,39 @@ import { CliError, type Diagnostic } from "./diagnostics.js";
 import { protoValidateManifest } from "./proto.js";
 
 export const TEMPLATE_VARIANTS = ["panel", "game-page", "hardware"] as const;
+
+/** The start of the placeholder `source` a new project gets when no repository is known; `validate` explains it. */
+export const SOURCE_PLACEHOLDER = "https://github.com/your-github-name/";
+
+/**
+ * An https URL for a git remote (`git@host:owner/repo.git`, `ssh://git@host/owner/repo`,
+ * `https://user:token@host/owner/repo.git`), without credentials or `.git`; undefined when it is
+ * not one.
+ */
+export function remoteToHttps(remote: string): string | undefined {
+  const r = remote.trim();
+  let host: string | undefined;
+  let path: string | undefined;
+  let m = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(.+)$/.exec(r);
+  if (m) [host, path] = [m[1], m[2]];
+  else if ((m = /^(?:ssh|git\+ssh|https?|git):\/\/(?:[^@/]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/(.+)$/.exec(r))) [host, path] = [m[1], m[2]];
+  if (!host || !path || !host.includes(".")) return undefined;
+  path = path.replace(/\/+$/, "").replace(/\.git$/, "");
+  if (!/^[A-Za-z0-9._~\/-]+$/.test(path) || path.split("/").some((x) => x === "" || x === "." || x === "..")) return undefined;
+  return `https://${host.toLowerCase()}/${path}`;
+}
+
+/** The `origin` remote of the git repository `dir` would be created in, as an https URL. */
+function gitSource(dir: string): string | undefined {
+  let d = dirname(dir);
+  while (!existsSync(d)) {
+    const up = dirname(d);
+    if (up === d) return undefined;
+    d = up;
+  }
+  const r = spawnSync("git", ["-C", d, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 5000 });
+  return r.status === 0 ? remoteToHttps(r.stdout) : undefined;
+}
 export type TemplateVariant = (typeof TEMPLATE_VARIANTS)[number];
 
 export interface CreateOptions {
@@ -42,6 +78,12 @@ export interface CreateOptions {
   description?: string;
   /** Template directory (default: `BATHYS_TEMPLATE_DIR`, then the bundled one). */
   templateDir?: string;
+  /**
+   * The manifest's `source` (the https URL of the source repository the store builds from).
+   * Default: the `origin` remote of the git repository the new directory is created in, else
+   * {@link SOURCE_PLACEHOLDER} and the directory name, which `validate` reports until it is replaced.
+   */
+  source?: string;
   /** For tests: the year in LICENSE. */
   year?: number;
   /**
@@ -70,7 +112,7 @@ const SKIP = new Set(["node_modules", "dist", ".bathys", ".git", ".test-out", "t
 export function templateDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.BATHYS_TEMPLATE_DIR) return resolve(env.BATHYS_TEMPLATE_DIR);
   const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [join(here, "template"), join(here, "..", "dist", "template"), join(here, "..", "templates")];
+  const candidates = [join(here, "template"), join(here, "..", "dist", "template")];
   const found = candidates.find((d) => existsSync(d) && statSync(d).isDirectory());
   if (!found) throw new CliError("the plugin template is missing (rebuild @bathysphere/plugin-cli, or set BATHYS_TEMPLATE_DIR)");
   return found;
@@ -242,6 +284,11 @@ export async function createProject(dirArg: string, opts: CreateOptions = {}): P
   }
   if (!Array.isArray(manifest.authors) || manifest.authors.length !== 1 || manifest.authors[0] !== author) {
     manifest.authors = [author];
+    changed = true;
+  }
+  const source = opts.source ?? gitSource(dir) ?? `${SOURCE_PLACEHOLDER}${dirSlug}`;
+  if (manifest.source !== source) {
+    manifest.source = source;
     changed = true;
   }
   let manifestText = files.get("manifest.json")!.toString("utf8");

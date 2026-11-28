@@ -34,10 +34,9 @@ export const uiMethods: Record<string, MethodImpl> = {
   },
   "ui.openUrl": async (p, ctx) => {
     const url = p.url as string;
+    // The broker checked the URL and the open surface and consumed the user activation (§5.3).
     const u = parseWebUrl(url, 2048);
     if (typeof u === "string") return ctx.fail("EINVAL", `\`url\`: ${u}`);
-    if (!ctx.host.anySurfaceOpen()) ctx.fail("EINVAL", "ui.openUrl needs an open surface of the plugin");
-    if (!ctx.host.consumeActivation("ui.openUrl", 2000)) ctx.fail("EPERM", "ui.openUrl needs a fresh user action (within 2 s)");
     const firstTime = !ctx.state.openUrlApproved.has(u.host);
     const confirm = firstTime || /[?#]/.test(u.tail) || Buffer.byteLength(url) > 200;
     const opened = (await ctx.host.openDialog({ kind: "openUrl", url, confirm })) === true;

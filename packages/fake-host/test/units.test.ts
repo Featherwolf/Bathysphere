@@ -12,6 +12,11 @@ import {
   decodeRuntimeLine,
   encodeHostMessage,
   getLaunchOptions,
+  HOST_INTERNAL_METHODS,
+  HOST_INTERNAL_STORES,
+  HOST_RELEASE_VERSION,
+  memberNever,
+  methodNever,
   normalizeParams,
   PROTO_TABLES,
   ProtocolViolation,
@@ -198,5 +203,38 @@ describe("tables from bathys-proto", () => {
   test("src/tables.ts is generated from the current schemas/gen/proto-tables.json", () => {
     const out = execFileSync(process.execPath, [join(pkg, "scripts", "gen-tables.mjs"), "--check"], { encoding: "utf8" });
     assert.match(out, /up to date/);
+  });
+});
+
+describe("the release version in User-Agent (§5.4)", () => {
+  test("HOST_RELEASE_VERSION is the workspace version in Cargo.toml (hostd's CARGO_PKG_VERSION)", () => {
+    const cargo = readFileSync(join(repo, "Cargo.toml"), "utf8");
+    const ws = /\[workspace\.package\][\s\S]*?\nversion = "([^"]+)"/.exec(cargo);
+    assert.ok(ws, "workspace.package version");
+    assert.equal(HOST_RELEASE_VERSION, ws[1]);
+  });
+});
+
+describe("§7.2 host-internal names", () => {
+  test("match bathys-proto (via the shim's host-internal list, which a proto test compares)", () => {
+    const shim = readJson(join(repo, "packages", "shim", "src", "host-internal.json")) as {
+      methods: Record<string, unknown>;
+      stores: Record<string, Record<string, unknown>>;
+    };
+    assert.deepEqual([...HOST_INTERNAL_METHODS].sort(), Object.keys(shim.methods).sort());
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(HOST_INTERNAL_STORES).map(([s, m]) => [s, [...m].sort()])),
+      Object.fromEntries(Object.entries(shim.stores).map(([s, m]) => [s, Object.keys(m).sort()])),
+    );
+  });
+
+  test("plugins cannot name them", () => {
+    assert.equal(methodNever("User.RegisterForPrepareForSystemSuspendProgress"), "host-internal; plugins cannot name it");
+    assert.equal(methodNever("User.RegisterForResumeSuspendedGamesProgress"), "host-internal; plugins cannot name it");
+    assert.equal(methodNever("System.RegisterForOnSuspendRequest"), "System power, format and reboot methods are never callable");
+    assert.equal(memberNever("SteamUIStore", "MainRunningAppID"), "host-internal; plugins cannot name it");
+    assert.equal(memberNever("g_PopupManager", "window.location.pathname"), "host-internal; plugins cannot name it");
+    assert.equal(memberNever("g_PopupManager", "window.locationbar"), undefined, "a path below a member, not a prefix of its name");
+    assert.equal(memberNever("SteamUIStore", "m_runningApps"), undefined);
   });
 });

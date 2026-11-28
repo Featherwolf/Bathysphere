@@ -669,6 +669,9 @@ export const PROTO_TABLES = {
     "os",
     "firmware"
   ],
+  "fanReadOnlyModes": [
+    "manual"
+  ],
   "fanReverts": [
     "temperature",
     "sensor",

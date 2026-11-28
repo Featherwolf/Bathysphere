@@ -304,7 +304,11 @@ pub fn media_timing(cfg: &BinaryConfig) -> (Probe, Vec<Measurement>) {
 }
 
 /// [`media_timing`] with another media.wasm and scope runner (tests).
-pub fn media_timing_with(cfg: &BinaryConfig, media_wasm: &Path, scope: Arc<dyn ScopeRunner>) -> (Probe, Vec<Measurement>) {
+pub fn media_timing_with(
+    cfg: &BinaryConfig,
+    media_wasm: &Path,
+    scope: Arc<dyn ScopeRunner>,
+) -> (Probe, Vec<Measurement>) {
     use bathys_media::client::{MediaConfig, MediaError, MediaWorker};
     use bathys_media::frame::Request;
     let t = Instant::now();
@@ -381,7 +385,12 @@ pub fn media_timing_with(cfg: &BinaryConfig, media_wasm: &Path, scope: Arc<dyn S
             }
             statuses.push(st);
         }
-        let m = Measurement { id: format!("HS9.{id}"), file: format!("media-{id}.csv"), samples: ms.clone(), unit: "ms".into() };
+        let m = Measurement {
+            id: format!("HS9.{id}"),
+            file: format!("media-{id}.csv"),
+            samples: ms.clone(),
+            unit: "ms".into(),
+        };
         images.push(json!({"id": id, "width": w, "height": h, "inputBytes": jpeg.len(), "status": statuses,
                            "p50Ms": m.pct(50.0), "p95Ms": m.pct(95.0), "output": out}));
         if !ms.is_empty() {
@@ -396,7 +405,8 @@ pub fn media_timing_with(cfg: &BinaryConfig, media_wasm: &Path, scope: Arc<dyn S
                       "precompiled": st.precompiled, "memoryMaxMiB": limits.memory_max_mb, "cpuQuotaPercent": limits.cpu_quota_percent,
                       "budgetMs": MEDIA_BUDGET_MS, "timeouts": st.timeouts, "failed": st.failed});
     drop(worker);
-    let summary: Vec<String> = measurements.iter().map(|m| format!("{} p95 {:.0} ms", m.id.trim_start_matches("HS9."), m.pct(95.0))).collect();
+    let summary: Vec<String> =
+        measurements.iter().map(|m| format!("{} p95 {:.0} ms", m.id.trim_start_matches("HS9."), m.pct(95.0))).collect();
     let scope = if cgroup == Some(true) { "in its scope" } else { "without a cgroup scope" };
     let status = if all_ok && !over && cgroup == Some(true) { CheckStatus::Pass } else { CheckStatus::Warn };
     let observed = if all_ok {
@@ -841,6 +851,48 @@ pub fn gamescope(cfg: &BinaryConfig, env: &Env, facts: &Facts, include_game_name
     }
 }
 
+/// Home's memory budget in [`home_memory`] (the renderer budget L1-12 proposes).
+pub const HOME_BUDGET_MIB: f64 = 200.0;
+
+/// SO5: Home's resident memory with its children while it runs. Home is `bathys-overlay --mode
+/// home` (or `bathys-home`); the command line is read only to find it and is never recorded.
+pub fn home_memory(env: &Env) -> Probe {
+    let t = Instant::now();
+    let proc = env.p("/proc");
+    let mut homes = Vec::new();
+    for name in fsx::list_dir(&proc) {
+        let Ok(pid) = name.parse::<u32>() else { continue };
+        let Some(comm) = fsx::read_small(&proc.join(&name).join("comm"), 4096) else { continue };
+        let comm = comm.trim_end();
+        if comm != "bathys-overlay" && comm != "bathys-home" {
+            continue;
+        }
+        let cmd = fsx::read_small(&proc.join(&name).join("cmdline"), 64 * 1024).unwrap_or_default();
+        let args: Vec<&str> = cmd.split('\0').collect();
+        let home = comm == "bathys-home"
+            || args.first().is_some_and(|a| a.ends_with("/bathys-home"))
+            || args.windows(2).any(|w| w == ["--mode", "home"])
+            || args.contains(&"--mode=home");
+        if home {
+            homes.push(pid);
+        }
+    }
+    if homes.is_empty() {
+        return Probe::new(
+            CheckStatus::Skip,
+            "Home is not running: open Bathysphere Tester and run this check again",
+            json!({"running": false}),
+            t,
+        );
+    }
+    // A Home started inside another (a launcher wrapper) counts once: the largest tree.
+    let mib = homes.iter().map(|p| tree_rss_kib(&proc, *p)).max().unwrap_or(0) as f64 / 1024.0;
+    let mib = (mib * 10.0).round() / 10.0;
+    let data = json!({"running": true, "processes": homes.len(), "rssMiB": mib, "budgetMiB": HOME_BUDGET_MIB});
+    let status = if mib <= HOME_BUDGET_MIB { CheckStatus::Pass } else { CheckStatus::Warn };
+    Probe::new(status, format!("Home uses {mib:.1} MiB resident with its children"), data, t)
+}
+
 /// L1-13 (automatic part): is the Home shortcut in any `shortcuts.vdf` (read only)?
 pub fn home_shortcut(cfg: &BinaryConfig, env: &Env) -> Probe {
     let t = Instant::now();
@@ -1048,7 +1100,8 @@ mod tests {
         mk("run/media/deck/sd/Steam/steam.sh", "");
         mk("run/media/deck/sd/Other/steam.sh", "");
         std::fs::create_dir_all(root.join("home/deck/.local/share")).unwrap();
-        std::os::unix::fs::symlink(root.join("run/media/deck/sd/Steam"), root.join("home/deck/.local/share/Steam")).unwrap();
+        std::os::unix::fs::symlink(root.join("run/media/deck/sd/Steam"), root.join("home/deck/.local/share/Steam"))
+            .unwrap();
         let state = root.join("home/deck/.local/state/bathysphere");
         std::fs::create_dir_all(&state).unwrap();
         let env = Env::fake(&root, "/home/deck", "deck", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
@@ -1076,10 +1129,16 @@ mod tests {
             std::fs::write(state.join("install-manifest.json"), serde_json::to_string(&v).unwrap()).unwrap();
             install(&cfg, &env, &facts)
         };
-        let home_only = ["/home/deck/.local/lib/bathysphere/bin/bathys", "/home/deck/.local/share/Steam/.cef-enable-remote-debugging"];
+        let home_only = [
+            "/home/deck/.local/lib/bathysphere/bin/bathys",
+            "/home/deck/.local/share/Steam/.cef-enable-remote-debugging",
+        ];
         assert_eq!(run(&home_only).status, CheckStatus::Pass);
         // hostd records the flag at the resolved root (an SD card): that entry is Bathysphere's.
-        let p = run(&["/home/deck/.local/lib/bathysphere/bin/bathys", "/run/media/deck/sd/Steam/.cef-enable-remote-debugging"]);
+        let p = run(&[
+            "/home/deck/.local/lib/bathysphere/bin/bathys",
+            "/run/media/deck/sd/Steam/.cef-enable-remote-debugging",
+        ]);
         assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
         assert_eq!(p.data["steamDebugFlagsElsewhere"], 1);
         assert!(p.observed.contains("debug flag"), "{}", p.observed);
@@ -1095,6 +1154,47 @@ mod tests {
             assert_eq!(p.status, CheckStatus::Fail, "{bad}");
             assert!(p.observed.contains("1 manifest entries outside your home folder"), "{bad}: {}", p.observed);
         }
+    }
+
+    #[test]
+    fn home_memory_finds_home_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let proc = |pid: u32, comm: &str, cmd: &[&str], kb: u64, children: &str| {
+            let d = root.join(format!("proc/{pid}"));
+            std::fs::create_dir_all(d.join(format!("task/{pid}"))).unwrap();
+            std::fs::write(d.join("comm"), format!("{comm}\n")).unwrap();
+            std::fs::write(d.join("cmdline"), cmd.iter().map(|a| format!("{a}\0")).collect::<String>()).unwrap();
+            std::fs::write(d.join("status"), format!("Name:\t{comm}\nVmRSS:\t{kb} kB\n")).unwrap();
+            std::fs::write(d.join(format!("task/{pid}/children")), children).unwrap();
+        };
+        let env = Env::fake(root, "/home/deck", "deck", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
+        std::fs::create_dir_all(root.join("proc")).unwrap();
+        assert_eq!(home_memory(&env).status, CheckStatus::Skip, "not running");
+        // The overlay (not Home) and an unrelated process do not count.
+        proc(
+            10,
+            "bathys-overlay",
+            &["/home/deck/.local/lib/bathysphere/bin/bathys-overlay", "--mode", "overlay"],
+            90_000,
+            "",
+        );
+        proc(11, "steam", &["steam"], 500_000, "");
+        assert_eq!(home_memory(&env).status, CheckStatus::Skip);
+        proc(
+            20,
+            "bathys-overlay",
+            &["/home/deck/.local/lib/bathysphere/bin/bathys-overlay", "--mode", "home", "--tester"],
+            100_000,
+            "21",
+        );
+        proc(21, "helper", &["helper"], 2_400, "");
+        let p = home_memory(&env);
+        assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
+        assert_eq!(p.data["rssMiB"], 100.0, "Home and its child: {}", p.data);
+        assert!(!p.data.to_string().contains("tester") && !p.data.to_string().contains("/home/"), "no command line");
+        proc(20, "bathys-overlay", &["bathys-overlay", "--mode", "home"], 300_000, "");
+        assert_eq!(home_memory(&env).status, CheckStatus::Warn);
     }
 
     #[test]

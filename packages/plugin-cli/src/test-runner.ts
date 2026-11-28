@@ -11,7 +11,9 @@
  *
  * - `BATHYS_PLUGIN_DIR`: the freshly built package directory (`FakeHost.start({ pluginDir })`);
  * - `BATHYS_PLUGIN_ROOT`: the project directory;
- * - `BATHYS_FAKE_HOST_MODE`: `--mode`, when given (`FakeHost.start({ mode })`).
+ * - `BATHYS_FAKE_HOST_MODE`: `--mode`, when given (`FakeHost.start({ mode })`);
+ * - `BATHYS_FAKE_HOST_STRICT=1` (unless already set): fake-host's strict mode, in which an event
+ *   listener the SDK left out of `events.subscribe` (missing permission) fails the test.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -130,6 +132,8 @@ export async function runTests(project: Project, opts: TestOptions = {}): Promis
   // otherwise make the child report to it in its internal format).
   delete env.NODE_TEST_CONTEXT;
   if (opts.mode) env.BATHYS_FAKE_HOST_MODE = opts.mode;
+  // fake-host's strict mode: an event listener the SDK left out of events.subscribe fails the test.
+  env.BATHYS_FAKE_HOST_STRICT ??= "1";
   const pipe = opts.stdio === "pipe";
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: project.root, env, stdio: pipe ? ["ignore", "pipe", "pipe"] : "inherit" });

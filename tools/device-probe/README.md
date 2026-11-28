@@ -123,6 +123,11 @@ privacy pass runs over every file after the report is written. It replaces Steam
 numbers, persona and account names (read from `loginusers.vdf` into memory only, never written),
 your user name in paths, the device's host name, MAC, IP and e-mail addresses and UUIDs, also in the
 forms the report writes them (non-English letters shown as `?`, quotes escaped in `report.json`).
+A dotted four-part number counts as a version, not an IP address, only where SPEC §10.1 says so:
+in `report.json` when its key is `version`, `versionId`, `buildId`, `clientBuild` or `kernel`, and in
+`report.txt` when the line's label (the words before its first colon) ends in one of those words
+(`gamescope version: 3.16.30.2`). Anywhere else (a `packageVersion`, for example) it is replaced, and
+numbers in 10/8, 100.64/10, 169.254/16, 172.16/12 or 192.168/16 are replaced everywhere.
 The packed file stores no user or group names either.
 
 Files that Steam, Decky or a session script write are read only if they are regular files of

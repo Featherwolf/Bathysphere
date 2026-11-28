@@ -253,12 +253,15 @@ enum Source {
 
 impl HostMedia {
     pub(crate) fn new(shared: Weak<Shared>, settings: MediaSettings, paths: Paths, uid: u32) -> HostMedia {
+        // The members consent showed, the CSP allows and delivered trees are checked against
+        // (§3.2: they ship in `media-groups.json`).
+        let groups = crate::consent::load_media_groups(&paths);
         HostMedia {
             shared,
             settings,
             paths,
             uid,
-            groups: MediaGroups::builtin(),
+            groups,
             jobs: Mutex::new(None),
             admission: Mutex::new(Admission::default()),
             health: Arc::new(Mutex::new(HealthCell::default())),
@@ -715,6 +718,42 @@ mod tests {
             std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, vec!["mid", "new"]);
+    }
+
+    /// §3.2: `@steam-media`'s members ship in `media-groups.json`. Image requests use the same
+    /// members as consent, the CSP and the delivered-tree rules: a host the file adds loads, a
+    /// built-in host the file leaves out does not.
+    #[tokio::test]
+    async fn remote_images_follow_the_shipped_media_groups() {
+        const STEAM: &str = r#"{"manifestVersion":1,"id":"io.example.media.groups","name":"G","version":"1.0.0",
+            "description":"d","api":"^1.1","media":{"images":["@steam-media"]}}"#;
+        let first = Env::new();
+        let file = first.ctx.paths().media_groups_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"schema":"bathysphere.media-groups/1","groups":{"@steam-media":["cdn.fastly.steamstatic.com","media.newcdn-steamstatic.com"]}}"#,
+        )
+        .unwrap();
+        // The host starts with the file in place.
+        let env = Env::reuse(first);
+        let c = env.call_ctx(STEAM, &[]);
+        let media = env.ctx.svc().media.clone();
+        let (added, kept, dropped) = (
+            "https://media.newcdn-steamstatic.com/a.png",
+            "https://cdn.fastly.steamstatic.com/a.png",
+            "https://shared.akamai.steamstatic.com/a.png",
+        );
+        for u in [added, kept, dropped] {
+            env.sup.deliver(u, true);
+        }
+        let not_listed = |e: &crate::types::RpcError| e.code == ErrorCode::Eperm && e.message.contains("media.images");
+        for u in [added, kept] {
+            let e = media.plugin_image(&c.plugin, u).await.unwrap_err();
+            assert!(!not_listed(&e), "{u} is a member of the shipped group: {e:?}");
+        }
+        let e = media.plugin_image(&c.plugin, dropped).await.unwrap_err();
+        assert!(not_listed(&e), "{dropped} is not in the shipped group: {e:?}");
     }
 
     #[tokio::test]

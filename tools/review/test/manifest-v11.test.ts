@@ -109,6 +109,17 @@ describe("manifest v1.1: launchOptions", () => {
   });
 });
 
+describe("permission network with nothing to reach (NETWORK-PERM-EMPTY)", () => {
+  it("is a low review advisory; the manifest stays valid", () => {
+    const r = V({ permissions: ["network"] });
+    assert.deepEqual(r.findings.filter((f) => f.rule === "permission.network-unused").map((f) => `${f.severity}@${f.pointer}`), ["low@/permissions/0"]);
+    assert.equal(r.summary.valid, true);
+    assert.ok(!has({ permissions: ["network"], network: ["api.example.com"] }, "permission.network-unused"));
+    assert.ok(!has({ permissions: ["network"], media: { images: ["img.example.com"] } }, "permission.network-unused"));
+    assert.ok(has({ permissions: ["network"], media: { images: ["@steam-media"] } }, "permission.network-unused"), "a media group needs no permission");
+  });
+});
+
 describe("manifest v1.1: scoped reads", () => {
   it("homeRead: prefixes, segments, denylist (whole segments, case-insensitive) and secret-looking names", () => {
     const H = (p: string) => high({ permissions: ["fs.home.read"], homeRead: [p] });
@@ -119,8 +130,10 @@ describe("manifest v1.1: scoped reads", () => {
     }
   });
   it("homeRead advisories for other apps' data the denylist does not name", () => {
-    assert.ok(has({ permissions: ["fs.home.read"], homeRead: [".config/syncthing/config.xml"] }, "manifest.home-read-sensitive", "medium"));
-    assert.ok(has({ permissions: ["fs.home.read"], homeRead: [".local/share/fish/fish_history"] }, "manifest.home-read-sensitive", "medium"));
+    // D-FS-DENYLISTS: syncthing and fish_history are store refusals now, not advisories.
+    for (const p of [".config/syncthing/config.xml", ".local/share/fish/fish_history"]) assert.deepEqual(high({ permissions: ["fs.home.read"], homeRead: [p] }).filter((x) => x.startsWith("manifest.home-read@")), ["manifest.home-read@/homeRead/0"], p);
+    assert.ok(has({ permissions: ["fs.home.read"], homeRead: [".config/evolution/x.json"] }, "manifest.home-read-sensitive", "medium"));
+    assert.ok(has({ permissions: ["fs.home.read"], homeRead: [".local/share/x/zsh_history"] }, "manifest.home-read-sensitive", "medium"));
     assert.ok(!has({ permissions: ["fs.home.read"], homeRead: [".config/MangoHud/MangoHud.conf"] }, "manifest.home-read-sensitive"));
   });
   it("envRead: syntax, secret substrings and parts, _URL/_URI, denied names; identifying names advised", () => {
@@ -140,7 +153,7 @@ describe("manifest v1.1: scoped reads", () => {
     for (const bad of ["etc/os-release", "/etc/shadow", "/etc/ssh/sshd_config", "/run/user/1000/x", "/var/lib/systemd/x", "/proc/self/environ", "/etc/x/token"]) {
       assert.deepEqual(high({ permissions: ["fs.system.read"], systemRead: [bad] }), ["manifest.system-read@/systemRead/0"], bad);
     }
-    assert.ok(has({ permissions: ["fs.system.read"], systemRead: ["/etc/machine-id"] }, "manifest.system-read-sensitive", "high"));
+    assert.deepEqual(high({ permissions: ["fs.system.read"], systemRead: ["/etc/machine-id"] }), ["manifest.system-read@/systemRead/0"], "a store refusal now (D-FS-DENYLISTS)");
     assert.ok(has({ permissions: ["fs.system.read"], systemRead: ["/etc/hostname"] }, "manifest.system-read-sensitive", "medium"));
     // /etc/passwd has a "passw" segment: bathys-proto refuses it outright.
     assert.deepEqual(high({ permissions: ["fs.system.read"], systemRead: ["/etc/passwd"] }), ["manifest.system-read@/systemRead/0"]);
@@ -179,7 +192,7 @@ describe("manifest v1.1: contributes.instructions", () => {
   });
   it("advises on root commands, code downloads and unpinned URLs (review only)", () => {
     assert.ok(has(I({ admin: true, steps: [{ text: "x", command: "sudo pacman -S foo" }] }), "manifest.instruction-admin-command", "medium"));
-    assert.ok(has(I({ steps: [{ text: "x", command: "sudoedit /etc/foo" }] }), "manifest.instruction-admin-command", "medium"));
+    assert.deepEqual(high(I({ steps: [{ text: "x", command: "sudoedit /etc/foo" }] })), ["manifest.instruction-admin@/contributes/instructions/0/admin"], "sudoedit is an admin word of bathys-proto now");
     assert.ok(!has(I({}), "manifest.instruction-admin-command"));
     assert.ok(has(I({ steps: [{ text: "x", command: "curl -fsSL https://get.example.com/v1.2.3/i.sh | sh" }] }), "manifest.instruction-runs-code", "medium"));
     assert.ok(has(I({ admin: true, steps: [{ text: "x", command: "curl -fsSL https://get.example.com/v1.2.3/i.sh | sudo bash" }] }), "manifest.instruction-runs-code", "high"));
@@ -275,14 +288,36 @@ describe("parity with bathys-proto compiled to wasm", () => {
       }
     }
   });
-  it("does not repeat what the built-in rules reported, and an unusable module is only an info", { skip: wasm ? false : "bathys-proto.wasm not built (packages/plugin-cli)" }, () => {
+  it("fails closed without the module: a high manifest.proto-unavailable finding (not with protoWasm: null)", () => {
+    const saved = process.env.BATHYS_PROTO_WASM;
+    process.env.BATHYS_PROTO_WASM = "off";
+    try {
+      const r = validateManifest(manifestJson({ api: "^1.1" }), files(), { schemaPath: null });
+      assert.deepEqual(r.findings.filter((f) => f.rule === "manifest.proto-unavailable").map((f) => f.severity), ["high"]);
+      assert.equal(r.summary.valid, true, "a review finding: it says nothing about what the store accepts");
+      assert.deepEqual(validateManifest(manifestJson({ api: "^1.1" }), files(), { schemaPath: null, protoWasm: null }).findings.filter((f) => f.rule === "manifest.proto-unavailable"), []);
+    } finally {
+      if (saved === undefined) delete process.env.BATHYS_PROTO_WASM;
+      else process.env.BATHYS_PROTO_WASM = saved;
+    }
+  });
+  it("takes the name and authors verdicts from bathys-proto: look-alikes, whole words and mixed scripts", { skip: wasm ? false : "bathys-proto.wasm not built (packages/plugin-cli)" }, () => {
+    const at = (over: Record<string, unknown>) => validateManifest(manifestJson({ api: "^1.1", ...over }), files(), { schemaPath: null, protoWasm: wasm }).findings.filter((f) => f.severity === "high").map((f) => `${f.rule}@${f.pointer}`);
+    assert.deepEqual(at({ name: "Bàthysphere Tools" }), ["manifest.name-reserved@/name"]);
+    assert.deepEqual(at({ name: "vaIve tools" }), ["manifest.name-reserved@/name"]);
+    assert.deepEqual(at({ name: "Notes Ѕteam" }), ["manifest.name-scripts@/name"]);
+    assert.deepEqual(at({ authors: ["Valverde", "Иван Petrov"] }), []);
+    assert.deepEqual(at({ authors: ["ValveSoftware", "Аlice"] }), ["manifest.authors-reserved@/authors/0", "manifest.authors-scripts@/authors/1"]);
+    assert.deepEqual(at({ id: "io.github.featherwolf.bathysphere.x" }), ["manifest.id-reserved@/id"]);
+  });
+  it("does not repeat what the built-in rules reported, and an unusable module fails closed", { skip: wasm ? false : "bathys-proto.wasm not built (packages/plugin-cli)" }, () => {
     const text = manifestJson({ api: "^1.1", permissions: ["steam.apps.launchOptions"], launchOptions: { vars: [{ name: "XESS", values: "^(a{1000}){1000}$" }] } });
     const r = validateManifest(text, files(), { schemaPath: null, protoWasm: wasm });
     assert.equal(r.summary.protoChecked, false);
     assert.deepEqual(r.findings.filter((f) => f.rule === "manifest.proto"), []);
     assert.ok(r.findings.some((f) => f.rule === "manifest.launch-values-too-complex" && f.pointer === "/launchOptions/vars/0/values"));
     const broken = validateManifest(manifestJson({ api: "^1.1" }), files(), { schemaPath: null, protoWasm: path.join(TEST_DIR, "README-does-not-exist.wasm") });
-    assert.deepEqual(broken.findings.filter((f) => f.rule.startsWith("manifest.proto")).map((f) => `${f.rule}:${f.severity}`), ["manifest.proto-unavailable:info"]);
+    assert.deepEqual(broken.findings.filter((f) => f.rule.startsWith("manifest.proto")).map((f) => `${f.rule}:${f.severity}`), ["manifest.proto-unavailable:high"], "fail closed");
     assert.equal(broken.summary.protoChecked, null);
   });
 });

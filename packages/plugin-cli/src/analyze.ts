@@ -22,9 +22,10 @@ import { jsonLocations, positionOf, type JsonLocations } from "./jsonloc.js";
 import { permissionDiagnostics, permissionTable, type PermissionUse } from "./permcheck.js";
 import { caseClashes, checkStaticFiles, collectStaticFiles, MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, type Project } from "./project.js";
 import { protoCheckPackage, protoTables, protoValidateManifest, type ProtoSummary } from "./proto.js";
-import { locateReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview } from "./review.js";
+import { locateReview, unbuiltReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview } from "./review.js";
 import { schemaValidate } from "./schema.js";
 import { scanUses, sourceFiles } from "./usage.js";
+import { SOURCE_PLACEHOLDER } from "./create.js";
 
 export interface AnalyzeOptions {
   /** Run tools/review's deterministic checks when available (default true). */
@@ -130,6 +131,22 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   const m = checkManifest(manifestText);
   diags.push(...m.diagnostics);
   const out: Analysis = { project, diagnostics: diags, manifestText, ...(m.summary ? { summary: m.summary } : {}) };
+  // `bathys-plugin create` writes a placeholder source when it knows no repository.
+  try {
+    const src = (JSON.parse(manifestText) as { source?: unknown }).source;
+    if (typeof src === "string" && src.startsWith(SOURCE_PLACEHOLDER)) {
+      diags.push({
+        severity: "warning",
+        code: "manifest.source-placeholder",
+        file: "manifest.json",
+        pointer: "/source",
+        ...at(m.locations, "/source"),
+        message: `source is still the placeholder ${JSON.stringify(src)}: set it to the https URL of this plugin's source repository (the store builds the package from it, SPEC §9)`,
+      });
+    }
+  } catch {
+    /* invalid JSON: checkManifest reported it */
+  }
 
   // Package files.
   const collected = collectStaticFiles(project);
@@ -175,6 +192,12 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   if (m.summary) {
     const declared = m.summary.permissions;
     const cli = opts.review === false ? undefined : locateReview(project.root);
+    if (!cli && opts.review !== false) {
+      const unbuilt = unbuiltReview(project.root);
+      if (unbuilt) {
+        diags.push({ severity: "warning", code: "review.unbuilt", message: `tools/review is in this checkout (${unbuilt}) but not built, so permissions were checked with the CLI's own source scan; build it with \`npm run build -w tools/review\` for the review's checks` });
+      }
+    }
     let table: PermissionUse[] | undefined;
     let incomplete = false;
     if (cli && bundled?.code) {

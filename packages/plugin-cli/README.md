@@ -15,7 +15,9 @@ npx bathys-plugin pack         # io.github.alice.battery-notes-0.1.0.bpk
 
 From a Bathysphere checkout: `npm ci` at the repository root links `bathys-plugin`, and its first
 run builds `@bathysphere/sdk`, `renderer`, `fake-host` and this package (this needs cargo with the
-`wasm32-wasip1` target, for the manifest validator); after that it starts at once. The bin is
+`wasm32-wasip1` target, for the manifest validator); after that it starts at once, and it rebuilds
+a package (and the ones after it in that order) only when its `src/` or build script changed after
+its last build, so a source change is never run stale. The bin is
 `bin/bathys-plugin.js`, a small launcher, because npm links a bin only when its file exists and
 `dist/` is not committed. A project created by a CLI that runs from a checkout gets `file:` links to
 that checkout's packages (see `create`), so its `npm install` works without a registry.
@@ -66,15 +68,19 @@ Every variant has a strict `tsconfig.json` for the plugin (ES2023 and
 `@bathysphere/sdk/runtime-globals`, no DOM or Node) and one for its tests, tests that pass in both
 fake-host modes, an icon, README, MIT LICENSE and CHANGELOG.
 
-The template is `dist/template/`, copied at build time from the repository's `template/` when it
-exists, else from this package's built-in `templates/`. Its layout: `template.json`
+The template is `dist/template/`, copied at build time from the repository's `template/` (the build
+fails without it, unless an earlier `dist/template/` is there to keep). Its layout: `template.json`
 (`{"variants": {"<name>": ["<dir>", …]}}`, the directories copied in order), or `common/` plus one
 directory per variant, or a single project (default variant only). `{{id}}`, `{{name}}`,
 `{{description}}`, `{{author}}`, `{{year}}`, `{{packageName}}`, `{{sdkVersion}}`,
 `{{fakeHostVersion}}` and `{{pluginCliVersion}}` are replaced in text files (JSON-escaped in
 `.json`, `.ts`, `.tsx`, `.js`), `_gitignore` becomes `.gitignore`, and `manifest.json` and
 `package.json` get the requested id, name, description, author and Bathysphere package versions
-whatever the template spelled. `BATHYS_TEMPLATE_DIR` points at another template.
+whatever the template spelled. The manifest's `source` (the repository the store builds from) is
+`--source <https url>`, else the `origin` remote of the git repository the project is created in
+(as an https URL without credentials), else `https://github.com/your-github-name/<dir>`, which
+`validate` reports (`manifest.source-placeholder`) until you replace it. `BATHYS_TEMPLATE_DIR`
+points at another template.
 
 ### validate `[dir]`
 
@@ -109,7 +115,14 @@ whatever the template spelled. `BATHYS_TEMPLATE_DIR` points at another template.
    that predates this host API (it calls a v1.1 broker method unknown, or refuses an `api` range
    bathys-proto accepts) is detected: its manifest, broker and permission results are dropped (one
    `review.stale` warning) and the CLI's own scan decides. `--no-review` (or
-   `BATHYS_REVIEW_CLI=off`) skips it.
+   `BATHYS_REVIEW_CLI=off`) skips it. When the checkout has `tools/review` but it is not built,
+   `validate` says so (`review.unbuilt`) instead of falling back silently. The review gets this
+   CLI's `bathys-proto.wasm` (`BATHYS_PROTO_WASM`), which it uses as its oracle.
+   An event listener whose permission is missing is `events.permission-missing`: the SDK leaves
+   the event out of `events.subscribe` (with only a log line), so the listener never runs. The
+   permissions that widen other methods' results (bathys-proto's `caps::WIDENS`:
+   `steam.shortcuts.read`, `system.power.advanced`) count as used when one of those methods is
+   called, but never make themselves look needed.
 
 ### build `[dir]`
 
@@ -171,7 +184,8 @@ gamepad. Around the frame: the plugin's surfaces (game-page sections with an app
 settings, an event emitter, open instances, toasts and the log. Dialogs and modals appear in the
 frame, answered there.
 
-Hot reload: a rebuild with the same manifest restarts the plugin in the same fake host, so the
+When a host starts, the first panel (else the first Quick Access tab) is opened, so the page does
+not start on an empty frame. Hot reload: a rebuild with the same manifest restarts the plugin in the same fake host, so the
 fake world (storage, files, knobs) survives, open surfaces are rendered again and focus is
 restored by key; a changed manifest (or fixtures file) starts a new host. A failed build leaves
 the last good plugin running and shows the errors over the frame. The server proxies fake-host's
@@ -191,9 +205,12 @@ with `--mode`, `BATHYS_FAKE_HOST_MODE`:
 
 ```ts
 const host = await FakeHost.start({ pluginDir: process.env.BATHYS_PLUGIN_DIR!, mode: (process.env.BATHYS_FAKE_HOST_MODE ?? "auto") as "auto" });
-await host.click("Add");
-await host.settle(); // the re-rendered tree arrives after the handler's reply
+await host.click("Add"); // resolves once the plugin is idle again, the re-rendered tree included
 ```
+
+The tests also see `BATHYS_FAKE_HOST_STRICT=1`, which makes fake-host strict: an event listener the
+SDK left out of `events.subscribe` (its permission is missing) fails the test instead of only
+logging.
 
 ## Programmatic API
 
@@ -237,6 +254,4 @@ exit codes and output. Tests that need tar, Python, Playwright, tools/review, `b
 ## License
 
 MIT. The template a new project starts from is the repository's `template/` (BSD-3-Clause, see its
-README), copied into `dist/template/` at build time; the built-in fallback in `templates/`, used
-only when the repository has no `template/`, is MIT. Either way the project's own LICENSE names its
-author.
+README), copied into `dist/template/` at build time; the project's own LICENSE names its author.

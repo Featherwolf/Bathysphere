@@ -16,7 +16,7 @@ export { buildProject, prettyInput, sizeReport, writeDirAtomically } from "./bui
 export type { BuildOptions, BuildResult, SizeReport } from "./build.js";
 export { bundle, checkBundle } from "./bundle.js";
 export type { BundleInput, BundleOptions, BundleResult } from "./bundle.js";
-export { checkoutPackages, createProject, templateDir, TEMPLATE_VARIANTS, variantDirs } from "./create.js";
+export { checkoutPackages, createProject, remoteToHttps, SOURCE_PLACEHOLDER, templateDir, TEMPLATE_VARIANTS, variantDirs } from "./create.js";
 export type { CreateOptions, CreateResult, TemplateVariant } from "./create.js";
 export { crc32, deflateRaw, gunzipStrict, gzip, GZIP_HEADER, inflateRaw, InflateError } from "./deflate.js";
 export { startDev } from "./dev/server.js";

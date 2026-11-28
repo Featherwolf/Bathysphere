@@ -112,6 +112,15 @@ describe("storage, secrets, files", () => {
     ));
 });
 
+describe("net.fetch target codes (§5.4)", () => {
+  test("an IP literal is EINVAL (not a hostname), an undeclared host EPERM, a declared name that resolves to a non-public address ENET", () =>
+    withHost(probe({ permissions: ["network"], network: ["api.example.com"] }, { net: { dns: { "api.example.com": "10.0.0.7" } } }), async (h) => {
+      assert.equal(await code(h, "net.fetch", { url: "https://127.0.0.1/x" }), "EINVAL");
+      assert.equal(await code(h, "net.fetch", { url: "https://other.example.com/x" }), "EPERM");
+      assert.equal(await code(h, "net.fetch", { url: "https://api.example.com/x" }), "ENET");
+    }));
+});
+
 describe("net.fetch", () => {
   let server: ReturnType<typeof createServer>;
   let base = "";
@@ -177,7 +186,7 @@ describe("net.fetch", () => {
       const req = seen[0]!;
       assert.equal(req.method, "POST");
       assert.equal(req.headers.host, "api.example.com");
-      assert.equal(req.headers["user-agent"], "Bathysphere/1.1.0 (io.github.test.probe)");
+      assert.equal(req.headers["user-agent"], "Bathysphere/0.1.0 (io.github.test.probe)", "the release version (hostd hello.hostVersion), not the API version");
       assert.equal(req.headers["accept-encoding"], "gzip, br");
       assert.equal(req.headers.cookie, undefined);
       assert.equal(req.headers["proxy-authorization"], undefined);
@@ -265,15 +274,29 @@ describe("Steam", () => {
     withHost(probe(m, { steam }, { clock: "manual" }), async (h) => {
       await h.render("panel", "main");
       assert.equal(await code(h, "steam.apps.launch", { appid: 570 }), "EPERM");
-      // Every call that passes the method, permission and params checks counts toward the 1 per 30 s.
+      // One launch per activation: the second call in the same press has none left (EPERM, not counted).
       await h.advance(30_000);
-      assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 570 } }, { m: "steam.apps.launch", p: { appid: 570 } }])).map((o) => (o.ok ? "ok" : o.code)), ["ok", "ERATE"]);
+      assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 570 } }, { m: "steam.apps.launch", p: { appid: 570 } }])).map((o) => (o.ok ? "ok" : o.code)), ["ok", "EPERM"]);
       await h.advance(31_000);
       assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 3_000_000_001 } }])).map((o) => (o.ok ? "ok" : o.code)), ["EPERM"]);
       await h.advance(31_000);
-      assert.equal(await code(h, "steam.apps.launch", { appid: 12345 }), "ENOENT");
+      assert.equal(await code(h, "steam.apps.launch", { appid: 12345 }), "EPERM", "no activation: refused before the app is looked up");
+      assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 12345 } }])).map((o) => (o.ok ? "ok" : o.code)), ["ENOENT"]);
       await h.command("x").catch(() => {});
       assert.deepEqual(h.state.launched, [570]);
+    }));
+
+  // BROKER-CHECK-ORDER (§5.3, hostd broker/mod.rs): the activation is peeked before the rate
+  // limits and consumed after them.
+  test("a launch refused for want of an activation does not use up the 1 per 30 s; one refused by it keeps its activation", () =>
+    withHost(probe({ ...m, permissions: [...m.permissions!, "clipboard.write"] }, { steam }, { clock: "manual" }), async (h) => {
+      await h.render("panel", "main");
+      for (let i = 0; i < 3; i++) assert.equal(await code(h, "steam.apps.launch", { appid: 570 }), "EPERM");
+      // Not counted: the first launch with an activation goes through.
+      assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 570 } }])).map((o) => (o.ok ? "ok" : o.code)), ["ok"]);
+      // Within 30 s the rate limit refuses it, and the activation is kept for the next call.
+      assert.deepEqual((await asUser(h, [{ m: "steam.apps.launch", p: { appid: 570 } }, { m: "clipboard.write", p: { text: "x" } }])).map((o) => (o.ok ? "ok" : o.code)), ["ERATE", "ok"]);
+      assert.equal(h.state.clipboard, "x");
     }));
 
   test("shortcuts appear only with steam.shortcuts.read", async () => {
@@ -379,6 +402,17 @@ describe("hardware (§11)", () => {
       await h.settle();
       assert.deepEqual(await h.invoke("test.events"), [{ name: "hardware.changed", payload: { knob: "governor", reason: "lease-ended" } }]);
     }));
+
+  test("fan: a provider's `manual` read-back is reported but never offered or accepted", async () => {
+    await withHost(probe(perms, { device: { knobs: { fan: { mode: "manual", modes: ["auto", "quiet", "max"] } } } }), async (h) => {
+      assert.deepEqual(await call(h, "system.fan.get"), { ok: true, v: { mode: "manual", modes: ["auto", "quiet", "max"] } });
+      await h.render("panel", "main");
+      assert.equal(await code(h, "system.fan.set", { mode: "manual" }), "EINVAL");
+      assert.equal(h.state.knobs.fan!.mode, "manual");
+    });
+    await assert.rejects(probe(perms, { device: { knobs: { fan: { mode: "auto", modes: ["auto", "manual"] } } } })(), /`modes` holds "manual", which is not a settable mode/);
+    await assert.rejects(probe(perms, { device: { knobs: { fan: { mode: "turbo", modes: ["auto"] } } } })(), /unknown fan mode "turbo"/);
+  });
 
   test("confirms: the first non-default fan mode asks; declined → EPERM; no Home surface → EBUSY; then remembered", async () => {
     await withHost(probe(perms, { dialogs: { hardware: [false, true] } }, { clock: "manual" }), async (h) => {
