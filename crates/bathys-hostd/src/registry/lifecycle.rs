@@ -323,6 +323,7 @@ impl RegistryCore {
             if let Some(s) = &pc.staged {
                 self.store.discard(s).await;
             }
+            self.resolved(&pc, false);
             tracing::info!(plugin = %pc.plugin(), "consent declined");
             return Ok(());
         }
@@ -333,6 +334,7 @@ impl RegistryCore {
                 self.store.discard(s).await;
             }
         }
+        self.resolved(&pc, r.is_ok());
         r
     }
 
@@ -406,6 +408,11 @@ impl RegistryCore {
         if wipe {
             data::remove_plugin_data(self.ctx.paths(), id)
                 .map_err(|e| internal(format!("cannot clear the plugin's data: {e}")))?;
+            // D-SOURCE-SWITCH: another source's package inherits none of the old one's hardware
+            // state either: its automatic rules go as on uninstall (its leases ended above).
+            if self.started.load(std::sync::atomic::Ordering::SeqCst) {
+                self.ctx.svc().hardware.plugin_deactivated(id, DeactivateReason::Uninstalled).await;
+            }
         }
         let saved = self.ctx.state().update(|d| {
             let saved = Saved::of(d, id);
@@ -421,6 +428,7 @@ impl RegistryCore {
             }
             if wipe {
                 d.file.open_url_approvals.remove(id);
+                d.ext.hardware_confirms.remove(id);
             }
             Ok(saved)
         })?;

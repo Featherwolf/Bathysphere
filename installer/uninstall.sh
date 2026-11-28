@@ -19,17 +19,21 @@
 #   3. Removes the Home shortcut with `bathys home remove` while that program still exists. If
 #      Steam is running, Steam refuses the change: the script carries on with everything else,
 #      then says how to remove the shortcut in Steam and exits 2. A shortcuts backup that was
-#      there before Bathysphere is the user's: it waits under <backup>.bathys-saved while bathys
-#      runs (bathys overwrites the backup) and is put back; the temporary files an interrupted
-#      `bathys home` left (.shortcuts.vdf.bathys-tmp-*) are removed.
+#      there before Bathysphere is the user's and is never touched (bathys never writes over
+#      anything at the backup path); a backup this run's `bathys home remove` makes is removed,
+#      and so are the temporary files an interrupted `bathys home` left
+#      (.shortcuts.vdf.bathys-tmp-*). A backup an earlier version moved aside
+#      (<backup>.bathys-saved) is put back first.
 #   4. Removes the recorded files (regular files and symbolic links only, never through a
 #      symbolic link that leads outside your home folder, never below a recorded folder that was
 #      replaced by a link), the debug flag Bathysphere made (unless Decky Loader is installed:
 #      Decky needs it), and the temporary copies an interrupted install may have left. A
 #      shortcuts.vdf goes only when it carries the "removeIf": "empty-steam-shortcuts" rule and
-#      holds no shortcuts. When Steam's folder is a link to another drive, the debug flag and the
-#      shortcuts files Bathysphere makes in it are the only paths outside the home folder that
-#      it touches.
+#      holds no shortcuts; a file with the "removeIf": "unchanged" rule (the shortcuts backup
+#      `bathys home` made) only while its SHA-256 is still the recorded one; a file with any other
+#      rule stays. When Steam's folder is a link to another drive, the debug flag and the
+#      shortcuts files and folders Bathysphere makes in it are the only paths outside the home
+#      folder that it touches.
 #   5. Removes $XDG_DATA_HOME/bathysphere and $XDG_CACHE_HOME/bathysphere with everything in
 #      them (never following links; read-only plugin folders are made writable first),
 #      $XDG_RUNTIME_DIR/bathysphere, and any staging folder an interrupted run left.
@@ -105,10 +109,9 @@ bs_u_artwork() {
 	done
 }
 
-# The shortcuts files, and the backups that are there before `bathys home remove` runs: a
-# recorded one is Bathysphere's (removed with the other files), one that is not recorded is the
-# user's (BS_U_SAVE: kept, and moved aside while bathys runs, because bathys overwrites it).
-# Called through bs_each_steam_root.
+# The shortcuts files, and the backups that are there before `bathys home remove` runs (a
+# recorded one is Bathysphere's and is removed by its entry's rule with the other files; one that
+# is not recorded is the user's and stays). Called through bs_each_steam_root.
 # shellcheck disable=SC2317
 bs_u_sc_root() {
 	for bs_v in "$1"/userdata/*/config/shortcuts.vdf; do
@@ -119,9 +122,6 @@ bs_u_sc_root() {
 		bs_b="$bs_v$BS_BACKUP_SUFFIX"
 		if bs_plain "$bs_b" && bs_there "$bs_b"; then
 			BS_U_BK_BEFORE="$BS_U_BK_BEFORE$bs_b$NL"
-			if ! bs_backup_recorded "$bs_b" "$1"; then
-				BS_U_SAVE="$BS_U_SAVE$bs_b$NL"
-			fi
 		fi
 	done
 }
@@ -204,7 +204,6 @@ bs_u_plan() {
 	fi
 	BS_U_SC_FOUND=0
 	BS_U_BK_BEFORE=
-	BS_U_SAVE=
 	bs_each_steam_root bs_u_sc_root
 	BS_U_SC_NEEDED=0
 	if [ "$BS_U_HAS_SC" = 1 ] || [ "$BS_U_SC_FOUND" = 1 ]; then
@@ -311,32 +310,9 @@ bs_u_home() {
 		return 0
 	fi
 	bs_say "Removing the \"Bathysphere\" shortcut from Steam..."
-	# The user's own backups wait under another name while bathys runs (it overwrites them).
-	bs_u_saved=0
-	IFS=$NL
-	set -f
-	for bs_b in $BS_U_SAVE; do
-		IFS=$BS_OIFS
-		if ! bs_there "$bs_b$BS_SAVED_SUFFIX"; then
-			bs_step
-			mv -- "$bs_b" "$bs_b$BS_SAVED_SUFFIX" && continue
-		fi
-		bs_u_saved=1
-		IFS=$NL
-	done
-	set +f
-	IFS=$BS_OIFS
-	if [ "$bs_u_saved" = 1 ]; then
-		BS_U_SC_LEFT=1
-		BS_U_SC_WHY=failed
-		bs_u_note "A copy of your Steam shortcuts could not be moved aside, so bathys home remove did not run."
-		bs_each_steam_root bs_saved_restore_root
-		return 0
-	fi
 	bs_step
 	bs_out=$("$BS_PREFIX/bin/bathys" home remove 2>&1)
 	bs_rc=$?
-	bs_each_steam_root bs_saved_restore_root
 	case $bs_rc in
 	0) ;;
 	4)
@@ -366,18 +342,31 @@ bs_u_files() {
 			BS_U_FLAG_KEPT=1
 			continue
 		fi
+		bs_h=
 		eval "bs_x=\${M_X$bs_i-}"
+		eval "bs_h=\${M_H$bs_i-}"
 		if [ -n "$bs_x" ] || [ "${bs_p##*/}" = shortcuts.vdf ]; then
-			# Steam's shortcuts file goes only when Bathysphere created it and it holds no
-			# shortcuts (the user may have added some since).
-			if [ "$bs_x" != "$BS_VDF_MARK" ]; then
+			case $bs_x in
+			"$BS_VDF_MARK")
+				# Steam's shortcuts file goes only when Bathysphere created it and it holds no
+				# shortcuts (the user may have added some since).
+				if bs_there "$BS_ER" && ! bs_vdf_empty "$BS_ER"; then
+					bs_u_note "$bs_d: Bathysphere made this Steam shortcuts file, but it now holds your shortcuts, so it stays"
+					continue
+				fi
+				;;
+			"$BS_UNCHANGED_MARK")
+				# A file Bathysphere wrote (the shortcuts backup) goes only as it was written.
+				if bs_there "$BS_ER" && ! bs_unchanged "$BS_ER" "$bs_h"; then
+					bs_u_note "$bs_d: Bathysphere made this file, but it was changed since, so it stays"
+					continue
+				fi
+				;;
+			*)
 				bs_there "$BS_ER" && bs_u_note "$bs_d: the install record has no rule to remove it, so it was left alone"
 				continue
-			fi
-			if bs_there "$BS_ER" && ! bs_vdf_empty "$BS_ER"; then
-				bs_u_note "$bs_d: Bathysphere made this Steam shortcuts file, but it now holds your shortcuts, so it stays"
-				continue
-			fi
+				;;
+			esac
 		fi
 		if [ -L "$BS_ER" ] || [ -f "$BS_ER" ]; then
 			bs_step

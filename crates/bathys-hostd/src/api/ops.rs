@@ -118,7 +118,11 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
             .uninstall(&p.id, p.purge.unwrap_or(false))
             .await
             .map(|()| Empty {})),
-        n::PLUGIN_ROLLBACK => typed!(req, ops::PluginRollback, |p| svc.registry.rollback(&p.id).await),
+        n::PLUGIN_ROLLBACK => typed!(req, ops::PluginRollback, |p| svc
+            .registry
+            .rollback(&p.id)
+            .await
+            .inspect(|m| note_origin(state, conn, m.consent.as_deref()))),
         n::PLUGIN_SETTINGS_GET => typed!(req, ops::PluginSettingsGet, |p| {
             svc.registry.get(&p.id).map(|r| ctx.plugin_settings(&r.ctx.manifest)).ok_or_else(|| not_installed(&p.id))
         }),
@@ -129,13 +133,21 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
             }
         }),
         n::PLUGIN_LOGS => typed!(req, ops::PluginLogs, |p| svc.supervisor.logs(&p.id, p.lines)),
-        n::INSTALL_START => typed!(req, ops::InstallStart, |p| svc.registry.install_start(&p).await),
+        n::INSTALL_START => typed!(req, ops::InstallStart, |p| svc
+            .registry
+            .install_start(&p)
+            .await
+            .inspect(|c| note_origin(state, conn, Some(c)))),
         n::CONSENT_ANSWER => {
             typed!(req, ops::ConsentAnswer, |p| svc.registry.consent_answer(&p).await.map(|()| Empty {}))
         }
         n::CONSENT_PENDING => typed!(req, ops::ConsentPending, |_p| Ok(svc.registry.consent_pending())),
         n::UPDATE_CHECK => typed!(req, ops::UpdateCheck, |_p| svc.registry.update_check().await),
-        n::UPDATE_APPLY => typed!(req, ops::UpdateApply, |p| svc.registry.update_apply(&p.id).await),
+        n::UPDATE_APPLY => typed!(req, ops::UpdateApply, |p| svc
+            .registry
+            .update_apply(&p.id)
+            .await
+            .inspect(|m| note_origin(state, conn, m.consent.as_deref()))),
         n::STORE_CATALOG => typed!(req, ops::StoreCatalog, |p| svc.registry.catalog(p.refresh.unwrap_or(false)).await),
         n::STORE_SEARCH => typed!(req, ops::StoreSearch, |p| svc.registry.search(&p.q, p.category.as_deref()).await),
         n::SURFACE_OPEN => typed!(req, ops::SurfaceOpen, |p| svc.supervisor.open_surface(conn, &p).await),
@@ -206,6 +218,13 @@ fn copy_done(state: &ApiState, conn: ConnId, plugin: &crate::types::PluginId) ->
     state.take_copy_slot(conn, tokio::time::Instant::now())?;
     state.ctx.svc().broker.note_host_copy();
     Ok(Empty {})
+}
+
+/// The op of `conn` created consent request `c`: it gets `consent.resolved` too (§8.2).
+fn note_origin(state: &ApiState, conn: ConnId, c: Option<&api::ConsentRequest>) {
+    if let Some(c) = c {
+        state.note_consent_origin(&c.consent_id, conn);
+    }
 }
 
 fn not_installed(id: &crate::types::PluginId) -> RpcError {

@@ -60,21 +60,6 @@ pub fn current_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
-/// Where `%t/gamescope-environment` is for `paths`: `$XDG_RUNTIME_DIR/gamescope-environment`
-/// (the parent of hostd's own run directory), or `<BATHYS_HOME>/run/gamescope-environment`
-/// under `BATHYS_HOME` so tests never read the real session's file.
-pub fn gamescope_env_file(paths: &Paths) -> PathBuf {
-    if paths.isolated {
-        paths.runtime_dir.join("gamescope-environment")
-    } else {
-        paths
-            .runtime_dir
-            .parent()
-            .map(|p| p.join("gamescope-environment"))
-            .unwrap_or_else(|| paths.runtime_dir.join("gamescope-environment"))
-    }
-}
-
 impl HostConfig {
     /// The real device: paths from the environment (`BATHYS_HOME` honoured), real backends.
     pub fn production(paths: Paths, safe: bool) -> HostConfig {
@@ -83,7 +68,7 @@ impl HostConfig {
             uid: current_uid(),
             allow_root: false,
             clock: Arc::new(SystemClock),
-            gamescope_env_file: gamescope_env_file(&paths),
+            gamescope_env_file: paths.gamescope_environment_file(),
             supervisor: supervisor::SupervisorConfig::production(&paths),
             broker: broker::BrokerConfig::production(&paths),
             steam: steam::SteamConfig::production(&paths),
@@ -104,7 +89,7 @@ impl HostConfig {
             uid: current_uid(),
             allow_root: true,
             clock: Arc::new(SystemClock),
-            gamescope_env_file: gamescope_env_file(&paths),
+            gamescope_env_file: paths.gamescope_environment_file(),
             supervisor: supervisor::SupervisorConfig::fake(&paths),
             broker: broker::BrokerConfig::fake(&paths),
             steam: steam::SteamConfig::fake(&paths),
@@ -113,5 +98,31 @@ impl HostConfig {
             hardware: hardware::HardwareConfig::fake(&paths),
             paths,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    /// HOSTD-PATHS-GSENV: the gamescope environment file comes from bathys-proto's `Paths`
+    /// (`$XDG_RUNTIME_DIR/gamescope-environment`; under `BATHYS_HOME`, its `run/`).
+    #[test]
+    fn the_gamescope_environment_file_is_the_proto_path() {
+        let vars = |k: &str| match k {
+            "XDG_RUNTIME_DIR" => Some(OsString::from("/run/user/1000")),
+            "HOME" => Some(OsString::from("/home/deck")),
+            _ => None,
+        };
+        let real = Paths::from_vars(vars).unwrap();
+        let cfg = HostConfig::production(real.clone(), false);
+        assert_eq!(cfg.gamescope_env_file, Path::new("/run/user/1000/gamescope-environment"));
+        assert_eq!(cfg.gamescope_env_file, real.gamescope_environment_file());
+        let d = tempfile::tempdir().unwrap();
+        let isolated = Paths::under(d.path());
+        assert_eq!(HostConfig::fake(isolated.clone()).gamescope_env_file, isolated.gamescope_environment_file());
+        assert!(HostConfig::fake(isolated.clone()).gamescope_env_file.starts_with(&isolated.runtime_dir));
     }
 }

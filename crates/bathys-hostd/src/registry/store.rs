@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use semver::{Version, VersionReq};
+use semver::Version;
 
 use bathys_proto::store::{Catalog, Revocations, TargetCustom};
 
@@ -87,26 +87,17 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-/// A Hw1 provider revocation (`revocations.json` `providers`, §9.1, §4 "Revocation").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderRevocation {
-    /// `ProviderName`.
-    pub name: String,
-    /// Revoked `ProviderVersion` range (semver precedence, pre-releases included).
-    pub versions: VersionReq,
-    /// Shown to the user.
-    pub reason: String,
-}
+/// A Hw1 provider revocation (`revocations.json` `providers`, §9.1, §4 "Revocation"); proto
+/// owns the type (strict parse, `ProviderName` rule).
+pub use bathys_proto::store::ProviderRevocation;
 
 /// The last verified catalog state (§9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogSnapshot {
     /// `targets/index/catalog.json`.
     pub catalog: Catalog,
-    /// `targets/index/revocations.json` `revoked`.
+    /// `targets/index/revocations.json`: `revoked` plugin versions and refused Hw1 `providers`.
     pub revocations: Revocations,
-    /// `targets/index/revocations.json` `providers`.
-    pub provider_revocations: Vec<ProviderRevocation>,
     /// Custom metadata of every package target (rollout percentages live here, §9.2).
     pub targets: Vec<TargetCustom>,
     /// When the metadata was last verified, Unix ms (`store.catalog` `fetchedAt`).

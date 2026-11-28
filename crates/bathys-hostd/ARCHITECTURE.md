@@ -46,8 +46,8 @@ fail-closed fallback when the installed store cannot be opened.
 |---|---|
 | M1 supervisor | `mod.rs` (trait, `SupervisorConfig {launcher, memory_limit_mb, timing: Timing, time_zone}`), `basic.rs` (the service), `lifecycle.rs` (lazy start, idle stop, backoff 1/5/30 s, suspension after 5 crashes in 10 min, `stop_plugin`), `run.rs` (§5.2 driver: init/ready/activate/shutdown, calls, invokes and their timeouts, timers, logs, trees, late replies), `surfaces.rs` (instances shared by key, modals `m:<n>`, tree push rate limits, focus re-render, dialog targets), `deliver.rs` (delivered trees, error and status cards), `format.rs` (ICU4X `date`/`number`), `richtext.rs` (HTML/BBCode/Markdown sanitiser), `logs.rs` (per-plugin ring + rotating file, 50 lines/s) |
 | M2 broker | `mod.rs` (dispatcher, `BrokerConfig {egress, clipboard, steam_urls, media}`), `limits.rs` (token bucket, per-method windows, in-flight, activations), `storage.rs`, `secrets.rs` (XChaCha20-Poly1305), `confine.rs` + `fs.rs` (`openat2` beneath `files/`), `assets.rs`, `net.rs` + `net/{addr,http1,decode}.rs` (§5.4 egress, shared with media), `toasts.rs`, `clipboard.rs` (X11 owner on gamescope's Xwayland), `ui.rs` (`ui.*`, the dialog service, the `ui.openUrl` sheet), `media.rs` (the media worker client, remote images, media cache), `settings.rs`, `test_support.rs` |
-| M3 steam | `mod.rs` (trait, `SteamConfig`), `service.rs` (the service: routed methods, context and events, restart, health), `apps.rs`, `artwork.rs`, `callable.rs` (`steam.call`/`steam.store.get`), `cdp.rs` (Runtime-only injection, binding and nonce, reloads, crash breaker), `context.rs` (running set, focus ctx, gamescope focus), `files.rs` + `pe.rs` (game files), `flag.rs` (debug flag), `l3.rs` (packs, shim-l3), `launchopts.rs`, `listener.rs` (DevTools listener owner), `restart.rs`, `session.rs` (user manager), `shim.rs` (`ShimLink`) |
-| M4 api | `mod.rs` (trait, `ApiConfig {socket_path, loopback_addr, lan_addr, overlay, doctor}`), `server.rs` + `session.rs` (unix socket, WebSocket sessions), `http.rs` + `statics.rs` (web UI, `/plugin-assets/`, `/media/`), `tcp.rs` + `tls.rs` + `auth.rs` (loopback and LAN listeners, token and cookie, Host/Origin), `pairing.rs` (§8.5), `ops.rs` (every §8.2 op), `pushes.rs`, `overlay.rs` (overlay process and chord), `doctor.rs` |
+| M3 steam | `mod.rs` (trait, `SteamConfig`), `service.rs` (the service: routed methods, context and events, restart, health), `apps.rs`, `artwork.rs`, `callable.rs` (`steam.call`/`steam.store.get`), `cdp.rs` (Runtime-only injection, binding and nonce, reloads, crash breaker), `context.rs` (running set, focus ctx, gamescope focus), `files.rs` + `pe.rs` (game files), `flag.rs` (debug flag), `l3.rs` (anchor packs, shim-l3), `launchopts.rs`, `listener.rs` (DevTools listener owner), `restart.rs`, `session.rs` (user manager), `shim.rs` (`ShimLink`) |
+| M4 api | `mod.rs` (trait, `ApiConfig {socket_path, loopback_addr, lan_addr, overlay, doctor}`), `server.rs` + `session.rs` (unix socket, WebSocket sessions), `http.rs` + `statics.rs` (web UI, `/plugin-assets/`, `/media/`), `tcp.rs` + `tls.rs` + `auth.rs` (loopback and LAN listeners, per-peer unauthenticated limits, header timeout, tokens, Host/Origin), `pairing.rs` (§8.5), `ops.rs` (every §8.2 op), `pushes.rs`, `overlay.rs` (overlay process and chord), `doctor.rs` |
 | M4 consent, registry | `consent/mod.rs` (requests, 1 s input delay, 15 min expiry); `registry/{basic,lifecycle,catalog,data}.rs` (read side, enable/disable/uninstall/rollback, install/update/catalog/revocation, data removal), `store.rs` (contract), `real_store.rs`, `fake_store.rs` |
 | M5 hardware | `mod.rs` (trait, `HardwareConfig {backends, fs_root, home, timing}`), `service.rs`, `backends.rs` (steamos-manager, remotes, PPD, Hw1 provider, revocations), `knobs.rs`, `leases.rs`, `confirm.rs`, `methods.rs` (`system.*`, `display.look.*`), `rules.rs` (§11.8), `looks.rs`, `conflicts.rs`, `sysfs.rs` (sensors), `report.rs` (health, `hardware.state`), `store.rs` (`hardware.json`), `tests.rs` |
 
@@ -214,11 +214,12 @@ subscriber lags. Everything else that only reacts uses the bus.
 | `PluginDeactivated {plugin, reason}` | M4, M1 (crash suspension) | M5 (looks), M2 (dialogs, activations), M3 |
 | `ShimCallsSuspended {plugin}` | M3 | M4 |
 | `Plugin(HostEvent)` | M3 (app, route, running), M5 (battery, power, logind, hardware), M4 (overlay shown/hidden) | M1 (delivery), M5 (rules) |
-| `RunningApps {appids}`, `FocusChanged {ctx}`, `SteamSuspended {suspended}` | M3 | M1, M5 |
+| `RunningApps {appids}`, `FocusChanged {ctx}`, `SteamSuspended {suspended}` | M3 | M1, M5; M4 (`health.changed` for `focusAppid`) |
 | `HostUiShown {shown}` | `ctx.set_host_ui` only: the aggregate of M3 (Home focused, from gamescope's focused app), M4 (overlay shown, consent pending) and M2 (a dialog open) | M5 (suspend looks) |
 | `ConnectionClosed {conn}` | `ClientHub` | M1 (close instances), M2 (cancel dialogs) |
 | `HardwareStateChanged {knob}` | M5 | M4 (`hardware.changed` push) |
-| `HealthChanged` | anyone | M4 (`health.changed` push) |
+| `HealthChanged` | anyone (M2 when the media worker's state changes) | M4 (`health.changed` push) |
+| `ConsentResolved {consent_id, accepted}` | M4 registry (answered, or withdrawn: replaced, expired, uninstalled, revoked) | M4 (`consent.resolved` push to trusted clients and the creating connection) |
 
 Events carry ids and small values only — never broker params, results, tree contents or
 secrets.
@@ -321,8 +322,10 @@ and `bus_fakes` on a `PrivateBus` (`HardwareBackends::Buses`).
 Build outputs the runtime tests need: `cargo build -p bathys-runtime` (native runtime),
 `cargo build -p bathys-sandbox`, and `cargo build -p bathys-runtime --target wasm32-wasip1
 --profile release-wasm` (runtime.wasm); override with `BATHYS_TEST_RUNTIME_BIN`,
-`BATHYS_TEST_SANDBOX`, `BATHYS_TEST_RUNTIME_WASM`. The e2e tests build their own outputs
-(runtime.wasm and media.wasm with `release-wasm`, a static musl release `bathys-sandbox`) into
+`BATHYS_TEST_SANDBOX`, `BATHYS_TEST_RUNTIME_WASM`; the media worker tests also `cargo build -p
+bathys-media --target wasm32-wasip1 --release` (`BATHYS_TEST_MEDIA_WASM`). The e2e tests build
+their own outputs with the release's profiles (`installer/release/artifacts.tsv`: runtime.wasm
+with `release-wasm`, media.wasm with `--release`, a static musl release `bathys-sandbox`) into
 the same target directory before the first test, unless `BATHYS_E2E_PREBUILT` is set; they need
 `npm ci` at the repository root (esbuild, `@bathysphere/sdk`) and, for `e2e_shim`, Chromium
 (`BATHYS_TEST_CHROMIUM`, else `/opt/pw-browsers/chromium`; skipped with a message without it).
@@ -333,16 +336,15 @@ Commands: `cargo test -p bathys-hostd` (everything), `cargo test -p bathys-hostd
 
 ## 12. Decisions that need a proto or spec change
 
-- `state.json` extension keys (`pluginSettings`, `hardwareConfirms`, `suspended`,
-  `shimCallsSuspended`) sit next to proto `StateFile`'s fields and are written only when
-  non-empty; proto `StateFile` should gain them (its `deny_unknown_fields` makes a strict reader
-  fail once one is written). The spec does not say where plugin setting values live.
-- proto `Revocations` has no `providers` and is not `deny_unknown_fields`, so §9.1 provider
-  revocations would be dropped silently; `CatalogSnapshot::provider_revocations` carries them
-  until proto has the field.
+- `state.json` is exactly proto `StateFile` (`pluginSettings`, `hardwareConfirms`, `suspended`
+  and `shimCallsSuspended` included, each written only when non-empty), so the CLI keeps every
+  key. In memory `ctx::StateExt` still holds those four until M1, M3 and M5 read
+  `StateDoc::file` directly.
+- §9.1 provider revocations are proto `Revocations::providers` (strict); the registry hands
+  them to M5 after each catalog refresh.
 - proto `InitMsg` has no `memoryLimitMb` (the runtime accepts it); M1 adds it to the serialized
   `init`.
-- proto `Paths` has no gamescope-environment path; `config::gamescope_env_file` derives it.
+- The gamescope-environment path is proto `Paths::gamescope_environment_file()`.
 - The spec does not say that `hello` comes first; hostd requires it (§10 above).
 - Crash suspension persists across restarts until `plugin.enable` (the spec does not say).
 - `crates/bathys-steam/plugin-callable.json` (§7.2) does not exist yet, so
@@ -350,16 +352,22 @@ Commands: `cargo test -p bathys-hostd` (everything), `cargo test -p bathys-hostd
   is `EPERM` (fail closed). The shim's embedded copy (`packages/shim/src/plugin-callable.json`)
   must equal it; once the curated file lands, `PLUGIN_CALLABLE_JSON` becomes its
   `include_str!`.
-- §5.3 refuses `clipboard.write` for 60 s after a host Copy button, but no §8.2 op reports a
-  Copy made in a renderer; `Broker::note_host_copy` exists for whatever path the spec picks.
+- §5.3 refuses `clipboard.write` for 60 s after a host Copy button: renderers copy the text
+  themselves and report it with `copy.done {plugin}` (§8.2, at most 4 per second per
+  connection; shim-l3 sends the shim op of the same name), which calls
+  `Broker::note_host_copy` (D-COPY-PATH).
 - Host-owned dialogs (the Steam-restart confirm) have no plugin: proto `DialogOpenPush.plugin`
   is required, so M3 uses `steam::restart::HOST_DIALOG_ID` and the name "Bathysphere"; proto
   should define the constant.
 - `net.fetch` to an IP literal is `EINVAL` (not a hostname, §3.2), not `EPERM`; the spec names
   only the undeclared-host case.
-- §8.1 hardcodes the TCP ports in Host checks (proto `check_tcp_request`); hostd checks against
-  the port it actually bound (`api::auth::check_host_origin`, proven equal on the production
-  ports).
+- TCP `Host`/`Origin` checks are proto `check_tcp_request` with the port the listener actually
+  bound (`api::http::tcp_host_origin_ok`).
+- There is no session cookie (D-WEB-AUTH: browsers send a 127.0.0.1 cookie to every port and
+  uid on it). TCP clients send the token as `Authorization: Bearer`, as `?token=` on `GET /`,
+  or, on the WebSocket upgrade, as the subprotocol `bathysphere.token.<token>` next to
+  `bathysphere.v1`, which hostd selects (`api::auth::WS_PROTOCOL`; proto should own both
+  names). `/` and `/app/*` need no credential.
 - §8.5 paired devices live in `state/remote-devices.json`, which §2's state layout does not list.
 - Safe mode by holding the chord 5 s at startup is not detectable: gamescope's action binding
   reports presses, not holds, and safe mode is decided before services start.

@@ -84,6 +84,9 @@ pub struct ApiState {
     /// The `copy.done` requests of each connection in the last second (§8.2), dropped when the
     /// connection closes.
     copies: Mutex<BTreeMap<ConnId, VecDeque<tokio::time::Instant>>>,
+    /// The connection whose op created each pending consent request (it gets
+    /// `consent.resolved` even when it is not trusted, §8.2).
+    consent_origins: Mutex<BTreeMap<String, ConnId>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -139,6 +142,21 @@ impl ApiState {
         Ok(())
     }
 
+    /// Remember that `conn`'s op created consent request `consent_id`.
+    pub fn note_consent_origin(&self, consent_id: &str, conn: ConnId) {
+        let mut m = self.consent_origins.lock().unwrap_or_else(|p| p.into_inner());
+        // Pending requests are few (one per plugin); keep the map small even if events are lost.
+        if m.len() >= 256 {
+            m.pop_first();
+        }
+        m.insert(consent_id.to_owned(), conn);
+    }
+
+    /// Forget and return the connection that created consent request `consent_id`.
+    pub fn take_consent_origin(&self, consent_id: &str) -> Option<ConnId> {
+        self.consent_origins.lock().unwrap_or_else(|p| p.into_inner()).remove(consent_id)
+    }
+
     /// Connections that have `copy.done` state (tests: it is dropped on close).
     pub fn copy_windows(&self) -> usize {
         self.copies.lock().unwrap_or_else(|p| p.into_inner()).len()
@@ -188,6 +206,7 @@ impl HostApi {
             tcp: TcpState::default(),
             unpaired: Arc::new(tokio::sync::Semaphore::new(MAX_UNPAIRED_SESSIONS)),
             copies: Mutex::new(BTreeMap::new()),
+            consent_origins: Mutex::new(BTreeMap::new()),
             cfg: config,
             ctx,
         };

@@ -23,13 +23,16 @@
 # temporary name next to their target (.<name>.bathys-new, covered by the target's record) and
 # renamed into place. An interrupted install therefore leaves only recorded paths, and running
 # install.sh or uninstall.sh again cleans up. It refuses to overwrite a file or a unit it did not
-# create. What `bathys home add` writes is recorded first too: the backup it makes of
-# shortcuts.vdf, and shortcuts.vdf itself when an account has none (marked "removeIf":
-# "empty-steam-shortcuts": uninstall.sh removes it only while it holds no shortcuts). A backup
-# that was there before is the user's: it is moved to <backup>.bathys-saved while bathys runs and
-# put back after (every script puts it back if a run stopped half way). Only the temporary files
-# bathys itself writes (.shortcuts.vdf.bathys-tmp-*) cannot be named in advance; uninstall.sh
-# removes them and bathys-verify-clean reports them.
+# create. What `bathys home add` writes is recorded first too: shortcuts.vdf when an account has
+# none (marked "removeIf": "empty-steam-shortcuts": uninstall.sh removes it only while it holds no
+# shortcuts) and a missing config folder; `bathys home add` itself records, before it writes
+# them, the folders and files it creates, among them the backup it makes of an existing
+# shortcuts.vdf (marked "removeIf": "unchanged" with its SHA-256: removed only as it was
+# written). A backup that was there before is the user's: bathys never writes over it and nothing
+# records it. Only the temporary files bathys itself writes (.shortcuts.vdf.bathys-tmp-*) cannot
+# be named in advance; uninstall.sh removes them and bathys-verify-clean reports them. When the
+# release folder holds SOURCE-NOTE (a test build from a dirty tree), its first line is shown
+# before anything is installed.
 #
 # Exit codes: 0 installed, 1 failed, 2 usage error.
 
@@ -100,6 +103,19 @@ bs_i_payload() {
 	BS_I_FILES_REL=$(printf '%s\n' "$bs_found" | grep -e '^bin/' -e '^share/')
 	BS_I_DIRS_REL=$(find bin share -type d -print | sort)
 	BS_I_LIB_REL=$(printf '%s\n' "$bs_found" | grep -e '^lib/')
+}
+
+# A test build from a dirty tree carries SOURCE-NOTE (installer/release/build-release.sh): its
+# first line ("NOT FOR PUBLICATION: TEST BUILD FROM A DIRTY TREE") is shown before anything is
+# installed. Control characters never reach the terminal.
+bs_i_source_note() {
+	[ -f "$BS_SELF_DIR/SOURCE-NOTE" ] || return 0
+	bs_sn=$(head -n 1 -- "$BS_SELF_DIR/SOURCE-NOTE" 2>/dev/null | cut -c1-200 | tr '\000-\011\013-\037\177' '?')
+	[ -n "$bs_sn" ] || bs_sn="SOURCE-NOTE: this is a test build"
+	bs_say ""
+	bs_say "$bs_sn"
+	bs_say "(This release has a SOURCE-NOTE file: see it for what this test build is.)"
+	bs_say ""
 }
 
 # Everything the install will create: BS_I_DIRS (parents first), BS_I_FILES
@@ -542,11 +558,12 @@ bs_i_systemd() {
 	BS_I_SERVICE=started
 }
 
-# What `bathys home add` may write in the Steam root $1, so it can be recorded first: for each
-# account, the copy of shortcuts.vdf it makes (shortcuts.vdf.bathysphere-backup), and, when an
+# What `bathys home add` may write in the Steam root $1, so it can be recorded first: when an
 # account has no shortcuts.vdf yet, the file itself (marked: uninstall.sh removes it only while
-# it holds no shortcuts) and a missing config folder. A backup that is there already and is not
-# recorded is the user's: it goes to BS_I_SAVE. Called through bs_each_steam_root.
+# it holds no shortcuts) and a missing config folder. (The backup of an existing shortcuts.vdf is
+# recorded by `bathys home add` itself, with its checksum, right before it makes it; a backup
+# that is there already is the user's and bathys never writes over it.) Called through
+# bs_each_steam_root.
 # shellcheck disable=SC2317
 bs_i_backup_root() {
 	for bs_a in "$1"/userdata/*; do
@@ -563,13 +580,6 @@ bs_i_backup_root() {
 			bs_bk_add="${bs_bk_add}vdf	$bs_ra/config/shortcuts.vdf$NL"
 		elif [ -d "$bs_a/config" ] && ! bs_there "$bs_v"; then
 			bs_bk_add="${bs_bk_add}vdf	$bs_ra/config/shortcuts.vdf$NL"
-		elif [ -f "$bs_v" ]; then
-			bs_b="$bs_v$BS_BACKUP_SUFFIX"
-			if ! bs_there "$bs_b"; then
-				bs_bk_add="${bs_bk_add}file	$bs_ra/config/shortcuts.vdf$BS_BACKUP_SUFFIX$NL"
-			elif ! bs_backup_recorded "$bs_b" "$1"; then
-				BS_I_SAVE="$BS_I_SAVE$bs_b$NL"
-			fi
 		fi
 	done
 }
@@ -604,30 +614,11 @@ bs_i_home() {
 	bs_had=$BS_I_HOME_HAD
 	bs_fp=$BS_I_HOME_FP
 	bs_bk_add=
-	BS_I_SAVE=
 	bs_each_steam_root bs_i_backup_root
 	if [ -n "$bs_bk_add" ]; then
 		bs_step
 		bs_manifest_write "$BS_MANIFEST" "$bs_bk_add" "" || exit 1
 	fi
-	# `bathys home add` would overwrite the user's own backup: it waits under another name until
-	# bathys is done (every script puts it back if this one is stopped half way).
-	IFS=$NL
-	set -f
-	for bs_b in $BS_I_SAVE; do
-		IFS=$BS_OIFS
-		if bs_there "$bs_b$BS_SAVED_SUFFIX"; then
-			bs_tilde "$bs_b"
-			BS_I_HOME=failed
-			BS_I_HOME_OUT="$BS_T$BS_SAVED_SUFFIX is in the way, so your copy $BS_T could not be kept safe while bathys runs."
-		else
-			bs_step
-			mv -- "$bs_b" "$bs_b$BS_SAVED_SUFFIX" || bs_die 1 "cannot move $bs_b aside"
-		fi
-		IFS=$NL
-	done
-	set +f
-	IFS=$BS_OIFS
 	if [ -z "$BS_I_HOME" ]; then
 		bs_step
 		BS_I_HOME_OUT=$("$BS_PREFIX/bin/bathys" home add 2>&1)
@@ -649,7 +640,6 @@ bs_i_home() {
 			esac
 		fi
 	fi
-	bs_each_steam_root bs_saved_restore_root
 }
 
 bs_i_summary() {
@@ -740,6 +730,7 @@ main() {
 	bs_env
 	bs_i_payload
 	bs_say "Checked the download: every file matches PAYLOAD.sha256."
+	bs_i_source_note
 	bs_m_check="$BS_HOME$NL$BS_PREFIX$NL$BS_CONFIG$NL$BS_STATE"
 	if ! BATHYS_M_CHECK=$bs_m_check bs_awk utf8 >/dev/null </dev/null; then
 		bs_die 1 "Your home folder or an XDG folder has a name that is not valid UTF-8. Bathysphere cannot record it."

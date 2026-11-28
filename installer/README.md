@@ -45,7 +45,10 @@ they change how names and paths match, and starts with `CDPATH` empty.
    `%h/.local/lib/bathysphere/bin/bathys-hostd`, so only the default prefix works.
 2. Checks the release folder: no links or special files; `PAYLOAD.sha256` in sha256sum's text form
    lists exactly the regular files there (except itself); every checksum matches; the binaries,
-   `runtime.wasm` and the installer files are there. Nothing is written before this passes.
+   `runtime.wasm` and the installer files are there. Nothing is written before this passes. When
+   the folder holds `SOURCE-NOTE` (a test build from a dirty tree, written by
+   `release/build-release.sh`), its first line is shown now, before anything is installed
+   (control characters as `?`).
 3. Asks `systemctl --user show-environment` (when systemd answers) and refuses when the manager's
    `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` or
    `XDG_RUNTIME_DIR` would put files elsewhere than this shell's, or when it sets `BATHYS_PREFIX`
@@ -65,7 +68,8 @@ they change how names and paths match, and starts with `CDPATH` empty.
 5. Warns (only) when bwrap is missing, unprivileged user namespaces are off or restricted, or
    Landlock is not in `/sys/kernel/security/lsm`, and suggests `bathys doctor`.
 6. Stops the unit if it runs (upgrade or reinstall), then reads the manifest again. Puts back a
-   shortcuts backup that an interrupted run moved aside (step 11).
+   shortcuts backup that an interrupted run of an earlier version moved aside
+   (`shortcuts.vdf.bathysphere-backup.bathys-saved`).
 7. Creates the state folder. When its parents are missing too, they are made inside the staging
    folder `<parent>/.bathysphere-install.tmp`, recorded in a manifest written there, and moved
    into place with one rename.
@@ -79,18 +83,22 @@ they change how names and paths match, and starts with `CDPATH` empty.
    file someone replaced) is removed first, so `mv` never follows it into a folder.
 10. Writes the unit (exactly the SPEC §2 properties) the same way, runs `daemon-reload`, `enable`
     and `start` (`--no-start`: enable only). Without systemd it prints the commands to run later.
-11. Records what `bathys home add` will write, in every account folder of every Steam root:
-    `shortcuts.vdf.bathysphere-backup` next to an existing shortcuts file, or, for an account
-    without one, `shortcuts.vdf` itself as `{"file": ..., "removeIf": "empty-steam-shortcuts"}`
-    (and `config/` when it is missing). A backup that is there already and is not recorded is the
-    user's: `bathys home add` would overwrite it, so it is renamed to
-    `shortcuts.vdf.bathysphere-backup.bathys-saved` while bathys runs and renamed back after.
-    Then it runs `bathys home add` (`--no-home` skips it). Exit 4 (Steam runs) or any other
-    failure only prints the command to run later; the install still succeeds. When a
-    shortcuts file held the Home shortcut before (a reinstall or an upgrade) and bathys changed no
-    shortcuts file, or Steam refused, it says the shortcut is already there instead. The temporary file
-    bathys writes (`.shortcuts.vdf.bathys-tmp-*`) cannot be recorded in advance (its name is
-    unique); if bathys is killed, uninstall removes it and verify-clean reports it.
+11. Records what `bathys home add` will write, in every account folder of every Steam root: for
+    an account without a shortcuts file, `shortcuts.vdf` itself as `{"file": ...,
+    "removeIf": "empty-steam-shortcuts"}` (and `config/` when it is missing). Then it runs
+    `bathys home add` (`--no-home` skips it), which records, before it writes them, the folders
+    and files it creates that are not recorded yet (also when it runs later, on its own): a missing
+    `userdata/`, `userdata/<account>/` or `config/`, a missing `shortcuts.vdf` (the same entry as
+    above), and the backup it makes of an existing shortcuts file as `{"file":
+    ".../shortcuts.vdf.bathysphere-backup", "removeIf": "unchanged", "sha256": <SHA-256 of the
+    file it copies>}` (dropped again when the write made no backup). A backup that is there
+    already is the user's: bathys-steam never writes over anything at that path and nothing
+    records it. Exit 4 (Steam runs) or any other failure only prints the command to run later;
+    the install still succeeds. When a shortcuts file held the Home shortcut before (a reinstall
+    or an upgrade) and bathys changed no shortcuts file, or Steam refused, it says the shortcut is
+    already there instead. The temporary file bathys writes (`.shortcuts.vdf.bathys-tmp-*`)
+    cannot be recorded in advance (its name is unique); if bathys is killed, uninstall removes it
+    and verify-clean reports it.
 
 Installed layout: `$prefix/bin/`, `$prefix/share/bathysphere/` as in the tarball, plus
 `$prefix/share/bathysphere/installer/` (`uninstall.sh`, `bathys-verify-clean`, `lib/`, `VERSION`),
@@ -104,9 +112,10 @@ See the header of `uninstall.sh`; in short: read the whole manifest exactly (els
 exit 1); refuse to delete data while a plugin's artwork ledger lists changes (Steam would keep the
 plugin's images and lose the originals; `--keep-data` or `--discard-artwork` go on); stop and
 disable the unit and wait for `bathys-hostd` and `bathys-sandbox` (TERM, then KILL, then give up);
-`bathys home remove` (exit 4: carry on, exit 2 at the end; the user's own shortcuts backup waits
-under the `.bathys-saved` name meanwhile); remove `.shortcuts.vdf.bathys-tmp-*` files that an
-interrupted `bathys home` left; remove recorded files (and their
+`bathys home remove` (exit 4: carry on, exit 2 at the end; the user's own shortcuts backup is
+never touched, and a backup that this run's `bathys home remove` makes is removed); remove
+`.shortcuts.vdf.bathys-tmp-*` files that an interrupted `bathys home` left; remove recorded files
+(and their
 `.bathys-new` copies), the data and cache folders, the runtime folder, staging leftovers, the
 recorded folders (rmdir, deepest first), and the state folder last; daemon-reload; run the
 verify-clean checks.
@@ -117,11 +126,14 @@ itself, not in `~/bathysphere-reports` (nor in the folder it links to), not one 
 files in the runtime folder (as written and resolved), not below a recorded folder that is now a
 symbolic link, and its folder, resolved, still inside `HOME` or the runtime folder. The one
 exception is a Steam root that is outside `HOME` (Steam moved to another drive and linked back):
-there the debug flag (`<root>/.cef-enable-remote-debugging`, which hostd records as resolved) and
-`userdata/<account>/config/`, its `shortcuts.vdf` and `shortcuts.vdf.bathysphere-backup` are
-accepted. A refused entry is left alone and reported (a warning, not a failure). A
-`shortcuts.vdf` is removed only when its entry carries `"removeIf": "empty-steam-shortcuts"` and it
-holds no shortcuts (exactly the 13 bytes of an empty binary VDF list); otherwise it stays. Files are
+there the debug flag (`<root>/.cef-enable-remote-debugging`, which hostd records as resolved),
+`userdata/`, `userdata/<account>/` and `userdata/<account>/config/`, its `shortcuts.vdf` and
+`shortcuts.vdf.bathysphere-backup` are accepted. A refused entry is left alone and reported (a
+warning, not a failure). A `shortcuts.vdf` is removed only when its entry carries
+`"removeIf": "empty-steam-shortcuts"` and it holds no shortcuts (exactly the 13 bytes of an empty
+binary VDF list); otherwise it stays. A file whose entry carries `"removeIf": "unchanged"` is
+removed only while it is a regular file whose SHA-256 is the entry's `sha256`; otherwise it stays
+("it was changed since"). An entry with any other `removeIf` is never acted on. Files are
 removed only when they are regular files or symbolic links; folders only with `rmdir`. A `file`
 entry that is now a folder or a special file is left alone with a warning (the installer never
 makes one), and so is a `dir` entry that is now a symbolic link. A recorded folder that still holds
@@ -145,7 +157,11 @@ data, state and cache folders (and so the manifest).
 ## The install manifest
 
 `$XDG_STATE_HOME/bathysphere/install-manifest.json`. Writers: install.sh, hostd (the debug flag,
-`{"path": ...}`), and `bathys home add|remove` (`{"shortcut": <appid>}`).
+`{"path": ...}`, and `{"shortcut": <appid>}`), and `bathys home add|remove` (`{"shortcut":
+<appid>}` and what they create in a Steam folder). The Rust writers
+(`crates/bathys-doctor/src/install_manifest.rs`, used by hostd and the CLI) hold an exclusive
+`flock` on `install-manifest.lock` in the state folder around every read-modify-rename; the
+scripts write only while hostd is stopped and before or after the `bathys` runs they start.
 
 Forms (the same rules as `crates/bathys-doctor/src/install_manifest.rs` and hostd's
 `steam/flag.rs`): a JSON array of entries; an object whose `entries` is an array (other members are
@@ -157,16 +173,18 @@ Entries:
 |---|---|---|
 | `{"dir": "<path>"}` | install.sh | a folder it created; removed with rmdir |
 | `{"file": "<path>"}` | install.sh | a file or symbolic link it created (or will create); its `.<name>.bathys-new` copy is covered too |
-| `{"file": "<path>", "removeIf": "empty-steam-shortcuts"}` | install.sh | a `shortcuts.vdf` that `bathys home add` creates; removed only while it holds no shortcuts. An entry with any other `removeIf` is never acted on |
+| `{"dir": "<path>"}` | `bathys home` | a folder it created in a Steam root (`userdata/`, `userdata/<account>/`, `config/`) |
+| `{"file": "<path>", "removeIf": "empty-steam-shortcuts"}` | install.sh, `bathys home` | a `shortcuts.vdf` that `bathys home add` creates; removed only while it holds no shortcuts. An entry with any other `removeIf` is never acted on |
+| `{"file": "<path>", "removeIf": "unchanged", "sha256": "<hex>"}` | `bathys home` | the `shortcuts.vdf.bathysphere-backup` it made; removed only while its SHA-256 is still `sha256` |
 | `{"path": "<path>"}` | hostd, others | a path; a folder is removed with rmdir, anything else as a file |
-| `{"shortcut": <appid>}` | `bathys home` | the Home shortcut; removed with `bathys home remove` |
+| `{"shortcut": <appid>}` | `bathys home`, hostd | the Home shortcut; removed with `bathys home remove` |
 | anything else | - | unknown: kept, reported, never acted on |
 
 The reader (`lib/manifest.awk`, mode `manifest`) refuses the whole file unless it can decode it
 exactly: valid UTF-8, no NUL bytes, no lone surrogate escapes, no `\u0000`, no duplicate keys,
 nesting at most 64 deep, every entry an object with at most one of `path`, `file`, `dir` (a
 non-empty string) and not also `shortcut`, every `shortcut` an integer from 0 to 4294967295, every
-`removeIf` a string. It
+`removeIf` and `sha256` a string. It
 prints single-quoted shell assignments that the scripts `eval` (the only `eval` of data).
 
 The writer (mode `write`) keeps the form it finds, copies existing entries as written (the line
@@ -196,7 +214,8 @@ refused entries are warnings; a recorded folder that holds other files outside t
 `debug-flag` (fail if Bathysphere's record lists it, kept when Decky Loader is installed, warning
 when there is no record), `shortcut` (the bytes of every `userdata/*/config/shortcuts.vdf` under
 every Steam root, searched for `--bathys-shortcut=` and the prefix's `bathys-overlay` and
-`bathys-home` paths), `shortcut-backup` (an unrecorded `shortcuts.vdf.bathysphere-backup`: kept),
+`bathys-home` paths), `shortcut-backup` (an unrecorded `shortcuts.vdf.bathysphere-backup`: kept; a recorded one with
+the `unchanged` rule: fail while unchanged, kept once changed),
 `steam-temp` (a `.shortcuts.vdf.bathys-tmp-*` file next to a shortcuts file: fail), a
 `shortcut-backup` still under the `.bathys-saved` name (fail: run uninstall again to put it back),
 `artwork` (a kept data folder whose artwork ledger lists changes: warning), `probe` (kit shaders
@@ -266,7 +285,7 @@ recorded folder, reports, `HOME` itself, gamescope's runtime files, an unknown e
 `steam_at_install`, `systemd_down`, `manager_env`, `home_checks` (also XDG folders that are `HOME`, in
 the prefix or in the reports folder), `platform`, `xdg_custom`, `usage`, `decky`, `artwork`,
 `installed_copy`, `flags`, `warnings`, `accounts`, `backup_kept` (the user's backup is unchanged,
-also after a run that stopped half way), `linked_config`, `kill_bare` (the kill loops in an empty
+also after a run of an earlier version that stopped half way), `linked_config`, `kill_bare` (the kill loops in an empty
 home, through the staging folder), `symlink_targets` (recorded files replaced by links to
 folders outside), `shell_options` (`SHELLOPTS`/`BASHOPTS`), `runtime_dir` (a foreign
 `XDG_RUNTIME_DIR`), `cli_interrupted` (bathys killed during `home add`), `reports_link`,
@@ -274,7 +293,11 @@ folders outside), `shell_options` (`SHELLOPTS`/`BASHOPTS`), `runtime_dir` (a for
 (Steam linked to another drive), `type_change` (a file becomes a folder and back), `cdpath`,
 `verify_leftovers` (each kind of leftover alone), `slow_hostd` (hostd that exits a few seconds
 after SIGTERM), `kill_backup` (SIGKILL around `bathys home` with a backup of the user's), `home_present`
-(reinstall and upgrade, with Steam stopped and running, while the Home shortcut is already there).
+(reinstall and upgrade, with Steam stopped and running, while the Home shortcut is already there),
+`backup_recorded` (the backup bathys makes is recorded with its checksum and removed only while
+unchanged, also after a later `bathys home add` and after Steam wrote a shortcuts file),
+`source_note` (a test build's SOURCE-NOTE line before the install; README.txt names
+`bathysphere-<version>-x86_64`).
 
 Test hooks, inert unless set (only the tests set them):
 

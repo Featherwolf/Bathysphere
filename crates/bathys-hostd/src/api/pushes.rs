@@ -6,6 +6,7 @@
 //! | `PluginsChanged`, `PluginStateChanged`, `ShimCallsSuspended` | `plugins.changed {}` |
 //! | `HealthChanged` (also the media worker's state), `SettingChanged` (renderers re-read settings with health), `FocusChanged` (`health.focusAppid`) | `health.changed {}` |
 //! | `HardwareStateChanged {knob}` | `hardware.changed {knob}` |
+//! | `ConsentResolved {consentId, accepted}` | `consent.resolved {consentId, accepted}`, at once, to trusted clients (they got the `consent.request`) and to the connection whose op created it |
 //!
 //! `plugins.changed` and `health.changed` carry no data, so a burst is coalesced into one push
 //! after [`COALESCE`]. A lagging subscription sends both (state may have changed unseen).
@@ -19,12 +20,13 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use bathys_proto::api::{push_names, HardwareChangedPush, Push};
+use bathys_proto::api::{push_names, ConsentResolvedPush, HardwareChangedPush, Push};
 use bathys_proto::hardware::Knob;
 use bathys_proto::rpc::broker::Empty;
 
 use super::server::ApiState;
 use crate::events::{Event, Received};
+use crate::types::ClientClass;
 
 /// Bursts of `plugins.changed` / `health.changed` within this become one push.
 pub const COALESCE: Duration = Duration::from_millis(50);
@@ -51,6 +53,10 @@ pub async fn run(state: Arc<ApiState>, mut stop: watch::Receiver<bool>) {
                         Event::HealthChanged | Event::SettingChanged { .. } | Event::FocusChanged { .. } => health = true,
                         Event::HardwareStateChanged { knob } => {
                             knobs.insert(knob);
+                        }
+                        Event::ConsentResolved { consent_id, accepted } => {
+                            consent_resolved(&state, consent_id, accepted);
+                            continue;
                         }
                         _ => continue,
                     },
@@ -80,4 +86,15 @@ pub async fn run(state: Arc<ApiState>, mut stop: watch::Receiver<bool>) {
             _ = stop.changed() => return,
         }
     }
+}
+
+/// `consent.resolved` (§8.2): to every trusted client (they got the `consent.request`) and to
+/// the connection whose `install.start`, `update.apply` or `plugin.rollback` created it.
+fn consent_resolved(state: &ApiState, consent_id: String, accepted: bool) {
+    let origin = state.take_consent_origin(&consent_id);
+    let push = Push::new(push_names::CONSENT_RESOLVED, &ConsentResolvedPush { consent_id, accepted });
+    state
+        .ctx
+        .clients()
+        .broadcast_where(&push, |c| c.class == Some(ClientClass::Trusted) || Some(c.conn) == origin);
 }

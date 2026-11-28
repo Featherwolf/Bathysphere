@@ -130,17 +130,19 @@ impl RealStore {
     fn snapshot_of(view: &bathys_store::client::View) -> CatalogSnapshot {
         CatalogSnapshot {
             catalog: view.catalog.clone(),
-            revocations: Revocations { revoked: view.revocations.revoked.clone(), providers: Vec::new() },
-            provider_revocations: view
-                .revocations
-                .providers
-                .iter()
-                .map(|p| ProviderRevocation {
-                    name: p.name.clone(),
-                    versions: p.versions.clone(),
-                    reason: p.reason.clone(),
-                })
-                .collect(),
+            revocations: Revocations {
+                revoked: view.revocations.revoked.clone(),
+                providers: view
+                    .revocations
+                    .providers
+                    .iter()
+                    .map(|p| ProviderRevocation {
+                        name: p.name.clone(),
+                        versions: p.versions.clone(),
+                        reason: p.reason.clone(),
+                    })
+                    .collect(),
+            },
             targets: view.target_customs(),
             fetched_at_ms: view.refreshed_at_ms().unwrap_or(0),
         }

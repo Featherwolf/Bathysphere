@@ -27,11 +27,15 @@ BS_HOME_TOKEN=--bathys-shortcut=home
 BS_OWNER_TOKEN=--bathys-shortcut=
 BS_FLATPAK=.var/app/com.valvesoftware.Steam
 BS_BACKUP_SUFFIX=.bathysphere-backup
-# A shortcuts.vdf.bathysphere-backup that was there before (the user's) is moved to this name
-# while `bathys home add|remove` runs, because they overwrite the backup, and put back after.
+# Earlier versions moved a shortcuts.vdf.bathysphere-backup that was there before (the user's)
+# to this name while `bathys home add|remove` ran; every script still puts such a leftover back.
+# bathys-steam now never writes over anything at the backup path, so nothing is moved aside.
 BS_SAVED_SUFFIX=.bathys-saved
 # The manifest marker of a shortcuts.vdf that `bathys home add` created (see bs_vdf_empty).
 BS_VDF_MARK=empty-steam-shortcuts
+# The manifest marker of a file whose content Bathysphere wrote: it goes only while its SHA-256
+# is still the entry's "sha256" (the shortcuts backup `bathys home` records; see bs_unchanged).
+BS_UNCHANGED_MARK=unchanged
 NL='
 '
 BS_TILDE='~'
@@ -519,9 +523,10 @@ bs_steam_list_root() {
 }
 
 # Is name $2 in the resolved folder $1 one of the files Bathysphere makes in a Steam root: the
-# debug flag in the root, or config/, config/shortcuts.vdf and its backup in
-# userdata/<account>/? $3 = 1: only the debug flag counts. (A Steam root may be outside the home
-# folder; these few names are then the only paths there that uninstall.sh touches.)
+# debug flag or userdata/ in the root, an account folder in userdata/, or config/,
+# config/shortcuts.vdf and its backup in userdata/<account>/? $3 = 1: only the debug flag
+# counts. (A Steam root may be outside the home folder; these few names are then the only paths
+# there that uninstall.sh touches. The folders are only ever removed with rmdir.)
 bs_steam_file() {
 	bs_sfok=1
 	IFS=$NL
@@ -530,6 +535,11 @@ bs_steam_file() {
 		case $1 in
 		"$bs_sf")
 			[ "$2" = "$BS_FLAG_NAME" ] && bs_sfok=0
+			[ "$2" = userdata ] && [ "$3" != 1 ] && bs_sfok=0
+			;;
+		"$bs_sf"/userdata)
+			[ "$3" = 1 ] && continue
+			case $2 in '' | *[!0-9]*) ;; *) bs_sfok=0 ;; esac
 			;;
 		"$bs_sf"/userdata/*)
 			[ "$3" = 1 ] && continue
@@ -562,6 +572,19 @@ bs_vdf_empty() {
 	fi
 	bs_ve=$(od -An -tx1 -v -- "$1" 2>/dev/null | tr -d ' \n') || return 1
 	[ "$bs_ve" = 0073686f727463757473000808 ]
+}
+
+# Is the file at $1 a regular file whose SHA-256 is $2 (the "unchanged" rule)? An empty or
+# malformed $2 never matches.
+bs_unchanged() {
+	if [ ! -f "$1" ] || [ -L "$1" ]; then
+		return 1
+	fi
+	case $2 in '' | *[!0-9a-fA-F]*) return 1 ;; esac
+	[ "${#2}" = 64 ] || return 1
+	bs_uh=$(sha256sum <"$1" 2>/dev/null) || return 1
+	bs_uh=${bs_uh%% *}
+	[ "$bs_uh" = "$(printf '%s' "$2" | tr 'A-F' 'a-f')" ]
 }
 
 # Temporary files an interrupted `bathys home add|remove` leaves next to a shortcuts file

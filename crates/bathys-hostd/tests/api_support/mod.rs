@@ -108,14 +108,6 @@ pub fn host(addr: SocketAddr) -> String {
     format!("{}:{}", addr.ip(), addr.port())
 }
 
-/// The `bathys_s` cookie a response set.
-pub fn session_cookie(r: &HttpResponse) -> Option<String> {
-    r.headers
-        .iter()
-        .filter(|(k, _)| k == "set-cookie")
-        .find_map(|(_, v)| v.split(';').next().and_then(|kv| kv.trim().strip_prefix("bathys_s=")).map(str::to_owned))
-}
-
 // ---------------------------------------------------------------------------------------------
 // TLS
 // ---------------------------------------------------------------------------------------------
@@ -333,7 +325,6 @@ pub fn snapshot(manifests: &[&Manifest], revocations: Value, fetched_at_ms: u64)
     CatalogSnapshot {
         catalog: Catalog { catalog_version: 1, plugins },
         revocations,
-        provider_revocations: Vec::new(),
         targets,
         fetched_at_ms,
     }

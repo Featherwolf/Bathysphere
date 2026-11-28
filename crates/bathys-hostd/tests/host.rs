@@ -158,7 +158,7 @@ async fn shutdown_requested_from_inside_is_seen_by_wait() {
 async fn catalog_provider_revocations_reach_hardware() {
     use bathys_hostd::hardware::HardwareBackends;
     use bathys_hostd::registry::fake_store::FakeStore;
-    use bathys_hostd::registry::store::ProviderRevocation;
+    use bathys_proto::store::ProviderRevocation;
     use bathys_hostd::registry::CatalogSnapshot;
     use bathys_proto::rpc::broker::ProviderState;
 
@@ -168,12 +168,14 @@ async fn catalog_provider_revocations_reach_hardware() {
     let store = FakeStore::new(b.paths().clone());
     store.set_catalog(CatalogSnapshot {
         catalog: bathys_proto::store::Catalog { catalog_version: 1, plugins: vec![] },
-        revocations: bathys_proto::store::Revocations { revoked: vec![], providers: vec![] },
-        provider_revocations: vec![ProviderRevocation {
-            name: "fake-hw".into(),
-            versions: semver::VersionReq::parse("<2.0.0").unwrap(),
-            reason: "reverts its fan limits".into(),
-        }],
+        revocations: bathys_proto::store::Revocations {
+            revoked: vec![],
+            providers: vec![ProviderRevocation {
+                name: "fake-hw".into(),
+                versions: semver::VersionReq::parse("<2.0.0").unwrap(),
+                reason: "reverts its fan limits".into(),
+            }],
+        },
         targets: vec![],
         fetched_at_ms: 0,
     });

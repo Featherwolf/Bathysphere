@@ -37,8 +37,10 @@ cargo clippy -p bathys-hostd --all-targets -- -D warnings
 
 The runtime and sandbox tests need `cargo build -p bathys-runtime`, `cargo build -p
 bathys-sandbox` and `cargo build -p bathys-runtime --target wasm32-wasip1 --profile
-release-wasm`. The end-to-end tests (`tests/e2e_*.rs`) build what a real install ships
-themselves (runtime.wasm and media.wasm with `release-wasm`, a static musl `bathys-sandbox`;
+release-wasm`; the media worker tests also `cargo build -p bathys-media --target wasm32-wasip1
+--release`. The end-to-end tests (`tests/e2e_*.rs`) build what a real install ships themselves,
+with the profiles of `installer/release/artifacts.tsv` (runtime.wasm with `release-wasm`,
+media.wasm with `--release`, a static musl `bathys-sandbox`;
 `BATHYS_E2E_PREBUILT=1` skips that), bundle their plugins from `tests/fixtures/e2e/` with the
 repository's esbuild and `@bathysphere/sdk` (run `npm ci` first), and `e2e_shim` uses headless
 Chromium (`BATHYS_TEST_CHROMIUM`, default `/opt/pw-browsers/chromium`). `e2e_daemon` starts the

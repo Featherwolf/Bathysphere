@@ -381,11 +381,21 @@ async fn rollback_that_changes_consent_fields_asks_first() {
 
 #[tokio::test]
 async fn source_switch_clears_data_unless_kept() {
-    let h = Harness::start().await;
+    let id = "io.example.api.swap";
+    // The plugin's automatic hardware rules (§11.8) from an earlier run.
+    let b = HarnessBuilder::new();
+    let hw = b.paths().hardware_file();
+    std::fs::create_dir_all(hw.parent().unwrap()).unwrap();
+    let rules = json!({"schema": "bathysphere.hardware/1", "rules": {id: [{"id": "game", "when": {"app": 570}, "set": {"fan": "max"}}]}});
+    std::fs::write(&hw, serde_json::to_vec(&rules).unwrap()).unwrap();
+    let has_rules = |hw: &Path| {
+        let v: Value = serde_json::from_slice(&std::fs::read(hw).unwrap()).unwrap();
+        v["rules"].get(id).is_some()
+    };
+    let h = b.start().await;
     let mut home = h.connect(ClientKind::Home).await;
     set(&mut home, "developerMode", json!(true)).await;
     set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
-    let id = "io.example.api.swap";
     let cat = h
         .store
         .add_catalog_package(&h.write_plugin(
@@ -425,6 +435,7 @@ async fn source_switch_clears_data_unless_kept() {
         .unwrap();
     assert!(data.join("storage.json").exists());
     assert!(h.ctx().state().snapshot().url_approved(&pid, "example.com"));
+    assert!(has_rules(&hw), "keepData keeps the hardware rules");
 
     // Back to the catalog without keepData: empty data and no approvals.
     let cat2 = h
@@ -441,6 +452,7 @@ async fn source_switch_clears_data_unless_kept() {
     assert_eq!(v["replacesSource"], json!(true));
     home.request("consent.answer", json!({"consentId": v["consentId"], "accept": true})).await.unwrap();
     assert!(!data.exists(), "data cleared on a source switch without keepData");
+    assert!(!has_rules(&hw), "and the hardware rules, as on uninstall (D-SOURCE-SWITCH)");
     assert!(!h.ctx().state().snapshot().url_approved(&pid, "example.com"));
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.source, bathys_proto::api::PackageSource::Catalog);
     h.shutdown().await;
@@ -532,6 +544,8 @@ async fn safe_mode_runs_no_plugin() {
 async fn overlay_needs_gamescope_and_follows_the_chord() {
     let fake = FakeOverlay::default();
     fake.set_action_binding(true);
+    // OVL-PROCESS-CONTRACT: the gamescope probe chose the external slot.
+    fake.set_slot(bathys_hostd::api::overlay::OverlaySlot::External);
     let f2 = fake.clone();
     let h = HarnessBuilder::new().configure(move |c| c.api.overlay = Arc::new(f2)).start().await;
     let mut home = h.connect(ClientKind::Home).await;
@@ -580,6 +594,11 @@ async fn overlay_needs_gamescope_and_follows_the_chord() {
     fake.crash();
     home.request("overlay.show", json!({})).await.unwrap();
     assert_eq!(fake.spawns().len(), 2);
+    assert_eq!(
+        fake.spawn_slots().last(),
+        Some(&bathys_hostd::api::overlay::OverlaySlot::External),
+        "started with --overlay-slot external, as the probe of this session said"
+    );
     h.shutdown().await;
 }
 
@@ -940,5 +959,51 @@ async fn health_has_media_and_focus_and_a_focus_change_is_pushed() {
     let focus = bathys_hostd::types::FocusCtx { appid: Some(bathys_hostd::types::AppId(620)) };
     h.ctx().emit(bathys_hostd::events::Event::FocusChanged { ctx: focus });
     assert!(web.push_named("health.changed", PUSH_WAIT).await.is_some(), "health.changed after a focus change");
+    h.shutdown().await;
+}
+
+/// `consent.resolved` (§8.2, WEB-API-GAPS): when a consent request is answered or withdrawn,
+/// trusted clients and the (web) connection that started it learn the outcome; other web
+/// clients do not.
+#[tokio::test]
+async fn consent_resolved_reaches_trusted_clients_and_the_starting_connection() {
+    let h = Harness::start().await;
+    let mut home = h.connect(ClientKind::Home).await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let mut other = h.connect(ClientKind::Web).await;
+    let id = "io.example.api.resolved";
+    let m = h
+        .store
+        .add_catalog_package(&h.write_plugin("resolved", &manifest(id, json!({"permissions": ["storage"]})), "export {}", &[]))
+        .unwrap();
+    set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
+    h.store.set_catalog(snapshot(&[&m], json!({"revoked": []}), 1));
+
+    // Declined.
+    let v = web.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
+    let cid = v["consentId"].as_str().unwrap().to_owned();
+    home.request("consent.answer", json!({"consentId": cid, "accept": false})).await.unwrap();
+    for c in [&mut web, &mut home] {
+        let p = c.push_named("consent.resolved", PUSH_WAIT).await.expect("consent.resolved");
+        assert_eq!(p.p, json!({"consentId": cid, "accepted": false}));
+    }
+    // Accepted.
+    let v = web.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
+    let cid = v["consentId"].as_str().unwrap().to_owned();
+    home.request("consent.answer", json!({"consentId": cid, "accept": true})).await.unwrap();
+    let p = web.push_named("consent.resolved", PUSH_WAIT).await.expect("to the starting web connection");
+    assert_eq!(p.p, json!({"consentId": cid, "accepted": true}));
+    let p = home.push_named("consent.resolved", PUSH_WAIT).await.expect("to Home");
+    assert_eq!(p.p["accepted"], json!(true));
+    bathys_proto::api::check_push(&p).expect("a valid consent.resolved push");
+    assert!(other.push_named("consent.resolved", Duration::from_millis(300)).await.is_none(), "not to other web clients");
+
+    // Withdrawn: a newer request for the same plugin replaces a pending one.
+    set(&mut home, "developerMode", json!(true)).await;
+    let local = h.write_plugin("resolved-local", &manifest("io.example.api.local2", json!({})), "export {}", &[]);
+    let a = home.request("install.start", json!({"source": "file", "path": local})).await.unwrap();
+    home.request("install.start", json!({"source": "file", "path": local})).await.unwrap();
+    let p = home.push_named("consent.resolved", PUSH_WAIT).await.expect("the replaced request is withdrawn");
+    assert_eq!(p.p, json!({"consentId": a["consentId"], "accepted": false}));
     h.shutdown().await;
 }

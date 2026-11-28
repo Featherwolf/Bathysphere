@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! M4: remote (phone) access (§8.1, §8.2, §8.5): the LAN port over TLS 1.3 only with the
 //! certificate whose fingerprint pairing shows, what an unpaired connection may do, pairing
-//! with its brute-force limits, device tokens and cookies, what a paired device may not do,
-//! and revocation.
+//! with its brute-force limits, device tokens (bearer or the WebSocket subprotocol, never a
+//! cookie), what a paired device may not do, and revocation.
 
 mod api_support;
 mod harness;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use api_support::{
-    fingerprint, get_over, host, peer_cert, pinned_client, session_cookie, tls_connect, wait_for, ws_over, WsClient,
+    fingerprint, get_over, host, peer_cert, pinned_client, tls_connect, wait_for, ws_over, WsClient,
 };
 use bathys_hostd::types::{ClientKind, ErrorCode};
 use harness::{assert_code, Client, Harness};
@@ -188,21 +188,30 @@ async fn paired_device_uses_its_token_but_not_the_forbidden_ops_and_is_revocable
     let stored = std::fs::read_to_string(r.h.paths.state_dir.join("remote-devices.json")).unwrap();
     assert!(!stored.contains(&token), "only the hash is stored");
 
-    // The device token on `/` sets a Secure session cookie.
+    // The device token on `/` is checked and sets no cookie.
     let page = get_over(r.tls().await, &format!("/?token={token}"), &[("Host", &hst)]).await;
     assert_eq!(page.status, 200);
-    let sc = page.headers.iter().find(|(k, _)| k == "set-cookie").map(|(_, v)| v.clone()).unwrap();
-    assert!(sc.contains("Secure") && sc.contains("HttpOnly") && sc.contains("SameSite=Strict"));
-    let cookie = format!("bathys_s={}", session_cookie(&page).unwrap());
+    assert!(page.header("set-cookie").is_none(), "no session cookie");
     let bearer = format!("Bearer {token}");
     assert_eq!(
-        get_over(r.tls().await, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Cookie", &cookie)])
+        get_over(r.tls().await, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Authorization", &bearer)])
             .await
             .status,
         404
     );
+    assert_eq!(
+        get_over(r.tls().await, "/plugin-assets/io.example.a.b/assets/i.png", &[("Host", &hst), ("Cookie", "bathys_s=x")])
+            .await
+            .status,
+        403,
+        "a cookie is no credential"
+    );
 
-    let mut dev = r.ws(&[("Cookie", &cookie), ("Origin", &format!("https://{hst}"))]).await.expect("device upgrade");
+    let protocols = format!("bathysphere.v1, bathysphere.token.{token}");
+    let mut dev = r
+        .ws(&[("Sec-WebSocket-Protocol", &protocols), ("Origin", &format!("https://{hst}"))])
+        .await
+        .expect("device upgrade");
     let hello = dev.request("hello", json!({"client": "home", "version": "x"})).await.unwrap();
     assert_eq!(hello["trusted"], json!(false), "remote devices are never trusted");
     dev.request("plugins.list", json!({})).await.unwrap();
@@ -232,8 +241,9 @@ async fn paired_device_uses_its_token_but_not_the_forbidden_ops_and_is_revocable
     assert!(dev.closed_within(Duration::from_secs(2)).await, "revoked device's connections close");
     assert!(dev2.closed_within(Duration::from_secs(2)).await);
     assert_eq!(get_over(r.tls().await, "/", &[("Host", &hst), ("Authorization", &bearer)]).await.status, 403);
-    // Its cookie is gone too: the connection is unpaired again.
-    let mut again = r.ws(&[("Cookie", &cookie)]).await.unwrap();
+    // Its token in the subprotocol is refused too; without one the connection is unpaired.
+    assert_eq!(r.ws(&[("Sec-WebSocket-Protocol", &protocols)]).await.err(), Some(403));
+    let mut again = r.ws(&[]).await.unwrap();
     assert_code(again.request("hello", json!({"client": "web", "version": "x"})).await, ErrorCode::Eperm);
 
     // Turning remote access off closes the LAN port and its connections.

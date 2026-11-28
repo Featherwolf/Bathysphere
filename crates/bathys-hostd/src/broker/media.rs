@@ -802,7 +802,7 @@ mod tests {
     #[tokio::test]
     async fn assets_data_urls_and_remote_images_are_reencoded_and_cached() {
         let Some((exec, wasm)) = worker_files() else {
-            eprintln!("SKIPPED: bathys-sandbox or bathys-media.wasm is not built");
+            eprintln!("SKIPPED: bathys-sandbox or bathys-media.wasm is not built (cargo build -p bathys-media --target wasm32-wasip1 --release)");
             return;
         };
         let png = tiny_png(4, 3, [10, 20, 30, 128]);

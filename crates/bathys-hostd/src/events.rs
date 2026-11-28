@@ -148,6 +148,16 @@ pub enum Event {
     // --- health (any producer) -------------------------------------------------------------
     /// Something in the `health` result changed. Consumer: M4 pushes `health.changed {}`.
     HealthChanged,
+
+    // --- consent (producer: M4 registry) ---------------------------------------------------
+    /// A pending consent request was answered, or withdrawn (replaced, expired, its plugin
+    /// uninstalled or revoked). Consumer: M4 pushes `consent.resolved {consentId, accepted}`.
+    ConsentResolved {
+        /// The consent id.
+        consent_id: String,
+        /// The change was accepted and applied.
+        accepted: bool,
+    },
 }
 
 /// Sender side of the bus. Cheap to clone.

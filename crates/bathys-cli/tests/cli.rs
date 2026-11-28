@@ -653,7 +653,8 @@ fn l2_needs_the_debug_port_notice() {
 }
 
 /// Drive `bathys` on a pseudo-terminal with a Python script (`pty.fork`): `script` is a list of
-/// (wait for this text, then send this) steps. Returns (exit code, transcript, seconds).
+/// (wait for this text after the previous match, then send this) steps. Returns (exit code,
+/// transcript, seconds).
 fn on_pty(sb: &Sandbox, args: &[&str], script: &[(&str, &str)]) -> (i32, String, f64) {
     let py = r#"
 import json, os, pty, select, sys, time
@@ -661,11 +662,11 @@ args, steps = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(args[0], args)
-buf = b""
-def read_until(text, timeout=20):
-    global buf
+buf, pos = b"", 0
+def read_until(text, timeout=60):
+    global buf, pos
     end = time.time() + timeout
-    while text.encode() not in buf:
+    while buf.find(text.encode(), pos) < 0:
         r, _, _ = select.select([fd], [], [], max(0, end - time.time()))
         if not r:
             raise SystemExit("timeout waiting for %r; got %r" % (text, buf))
@@ -676,6 +677,7 @@ def read_until(text, timeout=20):
         if not chunk:
             raise SystemExit("eof waiting for %r" % text)
         buf += chunk
+    pos = buf.find(text.encode(), pos) + len(text)
 t0 = time.time()
 for want, send in steps:
     read_until(want)
@@ -776,6 +778,43 @@ fn interactive_consent_on_a_terminal() {
     assert_eq!(code, 0);
     assert!(h.st().settings.layers.l2);
     no_violations(&h);
+}
+
+/// The doctor's prompts on a terminal: "Start? [y/N]", `--steps` (each guided step asks for a
+/// number and a note) and "Write it? [y/N]" for `--report`.
+#[test]
+fn doctor_prompts_on_a_terminal() {
+    let sb = Sandbox::new();
+    let (code, out, _) = on_pty(&sb, &["doctor", "--profile", "v0"], &[("Start? [y/N] ", "\n")]);
+    assert_eq!(code, 4, "{out}");
+    assert!(out.contains("not started"), "{out}");
+    // How many guided steps this machine has (they depend on it).
+    let v = sb.run(&["--json", "doctor", "--yes", "--profile", "v0"]).json();
+    let steps = v["guidedSteps"].as_array().unwrap().len();
+    let mut script = vec![("Start? [y/N] ", "y\n")];
+    for i in 0..steps {
+        if i == 0 {
+            script.push(("Answer (number, Enter skips): ", "1\n"));
+            script.push(("Note (optional, no names or addresses): ", "checked by the test\n"));
+        } else {
+            script.push(("Answer (number, Enter skips): ", "\n"));
+        }
+    }
+    script.push(("Write it? [y/N] ", "n\n"));
+    let (code, out, _) = on_pty(&sb, &["doctor", "--profile", "v0", "--steps", "--report"], &script);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("{steps} guided steps. Press Enter to skip one.")), "{out}");
+    if steps > 0 {
+        assert!(out.contains(&format!("[1/{steps}]")), "{out}");
+    }
+    assert!(out.contains("== Summary ==") && out.contains("No report written."), "{out}");
+    assert!(!sb.bh().join("reports").exists() || std::fs::read_dir(sb.bh().join("reports")).unwrap().count() == 0);
+    // "y" writes the report.
+    let (code, out, _) =
+        on_pty(&sb, &["doctor", "--profile", "v0", "--report"], &[("Start? [y/N] ", "y\n"), ("Write it? [y/N] ", "y\n")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Report written: "), "{out}");
+    assert_eq!(std::fs::read_dir(sb.bh().join("reports")).unwrap().count(), 1);
 }
 
 /// Every file and folder under `dir` (relative path → content, `None` for a folder).

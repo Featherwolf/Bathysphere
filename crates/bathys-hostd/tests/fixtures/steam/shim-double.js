@@ -2,7 +2,7 @@
 // A test double of packages/shim's shim.js for hostd's CDP tests (tests/steam_cdp.rs). It keeps
 // the bundle's injection contract (SPEC §7.1): the binding name and the nonce are string
 // literals hostd replaces exactly once, and the script evaluates to the handler object whose
-// receive(m) takes one host message (a JSON text). It says hello with a complete contract,
+// receive(m) takes one host message (a JSON text), with l3port(), l3State() and stop(). It says hello with a complete contract,
 // answers shim.internal launch-option requests and shim.call from an in-page table, and exposes
 // test controls on window.__double (the real shim never does).
 (() => {
@@ -25,8 +25,21 @@
   };
   const reply = (id, v) => send("shim.result", { id, ok: true, v });
   const fail = (id, code, message) => send("shim.result", { id, ok: false, e: { code, message } });
+  let stopped = false;
   const handler = {
+    // The rest of the handler contract (SPEC §7.1): no shim-l3 port in the double, and stop()
+    // ends it quietly (hostd calls it before an injection ends or is replaced).
+    l3port() {
+      return null;
+    },
+    l3State() {
+      return stopped ? "stopped" : "none";
+    },
+    stop() {
+      stopped = true;
+    },
     receive(text) {
+      if (stopped) return;
       const m = JSON.parse(text);
       state.received.push(m);
       if (m.ev === undefined) {

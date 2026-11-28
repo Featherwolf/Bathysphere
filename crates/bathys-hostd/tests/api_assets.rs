@@ -29,9 +29,9 @@ fn media_settings() -> Option<MediaSettings> {
         .unwrap_or_else(|| profile_dir().join("bathys-sandbox"));
     let wasm = std::env::var_os("BATHYS_TEST_MEDIA_WASM")
         .map(PathBuf::from)
-        .unwrap_or_else(|| profile_dir().parent().unwrap().join("wasm32-wasip1/release-wasm/bathys-media.wasm"));
+        .unwrap_or_else(|| profile_dir().parent().unwrap().join("wasm32-wasip1/release/bathys-media.wasm"));
     if !exec.is_file() || !wasm.is_file() {
-        eprintln!("SKIP: media worker not built (cargo build -p bathys-sandbox; cargo build -p bathys-media --target wasm32-wasip1 --profile release-wasm)");
+        eprintln!("SKIP: media worker not built (cargo build -p bathys-sandbox; cargo build -p bathys-media --target wasm32-wasip1 --release)");
         return None;
     }
     Some(MediaSettings {
