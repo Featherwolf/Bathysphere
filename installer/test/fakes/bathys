@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# A stand-in for the bathys CLI, for installer/test only. It implements `bathys home add` and
+# `bathys home remove` the way crates/bathys-cli/src/home.rs does: refused (exit 4) while a
+# process named "steam" of this user runs; the shortcut goes into the first Steam root's
+# userdata/<account>/config/shortcuts.vdf (binary VDF, one entry with the launch option
+# --bathys-shortcut=home); the previous file is copied to shortcuts.vdf.bathysphere-backup;
+# {"shortcut": <appid>} is added to or removed from the install manifest the way
+# crates/bathys-doctor/src/install_manifest.rs does (the form is kept, a new file is a pretty
+# array with sorted keys). Files are written like bathys-steam's atomic_write: a temporary
+# .<name>.bathys-tmp-<unique> next to the file, renamed over it; the backup is written the same
+# way. If the file $FAKE_SYSTEMD/bathys-die exists, it kills itself (SIGKILL) right after it
+# wrote the temporary shortcuts file, as an interrupted run would. Exit codes: 0 ok, 1 failed,
+# 2 usage, 4 refused.
+
+import json
+import os
+import signal
+import sys
+import zlib
+
+HOME = os.environ["HOME"]
+
+
+def xdg(var, default):
+    v = os.environ.get(var, "")
+    return v if v.startswith("/") else os.path.join(HOME, default)
+
+
+PREFIX = os.path.join(HOME, ".local/lib/bathysphere")
+STATE = os.path.join(xdg("XDG_STATE_HOME", ".local/state"), "bathysphere")
+MANIFEST = os.path.join(STATE, "install-manifest.json")
+EXE = os.path.join(PREFIX, "bin/bathys-overlay")
+FLATPAK = os.path.join(HOME, ".var/app/com.valvesoftware.Steam")
+CANDIDATES = [
+    os.path.join(HOME, ".steam/steam"),
+    os.path.join(HOME, ".steam/root"),
+    os.path.join(HOME, ".local/share/Steam"),
+    os.path.join(FLATPAK, "data/Steam"),
+    os.path.join(FLATPAK, ".steam/steam"),
+]
+
+
+def steam_running():
+    uid = os.getuid()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            st = os.stat("/proc/" + pid)
+            with open("/proc/%s/comm" % pid) as f:
+                comm = f.read().strip()
+        except OSError:
+            continue
+        if st.st_uid == uid and comm == "steam":
+            return True
+    return False
+
+
+def steam_root():
+    for c in CANDIDATES:
+        if os.path.isdir(c) and any(os.path.exists(os.path.join(c, d)) for d in ("userdata", "config", "steamapps")):
+            return os.path.realpath(c)
+    return None
+
+
+def accounts(root):
+    ud = os.path.join(root, "userdata")
+    if not os.path.isdir(ud):
+        return []
+    return sorted(d for d in os.listdir(ud) if d.isdigit())
+
+
+def entry_bytes(appid):
+    exe = '"%s"' % EXE
+    start = '"%s"' % os.path.dirname(EXE)
+
+    def s(k, v):
+        return b"\x01" + k.encode() + b"\x00" + v.encode() + b"\x00"
+
+    def i(k, v):
+        return b"\x02" + k.encode() + b"\x00" + v.to_bytes(4, "little")
+
+    return (s("AppName", "Bathysphere") + s("Exe", exe) + s("StartDir", start)
+            + s("LaunchOptions", "--mode home --bathys-shortcut=home") + i("appid", appid)
+            + b"\x00tags\x00" + s("0", "Bathysphere") + b"\x08")
+
+
+def appid():
+    return zlib.crc32(('"%s"Bathysphere' % EXE).encode()) | 0x80000000
+
+
+COUNTER = [0]
+
+
+def atomic_write(path, data):
+    if os.path.islink(path) and os.path.exists(path):
+        # A link to a file: the file it points to is replaced (bathys-steam does the same).
+        path = os.path.realpath(path)
+    d, name = os.path.split(path)
+    COUNTER[0] += 1
+    tmp = os.path.join(d, ".%s.bathys-tmp-%d-%d-0" % (name, os.getpid(), COUNTER[0]))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    if os.path.exists(path):
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    return tmp, path
+
+
+def write_vdf(path, data):
+    tmp, path = atomic_write(path, data)
+    if os.path.exists(os.path.join(os.environ.get("FAKE_SYSTEMD", "/nonexistent"), "bathys-die")):
+        os.kill(os.getpid(), signal.SIGKILL)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            old = f.read()
+        btmp, bpath = atomic_write(path + ".bathysphere-backup", old)
+        os.rename(btmp, bpath)
+    os.rename(tmp, path)
+
+
+# --- install manifest, as crates/bathys-doctor/src/install_manifest.rs ----------------------
+
+def parse(text):
+    t = text.strip()
+    if not t:
+        return "array", [], []
+    try:
+        v = json.loads(t)
+        if isinstance(v, list):
+            return "array", v, list(v)
+        if isinstance(v, dict):
+            if "entries" in v:
+                if not isinstance(v["entries"], list):
+                    return None
+                return "object", v, list(v["entries"])
+            return "lines", None, [v]
+        return None
+    except ValueError:
+        pass
+    out = []
+    for line in [x[:-1] if x.endswith("\r") else x for x in t.split("\n")]:
+        if not line.strip():
+            continue
+        try:
+            v = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(v, dict):
+            return None
+        out.append(v)
+    return "lines", None, out
+
+
+def manifest_edit(entry, add):
+    if os.path.islink(MANIFEST):
+        raise OSError("the install manifest is a symlink")
+    text = ""
+    if os.path.exists(MANIFEST):
+        with open(MANIFEST, encoding="utf-8") as f:
+            text = f.read()
+    p = parse(text)
+    if p is None:
+        raise OSError("the install manifest is not in a known form")
+    form, doc, entries = p
+    if add:
+        if entry in entries:
+            return
+        if form == "array":
+            doc.append(entry)
+            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        elif form == "object":
+            doc["entries"].append(entry)
+            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        else:
+            out = text if text.endswith("\n") or not text else text + "\n"
+            out += json.dumps(entry, separators=(",", ":")) + "\n"
+    else:
+        if entry not in entries:
+            return
+        if form == "array":
+            out = json.dumps([e for e in doc if e != entry], indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        elif form == "object":
+            doc["entries"] = [e for e in doc["entries"] if e != entry]
+            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        else:
+            out = "".join(json.dumps(e, separators=(",", ":"), ensure_ascii=False) + "\n" for e in entries if e != entry)
+    os.makedirs(STATE, exist_ok=True)
+    tmp = os.path.join(STATE, ".install-manifest.%d.tmp" % os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(out)
+    os.rename(tmp, MANIFEST)
+
+
+RUNNING = ("Steam is running. It keeps its own copy of your shortcuts and would overwrite the change. "
+           "Quit Steam, then run this again. Bathysphere never restarts Steam.")
+
+
+def home_add(args):
+    if steam_running():
+        print(RUNNING, file=sys.stderr)
+        return 4
+    if not os.path.isfile(EXE):
+        print("%s is not installed; install Bathysphere first" % EXE, file=sys.stderr)
+        return 1
+    root = steam_root()
+    if root is None:
+        print("no Steam installation found in your home folder; start Steam once, quit it, and try again", file=sys.stderr)
+        return 1
+    acc = accounts(root)
+    if "--account" in args:
+        a = args[args.index("--account") + 1]
+        if a not in acc:
+            print("--account names no Steam account on this device", file=sys.stderr)
+            return 2
+        acc = [a]
+    if not acc:
+        print("Steam has no user data yet; log in to Steam once, quit it, and try again", file=sys.stderr)
+        return 1
+    if len(acc) > 1:
+        print("several Steam accounts use this device; choose one with --account <id>", file=sys.stderr)
+        return 2
+    vdf = os.path.join(root, "userdata", acc[0], "config", "shortcuts.vdf")
+    a = appid()
+    blob = entry_bytes(a)
+    data = b"\x00shortcuts\x00\x08\x08"
+    if os.path.exists(vdf):
+        with open(vdf, "rb") as f:
+            data = f.read()
+    if blob not in data:
+        # Insert before the final two end markers.
+        data = data[:-2] + b"\x00" + b"99\x00" + blob + data[-2:]
+        os.makedirs(os.path.dirname(vdf), exist_ok=True)
+        write_vdf(vdf, data)
+    manifest_edit({"shortcut": a}, True)
+    print('Added "Bathysphere" to your Steam library (non-Steam shortcut, appid %d).' % a)
+    return 0
+
+
+def home_remove(args):
+    if steam_running():
+        print(RUNNING, file=sys.stderr)
+        return 4
+    root = steam_root()
+    if root is None:
+        print("no Steam installation found in your home folder", file=sys.stderr)
+        return 1
+    a = appid()
+    blob = b"\x0099\x00" + entry_bytes(a)
+    removed = False
+    for acc in accounts(root):
+        vdf = os.path.join(root, "userdata", acc, "config", "shortcuts.vdf")
+        if not os.path.exists(vdf):
+            continue
+        with open(vdf, "rb") as f:
+            data = f.read()
+        if blob in data:
+            write_vdf(vdf, data.replace(blob, b""))
+            removed = True
+    if removed:
+        manifest_edit({"shortcut": a}, False)
+        print('Removed the "Bathysphere" shortcut (appid %d).' % a)
+    else:
+        print("There is no Bathysphere Home shortcut in your Steam library.")
+    return 0
+
+
+def main(argv):
+    if argv[:2] == ["home", "add"]:
+        return home_add(argv[2:])
+    if argv[:2] == ["home", "remove"]:
+        return home_remove(argv[2:])
+    if argv[:1] == ["doctor"]:
+        print("doctor: this is the test stub")
+        return 0
+    print("usage: bathys home add | bathys home remove", file=sys.stderr)
+    return 2
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Licence annotation for the upstream licence texts in notices/ (copied unchanged, so they cannot
+# carry an SPDX comment). Each is the licence of the toolchain library it comes from; sources are
+# listed in README.md ("Third-party notices").
+version = 1
+
+[[annotations]]
+path = ["notices/musl-COPYRIGHT.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2005-2020 Rich Felker, et al."
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["notices/wasi-libc-*.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "wasi-libc contributors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+
+[[annotations]]
+path = ["notices/llvm-libunwind-LICENSE.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "LLVM project contributors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The files the release builder copies from installer/ into bathysphere-<ver>-x86_64/.
+# One path per line, relative to installer/; each goes to the same relative path in the
+# tarball. Lines starting with # are comments. install.sh, uninstall.sh and bathys-verify-clean
+# are mode 0755 in the tarball; the others are 0644. install.sh needs every file listed here.
+install.sh
+uninstall.sh
+bathys-verify-clean
+README.txt
+lib/common.sh
+lib/verify.sh
+lib/manifest.awk
