@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use super::{check, Check, Ctx, T};
 use crate::kernel::path;
-use crate::world::{World, WorldOpts};
+use crate::world::{d_bool, World, WorldOpts};
 
 pub fn checks() -> Vec<Check> {
     vec![
-        check!("fan.modes", "auto/quiet/max write pwm1_enable 2, 1 + pwm1 102, 0; a delay sleep inhibitor is held only while not auto", modes),
+        check!("fan.modes", "auto/quiet/max write pwm1_enable 2, 1 + pwm1 102, 0 and FanMode reads each back (max: manual at full duty); a delay sleep inhibitor is held only while not auto", modes),
+        check!("fan.overridden", "another writer's manual duty reads back as \"manual\" (never \"quiet\"), marks a held fan overridden after two mismatches, is not fought and stays guarded (sleep inhibitor, 90 °C)", overridden),
         check!("fan.temperature", "at 90 °C the fan returns to auto within the 1 s safety tick; quiet refused 600 s (cooldown:<s>)", temperature),
         check!("fan.sensor", "an unreadable package temperature returns the fan to auto (reverted-sensor)", sensor),
         check!("fan.sleep", "PrepareForSleep(true) returns the fan to auto and drops the inhibitor (reverted-sleep)", sleep),
@@ -28,9 +29,23 @@ fn behaviour(w: &World) -> String {
         .bracketed(&format!("{}/charge_behaviour", path::BAT))
 }
 
+/// SetFanMode, then FanMode read back as hostd reads it after every set (SPEC §11.7 read-back;
+/// a mismatch is hostd's EBUSY "not applied"). Max is manual at full duty: oxpec shows
+/// pwm1_enable 0 only while the fan *speed* register reads 255, so after a write of 0 it reads 1
+/// with pwm1 255, and a provider that takes the mode from pwm1_enable alone reads back "quiet".
 async fn set_fan(t: &mut T, w: &World, mode: &str) -> bool {
     let r = w.hostd.hw1("FanMode1", "SetFanMode", &(mode,)).await;
-    t.yes(&r, &format!("SetFanMode {mode}"))
+    if !t.yes(&r, &format!("SetFanMode {mode}")) {
+        return false;
+    }
+    let fm: Option<String> = w.hostd.prop_as("FanMode1", "FanMode").await;
+    t.ok(
+        fm.as_deref() == Some(mode),
+        format!(
+            "FanMode reads {fm:?} after SetFanMode {mode} (pwm1_enable/pwm1 {:?}), expected {mode:?}: hostd's read-back would answer EBUSY \"not applied\"",
+            w.kernel.fan()
+        ),
+    )
 }
 
 fn sleep_inhibitors(w: &World) -> usize {
@@ -57,11 +72,6 @@ async fn modes(ctx: &Ctx, t: &mut T) {
     set_fan(t, &w, "quiet").await;
     let (en, pwm) = w.kernel.fan();
     t.ok(en == 1 && (100..=104).contains(&pwm), format!("quiet: pwm1_enable/pwm1 {:?}, expected 1 and the quiet duty 102 (101 through the EC scale)", w.kernel.fan()));
-    let fm: Option<String> = w.hostd.prop_as("FanMode1", "FanMode").await;
-    t.ok(
-        fm.as_deref() == Some("quiet"),
-        format!("FanMode reads {fm:?}"),
-    );
     let held = w
         .eventually(Duration::from_secs(2), || async {
             sleep_inhibitors(&w) == 1
@@ -82,6 +92,23 @@ async fn modes(ctx: &Ctx, t: &mut T) {
             w.kernel.fan()
         ),
     );
+    // oxp_platform_read shows pwm1_enable 0 only while the fan speed register reads 255, so with
+    // the fake fan at another speed max reads 1. In --kernel provider this checks the provider's
+    // own emulation: one that shows 0 would hide a provider that reads the mode from
+    // pwm1_enable alone (set_fan's FanMode read-back above).
+    let rpm = w
+        .kernel
+        .read(&format!("{}/fan1_input", path::OXP_EC))
+        .and_then(|s| s.parse::<u64>().ok());
+    if rpm != Some(255) {
+        t.ok(
+            w.kernel.fan().0 == 1,
+            format!(
+                "max: pwm1_enable reads {} with fan1_input {rpm:?}, expected 1 (oxpec shows 0 only while the fan speed reads 255)",
+                w.kernel.fan().0
+            ),
+        );
+    }
     t.ok(
         sleep_inhibitors(&w) <= 1,
         "more than one inhibitor after quiet then max",
@@ -99,6 +126,76 @@ async fn modes(ctx: &Ctx, t: &mut T) {
     );
     let r = w.hostd.hw1("FanMode1", "SetFanMode", &("turbo",)).await;
     t.err(&r, "InvalidArgs", None, "SetFanMode turbo");
+    t.violations(&w);
+}
+
+/// oxpec takes any pwm1 from 0 to 255 in manual, so another writer can leave a held fan at a duty
+/// that is neither quiet nor max, a stopped fan included. FanMode reads it as "manual" (hw1.xml
+/// FanMode), and it is a mismatch of the held value like any other (SPEC §11.7: overridden after
+/// two, never fought). The fan is still not auto, so it keeps the inhibitor and the 90 °C guard.
+async fn overridden(ctx: &Ctx, t: &mut T) {
+    let Some(w) = ctx.world(t, WorldOpts::default()).await else {
+        return;
+    };
+    if !set_fan(t, &w, "max").await {
+        return;
+    }
+    let since = Instant::now();
+    let mark = w.kernel.mark();
+    w.kernel.external(&format!("{}/pwm1", path::OXP_EC), "0");
+    let fm: Option<String> = w.hostd.prop_as("FanMode1", "FanMode").await;
+    t.ok(
+        fm.as_deref() == Some("manual"),
+        format!(
+            "FanMode reads {fm:?} after another writer stopped the fan (pwm1_enable/pwm1 {:?}), expected \"manual\"",
+            w.kernel.fan()
+        ),
+    );
+    let saw = w
+        .eventually(w.secs(6.0) + Duration::from_secs(3), || async {
+            w.saw("fan", "overridden", since)
+        })
+        .await;
+    t.ok(
+        saw,
+        "no Changed(fan, overridden) after another writer changed the held fan's duty",
+    );
+    let d = w.hostd.describe("fan").await.unwrap_or_default();
+    t.ok(
+        d_bool(&d, "overridden") == Some(true),
+        "Describe(fan).overridden is not true",
+    );
+    let fought: Vec<_> = w
+        .kernel
+        .provider_writes_since(mark)
+        .into_iter()
+        .filter(|r| r.path.ends_with("/pwm1") || r.path.ends_with("/pwm1_enable"))
+        .collect();
+    t.ok(
+        fought.is_empty(),
+        format!("the provider rewrote the fan after another writer set it: {fought:?}"),
+    );
+    t.ok(
+        sleep_inhibitors(&w) == 1,
+        format!(
+            "{} delay sleep inhibitors while the held fan is manual at another writer's duty, expected 1",
+            sleep_inhibitors(&w)
+        ),
+    );
+    let since = Instant::now();
+    w.kernel.set_temp(Some(91_000));
+    let back = w
+        .eventually(w.secs(2.0) + Duration::from_secs(1), || async {
+            w.kernel.fan().0 == 2 && w.saw("fan", "reverted-temperature", since)
+        })
+        .await;
+    t.ok(
+        back,
+        format!(
+            "fan {:?} after 91 °C while overridden at another writer's duty, expected auto (reverted-temperature)",
+            w.kernel.fan()
+        ),
+    );
     t.violations(&w);
 }
 

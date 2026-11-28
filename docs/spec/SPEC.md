@@ -2009,7 +2009,8 @@ A provider hostd recognises:
   answers at most 20 calls/s per sender;
 - exports nothing without an exact DMI match; has no generic mode;
 - resolves paths by name once, writes with `O_NOFOLLOW` once in ASCII and reads back (RAPL 250 mW, GPU 25 MHz, caps
-  100 MHz, others exact; a mismatch is `NotApplied`, with no rollback because every accepted value is safe);
+  100 MHz, fan duty 2, others exact; a mismatch is `NotApplied`, with no rollback because every accepted value is
+  safe);
 - writes both RAPL package zones (MMIO before MSR), PL2 before PL1 when raising and PL1 before PL2 when lowering, keeps
   PL2 ≥ PL1 against the values the zone reports, not the values written (firmware can accept a write without taking
   it: PL1 is raised only up to the zone's observed PL2, PL2 is lowered only down to its observed PL1, and each zone is
