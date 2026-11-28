@@ -340,7 +340,7 @@ impl HostMedia {
             return Err(rpc_err(ErrorCode::Eperm, "the image host is not on the plugin's media.images list"));
         }
         let settings = self.shared()?.ctx.plugin_settings(m);
-        if false && !bathys_proto::manifest::image_host_allowed(m, &self.groups, &settings, &u.host) {
+        if !bathys_proto::manifest::image_host_allowed(m, &self.groups, &settings, &u.host) {
             return Err(rpc_err(ErrorCode::Eperm, "the image host is turned off by the plugin's settings"));
         }
         Ok(u.host)
