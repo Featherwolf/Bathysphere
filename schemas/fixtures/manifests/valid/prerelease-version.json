@@ -1,0 +1,8 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "2.0.0-beta.1+build.7",
+  "description": "Keep notes per game.",
+  "api": ">=1.1, <2"
+}

@@ -1,0 +1,11 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "button",
+      "label": "x",
+      "icon": "rocket",
+      "onClick": "h:1"
+    }
+  ]
+}

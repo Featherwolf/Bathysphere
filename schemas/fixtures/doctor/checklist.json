@@ -1,0 +1,124 @@
+{
+  "schema": "bathys-tester-checklist/1",
+  "kitVersion": "0.1.0-tester",
+  "consentFlags": [
+    {
+      "id": "includeGameNames",
+      "title": "Include game names and app ids",
+      "default": false
+    },
+    {
+      "id": "screenshots",
+      "title": "Include screenshots I approve",
+      "default": false
+    },
+    {
+      "id": "hardwareWrites",
+      "title": "Change the TDP limit for a few seconds, then put it back",
+      "default": false,
+      "undo": "restored within 5 s"
+    },
+    {
+      "id": "steamRestart",
+      "title": "Restart Steam up to 3 times",
+      "default": false
+    },
+    {
+      "id": "l2",
+      "title": "Connect to Steam's debug port",
+      "default": false
+    },
+    {
+      "id": "l3",
+      "title": "Add a Quick Access tab and a game-page section",
+      "default": false
+    }
+  ],
+  "profiles": {
+    "v0": {
+      "title": "Kit v0",
+      "minutes": 10
+    },
+    "v1": {
+      "title": "Kit v1",
+      "minutes": 30
+    },
+    "v2": {
+      "title": "Kit v2",
+      "minutes": 20
+    }
+  },
+  "items": [
+    {
+      "id": "K0",
+      "question": "Which OS, kernel and Steam build does the device run?",
+      "kind": "auto",
+      "profiles": [
+        "v0",
+        "v1"
+      ],
+      "consent": []
+    },
+    {
+      "id": "HS1",
+      "question": "Does Home open while a game runs?",
+      "kind": "guided",
+      "profiles": [
+        "v1"
+      ],
+      "consent": [],
+      "steps": [
+        {
+          "id": "HS1.a",
+          "say": "Start a game, then press the Home shortcut.",
+          "options": [
+            {
+              "value": "yes",
+              "label": "It opened"
+            },
+            {
+              "value": "no",
+              "label": "It did not"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "L3-1",
+      "question": "Does the Quick Access tab mount?",
+      "kind": "auto+guided",
+      "profiles": [
+        "v2"
+      ],
+      "consent": [
+        "l2",
+        "l3",
+        "steamRestart"
+      ],
+      "steps": [
+        {
+          "id": "L3-1.a",
+          "say": "Open Quick Access. Is there a Bathysphere tab?",
+          "options": [
+            {
+              "value": "yes",
+              "label": "Yes"
+            },
+            {
+              "value": "no",
+              "label": "No"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "X1",
+      "question": "steamos-manager RootManager probe (owner's device only)",
+      "kind": "excluded",
+      "profiles": [],
+      "consent": []
+    }
+  ]
+}

@@ -1,0 +1,287 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "contributes": {
+    "instructions": [
+      {
+        "id": "i0",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i1",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i2",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i3",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i4",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i5",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i6",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i7",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i8",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i9",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i10",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i11",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i12",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i13",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i14",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i15",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i16",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i17",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i18",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i19",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i20",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i21",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i22",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i23",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      },
+      {
+        "id": "i24",
+        "title": "I",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      }
+    ]
+  }
+}

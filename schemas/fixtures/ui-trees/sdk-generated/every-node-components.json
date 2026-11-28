@@ -1,0 +1,191 @@
+{
+  "type": "panel",
+  "title": "Every node (components)",
+  "children": [
+    {
+      "type": "section",
+      "title": "Layout",
+      "children": [
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "text",
+              "text": "left"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "type": "text",
+              "text": "right"
+            }
+          ]
+        },
+        {
+          "type": "column",
+          "gap": 1,
+          "children": [
+            {
+              "type": "divider"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "image",
+      "src": "asset:assets/a.jpg",
+      "alt": "A"
+    },
+    {
+      "type": "progress",
+      "value": 1
+    },
+    {
+      "type": "badge",
+      "tone": "bad",
+      "text": "bad"
+    },
+    {
+      "type": "button",
+      "onClick": "h:14",
+      "label": "Button"
+    },
+    {
+      "type": "toggle",
+      "label": "Toggle",
+      "value": false,
+      "disabled": true,
+      "onChange": "h:14"
+    },
+    {
+      "type": "slider",
+      "label": "Slider",
+      "min": -1,
+      "max": 1,
+      "step": 0.25,
+      "value": 0,
+      "onChange": "h:14"
+    },
+    {
+      "type": "select",
+      "label": "Select",
+      "options": [
+        {
+          "value": "x",
+          "label": "X"
+        }
+      ],
+      "value": "x",
+      "onChange": "h:14"
+    },
+    {
+      "type": "textField",
+      "label": "Field",
+      "value": "v",
+      "onChange": "h:14"
+    },
+    {
+      "type": "list",
+      "children": [
+        {
+          "type": "listItem",
+          "label": "Item",
+          "trailing": "t"
+        }
+      ]
+    },
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "id": "only",
+          "label": "Only"
+        }
+      ],
+      "value": "only",
+      "onChange": "h:14"
+    },
+    {
+      "type": "code",
+      "text": "flatpak list --user"
+    },
+    {
+      "type": "callout",
+      "title": "Note",
+      "text": "Restart the game to apply."
+    },
+    {
+      "type": "instructions",
+      "id": "battery-report"
+    },
+    {
+      "type": "setting",
+      "key": "fontSize"
+    },
+    {
+      "type": "video",
+      "poster": "asset:assets/poster.png",
+      "sources": [
+        {
+          "url": "https://video.akamai.steamstatic.com/store_trailers/570/movie480_vp9.webm"
+        }
+      ],
+      "key": "components-video"
+    },
+    {
+      "type": "richText",
+      "format": "markdown",
+      "html": "**Bold** and _italic_"
+    },
+    {
+      "type": "mediaGallery",
+      "items": [
+        {
+          "kind": "image",
+          "key": "a",
+          "thumb": "asset:assets/t.png",
+          "full": "asset:assets/f.png"
+        }
+      ],
+      "key": "components-gallery"
+    },
+    {
+      "type": "card",
+      "tone": "neutral",
+      "children": [
+        {
+          "type": "text",
+          "text": "A plain card"
+        }
+      ]
+    },
+    {
+      "type": "chips",
+      "value": "x",
+      "options": [
+        {
+          "value": "x",
+          "label": "X"
+        }
+      ],
+      "onChange": "h:14"
+    },
+    {
+      "type": "skeleton",
+      "shape": "hero"
+    },
+    {
+      "type": "tags",
+      "items": [
+        "Indie"
+      ]
+    },
+    {
+      "type": "field",
+      "label": "Developer",
+      "value": "Valve"
+    }
+  ]
+}

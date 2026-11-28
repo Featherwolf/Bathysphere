@@ -1,0 +1,47 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "settings": [
+    {
+      "key": "sync",
+      "type": "toggle",
+      "label": "Sync",
+      "default": false
+    },
+    {
+      "key": "size",
+      "type": "slider",
+      "label": "Size",
+      "min": 10,
+      "max": 24,
+      "step": 1,
+      "default": 14
+    },
+    {
+      "key": "mode",
+      "type": "select",
+      "label": "Mode",
+      "options": [
+        {
+          "value": "a",
+          "label": "A"
+        },
+        {
+          "value": "b",
+          "label": "B"
+        }
+      ],
+      "default": "a"
+    },
+    {
+      "key": "name",
+      "type": "text",
+      "label": "Name",
+      "default": ""
+    }
+  ]
+}

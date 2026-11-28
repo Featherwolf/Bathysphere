@@ -1,0 +1,30 @@
+[package]
+name = "bathys-proto"
+description = "Bathysphere shared protocol types: paths, manifest, permissions, layers, runtime protocol, UI trees, hostd API, catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+# float_roundtrip: parse every float exactly. Without it serde_json reads some decimal texts one
+# ULP off (`0.9999999999999999` as 1.0), so a slider whose min is just below its max, or a value
+# just inside a range, would get a different verdict than in the SDK (JavaScript parses exactly).
+# Dev-dependencies (jsonschema) enable it in tests either way; tests/tables.rs checks it stays here.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+semver.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# Manifest `launchOptions` value patterns are Rust `regex` syntax, compiled with a size limit (§3.2).
+regex = "1.10"
+# NFKC for the reserved-name rule (§3.2).
+unicode-normalization = "0.1.22"
+
+[dev-dependencies]
+# JSON Schema validator used only by tests/schemas.rs; no network or file resolution.
+jsonschema = { version = "0.63", default-features = false }

@@ -1,0 +1,411 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT. One sample result (the `v` of a successful `result`) per broker method of SPEC §5.3, in the host's canonical shape. crates/bathys-proto/tests/sdk_interop.rs checks each against bathys_proto::rpc::broker::normalize_result; packages/sdk/scripts/gen-fixtures.mjs feeds them to the SDK's host.* wrappers, which must accept them. Hand-written; edit when a result type changes.",
+  "results": {
+    "plugin.info": {
+      "id": "io.github.alice.notes",
+      "version": "1.2.0",
+      "dataDir": "(virtual)",
+      "layers": {
+        "l0": true,
+        "l1": true,
+        "l2": false,
+        "l3": false
+      }
+    },
+    "plugin.asset.read": "eyJhIjoxfQ==",
+    "settings.get": {
+      "showPlaytime": true,
+      "fontSize": 14,
+      "mode": "a",
+      "name": ""
+    },
+    "events.subscribe": {},
+    "storage.get": {
+      "notes": [
+        "a",
+        1,
+        null
+      ]
+    },
+    "storage.set": {},
+    "storage.delete": {},
+    "storage.keys": [
+      "notes",
+      "draft"
+    ],
+    "secrets.get": "s3cret",
+    "secrets.set": {},
+    "secrets.delete": {},
+    "fs.read": "aGk=",
+    "fs.write": {},
+    "fs.list": [
+      {
+        "name": "a.txt",
+        "dir": false,
+        "size": 2
+      },
+      {
+        "name": "sub",
+        "dir": true,
+        "size": 0
+      }
+    ],
+    "fs.delete": {},
+    "fs.stat": {
+      "dir": false,
+      "size": 2,
+      "modifiedMs": 1700000000000
+    },
+    "fs.home.read": "[general]\nvsync=0\n",
+    "fs.home.stat": {
+      "dir": false,
+      "size": 21,
+      "modifiedMs": 1764300000000
+    },
+    "fs.system.read": "quiet splash\n",
+    "fs.system.stat": {
+      "dir": false,
+      "size": 13,
+      "modifiedMs": 1764300000000
+    },
+    "toasts.show": {},
+    "net.fetch": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-trace": "1"
+      },
+      "body": "{\"ok\":true}",
+      "bodyEncoding": "utf8"
+    },
+    "steam.apps.list": [
+      {
+        "appid": 570,
+        "name": "Dota 2",
+        "installed": true,
+        "sizeOnDisk": 40000000000,
+        "lastPlayed": 1700000000,
+        "playtimeMinutes": 6000
+      },
+      {
+        "appid": 440,
+        "name": "Team Fortress 2",
+        "installed": false
+      }
+    ],
+    "steam.apps.details": {
+      "appid": 570,
+      "name": "Dota 2",
+      "installed": true,
+      "installDir": "dota 2 beta",
+      "sizeOnDisk": 40000000000,
+      "buildId": 14000000,
+      "lastUpdated": 1700000000,
+      "isShortcut": false
+    },
+    "steam.apps.current": {
+      "appid": 570,
+      "name": "Dota 2"
+    },
+    "steam.apps.launch": {},
+    "steam.apps.launchOptions.get": {
+      "text": "XESS=1 gamemoderun %command% -dx12",
+      "managed": {
+        "vars": {
+          "XESS": "1"
+        },
+        "args": [
+          "-dx12"
+        ]
+      },
+      "warnings": [
+        "wrapper"
+      ]
+    },
+    "steam.apps.launchOptions.set": {
+      "text": "XESS=1 %command%"
+    },
+    "steam.gamefiles.find": {
+      "files": [
+        {
+          "path": "bin/game.exe",
+          "size": 1048576
+        }
+      ],
+      "truncated": false
+    },
+    "steam.gamefiles.stat": {
+      "dir": false,
+      "size": 1048576,
+      "modifiedMs": 1764300000000
+    },
+    "steam.gamefiles.read": {
+      "data": "TVqQ",
+      "encoding": "base64",
+      "offset": 0,
+      "size": 1048576
+    },
+    "steam.gamefiles.fileVersion": {
+      "fileVersion": "1.2.3.4",
+      "productVersion": "1.2"
+    },
+    "steam.user.current": {
+      "steamid": "76561197960287930",
+      "persona": "alice"
+    },
+    "steam.artwork.set": {},
+    "steam.artwork.reset": {},
+    "system.info": {
+      "vendor": "Valve",
+      "product": "Jupiter",
+      "board": "Jupiter",
+      "os": {
+        "id": "steamos",
+        "name": "SteamOS",
+        "version": "3.7.8"
+      },
+      "kernel": "6.11.11-valve12-1-neptune-611",
+      "bootId": "4f1c0b9e2a7d6e3f8a5b1c2d3e4f5a6b",
+      "battery": {
+        "percent": 80,
+        "charging": false,
+        "ac": false
+      },
+      "steamos": true
+    },
+    "system.hardware.get": {
+      "provider": null,
+      "knobs": [
+        {
+          "knob": "tdp",
+          "backend": "steamos-manager",
+          "available": true,
+          "owner": "steam",
+          "overridden": false
+        },
+        {
+          "knob": "fan",
+          "backend": "none",
+          "available": false,
+          "owner": "none",
+          "overridden": false,
+          "reason": "provider not installed"
+        }
+      ]
+    },
+    "system.hardware.release": {},
+    "system.sensors.read": {
+      "cpuTempC": 61.5,
+      "fanRpm": 3200,
+      "packageW": 14.2
+    },
+    "system.tdp.get": {
+      "watts": 10,
+      "min": 3,
+      "max": 15
+    },
+    "system.tdp.set": {},
+    "system.gpu.get": {
+      "level": "manual",
+      "levels": [
+        "auto",
+        "low",
+        "high",
+        "manual"
+      ],
+      "clockMhz": 1200,
+      "min": 200,
+      "max": 1600
+    },
+    "system.gpu.set": {},
+    "system.gpu.powerProfile.get": {
+      "profile": "3d_full_screen",
+      "available": [
+        "3d_full_screen",
+        "video",
+        "vr",
+        "compute",
+        "custom"
+      ]
+    },
+    "system.gpu.powerProfile.set": {},
+    "system.gpu.range.get": {
+      "minMhz": 400,
+      "maxMhz": 2000,
+      "floorMhz": 200,
+      "ceilMhz": 2400
+    },
+    "system.gpu.range.set": {},
+    "system.profile.get": {
+      "profile": "balanced",
+      "available": [
+        "power-saver",
+        "balanced",
+        "performance"
+      ]
+    },
+    "system.profile.set": {},
+    "system.cpuBoost.get": {
+      "enabled": true
+    },
+    "system.cpuBoost.set": {},
+    "system.cpuGovernor.get": {
+      "governor": "powersave",
+      "available": [
+        "performance",
+        "powersave"
+      ]
+    },
+    "system.cpuGovernor.set": {},
+    "system.energy.get": {
+      "profile": "balanced",
+      "available": [
+        "power-saver",
+        "balanced",
+        "performance"
+      ],
+      "held": false
+    },
+    "system.energy.set": {},
+    "system.boost.get": {
+      "mode": "follow",
+      "modes": [
+        "off",
+        "follow",
+        "manual"
+      ],
+      "watts": 30,
+      "offsetW": 5,
+      "min": 8,
+      "max": 52,
+      "offsetMax": 20,
+      "effective": 25
+    },
+    "system.boost.set": {},
+    "system.epp.get": {
+      "byType": {
+        "p": "balance_performance",
+        "e": "balance_power"
+      },
+      "types": [
+        "p",
+        "e"
+      ],
+      "available": [
+        "performance",
+        "balance_performance",
+        "balance_power",
+        "power"
+      ]
+    },
+    "system.epp.set": {},
+    "system.cpuLimits.get": {
+      "maxPerfPct": 100,
+      "minPerfPct": 0,
+      "maxPerfPctMin": 30,
+      "coreTypeMaxMhz": {
+        "p": 4800
+      },
+      "coreTypeRange": {
+        "p": [
+          400,
+          4800
+        ]
+      }
+    },
+    "system.cpuLimits.set": {},
+    "system.socBalance.get": {
+      "balance": 0.5,
+      "offset": 0,
+      "balanceMin": 0,
+      "balanceMax": 1,
+      "offsetMax": 5,
+      "active": true
+    },
+    "system.socBalance.set": {},
+    "system.power.conflicts": [
+      {
+        "id": "power-profiles-daemon",
+        "name": "power-profiles-daemon",
+        "kind": "cpu",
+        "unit": "power-profiles-daemon.service",
+        "active": true,
+        "how": "Bathysphere uses it for energy modes; nothing to do."
+      }
+    ],
+    "system.chargeLimit.get": {
+      "percent": 80,
+      "min": 50,
+      "max": 100
+    },
+    "system.chargeLimit.set": {},
+    "system.chargeBehaviour.get": {
+      "value": "auto",
+      "available": [
+        "auto",
+        "inhibit-charge",
+        "inhibit-charge-awake"
+      ]
+    },
+    "system.chargeBehaviour.set": {},
+    "system.fan.get": {
+      "mode": "auto",
+      "modes": [
+        "auto",
+        "quiet",
+        "max"
+      ]
+    },
+    "system.fan.set": {},
+    "system.profiles.get": {
+      "rules": [
+        {
+          "id": "on-battery",
+          "when": {
+            "power": "battery"
+          },
+          "set": {
+            "energy": "power-saver"
+          }
+        }
+      ],
+      "active": {
+        "rule": null,
+        "failed": []
+      }
+    },
+    "system.profiles.set": {},
+    "system.profiles.clear": {},
+    "display.look.set": {},
+    "display.look.clear": {},
+    "session.env.read": {
+      "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"
+    },
+    "systemd.user.units": [
+      {
+        "unit": "xess-xmx-check.service",
+        "load": "loaded",
+        "active": "inactive",
+        "file": "enabled"
+      }
+    ],
+    "clipboard.write": {},
+    "steam.call": {
+      "any": [
+        "JSON",
+        "value"
+      ]
+    },
+    "steam.store.get": 42,
+    "ui.refresh": {},
+    "ui.confirm": true,
+    "ui.details": {},
+    "ui.modal.open": {
+      "modalId": "m:1"
+    },
+    "ui.modal.close": {},
+    "ui.openUrl": {
+      "opened": false
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "permissions": [
+    "network"
+  ],
+  "network": [
+    "h0.example.com",
+    "h1.example.com",
+    "h2.example.com",
+    "h3.example.com",
+    "h4.example.com",
+    "h5.example.com",
+    "h6.example.com",
+    "h7.example.com",
+    "h8.example.com",
+    "h9.example.com"
+  ],
+  "media": {
+    "images": [
+      "@steam-media",
+      "h0.example.com",
+      "h1.example.com",
+      "h2.example.com",
+      "h3.example.com",
+      "h4.example.com",
+      "h5.example.com"
+    ]
+  }
+}

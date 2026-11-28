@@ -1,0 +1,378 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/richtext-doc.schema.json",
+  "title": "Bathysphere sanitised rich-text document (bathysphere.richtext-doc/1)",
+  "description": "The `doc` hostd delivers for a richText node after sanitising (SPEC.md \u00a76.4). Renderers draw only this.",
+  "x-rust-only": [
+    "at most 2000 nodes, 50 images, 10 clips, nesting 16, 524288 bytes",
+    "URLs are https with no userinfo, port 443 only and public hostnames (\u00a76.4); no link inside a link"
+  ],
+  "$defs": {
+    "inline": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "text"
+            },
+            "s": {
+              "type": "string"
+            },
+            "b": {
+              "const": true
+            },
+            "i": {
+              "const": true
+            },
+            "u": {
+              "const": true
+            },
+            "strike": {
+              "const": true
+            },
+            "sup": {
+              "const": true
+            },
+            "sub": {
+              "const": true
+            },
+            "code": {
+              "const": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "s"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "br"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "a"
+            },
+            "href": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "inl": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/inline"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "href",
+            "inl"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "img"
+            },
+            "src": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "alt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "src",
+            "alt"
+          ]
+        }
+      ]
+    },
+    "block": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "p"
+            },
+            "align": {
+              "enum": [
+                "left",
+                "right",
+                "center",
+                "justify"
+              ]
+            },
+            "inl": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/inline"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "inl"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "h"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "align": {
+              "enum": [
+                "left",
+                "right",
+                "center",
+                "justify"
+              ]
+            },
+            "inl": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/inline"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "level",
+            "inl"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "enum": [
+                "ul",
+                "ol"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/block"
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "items"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "quote"
+            },
+            "blocks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/block"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "blocks"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "pre"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "hr"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "table"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "cells": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "th": {
+                          "type": "boolean"
+                        },
+                        "inl": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/$defs/inline"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "th",
+                        "inl"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "cells"
+                ]
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "img"
+            },
+            "src": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "alt": {
+              "type": "string"
+            },
+            "w": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}%?$"
+            },
+            "h": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}%?$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "src",
+            "alt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "clip"
+            },
+            "sources": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  },
+                  "type": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "url"
+                ]
+              }
+            },
+            "poster": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "sources"
+          ]
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/block"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "blocks"
+  ]
+}

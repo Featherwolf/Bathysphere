@@ -1,0 +1,146 @@
+{
+  "type": "panel",
+  "title": "Phase A",
+  "children": [
+    {
+      "type": "section",
+      "title": "Status",
+      "subtitle": "Updated just now",
+      "collapsible": true,
+      "defaultOpen": false,
+      "onToggle": "h:267",
+      "children": [
+        {
+          "type": "text",
+          "text": "Last sync: {}",
+          "date": 1795996800,
+          "dateStyle": "long",
+          "tone": "good"
+        },
+        {
+          "type": "text",
+          "number": -2.345,
+          "focusStop": true
+        },
+        {
+          "type": "text",
+          "date": 0,
+          "dateStyle": "short"
+        }
+      ],
+      "key": "status"
+    },
+    {
+      "type": "button",
+      "label": "Pick a profile",
+      "icon": "settings",
+      "actionLabel": "Open",
+      "details": {
+        "title": "Profiles",
+        "body": "Opens a modal with the profiles.",
+        "lines": [
+          "Balanced",
+          "Performance"
+        ]
+      },
+      "actions": {
+        "secondary": {
+          "label": "Reset",
+          "handler": "h:267"
+        }
+      },
+      "onClick": "h:268"
+    },
+    {
+      "type": "toggle",
+      "label": "Fan",
+      "value": true,
+      "onChange": "h:267",
+      "details": {
+        "title": "Fan",
+        "body": "Lets the fan spin."
+      },
+      "actionLabel": "Switch"
+    },
+    {
+      "type": "slider",
+      "label": "TDP",
+      "min": 3,
+      "max": 15,
+      "step": 1,
+      "value": 10,
+      "onChange": "h:267",
+      "details": {
+        "title": "TDP",
+        "body": "Watts."
+      },
+      "actions": {
+        "secondary": {
+          "label": "Default",
+          "handler": "h:267"
+        }
+      }
+    },
+    {
+      "type": "select",
+      "label": "Profile",
+      "options": [
+        {
+          "value": "balanced",
+          "label": "Balanced"
+        }
+      ],
+      "value": "balanced",
+      "onChange": "h:267",
+      "actions": {
+        "options": {
+          "label": "More",
+          "handler": "h:267"
+        }
+      }
+    },
+    {
+      "type": "list",
+      "children": [
+        {
+          "type": "listItem",
+          "label": "Warn",
+          "tone": "warn",
+          "details": {
+            "title": "Why",
+            "body": "Because."
+          },
+          "actionLabel": "Fix",
+          "actions": {
+            "secondary": {
+              "label": "Ignore",
+              "handler": "h:267"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "code",
+      "text": "upower --dump\n\tgrep energy"
+    },
+    {
+      "type": "callout",
+      "title": "Heads up",
+      "tone": "warn",
+      "focusStop": true,
+      "text": "Turning this on restarts Steam."
+    },
+    {
+      "type": "instructions",
+      "id": "battery-report",
+      "steps": [
+        0
+      ]
+    },
+    {
+      "type": "setting",
+      "key": "showPlaytime"
+    }
+  ]
+}

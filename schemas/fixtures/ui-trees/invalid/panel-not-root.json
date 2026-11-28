@@ -1,0 +1,9 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "panel",
+      "children": []
+    }
+  ]
+}

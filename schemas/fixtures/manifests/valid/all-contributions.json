@@ -1,0 +1,51 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "icon": "assets/icon.png",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Main",
+        "icon": "assets/icon.png"
+      }
+    ],
+    "gamePageSections": [
+      {
+        "id": "notes",
+        "title": "Notes"
+      }
+    ],
+    "quickAccessTabs": [
+      {
+        "id": "qam",
+        "title": "Notes",
+        "icon": "assets/qam.webp"
+      }
+    ],
+    "libraryContextMenu": [
+      {
+        "id": "open",
+        "label": "Notes…"
+      }
+    ],
+    "commands": [
+      {
+        "id": "toggle",
+        "title": "Toggle"
+      }
+    ],
+    "looks": [
+      {
+        "id": "warm",
+        "title": "Warm",
+        "lut": "assets/warm.cube"
+      }
+    ],
+    "background": true
+  }
+}

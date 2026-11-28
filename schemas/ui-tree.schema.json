@@ -1,0 +1,2032 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/ui-tree.schema.json",
+  "title": "Bathysphere UI tree (host API 1.1)",
+  "description": "A plugin UI tree, SPEC.md \u00a76. The root of a surface or modal tree is a `panel`.",
+  "x-rust-only": [
+    "at most 2000 nodes, depth 32, 500 handlers; strings at most 4096 bytes; tree at most 524288 bytes (more with richText)",
+    "handler ids, keys and tab ids unique; select, tabs and chips values one of their options; slider and progress ranges",
+    "no control characters; image and video sources per \u00a76.4 (hosts need the plugin's media context)",
+    "richText `html` is sanitised by hostd; a delivered `doc` follows richtext-doc.schema.json",
+    "per-prop shapes of details, actions, options, tabs, gallery items, chips, tags and steps; collapsible sections need `key`"
+  ],
+  "$defs": {
+    "panel": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "panel"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "section": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "section"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "collapsible": {
+          "type": "boolean"
+        },
+        "defaultOpen": {
+          "type": "boolean"
+        },
+        "onToggle": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "row": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "row"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end"
+          ]
+        },
+        "wrap": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "column": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "column"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "text": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "variant": {
+          "enum": [
+            "body",
+            "caption",
+            "heading",
+            "mono",
+            "muted"
+          ]
+        },
+        "wrap": {
+          "type": "boolean"
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "focusStop": {
+          "type": "boolean"
+        },
+        "date": {
+          "type": "number"
+        },
+        "dateStyle": {
+          "enum": [
+            "short",
+            "medium",
+            "long"
+          ]
+        },
+        "number": {
+          "type": "number"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "add",
+                "remove",
+                "check",
+                "close",
+                "chevron-left",
+                "chevron-right",
+                "chevron-up",
+                "chevron-down",
+                "external-link",
+                "copy",
+                "refresh",
+                "settings",
+                "info",
+                "warning",
+                "error",
+                "help",
+                "search",
+                "filter",
+                "edit",
+                "trash",
+                "download",
+                "upload",
+                "lock",
+                "unlock",
+                "eye",
+                "eye-off",
+                "link",
+                "terminal",
+                "folder",
+                "file",
+                "image",
+                "video",
+                "play",
+                "pause",
+                "stop",
+                "volume",
+                "mute",
+                "fullscreen",
+                "thumbs-up",
+                "thumbs-down",
+                "star",
+                "clock",
+                "calendar",
+                "news",
+                "globe",
+                "home",
+                "gamepad",
+                "battery",
+                "bolt",
+                "cpu",
+                "gpu",
+                "fan",
+                "thermometer",
+                "deck-verified",
+                "deck-playable",
+                "deck-unsupported",
+                "deck-unknown"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^asset:"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "image"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "src": {
+          "type": "string",
+          "pattern": "^(?:asset:|data:image/(?:png|jpeg|webp);base64,|https://|data-sha256:)"
+        },
+        "alt": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "srcFull": {
+          "type": "string",
+          "pattern": "^(?:asset:|data:image/(?:png|jpeg|webp);base64,|https://|data-sha256:)"
+        },
+        "fit": {
+          "enum": [
+            "contain",
+            "cover"
+          ]
+        },
+        "aspect": {
+          "not": {
+            "type": "null"
+          }
+        },
+        "size": {
+          "enum": [
+            "thumb",
+            "inline",
+            "hero"
+          ]
+        },
+        "lazy": {
+          "type": "boolean"
+        },
+        "zoomable": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "src",
+        "alt"
+      ]
+    },
+    "divider": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "divider"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "spacer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "spacer"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "progress"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "value"
+      ]
+    },
+    "badge": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "badge"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "add",
+                "remove",
+                "check",
+                "close",
+                "chevron-left",
+                "chevron-right",
+                "chevron-up",
+                "chevron-down",
+                "external-link",
+                "copy",
+                "refresh",
+                "settings",
+                "info",
+                "warning",
+                "error",
+                "help",
+                "search",
+                "filter",
+                "edit",
+                "trash",
+                "download",
+                "upload",
+                "lock",
+                "unlock",
+                "eye",
+                "eye-off",
+                "link",
+                "terminal",
+                "folder",
+                "file",
+                "image",
+                "video",
+                "play",
+                "pause",
+                "stop",
+                "volume",
+                "mute",
+                "fullscreen",
+                "thumbs-up",
+                "thumbs-down",
+                "star",
+                "clock",
+                "calendar",
+                "news",
+                "globe",
+                "home",
+                "gamepad",
+                "battery",
+                "bolt",
+                "cpu",
+                "gpu",
+                "fan",
+                "thermometer",
+                "deck-verified",
+                "deck-playable",
+                "deck-unsupported",
+                "deck-unknown"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^asset:"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "button": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "button"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "add",
+                "remove",
+                "check",
+                "close",
+                "chevron-left",
+                "chevron-right",
+                "chevron-up",
+                "chevron-down",
+                "external-link",
+                "copy",
+                "refresh",
+                "settings",
+                "info",
+                "warning",
+                "error",
+                "help",
+                "search",
+                "filter",
+                "edit",
+                "trash",
+                "download",
+                "upload",
+                "lock",
+                "unlock",
+                "eye",
+                "eye-off",
+                "link",
+                "terminal",
+                "folder",
+                "file",
+                "image",
+                "video",
+                "play",
+                "pause",
+                "stop",
+                "volume",
+                "mute",
+                "fullscreen",
+                "thumbs-up",
+                "thumbs-down",
+                "star",
+                "clock",
+                "calendar",
+                "news",
+                "globe",
+                "home",
+                "gamepad",
+                "battery",
+                "bolt",
+                "cpu",
+                "gpu",
+                "fan",
+                "thermometer",
+                "deck-verified",
+                "deck-playable",
+                "deck-unsupported",
+                "deck-unknown"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^asset:"
+            }
+          ]
+        },
+        "variant": {
+          "enum": [
+            "primary",
+            "secondary",
+            "danger"
+          ]
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "onClick": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "details": {
+          "type": "object"
+        },
+        "actionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "actions": {
+          "type": "object"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label",
+        "onClick"
+      ]
+    },
+    "toggle": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "toggle"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "value": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "details": {
+          "type": "object"
+        },
+        "actionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "actions": {
+          "type": "object"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label",
+        "value",
+        "onChange"
+      ]
+    },
+    "slider": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "slider"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "value": {
+          "type": "number"
+        },
+        "valueLabel": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "notches": {
+          "type": "array"
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "details": {
+          "type": "object"
+        },
+        "actions": {
+          "type": "object"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label",
+        "min",
+        "max",
+        "step",
+        "value",
+        "onChange"
+      ]
+    },
+    "select": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "select"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "details": {
+          "type": "object"
+        },
+        "actionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "actions": {
+          "type": "object"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label",
+        "options",
+        "value",
+        "onChange"
+      ]
+    },
+    "textField": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "textField"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "placeholder": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "onSubmit": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label",
+        "value"
+      ]
+    },
+    "list": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "list"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "listItem": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "listItem"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "add",
+                "remove",
+                "check",
+                "close",
+                "chevron-left",
+                "chevron-right",
+                "chevron-up",
+                "chevron-down",
+                "external-link",
+                "copy",
+                "refresh",
+                "settings",
+                "info",
+                "warning",
+                "error",
+                "help",
+                "search",
+                "filter",
+                "edit",
+                "trash",
+                "download",
+                "upload",
+                "lock",
+                "unlock",
+                "eye",
+                "eye-off",
+                "link",
+                "terminal",
+                "folder",
+                "file",
+                "image",
+                "video",
+                "play",
+                "pause",
+                "stop",
+                "volume",
+                "mute",
+                "fullscreen",
+                "thumbs-up",
+                "thumbs-down",
+                "star",
+                "clock",
+                "calendar",
+                "news",
+                "globe",
+                "home",
+                "gamepad",
+                "battery",
+                "bolt",
+                "cpu",
+                "gpu",
+                "fan",
+                "thermometer",
+                "deck-verified",
+                "deck-playable",
+                "deck-unsupported",
+                "deck-unknown"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^asset:"
+            }
+          ]
+        },
+        "trailing": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "onClick": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "details": {
+          "type": "object"
+        },
+        "actionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "actions": {
+          "type": "object"
+        },
+        "date": {
+          "type": "number"
+        },
+        "dateStyle": {
+          "enum": [
+            "short",
+            "medium",
+            "long"
+          ]
+        },
+        "number": {
+          "type": "number"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label"
+      ]
+    },
+    "tabs": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tabs"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "tabs",
+        "value",
+        "onChange"
+      ]
+    },
+    "code": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "code"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "copy": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "callout": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "callout"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "focusStop": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "instructions": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "instructions"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    "setting": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "setting"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,31}$"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "key"
+      ]
+    },
+    "video": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "video"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "poster": {
+          "type": "string",
+          "pattern": "^(?:asset:|data:image/(?:png|jpeg|webp);base64,|https://|data-sha256:)"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "dash": {
+          "type": "string",
+          "pattern": "^https://[\\x21-\\x7E]+$"
+        },
+        "autoplay": {
+          "enum": [
+            "muted",
+            "off"
+          ]
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "poster",
+        "sources",
+        "key"
+      ]
+    },
+    "richText": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "richText"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "html": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "html",
+            "bbcode",
+            "markdown"
+          ]
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clamp": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "html"
+      ]
+    },
+    "mediaGallery": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mediaGallery"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "dwellMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "startIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 63
+        },
+        "onIndexChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "items",
+        "key"
+      ]
+    },
+    "card": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "card"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "tone": {
+          "enum": [
+            "neutral",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "onClick": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "actionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "actions": {
+          "type": "object"
+        },
+        "details": {
+          "type": "object"
+        },
+        "clampLines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node"
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "panel"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "chips": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "chips"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "onChange": {
+          "type": "string",
+          "pattern": "^h:(0|[1-9][0-9]{0,15})$"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "value",
+        "options",
+        "onChange"
+      ]
+    },
+    "skeleton": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "skeleton"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "shape": {
+          "enum": [
+            "lines",
+            "hero",
+            "strip",
+            "bars"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "shape"
+      ]
+    },
+    "tags": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tags"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "items": {
+          "type": "array"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "field": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "field"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "date": {
+          "type": "number"
+        },
+        "dateStyle": {
+          "enum": [
+            "short",
+            "medium",
+            "long"
+          ]
+        },
+        "number": {
+          "type": "number"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "label"
+      ]
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "panel",
+            "section",
+            "row",
+            "column",
+            "text",
+            "image",
+            "divider",
+            "spacer",
+            "progress",
+            "badge",
+            "button",
+            "toggle",
+            "slider",
+            "select",
+            "textField",
+            "list",
+            "listItem",
+            "tabs",
+            "code",
+            "callout",
+            "instructions",
+            "setting",
+            "video",
+            "richText",
+            "mediaGallery",
+            "card",
+            "chips",
+            "skeleton",
+            "tags",
+            "field"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "panel"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/panel"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "section"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/section"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "row"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/row"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "column"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/column"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/image"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "divider"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/divider"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "spacer"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/spacer"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "progress"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/progress"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "badge"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/badge"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "button"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/button"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "toggle"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/toggle"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "slider"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/slider"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "select"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/select"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "textField"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/textField"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "list"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/list"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "listItem"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/listItem"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tabs"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/tabs"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "code"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/code"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "callout"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/callout"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "instructions"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/instructions"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "setting"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/setting"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "video"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/video"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "richText"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/richText"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mediaGallery"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/mediaGallery"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "card"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/card"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "chips"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/chips"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "skeleton"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/skeleton"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tags"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/tags"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "field"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "#/$defs/node"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "panel"
+        }
+      }
+    }
+  ]
+}

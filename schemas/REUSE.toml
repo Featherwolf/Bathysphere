@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Licence annotation for files that cannot carry an SPDX comment (JSON, JSON Lines).
+version = 1
+
+[[annotations]]
+path = ["**/*.json", "**/*.jsonl"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Bathysphere contributors"
+SPDX-License-Identifier = "MIT"

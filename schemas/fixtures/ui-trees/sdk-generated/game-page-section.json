@@ -1,0 +1,15 @@
+{
+  "type": "panel",
+  "title": "Notes for Dota 2",
+  "children": [
+    {
+      "type": "text",
+      "text": "App 570"
+    },
+    {
+      "type": "button",
+      "onClick": "h:271",
+      "label": "Play"
+    }
+  ]
+}

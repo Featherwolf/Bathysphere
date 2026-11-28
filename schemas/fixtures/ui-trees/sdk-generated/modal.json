@@ -1,0 +1,27 @@
+{
+  "type": "panel",
+  "title": "Profiles",
+  "children": [
+    {
+      "type": "chips",
+      "value": "balanced",
+      "options": [
+        {
+          "value": "balanced",
+          "label": "Balanced"
+        },
+        {
+          "value": "performance",
+          "label": "Performance"
+        }
+      ],
+      "onChange": "h:547"
+    },
+    {
+      "type": "button",
+      "label": "Done",
+      "variant": "primary",
+      "onClick": "h:548"
+    }
+  ]
+}

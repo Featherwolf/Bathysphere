@@ -1,0 +1,15 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "text",
+      "text": "a",
+      "key": "k"
+    },
+    {
+      "type": "text",
+      "text": "b",
+      "key": "k"
+    }
+  ]
+}

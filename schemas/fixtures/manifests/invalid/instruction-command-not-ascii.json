@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.1",
+  "contributes": {
+    "instructions": [
+      {
+        "id": "x",
+        "title": "X",
+        "admin": false,
+        "steps": [
+          {
+            "text": "t",
+            "command": "echo é"
+          }
+        ]
+      }
+    ]
+  }
+}

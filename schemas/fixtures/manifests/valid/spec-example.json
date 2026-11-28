@@ -1,0 +1,135 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.battery-notes",
+  "name": "Battery Notes",
+  "version": "1.2.0",
+  "description": "Keep notes per game.",
+  "authors": [
+    "alice"
+  ],
+  "license": "MIT",
+  "source": "https://github.com/alice/battery-notes",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": [
+    "utilities"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Battery Notes",
+        "icon": "assets/icon.png"
+      }
+    ],
+    "gamePageSections": [
+      {
+        "id": "notes",
+        "title": "Notes"
+      }
+    ],
+    "quickAccessTabs": [
+      {
+        "id": "qam",
+        "title": "Battery Notes",
+        "icon": "assets/icon.png"
+      }
+    ],
+    "libraryContextMenu": [
+      {
+        "id": "open-notes",
+        "label": "Notes…"
+      }
+    ],
+    "commands": [
+      {
+        "id": "toggle",
+        "title": "Toggle notes"
+      }
+    ],
+    "background": false,
+    "looks": [
+      {
+        "id": "warm",
+        "title": "Warm",
+        "lut": "assets/warm.cube"
+      }
+    ],
+    "instructions": [
+      {
+        "id": "battery-report",
+        "title": "Battery health report",
+        "admin": false,
+        "steps": [
+          {
+            "text": "In Desktop Mode, open Konsole and run:",
+            "command": "upower --dump"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": [
+    "storage",
+    "steam.apps.read",
+    "network"
+  ],
+  "network": [
+    "api.example.com",
+    {
+      "host": "sync.example.com",
+      "reason": "Sync notes between devices",
+      "when": "sync"
+    }
+  ],
+  "media": {
+    "images": [
+      "@steam-media"
+    ]
+  },
+  "events": [
+    "app.started"
+  ],
+  "settings": [
+    {
+      "key": "showPlaytime",
+      "type": "toggle",
+      "label": "Show playtime",
+      "default": true
+    },
+    {
+      "key": "sync",
+      "type": "toggle",
+      "label": "Sync notes",
+      "default": false
+    },
+    {
+      "key": "fontSize",
+      "type": "slider",
+      "label": "Font size",
+      "min": 10,
+      "max": 24,
+      "step": 1,
+      "default": 14
+    },
+    {
+      "key": "mode",
+      "type": "select",
+      "label": "Mode",
+      "options": [
+        {
+          "value": "a",
+          "label": "A"
+        }
+      ],
+      "default": "a"
+    },
+    {
+      "key": "name",
+      "type": "text",
+      "label": "Name",
+      "default": ""
+    }
+  ]
+}

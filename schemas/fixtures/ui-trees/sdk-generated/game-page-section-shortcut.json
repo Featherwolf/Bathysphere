@@ -1,0 +1,10 @@
+{
+  "type": "panel",
+  "title": "Notes for Emulator",
+  "children": [
+    {
+      "type": "text",
+      "text": "A non-Steam shortcut"
+    }
+  ]
+}

@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: MIT
+//! The shim's CDP transport (§7.1): target matching, injection values, and the message types
+//! carried over `Runtime.bindingCalled` (shim → host) and `Runtime.callFunctionOn` (host → shim).
+//!
+//! Everything the shim sends is untrusted input (other code in SharedJSContext can call the
+//! binding too): [`ShimMessage`] decodes strictly, and hostd accepts only what the §7.1 acceptance
+//! rules allow (surface opens for the latest `l3.mounts`, events for instances and dialogs of the
+//! current injection).
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
+
+use crate::api::{self, Bundler, InstructionView, L3Point};
+use crate::manifest::PluginId;
+use crate::rpc::broker::Empty;
+use crate::rpc::{AppId, ErrorCode, Outcome, RpcError};
+
+/// The only origin a SharedJSContext target may have.
+pub const STEAM_ORIGIN: &str = "https://steamloopback.host";
+/// The title of the target hostd injects into.
+pub const TARGET_TITLE: &str = "SharedJSContext";
+/// The target type.
+pub const TARGET_TYPE: &str = "page";
+/// The function hostd calls on the shim's handler object.
+pub const RECEIVE_FUNCTION: &str = "function(m){this.receive(m)}";
+/// The only CDP domain hostd uses.
+pub const CDP_DOMAIN: &str = "Runtime";
+/// The `Runtime` methods hostd uses.
+pub const CDP_METHODS: &[&str] = &[
+    "Runtime.addBinding",
+    "Runtime.removeBinding",
+    "Runtime.evaluate",
+    "Runtime.callFunctionOn",
+    "Runtime.getProperties",
+    "Runtime.releaseObject",
+];
+/// A shim → host payload is at most 1 MiB.
+pub const MAX_SHIM_PAYLOAD_BYTES: usize = 1024 * 1024;
+/// A host → shim message is at most 1 MiB …
+pub const MAX_HOST_MESSAGE_BYTES: usize = 1024 * 1024;
+/// … except `surface.tree` and `modal.open` pushes …
+pub const MAX_TREE_PUSH_BYTES: usize = 4 * 1024 * 1024;
+/// … and `media.get` responses.
+pub const MAX_MEDIA_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// After this many dropped payloads …
+pub const DROP_LIMIT: u32 = 100;
+/// … within this window, hostd stops reading the context until the next injection.
+pub const DROP_WINDOW_MS: u64 = 10_000;
+/// hostd polls `/json` this often while Steam runs.
+pub const POLL_JSON_MS: u64 = 2000;
+/// At most this many `hello.contract.arity` entries.
+pub const MAX_ARITY_ENTRIES: usize = 1000;
+
+/// One entry of the DevTools `/json` list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CdpTarget {
+    /// Target id.
+    pub id: String,
+    /// `page`, `iframe`, `worker` …
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Title.
+    pub title: String,
+    /// URL.
+    pub url: String,
+    /// The debugger WebSocket URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_socket_debugger_url: Option<String>,
+}
+
+/// The origin (`scheme://host[:port]`) of a URL, if it has one.
+pub fn origin_of(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.is_empty() || !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)) {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(&url[..scheme.len() + 3 + end])
+}
+
+/// Is this the SharedJSContext target (§7.1): type `page`, title `SharedJSContext`, URL origin
+/// exactly `https://steamloopback.host`?
+pub fn is_shared_js_context(t: &CdpTarget) -> bool {
+    t.kind == TARGET_TYPE && t.title == TARGET_TITLE && origin_of(&t.url) == Some(STEAM_ORIGIN)
+}
+
+/// Why no target was chosen.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TargetError {
+    /// No target matches, or more than one does.
+    #[error("no unique SharedJSContext target")]
+    NotUnique {
+        /// How many matched.
+        matches: usize,
+    },
+}
+
+/// The one target to inject into, or `NotUnique` (health: `cdp: no unique SharedJSContext target`).
+pub fn select_target(targets: &[CdpTarget]) -> Result<&CdpTarget, TargetError> {
+    let mut it = targets.iter().filter(|t| is_shared_js_context(t));
+    match (it.next(), it.next()) {
+        (Some(t), None) => Ok(t),
+        (None, _) => Err(TargetError::NotUnique { matches: 0 }),
+        (Some(_), Some(_)) => Err(TargetError::NotUnique { matches: 2 + it.count() }),
+    }
+}
+
+/// Is `s` a binding name (`b` + 32 lowercase hex)?
+pub fn is_binding_name(s: &str) -> bool {
+    s.strip_prefix('b').is_some_and(|h| crate::rules::is_lower_hex(h, 32))
+}
+
+/// Is `s` a nonce (64 lowercase hex)?
+pub fn is_nonce(s: &str) -> bool {
+    crate::rules::is_lower_hex(s, 64)
+}
+
+/// Shim op names (shim → host).
+pub mod op_names {
+    /// `hello {steamBuild, bundler, contract} -> {hostVersion, api}`
+    pub const HELLO: &str = "hello";
+    /// `shim.result {id, ok, v|e}`
+    pub const SHIM_RESULT: &str = "shim.result";
+    /// `shim.event {name, payload}`
+    pub const SHIM_EVENT: &str = "shim.event";
+    /// `l3.health {point, ok, reason?}`
+    pub const L3_HEALTH: &str = "l3.health";
+    /// `surface.open` (§8.2 shape)
+    pub const SURFACE_OPEN: &str = "surface.open";
+    /// `surface.close` (§8.2 shape)
+    pub const SURFACE_CLOSE: &str = "surface.close";
+    /// `ui.event` (§8.2 shape)
+    pub const UI_EVENT: &str = "ui.event";
+    /// `ui.setting` (§8.2 shape)
+    pub const UI_SETTING: &str = "ui.setting";
+    /// `link.open` (§8.2 shape)
+    pub const LINK_OPEN: &str = "link.open";
+    /// `menu.run` (§8.2 shape)
+    pub const MENU_RUN: &str = "menu.run";
+    /// `dialog.answer` (§8.2 shape)
+    pub const DIALOG_ANSWER: &str = "dialog.answer";
+    /// `media.get {plugin, url} -> {mime, data}`
+    pub const MEDIA_GET: &str = "media.get";
+    /// `plugin.instructions {plugin} -> [..]`
+    pub const PLUGIN_INSTRUCTIONS: &str = "plugin.instructions";
+    /// All shim ops in §7.1 order.
+    pub const ALL: &[&str] = &[
+        HELLO,
+        SHIM_RESULT,
+        SHIM_EVENT,
+        L3_HEALTH,
+        SURFACE_OPEN,
+        SURFACE_CLOSE,
+        UI_EVENT,
+        UI_SETTING,
+        LINK_OPEN,
+        MENU_RUN,
+        DIALOG_ANSWER,
+        MEDIA_GET,
+        PLUGIN_INSTRUCTIONS,
+    ];
+}
+
+/// Host push names (host → shim).
+pub mod push_names {
+    /// `shim.call {id, method, args}`
+    pub const SHIM_CALL: &str = "shim.call";
+    /// `shim.store {id, store, path}`
+    pub const SHIM_STORE: &str = "shim.store";
+    /// `shim.internal {id, op, appid, text?}`
+    pub const SHIM_INTERNAL: &str = "shim.internal";
+    /// `surface.tree` (§8.2 shape)
+    pub const SURFACE_TREE: &str = "surface.tree";
+    /// `l3.mounts {points}`
+    pub const L3_MOUNTS: &str = "l3.mounts";
+    /// `dialog.open` (§8.2 shape)
+    pub const DIALOG_OPEN: &str = "dialog.open";
+    /// `dialog.closed` (§8.2 shape)
+    pub const DIALOG_CLOSED: &str = "dialog.closed";
+    /// `modal.open` (§8.2 shape)
+    pub const MODAL_OPEN: &str = "modal.open";
+    /// `modal.closed` (§8.2 shape)
+    pub const MODAL_CLOSED: &str = "modal.closed";
+    /// All host pushes in §7.1 order.
+    pub const ALL: &[&str] =
+        &[SHIM_CALL, SHIM_STORE, SHIM_INTERNAL, SURFACE_TREE, L3_MOUNTS, DIALOG_OPEN, DIALOG_CLOSED, MODAL_OPEN, MODAL_CLOSED];
+}
+
+/// Shim events (`shim.event.name`): the first three become host events, the last two are
+/// host-internal.
+pub const SHIM_EVENT_NAMES: &[&str] = &["app.started", "app.stopped", "gamePage.opened", "steam.suspend", "steam.resume"];
+
+/// One shim → host payload: `{nonce, id?, op, p}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShimMessage {
+    /// The injection's nonce (hostd drops payloads with another).
+    pub nonce: String,
+    /// Request id (requests that expect a response).
+    pub id: Option<u64>,
+    /// Op ([`op_names`]).
+    pub op: String,
+    /// Params (`{}` when absent).
+    pub p: Value,
+}
+
+impl Serialize for ShimMessage {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = Map::new();
+        m.insert("nonce".into(), Value::String(self.nonce.clone()));
+        if let Some(id) = self.id {
+            m.insert("id".into(), id.into());
+        }
+        m.insert("op".into(), Value::String(self.op.clone()));
+        m.insert("p".into(), self.p.clone());
+        m.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ShimMessage {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let m = Map::<String, Value>::deserialize(d)?;
+        let e = crate::rpc::Env { m: &m, kind: "shim" };
+        (|| -> Result<ShimMessage, String> {
+            e.only(&["nonce", "id", "op", "p"])?;
+            let nonce = e.string("nonce")?;
+            if !is_nonce(&nonce) {
+                return Err("`nonce` must be 64 lowercase hex".into());
+            }
+            let op = e.string("op")?;
+            if !op_names::ALL.contains(&op.as_str()) {
+                return Err(format!("unknown shim op `{op}`"));
+            }
+            Ok(ShimMessage { nonce, id: e.opt_id("id")?, op, p: e.params() })
+        })()
+        .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Decode a `Runtime.bindingCalled` payload (`≤ 1 MiB`, one JSON object). `None` means drop it
+/// (and count it in health `cdp.dropped`).
+pub fn decode_binding_payload(payload: &str, expected_nonce: &str) -> Option<ShimMessage> {
+    if payload.len() > MAX_SHIM_PAYLOAD_BYTES {
+        return None;
+    }
+    let m: ShimMessage = serde_json::from_str(payload).ok()?;
+    (m.nonce == expected_nonce).then_some(m)
+}
+
+/// One contract arity mismatch the shim found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArityMismatch {
+    /// `Namespace.Method`.
+    pub method: String,
+    /// The contract's arity (the smallest count Valve's UI passes).
+    pub expected: u32,
+    /// The function's `length` in this Steam.
+    pub actual: u32,
+}
+
+/// The shim's view of the L2 contract (`hello.contract`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimContract {
+    /// Every contract method present with the expected arity.
+    pub ok: bool,
+    /// Contract methods missing on this Steam build.
+    pub missing: Vec<String>,
+    /// Arity mismatches (≤ 1,000).
+    pub arity: Vec<ArityMismatch>,
+}
+
+/// `hello` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelloParams {
+    /// The CLSTAMP the shim sees (a cross-check of hostd's own reading).
+    pub steam_build: String,
+    /// Steam's bundler.
+    pub bundler: Bundler,
+    /// The contract probe.
+    pub contract: ShimContract,
+}
+
+/// `hello` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelloResult {
+    /// hostd version.
+    pub host_version: String,
+    /// Host API version.
+    pub api: String,
+}
+
+/// `shim.result` params: the answer to `shim.call`, `shim.store` or `shim.internal`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShimResultParams {
+    /// Id of the push being answered.
+    pub id: u64,
+    /// Value or error.
+    pub outcome: Outcome,
+}
+
+impl Serialize for ShimResultParams {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = Map::new();
+        m.insert("id".into(), self.id.into());
+        self.outcome.put(&mut m);
+        m.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ShimResultParams {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let m = Map::<String, Value>::deserialize(d)?;
+        let e = crate::rpc::Env { m: &m, kind: "shim.result" };
+        (|| -> Result<ShimResultParams, String> {
+            e.only(&["id", "ok", "v", "e"])?;
+            Ok(ShimResultParams { id: e.id("id")?, outcome: Outcome::take(&m)? })
+        })()
+        .map_err(serde::de::Error::custom)
+    }
+}
+
+/// `shim.event` params.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimEventParams {
+    /// Event name ([`SHIM_EVENT_NAMES`]).
+    pub name: String,
+    /// Payload (`{appid}` for the app events, `{}` otherwise).
+    pub payload: Value,
+}
+
+/// `l3.health` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct L3HealthParams {
+    /// L3 point.
+    pub point: L3Point,
+    /// Self-test passed.
+    pub ok: bool,
+    /// Why not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// `media.get` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaGetParams {
+    /// Plugin id (one of the latest `l3.mounts`).
+    pub plugin: PluginId,
+    /// A remote URL in a tree delivered to the shim, `asset:<path>` or `data-sha256:<hex>`.
+    pub url: String,
+}
+
+/// What a `media.get` URL names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaRef<'a> {
+    /// A remote image (not `@steam-media`, which the shim loads itself).
+    Remote(&'a str),
+    /// A raster image under the plugin's `assets/`.
+    Asset(&'a str),
+    /// A data URL of a delivered tree.
+    DataRef(&'a str),
+}
+
+/// Classify a `media.get` URL (§7.1). `EINVAL` for anything else.
+pub fn media_ref(url: &str) -> Result<MediaRef<'_>, RpcError> {
+    if let Some(p) = url.strip_prefix("asset:") {
+        if crate::rules::is_image_path(p) && p.starts_with("assets/") && !p.ends_with(".jpeg") || p.ends_with(".jpeg") && p.starts_with("assets/") {
+            return Ok(MediaRef::Asset(p));
+        }
+        return Err(RpcError::invalid("asset must be a png, jpg or webp under assets/"));
+    }
+    if let Some(h) = url.strip_prefix("data-sha256:") {
+        if crate::rules::is_lower_hex(h, 64) {
+            return Ok(MediaRef::DataRef(h));
+        }
+        return Err(RpcError::invalid("data-sha256 must be 64 lowercase hex"));
+    }
+    crate::rules::check_media_url(url).map_err(RpcError::invalid)?;
+    Ok(MediaRef::Remote(url))
+}
+
+/// `media.get` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaGetResult {
+    /// `image/png` or `image/webp` (the media worker's output).
+    pub mime: String,
+    /// Base64 of the re-encoded image.
+    pub data: String,
+}
+
+/// `plugin.instructions` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginParams {
+    /// Plugin id.
+    pub plugin: PluginId,
+}
+
+/// Decode and check the params of shim op `op` (strict, as the §8.2 ops are). Returns the
+/// canonical params.
+pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
+    fn de<T: Serialize + serde::de::DeserializeOwned>(p: &Value) -> Result<Value, RpcError> {
+        crate::strict::params_object(p).map_err(RpcError::invalid)?;
+        crate::strict::check_nulls(p, &[]).map_err(RpcError::invalid)?;
+        let v: T = serde_json::from_value(p.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+        serde_json::to_value(v).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))
+    }
+    match op {
+        op_names::HELLO => {
+            let v = de::<HelloParams>(p)?;
+            if v["contract"]["arity"].as_array().is_some_and(|a| a.len() > MAX_ARITY_ENTRIES) {
+                return Err(RpcError::invalid("at most 1000 arity entries"));
+            }
+            Ok(v)
+        }
+        op_names::SHIM_RESULT => {
+            let m: ShimResultParams = serde_json::from_value(p.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            serde_json::to_value(m).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))
+        }
+        op_names::SHIM_EVENT => {
+            let v: ShimEventParams = serde_json::from_value(p.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            if !SHIM_EVENT_NAMES.contains(&v.name.as_str()) {
+                return Err(RpcError::invalid(format!("unknown shim event `{}`", v.name)));
+            }
+            if v.name.starts_with("steam.") {
+                serde_json::from_value::<Empty>(v.payload.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            } else {
+                crate::rpc::HostEvent::from_parts(&v.name, v.payload.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            }
+            serde_json::to_value(v).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))
+        }
+        op_names::L3_HEALTH => de::<L3HealthParams>(p),
+        op_names::SURFACE_OPEN => api::normalize_params(api::op_names::SURFACE_OPEN, p),
+        op_names::SURFACE_CLOSE => api::normalize_params(api::op_names::SURFACE_CLOSE, p),
+        op_names::UI_EVENT => api::normalize_params(api::op_names::UI_EVENT, p),
+        op_names::UI_SETTING => api::normalize_params(api::op_names::UI_SETTING, p),
+        op_names::LINK_OPEN => api::normalize_params(api::op_names::LINK_OPEN, p),
+        op_names::MENU_RUN => api::normalize_params(api::op_names::MENU_RUN, p),
+        op_names::DIALOG_ANSWER => api::normalize_params(api::op_names::DIALOG_ANSWER, p),
+        op_names::MEDIA_GET => {
+            let v = de::<MediaGetParams>(p)?;
+            media_ref(v["url"].as_str().unwrap_or_default())?;
+            Ok(v)
+        }
+        op_names::PLUGIN_INSTRUCTIONS => de::<PluginParams>(p),
+        other => Err(RpcError::invalid(format!("unknown shim op `{other}`"))),
+    }
+}
+
+/// `shim.call` push.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimCall {
+    /// Request id (answered by `shim.result`).
+    pub id: u64,
+    /// `Namespace.Method`.
+    pub method: String,
+    /// Arguments.
+    pub args: Vec<Value>,
+}
+
+/// `shim.store` push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimStore {
+    /// Request id (answered by `shim.result`).
+    pub id: u64,
+    /// Store name.
+    pub store: String,
+    /// Member path.
+    pub path: String,
+}
+
+/// `shim.internal` ops (the §7.2 host-internal list).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InternalOp {
+    /// Read launch options (`Apps.RegisterForAppDetails`, `strLaunchOptions`).
+    #[serde(rename = "launchOptions.get")]
+    LaunchOptionsGet,
+    /// Write launch options (`Apps.SetAppLaunchOptions`, the shim's only write).
+    #[serde(rename = "launchOptions.set")]
+    LaunchOptionsSet,
+}
+
+/// `shim.internal` push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimInternal {
+    /// Request id (answered by `shim.result`).
+    pub id: u64,
+    /// Op.
+    pub op: InternalOp,
+    /// App.
+    pub appid: AppId,
+    /// The new launch options (`launchOptions.set` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Where an L3 mount goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MountPoint {
+    /// A game-page section.
+    GamePage,
+    /// A Quick Access tab.
+    QuickAccessTab,
+    /// A library context-menu entry.
+    ContextMenu,
+}
+
+/// One entry of an `l3.mounts` push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct L3Mount {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Plugin name (for dialogs, modals and tabs).
+    pub plugin_name: String,
+    /// Point.
+    pub point: MountPoint,
+    /// Contribution id.
+    pub id: String,
+    /// Title or label.
+    pub title: String,
+    /// An `asset:` path the shim fetches with `media.get`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// `l3.mounts` push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct L3Mounts {
+    /// Everything to mount (replaces the previous set).
+    pub points: Vec<L3Mount>,
+}
+
+/// `plugin.instructions` result.
+pub type PluginInstructions = Vec<InstructionView>;
+
+/// The size limit of a host → shim message (§7.1).
+pub fn host_message_limit(push: Option<&str>, media_response: bool) -> usize {
+    match push {
+        Some(push_names::SURFACE_TREE | push_names::MODAL_OPEN) => MAX_TREE_PUSH_BYTES,
+        _ if media_response => MAX_MEDIA_RESPONSE_BYTES,
+        _ => MAX_HOST_MESSAGE_BYTES,
+    }
+}
+
+/// Decode a host → shim push payload by name (strict).
+pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
+    fn de<T: serde::de::DeserializeOwned>(p: &Value) -> Result<(), String> {
+        serde_json::from_value::<T>(p.clone()).map(|_| ()).map_err(|e| e.to_string())
+    }
+    match ev {
+        push_names::SHIM_CALL => de::<ShimCall>(p),
+        push_names::SHIM_STORE => de::<ShimStore>(p),
+        push_names::SHIM_INTERNAL => {
+            let i: ShimInternal = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
+            match (i.op, &i.text) {
+                (InternalOp::LaunchOptionsSet, None) => Err("`launchOptions.set` needs `text`".into()),
+                (InternalOp::LaunchOptionsGet, Some(_)) => Err("`launchOptions.get` takes no `text`".into()),
+                _ => Ok(()),
+            }
+        }
+        push_names::L3_MOUNTS => de::<L3Mounts>(p),
+        other if push_names::ALL.contains(&other) => {
+            api::check_push(&api::Push { ev: other.to_owned(), p: p.clone() })
+        }
+        other => Err(format!("unknown shim push `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn target(kind: &str, title: &str, url: &str) -> CdpTarget {
+        CdpTarget { id: "x".into(), kind: kind.into(), title: title.into(), url: url.into(), web_socket_debugger_url: None }
+    }
+
+    #[test]
+    fn target_matching() {
+        let good = target("page", "SharedJSContext", "https://steamloopback.host/index.html");
+        assert!(is_shared_js_context(&good));
+        for bad in [
+            target("iframe", "SharedJSContext", "https://steamloopback.host/"),
+            target("page", "SharedJSContext ", "https://steamloopback.host/"),
+            target("page", "SharedJSContext", "https://steamloopback.host.evil.example/"),
+            target("page", "SharedJSContext", "http://steamloopback.host/"),
+            target("page", "SharedJSContext", "https://steamloopback.host:8443/"),
+            target("page", "SharedJSContext", "file:///steamloopback.host"),
+        ] {
+            assert!(!is_shared_js_context(&bad), "{bad:?}");
+        }
+        assert_eq!(select_target(std::slice::from_ref(&good)).unwrap(), &good);
+        assert_eq!(select_target(&[]), Err(TargetError::NotUnique { matches: 0 }));
+        let decoy = target("page", "SharedJSContext", "https://evil.example/");
+        assert_eq!(select_target(&[decoy.clone(), good.clone()]).unwrap(), &good);
+        assert_eq!(select_target(&[good.clone(), good.clone(), decoy]), Err(TargetError::NotUnique { matches: 2 }));
+        assert_eq!(origin_of("https://a.example:1/x?y"), Some("https://a.example:1"));
+        assert_eq!(origin_of("nope"), None);
+    }
+
+    #[test]
+    fn spec_lists() {
+        let spec = include_str!("../../../docs/spec/SPEC.md");
+        let s = &spec[spec.find("### 7.1 Shim transport").unwrap()..spec.find("### 7.2").unwrap()];
+        let ops = &s[s.find("- Shim ops:").unwrap()..s.find("- Acceptance:").unwrap()];
+        for op in op_names::ALL {
+            assert!(ops.contains(&format!("`{op}")), "{op}");
+        }
+        let pushes = &s[s.find("- Host pushes:").unwrap()..s.find("- Steam build:").unwrap()];
+        for p in push_names::ALL {
+            assert!(pushes.contains(&format!("`{p}")), "{p}");
+        }
+        for m in CDP_METHODS {
+            assert!(s.contains(&format!("`{}`", m.trim_start_matches("Runtime."))) || s.contains(m), "{m}");
+        }
+        for e in SHIM_EVENT_NAMES {
+            assert!(s.contains(&format!("`{e}`")), "{e}");
+        }
+    }
+
+    #[test]
+    fn binding_payloads() {
+        let nonce = "a".repeat(64);
+        let msg = json!({"nonce": nonce, "op": "l3.health", "p": {"point": "quickAccessTab", "ok": true}}).to_string();
+        let m = decode_binding_payload(&msg, &nonce).unwrap();
+        assert_eq!(m.op, "l3.health");
+        assert!(normalize_op_params(&m.op, &m.p).is_ok());
+        assert!(decode_binding_payload(&msg, &"b".repeat(64)).is_none(), "wrong nonce");
+        assert!(decode_binding_payload("not json", &nonce).is_none());
+        assert!(decode_binding_payload(&json!({"nonce": nonce, "op": "x"}).to_string(), &nonce).is_none());
+        assert!(decode_binding_payload(&json!({"nonce": nonce, "op": "hello", "extra": 1}).to_string(), &nonce).is_none());
+        assert!(decode_binding_payload(&json!([nonce, "hello"]).to_string(), &nonce).is_none());
+        assert!(decode_binding_payload(&format!("{{\"nonce\":\"{nonce}\",\"op\":\"hello\",\"p\":\"{}\"}}", "x".repeat(MAX_SHIM_PAYLOAD_BYTES)), &nonce).is_none());
+        assert!(is_binding_name(&format!("b{}", "0".repeat(32))));
+        assert!(!is_binding_name(&"0".repeat(33)));
+    }
+
+    #[test]
+    fn op_params() {
+        let hello = json!({"steamBuild": "11272995", "bundler": "vite",
+                           "contract": {"ok": false, "missing": ["Apps.X"], "arity": [{"method": "Apps.Y", "expected": 2, "actual": 1}]}});
+        assert!(normalize_op_params("hello", &hello).is_ok());
+        let mut bad = hello.clone();
+        bad["contract"]["arity"][0]["expected"] = json!([1, 2]);
+        assert!(normalize_op_params("hello", &bad).is_err());
+        assert!(normalize_op_params("shim.result", &json!({"id": 4, "ok": true, "v": null})).is_ok());
+        assert!(normalize_op_params("shim.result", &json!({"id": 4, "ok": false})).is_err());
+        assert!(normalize_op_params("shim.event", &json!({"name": "app.started", "payload": {"appid": 570}})).is_ok());
+        assert!(normalize_op_params("shim.event", &json!({"name": "steam.suspend", "payload": {}})).is_ok());
+        assert!(normalize_op_params("shim.event", &json!({"name": "battery.changed", "payload": {}})).is_err());
+        assert!(normalize_op_params("l3.health", &json!({"point": "theme", "ok": true})).is_err());
+        let id = "io.github.alice.notes";
+        assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "asset:assets/icon.png"})).is_ok());
+        assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "asset:main.js"})).is_err());
+        assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": format!("data-sha256:{}", "f".repeat(64))})).is_ok());
+        assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "https://cdn.example.com/a.png"})).is_ok());
+        assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "file:///etc/passwd"})).is_err());
+        assert!(normalize_op_params("plugin.instructions", &json!({"plugin": id})).is_ok());
+        assert!(normalize_op_params("surface.open", &json!({"plugin": id, "surface": "quickAccessTab", "id": "qam", "ctx": {}})).is_ok());
+    }
+
+    #[test]
+    fn host_pushes() {
+        let id = "io.github.alice.notes";
+        assert!(check_host_push("shim.call", &json!({"id": 1, "method": "Apps.GetX", "args": []})).is_ok());
+        assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.set", "appid": 570, "text": "%command%"})).is_ok());
+        assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.set", "appid": 570})).is_err());
+        assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.get", "appid": 570})).is_ok());
+        assert!(check_host_push("l3.mounts", &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "quickAccessTab", "id": "qam", "title": "Notes", "icon": "asset:assets/qam.png"}]})).is_ok());
+        assert!(check_host_push("l3.mounts", &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "theme", "id": "x", "title": "X"}]})).is_err());
+        assert!(check_host_push("modal.closed", &json!({"plugin": id, "modalId": "m:1"})).is_ok());
+        assert!(check_host_push("nope", &json!({})).is_err());
+        assert_eq!(host_message_limit(Some("surface.tree"), false), MAX_TREE_PUSH_BYTES);
+        assert_eq!(host_message_limit(None, true), MAX_MEDIA_RESPONSE_BYTES);
+        assert_eq!(host_message_limit(Some("l3.mounts"), false), MAX_HOST_MESSAGE_BYTES);
+    }
+}

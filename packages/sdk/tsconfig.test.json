@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@bathysphere/sdk",
+    "noUnusedLocals": false,
+    "paths": {
+      "@bathysphere/sdk": ["./src/index.ts"],
+      "@bathysphere/sdk/jsx-runtime": ["./src/jsx-runtime.ts"],
+      "@bathysphere/sdk/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"]
+    }
+  },
+  "include": ["src", "test", "scripts/fixtures"]
+}

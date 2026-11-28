@@ -1,0 +1,287 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+  "version": "1.0.0",
+  "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "api": "^1.1",
+  "authors": [
+    "a0",
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a8",
+    "a9",
+    "a10",
+    "a11",
+    "a12",
+    "a13",
+    "a14",
+    "a15"
+  ],
+  "categories": [
+    "c0",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "c7"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "network": [
+    "h0.example.com",
+    "h1.example.com",
+    "h2.example.com",
+    "h3.example.com",
+    "h4.example.com",
+    "h5.example.com",
+    "h6.example.com",
+    "h7.example.com",
+    "h8.example.com",
+    "h9.example.com",
+    "h10.example.com",
+    "h11.example.com",
+    "h12.example.com",
+    "h13.example.com",
+    "h14.example.com",
+    "h15.example.com"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "p0",
+        "title": "P"
+      },
+      {
+        "id": "p1",
+        "title": "P"
+      },
+      {
+        "id": "p2",
+        "title": "P"
+      },
+      {
+        "id": "p3",
+        "title": "P"
+      },
+      {
+        "id": "p4",
+        "title": "P"
+      },
+      {
+        "id": "p5",
+        "title": "P"
+      },
+      {
+        "id": "p6",
+        "title": "P"
+      },
+      {
+        "id": "p7",
+        "title": "P"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "key": "k0",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k1",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k2",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k3",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k4",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k5",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k6",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k7",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k8",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k9",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k10",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k11",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k12",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k13",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k14",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k15",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k16",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k17",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k18",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k19",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k20",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k21",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k22",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k23",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k24",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k25",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k26",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k27",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k28",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k29",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k30",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    },
+    {
+      "key": "k31",
+      "type": "toggle",
+      "label": "K",
+      "default": true
+    }
+  ]
+}

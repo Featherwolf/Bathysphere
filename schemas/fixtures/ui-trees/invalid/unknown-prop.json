@@ -1,0 +1,10 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "text",
+      "text": "x",
+      "color": "red"
+    }
+  ]
+}
