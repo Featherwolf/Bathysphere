@@ -3,11 +3,13 @@
 //! into a [`Cmd`] first, so usage errors never need hostd.
 
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bathys_proto::api::{
     op_names as n, CdpBind, ConsentRequest, Health, HostSettings, MaybeConsent, PluginEntry, UpdateInfo,
 };
+use bathys_proto::manifest::SettingDef;
 use bathys_proto::store::CatalogEntry;
 use bathys_proto::Paths;
 use serde::de::DeserializeOwned;
@@ -60,6 +62,19 @@ pub enum Cmd {
     RemoteRevoke(String),
     /// `safe-mode on|off`
     SafeMode(bool),
+    /// `steam restart`
+    SteamRestart,
+    /// `plugins settings <id> [key]`
+    PluginSettingsGet(String, Option<String>),
+    /// `plugins settings <id> <key> <value>` (the value as typed; its type comes from the
+    /// plugin's setting definition)
+    PluginSettingsSet(String, String, String),
+    /// `consent [list]`
+    ConsentList,
+    /// `consent answer <consentId>` (the prompt, or the `--yes` pins)
+    ConsentAnswer(String),
+    /// `consent decline <consentId>`
+    ConsentDecline(String),
 }
 
 const CONSENT_OPTS: &[&str] = &["accept-permissions", "accept-sha256", "accept-consent", "keep-data"];
@@ -69,6 +84,14 @@ fn plugin_id(s: &str) -> Result<String, Fail> {
         Ok(s.to_owned())
     } else {
         Err(Fail::new(EXIT_USAGE, format!("`{}` is not a plugin id", esc(s))))
+    }
+}
+
+fn consent_id(s: &str) -> Result<String, Fail> {
+    if (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        Ok(s.to_owned())
+    } else {
+        Err(Fail::new(EXIT_USAGE, format!("`{}` is not a consent id (see `bathys consent list`)", esc(s))))
     }
 }
 
@@ -193,6 +216,18 @@ pub fn parse(a: &Args) -> Result<Cmd, Fail> {
         ["safe-mode", v] => {
             Cmd::SafeMode(bool_word(v).ok_or_else(|| Fail::new(EXIT_USAGE, "usage: bathys safe-mode on|off"))?)
         }
+        ["steam", "restart"] => Cmd::SteamRestart,
+        ["plugins" | "plugin", "settings", id] => Cmd::PluginSettingsGet(plugin_id(id)?, None),
+        ["plugins" | "plugin", "settings", id, key] => Cmd::PluginSettingsGet(plugin_id(id)?, Some((*key).to_owned())),
+        ["plugins" | "plugin", "settings", id, key, raw] => {
+            Cmd::PluginSettingsSet(plugin_id(id)?, (*key).to_owned(), (*raw).to_owned())
+        }
+        ["consent"] | ["consent", "list"] => Cmd::ConsentList,
+        ["consent", "answer", cid] => {
+            a.only(CONSENT_OPTS)?;
+            Cmd::ConsentAnswer(consent_id(cid)?)
+        }
+        ["consent", "decline", cid] => Cmd::ConsentDecline(consent_id(cid)?),
         _ => {
             return Err(Fail::new(
                 EXIT_USAGE,
@@ -205,6 +240,7 @@ pub fn parse(a: &Args) -> Result<Cmd, Fail> {
         Cmd::Install(_)
             | Cmd::UpdateApply(_)
             | Cmd::Rollback(_)
+            | Cmd::ConsentAnswer(_)
             | Cmd::Uninstall(..)
             | Cmd::Logs(..)
             | Cmd::StoreSearch(..)
@@ -338,8 +374,31 @@ fn ok(text: impl Into<String>, json: Value) -> Result<Done, Fail> {
     Ok(Done { text: text.into(), json })
 }
 
-/// Answer a consent request on the terminal or from `--yes --accept-permissions`.
-async fn consent_flow(c: &mut Client, a: &Args, r: ConsentRequest, what: &str) -> Result<Done, Fail> {
+/// Extra wait after hostd's input delay, for clock granularity.
+const ANSWER_MARGIN: Duration = Duration::from_millis(100);
+
+/// Send `consent.answer` with `accept: true`. hostd refuses an accept that arrives within its
+/// input delay of the request (§4: the prompt ignores input for its first second; `EBUSY`, and
+/// the request stays pending). The request reached us after hostd made it, so the answer waits
+/// until that much time has passed since `received`, and is sent once more if hostd still says
+/// `EBUSY`.
+async fn accept_consent(c: &mut Client, p: Value, received: tokio::time::Instant) -> Result<Value, CallError> {
+    tokio::time::sleep_until(received + consent::INPUT_DELAY + ANSWER_MARGIN).await;
+    match c.call(n::CONSENT_ANSWER, p.clone()).await {
+        Err(CallError::Op { code, .. }) if code == "EBUSY" => {
+            tokio::time::sleep(consent::INPUT_DELAY).await;
+            c.call(n::CONSENT_ANSWER, p).await
+        }
+        other => other,
+    }
+}
+
+/// Answer a consent request on the terminal or from `--yes` with its pins. `owned`: this
+/// command's op created the request (install, update, rollback), so any refusal declines it;
+/// otherwise (`consent answer`) only "Don't allow" declines it, and a refused command line leaves
+/// it pending.
+async fn consent_flow(c: &mut Client, a: &Args, r: ConsentRequest, what: &str, owned: bool) -> Result<Done, Fail> {
+    let received = tokio::time::Instant::now();
     let pol = policy(a);
     let mut out = prompt_out(a);
     let decision = if !a.yes && consent::interactive(prompt_fd(a)) {
@@ -349,14 +408,15 @@ async fn consent_flow(c: &mut Client, a: &Args, r: ConsentRequest, what: &str) -
         let _ = out.flush();
         consent::decide_unattended(&r, &pol)
     };
-    let request = serde_json::to_value(&r).unwrap_or(Value::Null);
+    let mut request = serde_json::to_value(&r).unwrap_or(Value::Null);
+    request["digest"] = consent::digest(&r).into();
     match decision {
         Decision::Accept { keep_data } => {
             let mut p = json!({"consentId": r.consent_id, "accept": true});
             if let Some(k) = keep_data {
                 p["keepData"] = k.into();
             }
-            c.call(n::CONSENT_ANSWER, p).await?;
+            accept_consent(c, p, received).await?;
             let text = format!(
                 "Allowed. hostd is {what} {} {}; see `bathys plugins`.\n",
                 esc(&r.plugin.name),
@@ -364,7 +424,15 @@ async fn consent_flow(c: &mut Client, a: &Args, r: ConsentRequest, what: &str) -
             );
             ok(text, json!({"consent": request, "accepted": true, "keepData": keep_data}))
         }
-        Decision::Refuse(why) => {
+        Decision::Refuse(why) if !owned => {
+            let mut f = Fail::new(
+                EXIT_REFUSED,
+                format!("not answered: {why}. The request stays pending (`bathys consent list`)."),
+            );
+            f.json = Some(json!({"consent": request, "accepted": null}));
+            Err(f)
+        }
+        Decision::Refuse(why) | Decision::Decline(why) => {
             let answered = c.call(n::CONSENT_ANSWER, json!({"consentId": r.consent_id, "accept": false})).await;
             let mut f = Fail::new(EXIT_REFUSED, format!("not allowed: {why}"));
             if let Err(e) = answered {
@@ -380,7 +448,7 @@ async fn maybe_consent(c: &mut Client, a: &Args, op: &str, id: &str, what: &str)
     let v = c.call(op, json!({"id": id})).await?;
     let m: MaybeConsent = typed(op, v.clone())?;
     match m.consent {
-        Some(r) => consent_flow(c, a, *r, what).await,
+        Some(r) => consent_flow(c, a, *r, what, true).await,
         None => ok(format!("hostd is {what} {}; no new consent was needed.\n", esc(id)), v),
     }
 }
@@ -452,7 +520,10 @@ async fn status(c: &mut Client, paths: &Paths) -> Result<Done, Fail> {
     }
     if let Some(Value::Array(p)) = &pending {
         if !p.is_empty() {
-            t.push_str(&format!("consent:     {} waiting (answer in Home or the overlay)\n", p.len()));
+            t.push_str(&format!(
+                "consent:     {} waiting (`bathys consent list`; answer here, in Home or in the overlay)\n",
+                p.len()
+            ));
         }
     }
     t.push_str(&format!("socket:      {}\n", paths.socket_path().display()));
@@ -490,8 +561,12 @@ async fn exec(c: &mut Client, a: &Args, cmd: Cmd, paths: &Paths) -> Result<Done,
                 "NAME".into(),
             ]];
             for p in &list {
-                let state =
+                let mut state =
                     serde_json::to_value(p.state).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                if p.shim_calls_suspended {
+                    // The crash breaker (§4); `plugins enable` lifts it.
+                    state.push_str(", Steam functions suspended");
+                }
                 let src =
                     serde_json::to_value(p.source).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
                 rows.push(vec![
@@ -563,7 +638,7 @@ async fn exec(c: &mut Client, a: &Args, cmd: Cmd, paths: &Paths) -> Result<Done,
                 Err(e) => return Err(e.into()),
             };
             let r: ConsentRequest = typed(n::INSTALL_START, v)?;
-            consent_flow(c, a, r, "installing").await
+            consent_flow(c, a, r, "installing", true).await
         }
         Cmd::UpdateCheck => {
             let v = c.call(n::UPDATE_CHECK, empty).await?;
@@ -680,7 +755,151 @@ async fn exec(c: &mut Client, a: &Args, cmd: Cmd, paths: &Paths) -> Result<Done,
             let v = c.call(n::SAFEMODE_SET, json!({"on": on})).await?;
             ok(format!("Safe mode {}; hostd restarts.\n", if on { "on" } else { "off" }), v)
         }
+        Cmd::SteamRestart => steam_restart(c).await,
+        Cmd::PluginSettingsGet(id, key) => plugin_settings_get(c, &id, key.as_deref()).await,
+        Cmd::PluginSettingsSet(id, key, raw) => plugin_settings_set(c, &id, &key, &raw).await,
+        Cmd::ConsentList => {
+            let v = c.call(n::CONSENT_PENDING, empty).await?;
+            let list: Vec<ConsentRequest> = typed(n::CONSENT_PENDING, v)?;
+            let json_list: Vec<Value> = list
+                .iter()
+                .map(|r| {
+                    let mut j = serde_json::to_value(r).unwrap_or(Value::Null);
+                    j["digest"] = consent::digest(r).into();
+                    j
+                })
+                .collect();
+            if list.is_empty() {
+                return ok("No consent request is waiting.\n", Value::Array(json_list));
+            }
+            let mut t = String::new();
+            for r in &list {
+                let kind = match &r.update {
+                    Some(u) => format!("update from {}", esc(&u.from)),
+                    None => "install".into(),
+                };
+                let src = if r.source == bathys_proto::api::PackageSource::File { "local package" } else { "catalog" };
+                t.push_str(&format!(
+                    "{}  {} {} ({}, {kind})\n    plugin {}  digest {}\n",
+                    esc(&r.consent_id),
+                    esc_cut(&r.plugin.name, 48),
+                    esc_cut(&r.plugin.version, 24),
+                    src,
+                    esc(r.plugin.id.as_str()),
+                    consent::digest(r)
+                ));
+            }
+            t.push_str("Answer one with `bathys consent answer <id>` (or decline it with `bathys consent decline <id>`).\n");
+            ok(t, Value::Array(json_list))
+        }
+        Cmd::ConsentAnswer(cid) => {
+            let v = c.call(n::CONSENT_PENDING, empty).await?;
+            let list: Vec<ConsentRequest> = typed(n::CONSENT_PENDING, v)?;
+            let r = list.into_iter().find(|r| r.consent_id == cid).ok_or_else(|| {
+                Fail::new(EXIT_FAILED, format!("no consent request {} is waiting (see `bathys consent list`)", esc(&cid)))
+            })?;
+            let what = if r.update.is_some() { "updating" } else { "installing" };
+            consent_flow(c, a, r, what, false).await
+        }
+        Cmd::ConsentDecline(cid) => {
+            let v = c.call(n::CONSENT_ANSWER, json!({"consentId": cid, "accept": false})).await?;
+            ok(format!("Declined {}.\n", esc(&cid)), v)
+        }
     }
+}
+
+/// `steam restart`: hostd applies the restart rule (§4) and refuses with `EBUSY` naming the
+/// condition that failed (a game running, Steam up for less than 90 s, a short session).
+async fn steam_restart(c: &mut Client) -> Result<Done, Fail> {
+    match c.call(n::STEAM_RESTART, json!({})).await {
+        Ok(v) => ok("Steam is restarting.\n", v),
+        Err(CallError::Op { code, message }) if code == "EBUSY" => Err(Fail {
+            code: EXIT_REFUSED,
+            message: format!("Steam was not restarted: {}", esc(&message)),
+            json: Some(json!({"code": code, "hostdMessage": message})),
+        }),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The setting definitions of an installed plugin (`plugins.list` `settings`).
+async fn setting_defs(c: &mut Client, id: &str) -> Result<Vec<SettingDef>, Fail> {
+    let v = c.call(n::PLUGINS_LIST, json!({})).await?;
+    let list: Vec<PluginEntry> = typed(n::PLUGINS_LIST, v)?;
+    let p = list
+        .into_iter()
+        .find(|p| p.id.as_str() == id)
+        .ok_or_else(|| Fail::new(EXIT_FAILED, format!("{} is not installed", esc(id))))?;
+    Ok(p.settings)
+}
+
+async fn plugin_settings_get(c: &mut Client, id: &str, key: Option<&str>) -> Result<Done, Fail> {
+    let defs = setting_defs(c, id).await?;
+    let v = c.call(n::PLUGIN_SETTINGS_GET, json!({"id": id})).await?;
+    let values = v.as_object().cloned().unwrap_or_default();
+    let value_of = |k: &str| {
+        values.get(k).cloned().or_else(|| defs.iter().find(|d| d.key() == k).map(SettingDef::default_value))
+    };
+    if let Some(k) = key {
+        let val = value_of(k).ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} has no setting `{}`", esc(id), esc(k))))?;
+        return ok(format!("{}\n", scalar_setting(&val)), json!({ k: val }));
+    }
+    let mut keys: Vec<String> = defs.iter().map(|d| d.key().to_owned()).collect();
+    keys.extend(values.keys().filter(|k| !defs.iter().any(|d| d.key() == k.as_str())).cloned());
+    if keys.is_empty() {
+        return ok(format!("{} has no settings.\n", esc(id)), Value::Object(values));
+    }
+    let mut rows = vec![vec!["KEY".into(), "VALUE".into(), "TYPE".into(), "LABEL".into()]];
+    let mut all = serde_json::Map::new();
+    for k in keys {
+        let d = defs.iter().find(|d| d.key() == k);
+        let val = value_of(&k).unwrap_or(Value::Null);
+        rows.push(vec![
+            esc(&k),
+            esc_cut(&scalar_setting(&val), 48),
+            d.map(|d| d.type_name().to_owned()).unwrap_or_else(|| "-".into()),
+            d.map(|d| esc_cut(d.label(), 48)).unwrap_or_default(),
+        ]);
+        all.insert(k, val);
+    }
+    ok(table(&rows), Value::Object(all))
+}
+
+/// The JSON value for a plugin setting typed on the command line: by the definition's type
+/// (toggle on/off, slider a number, select and text the text itself), checked by the same rule
+/// hostd applies (`SettingDef::check_value`).
+pub fn plugin_setting_value(def: &SettingDef, raw: &str) -> Result<Value, Fail> {
+    let v = match def {
+        SettingDef::Toggle { .. } => Value::Bool(
+            bool_word(raw).ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} takes on or off", esc(def.key()))))?,
+        ),
+        SettingDef::Slider { .. } => {
+            let n: f64 = raw.trim().parse().map_err(|_| Fail::new(EXIT_USAGE, format!("{} takes a number", esc(def.key()))))?;
+            serde_json::Number::from_f64(n)
+                .map(Value::Number)
+                .ok_or_else(|| Fail::new(EXIT_USAGE, format!("{} takes a number", esc(def.key()))))?
+        }
+        SettingDef::Select { .. } | SettingDef::Text { .. } => Value::String(raw.to_owned()),
+    };
+    def.check_value(&v).map_err(|e| Fail::new(EXIT_USAGE, esc(&e.to_string())))
+}
+
+async fn plugin_settings_set(c: &mut Client, id: &str, key: &str, raw: &str) -> Result<Done, Fail> {
+    let defs = setting_defs(c, id).await?;
+    let def = defs.iter().find(|d| d.key() == key).ok_or_else(|| {
+        let keys: Vec<&str> = defs.iter().map(SettingDef::key).collect();
+        Fail::new(
+            EXIT_USAGE,
+            if keys.is_empty() {
+                format!("{} has no settings", esc(id))
+            } else {
+                format!("{} has no setting `{}`; its settings: {}", esc(id), esc(key), esc(&keys.join(", ")))
+            },
+        )
+    })?;
+    let value = plugin_setting_value(def, raw)?;
+    let v = c.call(n::PLUGIN_SETTINGS_SET, json!({"id": id, "key": key, "value": value})).await?;
+    ok(format!("{} {} = {}\n", esc(id), esc(key), scalar_setting(&value)), v)
 }
 
 fn esc_cut(s: &str, n: usize) -> String {
@@ -781,6 +1000,18 @@ pub fn hostd(a: &Args) -> Result<Done, Fail> {
     })
 }
 
+/// Test hook, inert unless set (only the tests set it): look for Steam in this proc tree instead
+/// of `/proc`, so a test's fake `steam` process is not visible to other programs.
+pub const TEST_PROC_ROOT_ENV: &str = "BATHYS_TEST_PROC_ROOT";
+
+/// The process scanner for Steam detection: `/proc` (this user's processes), or the tests' tree.
+fn proc_scanner() -> bathys_steam::running::ProcScanner {
+    match std::env::var_os(TEST_PROC_ROOT_ENV) {
+        Some(root) if !root.is_empty() => bathys_steam::running::ProcScanner::new(PathBuf::from(root)),
+        _ => bathys_steam::running::ProcScanner::system(),
+    }
+}
+
 /// `bathys home add|remove`.
 pub fn home(a: &Args) -> Result<Done, Fail> {
     let w: Vec<&str> = a.words.iter().map(String::as_str).collect();
@@ -810,7 +1041,7 @@ pub fn home(a: &Args) -> Result<Done, Fail> {
     let cx = home::HomeCtx {
         paths: &paths,
         home: home_dir,
-        steam_running: bathys_steam::running::ProcScanner::system().steam_running(),
+        steam_running: proc_scanner().steam_running(),
         hostd_running,
         account,
     };
