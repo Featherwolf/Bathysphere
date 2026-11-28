@@ -77,7 +77,7 @@ async fn start_fake() -> (CdpEndpoint, Shared) {
                                    "webSocketDebuggerUrl": format!("ws://127.0.0.1:{ws_port}{path}")})
                         })
                         .collect();
-                    if g.flip && g.requests % 2 == 0 {
+                    if g.flip && g.requests.is_multiple_of(2) {
                         list.reverse();
                     }
                     Value::Array(list).to_string()

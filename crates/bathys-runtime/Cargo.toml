@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "bathys-runtime"
+description = "Bathysphere plugin runtime: QuickJS (rquickjs) speaking the SPEC §5.2 stdio protocol; ships as runtime.wasm (wasm32-wasip1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "bathys-runtime"
+path = "src/main.rs"
+
+[dependencies]
+bathys-proto = { path = "../bathys-proto" }
+# Pinned: engine.rs works around rquickjs 0.9.0's ownership of the job-exception context.
+rquickjs = { version = "=0.9.0", default-features = false, features = ["allocator", "array-buffer"] }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+url = "2.5"
+
+[dev-dependencies]
+tempfile = { workspace = true }

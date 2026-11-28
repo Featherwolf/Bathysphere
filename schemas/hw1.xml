@@ -65,7 +65,8 @@
                                                   [EBUSY] the message names the co-writer
                                                   (power-profiles-daemon, tuned-ppd, hhd, powerstation),
                                                   the lease holder ("lease:" + unique name) or the
-                                                  condition (governor, battery, "cooldown:" + seconds)
+                                                  condition (governor, battery, "cooldown:" + seconds,
+                                                  "sleep" between logind's PrepareForSleep true and false)
     io.github.featherwolf.Bathysphere.Hw1.Error.NotApplied
                                                   [EBUSY "not applied"] read-back mismatch; the message
                                                   is KNOB=OBSERVED, the knob id and the value read back
@@ -680,7 +681,8 @@
 
         Authorized. A mode other than "auto" takes the "fan" lease on the caller's unique name;
         "auto" ends it. "quiet" is refused for 600 s after a "temperature" revert (Busy
-        "cooldown:" + the seconds left). Errors: InvalidArgs, Busy (lease holder, cooldown),
+        "cooldown:" + the seconds left). Between logind's PrepareForSleep(true) and (false) only
+        "auto" is accepted (Busy "sleep"). Errors: InvalidArgs, Busy (lease holder, cooldown, sleep),
         NotApplied, NotSupported, Disabled.
     -->
     <method name="SetFanMode">

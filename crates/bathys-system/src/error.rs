@@ -32,6 +32,16 @@ pub enum Error {
     #[error("timed out: {0}")]
     Timeout(String),
 
+    /// The backend refused the change for now: another writer or lease holder, a read-back
+    /// mismatch ("not applied"), a session that is not active, a locked constraint
+    /// (SPEC §5.3 hardware methods, §11.5 error table). Maps to `EBUSY`.
+    #[error("busy: {0}")]
+    Busy(String),
+
+    /// The backend's own rate limit (Hw1 `LimitsExceeded`). Maps to `ERATE`.
+    #[error("rate limited: {0}")]
+    RateLimited(String),
+
     /// A D-Bus level failure that is none of the above. Maps to `EINTERNAL`.
     #[error("D-Bus error: {0}")]
     DBus(String),
@@ -51,13 +61,15 @@ pub enum Error {
 
 impl Error {
     /// The SPEC §5.2 error code for this error (`ENOTSUP`, `EINVAL`, `EPERM`,
-    /// `ETIMEDOUT` or `EINTERNAL`).
+    /// `ETIMEDOUT`, `EBUSY`, `ERATE` or `EINTERNAL`).
     pub fn code(&self) -> &'static str {
         match self {
             Error::Unsupported(_) => "ENOTSUP",
             Error::InvalidArgument(_) => "EINVAL",
             Error::PermissionDenied(_) => "EPERM",
             Error::Timeout(_) => "ETIMEDOUT",
+            Error::Busy(_) => "EBUSY",
+            Error::RateLimited(_) => "ERATE",
             Error::DBus(_) | Error::X11(_) | Error::Wayland(_) | Error::Io(_) => "EINTERNAL",
         }
     }
@@ -73,6 +85,10 @@ impl Error {
 
     pub(crate) fn invalid(msg: impl Into<String>) -> Self {
         Error::InvalidArgument(msg.into())
+    }
+
+    pub(crate) fn busy(msg: impl Into<String>) -> Self {
+        Error::Busy(msg.into())
     }
 }
 
@@ -183,6 +199,8 @@ mod tests {
         assert_eq!(Error::PermissionDenied("x".into()).code(), "EPERM");
         assert_eq!(Error::Timeout("x".into()).code(), "ETIMEDOUT");
         assert_eq!(Error::DBus("x".into()).code(), "EINTERNAL");
+        assert_eq!(Error::busy("x").code(), "EBUSY");
+        assert_eq!(Error::RateLimited("x".into()).code(), "ERATE");
     }
 
     #[test]

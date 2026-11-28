@@ -2011,7 +2011,11 @@ A provider hostd recognises:
 - resolves paths by name once, writes with `O_NOFOLLOW` once in ASCII and reads back (RAPL 250 mW, GPU 25 MHz, caps
   100 MHz, others exact; a mismatch is `NotApplied`, with no rollback because every accepted value is safe);
 - writes both RAPL package zones (MMIO before MSR), PL2 before PL1 when raising and PL1 before PL2 when lowering, keeps
-  PL2 ≥ PL1, and never writes PL4, `time_window_*`, `enabled`, other zones, the media GT, `scaling_min_freq`,
+  PL2 ≥ PL1 against the values the zone reports, not the values written (firmware can accept a write without taking
+  it: PL1 is raised only up to the zone's observed PL2, PL2 is lowered only down to its observed PL1, and each zone is
+  checked after its writes; a step that would leave PL1 above PL2 is `NotApplied`); derives no bound from register
+  values (with no TDP set, a boost derived from a register PL1 above the boost envelope is `NotApplied`
+  `tdp=<observed W>`), and never writes PL4, `time_window_*`, `enabled`, other zones, the media GT, `scaling_min_freq`,
   `no_turbo`, `intel_pstate/status`, SMT or CPU-online files, debugfs, efivarfs, `/dev/port`, `/dev/mem`, MSR, SMU,
   `acpi_call` or PCI;
 - returns `Busy` instead of writing a knob power-profiles-daemon, tuned, hhd or PowerStation also writes, and never
@@ -2021,8 +2025,15 @@ A provider hostd recognises:
   lease holder;
 - ties non-default fan and charge-behaviour states to the caller's bus name; returns the fan to its default on ≥ 90 °C
   or an unreadable package sensor (checked every 1 s; `quiet` then refused for 600 s) and on sleep (holding a logind
-  delay inhibitor while non-default), and both to their defaults on owner loss, SIGTERM, crash (`ExecStopPost`) and
-  hang (a watchdog fed only by its safety task);
+  delay inhibitor while non-default; between `PrepareForSleep(true)` and `(false)` only the default fan mode is
+  accepted, else `Busy` `sleep`), and both to their defaults on owner loss, SIGTERM, crash (`ExecStopPost`), hang (a
+  watchdog fed only by its safety task) and at start (a non-default state nobody holds, left by a kill before
+  `ExecStopPost` or kept by the EC, is reset once the provider owns its main name);
+- acts only on signals from the current owner of the sending service (`PrepareForSleep` from the owner of
+  `org.freedesktop.login1`, `NameOwnerChanged` from `org.freedesktop.DBus`): any local process can send a unicast
+  signal, and a match rule on a well-known sender name does not filter it;
+- never lets open reads delay the safety task or the watchdog: unauthorized property reads go through a bounded gate
+  (one at a time, or equivalent) and never hold the lock the safety task needs while reading slow EC-backed files;
 - persists only a charge threshold at or above its minimum; everything else is volatile or lease-bound;
 - writes one journal line per write (uid, knob, old value, new value, read-back);
 - has no network, exec, home access, fetched data or self-update; honours `/etc/<provider>/disabled` (setters return
