@@ -66,7 +66,8 @@ submit to a catalog: its build runs `npm ci` against the public registry only.
 
 Every variant has a strict `tsconfig.json` for the plugin (ES2023 and
 `@bathysphere/sdk/runtime-globals`, no DOM or Node) and one for its tests, tests that pass in both
-fake-host modes, an icon, README, MIT LICENSE and CHANGELOG.
+fake-host modes, an icon, README, a BSD-3-Clause LICENSE (the template's licence, naming the author;
+they may relicense their own code) and CHANGELOG.
 
 The template is `dist/template/`, copied at build time from the repository's `template/` (the build
 fails without it, unless an earlier `dist/template/` is there to keep). Its layout: `template.json`
@@ -105,7 +106,12 @@ points at another template.
    maps for the original lines): `host.<path>` chains (also via `import * as sdk`,
    `const s = host.storage`, `const { toasts } = host`), raw `call("<method>")`,
    `host.call(…)`, `__bathys.call(…)`, and event listeners (`host.events.on("battery.changed")`
-   needs `system.info`). The wrapper → method table is checked in the tests against every leaf of
+   needs `system.info`; a listener whose permission is missing is `events.permission-missing`,
+   because the SDK leaves it out of `events.subscribe` and it never runs). A permission that only
+   widens another method's result (`steam.shortcuts.read` on `steam.apps.list` and `steam.apps.details`,
+   `system.power.advanced` on `system.sensors.read`) counts as used by that
+   method (bathys-proto's `widens` table). The `network` permission with no `network` entry and no
+   `media` hostname to reach is `permission.network-unused` (the manifest is still valid). The wrapper → method table is checked in the tests against every leaf of
    the real SDK's `host` object; method → permission comes from bathys-proto (wasm).
    When tools/review is available (`BATHYS_REVIEW_CLI`, the installed `@bathysphere/review`, or
    `tools/review` in the checkout), `validate` and `pack` also run its deterministic stage as a

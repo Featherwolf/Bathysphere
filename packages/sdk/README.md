@@ -131,7 +131,8 @@ ui.panel({ title: `Notes for ${name}` },
 ### 3. Build
 
 `bathys-plugin build` (from `@bathysphere/plugin-cli`) bundles `src/main.tsx` into one ES module,
-`main.js`, and packs the `.bpk`. If you bundle yourself, use esbuild with
+`main.js`, and writes the package tree to `dist/`; `bathys-plugin pack` builds and then writes the
+`.bpk`. If you bundle yourself, use esbuild with
 `bundle: true, format: "esm", jsx: "automatic", jsxImportSource: "@bathysphere/sdk"`.
 
 `tsconfig.json` for type checking:
@@ -422,7 +423,10 @@ host replaces the set on every `events.subscribe`); removing the last listener o
 
 Names the host would refuse (an unknown name, a permission the manifest does not request, or
 `gamePage.opened` without L2) are left out with one warning each, so one mistake does not block the
-rest. List names in manifest `events` to have the host start a stopped plugin for them.
+rest; the listener of a name left out never runs. `bathys-plugin validate` reports such a listener
+(`events.permission-missing`), and `bathys-plugin test` runs fake-host in strict mode, where the
+warning fails the test. List names in manifest `events` to have the host start a stopped plugin for
+them.
 
 ### Runtime information
 
@@ -437,7 +441,10 @@ show (at most 50 lines per second; lines are cut to 4 KiB).
 
 The SDK talks only to `globalThis.__bathys`. In tests, install a fake bridge (see
 `@bathysphere/fake-host`), import your plugin, and drive it with invokes such as
-`render {surface, id, inst, ctx}` and `ui.event {surface, id, inst, handler, value}`.
+`render {surface, id, inst, ctx}` and `ui.event {surface, id, inst, handler, value}`. After a
+`ui.event` the SDK re-renders and pushes the tree (`autoRefresh`) once the handler's reply has
+gone; fake-host's `click`, `change` and `event` wait for that push (they settle) before they
+resolve, so a test can read the new tree straight away.
 
 ## Licence
 

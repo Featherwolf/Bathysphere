@@ -119,13 +119,41 @@ describe("the source scan", () => {
       assert.equal(a.permissionSource, "source scan");
       const w = a.diagnostics.filter((d) => d.code.startsWith("permissions."));
       const missing = w.filter((d) => d.code === "permissions.missing").map((d) => [d.file, d.line, /permission "([^"]+)"/.exec(d.message)![1]]);
-      assert.deepEqual(missing.sort(), [["src/main.ts", 4, "system.performance"], ["src/main.ts", 5, "steam.apps.read"]]);
+      assert.deepEqual(missing.sort(), [["src/main.ts", 4, "system.performance"]]);
+      // An event listener without its permission has its own code: the SDK drops it from events.subscribe.
+      const events = a.diagnostics.filter((d) => d.code === "events.permission-missing").map((d) => [d.file, d.line, /permission "([^"]+)"/.exec(d.message)![1]]);
+      assert.deepEqual(events, [["src/main.ts", 5, "steam.apps.read"]]);
       const unused = w.filter((d) => d.code === "permissions.unused");
       assert.deepEqual(unused.map((d) => d.pointer).sort(), ["/permissions/1", "/permissions/2"]);
       assert.ok(unused.every((d) => d.severity === "warning" && typeof d.line === "number"));
       assert.deepEqual(a.diagnostics.filter((d) => d.severity === "error"), []);
     } finally {
       p.cleanup();
+    }
+  });
+
+  test("network with nothing to reach is a permission.network-unused warning; the manifest stays valid", async () => {
+    const cases: Array<[Record<string, unknown>, string[]]> = [
+      [{ permissions: ["network"] }, ["/permissions/0"]],
+      [{ permissions: ["storage", "network"], network: [], media: { images: ["@steam-media"] } }, ["/permissions/1"]],
+      [{ permissions: ["network"], network: ["api.example.com"] }, []],
+      [{ permissions: ["network"], media: { images: ["cdn.example.com"] } }, []],
+      [{ permissions: ["storage"] }, []],
+    ];
+    for (const [over, want] of cases) {
+      const p = project({ "src/main.ts": "export {};\n" }, manifest(over));
+      try {
+        const a = await analyze(loadProject(p.dir), { review: false });
+        const got = a.diagnostics.filter((d) => d.code === "permission.network-unused");
+        assert.deepEqual(got.map((d) => d.pointer), want, JSON.stringify(over));
+        assert.ok(got.every((d) => d.severity === "warning" && typeof d.line === "number"), JSON.stringify(got));
+        assert.deepEqual(a.diagnostics.filter((d) => d.code.startsWith("manifest.") && d.severity === "error"), [], JSON.stringify(over));
+        // A media hostname uses "network" without any host.* call.
+        const mediaHost = JSON.stringify(over.media ?? {}).includes("cdn.example.com");
+        if (mediaHost) assert.deepEqual(a.diagnostics.filter((d) => d.code === "permissions.unused"), [], JSON.stringify(over));
+      } finally {
+        p.cleanup();
+      }
     }
   });
 

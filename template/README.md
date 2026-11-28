@@ -35,6 +35,10 @@ Each variant has `manifest.json`, `src/main.tsx` and `test/main.test.ts`, whose 
 `{{packageName}}`, `{{sdkVersion}}`, `{{fakeHostVersion}}` and `{{pluginCliVersion}}` in text files
 (JSON-escaped in `.json`, `.ts` and `.tsx` files), then sets the manifest's id, name, description
 and author and the package's name, author and Bathysphere versions whatever the template spelled.
+The variants' manifests carry no `source`: `create` adds it (`--source <https url>`, else the
+`origin` remote of the git repository the project is created in, else a
+`https://github.com/your-github-name/<dir>` placeholder that `bathys-plugin validate` reports as
+`manifest.source-placeholder` until the author replaces it).
 
 ## Checking a change
 
