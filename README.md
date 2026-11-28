@@ -39,3 +39,9 @@ are BSD-3-Clause. See `LICENSING.md`.
 Bathysphere is provided as is, without warranty, and is not affiliated with Valve. Read
 `DISCLAIMER.md` before using it, and `PRIVACY.md` for what it sends over the network (no telemetry).
 Steam, Steam Deck and SteamOS are trademarks of Valve Corporation.
+
+## Support
+
+If Bathysphere is useful to you, you can support its development on
+[Ko-fi](https://ko-fi.com/feather_wolf). Donations are thanks, not purchases: every build,
+update and feature stays free for everyone, with no donor-only versions or perks.
