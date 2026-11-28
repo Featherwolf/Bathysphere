@@ -1,0 +1,16 @@
+{
+  "name": "enhancedgv-bathysphere",
+  "version": "0.22.0",
+  "private": true,
+  "description": "EnhancedGV for Bathysphere: the Steam store page on each game's page",
+  "license": "BSD-3-Clause",
+  "author": "Featherwolf",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json --noEmit && ../../node_modules/.bin/tsc -p test/tsconfig.json --noEmit",
+    "test": "node scripts/build.mjs --tests && node --test --test-timeout=60000 --test-reporter=spec \".test-out/**/*.test.mjs\"",
+    "clean": "node scripts/build.mjs --clean",
+    "icon": "node scripts/make-icon.mjs"
+  }
+}

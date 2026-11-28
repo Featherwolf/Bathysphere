@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Small SemVer 2.0 parser and range matcher for manifest `version` and `api` (§3.2). Ranges follow
-// the grammar of the Rust `semver` crate that bathys-proto uses (and schemas/manifest.schema.json
-// approximates): comma-separated comparators, each `[op] version` where op is = > >= < <= ~ ^ and a
-// missing op means ^; versions may be partial or use * / x wildcards. npm-only forms (`||`, hyphen
-// ranges, space-separated comparators, a leading `v`) are not valid manifest ranges.
+// Small SemVer 2.0 parser and range matcher for manifest `version` and `api` (§3.2), ported from the
+// grammar of the Rust `semver` crate (1.0.x, src/parse.rs) that bathys-proto uses: a version is
+// MAJOR.MINOR.PATCH (no leading zeros, each at most u64::MAX) with optional pre-release (numeric
+// identifiers without leading zeros) and build metadata; a range is up to 32 comma-separated
+// comparators, each `[op] major[.minor[.patch[-pre][+build]]]` where op is = > >= < <= ~ ^ and a
+// missing op means ^. `*`, `x` or `X` may stand for minor and patch (never for major, and never
+// after an operator other than the default), a lone `*` is the whole range, and pre-release or build
+// parts need a full major.minor.patch. npm-only forms (`||`, hyphen ranges, space-separated
+// comparators, a leading `v`, `~>`) are not valid manifest ranges.
 
 export interface SemVer {
   major: number;
@@ -12,16 +16,50 @@ export interface SemVer {
   prerelease: string[];
 }
 
-const NUM = "0|[1-9]\\d*";
-const PRE_ID = `(?:${NUM}|\\d*[a-zA-Z-][0-9a-zA-Z-]*)`;
-const SEMVER_RE = new RegExp(
-  `^(${NUM})\\.(${NUM})\\.(${NUM})(?:-(${PRE_ID}(?:\\.${PRE_ID})*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$`,
-);
+const U64_MAX = (1n << 64n) - 1n;
+
+/** semver `numeric_identifier`: digits without a leading zero, at most u64::MAX. Returns [value, rest] or null. */
+function numericId(s: string): [number, string] | null {
+  const m = /^\d+/.exec(s);
+  if (!m) return null;
+  if (m[0].length > 1 && m[0][0] === "0") return null;
+  if (BigInt(m[0]) > U64_MAX) return null;
+  return [Number(m[0]), s.slice(m[0].length)];
+}
+
+/**
+ * semver `identifier` for a pre-release (`pre`) or build part: dot-separated non-empty segments of
+ * [0-9A-Za-z-]; in a pre-release a numeric segment has no leading zero. Returns [segments, rest] or null.
+ */
+function identifierPart(s: string, pre: boolean): [string[], string] | null {
+  const m = /^[0-9A-Za-z-]*(?:\.[0-9A-Za-z-]*)*/.exec(s)!;
+  const segs = m[0].split(".");
+  if (segs.some((x) => x === "")) return null;
+  if (pre && segs.some((x) => /^\d+$/.test(x) && x.length > 1 && x[0] === "0")) return null;
+  return [segs, s.slice(m[0].length)];
+}
 
 export function parseSemver(s: string): SemVer | null {
-  const m = SEMVER_RE.exec(s);
-  if (!m) return null;
-  return { major: +m[1]!, minor: +m[2]!, patch: +m[3]!, prerelease: m[4] ? m[4].split(".") : [] };
+  const ma = numericId(s);
+  if (!ma || !ma[1].startsWith(".")) return null;
+  const mi = numericId(ma[1].slice(1));
+  if (!mi || !mi[1].startsWith(".")) return null;
+  const pa = numericId(mi[1].slice(1));
+  if (!pa) return null;
+  let rest = pa[1];
+  let prerelease: string[] = [];
+  if (rest.startsWith("-")) {
+    const p = identifierPart(rest.slice(1), true);
+    if (!p) return null;
+    [prerelease, rest] = p;
+  }
+  if (rest.startsWith("+")) {
+    const b = identifierPart(rest.slice(1), false);
+    if (!b) return null;
+    rest = b[1];
+  }
+  if (rest !== "") return null;
+  return { major: ma[0], minor: mi[0], patch: pa[0], prerelease };
 }
 
 export function compareSemver(a: SemVer, b: SemVer): number {
@@ -97,16 +135,65 @@ function expand(token: string): Cmp[] | null {
   }
 }
 
+const isWild = (c: string | undefined) => c === "*" || c === "x" || c === "X";
+
+/** One semver `comparator` at the start of `s`: [op, partial text for `expand`, rest] or null. */
+function comparatorAt(s: string): [string, string, string] | null {
+  const opm = /^(>=|<=|=|>|<|~|\^)?/.exec(s)!;
+  const op = opm[1] ?? "";
+  let t = s.slice(opm[0].length).replace(/^ +/, "");
+  const ma = numericId(t);
+  if (!ma) return null;
+  let text = String(ma[0]);
+  t = ma[1];
+  let minorWild = false, patch = false;
+  if (t.startsWith(".")) {
+    t = t.slice(1);
+    if (isWild(t[0])) { minorWild = true; text += ".*"; t = t.slice(1); }
+    else { const mi = numericId(t); if (!mi) return null; text += `.${mi[0]}`; t = mi[1]; }
+    if (t.startsWith(".")) {
+      t = t.slice(1);
+      if (isWild(t[0])) { text += ".*"; t = t.slice(1); }
+      else if (minorWild) return null;
+      else { const pa = numericId(t); if (!pa) return null; text += `.${pa[0]}`; t = pa[1]; patch = true; }
+    }
+  }
+  if (patch && t.startsWith("-")) {
+    const p = identifierPart(t.slice(1), true);
+    if (!p) return null;
+    text += `-${p[0].join(".")}`;
+    t = p[1];
+  }
+  if (patch && t.startsWith("+")) {
+    const b = identifierPart(t.slice(1), false);
+    if (!b) return null;
+    t = b[1];
+  }
+  // A wildcard after an explicit operator (`>=1.*`) keeps that operator, as in the semver crate.
+  return [op, text, t.replace(/^ +/, "")];
+}
+
 /** Parse a manifest `api` range (Rust semver crate grammar, see above). Returns null if invalid. */
 export function parseRange(range: string): Cmp[][] | null {
-  if (range.length > 64 || range.trim() === "") return null;
+  if (range.length > 64) return null;
+  let t = range.replace(/^ +/, "");
+  if (isWild(t[0])) {
+    // A lone wildcard is the whole range; anything after it is refused.
+    return t.slice(1).replace(/^ +/, "") === "" ? [[]] : null;
+  }
   const set: Cmp[] = [];
-  for (const raw of range.split(",")) {
-    const m = /^\s*(=|>=|<=|>|<|~|\^)?\s*([0-9xX*][0-9A-Za-z.+*-]*)\s*$/.exec(raw);
-    if (!m) return null;
-    const c = expand((m[1] ?? "^") + m[2]!);
+  for (let n = 0; ; n++) {
+    if (n >= 32) return null;
+    const c = comparatorAt(t);
     if (!c) return null;
-    set.push(...c);
+    // No operator: caret, or the crate's Wildcard op (`1.2.*` = 1.2.x) when minor or patch is a wildcard.
+    const e = expand((c[0] || (c[1].includes("*") ? "" : "^")) + c[1]);
+    if (!e) return null;
+    set.push(...e);
+    t = c[2];
+    if (t === "") break;
+    if (!t.startsWith(",")) return null;
+    t = t.slice(1).replace(/^ +/, "");
   }
   return [set];
 }

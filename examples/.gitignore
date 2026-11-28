@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Build output of the examples, and check.mjs's scratch directories.
+node_modules/
+dist/
+.bathys/
+*.bpk
+.check-*/

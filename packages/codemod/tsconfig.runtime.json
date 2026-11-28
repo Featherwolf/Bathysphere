@@ -1,0 +1,17 @@
+{
+  "$comment": "The compatibility runtime copied into converted plugins (src/decky/ there). It runs in Bathysphere's sandbox: ES2023 and the runtime's own globals, no DOM, no Node.",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["@bathysphere/sdk/runtime-globals"],
+    "noEmit": true,
+    "rootDir": "src/runtime",
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "useUnknownInCatchVariables": true
+  },
+  "include": ["src/runtime"]
+}

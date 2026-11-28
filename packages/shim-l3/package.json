@@ -1,0 +1,36 @@
+{
+  "name": "@bathysphere/shim-l3",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bathysphere's L3 points (Quick Access tab, game-page section, library context menu) and the in-Steam renderer, injected into Steam's SharedJSContext over CDP after the L2 shim (SPEC §7.3). Quarantined and health-gated.",
+  "license": "GPL-2.0-or-later",
+  "author": "Featherwolf",
+  "type": "module",
+  "files": [
+    "dist/shim-l3.js",
+    "dist/shim-l3.meta.json",
+    "anchors/*.json",
+    "anchors/README.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build-tests": "node scripts/build-tests.mjs",
+    "lint": "cd ../../tools/compat-ci && python3 -m bathys_compat lint ../../packages/shim-l3 --default-layer L3 || true",
+    "test": "npm run build && npm run typecheck && npm run build-tests && npm run test:unit:run && npm run test:browser:run",
+    "test:unit": "npm run build && npm run build-tests && npm run test:unit:run",
+    "test:browser": "npm run build && npm run build-tests && npm run test:browser:run",
+    "test:unit:run": "node --test --test-reporter=spec \".test-out/unit-*.test.mjs\"",
+    "test:browser:run": "node --test --test-concurrency=1 --test-timeout=300000 --test-reporter=spec \".test-out/browser-*.test.mjs\""
+  },
+  "devDependencies": {
+    "@bathysphere/renderer": "^0.1.0",
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  }
+}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Code literals that contain a string check-release.sh forbids in shipped files ("/home/", "/root/",
+# "@users.noreply" and the build machine's paths). They are part of the program, not paths of the
+# machine that built it. Each line gives the shipped file, the exact number of occurrences and the
+# string; any other count fails the check, so a new occurrence is always looked at. Comments above
+# each group say where the literals come from.
+#
+# <shipped file>            <count> <string>
+
+# bathys-doctor (linked into bathys and bathys-hostd) turns /home/<user> and /var/home/<user> into ~
+# in reports (src/env.rs and src/redact.rs: format!("/var/home/{}") and format!("/home/{}")), and
+# bathys-proto's report check refuses a report that still names a home folder (src/doctor.rs:
+# s.find("/home/")).
+bin/bathys                  3 /home/
+bin/bathys-hostd            3 /home/
+
+# bathys-doctor's checklist (checklist.json, compiled in) tells the tester to run
+# ~/.steam/root/ubuntu12_32/steam, Steam's own path; twice in each binary.
+bin/bathys                  2 /root/
+bin/bathys-hostd            2 /root/
+
+# bathys-overlay's "Install a local package" field shows /home/deck/plugin.bpk as its placeholder
+# (src/screens.rs).
+bin/bathys-overlay          1 /home/

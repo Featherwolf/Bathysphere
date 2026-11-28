@@ -1,0 +1,49 @@
+{
+  "type": "panel",
+  "children": [
+    {
+      "type": "text",
+      "text": "Hello",
+      "variant": "heading"
+    },
+    {
+      "type": "button",
+      "label": "Go",
+      "icon": "play",
+      "variant": "primary",
+      "onClick": "h:1"
+    },
+    {
+      "type": "toggle",
+      "label": "On",
+      "value": true,
+      "onChange": "h:2"
+    },
+    {
+      "type": "slider",
+      "label": "Size",
+      "value": 14,
+      "min": 10,
+      "max": 24,
+      "step": 1,
+      "onChange": "h:3"
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "row",
+      "gap": 2,
+      "children": [
+        {
+          "type": "text",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "text": "b"
+        }
+      ]
+    }
+  ]
+}

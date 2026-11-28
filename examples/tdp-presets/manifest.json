@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.examples.tdp-presets",
+  "name": "TDP Presets",
+  "version": "1.0.0",
+  "description": "TDP presets you press, with the value read back; per-game and charger rules for boost and energy mode that Bathysphere applies; and other power managers that would fight them.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/examples/tdp-presets",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["examples", "hardware"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "TDP Presets", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["system.info", "system.performance", "system.profiles", "steam.apps.read"],
+  "settings": [
+    { "key": "quietW", "type": "slider", "label": "Quiet preset (W)", "min": 3, "max": 60, "step": 1, "default": 6 },
+    { "key": "balancedW", "type": "slider", "label": "Balanced preset (W)", "min": 3, "max": 60, "step": 1, "default": 10 },
+    { "key": "performanceW", "type": "slider", "label": "Performance preset (W)", "min": 3, "max": 60, "step": 1, "default": 15 }
+  ]
+}

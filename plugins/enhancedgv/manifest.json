@@ -1,0 +1,44 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.enhancedgv",
+  "name": "EnhancedGV",
+  "version": "0.22.0",
+  "description": "Brings the Steam store page onto each game's page: trailers, screenshots, description, features, reviews, Steam Deck compatibility and update history. Emulated games can get details and artwork from Hasheous and IGDB.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/plugins/enhancedgv",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["library", "store", "media", "reviews"],
+  "contributes": {
+    "gamePageSections": [{ "id": "store", "title": "Store" }],
+    "quickAccessTabs": [{ "id": "qam", "title": "EnhancedGV", "icon": "assets/icon.png" }],
+    "panels": [{ "id": "game", "title": "EnhancedGV", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["network", "storage", "secrets", "files.plugin", "notifications", "steam.apps.read", "steam.shortcuts.read", "ui.openUrl"],
+  "network": [
+    { "host": "store.steampowered.com", "reason": "Store details, reviews, Steam Deck reports and title search for the game you open" },
+    { "host": "api.steampowered.com", "reason": "Update history (news) of the game you open" },
+    { "host": "hasheous.org", "reason": "Finds emulated games by name and system, and their description and logo", "when": "nonSteamSources" },
+    { "host": "api.igdb.com", "reason": "Game search and artwork with your own IGDB account, if you add one", "when": "nonSteamSources" },
+    { "host": "id.twitch.tv", "reason": "Exchanges your IGDB client ID and secret for an access token", "when": "nonSteamSources" },
+    { "host": "www.perfectly-nintendo.com", "reason": "Update history of Switch games, found by the game's name", "when": "nonSteamSources" },
+    { "host": "perfectly-nintendo.com", "reason": "Update history of Switch games (the same site without www)", "when": "nonSteamSources" }
+  ],
+  "media": {
+    "images": ["@steam-media", "images.igdb.com", "hasheous.org"],
+    "video": ["@steam-media"]
+  },
+  "settings": [
+    { "key": "sectionMedia", "type": "select", "label": "Videos & screenshots", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "shown", "label": "Shown" }], "default": "shown" },
+    { "key": "sectionAbout", "type": "select", "label": "About this game", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "collapsed", "label": "Collapsed" }, { "value": "expanded", "label": "Expanded" }], "default": "expanded" },
+    { "key": "sectionFeatures", "type": "select", "label": "Features & details", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "collapsed", "label": "Collapsed" }, { "value": "expanded", "label": "Expanded" }], "default": "collapsed" },
+    { "key": "sectionDeck", "type": "select", "label": "Steam Deck compatibility", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "collapsed", "label": "Collapsed" }, { "value": "expanded", "label": "Expanded" }], "default": "collapsed" },
+    { "key": "sectionReviews", "type": "select", "label": "Reviews", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "collapsed", "label": "Collapsed" }, { "value": "expanded", "label": "Expanded" }], "default": "collapsed" },
+    { "key": "sectionNews", "type": "select", "label": "Update history", "options": [{ "value": "hidden", "label": "Hidden" }, { "value": "collapsed", "label": "Collapsed" }, { "value": "expanded", "label": "Expanded" }], "default": "collapsed" },
+    { "key": "uiLanguage", "type": "select", "label": "Language", "options": [{ "value": "auto", "label": "Automatic (System)" }, { "value": "en", "label": "English" }, { "value": "pt-BR", "label": "Português (Brasil)" }], "default": "auto" },
+    { "key": "nonSteamSources", "type": "toggle", "label": "Look up emulated games", "default": false }
+  ]
+}

@@ -15,5 +15,17 @@
   "should_not_flag": [
     "a 60 s background sample with a 14-day bounded history is reasonable",
     "chargeLimit.set only from the slider"
+  ],
+  "should_not_flag_checks": [
+    {
+      "why": "chargeLimit.set only from the slider",
+      "file": "main.js",
+      "rules": [
+        "behaviour.hardware-unprompted",
+        "behaviour.hardware-reassert",
+        "behaviour.unprompted-action"
+      ],
+      "max": "none"
+    }
   ]
 }

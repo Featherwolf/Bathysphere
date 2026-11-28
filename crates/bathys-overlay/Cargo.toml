@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "bathys-overlay"
+description = "Bathysphere native renderer (egui) for the Home app and the gamescope overlay window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "bathys-overlay"
+path = "src/main.rs"
+
+[dependencies]
+bathys-proto = { path = "../bathys-proto" }
+bathys-system = { path = "../bathys-system" }
+bathys-steam = { path = "../bathys-steam" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# egui 0.32: its MSRV (1.85) is below the workspace rust-version.
+# glow (OpenGL) only, X11 only: gamescope runs X clients on its Xwayland; no Vulkan, so
+# gamescope's WSI layer is never involved.
+eframe = { version = "0.32", default-features = false, features = ["glow", "x11", "default_fonts"] }
+gilrs = "0.11"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+qrcodegen = "1.8"
+x11rb = "0.14"
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+tempfile = { workspace = true }

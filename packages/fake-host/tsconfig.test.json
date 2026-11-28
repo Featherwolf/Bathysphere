@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noUnusedLocals": false,
+    "jsx": "react-jsx",
+    "jsxImportSource": "@bathysphere/sdk",
+    "paths": {
+      "@bathysphere/fake-host": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

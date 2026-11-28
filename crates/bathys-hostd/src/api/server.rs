@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! The API component: shared state, the token file, the unix-socket listener and the
+//! background tasks (§8.1). Owner: M4.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use http::HeaderValue;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+use super::auth::{peer_allowed, Sessions};
+use super::doctor::Doctor;
+use super::http::{route, Via};
+use super::overlay::Overlay;
+use super::pairing::Pairing;
+use super::tcp::TcpState;
+use super::tls::LanCert;
+use super::{ApiConfig, ApiServer};
+use crate::ctx::HostCtx;
+use crate::types::ConnId;
+use crate::util::random;
+use crate::{Component, StartError};
+
+/// Largest WebSocket message a client may send (requests are small; 1 MiB like §5.2 lines).
+pub const MAX_CLIENT_MESSAGE_BYTES: usize = 1024 * 1024;
+
+/// How long shutdown waits for the accept loops and sessions.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// A client must send its request headers within this.
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Unpaired LAN WebSocket sessions (they may only send `remote.pair.complete`) open at once.
+/// Anyone on the LAN can open one without a credential, so they get a few of the LAN port's
+/// [`super::tcp::MAX_TCP_CONNECTIONS`] slots, never all of them: paired phones still connect.
+pub const MAX_UNPAIRED_SESSIONS: usize = 4;
+/// An unpaired session is closed after this (a pairing code lives 2 minutes, §8.5; the phone
+/// reconnects with its device token once paired).
+pub const UNPAIRED_SESSION_TTL: Duration = Duration::from_millis(bathys_proto::api::PAIRING_CODE_TTL_MS);
+
+#[derive(Debug)]
+struct Tracked {
+    kill: watch::Sender<bool>,
+    device: Option<String>,
+}
+
+/// What every part of the API shares.
+pub struct ApiState {
+    /// The host context.
+    pub ctx: HostCtx,
+    /// Configuration.
+    pub cfg: ApiConfig,
+    token: RwLock<Option<String>>,
+    /// TCP cookie sessions.
+    pub sessions: Sessions,
+    /// Remote pairing and devices.
+    pub pairing: Pairing,
+    lan_cert: Mutex<Option<LanCert>>,
+    /// The overlay.
+    pub overlay: Arc<Overlay>,
+    /// Doctor runs.
+    pub doctor: Doctor,
+    /// The web UI's `Content-Security-Policy`.
+    pub csp: HeaderValue,
+    conns: Mutex<BTreeMap<ConnId, Tracked>>,
+    /// The TCP listeners.
+    pub tcp: TcpState,
+    /// Slots for unpaired LAN sessions ([`MAX_UNPAIRED_SESSIONS`]).
+    pub unpaired: Arc<tokio::sync::Semaphore>,
+}
+
+impl std::fmt::Debug for ApiState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiState").field("socket", &self.cfg.socket_path).finish_non_exhaustive()
+    }
+}
+
+impl ApiState {
+    /// The run's token (`None` before start).
+    pub fn token(&self) -> Option<String> {
+        self.token.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The LAN certificate, created on first use (§8.5).
+    pub fn lan_cert(&self) -> std::io::Result<LanCert> {
+        let mut c = self.lan_cert.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = c.as_ref() {
+            return Ok(c.clone());
+        }
+        let cert = LanCert::load_or_create(self.ctx.paths())?;
+        *c = Some(cert.clone());
+        Ok(cert)
+    }
+
+    /// Track a WebSocket session so it can be ended (device revoked, listener closed).
+    pub fn track(&self, conn: ConnId, device: Option<String>, kill: watch::Sender<bool>) {
+        self.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(conn, Tracked { kill, device });
+    }
+
+    /// Stop tracking a session.
+    pub fn untrack(&self, conn: ConnId) {
+        self.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&conn);
+    }
+
+    /// A device is revoked or expired: forget its cookie sessions and end its connections.
+    pub fn drop_device(&self, device_id: &str) {
+        self.sessions.revoke_device(device_id);
+        for t in self.conns.lock().unwrap_or_else(|p| p.into_inner()).values() {
+            if t.device.as_deref() == Some(device_id) {
+                let _ = t.kill.send(true);
+            }
+        }
+    }
+}
+
+struct Running {
+    stop: watch::Sender<bool>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// The API server.
+pub struct HostApi {
+    state: Arc<ApiState>,
+    running: Mutex<Option<Running>>,
+}
+
+impl std::fmt::Debug for HostApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostApi").field("socket", &self.state.cfg.socket_path).finish()
+    }
+}
+
+impl HostApi {
+    /// An API server over `ctx`.
+    pub fn new(ctx: HostCtx, config: ApiConfig) -> HostApi {
+        let groups = crate::consent::load_media_groups(ctx.paths());
+        let csp = HeaderValue::from_str(&bathys_proto::api::web_ui_csp(&groups))
+            .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"));
+        let state = ApiState {
+            pairing: Pairing::load(ctx.paths().state_dir.join("remote-devices.json")),
+            overlay: Arc::new(Overlay::new(ctx.clone(), config.overlay.clone())),
+            doctor: Doctor::new(ctx.clone(), config.doctor.clone()),
+            token: RwLock::new(None),
+            sessions: Sessions::default(),
+            lan_cert: Mutex::new(None),
+            csp,
+            conns: Mutex::new(BTreeMap::new()),
+            tcp: TcpState::default(),
+            unpaired: Arc::new(tokio::sync::Semaphore::new(MAX_UNPAIRED_SESSIONS)),
+            cfg: config,
+            ctx,
+        };
+        HostApi { state: Arc::new(state), running: Mutex::new(None) }
+    }
+
+    /// The shared state (tests).
+    pub fn state(&self) -> &Arc<ApiState> {
+        &self.state
+    }
+}
+
+/// Make `path` free for a new socket: nothing there, or a stale socket of ours (nobody accepts
+/// on it) is removed. A live socket means another hostd runs; anything else is refused.
+async fn prepare_socket_path(path: &Path, uid: u32) -> Result<(), StartError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(StartError::Io { what: "the socket path", source }),
+    };
+    let refuse = |message: String| StartError::Component { component: "api", message };
+    if !meta.file_type().is_socket() || meta.uid() != uid {
+        return Err(refuse(format!("{} exists and is not this user's socket; refusing to replace it", path.display())));
+    }
+    if UnixStream::connect(path).await.is_ok() {
+        return Err(refuse(format!("another bathys-hostd is listening on {}", path.display())));
+    }
+    std::fs::remove_file(path).map_err(|source| StartError::Io { what: "the stale socket", source })
+}
+
+/// §2: `run/token`, 32 random bytes as hex, 0600, new each start.
+fn write_token(path: &Path) -> Result<String, StartError> {
+    let token = random::try_hex(bathys_proto::paths::TOKEN_BYTES)
+        .map_err(|source| StartError::Io { what: "the token", source })?;
+    crate::util::fs::write_atomic(path, format!("{token}\n").as_bytes(), bathys_proto::paths::SECRET_FILE_MODE)
+        .map_err(|source| StartError::Io { what: "the token file", source })?;
+    Ok(token)
+}
+
+#[async_trait]
+impl Component for HostApi {
+    async fn start(&self) -> Result<(), StartError> {
+        let st = &self.state;
+        let path = st.cfg.socket_path.clone();
+        if let Some(dir) = path.parent() {
+            crate::util::fs::ensure_private_dir(dir, st.ctx.uid())
+                .map_err(|source| StartError::Io { what: "the run directory", source })?;
+        }
+        prepare_socket_path(&path, st.ctx.uid()).await?;
+        let listener = UnixListener::bind(&path).map_err(|source| StartError::Io { what: "hostd.sock", source })?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(bathys_proto::paths::SECRET_FILE_MODE))
+            .map_err(|source| StartError::Io { what: "hostd.sock", source })?;
+        let token = match write_token(&st.ctx.paths().token_path()) {
+            Ok(t) => t,
+            Err(e) => {
+                drop(listener);
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+        };
+        *st.token.write().unwrap_or_else(|p| p.into_inner()) = Some(token);
+        // Expired device tokens are dropped at start.
+        st.pairing.expire(st.ctx.now_ms());
+        let (stop, stop_rx) = watch::channel(false);
+        let tasks = vec![
+            tokio::spawn(unix_accept_loop(st.clone(), listener, stop_rx.clone())),
+            tokio::spawn(super::tcp::manage(st.clone(), stop_rx.clone())),
+            tokio::spawn(super::pushes::run(st.clone(), stop_rx.clone())),
+            tokio::spawn(st.overlay.clone().run_chord(stop_rx)),
+        ];
+        *self.running.lock().unwrap_or_else(|p| p.into_inner()) = Some(Running { stop, tasks });
+        tracing::info!(socket = %path.display(), "API listening");
+        Ok(())
+    }
+
+    async fn shutdown(&self) {
+        let running = self.running.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(r) = running {
+            let _ = r.stop.send(true);
+            for t in r.tasks {
+                let abort = t.abort_handle();
+                if tokio::time::timeout(SHUTDOWN_WAIT, t).await.is_err() {
+                    tracing::warn!("an API task did not stop in time");
+                    abort.abort();
+                }
+            }
+        }
+        self.state.overlay.shutdown();
+        let _ = std::fs::remove_file(&self.state.cfg.socket_path);
+        let _ = std::fs::remove_file(self.state.ctx.paths().token_path());
+    }
+}
+
+#[async_trait]
+impl ApiServer for HostApi {
+    fn socket_path(&self) -> PathBuf {
+        self.state.cfg.socket_path.clone()
+    }
+
+    fn tcp_bound(&self) -> bool {
+        self.state.tcp.loopback().is_some()
+    }
+
+    fn loopback_addr(&self) -> Option<std::net::SocketAddr> {
+        self.state.tcp.loopback()
+    }
+
+    fn lan_addr(&self) -> Option<std::net::SocketAddr> {
+        self.state.tcp.lan()
+    }
+}
+
+async fn unix_accept_loop(state: Arc<ApiState>, listener: UnixListener, mut stop: watch::Receiver<bool>) {
+    let mut conns = JoinSet::new();
+    loop {
+        tokio::select! {
+            r = listener.accept() => match r {
+                Ok((stream, _)) => {
+                    // §8.1: peer credentials must match hostd's uid; anything else is dropped
+                    // before a byte is read.
+                    match stream.peer_cred() {
+                        Ok(c) if peer_allowed(c.uid(), state.ctx.uid()) => {
+                            let via = Via::Unix { uid: c.uid(), pid: c.pid() };
+                            conns.spawn(serve_http(state.clone(), stream, via, stop.clone()));
+                        }
+                        Ok(c) => tracing::warn!(peer_uid = c.uid(), "refused a unix-socket client of another uid"),
+                        Err(e) => tracing::warn!(error = %e, "refused a unix-socket client without peer credentials"),
+                    }
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "accept failed");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
+            Some(_) = conns.join_next(), if !conns.is_empty() => {}
+            _ = stop.changed() => break,
+        }
+    }
+    drop(listener);
+    let _ = tokio::time::timeout(SHUTDOWN_WAIT, async { while conns.join_next().await.is_some() {} }).await;
+    conns.abort_all();
+}
+
+/// Serve HTTP/1.1 (with the WebSocket upgrade) on one accepted connection until it ends or
+/// `stop` fires.
+pub(super) async fn serve_http<I>(state: Arc<ApiState>, io: I, via: Via, stop: watch::Receiver<bool>)
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let svc_stop = stop.clone();
+    let service = service_fn(move |req: hyper::Request<Incoming>| {
+        let state = state.clone();
+        let via = via.clone();
+        let stop = svc_stop.clone();
+        async move { Ok::<_, Infallible>(route(state, via, stop, req).await) }
+    });
+    let conn = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_READ_TIMEOUT)
+        .max_buf_size(64 * 1024)
+        .serve_connection(TokioIo::new(io), service)
+        .with_upgrades();
+    let mut stop = stop;
+    tokio::select! {
+        r = conn => if let Err(e) = r { tracing::debug!(error = %e, "API connection ended with an error") },
+        _ = stop.changed() => {}
+    }
+}

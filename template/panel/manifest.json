@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "description": "{{description}}",
+  "authors": ["{{author}}"],
+  "license": "BSD-3-Clause",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["utilities"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "{{name}}", "icon": "assets/icon.png" }],
+    "commands": [{ "id": "reset", "title": "Reset the press count" }]
+  },
+  "permissions": ["storage", "notifications"],
+  "settings": [
+    { "key": "greeting", "type": "text", "label": "Greeting", "default": "Hello" },
+    { "key": "step", "type": "slider", "label": "Count per press", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "key": "celebrate", "type": "toggle", "label": "Celebrate every 10 presses", "default": true }
+  ]
+}

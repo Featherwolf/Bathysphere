@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "description": "{{description}}",
+  "authors": ["{{author}}"],
+  "license": "MIT",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["utilities"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "{{name}}", "icon": "assets/icon.png" }],
+    "commands": [{ "id": "reset", "title": "Reset the counter" }]
+  },
+  "permissions": ["storage", "notifications"],
+  "settings": [
+    { "key": "step", "type": "slider", "label": "Step", "min": 1, "max": 10, "step": 1, "default": 1 }
+  ]
+}

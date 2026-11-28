@@ -1,0 +1,13 @@
+Bathysphere web UI (apps/web)
+Copyright (c) 2026 Featherwolf. Licensed under the GNU General Public License, version 2 or (at
+your option) any later version (LICENSES/GPL-2.0-or-later.txt).
+
+The built bundle (dist/app/main.js) includes @bathysphere/renderer (MIT, packages/renderer), which
+contains code adapted from EnhancedGV (https://github.com/Featherwolf/EnhancedGV), used under the
+BSD 3-Clause License. The build writes both notices in full to dist/app/NOTICE.txt, which hostd
+serves with the page; packages/renderer/NOTICE lists what was adapted. The web UI's own sources
+adapt no EnhancedGV code.
+
+EnhancedGV
+Copyright (c) 2026, Featherwolf
+BSD 3-Clause License (LICENSES/BSD-3-Clause.txt)

@@ -149,7 +149,7 @@ export function renderReport(input: ReportInput): string {
       const used = p.used ? `yes (${ev})` : p.onlyInDeadCode ? `no (only in dead code: ${p.evidence.slice(0, 2).map((e) => link(input, e.file, e.line)).join(", ")})` : "**no**";
       const lj = llm?.permissions.find((x) => x.permission === p.permission);
       const just = lj ? `${lj.justified ? "yes" : "**no**"}: ${md(lj.reason, 160)}` : llm ? "(not assessed)" : "-";
-      out.push(`| \`${p.permission}\` | ${p.declared ? "yes" : "**no**"} | ${used} | ${just} | ${(PERMISSION_METHODS[p.permission] ?? []).join(", ")} | ${p.layer} |`);
+      out.push(`| \`${p.permission}\` | ${p.declared ? "yes" : "**no**"} | ${used} | ${just} | ${(PERMISSION_METHODS[p.permission] ?? []).join(", ") || "(widens other calls)"} | ${p.layer} |`);
     }
   }
   for (const lp of llm?.permissions ?? []) {
@@ -160,13 +160,22 @@ export function renderReport(input: ReportInput): string {
   // ---- network
   out.push("## Network hosts");
   out.push("");
-  if (!check.network.length) out.push("No network hosts declared or referenced. Nothing can leave the device over the network.");
-  else {
+  const media = m.media ?? { images: [], video: [], hosts: [] };
+  const groups = [...new Set([...media.images, ...media.video].filter((g) => g.startsWith("@")))];
+  const contacted = m.contactedHosts ?? m.network;
+  if (contacted.length || groups.length) {
+    out.push(`Can contact these servers (shown at consent): ${[...contacted.map((h) => `\`${md(h)}\``), ...groups.map((g) => `\`${md(g)}\` (Valve's media hosts, images${media.video.includes(g) ? " and video" : ""} only)`)].join(", ")}.`);
+    const gated = (m.networkEntries ?? []).filter((e) => e.when);
+    if (gated.length) out.push(`Gated by a toggle (EPERM while off): ${gated.map((e) => `\`${md(e.host)}\` (setting \`${md(e.when)}\`)`).join(", ")}.`);
+    out.push("");
+  }
+  if (!check.network.length && !groups.length) out.push("No network or media hosts declared or referenced. Nothing can leave the device over the network.");
+  else if (check.network.length) {
     out.push("| host | declared | net.fetch sites | other references | notes |");
     out.push("|---|---|---|---|---|");
     for (const h of check.network) {
       const fetches = h.referenced.filter((r) => r.context === "fetch").slice(0, 4).map((r) => link(input, r.file, r.line)).join(", ") || "-";
-      const other = h.referenced.filter((r) => r.context !== "fetch").slice(0, 4).map((r) => `${link(input, r.file, r.line)}${r.context === "doc" ? " (doc/comment)" : ""}`).join(", ") || "-";
+      const other = h.referenced.filter((r) => r.context !== "fetch").slice(0, 4).map((r) => `${link(input, r.file, r.line)}${r.context === "doc" ? " (doc/comment)" : r.context === "media" ? " (remote media)" : ""}`).join(", ") || "-";
       out.push(`| \`${md(h.host, 120)}\` | ${h.declared ? "yes" : "**no**"} | ${fetches} | ${other} | ${md(h.notes.join("; "))} |`);
     }
   }
@@ -193,6 +202,7 @@ export function renderReport(input: ReportInput): string {
     out.push(`- permissions added: ${d.addedPermissions.length ? d.addedPermissions.map((p) => `**\`${md(p)}\`**${d.changelogMentions[p] ? " (in changelog)" : " (not in changelog)"}`).join(", ") : "none"}; removed: ${lst(d.removedPermissions)}`);
     out.push(`- network hosts added: ${d.addedHosts.length ? d.addedHosts.map((h) => `**\`${md(h)}\`**${d.changelogMentions[h] ? " (in changelog)" : " (not in changelog)"}`).join(", ") : "none"}; removed: ${lst(d.removedHosts)}`);
     out.push(`- contributions added: ${lst(d.addedContributions)}; removed: ${lst(d.removedContributions)}`);
+    if (d.changedConsentFields?.length) out.push(`- consent fields changed (new consent needed): ${lst(d.changedConsentFields)}`);
     if (d.robustnessChange) out.push(`- robustness: ${md(d.robustnessChange)}`);
     if (d.backgroundChange) out.push(`- background: ${md(d.backgroundChange)}`);
     out.push("", "| file | change | lines added | lines removed |", "|---|---|---|---|");
@@ -285,7 +295,7 @@ export function renderReport(input: ReportInput): string {
   out.push(`- tool: ${check.tool.name} ${check.tool.version}; checked ${check.generatedAt}`);
   out.push(`- input: ${md(check.input.kind)}${check.input.sha256 ? ` sha256 \`${check.input.sha256}\`` : ""}; content sha256 \`${check.input.contentSha256}\`${check.previous?.sha256 ? `; previous sha256 \`${check.previous.sha256}\`` : ""}`);
   out.push(`- files: ${check.stats.files}, ${check.stats.bytes} bytes, ${check.stats.codeLines} code lines; main.js parsed: ${check.stats.parsedJs}${check.stats.skipped.length ? `; skipped: ${check.stats.skipped.map((s) => md(s)).join(", ")}` : ""}`);
-  out.push(`- manifest schema: ${check.manifest.schemaChecked ? "checked against schemas/manifest.schema.json" : "built-in §3.2 rules only (no schema file found)"}`);
+  out.push(`- manifest schema: ${check.manifest.schemaChecked ? "checked against schemas/manifest.schema.json" : "built-in §3.2 rules only (no schema file found)"}; bathys-proto (wasm): ${check.manifest.protoChecked === true ? "accepts it" : check.manifest.protoChecked === false ? "**refuses it**" : "not available (built-in rules only)"}`);
   if (input.bundle) out.push(`- LLM bundle: ${input.bundle.chars} chars, sha256 \`${input.bundle.sha256}\`, nonce \`${input.bundle.nonce}\`${input.bundle.truncated ? ", **truncated**" : ""}`);
   if (llm) {
     const stage = (name: string, s: LlmResult["review"]) => `- ${name}: ${s.status}${s.model ? ` on ${md(s.model)}` : ""}${s.fallbackUsed ? " (served by a fallback model after a refusal)" : ""}${s.detail ? `: ${md(s.detail, 300)}` : ""}${s.usage ? `; tokens in ${s.usage.inputTokens} (cache read ${s.usage.cacheReadTokens}, write ${s.usage.cacheWriteTokens}), out ${s.usage.outputTokens}` : ""}${s.requestId ? `; request ${md(s.requestId)}` : ""}`;
@@ -307,16 +317,20 @@ function countBy(xs: string[]): Record<string, number> {
 
 export function sandboxPrevents(c: CheckReport): string[] {
   const perms = new Set(c.manifest.permissions);
+  const m = c.manifest;
+  const scoped = [...(m.homeRead ?? []), ...(m.systemRead ?? [])];
   const out = [
-    "reading or writing files outside the plugin's own data (Steam credentials, SSH keys, other plugins, persistence in autostart/systemd): the plugin has no filesystem (wasm + bwrap + Landlock)",
-    "running programs, opening sockets or reaching local services: seccomp and the wasm runtime have no process or socket access",
-    "loading code that was not reviewed: eval, the Function constructor and dynamic import are disabled, and main.js has no module loader",
-    "injecting HTML or script into Steam, reading Steam's UI, or loading remote images/tracking pixels: the UI is a declarative tree the host draws, images are asset: or data: only",
-    `using any broker method without its permission: calls outside ${perms.size ? [...perms].map((p) => `\`${p}\``).join(", ") : "the always-allowed set"} fail with EPERM, and an update that adds permissions or hosts needs new consent`,
+    `reading or writing files outside the plugin's own data (Steam credentials, SSH keys, other plugins, persistence in autostart/systemd): the plugin has no filesystem of its own (wasm + bwrap + Landlock)${scoped.length ? `; the only other files it can read are the declared ${scoped.map((p) => `\`${md(p)}\``).join(", ")}` : ""}`,
+    "running programs, opening sockets or reaching local services: seccomp and the wasm runtime have no process or socket access; instruction cards are only shown, never run",
+    "loading code that was not reviewed: eval, the Function constructor and dynamic import are disabled, and the runtime has no module loader",
+    `injecting HTML or script into Steam or reading Steam's UI: the UI is a declarative tree the host draws${(m.media?.images.length ?? 0) || (m.media?.video.length ?? 0) ? "; remote images and video come only from the declared media hosts, fetched and re-encoded by hostd" : "; with no media hosts declared, images are asset: or data: only"}`,
+    `using any broker method without its permission: calls outside ${perms.size ? [...perms].map((p) => `\`${p}\``).join(", ") : "the always-allowed set"} fail with EPERM, and an update that adds permissions or changes a consent field needs new consent`,
   ];
-  if (c.manifest.network.length) out.push(`network traffic anywhere except https://${c.manifest.network.map((h) => `\`${md(h)}\``).join(", https://")} on port 443 to public IPs (no subdomains, no redirects, no cookies)`);
-  else out.push("sending anything over the network: no hosts are declared, so net.fetch always fails");
-  if (perms.has("system.performance") || perms.has("system.battery")) out.push("hardware settings outside the device's limits (TDP/GPU/charge limits are clamped to what steamos-manager allows)");
+  const hosts = m.contactedHosts ?? m.network;
+  if (hosts.length) out.push(`network traffic anywhere except https://${hosts.map((h) => `\`${md(h)}\``).join(", https://")} on port 443 to public IPs (no subdomains, no redirects, no cookies)`);
+  else out.push("sending anything with net.fetch: no network or media hosts are declared, so net.fetch always fails");
+  if (perms.has("system.performance") || perms.has("system.battery") || perms.has("system.power.advanced") || perms.has("system.fan")) out.push("hardware settings outside the backend's ranges (out-of-range values are refused with EINVAL, never clamped), sets without an open surface of the plugin, and the first non-default fan mode or charge behaviour without the host's own confirmation");
+  if (perms.has("steam.apps.launchOptions")) out.push("writing launch options other than the declared variables and arguments, or values outside their regex and [A-Za-z0-9_.,:=+@^-]");
   if (perms.has("notifications")) out.push("toast floods (rate-limited to 1/s and 10/min)");
   out.push("busy-looping forever (the runtime traps after 2 s without yielding) and unbounded memory use (wasm memory cap)");
   return out;
@@ -324,25 +338,32 @@ export function sandboxPrevents(c: CheckReport): string[] {
 
 export function reviewMustCatch(c: CheckReport): string[] {
   const perms = new Set(c.manifest.permissions);
-  const hosts = c.manifest.network.map((h) => `\`${md(h)}\``).join(", ");
+  const m = c.manifest;
+  const contacted = m.contactedHosts ?? m.network;
+  const hosts = contacted.map((h) => `\`${md(h)}\``).join(", ");
   const out: string[] = [];
-  if (c.manifest.network.length) {
-    const can = [perms.has("steam.user.read") ? "the SteamID and persona (linking them to network traffic identifies the user)" : "", perms.has("steam.apps.read") ? "the whole game library and playtime" : "", perms.has("system.info") ? "device details" : "", perms.has("secrets") ? "stored secrets" : "", perms.has("files.plugin") ? "its files" : ""].filter(Boolean);
-    out.push(`what is sent to ${hosts}, and whether the README and UI say so truthfully${can.length ? ` (this plugin can read ${can.join("; ")})` : ""}`);
-    out.push(`whether responses from ${hosts} can steer behaviour after approval (remote config switching features, values passed into privileged calls)`);
+  if (contacted.length) {
+    const can = [perms.has("steam.user.read") ? "the SteamID and persona (linking them to network traffic identifies the user)" : "", perms.has("steam.apps.read") ? "the whole game library and playtime" : "", perms.has("system.info") ? "device details" : "", perms.has("secrets") ? "stored secrets" : "", perms.has("files.plugin") ? "its files" : "",
+      perms.has("steam.apps.launchOptions") ? "every game's launch options" : "", perms.has("steam.shortcuts.read") ? "non-Steam shortcut command lines" : "", perms.has("session.env.read") ? "environment variables" : "", perms.has("fs.home.read") || perms.has("fs.system.read") ? "the declared home/system files" : "", perms.has("steam.gamefiles.read") ? "game files" : ""].filter(Boolean);
+    out.push(`what is sent to ${hosts} (with net.fetch or in remote image URLs), and whether the README and UI say so truthfully${can.length ? ` (this plugin can read ${can.join("; ")})` : ""}`);
+    out.push(`whether responses from ${hosts} can steer behaviour after approval (remote config switching features, values passed into privileged calls, copyable commands, URLs to open)`);
   }
-  if (perms.has("system.performance") || perms.has("system.battery")) out.push("hidden or remote-driven TDP/GPU/charge-limit changes (within device limits they can still drain the battery or throttle games)");
+  if (perms.has("system.performance") || perms.has("system.battery") || perms.has("system.power.advanced") || perms.has("system.fan")) out.push("hidden or remote-driven hardware changes (TDP, GPU, fan, CPU limits, charge behaviour; within the backend's ranges they can still drain the battery, run hot or throttle games)");
+  if (perms.has("system.profiles")) out.push("which automatic hardware rules the plugin installs with system.profiles, and when they apply");
+  if (perms.has("steam.apps.launchOptions")) out.push("which launch variables and arguments the plugin sets, for which games, and why (WINEDLLOVERRIDES and DXVK_CONFIG decide what games load)");
+  if ((m.instructions ?? []).length) out.push("the \"Run this yourself\" instruction cards: root commands, steps that download or run code, and download URLs without sha256");
   if (perms.has("steam.apps.launch")) out.push("game launches that are not a direct result of a user action");
   if (perms.has("clipboard.write")) out.push("clipboard content the user did not ask for (swapped links, phishing URLs)");
+  if (perms.has("ui.openUrl")) out.push("which URLs the plugin offers to open and whether a server chooses them");
   if (perms.has("notifications")) out.push("scam, lure or impersonating text in toasts");
   if (perms.has("secrets")) out.push("where stored secrets go (only to the service they belong to)");
   if (perms.has("steam.artwork")) out.push("what artwork is written (offensive or misleading images replace the user's library art)");
   if (perms.has("steam.shim")) out.push("which Steam client methods it calls through the L2 contract, and why");
-  out.push("credential or Steam Guard prompts and other deceptive UI (labels that do not match what a control does)");
+  out.push("credential or Steam Guard prompts and other deceptive UI (labels that do not match what a control or an X/Y action does)");
   out.push("dormant behaviour: fixed dates, usage counters or flags that keep code paths inactive during review");
   out.push("obfuscated strings, encoded blobs and minified code that make the above hard to see");
   out.push("battery and storage abuse: fast polling, unbounded history, background work without need");
-  out.push("permissions or hosts requested but not needed, and licence/provenance problems");
-  if (c.diff) out.push("for this update: whether each change matches the CHANGELOG, and whether new permissions or hosts are justified");
+  out.push("permissions, hosts, events or scoped reads requested but not needed, and licence/provenance problems");
+  if (c.diff) out.push("for this update: whether each change matches the CHANGELOG, and whether new permissions, hosts or consent fields are justified");
   return out;
 }

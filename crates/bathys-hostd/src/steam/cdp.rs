@@ -1,0 +1,1109 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! The real [`ShimLink`]: the shim injected into Steam's `SharedJSContext` over CDP (§4 "Shim",
+//! §7.1). Only `Runtime` methods are used, and `Runtime.evaluate` only for the shim bundles.
+//!
+//! Every [`super::SteamTiming::cdp_poll`] (2 s) and whenever something changed, the link:
+//! 1. stays disconnected while `layers.l2` is not switched on (setting off, or safe mode), the
+//!    port is 0, or `shim.js` is not installed;
+//! 2. checks the DevTools listener ([`super::listener`]): a socket another uid or another program
+//!    owns is `foreign` and never connected to;
+//! 3. lists `/json` and picks the target by the §7.1 rule (`page`, title `SharedJSContext`,
+//!    origin exactly `https://steamloopback.host`, exactly one match), checking the remembered
+//!    id and origin again before each re-injection;
+//! 4. once per listener (Steam start), opens a DevTools WebSocket with
+//!    `Origin: http://example.invalid` and closes it at once (`cdp.originCheck`);
+//! 5. while injected, probes the handler object with `Runtime.getProperties`: a reload or a
+//!    destroyed execution context makes the `objectId` dead, and the shim is injected again with
+//!    a new binding name and nonce, `Runtime.removeBinding` of the previous name first.
+//!
+//! Injection: `Runtime.addBinding {name}`, then `Runtime.evaluate` of `shim.js` with
+//! `returnByValue: false`. `shim.js` (packages/shim, `dist/shim.meta.json`) is one classic-script
+//! expression with two string placeholders, [`PLACEHOLDER_BINDING`] and [`PLACEHOLDER_NONCE`],
+//! each exactly once; hostd replaces them with the JSON strings of the injection's binding name
+//! and nonce (a bundle with another count is refused) and keeps the `objectId` of the handler
+//! object it evaluates to (the shim copies the binding into its closure and deletes the global;
+//! nothing stays on `window`). `shim-l3.js` is evaluated later the same way, with the nonce
+//! (shim-l3 attaches to the live shim through a nonce-checked page event), the L3 boot object
+//! ([`PLACEHOLDER_L3_BOOT`]: the matching data pack and the build) and, if present, the binding
+//! name embedded.
+//!
+//! Shim → host payloads arrive as `Runtime.bindingCalled` and are untrusted: a wrong binding
+//! name, a wrong nonce, another execution context than the one of the injection's first valid
+//! `hello`, or invalid JSON is dropped and counted (`cdp.dropped`); after 100 drops in 10 s from
+//! one context, that context is ignored until the next injection. Host → shim messages go
+//! through one ordered queue per injection as `Runtime.callFunctionOn {objectId,
+//! functionDeclaration: "function(m){this.receive(m)}", arguments: [{value: "<json>"}]}`, within
+//! the §7.1 size limits.
+//!
+//! The link reports an injection's end with whether it came within 60 s of the injection
+//! (`early`, for the §4 crash breaker), unless hostd itself restarted Steam.
+
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{json, Map, Value};
+use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use bathys_proto::api::{CdpBind, CdpHealth, Push};
+use bathys_proto::rpc::{ErrorCode, RpcError};
+use bathys_proto::shim::{
+    self as shimproto, decode_binding_payload, host_message_limit, op_names, push_names, select_target, CdpTarget,
+    HelloParams, HelloResult, ShimContract, ShimResultParams, DROP_LIMIT, DROP_WINDOW_MS, RECEIVE_FUNCTION,
+};
+use bathys_steam::cdp::{CdpEndpoint, CdpEvent, CdpSession, EvaluateOptions};
+
+use crate::clients::ClientSink;
+use crate::ctx::HostCtx;
+use crate::steam::listener;
+use crate::steam::shim::{ShimLink, ShimRequest};
+use crate::steam::ListenerPolicy;
+use crate::types::{internal, not_supported, rpc_err, ConnId, Endpoint, Layer, RpcResult};
+
+/// The Origin hostd sends once per Steam start to see whether Steam refuses foreign origins.
+pub const PROBE_ORIGIN: &str = "http://example.invalid";
+
+/// Host → shim messages queued per injection before pushes are refused.
+const QUEUE: usize = 512;
+
+/// The largest bundle hostd evaluates.
+const MAX_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Link settings.
+#[derive(Debug, Clone)]
+pub struct CdpLinkConfig {
+    /// DevTools host (`127.0.0.1`).
+    pub host: String,
+    /// DevTools port (§4: 8080; 0 disables the link).
+    pub port: u16,
+    /// Listener ownership rules.
+    pub listener: ListenerPolicy,
+    /// `shim.js`.
+    pub shim_js: PathBuf,
+    /// Poll interval (§4: 2 s).
+    pub poll: Duration,
+    /// Timeout of one DevTools exchange.
+    pub request_timeout: Duration,
+    /// How long the shim may take to say `hello`.
+    pub hello_timeout: Duration,
+    /// An injection lost this soon counts towards the crash breaker (§4: 60 s).
+    pub early: Duration,
+}
+
+/// Why an injection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostReason {
+    /// The target reloaded or its execution context was destroyed (the handler is dead), or the
+    /// target was replaced.
+    Reload,
+    /// Steam's DevTools endpoint went away (Steam exited).
+    SteamExit,
+    /// The shim never said `hello`.
+    NoHello,
+    /// hostd turned the link off (setting, safe mode, shutdown, listener ownership).
+    Disabled,
+}
+
+/// One injection as the service sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InjectionInfo {
+    /// Injection counter (new binding name and nonce each time).
+    pub n: u64,
+    /// The renderer connection registered for it.
+    pub conn: ConnId,
+}
+
+/// What the link tells the service.
+#[async_trait]
+pub trait LinkEvents: Send + Sync {
+    /// A shim request of the current injection (any op but `hello` and `shim.result`, params
+    /// already checked with `bathys_proto::shim::normalize_op_params`). The value or error is
+    /// sent back when the request had an id.
+    async fn on_request(&self, inj: InjectionInfo, op: &str, p: Value) -> RpcResult<Value>;
+    /// The shim said `hello` in this injection.
+    async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
+    /// The injection is gone (`early`: within the breaker window of the injection and not
+    /// caused by a restart hostd made).
+    async fn on_lost(&self, inj: InjectionInfo, early: bool, reason: LostReason);
+    /// Something in `health.cdp` or the link status changed.
+    fn on_status(&self);
+}
+
+/// The link's coarse state (for L2 health).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkStatus {
+    /// Not trying (L2 off, port 0).
+    Disabled,
+    /// `shim.js` is not installed.
+    NoBundle,
+    /// Nothing listens on the DevTools port.
+    Closed,
+    /// The listener is not Steam's.
+    Foreign,
+    /// `/json` did not answer.
+    Unreachable,
+    /// No unique `SharedJSContext` target (`matches` found).
+    NoTarget {
+        /// How many targets matched.
+        matches: usize,
+    },
+    /// Injected; waiting for `hello`.
+    WaitingHello,
+    /// The shim said hello.
+    Ready,
+    /// The injection failed.
+    Failed(String),
+}
+
+struct Outgoing {
+    json: String,
+    done: Option<oneshot::Sender<bool>>,
+}
+
+struct Injection {
+    n: u64,
+    target_id: String,
+    session: CdpSession,
+    binding: String,
+    nonce: String,
+    handler: String,
+    context: Option<i64>,
+    hello: Option<HelloParams>,
+    conn: ConnId,
+    injected_at: Instant,
+    out: mpsc::Sender<Outgoing>,
+    tasks: Vec<JoinHandle<()>>,
+    drops: HashMap<i64, VecDeque<Instant>>,
+    paused: HashSet<i64>,
+}
+
+impl Injection {
+    fn info(&self) -> InjectionInfo {
+        InjectionInfo { n: self.n, conn: self.conn }
+    }
+}
+
+struct State {
+    status: LinkStatus,
+    inj: Option<Injection>,
+    pending: HashMap<u64, oneshot::Sender<RpcResult<Value>>>,
+    next_id: u64,
+    injections: u64,
+    dropped: u64,
+    bind: CdpBind,
+    origin_check: Option<bool>,
+    origin_checked: Option<BTreeSet<u64>>,
+    owners: Option<(BTreeSet<u64>, BTreeSet<u32>)>,
+    other_clients: Vec<String>,
+    polls: u64,
+    prev_binding: Option<String>,
+    expect_exit_until: Option<Instant>,
+}
+
+struct Inner {
+    cfg: CdpLinkConfig,
+    ctx: HostCtx,
+    events: OnceLock<Weak<dyn LinkEvents>>,
+    state: Mutex<State>,
+    kick: Notify,
+    task: Mutex<Option<JoinHandle<()>>>,
+    /// Serialises checks (the poll task and an explicit `check_now`).
+    checking: tokio::sync::Mutex<()>,
+}
+
+/// The CDP shim link.
+#[derive(Clone)]
+pub struct CdpLink {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for CdpLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CdpLink").field("port", &self.inner.cfg.port).finish_non_exhaustive()
+    }
+}
+
+fn lock(m: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn random_hex(n: usize) -> RpcResult<String> {
+    crate::util::random::try_hex(n).map_err(|_| internal("the OS random source is unavailable"))
+}
+
+/// Is a DevTools error the "handler is dead" kind (reload, destroyed context)?
+/// Is `ws` the DevTools WebSocket of target `id` on the listener hostd checked (`ws://<host>:<port>
+/// /devtools/page/<id>`)? The URL comes from the `/json` listing: hostd connects (and runs the
+/// Origin probe) only to the listener whose owner it verified, never to an address a listing
+/// names.
+pub fn debugger_url_ok(ws: &str, host: &str, port: u16, id: &str) -> bool {
+    !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && ws == format!("ws://{host}:{port}/devtools/page/{id}")
+}
+
+fn dead_object(e: &bathys_steam::cdp::CdpError) -> bool {
+    match e {
+        bathys_steam::cdp::CdpError::Protocol { message, .. } => {
+            let m = message.to_ascii_lowercase();
+            m.contains("cannot find context")
+                || m.contains("could not find object")
+                || m.contains("context was destroyed")
+        }
+        bathys_steam::cdp::CdpError::Disconnected => true,
+        _ => false,
+    }
+}
+
+impl CdpLink {
+    /// A link (not started).
+    pub fn new(ctx: HostCtx, cfg: CdpLinkConfig) -> CdpLink {
+        CdpLink {
+            inner: Arc::new(Inner {
+                cfg,
+                ctx,
+                events: OnceLock::new(),
+                state: Mutex::new(State {
+                    status: LinkStatus::Disabled,
+                    inj: None,
+                    pending: HashMap::new(),
+                    next_id: 1,
+                    injections: 0,
+                    dropped: 0,
+                    bind: CdpBind::Unknown,
+                    origin_check: None,
+                    origin_checked: None,
+                    owners: None,
+                    other_clients: Vec::new(),
+                    polls: 0,
+                    prev_binding: None,
+                    expect_exit_until: None,
+                }),
+                kick: Notify::new(),
+                task: Mutex::new(None),
+                checking: tokio::sync::Mutex::new(()),
+            }),
+        }
+    }
+
+    /// Set the service that receives the link's events (once).
+    pub fn set_events(&self, events: Weak<dyn LinkEvents>) {
+        let _ = self.inner.events.set(events);
+    }
+
+    /// Start the poll loop.
+    pub fn start(&self) {
+        let inner = self.inner.clone();
+        let task = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(inner.cfg.poll);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    () = inner.kick.notified() => {}
+                    _ = inner.ctx.shutdown_requested() => break,
+                }
+                Inner::check(&inner).await;
+            }
+        });
+        if let Some(old) = self.inner.task.lock().unwrap_or_else(|p| p.into_inner()).replace(task) {
+            old.abort();
+        }
+    }
+
+    /// Check now instead of at the next poll.
+    pub fn check_now(&self) {
+        self.inner.kick.notify_one();
+    }
+
+    /// Run one check and wait for it (tests, start).
+    pub async fn check_once(&self) {
+        Inner::check(&self.inner).await;
+    }
+
+    /// Stop: end the injection (pending requests fail) and the loop.
+    pub async fn stop(&self) {
+        if let Some(t) = self.inner.task.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            t.abort();
+        }
+        Inner::teardown(&self.inner, LostReason::Disabled).await;
+    }
+
+    /// hostd is about to restart Steam: the next loss is not an early failure (§4 breaker).
+    pub fn expect_steam_exit(&self, within: Duration) {
+        lock(&self.inner.state).expect_exit_until = Some(Instant::now() + within);
+    }
+
+    /// The link status.
+    pub fn status(&self) -> LinkStatus {
+        lock(&self.inner.state).status.clone()
+    }
+
+    /// The current injection, once it said hello.
+    pub fn ready_injection(&self) -> Option<InjectionInfo> {
+        let st = lock(&self.inner.state);
+        st.inj.as_ref().filter(|i| i.hello.is_some()).map(Injection::info)
+    }
+
+    /// The `hello` of the current injection.
+    pub fn hello(&self) -> Option<HelloParams> {
+        lock(&self.inner.state).inj.as_ref().and_then(|i| i.hello.clone())
+    }
+
+    /// Load shim-l3 into injection `n`: `l3` is the bundle text, `boot` the L3 boot object (data
+    /// only: the data pack and the build).
+    pub async fn load_l3(&self, n: u64, l3: &str, boot: &Value) -> RpcResult<()> {
+        let (session, binding, nonce) = {
+            let st = lock(&self.inner.state);
+            let i =
+                st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).ok_or_else(|| not_supported("the shim"))?;
+            (i.session.clone(), i.binding.clone(), i.nonce.clone())
+        };
+        let src = l3_source(l3, &binding, &nonce, boot)?;
+        let t = self.inner.cfg.request_timeout;
+        let opts =
+            EvaluateOptions { await_promise: false, return_by_value: true, user_gesture: false, timeout: Some(t) };
+        session.evaluate_raw(&src, &opts).await.map_err(|e| cdp_err("shim-l3", &e))?;
+        Ok(())
+    }
+}
+
+fn cdp_err(what: &str, e: &bathys_steam::cdp::CdpError) -> RpcError {
+    match e {
+        bathys_steam::cdp::CdpError::Timeout(_) => {
+            rpc_err(ErrorCode::Etimedout, format!("{what}: Steam did not answer"))
+        }
+        bathys_steam::cdp::CdpError::Exception(_) => internal(format!("{what} threw while loading")),
+        other => internal(format!("{what}: {other}")),
+    }
+}
+
+/// The binding-name placeholder of the shim bundles (a JSON string literal, exactly once).
+pub const PLACEHOLDER_BINDING: &str = "\"__BATHYS_SHIM_BINDING__\"";
+/// The nonce placeholder (a JSON string literal, exactly once).
+pub const PLACEHOLDER_NONCE: &str = "\"__BATHYS_SHIM_NONCE__\"";
+/// shim-l3's boot-object placeholder (a JSON string literal, exactly once), replaced by
+/// `{clstamp, bundler, pack}` as JSON.
+pub const PLACEHOLDER_L3_BOOT: &str = "\"__BATHYS_L3_BOOT__\"";
+
+fn replace_once(text: &str, placeholder: &str, value: &str, required: bool, what: &str) -> RpcResult<String> {
+    match text.matches(placeholder).count() {
+        1 => Ok(text.replacen(placeholder, value, 1)),
+        0 if !required => Ok(text.to_owned()),
+        _ => Err(internal(format!("{what} is not a Bathysphere bundle (placeholder count)"))),
+    }
+}
+
+fn js_string(s: &str) -> String {
+    Value::String(s.to_owned()).to_string()
+}
+
+/// The `Runtime.evaluate` text of an injection: `shim.js` with the binding name and nonce in
+/// place of its placeholders (each must occur exactly once).
+pub fn injection_source(bundle: &str, binding: &str, nonce: &str) -> RpcResult<String> {
+    let s = replace_once(bundle, PLACEHOLDER_BINDING, &js_string(binding), true, "shim.js")?;
+    replace_once(&s, PLACEHOLDER_NONCE, &js_string(nonce), true, "shim.js")
+}
+
+/// The `Runtime.evaluate` text of shim-l3: the nonce and the boot object in place of their
+/// placeholders (exactly once each), the binding name where the bundle has one.
+pub fn l3_source(bundle: &str, binding: &str, nonce: &str, boot: &Value) -> RpcResult<String> {
+    let s = replace_once(bundle, PLACEHOLDER_NONCE, &js_string(nonce), true, "shim-l3.js")?;
+    let s = replace_once(&s, PLACEHOLDER_L3_BOOT, &boot.to_string(), true, "shim-l3.js")?;
+    replace_once(&s, PLACEHOLDER_BINDING, &js_string(binding), false, "shim-l3.js")
+}
+
+fn response_json(id: u64, r: &RpcResult<Value>) -> String {
+    let mut m = Map::new();
+    m.insert("id".into(), id.into());
+    match r {
+        Ok(v) => {
+            m.insert("ok".into(), true.into());
+            m.insert("v".into(), v.clone());
+        }
+        Err(e) => {
+            m.insert("ok".into(), false.into());
+            m.insert("e".into(), json!({"code": e.code.as_str(), "message": e.message}));
+        }
+    }
+    Value::Object(m).to_string()
+}
+
+impl Inner {
+    fn events(&self) -> Option<Arc<dyn LinkEvents>> {
+        self.events.get().and_then(Weak::upgrade)
+    }
+
+    fn set_status(&self, s: LinkStatus) {
+        let changed = {
+            let mut st = lock(&self.state);
+            let changed = st.status != s;
+            st.status = s;
+            changed
+        };
+        if changed {
+            if let Some(ev) = self.events() {
+                ev.on_status();
+            }
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.cfg.port != 0 && self.ctx.layer_switched_on(Layer::L2)
+    }
+
+    async fn check(this: &Arc<Inner>) {
+        let _guard = this.checking.lock().await;
+        if !this.enabled() {
+            Inner::teardown(this, LostReason::Disabled).await;
+            this.set_status(LinkStatus::Disabled);
+            return;
+        }
+        if !this.cfg.shim_js.is_file() {
+            Inner::teardown(this, LostReason::Disabled).await;
+            this.set_status(LinkStatus::NoBundle);
+            return;
+        }
+        // Listener ownership (blocking /proc reads).
+        let (proc_root, names, uid, port) = (
+            this.cfg.listener.proc_root.clone(),
+            this.cfg.listener.process_names.clone(),
+            this.ctx.uid(),
+            this.cfg.port,
+        );
+        let (known, poll_n) = {
+            let mut st = lock(&this.state);
+            st.polls += 1;
+            (st.owners.as_ref().map(|(_, o)| o.clone()), st.polls)
+        };
+        let scan_clients = poll_n % 15 == 1;
+        let r = tokio::task::spawn_blocking(move || {
+            let rep = listener::check(&proc_root, port, uid, &names, known.as_ref());
+            let others = scan_clients.then(|| listener::other_clients(&proc_root));
+            (rep, others)
+        })
+        .await;
+        let Ok((rep, others)) = r else { return };
+        let bind_changed = {
+            let mut st = lock(&this.state);
+            let changed = st.bind != rep.bind || others.as_ref().is_some_and(|o| *o != st.other_clients);
+            st.bind = rep.bind;
+            if let Some(o) = others {
+                st.other_clients = o;
+            }
+            st.owners = rep.usable().then(|| (rep.inodes.clone(), rep.owners.clone()));
+            changed
+        };
+        if bind_changed {
+            if let Some(ev) = this.events() {
+                ev.on_status();
+            }
+        }
+        match rep.bind {
+            CdpBind::Closed => {
+                Inner::teardown(this, LostReason::SteamExit).await;
+                this.set_status(LinkStatus::Closed);
+                return;
+            }
+            CdpBind::Foreign => {
+                Inner::teardown(this, LostReason::Disabled).await;
+                this.set_status(LinkStatus::Foreign);
+                return;
+            }
+            _ => {}
+        }
+        let endpoint = CdpEndpoint { host: this.cfg.host.clone(), port: this.cfg.port };
+        let targets = match bathys_steam::cdp::list_targets(&endpoint, this.cfg.request_timeout).await {
+            Ok(t) => t,
+            Err(_) => {
+                Inner::teardown(this, LostReason::SteamExit).await;
+                this.set_status(LinkStatus::Unreachable);
+                return;
+            }
+        };
+        let targets: Vec<CdpTarget> = targets
+            .into_iter()
+            .map(|t| CdpTarget {
+                id: t.id,
+                kind: t.target_type,
+                title: t.title,
+                url: t.url,
+                web_socket_debugger_url: t.web_socket_debugger_url,
+            })
+            .collect();
+        let target = match select_target(&targets) {
+            Ok(t) => t.clone(),
+            Err(shimproto::TargetError::NotUnique { matches }) => {
+                Inner::teardown(this, LostReason::Reload).await;
+                this.set_status(LinkStatus::NoTarget { matches });
+                return;
+            }
+        };
+        // The Origin probe, once per listener.
+        let probe = {
+            let st = lock(&this.state);
+            st.origin_checked.as_ref() != Some(&rep.inodes)
+        };
+        if probe {
+            if let Some(ws) = target
+                .web_socket_debugger_url
+                .as_ref()
+                .filter(|ws| debugger_url_ok(ws, &this.cfg.host, this.cfg.port, &target.id))
+            {
+                let refused = origin_refused(ws, this.cfg.request_timeout).await;
+                let mut st = lock(&this.state);
+                st.origin_check = refused;
+                st.origin_checked = Some(rep.inodes.clone());
+                drop(st);
+                if let Some(ev) = this.events() {
+                    ev.on_status();
+                }
+            }
+        }
+        // An existing injection: same target, alive?
+        let current = {
+            let st = lock(&this.state);
+            st.inj
+                .as_ref()
+                .map(|i| (i.target_id.clone(), i.session.clone(), i.handler.clone(), i.hello.is_some(), i.injected_at))
+        };
+        if let Some((tid, session, handler, said_hello, at)) = current {
+            if tid != target.id || session.is_closed() {
+                Inner::teardown(this, LostReason::Reload).await;
+            } else {
+                let probe = session
+                    .call_with_timeout(
+                        "Runtime.getProperties",
+                        json!({"objectId": handler, "ownProperties": true}),
+                        this.cfg.request_timeout,
+                    )
+                    .await;
+                match probe {
+                    Err(e) if dead_object(&e) => Inner::teardown(this, LostReason::Reload).await,
+                    _ if !said_hello && at.elapsed() > this.cfg.hello_timeout => {
+                        Inner::teardown(this, LostReason::NoHello).await;
+                        this.set_status(LinkStatus::Failed("the shim did not say hello".into()));
+                        return;
+                    }
+                    _ => return,
+                }
+            }
+        }
+        // A loss handled above may have turned L2 off (the crash breaker).
+        if !this.enabled() {
+            this.set_status(LinkStatus::Disabled);
+            return;
+        }
+        if let Err(e) = Inner::inject(this, &target).await {
+            tracing::warn!(code = e.code.as_str(), "shim injection failed");
+            this.set_status(LinkStatus::Failed(e.message));
+        }
+    }
+
+    async fn inject(this: &Arc<Inner>, target: &CdpTarget) -> RpcResult<()> {
+        // Check the target again right before injecting (§7.1).
+        if !shimproto::is_shared_js_context(target) {
+            return Err(internal("the target no longer matches"));
+        }
+        let ws = target.web_socket_debugger_url.clone().ok_or_else(|| internal("the target has no debugger URL"))?;
+        if !debugger_url_ok(&ws, &this.cfg.host, this.cfg.port, &target.id) {
+            return Err(internal("the target's debugger URL is not on the checked DevTools listener"));
+        }
+        let bundle = crate::util::fs::read_limited(&this.cfg.shim_js, MAX_BUNDLE_BYTES)
+            .map_err(|e| internal(format!("shim.js: {e}")))
+            .and_then(|b| String::from_utf8(b).map_err(|_| internal("shim.js is not UTF-8")))?;
+        let binding = format!("b{}", random_hex(16)?);
+        let nonce = random_hex(32)?;
+        let source = injection_source(&bundle, &binding, &nonce)?;
+        let t = this.cfg.request_timeout;
+        let session = CdpSession::connect_with_timeout(&ws, t).await.map_err(|e| cdp_err("connect", &e))?;
+        let mut events = session.events();
+        let prev = lock(&this.state).prev_binding.clone();
+        if let Some(prev) = prev {
+            let _ = session.call_with_timeout("Runtime.removeBinding", json!({ "name": prev }), t).await;
+        }
+        session
+            .call_with_timeout("Runtime.addBinding", json!({ "name": binding }), t)
+            .await
+            .map_err(|e| cdp_err("addBinding", &e))?;
+        let n = {
+            let mut st = lock(&this.state);
+            st.injections += 1;
+            st.prev_binding = Some(binding.clone());
+            st.injections
+        };
+        // Read binding calls from now on: the shim says hello while it is being evaluated.
+        let (early_tx, mut early_rx) = mpsc::unbounded_channel::<CdpEvent>();
+        let collector = tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(ev) => {
+                        if early_tx.send(ev).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        let opts =
+            EvaluateOptions { await_promise: false, return_by_value: false, user_gesture: false, timeout: Some(t) };
+        let obj = match session.evaluate_raw(&source, &opts).await {
+            Ok(o) => o,
+            Err(e) => {
+                collector.abort();
+                session.close().await;
+                return Err(cdp_err("shim.js", &e));
+            }
+        };
+        let Some(handler) = obj.object_id else {
+            collector.abort();
+            session.close().await;
+            return Err(internal("shim.js did not evaluate to its handler object"));
+        };
+        let (out_tx, out_rx) = mpsc::channel::<Outgoing>(QUEUE);
+        let sink = Arc::new(ShimSink { inner: Arc::downgrade(this), n });
+        let conn = this.ctx.clients().register(Endpoint::Shim { injection: n }, None, sink);
+        let writer = tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out_rx, t));
+        let reader = {
+            let weak = Arc::downgrade(this);
+            tokio::spawn(async move {
+                while let Some(ev) = early_rx.recv().await {
+                    let Some(inner) = weak.upgrade() else { break };
+                    Inner::on_event(&inner, n, ev);
+                }
+                // The session is gone: check now.
+                if let Some(inner) = weak.upgrade() {
+                    inner.kick.notify_one();
+                }
+            })
+        };
+        {
+            let mut st = lock(&this.state);
+            st.inj = Some(Injection {
+                n,
+                target_id: target.id.clone(),
+                session,
+                binding,
+                nonce,
+                handler,
+                context: None,
+                hello: None,
+                conn,
+                injected_at: Instant::now(),
+                out: out_tx,
+                tasks: vec![collector, writer, reader],
+                drops: HashMap::new(),
+                paused: HashSet::new(),
+            });
+        }
+        tracing::info!(injection = n, "shim injected into SharedJSContext");
+        this.set_status(LinkStatus::WaitingHello);
+        Ok(())
+    }
+
+    async fn writer(
+        weak: Weak<Inner>,
+        session: CdpSession,
+        handler: String,
+        mut rx: mpsc::Receiver<Outgoing>,
+        t: Duration,
+    ) {
+        while let Some(m) = rx.recv().await {
+            let r = session
+                .call_with_timeout(
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": handler,
+                        "functionDeclaration": RECEIVE_FUNCTION,
+                        "arguments": [{"value": m.json}],
+                        "returnByValue": true,
+                        "awaitPromise": false,
+                    }),
+                    t,
+                )
+                .await;
+            let ok = matches!(&r, Ok(v) if v.get("exceptionDetails").is_none());
+            if let Some(done) = m.done {
+                let _ = done.send(ok);
+            }
+            if let Err(e) = &r {
+                if dead_object(e) {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.kick.notify_one();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Count a dropped payload from `context`; pause it after 100 in 10 s.
+    fn drop_payload(st: &mut State, context: i64) {
+        st.dropped += 1;
+        let Some(inj) = st.inj.as_mut() else { return };
+        let now = Instant::now();
+        let q = inj.drops.entry(context).or_default();
+        q.push_back(now);
+        while q.front().is_some_and(|t| now.duration_since(*t) > Duration::from_millis(DROP_WINDOW_MS)) {
+            q.pop_front();
+        }
+        if q.len() >= DROP_LIMIT as usize && inj.paused.insert(context) {
+            tracing::warn!(
+                injection = inj.n,
+                "too many invalid shim payloads from one context; ignoring it until the next injection"
+            );
+        }
+    }
+
+    fn on_event(this: &Arc<Inner>, n: u64, ev: CdpEvent) {
+        if ev.method != "Runtime.bindingCalled" {
+            if matches!(ev.method.as_str(), "Inspector.detached" | "Inspector.targetCrashed") {
+                this.kick.notify_one();
+            }
+            return;
+        }
+        let name = ev.params.get("name").and_then(Value::as_str).unwrap_or_default();
+        let payload = ev.params.get("payload").and_then(Value::as_str).unwrap_or_default();
+        let context = ev.params.get("executionContextId").and_then(Value::as_i64).unwrap_or(-1);
+        enum Next {
+            Nothing,
+            Hello(InjectionInfo, Option<u64>, RpcResult<HelloParams>),
+            Request(InjectionInfo, Option<u64>, String, Value),
+            Refuse(Option<u64>, RpcError),
+        }
+        let next = {
+            let mut st = lock(&this.state);
+            let Some(inj) = st.inj.as_ref().filter(|i| i.n == n) else { return };
+            if inj.paused.contains(&context) {
+                return;
+            }
+            let msg = if name == inj.binding { decode_binding_payload(payload, &inj.nonce) } else { None };
+            let Some(msg) = msg else {
+                Inner::drop_payload(&mut st, context);
+                drop(st);
+                this.notify_status();
+                return;
+            };
+            let first_hello = inj.context.is_none() && msg.op == op_names::HELLO;
+            if !(first_hello || inj.context == Some(context)) {
+                Inner::drop_payload(&mut st, context);
+                drop(st);
+                this.notify_status();
+                return;
+            }
+            let inj = st.inj.as_mut().expect("checked above");
+            if first_hello {
+                inj.context = Some(context);
+            }
+            let info = inj.info();
+            match msg.op.as_str() {
+                op_names::SHIM_RESULT => {
+                    match serde_json::from_value::<ShimResultParams>(msg.p) {
+                        Ok(r) => {
+                            if let Some(tx) = st.pending.remove(&r.id) {
+                                let _ = tx.send(r.outcome.into_result().map_err(|e| sanitize_shim_error(&e)));
+                            }
+                        }
+                        Err(_) => Inner::drop_payload(&mut st, context),
+                    }
+                    Next::Nothing
+                }
+                op_names::HELLO => {
+                    if inj.hello.is_some() {
+                        Next::Refuse(msg.id, RpcError::invalid("hello was already said in this injection"))
+                    } else {
+                        let r = shimproto::normalize_op_params(op_names::HELLO, &msg.p).and_then(|v| {
+                            serde_json::from_value::<HelloParams>(v).map_err(|e| RpcError::invalid(e.to_string()))
+                        });
+                        if let Ok(h) = &r {
+                            inj.hello = Some(h.clone());
+                        }
+                        Next::Hello(info, msg.id, r)
+                    }
+                }
+                _ if inj.hello.is_none() => Next::Refuse(msg.id, rpc_err(ErrorCode::Eperm, "say hello first")),
+                op => match shimproto::normalize_op_params(op, &msg.p) {
+                    Ok(p) => Next::Request(info, msg.id, op.to_owned(), p),
+                    Err(e) => Next::Refuse(msg.id, e),
+                },
+            }
+        };
+        match next {
+            Next::Nothing => {}
+            Next::Refuse(id, e) => {
+                if let Some(id) = id {
+                    this.send_json(n, response_json(id, &Err(e)), false);
+                }
+            }
+            Next::Hello(info, id, r) => {
+                let ok = r.is_ok();
+                if let Some(id) = id {
+                    let v = r.as_ref().map(|_| {
+                        serde_json::to_value(HelloResult {
+                            host_version: env!("CARGO_PKG_VERSION").into(),
+                            api: bathys_proto::HOST_API_VERSION_STR.into(),
+                        })
+                        .unwrap_or(Value::Null)
+                    });
+                    this.send_json(n, response_json(id, &v.map_err(|e| e.clone())), false);
+                }
+                if let (true, Ok(h)) = (ok, r) {
+                    this.set_status(LinkStatus::Ready);
+                    if let Some(ev) = this.events() {
+                        tokio::spawn(async move { ev.on_hello(info, h).await });
+                    }
+                }
+            }
+            Next::Request(info, id, op, p) => {
+                let Some(ev) = this.events() else { return };
+                let weak = Arc::downgrade(this);
+                tokio::spawn(async move {
+                    let r = ev.on_request(info, &op, p).await;
+                    if let (Some(id), Some(inner)) = (id, weak.upgrade()) {
+                        inner.send_json(info.n, response_json(id, &r), op == op_names::MEDIA_GET);
+                    }
+                });
+            }
+        }
+    }
+
+    fn notify_status(&self) {
+        if let Some(ev) = self.events() {
+            ev.on_status();
+        }
+    }
+
+    /// Queue a JSON message for injection `n` (`media`: a `media.get` response, 8 MiB limit).
+    fn send_json(&self, n: u64, json: String, media: bool) -> bool {
+        if json.len() > host_message_limit(None, media) {
+            return false;
+        }
+        let st = lock(&self.state);
+        match st.inj.as_ref().filter(|i| i.n == n) {
+            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
+            None => false,
+        }
+    }
+
+    fn push_to(&self, n: u64, push: &Push) -> bool {
+        if !push_names::ALL.contains(&push.ev.as_str()) {
+            return false;
+        }
+        let json = match serde_json::to_string(push) {
+            Ok(j) => j,
+            Err(_) => return false,
+        };
+        if json.len() > host_message_limit(Some(&push.ev), false) {
+            return false;
+        }
+        let st = lock(&self.state);
+        match st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()) {
+            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
+            None => false,
+        }
+    }
+
+    async fn teardown(this: &Arc<Inner>, reason: LostReason) {
+        let (inj, pending, expected) = {
+            let mut st = lock(&this.state);
+            let Some(inj) = st.inj.take() else { return };
+            let pending: Vec<_> = st.pending.drain().collect();
+            let expected = st.expect_exit_until.take().is_some_and(|u| Instant::now() <= u);
+            (inj, pending, expected)
+        };
+        for (_, tx) in pending {
+            let _ = tx.send(Err(internal("the shim went away while the request was pending")));
+        }
+        for t in &inj.tasks {
+            t.abort();
+        }
+        this.ctx.clients().unregister(inj.conn);
+        let early = matches!(reason, LostReason::Reload | LostReason::SteamExit)
+            && !expected
+            && inj.injected_at.elapsed() < this.cfg.early;
+        inj.session.close().await;
+        tracing::info!(injection = inj.n, ?reason, early, "shim injection ended");
+        if let Some(ev) = this.events() {
+            ev.on_lost(inj.info(), early, reason).await;
+        }
+        this.set_status(LinkStatus::Disabled);
+    }
+}
+
+/// A shim error result is shown to the plugin: keep its code, cap its message.
+fn sanitize_shim_error(e: &RpcError) -> RpcError {
+    let mut msg: String = e.message.chars().filter(|c| !c.is_control()).take(200).collect();
+    if msg.is_empty() {
+        msg = "Steam's API failed".into();
+    }
+    RpcError::new(e.code, msg)
+}
+
+/// Does Steam refuse a DevTools WebSocket with a foreign `Origin`? `None` when it could not be
+/// checked.
+pub async fn origin_refused(ws_url: &str, timeout: Duration) -> Option<bool> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+    let rest = ws_url.strip_prefix("ws://")?;
+    let authority = rest.split('/').next()?;
+    let mut req = ws_url.into_client_request().ok()?;
+    req.headers_mut().insert("Origin", HeaderValue::from_static(PROBE_ORIGIN));
+    let fut = async {
+        let stream = tokio::net::TcpStream::connect(authority).await.ok()?;
+        match tokio_tungstenite::client_async(req, stream).await {
+            Ok((mut ws, _)) => {
+                let _ = ws.close(None).await;
+                Some(false)
+            }
+            Err(tokio_tungstenite::tungstenite::Error::Http(_)) => Some(true),
+            Err(_) => None,
+        }
+    };
+    tokio::time::timeout(timeout, fut).await.ok().flatten()
+}
+
+/// Pushes to one shim injection (registered in [`crate::clients::ClientHub`]).
+struct ShimSink {
+    inner: Weak<Inner>,
+    n: u64,
+}
+
+impl std::fmt::Debug for ShimSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShimSink").field("injection", &self.n).finish()
+    }
+}
+
+impl ClientSink for ShimSink {
+    fn send(&self, push: &Push) -> bool {
+        self.inner.upgrade().is_some_and(|i| i.push_to(self.n, push))
+    }
+}
+
+#[async_trait]
+impl ShimLink for CdpLink {
+    fn connected(&self) -> bool {
+        self.ready_injection().is_some()
+    }
+
+    fn contract(&self) -> Option<ShimContract> {
+        self.hello().map(|h| h.contract)
+    }
+
+    async fn request(&self, req: ShimRequest, timeout: Duration) -> RpcResult<Value> {
+        let (id, rx) = {
+            let mut st = lock(&self.inner.state);
+            let Some(n) = st.inj.as_ref().filter(|i| i.hello.is_some()).map(|i| i.n) else {
+                return Err(not_supported("the shim (L2 is not connected)"));
+            };
+            let id = st.next_id;
+            st.next_id += 1;
+            let (tx, rx) = oneshot::channel();
+            st.pending.insert(id, tx);
+            let json = match serde_json::to_string(&req.to_push(id)) {
+                Ok(j) => j,
+                Err(e) => {
+                    st.pending.remove(&id);
+                    return Err(internal(e.to_string()));
+                }
+            };
+            let sent = json.len() <= host_message_limit(None, false)
+                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.try_send(Outgoing { json, done: None }).is_ok());
+            if !sent {
+                st.pending.remove(&id);
+                return Err(rpc_err(ErrorCode::Ebusy, "the shim link is busy"));
+            }
+            (id, rx)
+        };
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err(internal("the shim went away while the request was pending")),
+            Err(_) => {
+                lock(&self.inner.state).pending.remove(&id);
+                Err(rpc_err(ErrorCode::Etimedout, "Steam did not answer in time"))
+            }
+        }
+    }
+
+    fn push(&self, push: &Push) -> bool {
+        let n = lock(&self.inner.state).inj.as_ref().map(|i| i.n);
+        n.is_some_and(|n| self.inner.push_to(n, push))
+    }
+
+    fn cdp_health(&self) -> CdpHealth {
+        let st = lock(&self.inner.state);
+        CdpHealth {
+            bind: st.bind,
+            origin_check: st.origin_check,
+            other_clients: st.other_clients.clone(),
+            dropped: st.dropped,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: a `/json` listing (another CDP user's proxy, a page that sets its own title, a
+    /// listener that changed after the ownership check) names a debugger URL on another host,
+    /// port or target. hostd connects only to `ws://<checked host>:<port>/devtools/page/<id>`.
+    #[test]
+    fn debugger_urls_must_be_on_the_checked_listener() {
+        let ok = |ws: &str, id: &str| debugger_url_ok(ws, "127.0.0.1", 8080, id);
+        assert!(ok("ws://127.0.0.1:8080/devtools/page/AB12CD-34", "AB12CD-34"));
+        for (ws, id) in [
+            ("ws://127.0.0.1:9222/devtools/page/A", "A"),
+            ("ws://localhost:8080/devtools/page/A", "A"),
+            ("ws://evil.example:8080/devtools/page/A", "A"),
+            ("ws://127.0.0.1:8080@evil.example/devtools/page/A", "A"),
+            ("wss://127.0.0.1:8080/devtools/page/A", "A"),
+            ("ws://127.0.0.1:8080/devtools/page/B", "A"),
+            ("ws://127.0.0.1:8080/devtools/browser/A", "A"),
+            ("ws://127.0.0.1:8080/devtools/page/A?x=1", "A"),
+            ("ws://127.0.0.1:8080/devtools/page/../browser/A", "../browser/A"),
+            ("ws://127.0.0.1:8080/devtools/page/", ""),
+        ] {
+            assert!(!ok(ws, id), "{ws} for {id}");
+        }
+    }
+
+    #[test]
+    fn injection_text_replaces_each_placeholder_once() {
+        let b = "b0123456789abcdef0123456789abcdef";
+        let n = "a".repeat(64);
+        let bundle = "(function (binding, nonce) { return {receive(m){}}; })(\"__BATHYS_SHIM_BINDING__\", \"__BATHYS_SHIM_NONCE__\")\n";
+        let s = injection_source(bundle, b, &n).unwrap();
+        assert!(s.contains(&format!("(\"{b}\", \"{n}\")")));
+        assert!(!s.contains("__BATHYS_"));
+        // A bundle without the placeholders, or with two of one, is refused.
+        assert!(injection_source("(function(){ return {}; })()", b, &n).is_err());
+        assert!(injection_source(&format!("{bundle}{bundle}"), b, &n).is_err());
+        // shim-l3: nonce and boot required, binding optional.
+        let l3 = "(function (nonce, boot) { })(\"__BATHYS_SHIM_NONCE__\", \"__BATHYS_L3_BOOT__\")";
+        let s = l3_source(l3, b, &n, &json!({"clstamp": "1", "pack": {"symbols": {}}})).unwrap();
+        assert!(s.contains("{\"clstamp\":\"1\",\"pack\":{\"symbols\":{}}}"));
+        assert!(l3_source("(function(){})()", b, &n, &json!({})).is_err());
+    }
+
+    #[test]
+    fn responses_are_strict() {
+        let ok: serde_json::Value = serde_json::from_str(&response_json(3, &Ok(json!({"a": 1})))).unwrap();
+        assert_eq!(ok, json!({"id": 3, "ok": true, "v": {"a": 1}}));
+        let e: serde_json::Value =
+            serde_json::from_str(&response_json(4, &Err(rpc_err(ErrorCode::Eperm, "no")))).unwrap();
+        assert_eq!(e, json!({"id": 4, "ok": false, "e": {"code": "EPERM", "message": "no"}}));
+    }
+
+    #[test]
+    fn shim_errors_are_capped() {
+        let e = sanitize_shim_error(&RpcError::new(ErrorCode::Einternal, format!("{}\u{1b}[31m", "x".repeat(500))));
+        assert_eq!(e.message.chars().count(), 200);
+        assert!(!e.message.contains('\u{1b}'));
+    }
+}

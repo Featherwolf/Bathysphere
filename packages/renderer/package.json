@@ -1,0 +1,56 @@
+{
+  "name": "@bathysphere/renderer",
+  "version": "0.1.0",
+  "description": "Web renderer for Bathysphere UI trees (host API 1.1, SPEC \u00a76) with a gamepad and keyboard focus engine",
+  "license": "MIT",
+  "author": "Featherwolf",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./headless": {
+      "types": "./dist/headless.d.ts",
+      "default": "./dist/headless.js"
+    },
+    "./renderer.css": "./dist/renderer.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "dist/renderer.css",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "keywords": [
+    "bathysphere",
+    "steam-deck",
+    "gamescope",
+    "renderer",
+    "gamepad",
+    "focus"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build-tests": "node scripts/build-tests.mjs",
+    "test": "npm run build && npm run typecheck && npm run build-tests && npm run test:unit:run && npm run test:browser:run",
+    "test:unit": "npm run build && npm run build-tests && npm run test:unit:run",
+    "test:browser": "npm run build && npm run build-tests && npm run test:browser:run",
+    "test:unit:run": "node --test --test-reporter=spec \".test-out/unit-*.test.mjs\"",
+    "test:browser:run": "node --test --test-concurrency=1 --test-timeout=300000 --test-reporter=spec \".test-out/browser-*.test.mjs\"",
+    "fixtures:delivered": "node scripts/gen-delivered.mjs"
+  },
+  "devDependencies": {
+    "@bathysphere/sdk": "0.1.0"
+  }
+}

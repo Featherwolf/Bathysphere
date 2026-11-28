@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.examples.hello-panel",
+  "name": "Hello Panel",
+  "version": "1.0.0",
+  "description": "The smallest useful Bathysphere plugin: a panel with a toggle and a slider whose values are kept in storage.",
+  "authors": ["Featherwolf"],
+  "license": "BSD-3-Clause",
+  "source": "https://github.com/Featherwolf/bathysphere/tree/main/examples/hello-panel",
+  "api": "^1.1",
+  "main": "main.js",
+  "icon": "assets/icon.png",
+  "categories": ["examples"],
+  "contributes": {
+    "panels": [{ "id": "main", "title": "Hello Panel", "icon": "assets/icon.png" }]
+  },
+  "permissions": ["storage"]
+}

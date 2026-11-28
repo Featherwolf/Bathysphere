@@ -49,16 +49,37 @@ target/release/hw-conformance --list
 | `--time-scale F` | passed to the provider; the suite scales its waits for the long timers |
 | `--arg A` (repeated) | the provider's command line; replaces the default `--sysfs-root {root} --bus {bus} --time-scale {scale}` |
 | `--restore-arg A` (repeated) | the restore command line; default `--restore-safe --sysfs-root {root}` |
+| `--provider-flag A` (repeated) | appended to both the provider's and the restore command line, after their defaults or the `--arg` and `--restore-arg` lists (oxp3-hwd: `--provider-flag --no-emulation`) |
 | `--only PREFIX` (repeated) | run the checks whose id starts with `PREFIX` |
 | `--jobs N` | scenarios in parallel (default 2) |
 | `--json FILE` | write a report (`schema: bathys-hw-conformance/1`) |
 | `--keep` | keep each scenario's directory (provider log, fake root, journal) |
 
-`{root}`, `{bus}` and `{scale}` are replaced per scenario. `--time-scale` and its value are
-left out when the scale is 1. Exit status: 0 when nothing failed, 1 when a check failed, 2 on
-usage errors.
+`{root}`, `{bus}` and `{scale}` are replaced per scenario, in `--provider-flag` values too.
+`--time-scale` and its value are left out when the scale is 1. Exit status: 0 when nothing
+failed, 1 when a check failed, 2 on usage errors.
 
-## What a provider must accept
+## The provider's test interface
+
+What the suite passes to a provider with the default `--arg` and `--restore-arg` lists, and
+what the provider has to do with it. These are test switches: a provider has them only in a
+test build, and its release build must refuse them and uid 0 (oxp3-hwd's release build exits 2
+on each switch, which OXP3Deck's `hw/ci/run.sh` checks). The suite cannot check that itself,
+because it runs the test build.
+
+| What | When | What the provider does |
+|---|---|---|
+| `--sysfs-root R` | every start and the restore command | prefixes every absolute path it reads or writes with `R` (sysfs, `/proc/sys/kernel/random/boot_id`, `/etc/NAME`, `/var/lib/NAME`, `/run/NAME`); under `--kernel suite` it writes the plain files and the suite answers each write, under `--kernel provider` its own emulation answers them |
+| `--bus ADDRESS` | every start (not the restore command) | uses `ADDRESS` (`unix:path=…/bus.sock,guid=…`, EXTERNAL authentication) as its system bus; `DBUS_SYSTEM_BUS_ADDRESS` and `DBUS_SESSION_BUS_ADDRESS` are removed from its environment |
+| `--time-scale F` | every start, only when the suite's `--time-scale` is not 1 | multiplies its §11.7 timers by `F` (the 1 s safety tick, AC polling, debounce and grace, the resume delay, drift polling, the 600 s quiet cooldown, the GT's 0.3 s EAGAIN retry gap); the suite multiplies its waits for them by `F`. The watchdog interval and the rate limits are not scaled |
+| `--restore-safe` | the restore command: after the watchdog kill (`fan.watchdog`) and on a root left manual (`fan.restore-safe`) | the unit's `ExecStopPost`: with no `--bus`, writes only `pwm1_enable` 2 (and `pwm1`) and `charge_behaviour` auto, then exits 0 within 10 s; it runs under the same kernel mode |
+| `NOTIFY_SOCKET`, `WATCHDOG_USEC=5000000` | only `fan.watchdog` and `fan.read-flood`; unset in every other scenario | sends `WATCHDOG=1` datagrams to the socket at least every 2.5 s, only from its safety task, so a stopped or hung provider stops them (the suite plays systemd; other notify lines are ignored) |
+| uid 0 in a user namespace | `auth.uid0` | the suite re-executes itself into a new unprivileged user namespace whose only mapping is its own uid and gid as 0 (`setgroups` denied), and runs a whole scenario there: dbus-daemon, the fakes, the provider and the caller are all uid 0, and logind's seat0 user is 0. The provider has to start there (oxp3-hwd's test build accepts uid 0 only with `--sysfs-root` and a `/proc/self/uid_map` that is not the initial `0 0 4294967295`, and still refuses the host's real root) and refuse every authorized call with `AccessDenied`. A provider that does not start as uid 0 makes the check skip |
+
+Every start runs with stdin and stdout on `/dev/null`, stderr appended to the scenario's
+`provider.log` (kept with `--keep`) and `RUST_BACKTRACE=1`. The suite waits up to 10 s for the
+provider to own `io.github.featherwolf.Bathysphere.Hw1`; an exit before that fails the check
+with the log's last lines.
 
 Each scenario is a private directory (`/tmp/bathys-XXXXXXXX`, mode 0700) holding:
 
@@ -78,9 +99,17 @@ Each scenario is a private directory (`/tmp/bathys-XXXXXXXX`, mode 0700) holding
 - **`NOTIFY_SOCKET` and `WATCHDOG_USEC=5000000`** for the watchdog checks (the suite plays
   systemd).
 
-The restore command (`--restore-safe`) runs without a bus and must only write fan auto and
-charge behaviour auto. AC changes are made by rewriting `ADP1/online` (and the firmware's MMIO
-limits) in place: there is no uevent, so the provider has to poll the file.
+AC changes are made by rewriting `ADP1/online` (and the firmware's MMIO limits) in place: there
+is no uevent, so the provider has to poll the file.
+
+The fan is the oxpec hwmon of Linux 7.4 (`drivers/platform/x86/oxpec.c`, board `oxp_g1_i`):
+`pwm1_enable` reads 2 in auto and, in manual, 0 only while the fan speed register (`fan1_input`,
+2400 RPM here) reads 255, else 1. So `max` (a write of 0: manual, then `pwm1` 255) reads back as
+`pwm1_enable` 1 with `pwm1` 255, and a provider must report `FanMode` `max` from the duty, not
+from `pwm1_enable` alone. Every `SetFanMode` in the fan checks is followed by a `FanMode` read,
+as hostd reads it back after every set (a mismatch is hostd's `EBUSY` "not applied"). Any other
+manual duty (oxpec takes any `pwm1` from 0 to 255, so another writer can leave one) reads back
+as `manual`, never as `quiet`.
 
 ## Kernel modes
 
@@ -92,7 +121,7 @@ count or the errno the kernel would return, including EAGAIN from the GT, a lock
 constraint, truncation to the 1/8 W power unit and the EC's 0..184 fan scale. Opens of files the
 package never grants (PL4, `no_turbo`, new files) are refused with EACCES and recorded as
 violations. Writes elsewhere (logs, sockets, the provider's state) continue untouched. The
-provider needs no test build.
+provider needs no kernel emulation of its own, only the switches above.
 
 `--kernel provider` is for a provider whose `--sysfs-root` switches on its own emulation in a
 test build (oxp3-hwd with `--features test-sysfs`). Every write continues, is journaled and
@@ -100,13 +129,12 @@ replayed against the safety invariants afterwards; faults are mirrored into
 `R/.kernel/rules.json` in oxp3-hw's emulator format; checks that need the suite's model (exact
 EAGAIN counts, read-back tolerance, write order) say so in a note and skip that part.
 
-oxp3-hwd's test build can run in both modes. For `--kernel suite`, turn its own emulation off
-in the provider and in the restore command:
+oxp3-hwd's test build (`cargo build --features test-sysfs`) can run in both modes. For
+`--kernel suite`, turn its own emulation off in the provider and in the restore command:
 
 ```sh
-hw-conformance --provider oxp3-hwd --kernel suite \
-  --arg --sysfs-root --arg '{root}' --arg --bus --arg '{bus}' --arg --no-emulation \
-  --restore-arg --restore-safe --restore-arg --sysfs-root --restore-arg '{root}' --restore-arg --no-emulation
+hw-conformance --provider oxp3-hwd --kernel provider
+hw-conformance --provider oxp3-hwd --kernel suite --provider-flag --no-emulation
 ```
 
 Slow embedded-controller reads (`TreeOpts::slow_ec_reads_ms`, used by `fan.read-flood`): in
@@ -121,7 +149,7 @@ no charge behaviour that was never offered.
 
 ## Checks
 
-`hw-conformance --list` prints all 54. Grouped:
+`hw-conformance --list` prints all 55. Grouped:
 
 - **contract**: identity (ApiVersion, names, semver), introspection equal to `schemas/hw1.xml`
   (60 members, argument directions, types, access, `const`), the four steamos-manager remote
@@ -137,8 +165,10 @@ no charge behaviour that was never offered.
   connection, per-knob coalescing and the per-sender limit.
 - **drift**: re-assertion after AC changes and resume, a lower value from another writer is
   never fought.
-- **fan**: modes and the sleep inhibitor, 90 °C and the cooldown, sleep, SIGTERM, an unreadable
-  sensor, the watchdog, `--restore-safe`.
+- **fan**: modes, each read back through `FanMode` (`max` is manual at full duty), and the sleep
+  inhibitor; another writer's duty on a held fan (`fan.overridden`: `FanMode` `manual`,
+  overridden after two mismatches, not fought, still guarded); 90 °C and the cooldown, sleep,
+  SIGTERM, an unreadable sensor, the watchdog, `--restore-safe`.
 - **auth**: every setter refuses a caller who is not seat0's active local user, checked on every
   call; remote, greeter, inactive and missing sessions; uid 0 (in an unprivileged user
   namespace, where the bus daemon, the provider and the caller are all uid 0; a provider that
@@ -170,6 +200,14 @@ Scratch mutants of oxp3-hwd (built with its emulation off, run with `--kernel su
 caught: no EAGAIN retries (`gpu.eagain`), the seat0 user check skipped (`auth.wrong-uid`,
 `auth.not-cached`), no fan revert before sleep (`fan.sleep`), uid-0 callers accepted
 (`auth.uid0`). The supervisor test covers PL4, `no_turbo` and new files.
+
+oxp3-hwd before its fan read-back fix, which took the mode from `pwm1_enable` alone, fails
+`fan.modes`, `fan.temperature`, `fan.sensor`, `fan.sleep`, `fan.sigterm` and `fan.watchdog` in
+`--kernel suite` (`FanMode` reads `quiet` after `max`), and `fan.modes` in `--kernel provider`,
+where its emulation showed `pwm1_enable` 0 after `max`. The version after that fix, which called
+every manual duty below full `quiet` and checked a held fan only for `auto`, fails
+`fan.overridden` in both modes (`FanMode` reads `quiet` with `pwm1` 0, and nothing is marked
+overridden).
 
 The hostile checks were each run against a scratch mutant of oxp3-hwd that reverts one fix, in
 both kernel modes where it applies, and each one failed:

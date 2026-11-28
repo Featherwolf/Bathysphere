@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Licence annotation for template files that cannot carry an SPDX comment (JSON, PNG).
+version = 1
+
+[[annotations]]
+path = ["**/*.json", "**/*.png"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Featherwolf and contributors"
+SPDX-License-Identifier = "BSD-3-Clause"

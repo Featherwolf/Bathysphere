@@ -1,0 +1,13 @@
+{
+  "name": "bathysphere-examples",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Checks for the Bathysphere example plugins and the plugin template",
+  "license": "BSD-3-Clause",
+  "author": "Featherwolf",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/check.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  }
+}

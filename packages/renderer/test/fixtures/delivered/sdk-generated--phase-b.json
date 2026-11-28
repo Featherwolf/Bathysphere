@@ -1,0 +1,318 @@
+{
+  "type": "panel",
+  "title": "Phase B",
+  "children": [
+    {
+      "type": "image",
+      "src": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+      "srcFull": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+      "alt": "Dota 2",
+      "fit": "cover",
+      "aspect": "460:215",
+      "size": "hero",
+      "lazy": false,
+      "zoomable": true
+    },
+    {
+      "type": "video",
+      "title": "Trailer",
+      "poster": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+      "sources": [
+        {
+          "url": "https://video.akamai.steamstatic.com/store_trailers/570/movie480_vp9.webm",
+          "type": "video/webm"
+        }
+      ],
+      "dash": "https://video.akamai.steamstatic.com/store_trailers/570/dash_av1.mpd",
+      "autoplay": "muted",
+      "loop": true,
+      "key": "trailer"
+    },
+    {
+      "type": "richText",
+      "chunk": 1100,
+      "clamp": 6,
+      "doc": {
+        "v": 1,
+        "blocks": []
+      }
+    },
+    {
+      "type": "richText",
+      "chunk": 0,
+      "doc": {
+        "v": 1,
+        "blocks": [
+          {
+            "t": "img",
+            "src": "https://shared.steamstatic.com/a.png",
+            "alt": "shot",
+            "w": "640",
+            "h": "50%"
+          },
+          {
+            "t": "clip",
+            "sources": [
+              {
+                "url": "https://video.steamstatic.com/a.webm",
+                "type": "video/webm"
+              }
+            ],
+            "poster": "https://shared.steamstatic.com/p.jpg"
+          },
+          {
+            "t": "table",
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "th": true,
+                    "inl": [
+                      {
+                        "t": "text",
+                        "s": "A"
+                      }
+                    ]
+                  },
+                  {
+                    "th": false,
+                    "inl": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "richText",
+      "chunk": 1100,
+      "doc": {
+        "v": 1,
+        "blocks": [
+          {
+            "t": "h",
+            "level": 1,
+            "inl": [
+              {
+                "t": "text",
+                "s": "Patch notes"
+              }
+            ]
+          },
+          {
+            "t": "p",
+            "inl": [
+              {
+                "t": "text",
+                "s": "Fixed ",
+                "b": true
+              },
+              {
+                "t": "a",
+                "href": "https://store.steampowered.com/news/",
+                "inl": [
+                  {
+                    "t": "text",
+                    "s": "news"
+                  }
+                ]
+              },
+              {
+                "t": "br"
+              }
+            ]
+          },
+          {
+            "t": "ul",
+            "items": [
+              [
+                {
+                  "t": "p",
+                  "inl": [
+                    {
+                      "t": "text",
+                      "s": "one"
+                    }
+                  ]
+                }
+              ],
+              [
+                {
+                  "t": "p",
+                  "inl": [
+                    {
+                      "t": "text",
+                      "s": "two"
+                    }
+                  ]
+                }
+              ]
+            ]
+          },
+          {
+            "t": "quote",
+            "blocks": [
+              {
+                "t": "pre",
+                "text": "code"
+              }
+            ]
+          },
+          {
+            "t": "hr"
+          }
+        ]
+      }
+    },
+    {
+      "type": "mediaGallery",
+      "items": [
+        {
+          "kind": "image",
+          "key": "s1",
+          "thumb": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+          "full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/ss_1.1920x1080.jpg",
+          "title": "Screenshot 1"
+        },
+        {
+          "kind": "video",
+          "key": "t1",
+          "thumb": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+          "poster": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/header.jpg",
+          "sources": [
+            {
+              "url": "https://video.akamai.steamstatic.com/store_trailers/570/movie480_vp9.webm"
+            }
+          ],
+          "title": "Trailer"
+        }
+      ],
+      "dwellMs": 6000,
+      "startIndex": 1,
+      "onIndexChange": "h:269",
+      "key": "screenshots"
+    },
+    {
+      "type": "card",
+      "tone": "good",
+      "onClick": "h:269",
+      "actionLabel": "Open",
+      "actions": {
+        "secondary": {
+          "label": "Hide",
+          "handler": "h:269"
+        }
+      },
+      "clampLines": 3,
+      "children": [
+        {
+          "type": "text",
+          "variant": "heading",
+          "icon": "news",
+          "text": "Card title"
+        },
+        {
+          "type": "text",
+          "text": "Focusable cards hold only readable content."
+        },
+        {
+          "type": "tags",
+          "items": [
+            "News",
+            "Patch"
+          ]
+        },
+        {
+          "type": "badge",
+          "tone": "good",
+          "icon": "star",
+          "text": "New"
+        }
+      ]
+    },
+    {
+      "type": "card",
+      "details": {
+        "title": "Card",
+        "body": "Details on a card."
+      },
+      "children": [
+        {
+          "type": "field",
+          "label": "Size on disk",
+          "value": "39.24 GB"
+        }
+      ]
+    },
+    {
+      "type": "chips",
+      "value": "all",
+      "options": [
+        {
+          "value": "all",
+          "label": "All"
+        },
+        {
+          "value": "installed",
+          "label": "Installed"
+        }
+      ],
+      "onChange": "h:270"
+    },
+    {
+      "type": "skeleton",
+      "shape": "lines",
+      "count": 3
+    },
+    {
+      "type": "skeleton",
+      "shape": "strip"
+    },
+    {
+      "type": "skeleton",
+      "shape": "bars",
+      "count": 12
+    },
+    {
+      "type": "field",
+      "label": "Released",
+      "value": "Jul 15, 2013"
+    },
+    {
+      "type": "field",
+      "label": "Players",
+      "value": "512,345"
+    },
+    {
+      "type": "row",
+      "gap": 1,
+      "wrap": true,
+      "children": [
+        {
+          "type": "progress",
+          "value": 0.75,
+          "tone": "warn",
+          "label": "Battery"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "children": [
+        {
+          "type": "listItem",
+          "label": "Last played",
+          "description": "On Nov 14, 2023"
+        },
+        {
+          "type": "listItem",
+          "label": "Hours",
+          "trailing": "h",
+          "description": "6,000.5"
+        }
+      ]
+    }
+  ]
+}

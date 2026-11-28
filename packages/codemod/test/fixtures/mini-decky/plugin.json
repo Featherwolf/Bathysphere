@@ -1,0 +1,10 @@
+{
+  "name": "Mini Decky",
+  "author": "Featherwolf",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["testing", "root", "Power Tools"],
+    "description": "A small Decky plugin that uses every construct bathys-codemod converts."
+  }
+}

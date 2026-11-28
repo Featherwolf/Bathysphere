@@ -1,0 +1,8 @@
+{
+  "$comment": "SPDX-License-Identifier: BSD-3-Clause. The variants of the Bathysphere plugin template: the directories `bathys-plugin create --template <variant>` copies, in order (later files replace earlier ones). See README.md.",
+  "variants": {
+    "panel": ["common", "panel"],
+    "game-page": ["common", "game-page"],
+    "hardware": ["common", "hardware"]
+  }
+}

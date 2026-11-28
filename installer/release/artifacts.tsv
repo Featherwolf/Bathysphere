@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The compiled files of a release: what build-release.sh builds and where it puts them, and what
+# notices.mjs lists crates for. One cargo invocation per line, so features are resolved for that
+# package alone (hostd links bathys-sandbox and bathys-media without wasmtime or decoders; building
+# them together would unify the features and pull those in).
+#
+# Columns (tab or spaces): shipped path, cargo package, binary name, target, cargo profile.
+# The target "gnu" means x86_64-unknown-linux-gnu at the glibc ceiling (cargo-zigbuild) or the host
+# glibc (plain cargo, gated by check-release.sh). Other targets are passed to cargo as they are.
+#
+# media.wasm uses --release (opt-level 3), as crates/bathys-media/README.md says: about 25 % faster
+# per image than release-wasm, and the 2 s budget is per image. runtime.wasm uses release-wasm, as
+# crates/bathys-runtime/README.md says.
+bin/bathys                      bathys-cli      bathys          x86_64-unknown-linux-musl  release
+bin/bathys-hostd                bathys-hostd    bathys-hostd    x86_64-unknown-linux-musl  release
+bin/bathys-sandbox              bathys-sandbox  bathys-sandbox  x86_64-unknown-linux-musl  release
+bin/bathys-overlay              bathys-overlay  bathys-overlay  gnu                        release
+share/bathysphere/runtime.wasm  bathys-runtime  bathys-runtime  wasm32-wasip1              release-wasm
+share/bathysphere/media.wasm    bathys-media    bathys-media    wasm32-wasip1              release

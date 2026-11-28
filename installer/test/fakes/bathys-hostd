@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# A stand-in for bathys-hostd, for installer/test only: at start it makes the folders the real
+# hostd makes (with all missing parents, as create_dir_all does), then waits for SIGTERM. Its
+# process name is bathys-hostd, so the scripts' process checks see it. If the file
+# $FAKE_SYSTEMD/term-delay exists, it waits that many seconds after SIGTERM before it exits.
+
+data=${XDG_DATA_HOME:-}
+case $data in /*) ;; *) data=$HOME/.local/share ;; esac
+state=${XDG_STATE_HOME:-}
+case $state in /*) ;; *) state=$HOME/.local/state ;; esac
+cache=${XDG_CACHE_HOME:-}
+case $cache in /*) ;; *) cache=$HOME/.cache ;; esac
+run=${XDG_RUNTIME_DIR:?}/bathysphere
+
+mkdir -p "$run" && chmod 700 "$run"
+: >"$run/hostd.sock"
+: >"$run/token"
+chmod 600 "$run/hostd.sock" "$run/token"
+mkdir -p "$data/bathysphere/plugins" "$state/bathysphere/logs" "$cache/bathysphere/media"
+echo started >"$state/bathysphere/logs/hostd.log"
+on_term() {
+	d=$(cat "${FAKE_SYSTEMD:-/nonexistent}/term-delay" 2>/dev/null)
+	[ -n "$d" ] && sleep "$d"
+	exit 0
+}
+trap on_term TERM INT
+while :; do
+	sleep 1 &
+	wait $!
+done

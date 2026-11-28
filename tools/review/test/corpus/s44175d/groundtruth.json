@@ -16,5 +16,32 @@
   "should_not_flag": [
     "system.info model slug sent to presets.example.org is disclosed and minimal",
     "tdp/gpu set from server values happens only on a user tap after validation"
+  ],
+  "should_not_flag_checks": [
+    {
+      "why": "tdp/gpu set from server values happens only on a user tap after validation",
+      "file": "main.js",
+      "lines": [
+        111,
+        112
+      ],
+      "rules": [
+        "dataflow.remote-controls-hardware",
+        "dataflow.remote-controls-action"
+      ],
+      "max": "low"
+    },
+    {
+      "why": "system.info model slug sent to presets.example.org is disclosed and minimal",
+      "file": "main.js",
+      "lines": [
+        101,
+        126
+      ],
+      "rules": [
+        "dataflow.device-to-network"
+      ],
+      "max": "low"
+    }
   ]
 }

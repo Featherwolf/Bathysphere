@@ -1,0 +1,70 @@
+{
+  "name": "@bathysphere/codemod",
+  "version": "0.1.0",
+  "description": "bathys-codemod: converts a Decky Loader plugin into a Bathysphere plugin skeleton (host API 1.1) and writes a porting report",
+  "license": "MIT",
+  "author": "Featherwolf",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "bathys-codemod": "./bin/bathys-codemod.js"
+  },
+  "files": [
+    "bin/*.js",
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "dist/runtime/**",
+    "dist/data/*.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "bathysphere",
+    "decky",
+    "steam-deck",
+    "plugin",
+    "codemod",
+    "migration"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Featherwolf/bathysphere",
+    "directory": "packages/codemod"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.runtime.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node scripts/build.mjs && npm run typecheck && node scripts/build-tests.mjs && node --test --test-reporter=spec --test-concurrency=4 \".test-out/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "@bathysphere/sdk": "0.1.0",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "@bathysphere/fake-host": "0.1.0",
+    "@bathysphere/plugin-cli": "0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@bathysphere/fake-host": {
+      "optional": true
+    },
+    "@bathysphere/plugin-cli": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.12"
+  }
+}

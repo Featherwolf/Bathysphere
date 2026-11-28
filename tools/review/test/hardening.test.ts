@@ -311,14 +311,22 @@ describe("manifest validation agrees with bathys-proto's fixtures", () => {
   const root = path.resolve(TEST_DIR, "../../../schemas/fixtures/manifests");
   const exists = fs.existsSync(root);
   const anyFile = { has: () => true } as unknown as ReadonlyMap<string, Buffer>;
+  // expectations.json names the JSON Pointer bathys-proto reports for each invalid fixture: the
+  // built-in rules must refuse it at that place (for the right reason), not because of some other
+  // field they do not know.
+  const expectations = exists ? (JSON.parse(fs.readFileSync(path.join(root, "expectations.json"), "utf8")) as { invalid: Record<string, { pointer: string; kind: string }> }).invalid : {};
   for (const mode of ["built-in rules", "with the schema"] as const) {
     it(`valid fixtures pass and invalid ones are rejected (${mode})`, { skip: exists ? false : "schemas/fixtures not present" }, () => {
       for (const kind of ["valid", "invalid"]) {
         for (const f of fs.readdirSync(path.join(root, kind))) {
-          const r = validateManifest(fs.readFileSync(path.join(root, kind, f), "utf8"), anyFile, mode === "built-in rules" ? { schemaPath: null } : {});
+          const r = validateManifest(fs.readFileSync(path.join(root, kind, f), "utf8"), anyFile, mode === "built-in rules" ? { schemaPath: null, protoWasm: null } : { protoWasm: null });
           const errors = r.findings.filter((x) => x.severity === "high" || x.severity === "critical");
           if (kind === "valid") assert.deepEqual(errors.map((e) => `${e.rule}: ${e.message}`), [], `${kind}/${f}`);
-          else assert.ok(errors.length > 0, `${kind}/${f} should be rejected`);
+          else {
+            assert.ok(errors.length > 0, `${kind}/${f} should be rejected`);
+            const want = expectations[f];
+            if (mode === "built-in rules" && want) assert.ok(errors.some((e) => e.pointer === want.pointer), `${kind}/${f}: expected a refusal at ${JSON.stringify(want.pointer)} (${want.kind}); got ${errors.map((e) => `${e.rule}@${e.pointer}`).join(", ")}`);
+          }
         }
       }
     });

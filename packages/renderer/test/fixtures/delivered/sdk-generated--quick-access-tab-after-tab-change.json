@@ -1,0 +1,45 @@
+{
+  "type": "panel",
+  "title": "Performance",
+  "children": [
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "id": "cpu",
+          "label": "CPU"
+        },
+        {
+          "id": "gpu",
+          "label": "GPU"
+        }
+      ],
+      "value": "gpu",
+      "onChange": "h:545",
+      "children": [
+        {
+          "type": "select",
+          "label": "GPU level",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Auto"
+            },
+            {
+              "value": "manual",
+              "label": "Manual"
+            }
+          ],
+          "value": "auto",
+          "onChange": "h:546"
+        }
+      ],
+      "key": "tabs"
+    },
+    {
+      "type": "progress",
+      "value": 0.6666666666666666,
+      "label": "10 W"
+    }
+  ]
+}

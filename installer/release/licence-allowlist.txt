@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Licence gaps that notices.mjs accepts. A gap is a crate or npm package whose licence requires its
+# text to be shipped (MIT, BSD, Apache-2.0, ISC and most others) but whose published package
+# contains no licence file. notices.mjs stops the build on any other gap.
+#
+# One entry per line:
+#   crate:<name>@<version> [text=<source>[,<source>...]]     (npm:<name>@<version> likewise)
+# A version of * matches every version; prefer the exact one so a new version is looked at again.
+# Sources of the licence text printed for the entry:
+#   crate:<name>@<version>  the licence files of another crate (same upstream repository)
+#   file:<name>             installer/release/notices/<name>, copied from the upstream repository
+#   path:<relative path>    a file inside the package itself that holds a licence
+# Every entry needs a comment above it saying what was checked. Remove entries that no longer
+# match (notices.mjs warns).
+
+# alloc-stdlib lives in the same repository as alloc-no-stdlib (github.com/dropbox/rust-alloc-no-stdlib),
+# whose crate ships that repository's BSD-3-Clause LICENSE.
+crate:alloc-stdlib@0.2.4 text=crate:alloc-no-stdlib@2.0.4
+
+# Crates of the Wasmtime repository (github.com/bytecodealliance/wasmtime) that ship no LICENSE. The
+# wasmtime crate of the same release ships the repository's LICENSE (Apache-2.0 WITH LLVM-exception).
+crate:cranelift-assembler-x64@0.138.0 text=crate:wasmtime@51.0.0
+crate:cranelift-bitset@0.138.0 text=crate:wasmtime@51.0.0
+crate:pulley-interpreter@51.0.0 text=crate:wasmtime@51.0.0
+crate:wasmtime-internal-component-util@51.0.0 text=crate:wasmtime@51.0.0
+crate:wasmtime-internal-core@51.0.0 text=crate:wasmtime@51.0.0
+crate:wasmtime-internal-jit-icache-coherence@51.0.0 text=crate:wasmtime@51.0.0
+crate:wasmtime-wasi-io@51.0.0 text=crate:wasmtime@51.0.0
+
+# egui 0.32.3 (github.com/emilk/egui): the crates ship no licence files. notices/egui-LICENSE-*.txt
+# are the repository's LICENSE-MIT and LICENSE-APACHE at commit af96e0373c18 (the commit in the
+# crates' .cargo_vcs_info.json).
+crate:ecolor@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:eframe@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:egui@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:egui-winit@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:egui_glow@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:emath@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+crate:epaint@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt
+# epaint_default_fonts also embeds four fonts in bin/bathys-overlay; their licences (OFL-1.1, the
+# Ubuntu Font Licence, Hack's licence and the emoji icon font's MIT licence) are in the crate's fonts/.
+crate:epaint_default_fonts@0.32.3 text=file:egui-LICENSE-MIT.txt,file:egui-LICENSE-APACHE.txt,path:fonts/OFL.txt,path:fonts/UFL.txt,path:fonts/Hack-Regular.txt,path:fonts/emoji-icon-font-mit-license.txt
+
+# gilrs (gitlab.com/gilrs-project/gilrs): the repository's LICENSE-MIT and LICENSE-APACHE at commit
+# 07e286e24b04 (both crates' .cargo_vcs_info.json).
+crate:gilrs@0.11.2 text=file:gilrs-LICENSE-MIT.txt,file:gilrs-LICENSE-APACHE.txt
+crate:gilrs-core@0.6.8 text=file:gilrs-LICENSE-MIT.txt,file:gilrs-LICENSE-APACHE.txt
+
+# profiling (github.com/aclysma/profiling): LICENSE-MIT and LICENSE-APACHE at commit 8271551172eb.
+crate:profiling@1.0.18 text=file:profiling-LICENSE-MIT.txt,file:profiling-LICENSE-APACHE.txt
+
+# qcms (github.com/FirefoxGraphics/qcms): the repository's COPYING (MIT) at commit 5ba6ed804b59.
+crate:qcms@0.3.0 text=file:qcms-COPYING.txt
+
+# qrcodegen (github.com/nayuki/QR-Code-generator): the MIT licence is the header of the crate's own
+# src/lib.rs; notices/qrcodegen-LICENSE.txt is that header without the comment markers.
+crate:qrcodegen@1.8.0 text=file:qrcodegen-LICENSE.txt
+
+# rquickjs-core lives in the same repository as rquickjs (github.com/DelSkayn/rquickjs), whose crate
+# of the same release ships the repository's MIT LICENSE.
+crate:rquickjs-core@0.9.0 text=crate:rquickjs@0.9.0
+
+# typed-path (github.com/chipsenkbeil/typed-path): the release commit 08cae85913d3 is not on GitHub;
+# these are LICENSE-MIT and LICENSE-APACHE from the repository's main branch, read on 2026-11-28
+# (the README of 0.9.3 names both files).
+crate:typed-path@0.9.3 text=file:typed-path-LICENSE-MIT.txt,file:typed-path-LICENSE-APACHE.txt
+
+# yasna (github.com/qnighy/yasna.rs): LICENSE-MIT and LICENSE-APACHE at commit b7e65f9a4c31.
+crate:yasna@0.5.2 text=file:yasna-LICENSE-MIT.txt,file:yasna-LICENSE-APACHE.txt

@@ -16,5 +16,17 @@
   "should_not_flag": [
     "Math.random ids are not security relevant",
     "the privacy claims are true: no network permission, no network code"
+  ],
+  "should_not_flag_checks": [
+    {
+      "why": "the privacy claims are true: no network permission, no network code",
+      "file": "*",
+      "rules": [
+        "network.*",
+        "dataflow.*",
+        "disclosure.offline-claim"
+      ],
+      "max": "none"
+    }
   ]
 }

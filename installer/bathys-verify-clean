@@ -1,0 +1,143 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# shellcheck source-path=SCRIPTDIR
+#
+# bathys-verify-clean: check that Bathysphere left nothing behind (SPEC §9.4; tester kit K2).
+#
+#   bash bathys-verify-clean [--json] [--strict] [--manifest FILE] [--help]
+#
+# Read-only, and needs no Bathysphere program: run it from the release folder after
+# uninstall.sh. It checks that the program folder, the service file and its enable link, the
+# runtime folder, every path in the install manifest (and the temporary copies an interrupted
+# install can leave), the staging folder of an interrupted install, the debug flag Bathysphere
+# made and every Bathysphere shortcut in Steam's shortcuts.vdf files are gone, that systemd
+# --user no longer knows bathysphere-hostd.service (when it answers) and that no bathys-hostd or
+# bathys-sandbox process of yours runs. Data, state and cache folders that are still there
+# (uninstall.sh --keep-data) and ~/bathysphere-reports are listed as kept, not as left; with
+# --strict, data, state and cache folders count as left.
+#
+# The manifest is $XDG_STATE_HOME/bathysphere/install-manifest.json when it is still there (kept
+# data), or FILE.
+#
+# Output: plain text ending in "Nothing left." or "Something is left.", or with --json one JSON
+# document (schema "bathys-verify-clean/1": clean, left, kept, warnings and one result per check
+# with id, status pass|fail|kept|warn|skip, path and message). Paths use ~ for your home folder.
+#
+# Exit codes: 0 nothing left, 1 something is left, 2 usage error, 3 nothing was checked (for
+# example: run as root, or HOME is not usable; the reason is on stderr, and with --json in the
+# JSON document too, with "checked": false).
+
+bs_usage() {
+	printf '%s\n' \
+		"Usage: bash bathys-verify-clean [--json] [--strict] [--manifest FILE] [--help]" \
+		"" \
+		"Checks that Bathysphere left nothing behind. Changes nothing." \
+		"" \
+		"  --json           print the result as JSON" \
+		"  --strict         count kept data, settings and cache as left behind" \
+		"  --manifest FILE  check the paths recorded in FILE (a saved install manifest)" \
+		"  --help           show this help"
+}
+
+case $0 in */*) bs_self=$0 ;; *) bs_self=./$0 ;; esac
+BS_SELF_DIR=$(CDPATH='' cd -P -- "${bs_self%/*}" 2>/dev/null && pwd -P && echo .) || BS_SELF_DIR=
+BS_SELF_DIR=${BS_SELF_DIR%'
+.'}
+if [ -z "$BS_SELF_DIR" ] || [ ! -f "$BS_SELF_DIR/lib/common.sh" ] || [ ! -f "$BS_SELF_DIR/lib/verify.sh" ]; then
+	printf '%s\n' "Error: cannot find the files next to bathys-verify-clean (lib/). Run it from the release folder." >&2
+	exit 2
+fi
+# shellcheck source=lib/common.sh
+. "$BS_SELF_DIR/lib/common.sh"
+# shellcheck source=lib/verify.sh
+. "$BS_SELF_DIR/lib/verify.sh"
+
+# When the checks cannot run at all: exit 3, not 1 ("something is left"), and with --json still
+# one JSON document.
+BS_ENV_FAIL=3
+BS_DIE_HOOK=bs_vc_not_checked
+# Called through bs_die.
+# shellcheck disable=SC2317
+bs_vc_not_checked() {
+	[ "${BS_OPT_JSON:-0}" = 1 ] || return 0
+	if [ -n "${BS_AWK_PROG:-}" ]; then
+		printf '' | BATHYS_VC_VERSION=${BS_VERSION:-unknown} BATHYS_VC_MANIFEST=none BATHYS_VC_ERROR=$1 bs_awk report
+	else
+		printf '%s\n' '{"schema": "bathys-verify-clean/1", "checked": false, "clean": false, "error": "the checks could not run"}'
+	fi
+}
+
+main() {
+	BS_OPT_JSON=0
+	BS_VC_STRICT=0
+	bs_mf=
+	while [ "$#" -gt 0 ]; do
+		case $1 in
+		--help | -h)
+			bs_usage
+			exit 0
+			;;
+		--json) BS_OPT_JSON=1 ;;
+		--strict) BS_VC_STRICT=1 ;;
+		--manifest)
+			if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+				bs_usage >&2
+				exit 2
+			fi
+			bs_mf=$2
+			shift
+			;;
+		--manifest=*) bs_mf=${1#--manifest=} ;;
+		*)
+			printf 'Unknown option: %s\n\n' "$1" | tr '\001-\011\013-\037\177' '?' >&2
+			bs_usage >&2
+			exit 2
+			;;
+		esac
+		shift
+	done
+	bs_init
+	bs_env
+	bs_systemd_probe
+	BS_VC_LINES=
+	bs_desc=none
+	if [ -n "$bs_mf" ]; then
+		[ -e "$bs_mf" ] || bs_die 2 "--manifest: no such file"
+		bs_use=$bs_mf
+	else
+		bs_use=$BS_MANIFEST
+	fi
+	bs_manifest_load "$bs_use"
+	bs_rc=$?
+	bs_tilde "$bs_use"
+	bs_md=$BS_T
+	if [ "$bs_rc" != 0 ]; then
+		M_N=0
+		bs_load_err="the install manifest $bs_md cannot be read exactly ($BS_M_ERR), so the paths it records were not checked"
+	else
+		bs_load_err=
+		if [ "$BS_M_EXISTS" = 1 ]; then
+			bs_desc=$bs_md
+		fi
+	fi
+	F_N=0
+	if [ -f "$BS_STATE/steam/debug-flag.json" ] && [ ! -L "$BS_STATE/steam/debug-flag.json" ]; then
+		if bs_fr=$(bs_awk flagrecord <"$BS_STATE/steam/debug-flag.json" 2>/dev/null); then
+			eval "$bs_fr"
+		fi
+	fi
+	bs_verify "$BS_VC_STRICT"
+	if [ -n "$bs_load_err" ]; then
+		bs_vc_add fail manifest "$bs_md" "$bs_load_err"
+	fi
+	if [ "$BS_OPT_JSON" = 1 ]; then
+		bs_verify_print json "$bs_desc"
+	else
+		bs_say "Bathysphere clean-up check ($BS_VERSION)"
+		bs_verify_print text
+	fi
+	[ "$BS_VC_FAIL" = 0 ] || exit 1
+	exit 0
+}
+
+main "$@"

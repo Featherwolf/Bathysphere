@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// shim-l3 in Chromium on a fake webpack-era SharedJSContext page (fake/steam.ts: real React
+// 19.1.1, a webpack module registry, a Steam-like focus tree), injected over CDP after the real
+// L2 shim exactly as hostd does. Covered: the resolver against the page's module registry, the
+// l3.health of every point, the game-page slot (placement before the anchor, placeholder, surface
+// open/close, appid in ctx), focus handoff into and out of the slot with Steam-style nav, A on a
+// button (ui.event), the Steam TextField modal for text fields, secret fields as host lines, a
+// page rebuild (reattach within the grace, root still mounted, no new surface.open), early-press
+// replay, the self-tests that fail (no anchor, appid mismatch, a covered slot, more than three
+// failed reattaches in 30 s), the Quick Access tab (chain-safe wrapper, open/close with the
+// selected tab, restore on teardown) and the library context menu (entry, menu.run).
+import assert from "node:assert/strict";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_KEY } from "./fakepage";
+import { Hostd } from "./hostd";
+import { testPack, shippedPack } from "./packs";
+
+const playwright = require("playwright") as typeof import("playwright");
+const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SHOTS = join(PKG, ".test-out");
+
+let browser: Browser;
+let context: BrowserContext;
+let page: Page;
+let host: Hostd;
+const pageErrors: string[] = [];
+
+async function freshPage(path = "/routes/library/home"): Promise<void> {
+  // one page at a time: earlier pages' timers would only add load
+  await page?.close().catch(() => undefined);
+  const o = await openFakeSteam(context, path, pageErrors);
+  page = o.page;
+  host = o.host;
+}
+
+async function start(pack: unknown = testPack("webpack")): Promise<void> {
+  await host.injectShim();
+  await host.until(() => host.ops("hello").length > 0, "hello");
+  const status = await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack });
+  assert.match(status, /started/);
+  await host.push("l3.mounts", MOUNTS);
+}
+
+before(async () => {
+  browser = await playwright.chromium.launch();
+  context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+test("the resolver resolves the pack on the webpack registry and every point reports healthy", async () => {
+  await freshPage();
+  await start();
+  const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media"]) {
+    const h = await host.until(() => host.lastHealth(p), `${p} health`);
+    assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
+  }
+  // nothing of shim-l3 on window, the probe chunk was taken out of webpackChunksteamui again
+  assert.equal(await host.value<number>("window.webpackChunksteamui.length"), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the shipped pack without core.reactDomClient pauses only the game page, with the reason", async () => {
+  await freshPage();
+  await start(shippedPack("webpack"));
+  const g = await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  assert.equal(g["ok"], false);
+  assert.match(String(g["reason"]), /core\.reactDomClient/);
+  assert.equal((await host.until(() => host.lastHealth("quickAccessTab"), "qam health"))["ok"], true);
+  assert.equal((await host.until(() => host.lastHealth("resolver"), "resolver"))["ok"], true);
+});
+
+test("game-page slot: placed before the anchor, placeholder then tree, ctx appid, focus in and out", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  const open = await host.until(() => host.ops("surface.open")[0], "surface.open");
+  assert.deepEqual(open.p, { plugin: PLUGIN, surface: "gamePageSection", id: "notes", ctx: { appid: 570 } });
+  // the host container sits right before the anchor, inside the page root's element
+  const place = await host.value<{ next: string; parent: string }>(`(() => {
+    const h = document.querySelector("[data-bathysphere-l3-gamepage]");
+    return { next: h.nextElementSibling.className, parent: h.parentElement.className };
+  })()`);
+  assert.match(place.next, /_fakeAppDetailsContainer/);
+  assert.match(place.parent, /_fakeAppDetailsRoot/);
+  await host.until(() => host.value<boolean>(`document.querySelector("[data-bathysphere-l3-gamepage]").textContent.includes("Section notes for 570")`), "the tree");
+  // the secret field is a host line; the plain one is drawn
+  const text = await host.value<string>(`document.querySelector("[data-bathysphere-l3-gamepage]").textContent`);
+  assert.match(text, /Enter this in Bathysphere Home/);
+  assert.doesNotMatch(text, /Password/);
+  // Steam-style nav: Play -> slot -> tabs, and back
+  assert.equal(await host.fake(`focusLabel("play")`), true);
+  assert.equal(await host.fake(`press("DOWN")`), true);
+  assert.equal(await host.fake("activeIsSlot()"), true, `log: ${(await host.fake<string[]>("log()")).join(" | ")}`);
+  assert.equal(await host.fake("slotStop()"), "k:b1", await host.value<string>(`JSON.stringify({ f: [...document.querySelectorAll(".bs-focused")].map((e) => e.getAttribute("data-bs-stop")), attr: [...document.querySelectorAll("[data-bathysphere-l3-render]")].map((e) => e.getAttribute("data-bathysphere-l3-focused")), log: window.__fake.log() })`));
+  await host.fake(`press("RIGHT")`);
+  assert.equal(await host.fake("slotStop()"), "k:b2");
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("slotStop()"), "k:t1");
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("slotStop()"), "k:name");
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("slotStop()"), "k:pw");
+  // at the slot's bottom edge Steam's nav takes over: the tabs below
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("focused()"), "tab:Activity");
+  assert.equal(await host.fake("activeIsSlot()"), false);
+  // no ghost ring in the slot while Steam's focus is elsewhere
+  assert.equal(await host.fake("slotStop()"), null);
+  // back up: into the slot at its last stop, then up to Play
+  await host.fake(`press("UP")`);
+  assert.equal(await host.fake("activeIsSlot()"), true);
+  assert.equal(await host.fake("slotStop()"), "k:pw");
+  for (let i = 0; i < 3; i++) await host.fake(`press("UP")`);
+  assert.equal(await host.fake("slotStop()"), "k:b1");
+  await host.fake(`press("UP")`);
+  assert.equal(await host.fake("focused()"), "play");
+  await page.screenshot({ path: join(SHOTS, "gamepage.png") });
+  assert.deepEqual(pageErrors, []);
+});
+
+test("A on a button sends ui.event; A on a text field opens Steam's TextField and sends onChange", async () => {
+  // continues on the page of the previous test
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("slotStop()"), "k:b1");
+  await host.fake(`press("A")`);
+  const ev = await host.until(() => host.ops("ui.event")[0], "ui.event");
+  assert.equal(ev.p["handler"], "h:1");
+  assert.equal(ev.p["surface"], "gamePageSection");
+  assert.equal(typeof ev.p["inst"], "number");
+  for (let i = 0; i < 2; i++) await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("slotStop()"), "k:name");
+  await host.fake(`press("A")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".fake-modal-layer .fake-text-input")`), "the TextField modal");
+  await host.evaluate(`(() => {
+    const i = document.querySelector(".fake-modal-layer .fake-text-input");
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(i, "Grace");
+    i.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await host.evaluate(`[...document.querySelectorAll(".fake-modal-layer .DialogButton")].find((b) => b.textContent === "OK").dispatchEvent(new CustomEvent("vgp_onok", { bubbles: true, cancelable: true, detail: { button: 1 } }))`);
+  const change = await host.until(() => host.ops("ui.event").find((m) => m.p["handler"] === "h:4"), "onChange");
+  assert.equal(change.p["value"], "Grace");
+  assert.equal(await host.value<boolean>(`!!document.querySelector(".fake-modal-layer")`), false, "the modal closed");
+});
+
+test("a page rebuild: the same host goes back within the grace, still mounted, no second surface.open", async () => {
+  const opens = host.ops("surface.open").length;
+  const before = await host.value<string>(`document.querySelector("[data-bathysphere-l3-gamepage] [data-bathysphere-l3-render]").dataset.mark = "kept"`);
+  assert.equal(before, "kept");
+  for (let i = 0; i < 5; i++) {
+    await host.fake("rebuild()");
+    await page.waitForTimeout(60);
+  }
+  await host.until(() => host.value<boolean>(`document.querySelector("[data-bathysphere-l3-gamepage]")?.isConnected && document.querySelector("[data-bathysphere-l3-gamepage]").nextElementSibling?.className.includes("_fakeAppDetailsContainer")`), "reattached");
+  assert.equal(await host.value<string>(`document.querySelector("[data-bathysphere-l3-gamepage] [data-bathysphere-l3-render]").dataset.mark`), "kept", "the renderer element survived");
+  assert.equal(host.ops("surface.open").length, opens, "no new surface");
+  // still navigable under the rebuilt page's focus node
+  assert.equal(await host.fake(`focusLabel("play")`), true);
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("activeIsSlot()"), true);
+  assert.equal((await host.until(() => host.lastHealth("gamePage"), "health"))["ok"], true);
+});
+
+test("leaving the game page closes the surface", async () => {
+  const inst = host.ops("surface.open").length;
+  await host.fake(`navigate("/routes/library/home")`);
+  const close = await host.until(() => host.ops("surface.close").find((m) => m.p["surface"] === "gamePageSection"), "surface.close");
+  assert.equal(close.p["plugin"], PLUGIN);
+  assert.equal(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`), false);
+  assert.ok(inst >= 1);
+});
+
+test("early press: a Down made before the slot exists is replayed into it", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  // the page enters with its container not laid out yet (position: fixed: offsetParent null)
+  await host.fake(`set({ anchorMode: "fixed" })`);
+  await host.fake(`navigate("/routes/library/app/440")`);
+  await page.waitForTimeout(80);
+  assert.equal(await host.fake(`focusLabel("play")`), true);
+  await host.fake(`press("DOWN")`);
+  assert.equal(await host.fake("focused()"), "tab:Activity", "the slot was not there yet");
+  await page.waitForTimeout(300);
+  await host.fake(`set({ anchorMode: "" })`);
+  await host.until(() => host.fake<boolean>("activeIsSlot()"), "the replayed press", 3000);
+});
+
+test("self-test: no anchor on a game-page route within 3 s pauses the point", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`set({ noAnchorProp: true })`);
+  await host.fake(`navigate("/routes/library/app/10")`);
+  const h = await host.until(() => (host.lastHealth("gamePage")?.["ok"] === false ? host.lastHealth("gamePage") : undefined), "gamePage failure", 6000);
+  assert.match(String(h["reason"]), /no visible game-page anchor within 3 s/);
+});
+
+test("self-test: an appid mismatch between the page and the route pauses the point", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`set({ overviewAppid: 999 })`);
+  await host.fake(`navigate("/routes/library/app/10")`);
+  const h = await host.until(() => (host.lastHealth("gamePage")?.["ok"] === false ? host.lastHealth("gamePage") : undefined), "gamePage failure", 6000);
+  assert.match(String(h["reason"]), /appid mismatch/);
+  assert.equal(host.ops("surface.open").length, 0);
+});
+
+test("self-test: elementFromPoint at the slot centre must hit the slot", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`set({ coverSlot: true })`);
+  await host.fake(`navigate("/routes/library/app/20")`);
+  const h = await host.until(() => (host.lastHealth("gamePage")?.["ok"] === false ? host.lastHealth("gamePage") : undefined), "gamePage failure", 6000);
+  assert.match(String(h["reason"]), /elementFromPoint/);
+  // the failing point unmounted itself
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`)), "unmounted");
+});
+
+test("more than 3 failed reattaches in 30 s pause the point", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`navigate("/routes/library/app/30")`);
+  await host.until(() => host.ops("surface.open").length > 0, "mounted");
+  for (let i = 0; i < 4; i++) {
+    const opens = host.ops("surface.open").length;
+    // a rebuild whose page is not laid out for longer than the 2 s grace
+    await host.fake(`set({ anchorMode: "fixed" })`);
+    await host.fake("rebuild()");
+    await page.waitForTimeout(2300);
+    await host.fake(`set({ anchorMode: "" })`);
+    if (i === 3) break;
+    // a failed reattach tears the slot down and mounts it anew: let that mount finish its
+    // self-tests before the next round covers the page again
+    await host.until(() => host.ops("surface.open").length > opens, `remounted after round ${i + 1}`);
+    await page.waitForTimeout(300);
+  }
+  const h = await host.until(() => (host.lastHealth("gamePage")?.["ok"] === false ? host.lastHealth("gamePage") : undefined), "gamePage failure", 4000);
+  assert.match(String(h["reason"]), /more than 3 failed reattaches in 30 s/);
+});
+
+test("Quick Access tab: the wrapper adds the tab, opens it when selected, closes it when hidden", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  await host.fake("qam(true)");
+  await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), "our tab in the tab list");
+  assert.equal(host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length, 0, "not open while another tab is selected");
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  const open = await host.until(() => host.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "surface.open");
+  assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
+  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the tab's tree");
+  // focus into the panel from the tab list
+  assert.equal(await host.fake(`focusLabel(${JSON.stringify(`qamtab:${QAM_KEY}`)})`), true);
+  await host.fake(`press("RIGHT")`);
+  assert.equal(await host.value<boolean>(`!!document.activeElement.closest(".qam-panel")`), true, `log: ${(await host.fake<string[]>("log()")).join(" | ")}`);
+  await page.screenshot({ path: join(SHOTS, "qam.png") });
+  // another tab: closed
+  await host.fake(`qam(true, "notifications")`);
+  await host.until(() => host.ops("surface.close").find((m) => m.p["surface"] === "quickAccessTab"), "surface.close on tab change");
+  // shown again, then the menu hides: closed again
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host.until(() => host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length === 2, "reopened");
+  await host.fake("qam(false)");
+  await host.until(() => host.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length === 2, "closed on hide");
+});
+
+test("Quick Access tab: teardown (the shim is re-injected) restores Steam's renderer", async () => {
+  const wrapped = await host.value<boolean>(`(() => { const bv = window.__fakeReq("30001").Gt; return !String(bv.type).includes("QuickAccessMenuBrowserView"); })()`);
+  assert.equal(wrapped, true, "the memo's type is our wrapper");
+  await host.injectShim(); // the old shim stops: its port closes, shim-l3 tears down
+  await host.until(() => host.value<boolean>(`String(window.__fakeReq("30001").Gt.type).includes("QuickAccessMenuBrowserView")`), "restored");
+  await host.fake("qam(true)");
+  await page.waitForTimeout(100);
+  assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), false, "no tab after teardown");
+});
+
+test("library context menu: our entry is added and runs menu.run with the appid", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("contextMenu"), "menu health");
+  await host.fake("set({ menuFor: 570 })");
+  await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), "our entry");
+  assert.equal(await host.fake(`selectMenu("Pin note")`), true);
+  const run = await host.until(() => host.ops("menu.run")[0], "menu.run");
+  assert.deepEqual(run.p, { plugin: PLUGIN, id: "pin", ctx: { appid: 570 } });
+  // Steam's own entries are still there
+  assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="menu:Play"]')`), true);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("re-evaluating shim-l3 for the same injection replaces the old instance (one tab, one slot)", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  const n = host.ops("l3.health").length;
+  await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") });
+  await host.push("l3.mounts", MOUNTS);
+  await host.until(() => host.ops("l3.health").length > n, "the second instance's health");
+  await host.fake("qam(true)");
+  await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), "tab");
+  assert.equal(await host.value<number>(`document.querySelectorAll('[data-label="qamtab:${QAM_KEY}"]').length`), 1);
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`), "slot");
+  assert.equal(await host.value<number>(`document.querySelectorAll("[data-bathysphere-l3-gamepage]").length`), 1);
+});
+
+test("a wrong boot object or a build mismatch fails the resolver (and nothing mounts)", async () => {
+  await freshPage();
+  await host.injectShim();
+  await host.until(() => host.ops("hello").length > 0, "hello");
+  await host.injectL3({ clstamp: "11272995", bundler: "webpack", pack: testPack("webpack") });
+  const h = await host.until(() => host.lastHealth("resolver"), "resolver");
+  assert.equal(h["ok"], false);
+  assert.match(String(h["reason"]), /build mismatch/);
+  await freshPage();
+  await host.injectShim();
+  await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("vite") });
+  const h2 = await host.until(() => host.lastHealth("resolver"), "resolver");
+  assert.equal(h2["ok"], false);
+  assert.match(String(h2["reason"]), /no pack applies/);
+  // unreplaced placeholders: inert, nothing sent
+  const src = (await import("./hostd")).L3;
+  const r = await host.cdp.send("Runtime.evaluate", { expression: src, returnByValue: true });
+  assert.match(String((r.result as { value?: unknown }).value), /inert/);
+});

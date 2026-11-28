@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Featherwolf
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "bathys-cli"
+description = "Bathysphere's command-line client (`bathys`): talks to hostd over its unix socket, answers consent in the terminal, adds the Home shortcut, runs the doctor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "bathys"
+path = "src/main.rs"
+
+[dependencies]
+bathys-proto = { path = "../bathys-proto" }
+bathys-doctor = { path = "../bathys-doctor" }
+bathys-steam = { path = "../bathys-steam" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }

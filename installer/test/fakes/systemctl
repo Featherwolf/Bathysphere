@@ -1,0 +1,180 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# A stand-in for `systemctl --user`, for installer/test only. It keeps its state in the folder
+# $FAKE_SYSTEMD: "loaded" (the unit text at the last daemon-reload), "pid" (the running
+# ExecStart), "calls" (every call), "env" (extra lines for show-environment, which win over the
+# caller's own values), "down" (when present, the manager does not answer) and "stop-nowait"
+# (when present, stop sends SIGTERM and returns at once). enable and disable make and remove the
+# WantedBy= link like systemd does; start runs ExecStart (with %h = $HOME) in the background.
+# show-environment quotes values like systemd 255 does (KEY=$'...' for a value with a space or
+# a special character).
+
+S=${FAKE_SYSTEMD:?FAKE_SYSTEMD is not set}
+printf '%s\n' "$*" >>"$S/calls"
+if [ "${1-}" != --user ]; then
+	echo "fake systemctl: only --user is supported" >&2
+	exit 1
+fi
+shift
+if [ -e "$S/down" ]; then
+	echo "Failed to connect to bus: No medium found" >&2
+	exit 1
+fi
+cfg=${XDG_CONFIG_HOME:-}
+case $cfg in /*) ;; *) cfg=$HOME/.config ;; esac
+udir=$cfg/systemd/user
+cmd=${1-}
+[ "$#" -gt 0 ] && shift
+quiet=0
+if [ "${1-}" = --quiet ]; then
+	quiet=1
+	shift
+fi
+unit=${1-}
+
+running() {
+	[ -f "$S/pid" ] && kill -0 "$(cat "$S/pid")" 2>/dev/null
+}
+
+stop() {
+	if running; then
+		pid=$(cat "$S/pid")
+		kill -TERM "$pid" 2>/dev/null
+		if [ -e "$S/stop-nowait" ]; then
+			rm -f "$S/pid"
+			return 0
+		fi
+		n=0
+		while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+			sleep 0.1
+			n=$((n + 1))
+		done
+	fi
+	rm -f "$S/pid"
+}
+
+# systemd's shell_maybe_quote(value, SHELL_ESCAPE_POSIX), for each KEY=value line on stdin.
+SDQUOTE='
+import sys
+NEED = b" \t\n\r\"\\`$*?[\x27()<>|&;!"
+ESC = {7: b"a", 8: b"b", 12: b"f", 10: b"n", 13: b"r", 9: b"t", 11: b"v", 92: b"\\", 34: b"\"", 39: b"\x27"}
+def u8(v, i):
+    for n in (1, 2, 3, 4):
+        try:
+            v[i:i + n].decode("utf-8")
+            return n
+        except UnicodeDecodeError:
+            pass
+    return -1
+def quote(v):
+    i = 0
+    while i < len(v):
+        n = u8(v, i)
+        if n < 0 or v[i] < 32 or v[i] == 127 or (n == 1 and v[i] in NEED):
+            break
+        i += n
+    if i == len(v):
+        return v
+    out = b"$\x27" + v[:i]
+    while i < len(v):
+        n, c = u8(v, i), v[i]
+        if n < 0 or c < 32 or c == 127:
+            out += b"\\" + (ESC.get(c) or b"%03o" % c)
+            i += 1
+        elif n == 1:
+            out += (b"\\" if c in b"\\\x27" else b"") + bytes([c])
+            i += 1
+        else:
+            out += v[i:i + n]
+            i += n
+    return out + b"\x27"
+for line in sys.stdin.buffer.read().split(b"\n"):
+    if b"=" in line:
+        k, v = line.split(b"=", 1)
+        sys.stdout.buffer.write(k + b"=" + quote(v) + b"\n")
+'
+
+case $cmd in
+show-environment)
+	{
+		printf 'HOME=%s\nPATH=%s\nLANG=C.UTF-8\n' "$HOME" "$PATH"
+		[ -n "${XDG_RUNTIME_DIR-}" ] && printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR"
+		for v in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
+			eval "x=\${$v-}"
+			[ -n "$x" ] && printf '%s=%s\n' "$v" "$x"
+		done
+		[ -f "$S/env" ] && cat "$S/env"
+	} | python3 -c "$SDQUOTE"
+	;;
+daemon-reload)
+	if [ -f "$udir/bathysphere-hostd.service" ]; then
+		cp "$udir/bathysphere-hostd.service" "$S/loaded"
+	else
+		rm -f "$S/loaded"
+	fi
+	;;
+enable)
+	if [ ! -f "$udir/$unit" ]; then
+		echo "Failed to enable unit: Unit file $unit does not exist." >&2
+		exit 1
+	fi
+	t=$(sed -n 's/^WantedBy=//p' "$udir/$unit")
+	mkdir -p "$udir/$t.wants"
+	ln -sf "$udir/$unit" "$udir/$t.wants/$unit"
+	echo "Created symlink $udir/$t.wants/$unit -> $udir/$unit."
+	;;
+disable)
+	for l in "$udir"/*.wants/"$unit"; do
+		if [ -L "$l" ]; then
+			rm -f "$l"
+			echo "Removed \"$l\"."
+		fi
+	done
+	;;
+start | restart)
+	[ "$cmd" = restart ] && stop
+	if [ ! -f "$S/loaded" ]; then
+		echo "Failed to start $unit: Unit $unit not found." >&2
+		exit 5
+	fi
+	running && exit 0
+	exe=$(sed -n 's/^ExecStart=//p' "$S/loaded")
+	case $exe in %h/*) exe="$HOME${exe#%h}" ;; esac
+	"$exe" </dev/null >/dev/null 2>&1 &
+	echo $! >"$S/pid"
+	;;
+stop) stop ;;
+is-active)
+	if running; then
+		[ "$quiet" = 1 ] || echo active
+		exit 0
+	fi
+	[ "$quiet" = 1 ] || echo inactive
+	exit 3
+	;;
+is-enabled)
+	for l in "$udir"/*.wants/"$unit"; do
+		if [ -L "$l" ]; then
+			echo enabled
+			exit 0
+		fi
+	done
+	echo disabled
+	exit 1
+	;;
+cat)
+	if [ -f "$S/loaded" ] && [ -f "$udir/$unit" ]; then
+		cat "$udir/$unit"
+		exit 0
+	fi
+	echo "No files found for $unit." >&2
+	exit 1
+	;;
+reset-failed) exit 0 ;;
+*)
+	echo "fake systemctl: unknown command $cmd" >&2
+	exit 1
+	;;
+esac
+exit 0

@@ -1,0 +1,30 @@
+{
+  "name": "@bathysphere/shim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bathysphere's L2 shim: the classic-script bundle hostd injects into Steam's SharedJSContext over CDP (SPEC §7)",
+  "license": "GPL-2.0-or-later",
+  "author": "Featherwolf",
+  "type": "module",
+  "files": [
+    "dist/shim.js",
+    "dist/shim.meta.json",
+    "src/plugin-callable.json",
+    "src/host-internal.json",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build-tests": "node scripts/build-tests.mjs",
+    "lint": "cd ../../tools/compat-ci && python3 -m bathys_compat lint ../../packages/shim --max-layer L2",
+    "contract:check": "cd ../../tools/compat-ci && python3 -m bathys_compat emit-ts contract.json --out ../../packages/shim/src/contract.generated.ts --check",
+    "test": "npm run build && npm run typecheck && npm run lint && npm run contract:check && npm run build-tests && npm run test:unit:run && npm run test:browser:run",
+    "test:unit": "npm run build && npm run build-tests && npm run test:unit:run",
+    "test:browser": "npm run build && npm run build-tests && npm run test:browser:run",
+    "test:unit:run": "node --test --test-reporter=spec \".test-out/unit-*.test.mjs\"",
+    "test:browser:run": "node --test --test-concurrency=1 --test-timeout=300000 --test-reporter=spec \".test-out/browser-*.test.mjs\""
+  }
+}

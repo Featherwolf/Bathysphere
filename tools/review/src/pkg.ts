@@ -29,6 +29,8 @@ export function normalizeEntryName(raw: string): { path: string } | { error: str
   if (segs.some((s) => s === "..")) return { error: "'..' path segment", path: p };
   if (segs.some((s) => s === "" || s === ".")) return { error: "empty or '.' path segment", path: p };
   if (!PACKAGE_LIMITS.nameRe.test(p)) return { error: "characters outside [A-Za-z0-9._/-]", path: p };
+  // bathys-store MAX_PATH_BYTES (crates/bathys-store/src/package/mod.rs).
+  if (Buffer.byteLength(p) > PACKAGE_LIMITS.maxPathBytes) return { error: `longer than ${PACKAGE_LIMITS.maxPathBytes} bytes`, path: p };
   return { path: p };
 }
 
@@ -42,6 +44,7 @@ export async function loadPackage(input: string): Promise<LoadedPackage> {
 async function loadBpkFile(abs: string): Promise<LoadedPackage> {
   const gz = fs.readFileSync(abs);
   const sha256 = crypto.createHash("sha256").update(gz).digest("hex");
+  const tooBig = gz.length > PACKAGE_LIMITS.maxCompressedBytes;
   const pkg: LoadedPackage = {
     source: { path: abs, kind: "bpk", sha256, compressedBytes: gz.length },
     files: new Map(),
@@ -49,11 +52,12 @@ async function loadBpkFile(abs: string): Promise<LoadedPackage> {
     problems: [],
     skipped: [],
   };
+  if (tooBig) pkg.problems.push(problem("high", "package.too-large", "", `the .bpk is ${(gz.length / 1048576).toFixed(1)} MiB; the store refuses archives over ${PACKAGE_LIMITS.maxCompressedBytes / 1048576} MiB before reading them`));
   const r = await readBpk(gz, PACKAGE_LIMITS.maxUncompressedBytes);
   for (const e of r.errors) pkg.problems.push(problem("high", "package.corrupt", "", `the .bpk cannot be read completely: ${e}`));
   for (const a of r.ambiguities) pkg.problems.push(problem("high", "package.ambiguous-archive", "", `archive is read differently by different tar/gzip implementations (${a}); what is reviewed may not be what gets installed. Rebuild it with bathys-plugin pack`));
   if (r.tooLarge) {
-    pkg.problems.push(problem("high", "package.too-large", "", `uncompressed size exceeds ${PACKAGE_LIMITS.maxUncompressedBytes / 1048576} MB; the store refuses it (only the first part was reviewed)`));
+    pkg.problems.push(problem("high", "package.too-large", "", `uncompressed size exceeds ${PACKAGE_LIMITS.maxUncompressedBytes / 1048576} MiB; the store refuses it (only the first part was reviewed)`));
   }
   const seen = new Map<string, number>();
   for (const e of r.entries) {
@@ -123,7 +127,7 @@ function loadDir(root: string): LoadedPackage {
       total += lst.size;
       pkg.entries.push({ path: rel, type: "file", size: lst.size });
       if (total > PACKAGE_LIMITS.maxUncompressedBytes) {
-        pkg.problems.push(problem("high", "package.too-large", "", `more than ${PACKAGE_LIMITS.maxUncompressedBytes / 1048576} MB of files; the store refuses it (the rest was not read)`));
+        pkg.problems.push(problem("high", "package.too-large", "", `more than ${PACKAGE_LIMITS.maxUncompressedBytes / 1048576} MiB of files; the store refuses it (the rest was not read)`));
         throw new StopWalk();
       }
       pkg.files.set(rel, fs.readFileSync(abs));

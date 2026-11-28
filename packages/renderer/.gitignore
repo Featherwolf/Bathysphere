@@ -1,0 +1,4 @@
+.test-out/
+.dist-tmp-*/
+test/.tmp/
+test/screenshots/

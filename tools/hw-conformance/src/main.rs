@@ -5,9 +5,12 @@
 //!
 //! ```text
 //! hw-conformance --provider PATH [--name oxp3-hw] [--kernel suite|provider]
-//!                [--time-scale F] [--arg A]... [--restore-arg A]...
+//!                [--time-scale F] [--arg A]... [--restore-arg A]... [--provider-flag A]...
 //!                [--only PREFIX]... [--jobs N] [--json FILE] [--keep] [--list]
 //! ```
+//!
+//! `--provider-flag A` is appended to both the provider's and the restore command line, after
+//! their defaults or the `--arg` and `--restore-arg` lists.
 //!
 //! Exit status: 0 when every check passed or skipped, 1 when one failed, 2 on usage errors.
 
@@ -21,11 +24,12 @@ use bathys_hw_conformance::world::ProviderSpec;
 fn usage() -> ! {
     eprintln!(
         "usage: hw-conformance --provider PATH [--name NAME] [--kernel suite|provider] [--time-scale F]\n\
-         \x20                     [--arg A]... [--restore-arg A]... [--only PREFIX]... [--jobs N]\n\
-         \x20                     [--json FILE] [--keep] [--list]\n\
+         \x20                     [--arg A]... [--restore-arg A]... [--provider-flag A]...\n\
+         \x20                     [--only PREFIX]... [--jobs N] [--json FILE] [--keep] [--list]\n\
          defaults: --name oxp3-hw --kernel suite --jobs 2\n\
          \x20         --arg list: --sysfs-root {{root}} --bus {{bus}} --time-scale {{scale}}\n\
-         \x20         --restore-arg list: --restore-safe --sysfs-root {{root}}"
+         \x20         --restore-arg list: --restore-safe --sysfs-root {{root}}\n\
+         --provider-flag A is appended to both lists"
     );
     std::process::exit(2)
 }
@@ -40,6 +44,7 @@ fn main() {
     let mut scale = 1.0f64;
     let mut args: Vec<String> = Vec::new();
     let mut restore: Vec<String> = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
     let mut only: Vec<String> = Vec::new();
     let mut jobs = 2usize;
     let mut json: Option<PathBuf> = None;
@@ -61,6 +66,7 @@ fn main() {
             "--time-scale" => scale = val().parse().unwrap_or_else(|_| usage()),
             "--arg" => args.push(val()),
             "--restore-arg" => restore.push(val()),
+            "--provider-flag" => flags.push(val()),
             "--only" => only.push(val()),
             "--jobs" => jobs = val().parse().unwrap_or_else(|_| usage()),
             "--json" => json = Some(val().into()),
@@ -99,6 +105,8 @@ fn main() {
             .map(String::from)
             .to_vec();
     }
+    args.extend(flags.iter().cloned());
+    restore.extend(flags);
     let binary = std::fs::canonicalize(&binary).unwrap_or(binary);
     let ctx = Ctx {
         spec: ProviderSpec {

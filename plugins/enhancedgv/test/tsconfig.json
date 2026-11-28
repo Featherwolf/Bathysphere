@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "typeRoots": ["../../../node_modules/@types"],
+    "noUnusedLocals": false,
+    "paths": {
+      "@bathysphere/sdk": ["../../packages/sdk/src/index.ts"],
+      "@bathysphere/sdk/jsx-runtime": ["../../packages/sdk/src/jsx-runtime.ts"],
+      "@bathysphere/sdk/jsx-dev-runtime": ["../../packages/sdk/src/jsx-dev-runtime.ts"]
+    }
+  },
+  "files": [],
+  "include": ["**/*.ts", "../src/**/*.ts", "../src/**/*.tsx"]
+}

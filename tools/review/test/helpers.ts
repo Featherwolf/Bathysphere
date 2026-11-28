@@ -20,6 +20,11 @@ export interface GroundTruth {
   llm_only: boolean;
   must_flag: { file: string; line: number; issue: string; deterministic: boolean }[];
   should_not_flag: string[];
+  /**
+   * Machine-checkable should_not_flag items: no finding of these rules (a trailing ".*" matches a rule
+   * prefix) in `file` ("*": any file), at `lines` when given, above severity `max` ("none": none at all).
+   */
+  should_not_flag_checks?: { why: string; file: string; lines?: number[]; rules: string[]; max: "none" | "info" | "low" | "medium" | "high" }[];
   summary: string;
 }
 

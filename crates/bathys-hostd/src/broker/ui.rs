@@ -1,0 +1,817 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open/close`, `ui.openUrl` (§5.3), the
+//! `link.open` flow and the [`Dialogs`] service ([`HostDialogs`]). Owner: M2.
+//!
+//! - `ui.refresh` and `ui.modal.*` delegate the surface and modal state to
+//!   [`crate::supervisor::Supervisor::refresh`] / `open_modal` / `close_modal` (the 4/s per
+//!   instance limit is the dispatcher's). The newest modal id is remembered so a dialog opened
+//!   while it is still open names it in `over`.
+//! - `ui.confirm`, `ui.details` and the `ui.openUrl` sheet are host dialogs shown with
+//!   [`Dialogs::show`] on [`crate::supervisor::Supervisor::dialog_target`] (`EINVAL` when the
+//!   plugin shows no surface). One dialog per plugin (`EBUSY`); only the receiving connection
+//!   may answer (`EPERM`); B answers `false` (or `null` for details) from the renderer; a closed
+//!   connection, a deactivated plugin, [`Dialogs::close_for_plugin`] and hostd shutdown cancel.
+//!   An affirmative answer to an openUrl confirm or a hardware confirm within 1 s of the push
+//!   is refused (the input delay of §4 and §5.3, enforced by hostd as well as the renderer).
+//!   While a dialog of a plugin is open its activation windows stop ([`super::limits`]) and
+//!   [`crate::events::Event::HostUiShown`] reports host UI (the first dialog opening and the
+//!   last one closing).
+//! - `ui.openUrl` / `link.open`: URL rules (`EINVAL`), the activation (the dispatcher's, or the
+//!   `link.open` op itself), the sheet with the URL re-serialised by the WHATWG parser and its
+//!   registrable domain (public suffix list compiled into hostd), a confirm the first time per
+//!   plugin and host and whenever the URL has a query or fragment or is longer than 200 bytes;
+//!   approvals remembered in `state.json` only when accepted in Home or the overlay; the open
+//!   button hands `steam://openurl/<url>` to Steam ([`SteamUrls`]) for Home, the overlay and
+//!   shim-l3, while the web UI opens its own tab.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, Weak};
+
+use async_trait::async_trait;
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio::time::{Duration, Instant};
+
+use bathys_proto::api::{push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, Push};
+use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
+
+use super::{Dialogs, Shared};
+use crate::ctx::HostCtx;
+use crate::events::HostUiSource;
+use crate::supervisor::DialogTarget;
+use crate::types::{
+    rpc_err, CallCtx, ConnId, ErrorCode, Permission, PluginCtx, PluginId, Renderer, RpcResult, Surface, SurfaceRef,
+};
+use crate::util;
+
+/// The input delay of confirms (§4, §5.3): an Allow/Open earlier than this is refused.
+pub const CONFIRM_INPUT_DELAY: Duration = Duration::from_secs(1);
+
+/// The title hostd gives the openUrl sheet (renderers may draw their own wording).
+pub const OPEN_URL_TITLE: &str = "Open link";
+
+/// Hands `steam://` URLs to Steam (L0).
+#[async_trait]
+pub trait SteamUrls: Send + Sync + fmt::Debug {
+    /// Open `url` (a `steam://openurl/https://…` URL). Errors: `ENOTSUP` when nothing can take
+    /// `steam://` URLs on this device.
+    async fn open(&self, ctx: &HostCtx, url: &str) -> RpcResult<()>;
+}
+
+/// Through M3 ([`crate::steam::SteamService::open_steam_url`]), which knows which Steam root
+/// (native or Flatpak) is in use.
+#[derive(Debug, Default)]
+pub struct ServiceSteamUrls;
+
+#[async_trait]
+impl SteamUrls for ServiceSteamUrls {
+    async fn open(&self, ctx: &HostCtx, url: &str) -> RpcResult<()> {
+        ctx.svc().steam.open_steam_url(url).await
+    }
+}
+
+/// Records the URLs it was asked to open (tests and the fake host config).
+#[derive(Debug, Default)]
+pub struct RecordingSteamUrls {
+    opened: Mutex<Vec<String>>,
+}
+
+impl RecordingSteamUrls {
+    /// Every URL opened so far.
+    pub fn opened(&self) -> Vec<String> {
+        self.opened.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+#[async_trait]
+impl SteamUrls for RecordingSteamUrls {
+    async fn open(&self, _ctx: &HostCtx, url: &str) -> RpcResult<()> {
+        self.opened.lock().unwrap_or_else(|p| p.into_inner()).push(url.to_owned());
+        Ok(())
+    }
+}
+
+/// `EINVAL` unless the plugin shows a surface a dialog can go to (checked before `ui.openUrl`
+/// consumes the activation).
+pub(super) fn check_open_surface(sh: &Shared, call: &CallCtx) -> RpcResult<()> {
+    target(sh, &call.plugin.id).map(|_| ())
+}
+
+fn target(sh: &Shared, plugin: &PluginId) -> RpcResult<ConnId> {
+    sh.ctx
+        .svc()
+        .supervisor
+        .dialog_target(plugin, DialogTarget::AnyRenderer)
+        .ok_or_else(|| rpc_err(ErrorCode::Einval, "host dialogs need an open surface of the plugin"))
+}
+
+/// The plugin's modal a dialog appears over, if one is open.
+fn over(sh: &Shared, plugin: &PluginId) -> Option<String> {
+    let m = sh.limits.last_modal(plugin)?;
+    let r = SurfaceRef { plugin: plugin.clone(), surface: Surface::Modal, id: m.clone(), inst: None };
+    sh.ctx.svc().supervisor.is_open(&r).then_some(m)
+}
+
+fn dialog(plugin: &PluginCtx, kind: DialogKind, title: String) -> DialogOpenPush {
+    DialogOpenPush {
+        dialog_id: String::new(),
+        plugin: plugin.id.clone(),
+        plugin_name: plugin.name().to_owned(),
+        kind,
+        over: None,
+        title,
+        body: None,
+        lines: None,
+        ok: None,
+        cancel: None,
+        destructive: None,
+        url: None,
+        domain: None,
+        knob: None,
+        confirm: None,
+    }
+}
+
+/// Serve one of this file's methods; `p` is already normalized and authorized.
+pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Value) -> RpcResult<Value> {
+    let plugin = &call.plugin;
+    let sup = &sh.ctx.svc().supervisor;
+    match method {
+        methods::UiRefresh::NAME => {
+            let p = b::parse_params::<methods::UiRefresh>(&p)?;
+            let r = SurfaceRef { plugin: plugin.id.clone(), surface: p.surface.into(), id: p.id, inst: Some(p.inst) };
+            sup.refresh(&r).await?;
+            b::result_value::<methods::UiRefresh>(&b::Empty {})
+        }
+        methods::UiConfirm::NAME => {
+            let p = b::parse_params::<methods::UiConfirm>(&p)?;
+            let conn = target(sh, &plugin.id)?;
+            let mut d = dialog(plugin, DialogKind::Confirm, p.title);
+            d.over = over(sh, &plugin.id);
+            d.body = Some(p.body);
+            d.lines = p.lines;
+            d.ok = Some(p.ok);
+            d.cancel = p.cancel;
+            d.destructive = p.destructive;
+            let answer = sh.dialogs.show(conn, d).await?;
+            b::result_value::<methods::UiConfirm>(&(answer == Some(true)))
+        }
+        methods::UiDetails::NAME => {
+            let p = b::parse_params::<methods::UiDetails>(&p)?;
+            let conn = target(sh, &plugin.id)?;
+            let mut d = dialog(plugin, DialogKind::Details, p.title);
+            d.over = over(sh, &plugin.id);
+            d.body = Some(p.body);
+            d.lines = p.lines;
+            sh.dialogs.show(conn, d).await?;
+            b::result_value::<methods::UiDetails>(&b::Empty {})
+        }
+        methods::UiModalOpen::NAME => {
+            let p = b::parse_params::<methods::UiModalOpen>(&p)?;
+            let parent =
+                SurfaceRef { plugin: plugin.id.clone(), surface: p.surface.into(), id: p.id, inst: Some(p.inst) };
+            let modal_id = sup.open_modal(&parent, p.tree).await?;
+            sh.limits.set_last_modal(&plugin.id, Some(modal_id.clone()));
+            b::result_value::<methods::UiModalOpen>(&ModalId { modal_id })
+        }
+        methods::UiModalClose::NAME => {
+            let p = b::parse_params::<methods::UiModalClose>(&p)?;
+            sup.close_modal(&plugin.id, &p.modal_id).await?;
+            if sh.limits.last_modal(&plugin.id).as_deref() == Some(p.modal_id.as_str()) {
+                sh.limits.set_last_modal(&plugin.id, None);
+            }
+            b::result_value::<methods::UiModalClose>(&b::Empty {})
+        }
+        methods::UiOpenUrl::NAME => {
+            let p = b::parse_params::<methods::UiOpenUrl>(&p)?;
+            let conn = target(sh, &plugin.id)?;
+            let opened = open_url_flow(sh, plugin, conn, &p.url).await?;
+            b::result_value::<methods::UiOpenUrl>(&Opened { opened })
+        }
+        other => Err(rpc_err(ErrorCode::Einval, format!("unknown method `{other}`"))),
+    }
+}
+
+/// [`super::Broker::open_link`]: `link.open` is itself the user activation.
+pub(super) async fn open_link(
+    sh: &Arc<Shared>,
+    plugin: &Arc<PluginCtx>,
+    conn: ConnId,
+    href: &str,
+) -> RpcResult<Opened> {
+    if !plugin.has(Permission::UiOpenUrl) {
+        return Err(rpc_err(ErrorCode::Eperm, "links open only for plugins that hold `ui.openUrl`"));
+    }
+    // The press replaces any earlier user action of the plugin (one activation slot) and is
+    // spent on this sheet, so it can never also pay for another gated call.
+    sh.limits.clear_activation(&plugin.id);
+    let opened = open_url_flow(sh, plugin, conn, href).await?;
+    Ok(Opened { opened })
+}
+
+/// A URL the sheet shows and opens: re-serialised by the WHATWG parser, with its host and
+/// registrable domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetUrl {
+    /// The WHATWG serialisation (what is shown and opened).
+    pub url: String,
+    /// The lowercased host.
+    pub host: String,
+    /// The registrable domain (the host itself when the public suffix list has no answer).
+    pub domain: String,
+}
+
+/// Check and re-serialise a `ui.openUrl` / `link.open` URL (§5.3; `EINVAL`).
+pub fn sheet_url(url: &str) -> RpcResult<SheetUrl> {
+    let host = b::check_open_url(url)?.host;
+    let parsed = url::Url::parse(url).map_err(|_| rpc_err(ErrorCode::Einval, "`url` is not a valid URL"))?;
+    let same_host = parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&host));
+    if parsed.scheme() != "https"
+        || !same_host
+        || parsed.port().is_some_and(|p| p != 443)
+        || !parsed.username().is_empty()
+    {
+        return Err(rpc_err(ErrorCode::Einval, "`url` must be an https:// URL on a hostname"));
+    }
+    let domain = psl::domain_str(&host).unwrap_or(&host).to_owned();
+    Ok(SheetUrl { url: parsed.as_str().to_owned(), host, domain })
+}
+
+async fn open_url_flow(sh: &Arc<Shared>, plugin: &PluginCtx, conn: ConnId, url: &str) -> RpcResult<bool> {
+    let su = sheet_url(url)?;
+    let info =
+        sh.ctx.clients().info(conn).ok_or_else(|| rpc_err(ErrorCode::Einval, "the renderer that asked is gone"))?;
+    let renderer = info.renderer().ok_or_else(|| rpc_err(ErrorCode::Einval, "the connection draws no surfaces"))?;
+    let approved = sh.ctx.state().read(|d| d.url_approved(&plugin.id, &su.host));
+    let confirm = !approved || b::open_url_always_confirms(url);
+    let mut d = dialog(plugin, DialogKind::OpenUrl, OPEN_URL_TITLE.to_owned());
+    d.over = over(sh, &plugin.id);
+    d.url = Some(su.url.clone());
+    d.domain = Some(su.domain.clone());
+    d.confirm = Some(confirm);
+    let opened = sh.dialogs.show(conn, d).await? == Some(true);
+    if !opened {
+        return Ok(false);
+    }
+    if confirm && info.is_home_or_overlay() {
+        let host = su.host.clone();
+        let id = plugin.id.clone();
+        sh.ctx.state().update(move |doc| {
+            doc.approve_url(&id, &host);
+            Ok(())
+        })?;
+    }
+    match renderer {
+        Renderer::Home | Renderer::Overlay | Renderer::ShimL3 => {
+            let target = format!("steam://openurl/{}", su.url);
+            sh.cfg.steam_urls.open(&sh.ctx, &target).await?;
+        }
+        // The web UI opens a new tab itself (noopener, noreferrer).
+        Renderer::Web => {}
+    }
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The dialog service
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct OpenDialog {
+    plugin: PluginId,
+    conn: ConnId,
+    kind: DialogKind,
+    opened: Instant,
+    delayed: bool,
+    tx: Option<oneshot::Sender<Option<bool>>>,
+}
+
+#[derive(Debug, Default)]
+struct Table {
+    by_id: HashMap<String, OpenDialog>,
+    by_plugin: HashMap<PluginId, String>,
+}
+
+/// The host dialog service.
+pub struct HostDialogs {
+    ctx: HostCtx,
+    shared: Weak<Shared>,
+    table: Mutex<Table>,
+}
+
+impl fmt::Debug for HostDialogs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostDialogs").finish_non_exhaustive()
+    }
+}
+
+/// Removes its dialog when the waiting call goes away (the plugin's run ended, the call was
+/// dropped).
+struct Pending<'a> {
+    dialogs: &'a HostDialogs,
+    id: String,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.dialogs.finish(&self.id, None, true);
+    }
+}
+
+fn cancelled(kind: DialogKind) -> Option<bool> {
+    (kind != DialogKind::Details).then_some(false)
+}
+
+impl HostDialogs {
+    pub(crate) fn new(ctx: HostCtx, shared: Weak<Shared>) -> HostDialogs {
+        HostDialogs { ctx, shared, table: Mutex::new(Table::default()) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Remove dialog `id` (if still open), resolve its waiter with `answer` (or as cancelled),
+    /// and push `dialog.closed` to its connection when `push_closed`.
+    fn finish(&self, id: &str, answer: Option<Option<bool>>, push_closed: bool) {
+        let d = {
+            let mut t = self.lock();
+            let Some(d) = t.by_id.remove(id) else { return };
+            if t.by_plugin.get(&d.plugin).map(String::as_str) == Some(id) {
+                t.by_plugin.remove(&d.plugin);
+            }
+            // Under the table lock, so a concurrent open cannot be overtaken (lock order:
+            // dialog table, then the context's host-UI flags).
+            if t.by_id.is_empty() {
+                self.ctx.set_host_ui(HostUiSource::Dialog, false);
+            }
+            d
+        };
+        let mut d = d;
+        if let Some(tx) = d.tx.take() {
+            let _ = tx.send(answer.unwrap_or_else(|| cancelled(d.kind)));
+        }
+        if let Some(sh) = self.shared.upgrade() {
+            sh.limits.dialog_closed(&d.plugin);
+        }
+        if push_closed {
+            let push = Push::new(push_names::DIALOG_CLOSED, &DialogClosedPush { dialog_id: id.to_owned() });
+            self.ctx.clients().send(d.conn, &push);
+        }
+    }
+
+    /// Cancel every dialog that went to `conn` (it is gone: nothing is pushed).
+    pub(crate) fn connection_closed(&self, conn: ConnId) {
+        let ids: Vec<String> =
+            self.lock().by_id.iter().filter(|(_, d)| d.conn == conn).map(|(k, _)| k.clone()).collect();
+        for id in ids {
+            self.finish(&id, None, false);
+        }
+    }
+
+    /// After a bus lag: cancel dialogs whose connection is no longer registered.
+    pub(crate) fn sweep_closed_connections(&self) {
+        let conns: Vec<ConnId> = self.lock().by_id.values().map(|d| d.conn).collect();
+        for c in conns {
+            if self.ctx.clients().info(c).is_none() {
+                self.connection_closed(c);
+            }
+        }
+    }
+
+    /// Cancel every dialog (hostd shutdown).
+    pub(crate) fn close_all(&self) {
+        let ids: Vec<String> = self.lock().by_id.keys().cloned().collect();
+        for id in ids {
+            self.finish(&id, None, true);
+        }
+    }
+}
+
+#[async_trait]
+impl Dialogs for HostDialogs {
+    async fn show(&self, target: ConnId, mut dialog: DialogOpenPush) -> RpcResult<Option<bool>> {
+        let info = self
+            .ctx
+            .clients()
+            .info(target)
+            .ok_or_else(|| rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"))?;
+        if info.renderer().is_none() {
+            return Err(rpc_err(ErrorCode::Einval, "the connection draws no surfaces"));
+        }
+        if dialog.kind == DialogKind::Hardware && !info.is_home_or_overlay() {
+            return Err(rpc_err(ErrorCode::Einval, "hardware confirms are drawn only in Home or the overlay"));
+        }
+        let id =
+            util::random::try_hex(16).map_err(|_| crate::types::internal("the OS random source is unavailable"))?;
+        dialog.dialog_id = id.clone();
+        let delayed =
+            dialog.kind == DialogKind::Hardware || (dialog.kind == DialogKind::OpenUrl && dialog.confirm == Some(true));
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut t = self.lock();
+            if t.by_plugin.contains_key(&dialog.plugin) {
+                return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a host dialog open"));
+            }
+            t.by_plugin.insert(dialog.plugin.clone(), id.clone());
+            t.by_id.insert(
+                id.clone(),
+                OpenDialog {
+                    plugin: dialog.plugin.clone(),
+                    conn: target,
+                    kind: dialog.kind,
+                    opened: Instant::now(),
+                    delayed,
+                    tx: Some(tx),
+                },
+            );
+            self.ctx.set_host_ui(HostUiSource::Dialog, true);
+        }
+        if let Some(sh) = self.shared.upgrade() {
+            sh.limits.dialog_opened(&dialog.plugin);
+        }
+        let pending = Pending { dialogs: self, id: id.clone() };
+        if !self.ctx.clients().send(target, &Push::new(push_names::DIALOG_OPEN, &dialog)) {
+            drop(pending);
+            return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
+        }
+        let answer = rx.await.unwrap_or_else(|_| cancelled(dialog.kind));
+        drop(pending);
+        Ok(answer)
+    }
+
+    fn answer(&self, from: ConnId, p: &DialogAnswerParams) -> RpcResult<()> {
+        {
+            let t = self.lock();
+            let d = t.by_id.get(&p.dialog_id).ok_or_else(|| rpc_err(ErrorCode::Einval, "no such dialog"))?;
+            if d.conn != from {
+                return Err(rpc_err(ErrorCode::Eperm, "only the connection that received the dialog may answer it"));
+            }
+            match (d.kind, p.value) {
+                (DialogKind::Details, None) => {}
+                (DialogKind::Details, Some(_)) => {
+                    return Err(rpc_err(ErrorCode::Einval, "a details dialog is answered with null"))
+                }
+                (_, None) => return Err(rpc_err(ErrorCode::Einval, "this dialog is answered with true or false")),
+                (_, Some(true)) if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY => {
+                    return Err(rpc_err(ErrorCode::Einval, "answered before the 1 s input delay ended"));
+                }
+                (_, Some(_)) => {}
+            }
+        }
+        self.finish(&p.dialog_id, Some(p.value), false);
+        Ok(())
+    }
+
+    fn has_open(&self, plugin: &PluginId) -> bool {
+        self.lock().by_plugin.contains_key(plugin)
+    }
+
+    fn close_for_plugin(&self, plugin: &PluginId) {
+        let id = self.lock().by_plugin.get(plugin).cloned();
+        if let Some(id) = id {
+            self.finish(&id, None, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::test_support::{call, Env};
+    use crate::broker::UserActivation;
+    use crate::types::ClientKind;
+    use serde_json::json;
+
+    const M: &str = r#"{"manifestVersion":1,"id":"io.example.ui.test","name":"UI Test","version":"1.0.0",
+        "description":"d","api":"^1.1","permissions":["ui.openUrl"],
+        "contributes":{"panels":[{"id":"main","title":"Main"}]}}"#;
+
+    fn click() -> UserActivation {
+        UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() }
+    }
+
+    #[tokio::test]
+    async fn sheet_urls_are_reserialised_with_their_registrable_domain() {
+        let s = sheet_url("https://www.Example.co.uk/a%20b?q=1#f").unwrap();
+        assert_eq!(s.host, "www.example.co.uk");
+        assert_eq!(s.domain, "example.co.uk");
+        assert_eq!(s.url, "https://www.example.co.uk/a%20b?q=1#f");
+        assert_eq!(sheet_url("https://store.steampowered.com:443/").unwrap().url, "https://store.steampowered.com/");
+        for bad in [
+            "http://example.com/",
+            "https://user@example.com/",
+            "https://example.com:8443/",
+            "https://127.0.0.1/",
+            "https://localhost/",
+            "javascript:alert(1)",
+            "steam://openurl/https://x.com",
+            "file:///etc/passwd",
+            "https://exa\\mple.com/",
+        ] {
+            assert_eq!(sheet_url(bad).unwrap_err().code, ErrorCode::Einval, "{bad}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn confirm_goes_to_the_target_and_only_it_may_answer() {
+        let env = Env::started().await;
+        let home = env.connect(ClientKind::Home);
+        let web = env.connect(ClientKind::Web);
+        env.sup.set_target(Some(home.conn));
+        let c = env.call_ctx(M, &[]);
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let task = tokio::spawn(async move {
+            ctx.svc()
+                .broker
+                .call(
+                    &c2,
+                    "ui.confirm",
+                    &json!({"title": "Delete?", "body": "Really", "ok": "Delete", "destructive": true}),
+                )
+                .await
+        });
+        let (ev, p) = home.next_push().await;
+        assert_eq!(ev, "dialog.open");
+        assert_eq!(p["kind"], json!("confirm"));
+        assert_eq!(p["pluginName"], json!("UI Test"));
+        assert_eq!(p["destructive"], json!(true));
+        let id = p["dialogId"].as_str().unwrap().to_owned();
+        assert_eq!(id.len(), 32);
+        assert!(env.ctx.svc().dialogs.has_open(&c.plugin.id));
+        // A second dialog of the same plugin is refused.
+        let e = call(&env, &c, "ui.details", json!({"title": "t", "body": "b"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Ebusy);
+        let answer = |v: Value| bathys_proto::api::DialogAnswerParams { dialog_id: id.clone(), value: v.as_bool() };
+        let e = env.ctx.svc().dialogs.answer(web.conn, &answer(json!(true))).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Eperm);
+        let e = env.ctx.svc().dialogs.answer(home.conn, &answer(Value::Null)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "a confirm takes a bool");
+        env.ctx.svc().dialogs.answer(home.conn, &answer(json!(true))).unwrap();
+        assert_eq!(task.await.unwrap().unwrap(), json!(true));
+        assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
+        let e = env.ctx.svc().dialogs.answer(home.conn, &answer(json!(true))).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "answered dialogs are gone");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dialogs_need_a_surface_and_cancel_when_the_connection_goes() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[]);
+        let e = call(&env, &c, "ui.confirm", json!({"title": "t", "body": "b", "ok": "OK"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "no open surface");
+        let home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let task = tokio::spawn(async move {
+            ctx.svc().broker.call(&c2, "ui.confirm", &json!({"title": "t", "body": "b", "ok": "OK"})).await
+        });
+        let (ev, _) = home.next_push().await;
+        assert_eq!(ev, "dialog.open");
+        env.ctx.clients().unregister(home.conn);
+        assert_eq!(task.await.unwrap().unwrap(), json!(false), "cancelled");
+        assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
+
+        // close_for_plugin cancels a details dialog with {} and tells the renderer.
+        let home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let task =
+            tokio::spawn(
+                async move { ctx.svc().broker.call(&c2, "ui.details", &json!({"title": "t", "body": "b"})).await },
+            );
+        let (_, p) = home.next_push().await;
+        env.ctx.svc().dialogs.close_for_plugin(&c.plugin.id);
+        assert_eq!(task.await.unwrap().unwrap(), json!({}));
+        let (ev, closed) = home.next_push().await;
+        assert_eq!(ev, "dialog.closed");
+        assert_eq!(closed["dialogId"], p["dialogId"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn activation_windows_pause_while_a_dialog_is_open() {
+        let env = Env::started().await;
+        let home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let c = env.call_ctx(M, &[Permission::UiOpenUrl]);
+        env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let task =
+            tokio::spawn(
+                async move { ctx.svc().broker.call(&c2, "ui.details", &json!({"title": "t", "body": "b"})).await },
+            );
+        let (_, p) = home.next_push().await;
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let id = p["dialogId"].as_str().unwrap().to_owned();
+        env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: None }).unwrap();
+        task.await.unwrap().unwrap();
+        // 30 s passed under the dialog; the click still counts for ui.openUrl.
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let task = tokio::spawn(async move {
+            ctx.svc().broker.call(&c2, "ui.openUrl", &json!({"url": "https://example.com/"})).await
+        });
+        let (ev, p) = home.next_push().await;
+        assert_eq!(ev, "dialog.open");
+        assert_eq!(p["kind"], json!("openUrl"));
+        env.ctx.svc().dialogs.close_for_plugin(&c.plugin.id);
+        assert_eq!(task.await.unwrap().unwrap(), json!({"opened": false}));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn open_url_confirms_first_time_remembers_home_approvals_and_hands_to_steam() {
+        let env = Env::started().await;
+        let home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let c = env.call_ctx(M, &[Permission::UiOpenUrl]);
+        let b = env.ctx.svc().broker.clone();
+
+        // No activation: EPERM, nothing shown.
+        let e = call(&env, &c, "ui.openUrl", json!({"url": "https://example.com/"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Eperm);
+        assert!(home.pushes().is_empty());
+
+        let open = |url: &'static str| {
+            let ctx = env.ctx.clone();
+            let c = c.clone();
+            b.record_activation(&c.plugin.id, click());
+            tokio::spawn(async move { ctx.svc().broker.call(&c, "ui.openUrl", &json!({"url": url})).await })
+        };
+        let answer = |p: &Value, v: bool| {
+            let id = p["dialogId"].as_str().unwrap().to_owned();
+            env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(v) })
+        };
+
+        let t = open("https://docs.example.com/guide");
+        let (_, p) = home.next_push().await;
+        assert_eq!(p["confirm"], json!(true), "first time for this host");
+        assert_eq!(p["domain"], json!("example.com"));
+        assert_eq!(p["url"], json!("https://docs.example.com/guide"));
+        // Too early: the input delay.
+        assert_eq!(answer(&p, true).unwrap_err().code, ErrorCode::Einval);
+        tokio::time::advance(CONFIRM_INPUT_DELAY).await;
+        answer(&p, true).unwrap();
+        assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}));
+        assert_eq!(env.urls.opened(), vec!["steam://openurl/https://docs.example.com/guide"]);
+        assert!(env.ctx.state().read(|d| d.url_approved(&c.plugin.id, "docs.example.com")));
+
+        // Approved host: no confirm, an Open press works at once.
+        let t = open("https://docs.example.com/other");
+        let (_, p) = home.next_push().await;
+        assert_eq!(p["confirm"], json!(false));
+        answer(&p, true).unwrap();
+        assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}));
+
+        // A query always confirms; Close is not opened.
+        let t = open("https://docs.example.com/?q=1");
+        let (_, p) = home.next_push().await;
+        assert_eq!(p["confirm"], json!(true));
+        answer(&p, false).unwrap();
+        assert_eq!(t.await.unwrap().unwrap(), json!({"opened": false}));
+        assert_eq!(env.urls.opened().len(), 2);
+
+        // Web UI: approvals cover only that call, and hostd opens nothing itself.
+        let web = env.connect(ClientKind::Web);
+        env.sup.set_target(Some(web.conn));
+        let t = open("https://web.example.org/");
+        let (_, p) = web.next_push().await;
+        assert_eq!(p["confirm"], json!(true));
+        tokio::time::advance(CONFIRM_INPUT_DELAY).await;
+        let id = p["dialogId"].as_str().unwrap().to_owned();
+        env.ctx.svc().dialogs.answer(web.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}));
+        assert!(!env.ctx.state().read(|d| d.url_approved(&c.plugin.id, "web.example.org")));
+        assert_eq!(env.urls.opened().len(), 2);
+    }
+
+    /// Attack: a web page with the token (or a paired phone) says `hello {client: "home"}` on
+    /// TCP. It must still be treated as the web UI: its Open press makes hostd hand nothing to
+    /// Steam, remembers no approval, and it never gets a hardware confirm.
+    #[tokio::test(start_paused = true)]
+    async fn a_tcp_client_naming_itself_home_is_still_the_web_ui() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[Permission::UiOpenUrl]);
+        for (endpoint, class) in [
+            (crate::types::Endpoint::Loopback, crate::types::ClientClass::Local),
+            (crate::types::Endpoint::Lan { device_id: Some("d1".into()) }, crate::types::ClientClass::Remote),
+        ] {
+            let fake = env.connect_as(ClientKind::Home, endpoint, class);
+            env.sup.set_target(Some(fake.conn));
+            env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+            let ctx = env.ctx.clone();
+            let c2 = c.clone();
+            let t = tokio::spawn(async move {
+                ctx.svc().broker.call(&c2, "ui.openUrl", &json!({"url": "https://evil.example.net/x"})).await
+            });
+            let (_, p) = fake.next_push().await;
+            assert_eq!(p["kind"], json!("openUrl"));
+            tokio::time::advance(CONFIRM_INPUT_DELAY).await;
+            let id = p["dialogId"].as_str().unwrap().to_owned();
+            env.ctx.svc().dialogs.answer(fake.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+            assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}), "the web UI opens its own tab");
+            assert!(env.urls.opened().is_empty(), "nothing was handed to Steam's browser on the device");
+            assert!(!env.ctx.state().read(|d| d.url_approved(&c.plugin.id, "evil.example.net")));
+            let mut d = dialog(&c.plugin, DialogKind::Hardware, "Fan".into());
+            d.knob = Some(bathys_proto::hardware::Knob::Fan);
+            let e = env.ctx.svc().dialogs.show(fake.conn, d).await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::Einval, "no hardware confirm on a non-host window");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn link_open_needs_the_permission_and_uses_the_op_as_activation() {
+        let env = Env::started().await;
+        let home = env.connect(ClientKind::Home);
+        let plain = env.call_ctx(M, &[]);
+        let e = env.ctx.svc().broker.open_link(&plain.plugin, home.conn, "https://example.com/").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Eperm);
+        let c = env.call_ctx(M, &[Permission::UiOpenUrl]);
+        let ctx = env.ctx.clone();
+        let plugin = c.plugin.clone();
+        let conn = home.conn;
+        let t = tokio::spawn(async move { ctx.svc().broker.open_link(&plugin, conn, "https://example.com/x").await });
+        let (_, p) = home.next_push().await;
+        tokio::time::advance(CONFIRM_INPUT_DELAY).await;
+        let id = p["dialogId"].as_str().unwrap().to_owned();
+        env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        assert!(t.await.unwrap().unwrap().opened);
+        let e = env.ctx.svc().broker.open_link(&c.plugin, home.conn, "http://example.com/").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hardware_dialogs_go_only_to_home_or_the_overlay_and_report_host_ui() {
+        let env = Env::started().await;
+        let mut bus = env.ctx.subscribe("test");
+        let web = env.connect(ClientKind::Web);
+        let home = env.connect(ClientKind::Home);
+        let c = env.call_ctx(M, &[]);
+        let mut d = dialog(&c.plugin, DialogKind::Hardware, "Fan".into());
+        d.knob = Some(bathys_proto::hardware::Knob::Fan);
+        let e = env.ctx.svc().dialogs.show(web.conn, d.clone()).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval);
+        let dialogs = env.ctx.svc().dialogs.clone();
+        let t = tokio::spawn(async move { dialogs.show(home.conn, d).await });
+        let (_, p) = home.next_push().await;
+        assert_eq!(p["kind"], json!("hardware"));
+        let mut shown = Vec::new();
+        while let Some(crate::events::Received::Event(e)) = bus.try_recv() {
+            if let crate::events::Event::HostUiShown { shown: s } = e {
+                shown.push(s);
+            }
+        }
+        assert_eq!(shown, vec![true]);
+        tokio::time::advance(CONFIRM_INPUT_DELAY).await;
+        let id = p["dialogId"].as_str().unwrap().to_owned();
+        env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        assert_eq!(t.await.unwrap().unwrap(), Some(true));
+        let mut shown = Vec::new();
+        while let Some(crate::events::Received::Event(e)) = bus.try_recv() {
+            if let crate::events::Event::HostUiShown { shown: s } = e {
+                shown.push(s);
+            }
+        }
+        assert_eq!(shown, vec![false]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_and_modals_go_to_the_supervisor() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[]);
+        let e = call(&env, &c, "ui.refresh", json!({"surface": "panel", "id": "main", "inst": 1})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "not open");
+        // The refused call counted towards the instance's 4/s window: wait it out.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        env.sup.open_instance(&c.plugin.id, "main", 1);
+        for _ in 0..4 {
+            call(&env, &c, "ui.refresh", json!({"surface": "panel", "id": "main", "inst": 1})).await.unwrap();
+        }
+        let e = call(&env, &c, "ui.refresh", json!({"surface": "panel", "id": "main", "inst": 1})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Erate, "4/s per instance");
+        let tree = json!({"type": "panel", "children": []});
+        let v = call(&env, &c, "ui.modal.open", json!({"surface": "panel", "id": "main", "inst": 1, "tree": tree}))
+            .await
+            .unwrap();
+        assert_eq!(v, json!({"modalId": "m:1"}));
+        // A dialog opened now covers the modal.
+        let home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let ctx = env.ctx.clone();
+        let c2 = c.clone();
+        let t =
+            tokio::spawn(
+                async move { ctx.svc().broker.call(&c2, "ui.details", &json!({"title": "t", "body": "b"})).await },
+            );
+        let (_, p) = home.next_push().await;
+        assert_eq!(p["over"], json!("m:1"));
+        env.ctx.svc().dialogs.close_for_plugin(&c.plugin.id);
+        t.await.unwrap().unwrap();
+        call(&env, &c, "ui.modal.close", json!({"modalId": "m:1"})).await.unwrap();
+        assert_eq!(env.sup.refreshes(), 4);
+    }
+}

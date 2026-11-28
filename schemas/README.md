@@ -24,6 +24,7 @@ Rust-only).
 | `doctor-report.schema.json` | §10.1 | `report.json` of a doctor report (`bathys-doctor-report/1`) |
 | `tester-checklist.schema.json` | §10, §10.1 | the device-test checklist (`bathys-tester-checklist/1`) |
 | `probe-report.schema.json` | §10.1 | kit v0's probe report (hand-written by the probe kit, not generated here) |
+| `hw1.xml` | §11.5 | the Hw1 provider D-Bus interface (introspection XML; providers copy it; `tools/hw-conformance` checks against it) |
 
 Each schema's `$id` is `https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/<file>`.
 Schemas reference each other by that URL, so a validator needs them all registered.
