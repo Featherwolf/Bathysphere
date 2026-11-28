@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Shared helpers: an isolated Bathysphere home, running the real `bathys` binary, a fake Steam
-//! installation.
+//! installation, and a fake proc tree in which a test "runs" Steam (`BATHYS_TEST_PROC_ROOT`), so
+//! no test starts a process other programs on this machine could take for Steam.
 
 #![allow(dead_code)]
 
@@ -40,7 +41,7 @@ impl Sandbox {
     /// A fresh sandbox.
     pub fn new() -> Sandbox {
         let dir = tempfile::Builder::new().prefix("bathys-cli-").tempdir().unwrap();
-        for d in ["bh", "home", "bh/prefix/bin"] {
+        for d in ["bh", "home", "bh/prefix/bin", "proc"] {
             std::fs::create_dir_all(dir.path().join(d)).unwrap();
         }
         Sandbox { dir }
@@ -56,6 +57,22 @@ impl Sandbox {
         self.dir.path().join("home")
     }
 
+    /// The fake proc tree the CLI looks for Steam in.
+    pub fn proc_root(&self) -> PathBuf {
+        self.dir.path().join("proc")
+    }
+
+    /// "Start" or "stop" Steam in the fake proc tree (a pid whose `comm` is `steam`).
+    pub fn steam_running(&self, on: bool) {
+        let d = self.proc_root().join("4242");
+        if on {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("stat"), "4242 (steam) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100 0\n").unwrap();
+        } else {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     /// The command with the sandbox environment (and `--allow-root` when running as root).
     pub fn cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_bathys"));
@@ -64,6 +81,7 @@ impl Sandbox {
             .env("HOME", self.home())
             .env("BATHYS_HOME", self.bh())
             .env("BATHYS_PREFIX", self.bh().join("prefix"))
+            .env("BATHYS_TEST_PROC_ROOT", self.proc_root())
             .env("LANG", "C.UTF-8");
         // SAFETY: geteuid has no preconditions.
         if unsafe { libc::geteuid() } == 0 {

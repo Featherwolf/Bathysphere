@@ -10,6 +10,7 @@ mod cmd;
 mod consent;
 mod doctor;
 mod home;
+mod l3;
 mod text;
 
 use std::io::Write;
@@ -26,7 +27,7 @@ pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
 /// hostd is not running.
 pub const EXIT_UNREACHABLE: i32 = 3;
-/// Refused (consent not given, Steam running, root).
+/// Refused (consent not given, Steam running or not restarted, developer mode off, root).
 pub const EXIT_REFUSED: i32 = 4;
 
 /// A finished command: text for people, JSON for scripts.
@@ -133,8 +134,9 @@ fn dispatch(a: &Args) -> Result<Done, Fail> {
         "home" => cmd::home(a),
         "doctor" => doctor::run(a),
         "version" => cmd::version(a),
+        "l3" => l3::run(a),
         "status" | "health" | "plugins" | "plugin" | "install" | "update" | "store" | "settings" | "overlay"
-        | "remote" | "safe-mode" => cmd::hostd(a),
+        | "remote" | "safe-mode" | "steam" | "consent" => cmd::hostd(a),
         other => Err(Fail::new(EXIT_USAGE, format!("unknown command `{}`; see `bathys --help`", text::esc(other)))),
     }
 }

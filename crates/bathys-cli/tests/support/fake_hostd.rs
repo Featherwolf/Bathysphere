@@ -4,7 +4,8 @@
 //! `check_access` for a trusted client, `normalize_params`), every result with
 //! `normalize_result` and every push with `check_push`; anything off is recorded in
 //! [`State::violations`], which the tests assert is empty. Consent requests are built with
-//! bathys-proto's `ConsentRequest::new` from real manifests.
+//! bathys-proto's `ConsentRequest::new` from real manifests. Like hostd, the fake refuses an
+//! `accept` that arrives within [`INPUT_DELAY`] of the request (`EBUSY`, still pending).
 
 #![allow(dead_code)]
 
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bathys_proto::api::{
     self, check_access, check_push, format_fingerprint, op_names as n, ClientClass, ConsentContext, ConsentRequest,
@@ -24,6 +25,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::UnixListener;
 use tokio_tungstenite::tungstenite::Message;
+
+/// hostd's consent input delay (crates/bathys-hostd/src/consent/mod.rs `INPUT_DELAY`).
+pub const INPUT_DELAY: Duration = Duration::from_secs(1);
 
 /// Plugin ids the fake knows.
 pub const LOCAL: &str = "com.example.notes";
@@ -76,10 +80,18 @@ pub struct State {
     pub catalog_manifests: BTreeMap<String, Value>,
     /// The manifest a local `.bpk` carries.
     pub file_manifest: Value,
-    /// Pending consents: id → (request, manifest, source).
-    pub pending: BTreeMap<String, (Value, Value, &'static str)>,
-    /// `consent.answer` params received.
+    /// Pending consents: id → (request, manifest, source, created).
+    pub pending: BTreeMap<String, (Value, Value, &'static str, Instant)>,
+    /// `consent.answer` params received (not counting the ones refused with `EBUSY`).
     pub answers: Vec<Value>,
+    /// `accept: true` answers refused because they came within [`INPUT_DELAY`].
+    pub early_accepts: usize,
+    /// Plugin setting values the user changed, by plugin.
+    pub plugin_settings: BTreeMap<String, serde_json::Map<String, Value>>,
+    /// `steam.restart` answers: `None` restarts, else the refusal.
+    pub restart_refusal: Option<(ErrorCode, String)>,
+    /// `steam.restart` calls accepted.
+    pub restarts: usize,
     /// `update.check`.
     pub updates: Vec<Value>,
     /// Newer manifests for `update.apply`.
@@ -105,11 +117,24 @@ pub struct State {
 
 fn entry_for(m: &Value, source: &str) -> Value {
     let man = Manifest::from_value(m).unwrap();
-    json!({
+    let mut e = json!({
         "id": m["id"], "name": m["name"], "version": m["version"], "enabled": true, "state": "stopped",
         "robustness": man.robustness(), "source": source, "contributes": ContributesView::from(&man.contributes),
         "permissions": m["permissions"], "granted": m["permissions"], "surfaces": [], "lateReplies": 0
-    })
+    });
+    // OVL-PLUGINS-LIST-FIELDS: the installed manifest's settings, and its icon as hostd serves it.
+    if let Some(s) = m.get("settings") {
+        e["settings"] = s.clone();
+    }
+    if let Some(i) = m.get("icon").and_then(Value::as_str) {
+        e["icon"] = format!("/plugin-assets/{}/{i}", m["id"].as_str().unwrap()).into();
+    }
+    e
+}
+
+/// The manifest an installed plugin entry came from (for its setting definitions).
+fn installed_settings(entry: &Value) -> Vec<bathys_proto::manifest::SettingDef> {
+    serde_json::from_value::<api::PluginEntry>(entry.clone()).map(|p| p.settings).unwrap_or_default()
 }
 
 impl State {
@@ -127,6 +152,10 @@ impl State {
             file_manifest: manifest(LOCAL, "1.1.0", &["storage", "notifications"]),
             pending: BTreeMap::new(),
             answers: Vec::new(),
+            early_accepts: 0,
+            plugin_settings: BTreeMap::new(),
+            restart_refusal: None,
+            restarts: 0,
             updates: vec![json!({"id": LOCAL, "from": "1.0.0", "to": "1.2.0", "needsConsent": true})],
             update_manifests: [(LOCAL.to_owned(), manifest(LOCAL, "1.2.0", &["storage", "clipboard.write"]))]
                 .into_iter()
@@ -151,6 +180,11 @@ impl State {
             fail: None,
             next_consent: 1,
         }
+    }
+
+    /// A pending catalog-install consent for `m`, as if another client had started it.
+    pub fn consent_for_test(&mut self, m: &Value) -> Value {
+        self.consent(m, false, None, None).unwrap()
     }
 
     /// The ops received, in order.
@@ -208,7 +242,7 @@ impl State {
         for (ptr, val) in std::mem::take(&mut self.tamper) {
             *v.pointer_mut(&ptr).unwrap_or_else(|| panic!("tamper pointer {ptr}")) = val;
         }
-        self.pending.insert(id, (v.clone(), m.clone(), if local { "file" } else { "catalog" }));
+        self.pending.insert(id, (v.clone(), m.clone(), if local { "file" } else { "catalog" }, Instant::now()));
         Ok(v)
     }
 
@@ -273,10 +307,14 @@ impl State {
                 }
             },
             n::CONSENT_ANSWER => {
-                self.answers.push(p.clone());
                 let cid = p["consentId"].as_str().unwrap_or_default();
-                let (_, m, source) =
-                    self.pending.remove(cid).ok_or((ErrorCode::Enoent, format!("no consent {cid}")))?;
+                let created = self.pending.get(cid).map(|x| x.3).ok_or((ErrorCode::Einval, format!("no consent {cid}")))?;
+                if p["accept"] == true && created.elapsed() < INPUT_DELAY {
+                    self.early_accepts += 1;
+                    return Err((ErrorCode::Ebusy, "the prompt ignores input for its first second; answer again".into()));
+                }
+                self.answers.push(p.clone());
+                let (_, m, source, _) = self.pending.remove(cid).expect("pending");
                 if p["accept"] == true {
                     self.plugins.retain(|e| e["id"] != m["id"]);
                     self.plugins.push(entry_for(&m, source));
@@ -285,6 +323,31 @@ impl State {
                 json!({})
             }
             n::CONSENT_PENDING => Value::Array(self.pending.values().map(|v| v.0.clone()).collect()),
+            n::PLUGIN_SETTINGS_GET => {
+                let i = find(self)?;
+                let mut all = serde_json::Map::new();
+                for d in installed_settings(&self.plugins[i]) {
+                    all.insert(d.key().to_owned(), d.default_value());
+                }
+                all.extend(self.plugin_settings.get(&id).cloned().unwrap_or_default());
+                Value::Object(all)
+            }
+            n::PLUGIN_SETTINGS_SET => {
+                let i = find(self)?;
+                let key = p["key"].as_str().unwrap_or_default();
+                let defs = installed_settings(&self.plugins[i]);
+                let d = defs.iter().find(|d| d.key() == key).ok_or((ErrorCode::Einval, format!("no setting {key}")))?;
+                let v = d.check_value(&p["value"]).map_err(|e| (ErrorCode::Einval, e.to_string()))?;
+                self.plugin_settings.entry(id.clone()).or_default().insert(key.to_owned(), v);
+                json!({})
+            }
+            n::STEAM_RESTART => {
+                if let Some((code, msg)) = self.restart_refusal.clone() {
+                    return Err((code, msg));
+                }
+                self.restarts += 1;
+                json!({})
+            }
             n::UPDATE_CHECK => Value::Array(self.updates.clone()),
             n::UPDATE_APPLY => {
                 let i = find(self)?;

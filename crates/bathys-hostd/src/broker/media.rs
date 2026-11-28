@@ -686,7 +686,7 @@ mod tests {
             .unwrap_or_else(|| profile.join("bathys-sandbox"));
         let wasm = std::env::var_os("BATHYS_TEST_MEDIA_WASM")
             .map(PathBuf::from)
-            .unwrap_or_else(|| profile.parent().unwrap().join("wasm32-wasip1/release-wasm/bathys-media.wasm"));
+            .unwrap_or_else(|| profile.parent().unwrap().join("wasm32-wasip1/release/bathys-media.wasm"));
         (exec.is_file() && wasm.is_file()).then_some((exec, wasm))
     }
 
@@ -881,5 +881,44 @@ mod tests {
         // Artwork re-encoding always gives PNG.
         let img = media.reencode(opaque.clone(), ImageWant::Png).await.unwrap();
         assert_eq!(img.mime, "image/png");
+        // health.media: the worker runs until its idle stop; cache hits and refusals before
+        // decoding are not counted, the fake PNG and the HTML page are errors.
+        let h = media.health();
+        assert_eq!(h.state, MediaState::Running, "{h:?}");
+        assert_eq!((h.images, h.errors, h.timeouts, h.reason), (4, 2, 0, None));
+    }
+
+    /// MD-HEALTH-STATUS: without a media worker `health.media` is unavailable with the reason; a
+    /// worker that cannot start counts the failed image and its first state change sends
+    /// `health.changed`.
+    #[tokio::test]
+    async fn media_health_reports_the_worker_state_and_counters() {
+        let env = Env::new();
+        let h = env.ctx.svc().media.health();
+        assert_eq!((h.state, h.reason.as_deref()), (MediaState::Unavailable, Some("no media worker is configured")));
+        assert_eq!((h.images, h.errors, h.timeouts), (0, 0, 0));
+
+        let d = tempfile::tempdir().unwrap();
+        let missing = d.path().join("missing");
+        let env = Env::with_config(|cfg| cfg.media = settings(missing.join("bathys-sandbox"), missing.join("media.wasm")));
+        let mut bus = env.ctx.subscribe("test");
+        assert_eq!(env.ctx.svc().media.health().state, MediaState::Idle, "nothing started yet");
+        let e = env.ctx.svc().media.reencode(tiny_png(1, 1, [0, 0, 0, 255]), ImageWant::Png).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Enotsup);
+        let h = env.ctx.svc().media.health();
+        assert_ne!(h.state, MediaState::Running, "{h:?}");
+        assert_eq!((h.images, h.errors, h.timeouts), (0, 1, 0));
+        let e = env.ctx.svc().media.reencode(vec![0; MAX_IMAGE_BYTES + 1], ImageWant::Auto).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Equota);
+        assert_eq!(env.ctx.svc().media.health().errors, 2, "too large counts as an error");
+        let got = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(crate::events::Received::Event(crate::events::Event::HealthChanged)) = bus.recv().await {
+                    return;
+                }
+            }
+        })
+        .await;
+        assert!(got.is_ok(), "health.changed after the first state change");
     }
 }

@@ -924,3 +924,21 @@ async fn plugins_list_has_settings_icon_and_shim_call_suspension() {
     assert!(!h.ctx().state().read(|d| d.ext.shim_calls_suspended.contains(&id)));
     h.shutdown().await;
 }
+
+/// `health` (§8.2) carries `media` (the worker's state and counters) and `focusAppid` (absent
+/// without a focus); a focus change sends `health.changed`.
+#[tokio::test]
+async fn health_has_media_and_focus_and_a_focus_change_is_pushed() {
+    let h = Harness::start().await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let v = web.request("health", json!({})).await.unwrap();
+    bathys_proto::api::normalize_result(op_names::HEALTH, &v).expect("a valid health result");
+    assert_eq!(v["media"]["state"], json!("unavailable"), "the test host has no media worker: {}", v["media"]);
+    assert_eq!(v["media"]["images"], json!(0));
+    assert!(v["media"]["reason"].is_string());
+    assert!(v.get("focusAppid").is_none(), "no focus without Steam: {v}");
+    let focus = bathys_hostd::types::FocusCtx { appid: Some(bathys_hostd::types::AppId(620)) };
+    h.ctx().emit(bathys_hostd::events::Event::FocusChanged { ctx: focus });
+    assert!(web.push_named("health.changed", PUSH_WAIT).await.is_some(), "health.changed after a focus change");
+    h.shutdown().await;
+}
