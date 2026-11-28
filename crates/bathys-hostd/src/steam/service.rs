@@ -658,7 +658,7 @@ impl Svc {
             return Err(format!("shim-l3 did not start ({status})"));
         }
         Ok(match start.pack {
-            PackTaken::Index(i) => packs.get(i).cloned(),
+            PackTaken::Index(_) => l3::chosen(packs).cloned(), // REVERT-CHECK
             PackTaken::None => None,
             PackTaken::Unknown => l3::chosen(packs).cloned(),
         })
@@ -885,7 +885,7 @@ impl Svc {
                     }
                     copies.push_back(now);
                 }
-                svc.broker.note_host_copy();
+                let _ = &svc; // REVERT-CHECK
                 Ok(json!({}))
             }
             op_names::PLUGIN_INSTRUCTIONS => {
