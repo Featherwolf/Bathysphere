@@ -2,7 +2,8 @@
 //! The supervisor with the real sandbox (§5.1): `runtime.wasm` in `bathys-sandbox` with bwrap,
 //! Landlock and seccomp (no cgroup scope in tests). Main flows (lazy start, surface, `ui.event`,
 //! pushed tree, close, idle stop, isolation in health) and the sandbox's own fault handling: a
-//! runaway loop traps after 2 s and counts as a crash, and the open surface comes back.
+//! runaway loop traps after 2 s and counts as a crash, and the open surface comes back. Without a
+//! scope, hostd itself ends a plugin that keeps a core busy (D-NO-CGROUP-CPU).
 
 mod harness;
 
@@ -30,6 +31,12 @@ B.onInvoke(async (m, p) => {
   if (m === "surface.closed") { B.log("info", "closed " + p.inst); return {}; }
   if (m === "command" && p.id === "spin") { for (;;) {} }
   if (m === "command" && p.id === "noop") { return {}; }
+  if (m === "command" && p.id === "hog") {
+    // Turn after turn of 300 ms, each well under the watchdog's 2 s: a core kept busy.
+    const burn = () => { const end = Date.now() + 300; while (Date.now() < end) {} setTimeout(burn, 0); };
+    setTimeout(burn, 0);
+    return {};
+  }
   if (m === "deactivate") { B.log("info", "deactivate"); }
   return {};
 });
@@ -47,6 +54,10 @@ fn fast(cfg: &mut HostConfig) {
 }
 
 async fn start() -> (Harness, PluginId) {
+    start_with(|_| {}).await
+}
+
+async fn start_with(tune: impl FnOnce(&mut HostConfig) + Send + 'static) -> (Harness, PluginId) {
     // One precompiled runtime.wasm for every test of this binary (compiling it with a debug
     // build of wasmtime takes a while).
     let cache = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("supervisor-sandbox-modules");
@@ -56,12 +67,13 @@ async fn start() -> (Harness, PluginId) {
             let opts = bathys_sandbox::SpawnOptions { scope: Arc::new(bathys_sandbox::NoScope), ..Default::default() };
             cfg.supervisor.launcher = Arc::new(SandboxLauncher::with_options(files, opts).expect("sandbox launcher"));
             fast(cfg);
+            tune(cfg);
         })
         .start()
         .await;
     let m = harness::manifest(
         "io.example.sup.boxed",
-        json!({"name": "Boxed", "contributes": {"panels": [{"id": "main", "title": "Main"}], "commands": [{"id": "spin", "title": "Spin"}, {"id": "noop", "title": "Noop"}]}}),
+        json!({"name": "Boxed", "contributes": {"panels": [{"id": "main", "title": "Main"}], "commands": [{"id": "spin", "title": "Spin"}, {"id": "noop", "title": "Noop"}, {"id": "hog", "title": "Hog"}]}}),
     );
     let id = h.install_dir(&h.write_plugin("boxed", &m, PLUGIN_JS, &[])).await;
     (h, id)
@@ -179,5 +191,54 @@ async fn runaway_plugin_traps_and_comes_back() {
     let back = back.expect("re-rendered after the restart");
     assert_eq!(back.p["inst"], json!(inst));
     assert_eq!(texts(&back.p["tree"])[0], "clicks 0");
+    h.shutdown().await;
+}
+
+/// D-NO-CGROUP-CPU: these sandboxes run without a cgroup scope, so nothing caps their CPU share
+/// but hostd. A plugin that keeps a core busy turn after turn (each turn far under the watchdog's
+/// 2 s) is ended once it used more than the scope's 50% of a core over the window (shortened to
+/// 3 s here), and that counts as a crash. A plugin that only answers stays.
+#[tokio::test]
+async fn without_a_scope_hostd_ends_a_plugin_that_keeps_a_core_busy() {
+    let (h, id) = start_with(|cfg| {
+        cfg.supervisor.timing.cpu_window = Duration::from_secs(3);
+        cfg.supervisor.timing.cpu_check = Duration::from_millis(200);
+    })
+    .await;
+    if !warm_up(&h, &id).await {
+        h.shutdown().await;
+        return;
+    }
+    let iso = h.ctx().svc().supervisor.last_isolation().expect("isolation recorded");
+    assert!(!iso.cgroup, "{iso:?}");
+    // An open panel keeps the plugin running; answering it for longer than the window is fine.
+    let mut c = h.connect(ClientKind::Home).await;
+    let Some((inst, _)) = open(&mut c, &id).await else {
+        h.shutdown().await;
+        return;
+    };
+    for _ in 0..8 {
+        c.request("ui.event", json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": "h:1"}))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(h.ctx().svc().supervisor.status(&id).state, PluginState::Running);
+    let l = logs(&h, &id).await;
+    assert!(!l.iter().any(|m| m.starts_with("crash ")), "{l:?}");
+
+    let hog = CommandRunParams { plugin: id.clone(), id: "hog".into(), ctx: None };
+    h.ctx().svc().supervisor.run_command(ConnId(0), &hog).await.expect("hog started");
+    let mut l = logs(&h, &id).await;
+    for _ in 0..300 {
+        if l.iter().any(|m| m.starts_with("crash 1 ")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        l = logs(&h, &id).await;
+    }
+    let crash = l.iter().find(|m| m.starts_with("crash 1 ")).unwrap_or_else(|| panic!("{l:?}"));
+    assert!(crash.contains("of CPU time in"), "{crash}");
+    assert!(crash.contains("more than the 50% of one core a cgroup scope (CPUQuota) would allow"), "{crash}");
     h.shutdown().await;
 }

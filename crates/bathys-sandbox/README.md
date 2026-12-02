@@ -64,6 +64,12 @@ bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --
   without it, with `cgroup: false` and `no cgroup limits: <first line of systemd-run's error>` in
   `reason`. A failure that happens with and without the scope is reported as a launch error and does
   not count against the scope.
+- Without a scope nothing caps a sandbox's total CPU share. For plugin sandboxes hostd measures it
+  (D-NO-CGROUP-CPU): `cpu::tree_cpu_time(pid)` sums `utime + stime` of the launched process and its
+  descendants (`/proc/<pid>/stat`, children from `/proc/<pid>/task/*/children` or one `/proc` scan),
+  and `cpu::CpuShareGuard` reports a sandbox that used more than the scope's `CPUQuota` share (50% of
+  one core) over a sliding 30 s window, sampled every second. hostd then ends it as a crash. The
+  media worker has no such guard yet: without a scope, only its per-image budget bounds it.
 - `--require-landlock` is passed whenever the probe found Landlock (in `/sys/kernel/security/lsm`
   or by the ABI syscall), and always for NoBwrap. NoBwrap without Landlock is refused before
   anything starts.
@@ -116,12 +122,17 @@ the module open, every namespace new under bwrap, a `/` with only `app plugin pr
     recursion overflows the 512 KiB shadow stack in linear memory first, which traps as
     `out-of-bounds` (checked by a test).
 - **Runaway watchdog**: a thread increments the engine epoch every 10 ms, and the store's epoch
-  callback traps once wasm has run 2 s since it was last handed the end of a host line (`\n`) or
-  end of input. Time spent blocked on stdin (reads and polls) or writing stdout or stderr (a host
-  that does not read) is credited back, so it does not count. Only a complete line starts a new
-  period: a module that polled stdin, or read one host line a byte at a time, could otherwise
-  restart its 2 s as often as it liked (tests/hostile_wasi.rs). While the module waits on stdin,
-  the watchdog sleeps on a condition variable, so an idle sandbox costs no wakeups.
+  callback traps once the busy period that started when wasm was last handed the end of a host line
+  (`\n`) or end of input has used 2 s of CPU time on the thread that runs wasm (its
+  `pthread_getcpuclockid` clock, read with `clock_gettime`, which the seccomp allowlist permits), or
+  has lasted 10 s of wall time. CPU time is what counts (D-MEDIA-BUDGET): a sandbox held back by its
+  scope's `CPUQuota=50%`, or by a busy machine, is not trapped for time it was not running. The wall
+  clock is a backstop for a period that stays open without using CPU; time spent blocked on stdin
+  (reads and polls) or writing stdout or stderr (a host that does not read) is credited back on it.
+  Only a complete line starts a new period: a module that polled stdin, or read one host line a byte
+  at a time, could otherwise restart its budget as often as it liked (tests/hostile_wasi.rs). While
+  the module waits on stdin, the watchdog sleeps on a condition variable, so an idle sandbox costs no
+  wakeups.
 - **The module's own claims**: its exit code passes through only when it is 0–63 (64 and up are the
   exec's: 64, 70–73, and 128 + n under bwrap; wasmtime itself traps on codes from 126); otherwise
   the exec exits 73 with `BATHYS-ERROR exit`. A stderr line of the module that starts with
@@ -139,7 +150,7 @@ the module open, every namespace new under bwrap, a `/` with only `app plugin pr
 | 71 | isolation could not be applied (first line) | `BATHYS-ISOLATION-FAILED <reason>` |
 | 72 | module not loadable (hash mismatch, bad owner/mode, incompatible `.cwasm`, instantiation) | `BATHYS-ERROR load <msg>` |
 | 73 | other sandbox failure; a malformed media frame; a module exit code of 64–125 | `BATHYS-ERROR internal\|media\|precompile\|exit <msg>` |
-| signal | `SIGSYS` = seccomp kill (under bwrap: exit 128 + n) | |
+| signal | `SIGSYS` = a seccomp kill or an `abort()` in the exec (no `tgkill`, so no `SIGABRT`); `SIGKILL` = hostd or the scope's OOM killer (under bwrap: exit 128 + n) | |
 
 `SandboxExit::from_status` and `parse_stderr_line` classify these.
 
@@ -165,7 +176,8 @@ is compiled in the sandbox, which takes about 1.5 s per start for runtime.wasm.
 - Its stdout is capped at 10 + 6 MiB. The result (u8 status ≤ 2, u8 format ≤ 1, u16 width, u16
   height, u32 length, bytes; an ok result needs 1..=4096 sides and a body) is checked and copied to
   the real stdout.
-- Each image has 2 s of wasm time from the end of its frame.
+- Each image has 2 s of CPU time on the wasm thread (at most 10 s of wall time) from the end of its
+  frame, so a worker throttled by its scope's quota is not cut off for time it was not running.
 - A trap, timeout, non-zero exit, over-size or malformed result becomes the error result `[2, 0 × 9]`
   plus a `BATHYS-ERROR media …` line, and the worker takes the next frame.
 - An unknown request byte, a frame over 10 MiB or input ending inside a frame ends the worker
@@ -205,8 +217,10 @@ The exec refuses `--selftest` without a token (exit 64), and the report must ech
     hostd. Under bwrap the namespaces stop all four. Under NoBwrap Landlock stops TCP (ABI 4+), the
     abstract socket and the signal (ABI 6+), but nothing but seccomp stops connecting to a path
     socket: the report says so (`blocked: false`).
-- `alloc=<n>` grows and touches linear memory under the store limits and reports what it got.
-- `spin=<s>` busy-loops in wasm; anything over 2 s is trapped as `runaway`.
+- `alloc=<n>` grows and touches linear memory under the store limits and reports what it got
+  (exit 0). Only a scope's `MemoryMax` stops it otherwise (`SIGKILL`); it has no exit 5, which is
+  the runtime's out-of-memory code.
+- `spin=<s>` busy-loops in wasm; anything over 2 s of CPU time is trapped as `runaway`.
 
 ## Building
 
@@ -313,6 +327,9 @@ manager. The exec is the static musl release build. The SDK-free test plugin is 
 **Watchdog and limits**:
 
 - A `for(;;){}` handler is trapped after 2.07 s.
+- Throttled to 20% of a core (a SIGSTOP/SIGCONT duty cycle standing in for `CPUQuota`), a 3.5 s
+  turn and a 3 s media decode finish untrapped; stopped for 10.5 s mid-turn, a plugin is trapped by
+  the 10 s wall-clock backstop as soon as it runs again.
 - An endless `console.log` flood is trapped after 5.8 s when the host stops reading for 3.5 s of it,
   so a stalled host is not counted.
 - One turn can push about 16 MiB of log lines (round trip about 0.8 s with the debug test host).

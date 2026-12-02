@@ -33,16 +33,28 @@ The wasm artifact is `target/wasm32-wasip1/release-wasm/bathys-runtime.wasm`; in
   `src/stack.rs` locates `JSRuntime.stack_limit` (rquickjs pinned to 0.9.0, verified with two
   sentinels at start) and sets it 96 KiB above the bottom of the shadow stack. If the check fails the
   runtime logs a warning and recursion still traps.
-- JSON nesting is limited to 1,000 levels (`MAX_JSON_DEPTH`): `JSON.parse` throws a `SyntaxError`
-  for deeper texts and host payloads deeper than that are refused (`EINVAL` to the call or invoke).
-  QuickJS's JSON parser recurses on the wasm stack, out of reach of the stack check, so a deep body
-  from a server would otherwise trap the sandbox. A structure the plugin builds itself deeper than
-  about 10,000 levels still traps in `JSON.stringify`.
+- `JSON.parse` nests at most 1,000 levels (`JSON_PARSE_MAX_DEPTH`) and throws a `SyntaxError` for
+  deeper texts. QuickJS's JSON parser recurses on the wasm stack, out of reach of the stack check,
+  so a deep body from a server would otherwise trap the sandbox. A structure the plugin builds
+  itself deeper than about 10,000 levels still traps in `JSON.stringify`.
+- A protocol line nests at most 128 arrays and objects, envelope included (§5.2,
+  `bathys_proto::rpc::MAX_JSON_DEPTH`), in both directions. The runtime never writes a deeper one:
+  a `call` rejects with `EINVAL` and nothing is sent, a `reply` becomes an `EPLUGIN` error reply, and
+  a `tree` is dropped with a `warn` log line and `pushTree` throws a `RangeError` with code `EINVAL`,
+  as for a line over 1 MiB. A deeper host line
+  settles its call with `EINVAL`, gets an `EINVAL` reply when it is an invoke, ends the runtime when
+  it is `init` (exit 3), and is otherwise logged and ignored.
 - At most 1,000 active timers (§5.2): the 1,001st `setTimeout`/`setInterval` throws a `RangeError`
   with code `EQUOTA` instead of sending a protocol violation.
 - Memory: every QuickJS allocation is counted with 16 bytes of allocator overhead, and
   `TextEncoder.encode` results are copies in the QuickJS heap, so heaps of small objects and retained
-  encoder buffers end in the clean out-of-memory exit 5, not an allocation abort.
+  encoder buffers end in the clean out-of-memory exit 5, not an allocation abort. The buffers the
+  natives build outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`,
+  `URLSearchParams`) are reserved with `try_reserve_exact`; when one cannot be allocated the runtime
+  ends with the same exit 5. The `url` crate allocates infallibly, and how much it needs depends on
+  the input (a percent-encoded path grows by doubling, an IDNA host takes four bytes per character),
+  so the runtime binary's global allocator ends the runtime with exit 5 (`BATHYS-CRASH oom`) when an
+  allocation fails inside a call into it, instead of letting the instance abort.
 
 ## Inside the plugin
 

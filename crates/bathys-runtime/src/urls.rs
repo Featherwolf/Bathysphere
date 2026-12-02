@@ -2,36 +2,49 @@
 //! Rust side of the `URL` and `URLSearchParams` globals: parsing and the WHATWG setters come from
 //! the `url` crate (which implements the WHATWG URL Standard, including the `quirks` module
 //! that mirrors the JavaScript API); the JavaScript classes in `prelude.js` hold the state.
+//!
+//! Memory: the `url` crate allocates infallibly, and its peak use is a multiple of the input that
+//! depends on the input (percent-encoding grows the serialization by doubling; a host outside
+//! `[a-z.]` goes through IDNA one `char` per code point). The natives copy their inputs fallibly,
+//! run every call into the crate inside [`fatal_on_failure`], hand the components to QuickJS
+//! borrowed (only `origin` is a new string) and build serializations in buffers reserved up front,
+//! so a URL too big for the memory left ends in the runtime's out-of-memory exit rather than an
+//! abort, without guessing in advance how much memory the crate will need.
+
+use std::borrow::Cow;
 
 use url::{quirks, Url};
+
+use crate::alloc::{fatal_on_failure, try_string, OutOfMemory};
 
 /// Components handed to JavaScript, in this order.
 pub const COMPONENTS: [&str; 11] =
     ["href", "origin", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash"];
 
-/// The components of a parsed URL, in [`COMPONENTS`] order.
-pub fn components(url: &Url) -> [String; 11] {
+/// The components of a parsed URL, in [`COMPONENTS`] order, borrowed from it (`origin` is built).
+pub fn components(url: &Url) -> [Cow<'_, str>; 11] {
+    let origin = fatal_on_failure(|| quirks::origin(url));
     [
-        quirks::href(url).to_owned(),
-        quirks::origin(url),
-        quirks::protocol(url).to_owned(),
-        quirks::username(url).to_owned(),
-        quirks::password(url).to_owned(),
-        quirks::host(url).to_owned(),
-        quirks::hostname(url).to_owned(),
-        quirks::port(url).to_owned(),
-        quirks::pathname(url).to_owned(),
-        quirks::search(url).to_owned(),
-        quirks::hash(url).to_owned(),
+        Cow::Borrowed(quirks::href(url)),
+        Cow::Owned(origin),
+        Cow::Borrowed(quirks::protocol(url)),
+        Cow::Borrowed(quirks::username(url)),
+        Cow::Borrowed(quirks::password(url)),
+        Cow::Borrowed(quirks::host(url)),
+        Cow::Borrowed(quirks::hostname(url)),
+        Cow::Borrowed(quirks::port(url)),
+        Cow::Borrowed(quirks::pathname(url)),
+        Cow::Borrowed(quirks::search(url)),
+        Cow::Borrowed(quirks::hash(url)),
     ]
 }
 
 /// `new URL(input, base)`; `None` is a parse failure (JavaScript throws `TypeError`).
 pub fn parse(input: &str, base: Option<&str>) -> Option<Url> {
-    match base {
+    fatal_on_failure(|| match base {
         None => Url::parse(input).ok(),
         Some(base) => Url::parse(base).ok()?.join(input).ok(),
-    }
+    })
 }
 
 /// Apply the setter `name` (one of [`COMPONENTS`] except `origin`) with `value` to the URL
@@ -40,36 +53,51 @@ pub fn parse(input: &str, base: Option<&str>) -> Option<Url> {
 /// ignored, exactly as the `url` crate's own WPT harness does). `Err` is an invalid `href`
 /// value (JavaScript throws `TypeError`) or an unknown setter name.
 pub fn set(href: &str, name: &str, value: &str) -> Result<Url, String> {
-    let mut url = Url::parse(href).map_err(|e| format!("internal: stored href does not parse: {e}"))?;
-    match name {
-        "href" => quirks::set_href(&mut url, value).map_err(|e| format!("Invalid URL: {e}"))?,
-        "protocol" => quirks::set_protocol(&mut url, value).unwrap_or(()),
-        "username" => quirks::set_username(&mut url, value).unwrap_or(()),
-        "password" => quirks::set_password(&mut url, value).unwrap_or(()),
-        "host" => quirks::set_host(&mut url, value).unwrap_or(()),
-        "hostname" => quirks::set_hostname(&mut url, value).unwrap_or(()),
-        "port" => quirks::set_port(&mut url, value).unwrap_or(()),
-        "pathname" => quirks::set_pathname(&mut url, value),
-        "search" => quirks::set_search(&mut url, value),
-        "hash" => quirks::set_hash(&mut url, value),
-        other => return Err(format!("internal: unknown URL setter {other:?}")),
-    }
-    Ok(url)
+    fatal_on_failure(|| {
+        let mut url = Url::parse(href).map_err(|e| format!("internal: stored href does not parse: {e}"))?;
+        match name {
+            "href" => quirks::set_href(&mut url, value).map_err(|e| format!("Invalid URL: {e}"))?,
+            "protocol" => quirks::set_protocol(&mut url, value).unwrap_or(()),
+            "username" => quirks::set_username(&mut url, value).unwrap_or(()),
+            "password" => quirks::set_password(&mut url, value).unwrap_or(()),
+            "host" => quirks::set_host(&mut url, value).unwrap_or(()),
+            "hostname" => quirks::set_hostname(&mut url, value).unwrap_or(()),
+            "port" => quirks::set_port(&mut url, value).unwrap_or(()),
+            "pathname" => quirks::set_pathname(&mut url, value),
+            "search" => quirks::set_search(&mut url, value),
+            "hash" => quirks::set_hash(&mut url, value),
+            other => return Err(format!("internal: unknown URL setter {other:?}")),
+        }
+        Ok(url)
+    })
 }
 
 /// `application/x-www-form-urlencoded` parsing (URLSearchParams constructor, `search` setter).
-pub fn form_parse(input: &str) -> Vec<(String, String)> {
+/// A name or value is copied only when it has escapes to decode (never longer than the input);
+/// the copies are made as the iterator advances, so the caller runs it inside
+/// [`fatal_on_failure`].
+pub fn form_parse(input: &str) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
     let input = input.strip_prefix('?').unwrap_or(input);
-    url::form_urlencoded::parse(input.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect()
+    url::form_urlencoded::parse(input.as_bytes())
 }
 
-/// `application/x-www-form-urlencoded` serialization (URLSearchParams `toString`).
-pub fn form_serialize<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
-    let mut s = url::form_urlencoded::Serializer::new(String::new());
+/// `application/x-www-form-urlencoded` serialization (URLSearchParams `toString`). Every byte
+/// becomes at most three (`%XX`), plus `=` and `&` per pair: the result is built in a buffer of
+/// that size, reserved fallibly, which the serializer never grows.
+pub fn form_serialize<'a, I>(pairs: I) -> Result<String, OutOfMemory>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+    I::IntoIter: Clone,
+{
+    let pairs = pairs.into_iter();
+    let bound = pairs.clone().fold(0usize, |n, (k, v)| {
+        n.saturating_add(k.len().saturating_add(v.len()).saturating_mul(3)).saturating_add(2)
+    });
+    let mut s = url::form_urlencoded::Serializer::new(try_string(bound)?);
     for (k, v) in pairs {
         s.append_pair(k, v);
     }
-    s.finish()
+    Ok(s.finish())
 }
 
 #[cfg(test)]
@@ -77,7 +105,7 @@ mod tests {
     use super::*;
 
     fn comp(input: &str, base: Option<&str>) -> Option<[String; 11]> {
-        parse(input, base).map(|u| components(&u))
+        parse(input, base).map(|u| components(&u).map(Cow::into_owned))
     }
 
     /// A selection of cases from WPT `url/resources/urltestdata.json`.
@@ -373,6 +401,7 @@ mod tests {
 
     #[test]
     fn form_urlencoded() {
+        let form_parse = |s: &str| form_parse(s).map(|(k, v)| (k.into_owned(), v.into_owned())).collect::<Vec<_>>();
         assert_eq!(
             form_parse("?a=b&c=d%20e&&f&=g&h=i+j&%zz=1"),
             vec![
@@ -385,9 +414,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            form_serialize([("a b", "c&d"), ("é", "=+"), ("~*-._", "!")]),
+            form_serialize([("a b", "c&d"), ("é", "=+"), ("~*-._", "!")]).unwrap(),
             "a+b=c%26d&%C3%A9=%3D%2B&%7E*-._=%21"
         );
+        // The reservation is an upper bound the serializer stays within.
+        let worst = form_serialize([("\u{1}é", "&=")]).unwrap();
+        assert_eq!(worst, "%01%C3%A9=%26%3D");
+        assert!(worst.capacity() >= worst.len() && worst.capacity() == 3 * 5 + 2);
+        assert_eq!(form_serialize([]).unwrap(), "");
         assert_eq!(
             form_parse("x=%F0%9F%98%80&y=%FF"),
             vec![("x".into(), "😀".into()), ("y".into(), "\u{FFFD}".into())]

@@ -5,8 +5,11 @@
  * problem with the envelope is a protocol violation, which kills the sandbox and counts as a
  * crash. Problems inside a call's `p` are not violations (they get an `EINVAL` result).
  */
+import { jsonNestingDepth, MAX_JSON_DEPTH } from "./json-depth.js";
 import { hasLoneSurrogate, isObject, utf8Length } from "./rules.js";
 import { PROTO_TABLES } from "./tables.js";
+
+export { jsonNestingDepth, MAX_JSON_DEPTH };
 
 /** Largest line in either direction, in UTF-8 bytes, without the `\n`. */
 export const MAX_LINE_BYTES = 1024 * 1024;
@@ -36,7 +39,7 @@ export type RuntimeMessage =
   | { t: "timer.clear"; id: number }
   | { t: "log"; level: LogLevel; msg: string };
 
-/** Host → runtime messages (§5.2), plus the runtime's `memoryLimitMb` extension of `init`. */
+/** Host → runtime messages (§5.2; `init.memoryLimitMb` is a v1.1 field). */
 export type HostMessage =
   | {
       t: "init";
@@ -97,6 +100,10 @@ function str(m: Record<string, unknown>, kind: string, k: string, line: string):
 export function decodeRuntimeLine(line: string, byteLength?: number): RuntimeMessage {
   const size = byteLength ?? utf8Length(line);
   if (size > MAX_LINE_BYTES) throw new ProtocolViolation(`line exceeds the ${MAX_LINE_BYTES}-byte limit`, line);
+  const depth = jsonNestingDepth(line);
+  if (depth > MAX_JSON_DEPTH) {
+    throw new ProtocolViolation(`line nests ${depth} arrays and objects; at most ${MAX_JSON_DEPTH} allowed`, line);
+  }
   let v: unknown;
   try {
     v = JSON.parse(line);

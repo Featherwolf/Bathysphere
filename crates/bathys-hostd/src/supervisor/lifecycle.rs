@@ -383,19 +383,16 @@ impl Core {
         }
     }
 
-    /// The `init` message for `plugin` (§5.2) plus `memoryLimitMb`.
-    fn init_message(&self, plugin: &PluginCtx, locale: &Locale) -> Value {
+    /// The `init` message for `plugin` (§5.2), with `memoryLimitMb`.
+    fn init_message(&self, plugin: &PluginCtx, locale: &Locale) -> HostToRuntime {
         let layers = self.ctx.layers_for(plugin.declared);
         let settings = self.ctx.plugin_settings(&plugin.manifest);
         let mut init = HostToRuntime::init((*plugin.manifest).clone(), locale.bcp47.clone(), layers, settings);
         if let HostToRuntime::Init(m) = &mut init {
             m.steam_language.clone_from(&locale.steam_language);
+            m.memory_limit_mb = Some(self.config.memory_limit_mb);
         }
-        let mut v = serde_json::to_value(&init).unwrap_or(Value::Null);
-        if let Some(o) = v.as_object_mut() {
-            o.insert("memoryLimitMb".into(), Value::from(self.config.memory_limit_mb));
-        }
-        v
+        init
     }
 
     fn init_locale(&self) -> Locale {

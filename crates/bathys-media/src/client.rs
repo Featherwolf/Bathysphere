@@ -11,8 +11,9 @@
 //! - **Requests**: [`MediaWorker::request`] refuses inputs over 10 MiB without sending them
 //!   (a frame over 10 MiB would end the worker), writes the frame from a writer thread and
 //!   waits for the result with a host-side deadline. The worker itself bounds every image to 2 s
-//!   of wasm time and answers status 2 on a trap or timeout, so the deadline only catches a
-//!   wedged process.
+//!   of CPU time on its wasm thread and 10 s of wall time ([`RUNAWAY_WALL_LIMIT`]) and answers
+//!   status 2 on a trap or timeout; the deadline is longer than that wall-clock bound (it starts
+//!   earlier, when the frame is queued), so it only catches a wedged process.
 //! - **Checks**: every result header is checked like bathys-sandbox checks it, and every
 //!   encoded image is checked structurally (PNG signature, IHDR first with the announced size,
 //!   IEND last; or a simple `VP8 ` WebP with the announced size) before it is returned, so a
@@ -35,12 +36,17 @@ use std::time::{Duration, Instant};
 
 use bathys_sandbox::{
     parse_stderr_line, Isolation, IsolationReport, Precompiled, SandboxProcess, SandboxSpec, SpawnOptions, StderrLine,
+    RUNAWAY_WALL_LIMIT,
 };
 
 use crate::frame::{frame_header, Format, Request, ResultHeader, Status, RESULT_HEADER_LEN};
 
-/// Default host-side deadline for one image (the worker's own bound is 2 s of wasm time).
-pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default host-side deadline for one image. The worker's own bound is 2 s of CPU time and at most
+/// [`RUNAWAY_WALL_LIMIT`] (10 s) of wall time from the end of the frame; this deadline starts when
+/// the frame is queued, so it leaves 5 s for the frame to reach a throttled worker and for its
+/// status-2 answer to come back. Were it no longer than the worker's bound, a slow image on a busy
+/// device would be a timeout (the worker killed, a crash counted) instead of a placeholder.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(RUNAWAY_WALL_LIMIT.as_secs() + 5);
 /// §2: the worker is stopped after 60 s idle.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
