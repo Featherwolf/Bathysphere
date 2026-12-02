@@ -8,11 +8,16 @@
 //!   allocator turns that into its out-of-memory exit).
 //! - Runaway watchdog: a thread bumps the engine epoch every 10 ms while the module is running;
 //!   at each epoch deadline wasmtime asks [`Activity`] how long wasm has been running since it was
-//!   last handed the end of a host line (a `\n`) or end of input, not counting time blocked on
-//!   stdin (reads and polls) or writing stdout/stderr. Past [`crate::RUNAWAY_LIMIT`] (2 s) the
-//!   store traps. Only a complete line starts a new period: a module that polled stdin, or read it
-//!   a byte at a time, could otherwise restart its 2 s as often as it liked. While the module waits
-//!   on stdin the watchdog sleeps on a condition variable, so an idle sandbox causes no wakeups.
+//!   last handed the end of a host line (a `\n`) or end of input. The limit counts the CPU time
+//!   of the thread that runs wasm (its `pthread_getcpuclockid` clock): past
+//!   [`crate::RUNAWAY_LIMIT`] (2 s of CPU time) the store traps, so a sandbox held back by its
+//!   cgroup's `CPUQuota=50%` or by a busy machine is not stopped for time it was not running.
+//!   A wall-clock backstop, [`crate::RUNAWAY_WALL_LIMIT`] (10 s, not counting time blocked on
+//!   stdin, in polls, or writing stdout/stderr), traps a module that keeps the period open without
+//!   using CPU. Only a complete line starts a new period: a module that polled stdin, or read it
+//!   a byte at a time, could otherwise restart its budget as often as it liked. While the module
+//!   waits on stdin the watchdog sleeps on a condition variable, so an idle sandbox causes no
+//!   wakeups.
 //! - The module's exit code and stderr are its own claims: codes the exec reports itself (64 and
 //!   up, which includes 70–73 and, under bwrap, 128 + signal) become [`EXIT_INTERNAL`] with a
 //!   `BATHYS-ERROR exit` line, and a module's stderr line that starts like one of the exec's
@@ -36,7 +41,7 @@ use wasmtime_wasi::p2::{InputStream, OutputStream, Pollable, StreamError, Stream
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
 use crate::report::{TrapKind, CRASH_PREFIX, EXIT_INTERNAL, EXIT_LOAD, EXIT_TRAP};
-use crate::{EPOCH_TICK, RUNAWAY_LIMIT};
+use crate::{EPOCH_TICK, RUNAWAY_LIMIT, RUNAWAY_WALL_LIMIT};
 
 /// wasm call stack limit. Generous, so that in runtime.wasm the 512 KiB shadow stack in linear
 /// memory (an out-of-bounds trap) is normally the limit QuickJS recursion hits first.
@@ -66,31 +71,93 @@ pub fn engine_fingerprint(engine: &Engine) -> String {
     format!("{:016x}", h.finish())
 }
 
+/// The CPU time a thread has used, read through its CPU-time clock (`pthread_getcpuclockid`).
+#[derive(Debug, Clone, Copy)]
+pub struct ThreadCpuClock(libc::clockid_t);
+
+impl ThreadCpuClock {
+    /// The clock of the calling thread.
+    pub fn current() -> Option<ThreadCpuClock> {
+        let mut id: libc::clockid_t = 0;
+        // SAFETY: pthread_self() is the calling, live thread; `id` is a valid out pointer. Neither
+        // glibc nor musl makes a syscall here (the clock id encodes the thread id).
+        let r = unsafe { libc::pthread_getcpuclockid(libc::pthread_self(), &mut id) };
+        (r == 0).then_some(ThreadCpuClock(id))
+    }
+
+    /// CPU time used so far (user and system), or `None` if the clock cannot be read. The vDSO
+    /// does not serve thread CPU clocks, so this is the `clock_gettime` syscall, which the
+    /// seccomp allowlist permits with any clock id.
+    pub fn now(self) -> Option<Duration> {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `ts` is a valid out pointer; an invalid clock id only makes the call fail.
+        let r = unsafe { libc::clock_gettime(self.0, &mut ts) };
+        (r == 0 && ts.tv_sec >= 0).then(|| Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
+    }
+}
+
+/// How long the current busy period has run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy {
+    /// CPU time of the wasm thread. When its clock cannot be read, the wall time below.
+    pub cpu: Duration,
+    /// Wall time, not counting time blocked in stdout/stderr writes or in polls of stdin.
+    pub wall: Duration,
+}
+
+impl Busy {
+    /// The watchdog's verdict: `Some` once the period is past either limit.
+    pub fn runaway(self) -> Option<Runaway> {
+        (self.cpu >= RUNAWAY_LIMIT || self.wall >= RUNAWAY_WALL_LIMIT).then_some(Runaway(self))
+    }
+}
+
 /// Busy-time accounting shared by the guest's stdio and the watchdog.
+///
+/// Create it on the thread that runs wasm ([`Activity::new`] measures the calling thread's CPU
+/// time); the other methods may be called from any thread.
 pub struct Activity {
     base: Instant,
     /// Start of the current busy period (ns since `base`), pushed forward by time spent blocked
     /// in stdout/stderr writes.
     start_ns: AtomicU64,
+    /// The wasm thread's CPU-time clock (`None`: unreadable, the CPU limit then counts wall time).
+    cpu: Option<ThreadCpuClock>,
+    /// The wasm thread's CPU time at the start of the current busy period (ns).
+    cpu_start_ns: AtomicU64,
     idle: Mutex<bool>,
     wake: Condvar,
     done: AtomicBool,
 }
 
 impl Activity {
-    /// Busy from now.
+    /// Busy from now, measuring the CPU time of the calling thread (the wasm thread).
     pub fn new() -> Arc<Activity> {
-        Arc::new(Activity {
+        Self::with_cpu_clock(ThreadCpuClock::current())
+    }
+
+    /// Busy from now, measuring CPU time with `cpu` (`None`: count wall time instead).
+    pub fn with_cpu_clock(cpu: Option<ThreadCpuClock>) -> Arc<Activity> {
+        let cpu = cpu.filter(|c| c.now().is_some());
+        let act = Activity {
             base: Instant::now(),
             start_ns: AtomicU64::new(0),
+            cpu,
+            cpu_start_ns: AtomicU64::new(0),
             idle: Mutex::new(false),
             wake: Condvar::new(),
             done: AtomicBool::new(false),
-        })
+        };
+        act.cpu_start_ns.store(act.cpu_now_ns().unwrap_or(0), Ordering::SeqCst);
+        Arc::new(act)
     }
 
     fn now_ns(&self) -> u64 {
         self.base.elapsed().as_nanos() as u64
+    }
+
+    fn cpu_now_ns(&self) -> Option<u64> {
+        self.cpu.and_then(ThreadCpuClock::now).map(|d| d.as_nanos() as u64)
     }
 
     /// The guest is about to block reading stdin.
@@ -101,6 +168,9 @@ impl Activity {
     /// The guest got the end of a host line (or end of input): a new busy period starts.
     pub fn leave_wait(&self) {
         self.start_ns.store(self.now_ns(), Ordering::SeqCst);
+        if let Some(cpu) = self.cpu_now_ns() {
+            self.cpu_start_ns.store(cpu, Ordering::SeqCst);
+        }
         *self.idle.lock().expect("activity") = false;
         self.wake.notify_all();
     }
@@ -118,9 +188,14 @@ impl Activity {
         self.start_ns.fetch_add(d.as_nanos() as u64, Ordering::SeqCst);
     }
 
-    /// Wasm time in the current busy period.
-    pub fn busy(&self) -> Duration {
-        Duration::from_nanos(self.now_ns().saturating_sub(self.start_ns.load(Ordering::SeqCst)))
+    /// Time in the current busy period.
+    pub fn busy(&self) -> Busy {
+        let wall = Duration::from_nanos(self.now_ns().saturating_sub(self.start_ns.load(Ordering::SeqCst)));
+        let cpu = match self.cpu_now_ns() {
+            Some(now) => Duration::from_nanos(now.saturating_sub(self.cpu_start_ns.load(Ordering::SeqCst))),
+            None => wall,
+        };
+        Busy { cpu, wall }
     }
 
     /// Stop the watchdog.
@@ -154,16 +229,28 @@ impl Activity {
 
 /// The error the epoch callback raises.
 #[derive(Debug)]
-pub struct Runaway(pub Duration);
+pub struct Runaway(pub Busy);
 
 impl std::fmt::Display for Runaway {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "wasm ran {} ms without blocking on stdin (limit {} ms)",
-            self.0.as_millis(),
-            RUNAWAY_LIMIT.as_millis()
-        )
+        let Busy { cpu, wall } = self.0;
+        if cpu >= RUNAWAY_LIMIT {
+            write!(
+                f,
+                "wasm used {} ms of CPU time without blocking on stdin (limit {} ms; {} ms wall)",
+                cpu.as_millis(),
+                RUNAWAY_LIMIT.as_millis(),
+                wall.as_millis()
+            )
+        } else {
+            write!(
+                f,
+                "wasm ran {} ms without blocking on stdin (wall-clock limit {} ms; {} ms of CPU time)",
+                wall.as_millis(),
+                RUNAWAY_WALL_LIMIT.as_millis(),
+                cpu.as_millis()
+            )
+        }
     }
 }
 
@@ -505,13 +592,9 @@ pub fn new_store(
     store.limiter(|s| &mut s.limits);
     let act = Arc::clone(activity);
     store.set_epoch_deadline(1);
-    store.epoch_deadline_callback(move |_| {
-        let busy = act.busy();
-        if busy >= RUNAWAY_LIMIT {
-            Err(wasmtime::Error::new(Runaway(busy)))
-        } else {
-            Ok(UpdateDeadline::Continue(1))
-        }
+    store.epoch_deadline_callback(move |_| match act.busy().runaway() {
+        Some(r) => Err(wasmtime::Error::new(r)),
+        None => Ok(UpdateDeadline::Continue(1)),
     });
     store
 }
@@ -674,5 +757,88 @@ fn instantiate_and_start(linker: &Linker<HostState>, store: &mut Store<HostState
             let (kind, msg) = classify(&e);
             report_trap(kind, &msg)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spin until the calling thread has used `d` more CPU time.
+    fn burn(d: Duration) {
+        let clock = ThreadCpuClock::current().expect("thread CPU clock");
+        let end = clock.now().unwrap() + d;
+        while clock.now().unwrap() < end {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[test]
+    fn the_limits_are_cpu_time_with_a_wall_backstop() {
+        let busy = |cpu_ms: u64, wall_ms: u64| Busy {
+            cpu: Duration::from_millis(cpu_ms),
+            wall: Duration::from_millis(wall_ms),
+        };
+        assert!(busy(1999, 9999).runaway().is_none(), "a throttled thread under both limits runs on");
+        let cpu = busy(2000, 2500).runaway().expect("2 s of CPU time");
+        assert!(cpu.to_string().starts_with("wasm used 2000 ms of CPU time without blocking on stdin"), "{cpu}");
+        let wall = busy(150, 10_000).runaway().expect("10 s of wall time");
+        assert!(
+            wall.to_string().starts_with("wasm ran 10000 ms without blocking on stdin (wall-clock limit"),
+            "{wall}"
+        );
+        assert!(wall.to_string().contains("150 ms of CPU time"), "{wall}");
+    }
+
+    #[test]
+    fn a_descheduled_thread_uses_no_cpu_time() {
+        let act = Activity::new();
+        // Off the CPU (blocked, as a throttled or preempted thread is): wall time passes, CPU time
+        // does not.
+        std::thread::sleep(Duration::from_millis(300));
+        let b = act.busy();
+        assert!(b.wall >= Duration::from_millis(300), "{b:?}");
+        assert!(b.cpu < Duration::from_millis(100), "{b:?}");
+        assert!(b.runaway().is_none());
+        // On the CPU: counted.
+        burn(Duration::from_millis(150));
+        let b = act.busy();
+        assert!(b.cpu >= Duration::from_millis(150) && b.cpu <= b.wall, "{b:?}");
+        // A new period starts from zero on both clocks.
+        act.leave_wait();
+        let b = act.busy();
+        assert!(b.cpu < Duration::from_millis(50) && b.wall < Duration::from_millis(50), "{b:?}");
+        // Time blocked in a write is credited to the wall clock (it uses no CPU time anyway).
+        std::thread::sleep(Duration::from_millis(100));
+        act.credit(Duration::from_millis(100));
+        assert!(act.busy().wall < Duration::from_millis(80), "{:?}", act.busy());
+    }
+
+    #[test]
+    fn the_cpu_clock_is_the_creating_threads() {
+        // Created on this thread, read from another one that burns CPU: only this thread's time.
+        let act = Activity::new();
+        let a = Arc::clone(&act);
+        let other = std::thread::spawn(move || {
+            burn(Duration::from_millis(200));
+            a.busy()
+        })
+        .join()
+        .unwrap();
+        assert!(other.cpu < Duration::from_millis(100), "{other:?}");
+        burn(Duration::from_millis(100));
+        assert!(act.busy().cpu >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn without_a_cpu_clock_wall_time_counts() {
+        let act = Activity::with_cpu_clock(None);
+        std::thread::sleep(Duration::from_millis(50));
+        let b = act.busy();
+        assert_eq!(b.cpu, b.wall);
+        assert!(b.cpu >= Duration::from_millis(50));
+        // A clock that cannot be read (an id no thread has) is treated the same way.
+        let act = Activity::with_cpu_clock(Some(ThreadCpuClock(i32::MAX as libc::clockid_t)));
+        assert!(act.cpu.is_none());
     }
 }

@@ -68,13 +68,13 @@ pub const EXIT_OOM: i32 = 5;
 /// Exit code: internal error.
 pub const EXIT_INTERNAL: i32 = 6;
 
-/// Sandbox memory cap assumed when `init` has no `memoryLimitMb` (`SandboxSpec` default, §5.1).
-pub const DEFAULT_SANDBOX_MEMORY_MB: u32 = 64;
-/// Part of the sandbox memory kept outside the QuickJS heap (§5.2: limit minus 8 MB) for the
-/// runtime's own buffers (1 MiB lines in and out), the wasm stack and data.
-pub const RESERVED_MEMORY_MB: u32 = 8;
-/// Accepted `memoryLimitMb` range.
-pub const MEMORY_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=4096;
+/// Sandbox memory cap assumed when `init` has no `memoryLimitMb` (§5.2, from bathys-proto).
+pub use bathys_proto::rpc::DEFAULT_MEMORY_LIMIT_MB;
+/// Accepted `memoryLimitMb` range (§5.2, from bathys-proto).
+pub use bathys_proto::rpc::MEMORY_LIMIT_MB_RANGE;
+/// Part of the sandbox memory kept outside the QuickJS heap (§5.2: limit minus 8 MiB, from
+/// bathys-proto) for the runtime's own buffers (1 MiB lines in and out), the wasm stack and data.
+pub use bathys_proto::rpc::RUNTIME_RESERVED_MB;
 /// Largest `main.js` the runtime loads.
 pub const MAX_MAIN_BYTES: u64 = 8 * 1024 * 1024;
 /// Default plugin directory (the sandbox's read-only preopen, §5.1).
@@ -100,15 +100,23 @@ impl Fatal {
     }
     /// Heap limit reached.
     pub fn oom() -> Fatal {
-        Fatal {
-            kind: "oom",
-            message: format!(
+        let message = if alloc::oom_native() {
+            format!(
+                "out of memory: a buffer of {} bytes outside the QuickJS heap could not be allocated in the sandbox's \
+                 linear memory (heap limit {} KiB, peak use {} KiB)",
+                alloc::oom_request(),
+                alloc::limit() / 1024,
+                alloc::peak() / 1024
+            )
+        } else {
+            format!(
                 "out of memory: the plugin's QuickJS heap reached its limit of {} KiB (a request for {} bytes was refused; peak use {} KiB)",
                 alloc::limit() / 1024,
                 alloc::oom_request(),
                 alloc::peak() / 1024
-            ),
-        }
+            )
+        };
+        Fatal { kind: "oom", message }
     }
     /// Runtime bug.
     pub fn internal(message: String) -> Fatal {
@@ -255,6 +263,13 @@ fn run_inner<R: BufRead>(opts: &Options, reader: &mut LineReader<R>, out: &Rc<Re
             Err(e) => return Err(Fatal::protocol(format!("reading init: {e}"))),
         }
     };
+    let depth = bathys_proto::rpc::json_nesting_depth(&line);
+    if depth > bathys_proto::rpc::MAX_JSON_DEPTH {
+        return Err(Fatal::protocol(format!(
+            "the init line nests {depth} arrays and objects; at most {} are allowed",
+            bathys_proto::rpc::MAX_JSON_DEPTH
+        )));
+    }
     let init = wire::decode(&line).map_err(Fatal::protocol)?;
     if init.t != "init" {
         return Err(Fatal::protocol(format!("the first message must be init, got {:?}", &*init.t)));
@@ -264,15 +279,15 @@ fn run_inner<R: BufRead>(opts: &Options, reader: &mut LineReader<R>, out: &Rc<Re
         serde_json::from_str(manifest_raw.get()).map_err(|e| Fatal::protocol(format!("init.manifest: {e}")))?;
     let main = manifest.main.unwrap_or_else(|| "main.js".into());
     wire::check_main_path(&main).map_err(Fatal::protocol)?;
-    let mb = init.memory_limit_mb.unwrap_or(DEFAULT_SANDBOX_MEMORY_MB);
-    if !MEMORY_MB_RANGE.contains(&mb) {
+    let mb = init.memory_limit_mb.unwrap_or(DEFAULT_MEMORY_LIMIT_MB);
+    if !MEMORY_LIMIT_MB_RANGE.contains(&mb) {
         return Err(Fatal::protocol(format!(
             "init.memoryLimitMb {mb} is outside {}..={}",
-            MEMORY_MB_RANGE.start(),
-            MEMORY_MB_RANGE.end()
+            MEMORY_LIMIT_MB_RANGE.start(),
+            MEMORY_LIMIT_MB_RANGE.end()
         )));
     }
-    let heap_limit = (mb - RESERVED_MEMORY_MB) as usize * 1024 * 1024;
+    let heap_limit = (mb - RUNTIME_RESERVED_MB) as usize * 1024 * 1024;
     let layers = init.layers.map(|r| r.get()).unwrap_or("{}");
     let api = init.api.as_deref().unwrap_or(bathys_proto::HOST_API_VERSION_STR);
     let locale = init.locale.as_deref().unwrap_or("en");

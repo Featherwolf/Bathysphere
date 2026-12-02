@@ -246,6 +246,44 @@ for (const mode of MODES) {
       }
     });
 
+    test("a line nested deeper than 128 levels is never sent: call EINVAL, reply EPLUGIN, pushTree throws", async () => {
+      // call {"t":"call",…,"p":{"v":V}} and tree {…,"tree":{"children":V}} nest 2 + depth(V);
+      // reply {"t":"reply",…,"v":V} nests 1 + depth(V).
+      const src = String.raw`
+        const nest = (n) => { let v = 1; for (let i = 0; i < n; i++) v = [v]; return v; };
+        __bathys.onInvoke(async (m, p) => {
+          if (m === "call") { try { await __bathys.call("plugin.info", { v: nest(p.n) }); return "settled"; } catch (e) { return [e.code, e.message]; } }
+          if (m === "reply") return nest(p.n);
+          if (m === "tree") { try { __bathys.pushTree("panel", "main", { type: "panel", children: nest(p.n) }, 1); return "pushed"; } catch (e) { return [e.name, e.code, e.message]; } }
+          return null;
+        });`;
+      const host = await FakeHost.start({ bundle: src, manifest: probeManifest(), mode, activate: false });
+      try {
+        const sent = host.calls.length;
+        await host.invoke("call", { n: 126 });
+        assert.equal(host.calls.length, sent + 1, "128 levels are sent");
+        const [code, message] = (await host.invoke("call", { n: 127 })) as [string, string];
+        assert.equal(code, "EINVAL");
+        assert.match(message, /call line would nest more than 128 arrays and objects/);
+        assert.equal(host.calls.length, sent + 1, "nothing was sent");
+        await host.invoke("reply", { n: 127 });
+        const o = await host.invokeOutcome("reply", { n: 128 });
+        assert.equal(o.ok, false);
+        if (!o.ok) {
+          assert.equal(o.e.code, "EPLUGIN");
+          assert.match(o.e.message, /reply line would nest more than 128/);
+        }
+        assert.equal(await host.invoke("tree", { n: 126 }), "pushed");
+        const [name, treeCode, treeMessage] = (await host.invoke("tree", { n: 127 })) as [string, string, string];
+        assert.deepEqual([name, treeCode], ["RangeError", "EINVAL"]);
+        assert.match(treeMessage, /tree line would nest more than 128/);
+        assert.equal(host.running, true);
+        assert.equal(host.crashes.length, 0);
+      } finally {
+        await host.stop();
+      }
+    });
+
     test("restart() starts a new sandbox run and re-renders open surfaces", async () => {
       // 1 s, not less: a busy machine can keep a healthy start or render from answering within
       // 300 ms of wall time, which the watchdog (like the runtime's epoch timer) counts.

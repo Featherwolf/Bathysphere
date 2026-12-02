@@ -9,8 +9,10 @@
 //! u16 LE height, u32 LE length, then the encoded bytes (at most 6 MiB; halving and re-encoding
 //! oversized output is media.wasm's job). The result is checked and copied to the real stdout.
 //!
-//! Each image gets at most [`crate::RUNAWAY_LIMIT`] (2 s) of wasm time, counted from the end of
-//! its frame on the real stdin (the in-memory stdin of the instance does not reset it). A trap,
+//! Each image gets at most [`crate::RUNAWAY_LIMIT`] (2 s) of CPU time on the wasm thread, and at
+//! most [`crate::RUNAWAY_WALL_LIMIT`] (10 s) of wall time, counted from the end of its frame on
+//! the real stdin (the in-memory stdin of the instance does not reset it); a worker held back by
+//! its scope's `CPUQuota` is not stopped for time it was not running. A trap,
 //! a timeout, a non-zero exit, an output over 6 MiB or a malformed result is answered with status
 //! 2 (the renderer draws the placeholder) and a `BATHYS-ERROR media …` stderr line; the worker then
 //! takes the next frame. A frame over 10 MiB, an unknown request byte or input ending inside a
@@ -143,7 +145,7 @@ fn frames(engine: Engine, module: Module, memory_mb: u32) -> i32 {
             Ok(false) => break wasm::report_error("media", "input ended inside a frame", EXIT_INTERNAL),
             Err(e) => break wasm::report_error("media", &e, EXIT_INTERNAL),
         }
-        // The image's 2 s of wasm time start now.
+        // The image's 2 s of CPU time (10 s wall) start now.
         activity.leave_wait();
         let out = match one_image(&engine, &linker, &module, memory_mb, &activity, frame) {
             Ok(out) => out,

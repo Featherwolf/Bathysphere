@@ -32,7 +32,7 @@ export { ManualClock, RealClock } from "./clock.js";
 export type { Clock } from "./clock.js";
 export { locateRuntime } from "./transport/process.js";
 export type { Mode, SandboxExit } from "./transport/types.js";
-export { decodeRuntimeLine, encodeHostMessage, ProtocolViolation, MAX_LINE_BYTES } from "./protocol.js";
+export { decodeRuntimeLine, encodeHostMessage, jsonNestingDepth, ProtocolViolation, MAX_JSON_DEPTH, MAX_LINE_BYTES } from "./protocol.js";
 export type { HostMessage, RuntimeMessage } from "./protocol.js";
 export { normalizeParams } from "./broker/params.js";
 export { isPublicIp } from "./broker/net.js";

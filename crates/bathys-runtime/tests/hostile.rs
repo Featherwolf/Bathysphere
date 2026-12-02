@@ -268,7 +268,7 @@ fn deep_and_huge_json_is_an_error_not_a_crash() {
         t.parseStrings = () => JSON.parse(JSON.stringify(["[".repeat(5000), "{".repeat(5000)])).length;
         t.reviver = () => JSON.parse('{"a":[1,2]}', (k, v) => (typeof v === "number" ? v * 10 : v));
         t.parseShape = () => [JSON.parse.name, JSON.parse.length, typeof JSON.parse];
-        t.fetchDeep = async () => { try { return ["resolved", await __bathys.call("net.fetch", { url: "https://x.example/deep" })]; } catch (e) { return [e.code, e.message]; } };
+        t.fetchDeep = async () => { try { return ["resolved", JSON.stringify(await __bathys.call("net.fetch", { url: "https://x.example/deep" })).length]; } catch (e) { return [e.code, e.message]; } };
         t.fetchWide = async () => (await __bathys.call("net.fetch", { url: "https://x.example/wide" })).length;
         t.recurse = () => { let d = 0; const f = () => { d++; f(); }; try { f(); } catch (e) { return [e.name, d > 100]; } };
         t.params = (p) => "got params";
@@ -286,17 +286,27 @@ fn deep_and_huge_json_is_an_error_not_a_crash() {
     assert_eq!(h.invoke_ok("reviver", json!({})), json!({ "a": [10, 20] }));
     assert_eq!(h.invoke_ok("parseShape", json!({})), json!(["parse", 2, "function"]));
 
-    // A host result 1001 levels deep (built as raw JSON: serde_json itself refuses that depth).
+    // Host results deeper than 128 levels, envelope included (§5.2; built as raw JSON: serde_json
+    // itself refuses that depth): the call rejects with EINVAL. One level less is delivered.
+    let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
     h.hold_unanswered = true;
-    h.send(&HostToRuntime::Invoke { id: 900, m: "fetchDeep".into(), p: json!({}) });
-    let call = h.until("fetch call", |m| matches!(m, RuntimeToHost::Call { .. }));
-    let RuntimeToHost::Call { id, .. } = call else { unreachable!() };
-    let deep = format!("{}{}", "[".repeat(1001), "]".repeat(1001));
-    h.send_raw(format!("{{\"t\":\"result\",\"id\":{id},\"ok\":true,\"v\":{deep}}}\n").as_bytes());
-    let r = h.until("reply 900", |m| matches!(m, RuntimeToHost::Reply { id: 900, .. }));
-    let RuntimeToHost::Reply { outcome: Outcome::Ok(v), .. } = r else { panic!("{r:?}") };
-    assert_eq!(v[0], json!("EINVAL"));
-    assert!(v[1].as_str().unwrap().contains("deeper than 1000"), "{v}");
+    for (invoke, v_depth, delivered) in [(897u64, 127usize, true), (898, 128, false), (900, 1001, false)] {
+        h.send(&HostToRuntime::Invoke { id: invoke, m: "fetchDeep".into(), p: json!({}) });
+        let call = h.until("fetch call", |m| matches!(m, RuntimeToHost::Call { .. }));
+        let RuntimeToHost::Call { id, .. } = call else { unreachable!() };
+        let line = format!("{{\"t\":\"result\",\"id\":{id},\"ok\":true,\"v\":{}}}\n", nest(v_depth));
+        assert_eq!(bathys_proto::rpc::json_nesting_depth(line.as_bytes()), v_depth + 1);
+        h.send_raw(line.as_bytes());
+        let r = h.until("reply", |m| matches!(m, RuntimeToHost::Reply { id, .. } if *id == invoke));
+        let RuntimeToHost::Reply { outcome: Outcome::Ok(v), .. } = r else { panic!("{r:?}") };
+        if delivered {
+            assert_eq!(v, json!(["resolved", 2 * v_depth]), "{v_depth}");
+        } else {
+            assert_eq!(v[0], json!("EINVAL"), "{v_depth}: {v}");
+            assert!(v[1].as_str().unwrap().contains("at most 128"), "{v}");
+        }
+    }
+    let deep = nest(1001);
     // A wide result near the line cap is fine.
     h.send(&HostToRuntime::Invoke { id: 901, m: "fetchWide".into(), p: json!({}) });
     let call = h.until("fetch call", |m| matches!(m, RuntimeToHost::Call { .. }));
@@ -315,6 +325,51 @@ fn deep_and_huge_json_is_an_error_not_a_crash() {
     );
     assert_eq!(h.invoke_ok("recurse", json!({})), json!(["RangeError", true]));
     assert_eq!(h.invoke_ok("params", json!({ "a": 1 })), json!("got params"));
+    h.shutdown();
+}
+
+/// §5.2: a line nests at most 128 arrays and objects, envelope included, and hostd kills a runtime
+/// that writes a deeper one. The runtime never writes one: a `call` rejects with EINVAL and nothing
+/// is sent, a `reply` becomes EPLUGIN, and `pushTree` throws as for a line over 1 MiB. (JSON.parse
+/// inside the plugin still nests 1,000 levels: see the test above.)
+#[test]
+fn lines_deeper_than_128_levels_are_never_sent() {
+    let mut h = harness(
+        r#"
+        const nest = (n) => { let v = 1; for (let i = 0; i < n; i++) v = [v]; return v; };
+        t.call = async (p) => { try { return ["sent", await __bathys.call("echo", { v: nest(p.n) })]; } catch (e) { return [e.code, e.message]; } };
+        t.reply = (p) => nest(p.n);
+        t.tree = (p) => { try { __bathys.pushTree("panel", "main", { type: "panel", children: nest(p.n) }, 1); return "pushed"; } catch (e) { return [e.name, e.code, e.message]; } };
+        "#,
+    );
+    h.respond_value("echo", json!("echoed"));
+    // call: {"t":"call",…,"p":{"v":V}} nests 2 + depth(V).
+    assert_eq!(h.invoke_ok("call", json!({ "n": 126 })), json!(["sent", "echoed"]));
+    let sent = h.calls.len();
+    let v = h.invoke_ok("call", json!({ "n": 127 }));
+    assert_eq!(v[0], json!("EINVAL"), "{v}");
+    assert!(v[1].as_str().unwrap().contains("more than 128 arrays and objects"), "{v}");
+    assert_eq!(h.calls.len(), sent, "nothing was sent");
+    // reply: {"t":"reply",…,"v":V} nests 1 + depth(V).
+    let v = h.invoke_ok("reply", json!({ "n": 127 }));
+    assert_eq!(bathys_proto::rpc::json_nesting_depth(v.to_string().as_bytes()), 127);
+    match h.invoke("reply", json!({ "n": 128 })) {
+        Outcome::Err(e) => {
+            assert_eq!(e.code, ErrorCode::Eplugin);
+            assert!(e.message.contains("reply line would nest more than 128"), "{}", e.message);
+        }
+        other => panic!("{other:?}"),
+    }
+    // tree: {"t":"tree",…,"tree":{"children":V}} nests 2 + depth(V).
+    let pushes = h.pushes.len();
+    assert_eq!(h.invoke_ok("tree", json!({ "n": 126 })), json!("pushed"));
+    assert_eq!(h.pushes.len(), pushes + 1);
+    let v = h.invoke_ok("tree", json!({ "n": 127 }));
+    assert_eq!((&v[0], &v[1]), (&json!("RangeError"), &json!("EINVAL")), "{v}");
+    assert!(v[2].as_str().unwrap().contains("tree line would nest more than 128"), "{v}");
+    assert_eq!(h.pushes.len(), pushes + 1, "nothing was sent");
+    // Every line that did go out is within the limit (the harness decodes each with bathys-proto).
+    assert!(h.raw.iter().all(|l| bathys_proto::rpc::json_nesting_depth(l) <= bathys_proto::rpc::MAX_JSON_DEPTH));
     h.shutdown();
 }
 

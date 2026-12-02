@@ -56,6 +56,7 @@
     const shas = (s, k) => apply(setHas, s, [k]);
 
     const MAX_LINE = boot.maxLineBytes;
+    const MAX_LINE_DEPTH = boot.maxLineDepth;
     const MAX_ID = boot.maxId;
     const CODES = new SafeSet(boot.errorCodes);
     const SURFACES = new SafeSet(boot.surfaces);
@@ -68,7 +69,10 @@
     const nativeWrite = native.write;
     const nativeLog = native.log;
 
-    /** Writes one line; returns 0, or the line's size when it is over the cap (nothing written). */
+    /**
+     * Writes one line; returns 0, the line's size when it is over the cap, or -2 when it nests
+     * more than MAX_LINE_DEPTH arrays and objects (nothing is written in either case).
+     */
     function send(line) {
       if (line.length > MAX_LINE) return line.length;
       return nativeWrite(line);
@@ -127,6 +131,9 @@
     }
 
     function refusal(kind, n) {
+      if (n === -2) {
+        return `the ${kind} line would nest more than ${MAX_LINE_DEPTH} arrays and objects (envelope included) and was not written`;
+      }
       return `the ${kind} line would be at least ${n} bytes, over the ${MAX_LINE}-byte limit`;
     }
 
