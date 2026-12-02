@@ -58,6 +58,7 @@ describe("host-side §5.2 enforcement (scripted runtime)", () => {
     ["a lone surrogate", ['{"t":"log","level":"info","msg":"\\udc00"}'], /lone UTF-16 surrogate/],
     ["invalid UTF-8", [`b64:${Buffer.from([0x7b, 0x22, 0x74, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d, 0x0a]).toString("base64")}`], /not valid UTF-8/],
     ["a line over 1 MiB", [`{"t":"log","level":"info","msg":"${"a".repeat(1024 * 1024)}"}`], /1048576-byte limit/],
+    ["a line nested 129 levels", [`{"t":"reply","id":$ID,"ok":true,"v":${"[".repeat(128)}${"]".repeat(128)}}`], /nests 129 arrays and objects; at most 128/],
     ["a timer delay over 2^31-1", ['{"t":"timer.set","id":1,"ms":4294967296}'], /2\^31/],
   ];
   for (const [name, lines, re] of violations) {

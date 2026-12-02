@@ -224,7 +224,8 @@ pub enum SandboxExit {
     /// Any other exit code: the runtime's own (`bathys-runtime`: 2 usage, 3 bad init, 4 main.js
     /// failed to load, 5 out of memory, 6 internal error).
     Runtime(i32),
-    /// Killed by a signal: `SIGSYS` (31) is a seccomp violation, `SIGKILL` (9) a kill or the
+    /// Killed by a signal: `SIGSYS` (31) is a seccomp violation or an `abort()` in the exec (the
+    /// allowlist refuses `tgkill`, so `SIGABRT` cannot be raised), `SIGKILL` (9) a kill or the
     /// cgroup OOM killer.
     Signal(i32),
 }
@@ -250,7 +251,8 @@ impl SandboxExit {
         }
     }
 
-    /// Was this a seccomp kill?
+    /// Did it end with `SIGSYS`: a seccomp violation (or an `abort()` in the exec, which ends the
+    /// same way)?
     pub fn is_seccomp_kill(self) -> bool {
         self == SandboxExit::Signal(libc::SIGSYS)
     }
