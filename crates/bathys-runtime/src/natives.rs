@@ -7,7 +7,9 @@
 //!
 //! Buffers the natives build on the Rust side live outside the QuickJS heap limit, in the same
 //! linear memory. They are all reserved fallibly ([`crate::alloc::OutOfMemory`]); a failure goes
-//! through [`oom`] to the runtime's out-of-memory exit instead of aborting the instance.
+//! through [`oom`] to the runtime's out-of-memory exit instead of aborting the instance. The
+//! `url` crate, which allocates infallibly, runs inside [`crate::alloc::fatal_on_failure`], which
+//! ends the runtime with the same exit.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,7 +17,7 @@ use std::rc::Rc;
 use rquickjs::function::Opt;
 use rquickjs::{qjs, Array, Ctx, Exception, Function, Object, TypedArray, Value};
 
-use crate::alloc::{try_vec, LimitedAllocator, OutOfMemory};
+use crate::alloc::{self, try_vec, LimitedAllocator, OutOfMemory};
 use crate::engine::Output;
 use crate::text::TextError;
 use crate::{text, urls, wire};
@@ -202,8 +204,6 @@ pub fn build<'js>(ctx: &Ctx<'js>, out: &Rc<RefCell<Output>>) -> rquickjs::Result
                     Some(b) => Some(lossy(&ctx, &b)?),
                     None => None,
                 };
-                urls::ensure_url_headroom(input.len().saturating_add(base.as_ref().map_or(0, String::len)))
-                    .map_err(|e| oom(&ctx, e))?;
                 match urls::parse(&input, base.as_deref()) {
                     Some(url) => components_array(&ctx, &url),
                     None => Ok(Value::new_null(ctx)),
@@ -224,7 +224,6 @@ pub fn build<'js>(ctx: &Ctx<'js>, out: &Rc<RefCell<Output>>) -> rquickjs::Result
                 let href = lossy(&ctx, &href)?;
                 let name = lossy(&ctx, &name)?;
                 let value = lossy(&ctx, &value)?;
-                urls::ensure_url_headroom(href.len().saturating_add(value.len())).map_err(|e| oom(&ctx, e))?;
                 match urls::set(&href, &name, &value) {
                     Ok(url) => components_array(&ctx, &url),
                     Err(msg) => Err(Exception::throw_type(&ctx, &msg)),
@@ -237,13 +236,15 @@ pub fn build<'js>(ctx: &Ctx<'js>, out: &Rc<RefCell<Output>>) -> rquickjs::Result
         "formParse",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, s: rquickjs::String<'js>| -> rquickjs::Result<Array<'js>> {
             let s = lossy(&ctx, &s)?;
-            urls::ensure_url_headroom(s.len()).map_err(|e| oom(&ctx, e))?;
             let arr = Array::new(ctx.clone())?;
-            for (i, (k, v)) in urls::form_parse(&s).enumerate() {
-                arr.set(2 * i, k.as_ref())?;
-                arr.set(2 * i + 1, v.as_ref())?;
-            }
-            Ok(arr)
+            // The url crate decodes escapes into new strings as the pairs are read.
+            alloc::fatal_on_failure(|| {
+                for (i, (k, v)) in urls::form_parse(&s).enumerate() {
+                    arr.set(2 * i, k.as_ref())?;
+                    arr.set(2 * i + 1, v.as_ref())?;
+                }
+                Ok(arr)
+            })
         })?,
     )?;
 

@@ -64,11 +64,12 @@ bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --
   without it, with `cgroup: false` and `no cgroup limits: <first line of systemd-run's error>` in
   `reason`. A failure that happens with and without the scope is reported as a launch error and does
   not count against the scope.
-- Without a scope nothing caps a sandbox's total CPU share, so hostd measures it (D-NO-CGROUP-CPU):
-  `cpu::tree_cpu_time(pid)` sums `utime + stime` of the launched process and its descendants
-  (`/proc/<pid>/stat`, children from `/proc/<pid>/task/*/children` or a `/proc` scan), and
-  `cpu::CpuShareGuard` reports a sandbox that used more than the scope's `CPUQuota` share (50% of one
-  core) over a sliding 30 s window, sampled every second. hostd then ends it as a crash.
+- Without a scope nothing caps a sandbox's total CPU share. For plugin sandboxes hostd measures it
+  (D-NO-CGROUP-CPU): `cpu::tree_cpu_time(pid)` sums `utime + stime` of the launched process and its
+  descendants (`/proc/<pid>/stat`, children from `/proc/<pid>/task/*/children` or one `/proc` scan),
+  and `cpu::CpuShareGuard` reports a sandbox that used more than the scope's `CPUQuota` share (50% of
+  one core) over a sliding 30 s window, sampled every second. hostd then ends it as a crash. The
+  media worker has no such guard yet: without a scope, only its per-image budget bounds it.
 - `--require-landlock` is passed whenever the probe found Landlock (in `/sys/kernel/security/lsm`
   or by the ABI syscall), and always for NoBwrap. NoBwrap without Landlock is refused before
   anything starts.

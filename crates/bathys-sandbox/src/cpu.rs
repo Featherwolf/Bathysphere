@@ -4,9 +4,10 @@
 //! A sandbox normally runs in its own scope with `CPUQuota=50%`. When the user manager refuses
 //! the scope, nothing bounds the CPU time a plugin uses in total: the exec's watchdog only bounds
 //! each turn (2 s of CPU time), and a plugin that is handed turn after turn (timers, events) can
-//! keep a core busy. hostd then measures the sandbox itself: it samples the CPU time of the
-//! sandbox's processes ([`tree_cpu_time`]) and ends a sandbox that used more than the quota's
-//! share of one core over a sliding window ([`CpuShareGuard`]).
+//! keep a core busy. hostd then measures the plugin's sandbox itself: it samples the CPU time of
+//! the sandbox's processes ([`tree_cpu_time`]) and ends a sandbox that used more than the quota's
+//! share of one core over a sliding window ([`CpuShareGuard`]). (The media worker is not guarded
+//! this way yet.)
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -18,12 +19,14 @@ const MAX_TREE: usize = 16;
 
 /// CPU time (user and system) used so far by the live process `pid` and its live descendants:
 /// under Full isolation the launched process is bwrap, and the exec runs two levels below it.
-/// Descendants are found through `/proc/<pid>/task/<tid>/children`, or by scanning `/proc` when
-/// the kernel lacks that file. Fails only when `pid` itself cannot be read (it has exited).
+/// Descendants are found through `/proc/<pid>/task/<tid>/children`, or, when the kernel lacks that
+/// file, through one scan of `/proc` per call. Fails only when `pid` itself cannot be read (it
+/// has exited).
 pub fn tree_cpu_time(pid: u32) -> io::Result<Duration> {
     let mut ticks = process_ticks(pid)?;
+    let mut lister = Children::default();
     let mut seen = vec![pid];
-    let mut todo = children(pid);
+    let mut todo = lister.of(pid);
     while let Some(p) = todo.pop() {
         if seen.len() >= MAX_TREE || seen.contains(&p) {
             continue;
@@ -31,7 +34,7 @@ pub fn tree_cpu_time(pid: u32) -> io::Result<Duration> {
         seen.push(p);
         if let Ok(t) = process_ticks(p) {
             ticks = ticks.saturating_add(t);
-            todo.extend(children(p));
+            todo.extend(lister.of(p));
         }
     }
     Ok(ticks_to_duration(ticks))
@@ -67,33 +70,55 @@ fn parse_stat_ppid(stat: &str) -> Option<u32> {
     rest.split_ascii_whitespace().nth(1)?.parse().ok()
 }
 
-/// The children of `pid` (all its threads'), or an empty list.
-fn children(pid: u32) -> Vec<u32> {
+/// Lists children for one [`tree_cpu_time`] walk.
+#[derive(Default)]
+struct Children {
+    /// `(parent, child)` pairs from one scan of `/proc`, once a `children` file was missing.
+    scanned: Option<Vec<(u32, u32)>>,
+}
+
+impl Children {
+    /// The children of `pid` (all its threads'), or an empty list.
+    fn of(&mut self, pid: u32) -> Vec<u32> {
+        if self.scanned.is_none() {
+            match children_files(pid) {
+                Some(c) => return c,
+                // No CONFIG_PROC_CHILDREN: find children by their parent pid instead, scanning
+                // /proc once for the whole walk.
+                None => self.scanned = Some(scan_parents()),
+            }
+        }
+        let pairs = self.scanned.as_deref().unwrap_or_default();
+        pairs.iter().filter(|&&(parent, _)| parent == pid).map(|&(_, child)| child).collect()
+    }
+}
+
+/// The children of `pid` from `/proc/<pid>/task/*/children`; `None` when the kernel has no such
+/// file. A process that cannot be read has no children.
+fn children_files(pid: u32) -> Option<Vec<u32>> {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut out = Vec::new();
     for t in tasks.flatten() {
         match std::fs::read_to_string(t.path().join("children")) {
             Ok(c) => out.extend(c.split_ascii_whitespace().filter_map(|x| x.parse::<u32>().ok())),
-            // No CONFIG_PROC_CHILDREN: find them by their parent pid instead.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return children_by_scan(pid),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && t.path().exists() => return None,
             Err(_) => {}
         }
     }
-    out
+    Some(out)
 }
 
-fn children_by_scan(pid: u32) -> Vec<u32> {
+/// `(parent, process)` for every process in `/proc`.
+fn scan_parents() -> Vec<(u32, u32)> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
     entries
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|&p| {
-            std::fs::read_to_string(format!("/proc/{p}/stat")).ok().and_then(|s| parse_stat_ppid(&s)) == Some(pid)
-        })
+        .filter_map(|p| Some((parse_stat_ppid(&std::fs::read_to_string(format!("/proc/{p}/stat")).ok()?)?, p)))
         .collect()
 }
 
@@ -207,6 +232,24 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(counted, Some(true), "the child's CPU time is part of the tree");
+    }
+
+    #[test]
+    fn children_are_found_with_and_without_the_children_files() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let me = std::process::id();
+        // The scan (kernels without CONFIG_PROC_CHILDREN) finds it by its parent pid.
+        let mut scanned = Children { scanned: Some(scan_parents()) };
+        let by_scan = scanned.of(me);
+        // The children files, where the kernel has them, list it too.
+        let by_files = children_files(me);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(by_scan.contains(&child.id()), "{by_scan:?}");
+        if let Some(by_files) = by_files {
+            assert!(by_files.contains(&child.id()), "{by_files:?}");
+        }
+        assert_eq!(children_files(u32::MAX), Some(Vec::new()), "no such process: no children");
     }
 
     #[test]

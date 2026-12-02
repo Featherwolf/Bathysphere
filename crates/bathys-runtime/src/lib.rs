@@ -100,22 +100,7 @@ impl Fatal {
     }
     /// Heap limit reached.
     pub fn oom() -> Fatal {
-        let message = if alloc::oom_native() {
-            format!(
-                "out of memory: a buffer of {} bytes outside the QuickJS heap could not be allocated in the sandbox's \
-                 linear memory (heap limit {} KiB, peak use {} KiB)",
-                alloc::oom_request(),
-                alloc::limit() / 1024,
-                alloc::peak() / 1024
-            )
-        } else {
-            format!(
-                "out of memory: the plugin's QuickJS heap reached its limit of {} KiB (a request for {} bytes was refused; peak use {} KiB)",
-                alloc::limit() / 1024,
-                alloc::oom_request(),
-                alloc::peak() / 1024
-            )
-        };
+        let message = alloc::OomMessage { request: alloc::oom_request(), native: alloc::oom_native() }.to_string();
         Fatal { kind: "oom", message }
     }
     /// Runtime bug.

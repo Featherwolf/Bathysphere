@@ -3,27 +3,19 @@
 //! the `url` crate (which implements the WHATWG URL Standard, including the `quirks` module
 //! that mirrors the JavaScript API); the JavaScript classes in `prelude.js` hold the state.
 //!
-//! Memory: the `url` crate allocates infallibly. The natives copy their inputs fallibly, check
-//! [`ensure_url_headroom`] before calling into it, hand the components to QuickJS borrowed (only
-//! `origin` is a new string) and build serializations in buffers reserved up front, so a URL too
-//! big for the memory left ends in the runtime's out-of-memory exit rather than an abort.
+//! Memory: the `url` crate allocates infallibly, and its peak use is a multiple of the input that
+//! depends on the input (percent-encoding grows the serialization by doubling; a host outside
+//! `[a-z.]` goes through IDNA one `char` per code point). The natives copy their inputs fallibly,
+//! run every call into the crate inside [`fatal_on_failure`], hand the components to QuickJS
+//! borrowed (only `origin` is a new string) and build serializations in buffers reserved up front,
+//! so a URL too big for the memory left ends in the runtime's out-of-memory exit rather than an
+//! abort, without guessing in advance how much memory the crate will need.
 
 use std::borrow::Cow;
 
 use url::{quirks, Url};
 
-use crate::alloc::{ensure_headroom, try_string, OutOfMemory};
-
-/// Free memory checked per input byte before the `url` crate runs: percent-encoding writes at
-/// most three bytes per input byte, so this covers the longest serialization it can build.
-pub const URL_HEADROOM_PER_BYTE: usize = 3;
-/// Free memory checked on top, for the crate's small fixed allocations.
-pub const URL_HEADROOM_SLACK: usize = 64 * 1024;
-
-/// [`ensure_headroom`] for `url` crate work over `input_bytes` bytes of input.
-pub fn ensure_url_headroom(input_bytes: usize) -> Result<(), OutOfMemory> {
-    ensure_headroom(input_bytes.saturating_mul(URL_HEADROOM_PER_BYTE).saturating_add(URL_HEADROOM_SLACK))
-}
+use crate::alloc::{fatal_on_failure, try_string, OutOfMemory};
 
 /// Components handed to JavaScript, in this order.
 pub const COMPONENTS: [&str; 11] =
@@ -31,9 +23,10 @@ pub const COMPONENTS: [&str; 11] =
 
 /// The components of a parsed URL, in [`COMPONENTS`] order, borrowed from it (`origin` is built).
 pub fn components(url: &Url) -> [Cow<'_, str>; 11] {
+    let origin = fatal_on_failure(|| quirks::origin(url));
     [
         Cow::Borrowed(quirks::href(url)),
-        Cow::Owned(quirks::origin(url)),
+        Cow::Owned(origin),
         Cow::Borrowed(quirks::protocol(url)),
         Cow::Borrowed(quirks::username(url)),
         Cow::Borrowed(quirks::password(url)),
@@ -48,10 +41,10 @@ pub fn components(url: &Url) -> [Cow<'_, str>; 11] {
 
 /// `new URL(input, base)`; `None` is a parse failure (JavaScript throws `TypeError`).
 pub fn parse(input: &str, base: Option<&str>) -> Option<Url> {
-    match base {
+    fatal_on_failure(|| match base {
         None => Url::parse(input).ok(),
         Some(base) => Url::parse(base).ok()?.join(input).ok(),
-    }
+    })
 }
 
 /// Apply the setter `name` (one of [`COMPONENTS`] except `origin`) with `value` to the URL
@@ -60,25 +53,29 @@ pub fn parse(input: &str, base: Option<&str>) -> Option<Url> {
 /// ignored, exactly as the `url` crate's own WPT harness does). `Err` is an invalid `href`
 /// value (JavaScript throws `TypeError`) or an unknown setter name.
 pub fn set(href: &str, name: &str, value: &str) -> Result<Url, String> {
-    let mut url = Url::parse(href).map_err(|e| format!("internal: stored href does not parse: {e}"))?;
-    match name {
-        "href" => quirks::set_href(&mut url, value).map_err(|e| format!("Invalid URL: {e}"))?,
-        "protocol" => quirks::set_protocol(&mut url, value).unwrap_or(()),
-        "username" => quirks::set_username(&mut url, value).unwrap_or(()),
-        "password" => quirks::set_password(&mut url, value).unwrap_or(()),
-        "host" => quirks::set_host(&mut url, value).unwrap_or(()),
-        "hostname" => quirks::set_hostname(&mut url, value).unwrap_or(()),
-        "port" => quirks::set_port(&mut url, value).unwrap_or(()),
-        "pathname" => quirks::set_pathname(&mut url, value),
-        "search" => quirks::set_search(&mut url, value),
-        "hash" => quirks::set_hash(&mut url, value),
-        other => return Err(format!("internal: unknown URL setter {other:?}")),
-    }
-    Ok(url)
+    fatal_on_failure(|| {
+        let mut url = Url::parse(href).map_err(|e| format!("internal: stored href does not parse: {e}"))?;
+        match name {
+            "href" => quirks::set_href(&mut url, value).map_err(|e| format!("Invalid URL: {e}"))?,
+            "protocol" => quirks::set_protocol(&mut url, value).unwrap_or(()),
+            "username" => quirks::set_username(&mut url, value).unwrap_or(()),
+            "password" => quirks::set_password(&mut url, value).unwrap_or(()),
+            "host" => quirks::set_host(&mut url, value).unwrap_or(()),
+            "hostname" => quirks::set_hostname(&mut url, value).unwrap_or(()),
+            "port" => quirks::set_port(&mut url, value).unwrap_or(()),
+            "pathname" => quirks::set_pathname(&mut url, value),
+            "search" => quirks::set_search(&mut url, value),
+            "hash" => quirks::set_hash(&mut url, value),
+            other => return Err(format!("internal: unknown URL setter {other:?}")),
+        }
+        Ok(url)
+    })
 }
 
 /// `application/x-www-form-urlencoded` parsing (URLSearchParams constructor, `search` setter).
-/// A name or value is copied only when it has escapes to decode (never longer than the input).
+/// A name or value is copied only when it has escapes to decode (never longer than the input);
+/// the copies are made as the iterator advances, so the caller runs it inside
+/// [`fatal_on_failure`].
 pub fn form_parse(input: &str) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
     let input = input.strip_prefix('?').unwrap_or(input);
     url::form_urlencoded::parse(input.as_bytes())
