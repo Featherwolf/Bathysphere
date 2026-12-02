@@ -12,6 +12,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Shared paths (the gamescope environment file, §2). bathys-proto depends on no Bathysphere
+# crate, so this adds no cycle.
+bathys-proto = { path = "../bathys-proto" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

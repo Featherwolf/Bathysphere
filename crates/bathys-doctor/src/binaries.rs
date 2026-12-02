@@ -805,7 +805,9 @@ pub fn gamescope(cfg: &BinaryConfig, env: &Env, facts: &Facts, include_game_name
     if let Some(d) = env.runtime_dir.as_ref() {
         vars.insert("XDG_RUNTIME_DIR".to_owned(), env.p(d).to_string_lossy().into_owned());
     }
-    let session = GamescopeSession::detect_with(&vars);
+    // The session's environment file where bathys-proto's `Paths` puts it (§2), in the root.
+    let env_file = crate::facts::gamescope_environment_file(env).map(|f| env.p(f));
+    let session = GamescopeSession::detect_with(&vars, env_file.as_deref());
     // X display names are global to the machine: a test's fake system root only reaches the
     // display it names in `x_display`, never one the real machine happens to run.
     let real = env.is_real();

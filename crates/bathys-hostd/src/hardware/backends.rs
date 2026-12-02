@@ -26,7 +26,7 @@ use bathys_system::steamos_manager::{
 };
 use zbus::Connection;
 
-use super::looks::LookBackend;
+use super::looks::{LookBackend, SessionPaths};
 use super::{HardwareBackends, HardwareConfig};
 
 /// logind's `PrepareForSleep` for the in-memory backends: the test sends events.
@@ -310,7 +310,7 @@ impl Backends {
             som: Arc::new(AbsentSom),
             energy: Arc::new(AbsentEnergy),
             hw1: Arc::new(AbsentHw1),
-            looks: LookBackend::Gamescope { runtime_dir: None },
+            looks: LookBackend::Gamescope(SessionPaths::default()),
             logind: None,
             session: None,
             system: None,
@@ -321,8 +321,9 @@ impl Backends {
         }
     }
 
-    /// The backends for `cfg`. `runtime_dir` is `XDG_RUNTIME_DIR` for gamescope's sockets.
-    pub async fn connect(cfg: &HardwareConfig, revocations: &Revocations, runtime_dir: Option<PathBuf>) -> Backends {
+    /// The backends for `cfg`. `gamescope` says where gamescope's session is found (its sockets'
+    /// `XDG_RUNTIME_DIR` and the session's environment file).
+    pub async fn connect(cfg: &HardwareConfig, revocations: &Revocations, gamescope: SessionPaths) -> Backends {
         match &cfg.backends {
             HardwareBackends::Fake { steamos, energy, hw1, looks, sleep } => Backends {
                 som: Arc::new(steamos.clone()),
@@ -343,14 +344,14 @@ impl Backends {
             HardwareBackends::System => {
                 let session = timed(Connection::session()).await;
                 let system = timed(Connection::system()).await;
-                Self::on_buses(cfg, revocations, session, system, LookBackend::Gamescope { runtime_dir })
+                Self::on_buses(cfg, revocations, session, system, LookBackend::Gamescope(gamescope))
             }
             HardwareBackends::Buses { session, system, looks } => {
                 let session = timed(address(session)).await;
                 let system = timed(address(system)).await;
                 let looks = match looks {
                     Some(l) => LookBackend::Fixed(Arc::new(l.clone())),
-                    None => LookBackend::Gamescope { runtime_dir },
+                    None => LookBackend::Gamescope(gamescope),
                 };
                 Self::on_buses(cfg, revocations, session, system, looks)
             }

@@ -259,9 +259,9 @@ impl HostCtx {
         self.0.layers.subscribe()
     }
 
-    /// Set one layer's health (M3 for L2/L3; M5 may degrade L0) and emit
-    /// [`Event::HealthChanged`] when it changed. While a layer is switched off its health stays
-    /// `off`, whatever is reported.
+    /// Set one layer's health (M3 for L2/L3; hardware problems are `health.hardware.warnings`,
+    /// not L0's health) and emit [`Event::HealthChanged`] when it changed. While a layer is
+    /// switched off its health stays `off`, whatever is reported.
     pub fn set_layer_health(&self, l: Layer, h: LayerHealth) {
         let h = if self.layer_switched_on(l) { h } else { layer_from_settings(false, self.0.safe_mode.on()) };
         let changed = self.0.layers.send_if_modified(|all| {
