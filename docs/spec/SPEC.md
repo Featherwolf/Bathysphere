@@ -10,14 +10,19 @@ Conventions:
   appears: manifest, broker params, UI props and hostd ops. JavaScript code counts with `[...s].length`,
   never `s.length`.
 - Times are Unix milliseconds unless the field says seconds (`lastPlayed`, `lastUpdated`, `text.date`).
-- Objects are strict. Where an object is expected (messages, params, `ctx`, nested values), an array,
-  `null` or a scalar is invalid (`EINVAL`; §5.2 says which problems on the runtime pipe are protocol
-  violations). Unknown fields are errors in manifests (except top-level `$schema`), broker params, hostd op
-  params and UI props. `null` never stands in for an absent field; omit the field instead. `null` is valid
-  only where a shape in this spec writes `null` or `|null`. In UI trees that is only `progress.value`. In
-  params: `steam.apps.launchOptions.set` `vars` values, `storage.set` `value` (any JSON), `settings.set` /
-  `plugin.settings.set` `value` for `catalogUrl` and `overlay.chord`, and `dialog.answer` `value`. In
-  results: wherever the result shape says `null` or `|null`.
+- Objects are strict. Where an object is expected (messages, params, `ctx`, nested values), an array, `null`
+  or a scalar is invalid (`EINVAL`; §5.2 says which problems on the runtime pipe are protocol violations).
+  Unknown fields are errors in manifests (except top-level `$schema`), broker params, hostd op params and UI
+  props. `null` never stands in for an absent field; omit the field instead. `null` is valid only where a
+  shape in this spec writes `null` or `|null`. In UI trees that is only `progress.value`, wherever a tree
+  travels: the runtime `tree` line, `ui.modal.open` params, the `surface.open` result and the `surface.tree`
+  and `modal.open` pushes. In params: `steam.apps.launchOptions.set` `vars` values, `storage.set` `value` (any
+  JSON), `settings.set` `value` for `catalogUrl` and `overlay.chord`, and `dialog.answer` `value`. In results:
+  wherever the result shape says `null` or `|null`.
+- An object never repeats a member name, at any depth. `manifest.json`, `catalog.json`, `revocations.json` and
+  catalog submissions that do are refused (for a manifest the issue is `duplicate` at the repeated member;
+  `bathys-plugin validate` reports it as the error `manifest.duplicate-key`, and tools/review as a high
+  finding saying the store refuses the package).
 - "No control characters" means no code point of General_Category Cc (C0 and C1), Cf, Zl, Zp, Co, Cs or Cn
   (the Unicode tables built into bathys-proto). It applies to every manifest string shown to a user: `name`,
   `description`, `authors`, every title and label, `reason`, instruction step `text`, select option `value`s
@@ -41,7 +46,7 @@ that puts each feature on the most stable layer that can deliver it:
 | L0 | Below Steam: steamos-manager, power-profiles-daemon and a Hw1 provider (hardware, §11), gamescope (looks, atoms), files Steam reads (artwork, startup movies), `steam://` URLs, Steam's on-disk data (read-only), world-readable sysfs and declared parts of the user session (read-only) | no | rarely |
 | L1 | Our own UI outside Steam: the **Home** app (a non-Steam shortcut; the primary goal-1 surface), the gamescope **overlay** window (built; no default trigger), the **web UI** (built; bound only when enabled) | no | no |
 | L2 | A thin **shim** injected into Steam's `SharedJSContext` over CDP, using only measured-stable seams (§7) | yes | rarely; contract CI watches |
-| L3 | Optional, quarantined Steam-internals points (Quick Access tab, game-page section, library context menu), driven by per-build data packs; health-gated | yes | yes, may pause |
+| L3 | Optional, quarantined Steam-internals points (Quick Access tab, game-page section, library context menu), driven by anchor packs (one per Steam bundler era); health-gated | yes | yes, may pause |
 
 Plugin logic always runs in the host's sandbox (§5), never inside Steam. Plugins describe UI as
 declarative trees (§6); the host draws them on whichever surfaces are healthy on this device.
@@ -57,12 +62,12 @@ runs (kit v1 checks this). If L3 is paused, in-game control needs the overlay wi
 ## 1. Repository layout and ownership
 
 ```
-crates/                      Rust workspace (edition 2021, MSRV = rust-version in the workspace Cargo.toml, 1.85)
-  bathys-proto/              shared types: manifest, permissions, runtime protocol, UI tree, hostd API
-  bathys-runtime/            plugin runtime: QuickJS (rquickjs) program; target wasm32-wasip1 (shipping) + native (tests)
+crates/                      Rust workspace (edition 2021, MSRV = rust-version in the workspace Cargo.toml: 1.97, required by wasmtime 51; rust-toolchain.toml pins the release toolchain)
+  bathys-proto/              (MIT) shared types: manifest, permissions, runtime protocol, UI tree, hostd API
+  bathys-runtime/            (MIT) plugin runtime: QuickJS (rquickjs) program; target wasm32-wasip1 (shipping) + native (tests)
   bathys-sandbox/            lib: launch one sandbox per plugin (bwrap + Landlock + seccomp); bin `bathys-sandbox`: wasmtime host for runtime.wasm and media.wasm
   bathys-media/              program media.wasm (wasm32-wasip1): decodes and re-encodes plugin-supplied images (§5.1)
-  bathys-steam/              L0 Steam integration (VDF, library, users, shortcuts, artwork, launch, running app, launch options, game files, restart helper) + CDP client/injector for L2/L3; launch-vars.json (§3.2) and plugin-callable.json (§7.2), both compiled into hostd
+  bathys-steam/              L0 Steam integration (VDF, library, users, shortcuts, artwork, launch, running app, launch options, game files, restart helper) + CDP client/injector for L2/L3; plugin-callable.json (§7.2), compiled into hostd (empty in v1.1)
   bathys-system/             steamos-manager, power-profiles-daemon, logind and Hw1 provider clients, hardware bounds table, system info, sensors, power-conflict table, gamescope (atoms, action binding, looks), InputPlumber
   bathys-store/              package format (.bpk), TUF client, catalog, revocation, rollout, installed-plugin store; bin `bathys-catalog` (catalog admin)
   bathys-hostd/              bin `bathys-hostd`: daemon (lifecycle, broker, API server, consent, settings, media worker, shim injection)
@@ -78,13 +83,14 @@ packages/                    npm workspaces (Node 22, TypeScript 5, esbuild; ESM
   shim/                      @bathysphere/shim           (GPL)  L2 adapter + bootstrap injected into Steam; src/host-internal.json (§7.2)
   shim-l3/                   @bathysphere/shim-l3        (GPL)  L3 points and the in-Steam renderer (quarantined, health-gated)
 apps/web/                    phone / desktop-browser UI served by hostd (GPL)
-tools/compat-ci/             L2 contract builder, plugin-callable check, L3 data-pack builder, Steam-build replay, shim lint (Python 3.11+)
+tools/compat-ci/             L2 contract builder, plugin-callable check, L3 anchor-pack check, Steam-build replay, shim lint (Python 3.11+)
 tools/review/                catalog review pipeline: deterministic checks + LLM review (Node)
 tools/hw-conformance/        Hw1 provider conformance suite: fake sysfs with kernel semantics, private system bus, fake logind, power-profiles-daemon and steamos-manager relay (Rust)
+tools/device-probe/          kit v0: bathys-probe.sh, a read-only device probe (§10.1)
 store-template/              files for the separate catalog repository (CI workflows, layout, key ceremony)
 template/                    plugin template (BSD-3-Clause)
 examples/                    example plugins (BSD-3-Clause)
-installer/                   user-level install.sh / uninstall.sh, systemd --user unit, bathys-verify-clean; kit/ (tester kits, §10.1)
+installer/                   user-level install.sh / uninstall.sh, systemd --user unit, bathys-verify-clean
 schemas/                     JSON Schemas generated from / checked against bathys-proto, and hw1.xml, the Hw1 D-Bus interface (MIT)
 docs/                        user, author, porting, security, device-testing docs
 ```
@@ -125,15 +131,16 @@ Rules for all code:
 | media module | `$prefix/share/bathysphere/media.wasm` (§5.1) |
 | web UI assets | `$prefix/share/bathysphere/web/` |
 | shim bundles | `$prefix/share/bathysphere/shim/shim.js`, `shim-l3.js` |
-| L3 data packs | `$prefix/share/bathysphere/l3/<clstamp>.json` (§7.3) |
+| L3 anchor packs | `$prefix/share/bathysphere/l3/steamui-webpack.json` and `steamui-vite.json` (§7.3) |
 | media groups | `$prefix/share/bathysphere/media-groups.json` (§3.2) |
 | pinned TUF root | `$prefix/share/bathysphere/root.json` |
 | data | `$XDG_DATA_HOME/bathysphere/` (default `~/.local/share/bathysphere/`) |
-| installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install), `data/plugins/<id>/current` -> symlink to version dir |
+| installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`) |
-| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: enabled set, granted permissions, settings, openUrl approvals, hardware confirms, Home's shortcut appid; `hardware.json`: each plugin's hardware rules (§11.8); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
+| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4) and `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4); the last four are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, and `remote-devices.json`, 0600, paired devices with only each token's SHA-256, §8.5) |
+| gamescope environment | `$XDG_RUNTIME_DIR/gamescope-environment` (read only, written by gamescope-session: `DISPLAY`, `GAMESCOPE_WAYLAND_DISPLAY`, `XAUTHORITY`; hostd, the doctor and bathys-system all take the path from bathys-proto `Paths`) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
-| install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json`: every path the installer creates, recorded before the path is created, plus what hostd records (§9.4); uninstall and verify-clean read it |
+| install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd, `bathys home add` and `bathys home remove` record (§9.4); uninstall and verify-clean read it. The file is in one of three forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone). Empty text is an empty array. In the one-object-per-line form, a writer writes each entry compactly on a line of its own; a single object written over several lines counts as this form with one entry, and when it changes it is rewritten as one entry per line. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, i.e. the shortcuts backup, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link. No writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). Every writer other than `install.sh` and `uninstall.sh` (hostd, including its debug-flag entries, and the bathys CLI) holds an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename, waiting at most 10 s. `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped. |
 | media cache | `$XDG_CACHE_HOME/bathysphere/media/<id>/` (default `~/.cache/…`): re-encoded images, at most 100 MiB per plugin, least recently used evicted first, deleted on uninstall |
 | developer L3 packs | `data/l3/<name>.json` (only while `developerMode` is on, §7.3) |
 | reports | `~/bathysphere-reports/` (doctor reports, §10.1; `<dir>/reports/` under `BATHYS_HOME`) |
@@ -176,14 +183,20 @@ A gzip-compressed tar (ustar) with these entries at the root (no leading `./` re
 ```
 manifest.json      required
 <main>             required (manifest `main`, default main.js): one ES2023 module, bundled, no imports (built by bathys-plugin build)
-assets/            optional: png, jpg, webp, json, cube (3D LUT), txt; max 20 MiB total (no ReShade `fx` in v1.1)
+assets/            optional: only files ending in .png, .jpg, .jpeg, .webp, .json, .cube (3D LUT) or .txt (compared exactly; any other file there, a ReShade `.fx` included, refuses the package at pack, catalog intake and install); max 20 MiB total
 i18n/<lang>.json   optional: string tables
 README.md LICENSE CHANGELOG.md   README and LICENSE required for the catalog
 ```
 
-Extraction rules (bathys-store): regular files and directories only (no symlinks, hardlinks, devices),
-no absolute paths or `..`, names `[A-Za-z0-9._/-]`, at most 2,000 entries, 50 MiB uncompressed, files
-written 0644, dirs 0755, then the version dir is made read-only (0555/0444).
+Extraction rules (bathys-store): regular files and directories only (no symlinks, hardlinks, devices), no
+absolute paths, `.` or `..` segments, names `[A-Za-z0-9._/-]` of at most 256 bytes, at most 2,000 entries, 50
+MiB uncompressed (counting the decompressed tar stream, headers included), files written 0644, dirs 0755, then
+the version dir is made read-only (0555/0444). `main` is UTF-8 text without NUL bytes. Constructs that tar or
+gzip readers read differently refuse the package, so the review and the install always see the same files:
+more than one gzip member or anything after the first member's trailer; a pax `size` that differs from the
+header's, `g` (global) pax headers, keys whose meaning readers do not share; a GNU header whose ustar prefix
+area is not zero; data after the end-of-archive marker; a path that repeats (also ASCII-case-insensitively) or
+a file that is also a directory.
 
 ### 3.2 manifest.json (v1)
 
@@ -245,51 +258,68 @@ Fragment showing the scoped-read and launch-option fields (not a complete manife
 ```
 
 Validation (bathys-proto `Manifest::parse` + `validate`, mirrored in `schemas/manifest.schema.json`;
-`bathys-plugin validate` runs that validator compiled to wasm, not a JavaScript copy, so Rust `regex` syntax is
-checked the same way at pack and at install):
+`bathys-plugin validate`, tools/review and `@bathysphere/fake-host` run that validator compiled to wasm
+(`packages/plugin-cli` builds `dist/bathys-proto.wasm`; `BATHYS_PROTO_WASM` names another copy), not a
+JavaScript copy. Rust `regex` syntax, the control-character set and the Unicode rules for `name` and `authors`
+(UTS #39 skeletons for the reserved names, the Highly Restrictive profile) are therefore checked the same way
+at pack, at review and at install. tools/review fails closed without the wasm build (a high
+`manifest.proto-unavailable` finding)):
 - Top level: one object, at most 256 KiB as compact JSON, holding only the fields of this section plus
   `$schema` (a string, ignored). Unknown fields at any level are errors.
-- `manifestVersion`: the number 1. `id`: reverse-DNS, `^[a-z0-9]+(\.[a-z0-9-]+){2,}$`, max 128 chars.
-  `version`: semver 2.0, ≤ 64 chars. `api`: semver range ≤ 64 chars that must include the host API version
-  `1.1.0`; a range that does not is reported as `incompatible` and the package is refused.
-- `name` 1–64 chars, `description` 1–300 chars. These, `authors`, every title, label, `reason` and
-  instruction step `text` hold no control characters (Conventions) and are not blank. A `name` that, after
-  NFKC and case folding, contains `bathysphere` or `valve` or is exactly `steam` is refused.
-- `authors` ≤ 16 entries of 1–64 chars. `categories` ≤ 8, unique, `^[a-z0-9][a-z0-9-]{0,31}$`. `license`:
-  1–64 of `[A-Za-z0-9.+:() -]` (an SPDX expression). `source`: an `https://` URL ≤ 512 chars.
+- `manifestVersion`: the number 1. `id`: reverse-DNS, `^[a-z0-9]+(\.[a-z0-9-]+){2,}$`, max 128 chars. The id
+  `io.github.featherwolf.bathysphere` and every id below it (`io.github.featherwolf.bathysphere.*`) are
+  reserved for Bathysphere's own dialogs and are refused. `version`: semver 2.0, ≤ 64 chars. `api`: semver
+  range ≤ 64 chars that must include the host API version `1.1.0`; a range that does not is reported as
+  `incompatible` and the package is refused.
+- `name` 1–64 chars, `description` 1–300 chars. These, `authors`, every title, label, `reason` and instruction
+  step `text` hold no control characters (Conventions) and are not blank. A `name` that, after NFKC and case
+  folding, contains `bathysphere` or `valve` or is exactly `steam` is refused. So is a look-alike: the same
+  test runs on UTS #39 skeletons (confusables.txt, Unicode 15.1) with combining marks removed, so `vaIve`,
+  `Ѕteam` with a Cyrillic `Ѕ` and `Bàthysphere` are refused. A `name` meets the UTS #39 Highly Restrictive
+  profile: one script (Common and Inherited code points go with any), or Latin with Han and Hiragana and
+  Katakana, Latin with Han and Bopomofo, or Latin with Han and Hangul.
+- `authors` ≤ 16 entries of 1–64 chars. An entry is refused by the same reserved-name test as `name`,
+  look-alikes included (surrounding whitespace ignored), and each of its words meets the Highly Restrictive
+  profile. `categories` ≤ 8, unique, `^[a-z0-9][a-z0-9-]{0,31}$`. `license`: 1–64 of `[A-Za-z0-9.+:() -]` (an
+  SPDX expression). `source`: an `https://` URL ≤ 512 chars.
 - Package paths: `^SEG(/SEG)*$` with `SEG` = `[A-Za-z0-9_-][A-Za-z0-9._-]*` (so no absolute paths, no `.` or
   `..`, no hidden or empty segments), ≤ 256 chars, and the file must exist (checked at pack and install).
   `main` (default `main.js`) ends in `.js`. `icon` and contribution `icon` are under `assets/` and end in
   `.png`, `.jpg`, `.jpeg` or `.webp`; `lut` ends in `.cube`; all under `assets/`.
 - Contribution ids `^[a-z0-9][a-z0-9-]{0,47}$`, unique per kind. Max 8 per kind (`instructions`: 24). Titles
   and labels 1–64 chars. `contributes.background`: boolean.
-- `network`: at most 16 entries, each an exact hostname string or
-  `{"host": <hostname>, "reason"?: string, "when"?: string}`. Hostname: lowercase, at least two labels,
-  each `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`, the last label starting with a letter (so no IP literals),
-  ≤ 253 chars, no `*`, no port, no trailing dot, and not `localhost` or ending in `.localhost`, `.local`,
-  `.internal`, `.lan`, `.localdomain` or `.home.arpa`. Hosts are unique across entries. `reason` 1–120
-  chars. `when`: the key of a `toggle` setting of this manifest. Non-empty `network` requires permission
-  `network`. A host with `when` is shown and consented at install, but `net.fetch` to it returns `EPERM`
-  while that toggle is false.
-- `media` (optional): `{"images"?: [...], "video"?: [...]}`, each at most 16 unique entries; an entry is
-  a hostname (rules above) or a host-maintained group. v1.1 has one group, `@steam-media`; it counts as
-  one entry. Its members (Valve's media hosts) ship with hostd in `media-groups.json`
-  (`{"schema": "bathysphere.media-groups/1", "groups": {"@steam-media": [hosts]}}`), are shown at consent,
-  and change only with hostd releases, which do not re-ask consent. v1.1 members: the 25 hosts
+- `network`: at most 16 entries, each an exact hostname string or `{"host": <hostname>, "reason"?: string,
+  "when"?: string}`. Hostname: lowercase, at least two labels, each `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`, the
+  last label starting with a letter (so no IP literals), ≤ 253 chars, no `*`, no port, no trailing dot, and
+  not `localhost` or ending in `.localhost`, `.local`, `.internal`, `.lan`, `.localdomain` or `.home.arpa`.
+  Hosts are unique across entries. `reason` 1–120 chars. `when`: the key of a `toggle` setting of this
+  manifest. Non-empty `network` requires permission `network`. A host with `when` is shown and consented at
+  install. While that toggle is false, `net.fetch` to the host returns `EPERM`, and if the host is also a
+  `media.images` hostname its images are not fetched (the renderer draws the placeholder, §6.4). A toggle with
+  no stored value has its `default`. A `when` host that is a member of a media group the manifest lists is
+  refused (the group would load it while the toggle is off).
+- `media` (optional): `{"images"?: [...], "video"?: [...]}`, each at most 16 unique entries; an entry is a
+  hostname (rules above) or a host-maintained group. v1.1 has one group, `@steam-media`; it counts as one
+  entry. Its members (Valve's media hosts) ship with hostd in `media-groups.json` (`{"schema":
+  "bathysphere.media-groups/1", "groups": {"@steam-media": [hosts]}}`), are shown at consent, and change only
+  with hostd releases, which do not re-ask consent. hostd uses the same members everywhere: for the consent
+  prompt, the web UI's CSP, the remote sources it keeps in delivered trees and richText, and the image and
+  video hosts it fetches for `/media/` and the shims. Without a readable `media-groups.json` it uses the v1.1
+  members listed here. v1.1 members: the 25 hosts
   `{shared,cdn,video,clan,store}.{akamai.,fastly.,cloudflare.,edgecast.,}steamstatic.com`, plus
-  `steamcdn-a.akamaihd.net` and `steamstore-a.akamaihd.net`. In v1.1 `video` may contain only
-  `@steam-media`. Remote sources of `image`, `video`, `mediaGallery` and `richText` must be on these hosts
-  (§6.4). A `media` hostname entry (anything other than a host group) requires permission `network`, and the
-  `network` entries plus the distinct non-group `media` hostnames number at most 16. The consent prompt lists
-  these hosts under "Can contact these servers" together with the `network` hosts. `@steam-media` alone needs
-  no permission.
+  `steamcdn-a.akamaihd.net` and `steamstore-a.akamaihd.net`. In v1.1 `video` may contain only `@steam-media`.
+  Remote sources of `image`, `video`, `mediaGallery` and `richText` must be on these hosts (§6.4). A `media`
+  hostname entry (anything other than a host group) requires permission `network`, and the `network` entries
+  plus the distinct non-group `media` hostnames number at most 16. The consent prompt lists these hosts under
+  "Can contact these servers" together with the `network` hosts. `@steam-media` alone needs no permission.
 - `events` (optional): at most 16 unique event names from §5.2 that hostd delivers even when the sandbox is
   stopped, starting it for them. Each name's permission (§5.2 table) must be in `permissions`.
 - `launchOptions` (optional; required by and requires permission `steam.apps.launchOptions`):
   `{"vars"?: [...], "args"?: [...]}` with at least one entry in total.
   - `vars`: at most 16 `{"name", "values"}`, names unique. `name` must be a key of the host's
-    launch-variable allowlist `crates/bathys-steam/launch-vars.json` (`{"schema": "bathysphere.launch-vars/1",
-    "vars": {"<NAME>": {"reason", "values"?}}}`), compared exactly. The list is curated and reviewed by a
+    launch-variable allowlist, bathys-proto's `V1_1_LAUNCH_VARS` (exported as `launchVars` in
+    `schemas/gen/proto-tables.json` and as `schemas/fixtures/allowlists/launch-vars.json`,
+    `{"schema": "bathysphere.launch-vars/1", "vars": {"<NAME>": {"reason", "values"?}}}`), compared exactly. The list is curated and reviewed by a
     maintainer, ships with hostd (compiled in), and may narrow `values` with its own regex. v1.1 holds the
     variables OXP3Deck needs: `XESS`, `XESS_FG`, `XESS_LOG`, `MESA`, `force_vk_vendor`, `FSR`, `FSR_FG`,
     `WINEDLLOVERRIDES` and `DXVK_CONFIG`. A CI check refuses any key of that file matching (ASCII
@@ -305,19 +335,23 @@ checked the same way at pack and at install):
     that set.
   - `args`: at most 8 `{"value"}`, `value` `^-[A-Za-z0-9_.=-]{1,32}$`, unique.
 - `homeRead` (optional; required by and requires `fs.home.read`): at most 8 unique exact paths relative to
-  `$HOME`, each `.config/`, `.cache/` or `.local/share/` followed by `SEG(/SEG)*` (package-path segments),
-  ≤ 256 chars. Refused at or below (whole segments, ASCII case-insensitive): `.local/share/keyrings`,
+  `$HOME`, each `.config/`, `.cache/` or `.local/share/` followed by `SEG(/SEG)*` (package-path segments), ≤
+  256 chars. Refused at or below (whole segments, ASCII case-insensitive): `.local/share/keyrings`,
   `.local/share/kwalletd`, `.local/share/Steam`, `.local/share/bathysphere`, `.cache/bathysphere`,
-  `.config/bathysphere`, `.config/chromium`, `.config/google-chrome`, `.config/BraveSoftware`, `.config/vivaldi`,
-  `.config/opera`, `.config/microsoft-edge`, `.cache/mozilla`, `.config/gh`, `.config/rclone`, `.config/heroic`,
-  `.config/legendary`, `.config/lutris`, `.local/share/lutris`, `.config/sunshine`,
-  `.config/Moonlight Game Streaming Project`, `.config/chiaki`, `.config/kdeconnect`, `.config/discord`,
-  `.config/obs-studio`, `.local/share/PrismLauncher`, `.local/share/TelegramDesktop`, `.config/keepassxc`,
-  `.config/Bitwarden`, `.config/1Password`, `.config/filezilla`, `.config/remmina`, `.local/share/remmina`,
-  `.local/share/klipper`, `.config/Code`, `.config/VSCodium`, `.cache/chromium`, `.cache/google-chrome`,
-  `.cache/BraveSoftware`. Also refused when any segment matches, ASCII case-insensitively,
+  `.config/bathysphere`, `.config/chromium`, `.config/google-chrome`, `.config/BraveSoftware`,
+  `.config/vivaldi`, `.config/opera`, `.config/microsoft-edge`, `.cache/mozilla`, `.config/gh`,
+  `.config/rclone`, `.config/heroic`, `.config/legendary`, `.config/lutris`, `.local/share/lutris`,
+  `.config/sunshine`, `.config/Moonlight Game Streaming Project`, `.config/chiaki`, `.config/kdeconnect`,
+  `.config/discord`, `.config/obs-studio`, `.local/share/PrismLauncher`, `.local/share/TelegramDesktop`,
+  `.config/keepassxc`, `.config/Bitwarden`, `.config/1Password`, `.config/filezilla`, `.config/remmina`,
+  `.local/share/remmina`, `.local/share/klipper`, `.config/Code`, `.config/VSCodium`, `.cache/chromium`,
+  `.cache/google-chrome`, `.cache/BraveSoftware`, `.config/syncthing`, `.local/state/syncthing`,
+  `.config/gcloud`, `.config/Nextcloud`, `.config/Slack`, `.config/Signal`, `.config/Element`,
+  `.local/share/heroic` (the state folder is outside the allowed prefixes, so that entry guards a later
+  widening). Also refused when any segment matches, ASCII case-insensitively,
   `token|secret|passw|credential|cookie|auth|session|wallet|keyring|\.pem$|\.key$|^id_[a-z0-9]+|(^|[^a-z])keys?([^a-z]|$)`.
-  `.ssh`, `.gnupg` and `.steam` are outside the allowed prefixes. No globs.
+  A path with a segment `fish_history` or `recently-used.xbel` is refused too. `.ssh`, `.gnupg` and `.steam`
+  are outside the allowed prefixes. No globs.
 - `envRead` (optional; required by and requires `session.env.read`): at most 16 unique names
   `^[A-Z_][A-Z0-9_]{0,63}$`; none containing `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `COOKIE`, `CREDENTIAL`,
   `PRIVATE`, `APIKEY` or `AUTH`; none with a `_`-separated part equal to `KEY`, `KEYS`, `PASS`, `PWD`, `PIN`,
@@ -331,23 +365,66 @@ checked the same way at pack and at install):
   (package-path segments), ≤ 256 chars. Never allowed at or below (whole segments): `/etc/shadow`,
   `/etc/gshadow`, `/etc/sudoers`, `/etc/sudoers.d`, `/etc/ssh`, `/etc/NetworkManager`, `/etc/wireguard`,
   `/var/lib/polkit-1`, `/var/lib/NetworkManager`, `/var/lib/iwd`, `/var/lib/bluetooth`, `/var/lib/systemd`,
-  `/run/user`; also refused when any segment matches the `homeRead` secret-name pattern. No globs.
-- `contributes.instructions` (optional, at most 24): `{"id", "title", "admin": bool, "steps"}`. `steps`:
-  1–12 of `{"text", "command"?, "url"?, "sha256"?}`; `text` 1–500 chars; `command` 1 B–1 KiB of printable
-  ASCII (0x20–0x7E); `url` an `https://` URL ≤ 512 chars of printable ASCII (IDNs as punycode); `sha256` 64
-  lowercase hex, only together with `url`. hostd parses each command into shell words (quote removal, then the
-  basename of each word). It refuses the package (`admin must be true`) when a word is `sudo`, `pkexec`,
-  `doas`, `run0`, `su`, `passwd`, `pkcon`, `rpm-ostree`, `ujust`, `steamos-readonly` or `frzr`, or is
-  `systemctl` without `--user`, or `flatpak` with `--system`, and `admin` is false. hostd marks a step
-  `runsCode` (a second red banner, "Downloads or runs code") when its command contains `|` followed by `sh`,
-  `bash`, `zsh`, `fish`, `dash` or `python*`, or contains `eval`, `$(`, a backtick, `base64 -d`, ` -c `, or a
-  redirection into `~/.*`, `~/.config/autostart` or `~/.config/systemd` (also spelled `$HOME/…`). These checks
-  run in hostd at install for every package, local ones included; tools/review repeats them. The strings are
-  static, from the package: the host shows them byte for byte as a "Run this yourself" card (§8.3) with Copy
-  buttons and a red "Administrator command" banner when `admin` is true. The host never runs, edits or fills
-  them in. Instructions imply L1 and need no permission.
-- `permissions`: only the names in §3.3, unique; unknown names are an error. `tier` is reserved and must be
-  absent or `"sandboxed"`.
+  `/run/user`, `/etc/machine-id`, `/var/lib/dbus/machine-id`, `/var/lib/AccountsService`,
+  `/run/NetworkManager`, `/run/media`; also refused when any segment matches the `homeRead` secret-name
+  pattern. No globs. In both lists (`homeRead` and `systemRead`) a listed segment also matches when it is
+  followed by `-`, `_`, `.` or `~` and anything (`/etc/shadow-`, `.config/google-chrome-beta`,
+  `.config/chromium.bak`, `recently-used.xbel~`): case-insensitively for `homeRead`, exactly for `systemRead`.
+- `contributes.instructions` (optional, at most 24): `{"id", "title", "admin": bool, "steps"}`. `steps`: 1–12
+  of `{"text", "command"?, "url"?, "sha256"?}`; `text` 1–500 chars; `command` 1 B–1 KiB of printable ASCII
+  (0x20–0x7E); `url` an `https://` URL ≤ 512 chars of printable ASCII (IDNs as punycode); `sha256` 64
+  lowercase hex, only together with `url`. hostd splits each command into shell words: quote removal; unquoted
+  `;`, `&`, `|`, `(` and `)` (also doubled, and `|&`) end a simple command; a redirection (`<`, `>`, `>>`,
+  `>|`, `<>`, `<<`, `<<<`, `<&`, `>&`, `&>` or `&>>`, with a file-descriptor number written right before it)
+  and the word after it, its target, do not; a command substitution (`` `…` ``, `$(…)`) or process
+  substitution (`<(…)`, `>(…)`) stays part of its word, and its contents are checked as a command of their own
+  (`$((…))` arithmetic is not). A command with an unclosed quote or substitution, or a trailing backslash, is
+  refused. Words are compared after quote removal, by basename. hostd refuses the package (`admin must be
+  true`) when `admin` is false and a word, or a part of a word between blanks, quotes, `=` and the operator
+  characters, is `sudo`, `sudoedit`, `pkexec`, `doas`, `run0`, `su`, `kdesu`, `kdesudo`, `gksu`, `gksudo`,
+  `passwd`, `pkcon`, `rpm-ostree`, `ujust`, `steamos-readonly` or `frzr`; or a simple command runs `flatpak`
+  with `--system`, or with the subcommand (its first word after `flatpak` that is not an option or the value
+  of `--installation`) `install`, `update`, `upgrade`, `uninstall`, `remove`, `mask`, `pin`, `repair`,
+  `override`, `make-current`, `remote-add`, `remote-modify` or `remote-delete` and no `--user`; runs
+  `systemctl`, `systemd-run` or `busctl` without `--user` before any `--` (busctl's default is the system bus,
+  so read-only calls count too, as with `systemctl status`); runs `machinectl` with a word `shell` or `login`;
+  or runs `gdbus`, `dbus-send`, `qdbus`, `qdbus6`, `qdbus-qt5` or `qdbus-qt6` with `--system`, `-y`,
+  `--address`, `-a`, `--bus` or `--peer` (alone or followed by `=…`; `-y` and `-a` also inside a cluster of
+  short options such as `-ya`), since a bus address can be the system bus's; or a command word is built by
+  expansion, so the host cannot see what it runs: it contains `$`, a backtick, `{`, `*`, `?` or `[` (the
+  commands `[` and `[[` excepted), or the replacement string that `xargs` or `parallel` `-I R`, `-iR` or
+  `--replace=R` names. Command words are: the first word of each simple command that is not a `NAME=value`
+  assignment or a redirection, after any `{`, `!`, `if`, `then`, `elif`, `else`, `do`, `while` or `until`; the
+  command a wrapper runs, which is the first word after the wrapper's options, their arguments, its operands
+  (`timeout`'s duration, `chrt`'s priority, `taskset`'s mask, `flock`'s lock file) and `env`'s `NAME=value`
+  words, for the wrappers `env`, `exec`, `command` (not `command -v` or `-V`, which runs nothing), `builtin`,
+  `nohup`, `nice`, `ionice`, `chrt`, `taskset`, `time`, `timeout`, `stdbuf`, `setsid`, `flock`, `xargs`,
+  `parallel`, `busybox`, `unbuffer`, `systemd-run`, `firejail`, `gamemoderun`, `mangohud`, `prime-run`,
+  `strace`, `systemd-inhibit` and `flatpak-spawn`; the command after `find`'s `-exec`, `-execdir`, `-ok` or
+  `-okdir`; and the command words of command strings, which are checked like the command itself: the `-c`
+  string of `sh`, `bash`, `zsh`, `fish` or `dash` (and `fish --command`), `env -S`, `flock … -c`, `script -c`,
+  the operands of `eval` and `watch`, and each `alias` value. `parallel` without a command (it runs its input
+  lines), a shell's `-c` without its string, a command string that cannot be parsed, and substitutions or
+  command strings nested more than 8 deep count too. hostd marks a step `runsCode` (a second red banner,
+  "Downloads or runs code") when its command contains `|` followed by `sh`, `bash`, `zsh`, `fish`, `dash` or
+  `python*`, or contains `eval`, `$(`, a backtick, `<(`, `>(`, `base64 -d`, `base64 --decode`, ` -c `, or a
+  redirection that writes (`>`, `>>`, `>|`, `>&`, `&>`, `&>>`, with or without a file-descriptor number) into
+  `~/.*`, `~/.config/autostart` or `~/.config/systemd` (also spelled `$HOME/…` or `${HOME}/…`), or cannot be
+  parsed. A pipe is `|` or `|&`; the program after it may follow `NAME=value` words, and when it is one of the
+  wrappers above or `sudo`, `doas`, `pkexec`, `run0`, `su` or `script`, a shell anywhere among its words up to
+  the next operator counts (`| sudo -u root bash`, `| xargs sh`). These checks run in hostd at install for
+  every package, local ones included. The word lists above are a summary. The rule is bathys-proto's
+  `manifest::instructions` module, and `schemas/fixtures/instructions/cases.json` holds its cases.
+  tools/review repeats the checks. Any JavaScript port of the rule (tools/review's, and
+  `@bathysphere/renderer`'s for the Administrator and Downloads-or-runs-code banners) must give bathys-proto's
+  answer on every case in that file; their tests compare them with bathys-proto built for wasm. The strings
+  are static, from the package: the host shows them byte for byte as a "Run this yourself" card (§8.3) with
+  Copy buttons and a red "Administrator command" banner when `admin` is true. The host never runs, edits or
+  fills them in. Instructions imply L1 and need no permission.
+- `permissions`: only the names in §3.3, unique; unknown names are an error. `network` with no `network` entry
+  and no `media` hostname (a media group such as `@steam-media` needs no permission) is valid. `bathys-plugin
+  validate` and tools/review warn about it (`permission.network-unused`), because the consent prompt would ask
+  for network access the plugin cannot use. `tier` is reserved and must be absent or `"sandboxed"`.
 - `settings`: max 32; `key` `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`, unique; `type` toggle, slider, select or text;
   `label` 1–64 chars; every setting has a `default` of its type. select: 1–64 options with unique string
   `value`s and labels 1–64 chars, `default` one of the values. slider: `step` > 0, `min` < `max`, `default`
@@ -358,8 +435,9 @@ checked the same way at pack and at install):
 
 ### 3.3 Permissions (v1)
 
-Names are stable across v1.x; v1.1 adds the last twelve rows (the last four in Phase H, §11) and extends
-`system.info`, `system.performance`, `system.battery` and `system.sensors`.
+Names are stable across v1.x; v1.1 adds the last twelve rows (system.sensors among them; the last four in
+Phase H, §11) and extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
+`system.sensors`.
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
 |---|---|---|---|
@@ -392,6 +470,13 @@ Names are stable across v1.x; v1.1 adds the last twelve rows (the last four in P
 | `system.profiles` | `system.profiles.get/set/clear` | L0 | rules hostd applies on app, power-source, battery-level and resume changes (§11.8); only knobs whose own permission is granted; never Steam-owned knobs |
 | `fs.system.read` | `fs.system.read/stat` | L0 | manifest systemRead paths only; world-readable regular files ≤ 512 KiB; no symlinks |
 
+Two permissions widen what other methods return instead of adding methods: `steam.shortcuts.read` adds
+non-Steam shortcuts to `steam.apps.list` results and the `shortcut` field to `steam.apps.details`, and
+`system.power.advanced` adds `packageW` to `system.sensors.read`. bathys-proto's `caps::WIDENS` lists them
+(exported as `widens` in `schemas/gen/proto-tables.json`). A call to one of those methods never makes the
+widening permission look needed; tools that report unused permissions count a call to a widened method as use
+of the permission.
+
 Not in v1.1: `system.reboot`, `steam.apps.compatTool.set`, `steam.compattools.read`, `system.which`.
 Privileged hardware features not in v1.1: fan curves, lights (RGB), SMT and core control, and plugin-driven
 automatic hardware writes other than system.profiles rules. Never offered: undervolt or curve optimiser,
@@ -419,55 +504,78 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
 
 ## 4. hostd responsibilities
 
-- **Registry & lifecycle**: install (from the catalog via TUF, or a local `.bpk` while `developerMode` is
-  on), enable/disable, update, rollback to the previous installed version, uninstall (keeps data unless
-  `purge`). Rollback is refused (`EPERM`) when the previous version is revoked, and it needs consent when the
-  previous version's consent fields (§3.2) differ from what is granted now. A sandbox starts lazily: a surface
-  opened (including an L3 mount), a command or menu run, an event named in manifest `events`, or
-  `background: true` at session start. Runtime subscriptions (`events.subscribe`) never start a stopped
-  sandbox. A sandbox stops after 60 s with no open surface, modal or host dialog, no pending broker call or
-  invoke, and no `background`. Timers do not keep a sandbox running; plugins that need a periodic job set
-  `background: true`. Crash → restart with backoff 1 s, 5 s, 30 s; 5 crashes in 10 minutes → plugin is
-  suspended and the user is told. A runtime protocol violation (§5.2) counts as a crash; a timed-out invoke
-  does not.
+- **Registry & lifecycle**: install (from the catalog via TUF, or a local `.bpk` while `developerMode` is on),
+  enable/disable, update, rollback to the newest installed version older than the current one (not an undo of
+  the last change: after a rollback, rolling back again goes to an older version still, never back to the
+  newer one), uninstall (keeps data unless `purge`). Rollback is refused (`EPERM`) when that version is
+  revoked, and it needs consent when that version's consent fields (§3.2) differ from what is granted now. A
+  sandbox starts lazily: a surface opened (including an L3 mount), a command or menu run, an event named in
+  manifest `events`, or `background: true` at session start. Runtime subscriptions (`events.subscribe`) never
+  start a stopped sandbox. A sandbox stops after 60 s with no open surface, modal or host dialog, no pending
+  broker call or invoke, and no `background`. Timers do not keep a sandbox running; plugins that need a
+  periodic job set `background: true`. Crash → restart with backoff 1 s, 5 s, 30 s; 5 crashes in 10 minutes →
+  plugin is suspended and the user is told; it stays suspended, across restarts (`state.json` `suspended`),
+  until the user enables it again (`plugin.enable`). A runtime protocol violation (§5.2) counts as a crash; a
+  timed-out invoke does not.
 - **Broker** (§5.3): every runtime call is checked against granted permissions and declared layers,
   rate-limited (token bucket 50/s, burst 200, per plugin; per-method limits in §5.3), executed, and logged
   at debug level as `{method, plugin id, duration, result code}` only. Params and results are never logged,
   and neither are `ui.event` values from `textField {secret: true}`.
 - **Consent**: permissions are granted at install/update in a consent prompt shown only in host windows
   outside Steam (Home or overlay, connected over the unix socket with peer-credential check) or the CLI
-  (`bathys install` with an interactive terminal). Web clients can start a catalog install but never answer
-  it; remote devices (§8.5) and the shim can do neither. The prompt shows: name, id, version, authors, robustness label;
-  each permission in plain words; under "Can contact these servers", each `network` host with its `reason`
-  and, for a `when` host, the setting that gates it, plus every non-group `media` host; media groups with
-  every member; the events that start the plugin; "Runs in the background whenever Game Mode starts" when
-  `contributes.background` is true; launch-option vars with their value patterns, and args; "Can read the
-  launch options of all your games (they may contain passwords or addresses)" with
-  `steam.apps.launchOptions`; "Can read the program, folder and launch options of all your non-Steam
-  shortcuts" with `steam.shortcuts.read`; homeRead paths; envRead names; userUnits; systemRead paths; each
-  hardware permission with this device's envelope from hostd's bounds table (for example "Change boost power
-  between the sustained limit and 52 W"); with `system.profiles`, "Can change boost, energy mode, CPU limits,
-  SoC balance, GPU range, fan and charging pause automatically when a game starts or stops, the charger is
-  plugged or unplugged, the battery falls below a level, or the device wakes"; instruction titles, with
-  administrator and "Downloads or runs code" ones marked. Consent is all or nothing. An update that adds a
-  permission or changes `network`, `media`, `events`, `contributes.background`, `launchOptions`, `homeRead`,
-  `envRead`, `userUnits`, `systemRead` or `contributes.instructions` needs new consent; until then the old
-  version stays and runs.
-  A local (`source: "file"`) install or update always shows the full prompt, even when no consent field
-  changed. The prompt is marked "Local package, not from the catalog" and shows the package's SHA-256. A local
-  package replacing a catalog-installed plugin, or the reverse, starts with empty plugin data (`storage`,
-  `secrets`, `files/`) and no openUrl approvals unless the user ticks "Keep this plugin's data"
-  (`consent.answer` `keepData`).
-  Prompts are drawn above all plugin content. They open with focus on "Don't allow" and ignore all input for
-  the first 1 s; "Allow" takes effect only after the user has moved focus to it, so a plain A press on
-  arrival does nothing. The CLI prints every plugin-supplied string with code points outside printable ASCII
-  escaped as `\u{…}`, and never writes ESC raw.
-  Run-time confirms, also drawn only by the host: the `ui.openUrl` sheet (§5.3); the L2 debug-port notice
-  before `layers.l2` turns on, with the warnings of the Shim bullet; the hardware confirms (below).
+  (`bathys install`, `update apply`, `plugins rollback` and `consent answer`: on an interactive terminal, or
+  unattended with pins, below). Web clients can start a catalog install but never answer it; remote devices
+  (§8.5) and the shim can do neither. The prompt shows: name, id, version, authors, robustness label; each
+  permission in plain words; under "Can contact these servers", each `network` host with its `reason` and, for
+  a `when` host, the setting that gates it (also next to that host under media, when it is a `media.images`
+  host: every renderer, the CLI included, shows on a line of its own that Bathysphere loads its images only
+  while that setting is on), plus every non-group `media` host; media groups with every member; the events
+  that start the plugin; "Runs in the background whenever Game Mode starts" when `contributes.background` is
+  true; launch-option vars with their value patterns, and args; "Can read the launch options of all your games
+  (they may contain passwords or addresses)" with `steam.apps.launchOptions`; "Can read the program, folder
+  and launch options of all your non-Steam shortcuts" with `steam.shortcuts.read`; homeRead paths; envRead
+  names; userUnits; systemRead paths; each hardware permission with this device's envelope from hostd's bounds
+  table (for example "Change boost power between the sustained limit and 52 W"); with `system.profiles`, "Can
+  change boost, energy mode, CPU limits, SoC balance, GPU range, fan and charging pause automatically when a
+  game starts or stops, the charger is plugged or unplugged, the battery falls below a level, or the device
+  wakes"; instruction titles, with administrator and "Downloads or runs code" ones marked. Consent is all or
+  nothing. An update that adds a permission or changes `network`, `media`, `events`, `contributes.background`,
+  `launchOptions`, `homeRead`, `envRead`, `userUnits`, `systemRead` or `contributes.instructions` needs new
+  consent; until then the old version stays and runs. A local (`source: "file"`) install or update always
+  shows the full prompt, even when no consent field changed. The prompt is marked "Local package, not from the
+  catalog" and shows the package's SHA-256. A local package replacing a catalog-installed plugin, or the
+  reverse, starts with empty plugin data (`storage`, `secrets`, `files/`), no openUrl approvals, no remembered
+  hardware confirms and none of the old package's automatic hardware rules (§11.8: removed as on uninstall,
+  its leases ended) unless the user ticks "Keep this plugin's data" (`consent.answer` `keepData`), which keeps
+  all of them. Prompts are drawn above all plugin content. They open with focus on "Don't allow" and ignore
+  all input for the first 1 s; "Allow" takes effect only after the user has moved focus to it, so a plain A
+  press on arrival does nothing. The CLI prints every plugin-supplied string with code points outside
+  printable ASCII escaped as `\u{…}`, and never writes ESC raw. hostd enforces the input delay itself: a
+  `consent.answer` with `accept: true` that arrives within 1 s of the request is refused with `EBUSY`, and the
+  request stays pending. On a terminal, the CLI throws away input typed during the first second and allows
+  only when the user types `allow`. Unattended (scripts, tester kits), it allows only when all of these are
+  given: `--yes`; `--accept-permissions` naming exactly the requested permissions (`none` for none); and a pin
+  of the whole request. The pin is either `--accept-consent <digest>` or, for a local package,
+  `--accept-sha256 <sha256>` (the package's SHA-256, which fixes every consent field). The consent digest is
+  the lowercase hex SHA-256 of the request's compact JSON as bathys-proto's `ConsentRequest` serialises it,
+  with `consentId` set to `""` and `plugin.icon` left out. The CLI prints it under every prompt and in `bathys
+  consent list`. The pin is required for every unattended answer, also when only permissions are requested,
+  and every pin given must match; otherwise the CLI does not allow (exit 4). The CLI sends an unattended
+  accept no sooner than 1.1 s after it received the request. If hostd still answers `EBUSY`, it sends it once
+  more after another second. When the command's own op created the request (`install`, `update apply`,
+  `plugins rollback`) and the request is not allowed, the CLI answers it with `accept: false`. `bathys consent
+  list` shows the pending requests (`consent.pending`) with their digests. `bathys consent answer <consentId>`
+  answers one with the same prompt and rules (a refused command line leaves the request pending), and `bathys
+  consent decline <consentId>` declines it. A command-line word that is a negative number (such as `-5`,
+  `-0.5` or `-.5`) is a value, never an option, so `bathys plugins settings <id> <key> -5` sets a slider below
+  zero; `--` still ends the options. Run-time confirms, also drawn only by the host: the `ui.openUrl` sheet
+  (§5.3); the L2 debug-port notice before `layers.l2` turns on, with the warnings of the Shim bullet; the
+  hardware confirms (below).
 - **Revocation**: on each catalog refresh (and at start), revoked versions are disabled immediately and the
-  user is told. revocations.json `providers` entries (§9.1), and hostd's shipped known-bad provider table, make
-  hostd stop using that Hw1 provider version and show its removal card; the catalog can add entries but never
-  remove shipped ones.
+  user is told. A revocation applies to every installed copy of that id and version, a developer's local
+  (`source: "file"`) package included. revocations.json `providers` entries (§9.1), and hostd's shipped
+  known-bad provider table, make hostd stop using that Hw1 provider version and show its removal card; the
+  catalog can add entries but never remove shipped ones.
 - **Hardware leases** (Phase H): the knobs `governor`, `energy`, `boost`, `epp`, `cpuLimits`, `socBalance`,
   `gpuRange`, `fan` and `chargeBehaviour` have at most one owning plugin. A successful set or an accepted
   `system.profiles` rule takes the lease; another plugin's set fails with `EBUSY` naming the holder until the user
@@ -490,17 +598,18 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   lease and Reset confirm actions. Consent and confirms are not a boundary against same-uid processes, which
   can call a backend directly; the provider's envelope is that boundary (§11.1).
 - **Safe mode**: `bathys-hostd --safe`, `bathys safe-mode on` or Home's "Restart Bathysphere in safe mode"
-  (both through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd; `off` removes
-  the file), holding the bound overlay chord (if any, §8.4) for 5 s at startup, or 3 abnormal hostd exits
-  within 5 minutes (hostd records each start and each clean exit in `state/runs.json`) each start hostd with
-  all plugins disabled and `layers.l2`/`layers.l3` treated as off until a trusted client clears safe mode.
-  Safe mode makes no hardware writes, applies no hardware rules and releases every hardware lease at start.
+  (both through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd; `off`
+  removes the file; while hostd is not running, `bathys safe-mode on|off` writes or removes the file itself,
+  so the next start obeys), or 3 abnormal hostd exits within 5 minutes (hostd records each start and each
+  clean exit in `state/runs.json`) each start hostd with all plugins disabled and `layers.l2`/`layers.l3`
+  treated as off until a trusted client clears safe mode. Safe mode makes no hardware writes, applies no
+  hardware rules and releases every hardware lease at start.
 - **Health**: per layer `ok | degraded | off | unavailable`, with reasons, plus the fields of the §8.2
-  `health` result: isolation and kernel probes, Steam build and uptime, hardware interfaces, debug-flag
-  owner, CDP bind address, listener owner, origin check and other CDP users, the short-session tracker's line
-  count, L3 data pack and point status, safe mode; per hardware knob: backend, owning bus name, lease holder,
-  co-writers, override state and last read-back; the Hw1 provider's name, version, API, state and grant status;
-  unauthenticated daemons present (PowerStation, hhd).
+  `health` result: isolation and kernel probes, Steam build and uptime, hardware interfaces, debug-flag owner,
+  CDP bind address, listener owner, origin check and other CDP users, the short-session tracker's line count,
+  L3 anchor pack and point status, safe mode; per hardware knob: backend, owning bus name, lease holder,
+  co-writers, override state and last read-back; the Hw1 provider's name, version, API, state and grant
+  status; unauthenticated daemons present (PowerStation, hhd).
 - **Shim**: only when the user turned L2 (and optionally L3) on. Trusted clients show the debug-port notice
   first. Ensure Steam's debug flag file exists (`~/.steam/steam/.cef-enable-remote-debugging`, or
   `~/.var/app/com.valvesoftware.Steam/data/Steam/` for Flatpak Steam; created by us only after the notice and
@@ -510,29 +619,43 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   `steamwebhelper` process of hostd's uid (via `/proc/net/tcp*` and `/proc/<pid>/fd`); otherwise it does not
   connect and health reports `cdp.bind: "foreign"`. Once per Steam start it opens a DevTools WebSocket with
   `Origin: http://example.invalid` and closes it at once; `cdp.originCheck` is true when Steam refused it. The
-  debug-port notice warns when the origin check is false ("web pages you open could control Steam while this
-  is on") and when port 8080 listens on a non-loopback address. hostd finds the `SharedJSContext` target
-  (§7.1 matching rule), injects `shim.js` (and `shim-l3.js` if L3 is on and a data pack matches the build)
-  over CDP (§7.1), and re-injects when the target reloads (poll `/json` every 2 s while Steam runs) or its
-  execution context is destroyed. Other CDP clients may be attached (Decky, other tools' helpers): never
-  assume exclusive use, never call `RestartJSContext` or kill steamwebhelper, re-inject after another client
-  reloads the target, and use only the `Runtime` domain.
-- **Crash breaker**: if SharedJSContext reloads, or Steam's main process exits, within 60 s after an
-  injection twice within 10 minutes, hostd turns `layers.l3` off. A third time, it turns `layers.l2` off. Each
-  trip also suspends `steam.call` and `steam.store.get` for the plugin whose call was last in flight, until the
-  user re-enables them on its plugin page. hostd does not re-inject until a trusted client turns the layer
-  back on, and it tells the user in Home.
-- **Steam restart rule**: hostd restarts Steam only when (1) the user asked in a host window (Home, overlay
-  or CLI: op `steam.restart`), (2) Steam's main process has run for at least 90 s, (3)
+  listener check and the connection are separate steps, and Steam could exit and another program take the port
+  in between. So after opening the injection's WebSocket, and before sending anything on it, hostd finds the
+  far end of its connection in `/proc/net/tcp` and `/proc/net/tcp6`: the established socket whose local
+  address is the connection's peer address and whose remote address is hostd's end (IPv4-mapped IPv6 addresses
+  compare as IPv4). That socket must be held by one of the processes the check found owning the listener.
+  Otherwise hostd closes the connection, and L2 is unavailable with `injection failed: the DevTools connection
+  is not held by the checked Steam process`. The debug-port notice warns when the origin check is false ("web
+  pages you open could control Steam while this is on") and when port 8080 listens on a non-loopback address.
+  hostd finds the `SharedJSContext` target (§7.1 matching rule), injects `shim.js` (and `shim-l3.js` if L3 is
+  on and an anchor pack applies to the build, §7.3) over CDP (§7.1), and re-injects when the target reloads
+  (poll `/json` every 2 s while Steam runs) or its execution context is destroyed. Other CDP clients may be
+  attached (Decky, other tools' helpers): never assume exclusive use, never call `RestartJSContext` or kill
+  steamwebhelper, re-inject after another client reloads the target, and use only the `Runtime` domain.
+- **Crash breaker**: if SharedJSContext reloads, or Steam's main process exits, within 60 s after an injection
+  twice within 10 minutes, hostd turns `layers.l3` off. A third time, it turns `layers.l2` off. Each trip also
+  suspends `steam.call` and `steam.store.get` for one plugin: the one whose request of those methods was in
+  flight when the injection was lost (the latest started, when several were), else the one that last sent such
+  a request to the shim during the lost injection. A call refused before it reached the shim is never blamed;
+  with no plugin to blame, none is suspended. The suspension persists across restarts (`state.json`
+  `shimCallsSuspended`) until the user re-enables them on its plugin page ("Re-enable Steam functions", which
+  sends `plugin.enable` for the already enabled plugin); `plugins.list` shows it as `shimCallsSuspended`.
+  hostd does not re-inject until a trusted client turns the layer back on, and it tells the user in Home.
+- **Steam restart rule**: hostd restarts Steam only when (1) the user asked in a host window (Home, overlay or
+  CLI: `bathys steam restart`, op `steam.restart`; when a condition below fails, hostd answers `EBUSY` naming
+  it, and the CLI prints it and exits 4), (2) Steam's main process has run for at least 90 s, (3)
   `/tmp/steamos-short-session-tracker` is absent or empty, and (4) no game is running, or the user confirmed a
   host dialog that names the running game and says it will be closed. It uses `systemctl --user restart
-  steam-launcher.service` when that unit exists, and otherwise asks the user to switch modes (Desktop Mode
-  and back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never
-  kills steamwebhelper. A refused restart fails with `EBUSY` and says which condition failed. Health
-  reports the tracker line count.
-- **Overlay**: built, with no trigger by default. hostd starts `bathys-overlay --mode overlay` in a
-  gamescope session only on `bathys overlay toggle`, the `overlay.*` ops (Home, web UI) or a chord the user
-  bound (§8.4), and keeps it hidden after first use for fast re-open. Goal 1 does not depend on it.
+  steam-launcher.service` when that unit exists, and otherwise asks the user to switch modes (Desktop Mode and
+  back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never kills
+  steamwebhelper. A refused restart fails with `EBUSY` and says which condition failed. Health reports the
+  tracker line count.
+- **Overlay**: built, with no trigger by default. hostd starts `bathys-overlay --mode overlay --overlay-slot
+  <steam|external>` (§8.3) in a gamescope session only on `bathys overlay toggle`, the `overlay.*` ops (Home,
+  web UI) or a chord the user bound (§8.4), and keeps it hidden after first use for fast re-open. hostd stops
+  it when hostd stops; if hostd crashes, the overlay hides at once and exits by itself 2 s after losing hostd
+  (15 s when it never connected), and hostd starts a new one when it is next needed. Goal 1 does not depend on
+  it.
 - **Web UI**: the TCP listener (§2) is bound only while `web.enabled` or `remote.enabled` is true and is
   closed within 1 s after both turn false.
 - Settings in `state.json` (`settings` object), with defaults: `catalogUrl` (null; `https://`, `file:///`
@@ -637,7 +760,7 @@ nothing sent).
 
 Host → runtime:
 ```
-{"t":"init","manifest":{...},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{"l0":true,"l1":true,"l2":false,"l3":false},"settings":{...}}
+{"t":"init","manifest":{...},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{"l0":true,"l1":true,"l2":false,"l3":false},"settings":{...},"memoryLimitMb":64}
 {"t":"result","id":7,"ok":true,"v":<any>}                       reply to a runtime call
 {"t":"result","id":7,"ok":false,"e":{"code":"EPERM","message":"..."}}
 {"t":"invoke","id":3,"m":"<method>","p":{...}}                   host asks the plugin something; runtime answers with "reply"
@@ -653,14 +776,24 @@ Runtime → host:
 {"t":"timer.set","id":12,"ms":250}  {"t":"timer.clear","id":12}
 {"t":"log","level":"debug|info|warn|error","msg":"..."}
 ```
+hostd waits at most 10 s after `init` for `ready`; a sandbox that has not sent it by then is killed ("no
+`ready` within 10000 ms"), like any other sandbox that ends. Manifest `events` (§3.2) that arrive while the
+sandbox starts are queued, at most 64 per plugin (the oldest dropped first), and delivered after `ready`; when
+the start fails they are dropped and the plugin's log says how many.
 `locale` is a BCP 47 tag: Steam's client language mapped to BCP 47 when known, else from `LANG`, else `en`.
-`steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it is
-left out when unknown. Message ids are integers 0..2^53−1, unique per direction while pending. `timer.set` `ms`
-is 0–2^31−1, with at most 1,000 active timers per plugin. `log`: hostd keeps at most 50 lines per second per
-plugin (`console.*` included), drops the rest and records one "n lines dropped" line; `msg` is cut to 4 KiB; each
-plugin's log file is capped at 1 MiB with one rotation (≤ 2 MiB per plugin). `tree`: hostd forwards at most 10
-trees/s per surface instance to Home, the overlay and web clients, and at most 4/s to shim-l3; a newer tree
-replaces one still queued (latest wins), and dropped pushes are not errors.
+`steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it
+is left out when unknown. `memoryLimitMb` (16–4096; hostd always sends it, absent means 64) is the sandbox's
+linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. Message ids are integers
+0..2^53−1, unique per direction while pending. A line nests at most 128 arrays and objects, envelope included.
+Deeper is a protocol violation either way. The runtime refuses to send one: a `call` rejects with `EINVAL`, a
+`reply` becomes `EPLUGIN` and a `tree` is dropped with a log line. `JSON.parse` inside a plugin may still nest
+1,000. `timer.set` `ms` is 0–2^31−1, with at most 1,000 active timers per plugin: a 1,001st active timer
+throws a `RangeError` with `code` `EQUOTA` in the plugin, and no `timer.set` is sent. `log`: hostd keeps at
+most 50 lines per second per plugin (`console.*` included), drops the rest and records one "n lines dropped"
+line once that second is over (or when the sandbox run ends); `msg` is cut to 4 KiB; each plugin's log file is
+capped at 1 MiB with one rotation (≤ 2 MiB per plugin). `tree`: hostd forwards at most 10 trees/s per surface
+instance to Home, the overlay and web clients, and at most 4/s to shim-l3; a newer tree replaces one still
+queued (latest wins), and dropped pushes are not errors.
 
 Error codes: `EPERM` (permission not granted / layer not declared), `EINVAL`, `ENOTSUP` (not available on this device),
 `ERATE`, `EQUOTA`, `ENET`, `ETIMEDOUT`, `EINTERNAL`, `EPLUGIN` (plugin threw), `ENOENT` (not found), `EBUSY` (busy or refused for now).
@@ -723,8 +856,8 @@ warning), so one missing permission does not block the rest. A stopped sandbox i
 The runtime installs this bridge before evaluating `/plugin/<manifest.main>` (default `/plugin/main.js`) as an ES module:
 ```ts
 globalThis.__bathys = {
-  version: 1,
-  manifest, layers, locale, steamLanguage,                        // from init
+    version: 1, api,
+  manifest, layers, locale, steamLanguage?,                       // from init; api is the host API version ("1.1.0"), steamLanguage only when known
   call(method: string, params?: unknown): Promise<unknown>,       // rejects with Error{code,message}
   onInvoke(handler: (method: string, params: any) => unknown | Promise<unknown>): void,
   pushTree(surface: string, id: string, tree: unknown, inst?: number): void,  // surface may be "modal" with id = modalId (no inst)
@@ -804,9 +937,16 @@ shim is healthy) and launch options (L2 when healthy, §7.2 host-internal list).
 way.
 
 Rules that apply to every method:
-- Unknown method → `EINVAL`; params not an object, unknown or mistyped fields → `EINVAL`; permission not
-  granted or base layer not declared → `EPERM`; the backing interface or layer is absent or unhealthy on this
-  device → `ENOTSUP`; a per-method rate limit → `ERATE`.
+- Checks run in this order and the first failure answers: (1) the broker's token bucket (§4; every call costs
+  a token, valid or not) → `ERATE`; (2) unknown method → `EINVAL`, then permission not granted or base layer
+  not declared → `EPERM`; (3) params not an object, unknown or mistyped fields → `EINVAL` (over a size limit
+  `EQUOTA`); (4) for a method that needs a user activation: its own pre-checks (the `clipboard.write` lockout,
+  the `ui.openUrl` open surface), then a fresh activation must be present → `EPERM`; such a refusal counts
+  towards no per-method limit; (5) the per-method rate and in-flight limits below → `ERATE`; a call the rate
+  windows accept counts in them whatever happens after, also when an in-flight limit then refuses it; (6) the
+  activation is consumed; (7) the method runs (its backing interface or layer absent or unhealthy on this
+  device → `ENOTSUP`). A call refused at step 4 or 5 keeps its activation. `@bathysphere/fake-host` applies
+  the same order.
 - `appid`: integer 1..4294967295; an appid Steam does not know on this device → `ENOENT`.
 - `encoding`: `utf8` (default) or `base64` (standard alphabet, padded). Decoding file bytes as `utf8` replaces
   invalid sequences with U+FFFD.
@@ -814,8 +954,8 @@ Rules that apply to every method:
   dir or the package root. Inline bytes in params and results obey the §5.2 inline payload rule.
 - User activation: an accepted `ui.event` for this plugin from any handler except a slider or `textField`
   `onChange` and `onIndexChange`, or a `link.open` (§8.2); for `steam.apps.launch`, also a `command.run` or
-  `menu.run`. A method that needs one consumes it: one activation allows one such call. The window (2 s or 5 s
-  below) does not count time while a host dialog of the plugin is open.
+  `menu.run`. A method that needs one consumes it (step 6 above): one activation allows one such call. The
+  window (2 s or 5 s below) does not count time while a host dialog of the plugin is open.
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
@@ -852,7 +992,8 @@ Per method:
   over 512 KiB → `EQUOTA`; returns the first min(size, `maxBytes`) bytes (`maxBytes` 1..524,288, default the
   whole file). `stat` also works on a declared directory.
 - `toasts.show`: `title` 1–64 chars, `body` ≤ 300 chars, `durationMs` 1,000–10,000 (default 4,000). Renderers
-  draw every toast with the plugin's name and icon.
+  draw every toast with the plugin's name and icon for `durationMs`. hostd passes it in the toast push
+  (default 4,000), and renderers clamp it to 1,000–10,000.
 - `net.fetch`: §5.4. `headers` in the result: lowercase names → string values, repeated headers joined with
   `", "`, `set-cookie` removed. `bodyEncoding`: `utf8` when the body is valid UTF-8, else `base64`. `saved`:
   `{path, size}` when `saveTo` was given (then `body` is `""`).
@@ -967,8 +1108,11 @@ Per method:
 - `system.gpu.range.set`: `floorMhz ≤ minMhz ≤ maxMhz ≤ ceilMhz`; the range is used while the GPU level is
   `auto`.
 - `system.chargeBehaviour.set`: `auto` or `inhibit-charge-awake` only. `system.fan.set`: modes from `modes`
-  (`auto`, `quiet`, `max`, or steamos-manager's `os` and `firmware`); `reverted` is `temperature`, `sensor`,
-  `sleep`, `disconnect` or `stop` after a provider revert.
+  (`auto`, `quiet`, `max`, or steamos-manager's `os` and `firmware`). `system.fan.get` `mode` may also be
+  `manual`, a Hw1 provider's read-back of a duty that is neither its quiet nor its full duty (another
+  writer's, a stopped fan included). `manual` is never in `modes`, `system.fan.set {mode: "manual"}` is
+  `EINVAL`, and the host's Take control never writes it; `reverted` is `temperature`, `sensor`, `sleep`,
+  `disconnect` or `stop` after a provider revert.
 - `system.profiles.set`: `rules` has 0–64 entries `{id, when:{app?, power?, batteryBelow?}, set}`; `id`
   `^[a-z0-9][a-z0-9-]{0,47}$`, unique; `app` an appid; `power` `"ac"` or `"battery"`; `batteryBelow` 5..50; no
   two rules share a `when`; `set` has at least one of `boost`, `energy`, `epp`, `cpuLimits`, `socBalance`,
@@ -1013,7 +1157,8 @@ Per method:
   (ActiveState), `file` (UnitFileState, `""` when none), as systemd reports them over the session bus.
 - `clipboard.write`: text ≤ 64 KiB into the session clipboard. Allowed only within 2 s of a user activation of
   this plugin, one write per activation (else `EPERM`). It is refused (`EPERM`) for 60 s after a host Copy
-  button (instructions card or `code`) was used.
+  button (instructions card or `code`) was used, which renderers report with `copy.done {plugin}` (§8.2; the
+  shim op of the same name on L3, §7.1).
 - `steam.call`: `method` must be on the plugin-callable allowlist and the plugin must hold the entry's
   `permission` (else `EPERM`), and it must be in the contract of the running build (else `ENOTSUP`); `args` ≤ 16
   JSON values (default `[]`), count checked against the contract arity (`EINVAL`); 5 s timeout (`ETIMEDOUT`);
@@ -1065,21 +1210,25 @@ Per method:
 ### 5.4 Network egress (`net.fetch`)
 
 - `url`: `https://` only, ≤ 2,048 bytes, no userinfo; the host must equal one of the manifest's `network`
-  hosts (ASCII case-insensitive, no subdomains); a `when` host only while its toggle is true (else `EPERM`);
-  port 443 only (an explicit `:443` is accepted, any other port → `EINVAL`).
+  hosts or a hostname (not group) entry of its `media` (ASCII case-insensitive, no subdomains); a `when` host
+  only while its toggle is true (its stored value, or its `default` when none is stored; else `EPERM`); a host
+  that is an IP literal → `EINVAL` (hosts are names); port 443 only (an explicit `:443` is accepted, any other
+  port → `EINVAL`).
 - The resolved IPs must be public (reject loopback, private, link-local, CGNAT, multicast, unspecified,
-  unique-local v6, mapped v4); connect to the vetted IP (no re-resolve); TLS verification always on (system
-  roots).
+  unique-local v6, mapped v4): a declared name that resolves to any non-public address → `ENET`, and nothing
+  is sent; connect to the vetted IP (no re-resolve); TLS verification always on (system roots).
 - No redirects followed automatically (3xx returned to the plugin, which may fetch the `Location` only if it
   is an allowed host).
 - `method`: GET (default), HEAD, POST, PUT, PATCH or DELETE (else `EINVAL`). `headers`: object of name →
   string, ≤ 64 headers and ≤ 16 KiB, names unique ASCII case-insensitively (else `EINVAL`). Header names are
-  RFC 9110 tokens (`` ^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$ ``); values are visible ASCII, space and tab, with no
-  CR, LF or NUL (else `EINVAL`). `Host`, `:authority` and the other pseudo-headers come only from the URL (a
-  name starting with `:` → `EINVAL`). Dropped from the plugin's headers: `Host`, `Connection`, `Proxy-*`,
+  RFC 9110 tokens (`` ^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$ ``); values are visible ASCII, space and tab, with
+  no CR, LF or NUL (else `EINVAL`). `Host`, `:authority` and the other pseudo-headers come only from the URL
+  (a name starting with `:` → `EINVAL`). Dropped from the plugin's headers: `Host`, `Connection`, `Proxy-*`,
   `Cookie`, `Accept-Encoding`, `Content-Length`, `Transfer-Encoding`, `TE`, `Upgrade`, `Keep-Alive`,
   `User-Agent`. The host sets `Host`, `Content-Length`, `Accept-Encoding: gzip, br` (decoded before limits
-  apply) and `User-Agent: Bathysphere/<ver> (<plugin id>)`. No cookie jar.
+  apply) and `User-Agent: Bathysphere/<hostVersion> (<plugin id>)`, where hostVersion is the Bathysphere
+  release version (0.1.0 for the first release), not the host API version. No cookie jar. A body decoded from
+  gzip or br is returned without its `content-encoding` and `content-length` headers.
 - Request body ≤ 768 KiB in encoded form (the §5.2 inline rule); response body ≤ 5 MiB after decoding (else
   `EQUOTA`, nothing returned or saved); timeout ≤ 30 s (default 15 s) → `ETIMEDOUT`; DNS, connect or TLS failure
   → `ENET`; at most 8 fetches in flight per plugin (`ERATE`).
@@ -1093,13 +1242,13 @@ Per method:
 JSON tree. Every node: `{"type": "...", "key"?: string, ...props, "children"?: [nodes]}`. The root of every
 surface tree and every modal tree is a `panel`, and `panel` appears nowhere else. Only `panel`, `section`,
 `row`, `column`, `list`, `tabs` and `card` have children; other nodes may carry an empty `children` array.
-`list` children are `listItem`s; `listItem` may also appear elsewhere. Handler props hold string ids
-`h:<n>` that the SDK maps back to functions; the host returns them in `ui.event.handler`. `key` is
-required on `video`, `mediaGallery` and on a `section` with `collapsible: true`, and `key`s are unique within a
-tree (else the tree is invalid). A `card` with `onClick`, `actions` or `details` must not contain focusable nodes
-(else the tree is invalid). Trees hostd delivers to renderers differ from plugin trees only as §6.2, §6.4 and
-§7.1 say (formatted `date`/`number`, `data:` references, sanitised richText, and for shim-l3 no secret
-`textField` values).
+`list` children are `listItem`s; `listItem` may also appear elsewhere. Handler props hold string ids `h:<n>`
+that the SDK maps back to functions; the host returns them in `ui.event.handler`. `key` is required on
+`video`, `mediaGallery` and on a `section` with `collapsible: true`, and `key`s are unique within a tree (else
+the tree is invalid). A `card` with `onClick`, `actions` or `details` must not contain focusable nodes (else
+the tree is invalid). Trees hostd delivers to renderers differ from plugin trees only as §6.2, §6.4 and §7.1
+say (formatted `date`/`number`, `setting` nodes expanded to their control and current value, `data:`
+references, sanitised richText, and for shim-l3 no secret `textField` values).
 
 ### 6.1 Node types
 
@@ -1154,17 +1303,19 @@ v1 nodes (unchanged unless noted):
   its `value` to shim-l3 (§7.3).
 
 Phase A:
-- `text`: at least one of `text`, `date`, `number`; `date` and `number` exclude each other. `date`: integer Unix
-  seconds 0–253,402,300,799, formatted in the init `locale` and the device time zone as a date only
-  (`dateStyle` default medium: en `Nov 27, 2026`; short `11/27/26`; long `November 27, 2026`). `number`: finite,
-  formatted with the locale's grouping and decimal separator, rounded half away from zero to at most 2 fraction
-  digits, trailing zeros dropped. With `text` present as well, `text` contains `{}` exactly once and the
-  formatted value replaces it. hostd does the formatting before delivery (ICU4X with built-in CLDR data), so
-  renderers never format and delivered trees carry only `text`. `focusStop: true` makes a readable stop (§6.6).
+- `text`: at least one of `text`, `date`, `number`; `date` and `number` exclude each other. `date`: integer
+  Unix seconds 0–253,402,300,799, formatted in the init `locale` and the device time zone as a date only
+  (`dateStyle` default medium: en `Nov 27, 2026`; short `11/27/26`; long `November 27, 2026`). `number`:
+  finite, formatted with the locale's grouping and decimal separator, rounded half away from zero to at most 2
+  fraction digits, trailing zeros dropped. With `text` present as well, `text` contains `{}` exactly once and
+  the formatted value replaces it. hostd does the formatting before delivery (ICU4X with built-in CLDR data),
+  so renderers never format and delivered trees carry only `text`. `focusStop: true` makes a readable stop
+  (§6.6). `wrap` (default true): `false` keeps the text on one line, cut with an ellipsis.
 - `section`: `subtitle` ≤ 4 KiB like any string. `collapsible: true` draws a header that is a focus stop; A
-  toggles it. `defaultOpen` (default true) applies only the first time a key is seen; after that hostd keeps
-  the open state per (surface instance `inst`, key) across re-renders and pushes. Closed sections draw no
-  children and their children are not focusable. `onToggle` reports the new state.
+  toggles it. `defaultOpen` (default true) applies only the first time a key is seen; after that the open
+  state is kept per (surface instance `inst`, key) across re-renders and pushes: hostd records it only from
+  `onToggle` events, and for a section without `onToggle` each renderer keeps that state itself. Closed
+  sections draw no children and their children are not focusable. `onToggle` reports the new state.
 - `details` (toggle, slider, select, listItem, button; card in Phase B): `{title, body, lines?}` (dialog limits
   of §5.3). Y (Options) opens a host-drawn details dialog; legend "Details". A node with `details` must not also
   have `actions.options`.
@@ -1172,22 +1323,41 @@ Phase A:
 - `actions`: `{secondary?: {label, handler}, options?: {label, handler}}` with at least one key; `label` 1–32
   chars; X runs `secondary`, Y runs `options`. At most 2 actions per node; they count toward the handler limit.
 - `code`: `text` drawn monospace with line breaks kept and long lines wrapped. `copy` (default true) adds a
-  host Copy button that copies `text` through hostd when the user presses it; no permission is needed and the
-  plugin is not told. When `copy` is true, `text` must not contain code points of General_Category Cc (other
-  than LF and TAB) or Cf (else the tree is invalid). After a Copy the host shows the toast "Copied text from
-  <plugin name>. It is not a reviewed instruction." The administrator and "Downloads or runs code" banners of
-  §3.2 are drawn above the node when its text would trigger them.
+  host Copy button. When the user presses it, the renderer writes `text` to the clipboard and reports the copy
+  with `copy.done {plugin}` (§8.2; on L3 the shim op of the same name, §7.1), which starts the 60 s
+  `clipboard.write` lockout (§5.3). No permission is needed and the plugin is not told. shim-l3 draws the
+  button only where writing the clipboard works in Steam's SharedJSContext (§7.3). When `copy` is true, `text`
+  must not contain code points of General_Category Cc (other than LF and TAB) or Cf (else the tree is
+  invalid). After a Copy the host shows the toast "Copied text from <plugin name>. It is not a reviewed
+  instruction." The administrator and "Downloads or runs code" banners of §3.2 are drawn above the node when
+  its text would trigger them.
 - `callout`: `title` ≤ 80 chars; `text` required; `focusStop` default false.
 - `instructions`: `id` must be one of this plugin's `contributes.instructions` ids (else the tree is invalid).
   `steps` (1–12 unique 0-based indexes into that instruction's steps) chooses which steps the card shows, in
   manifest order (default all). Drawn as a button with the instruction's title (and the administrator mark when
   `admin`); A opens the host-drawn "Run this yourself" card (§8.3), built from the installed manifest, never from
   the tree; the plugin cannot change any of its text.
-- `setting`: `key` must be one of this plugin's `settings` keys (else the tree is invalid). The host draws that
-  setting's control (toggle, slider, select or text) with its manifest label and current value. A change is a
-  user action, sent with `ui.setting` (§8.2) and handled like `plugin.settings.set`, which then sends
-  `settings.changed`. The plugin gets no handler and cannot set the value itself. On L3 a `setting` whose key is
-  a `when` toggle (§3.2) is drawn as the host line "Change this in Bathysphere Home".
+- `setting`: `key` must be one of this plugin's `settings` keys (else the tree is invalid). hostd delivers it
+  expanded from the installed manifest and the setting's current value: `{type: "setting", key, label,
+  control, value, min?, max?, step?, options?, homeOnly?}`. In that form `control` is the setting's `type`
+  (toggle, slider, select or text) and `value` has that type; a slider carries `min`, `max` and `step` (`min`
+  < `max`, the value within them), a select its `options` (`[{value, label}]`, the value one of them), and a
+  toggle that is a `when` toggle (§3.2) carries `homeOnly: true`; no node carries another control's props. An
+  expanded `setting` also meets the manifest rules for settings (§3.2): `key` matches
+  `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`, `label` and each option's `value` and `label` are 1–64 characters of text,
+  and a `text` setting's `value` is at most 1,024 characters of text (text: no control characters, and a
+  non-empty one is not only whitespace). Otherwise the delivered tree is invalid (`invalid-prop` at that prop;
+  for an option, at `options/<i>/value` or `options/<i>/label`). A bare `{type: "setting", key}` stays valid.
+  The host draws the control with its label and current value. A change is a user action, sent with
+  `ui.setting` (§8.2) and handled like `plugin.settings.set`, which then sends `settings.changed`. The plugin
+  gets no handler and cannot set the value itself. When one of the plugin's settings changes, hostd delivers
+  again the newest tree of every open instance and modal that shows that setting, converted with the current
+  values. A change that lands while a tree is being converted is not lost. A first tree (the `surface.open`
+  result, `modal.open`) is converted again before it is sent. A pushed tree is delivered and then delivered
+  again. When a new tree carries the same setting with the same `control` at the same place, renderers update
+  its control in place, so a slider drag or a text edit in progress goes on. A text setting being edited keeps
+  what the user typed and sends it with `ui.setting` when editing ends. On L3 a `setting` with `homeOnly`, or
+  one without `control`, is drawn as the host line "Change this in Bathysphere Home" (§7.3).
 
 Phase B:
 - `image`: `srcFull` follows `src` rules and is used by the fullscreen viewer. `fit` default contain. `aspect`
@@ -1200,10 +1370,11 @@ Phase B:
   manifest; `autoplay` default muted; `loop` default false.
 - `richText`: `html` 1 B–256 KiB; `format` default html; `chunk` 0 or 80–2,000 chars per readable stop
   (default 1,100; 0 = no readable stops); `clamp` 1–50 lines.
-- `mediaGallery`: `items` 1–64, each `{kind: "image", key, thumb, full, title?}` or `{kind: "video", key, thumb,
-  poster, sources, dash?, title?}` (image fields follow `image.src`, video fields follow `video`); item keys
-  unique; `dwellMs` 1,000–60,000 (default 5,000); `startIndex` a valid index (default 0); `onIndexChange`
-  reports the selected index.
+- `mediaGallery`: `items` 1–64, each `{kind: "image", key, thumb, full, title?}` or `{kind: "video", key,
+  thumb, poster, sources, dash?, title?}` (image fields follow `image.src`, video fields follow `video`); item
+  keys unique; `dwellMs` 1,000–60,000 (default 5,000); `startIndex` a valid index (default 0); `onIndexChange`
+  reports the index the user selected (left/right on the hero, A on a thumbnail). The dwell's advance and a
+  video's end move the gallery without reporting it.
 - `card`: `clampLines` clamps the card's text to that many lines with a fade. `chips`: `options` 1–12 with unique
   `value`s and labels of 1–32 chars; `value` is one of them; the host shows the new selection at once and then
   sends `onChange`. `skeleton`: an animated placeholder; `count` default 3. `tags`: `items` 1–64 strings of 1–64
@@ -1231,15 +1402,15 @@ JSON pointer) instead of the tree. The SDK may check the same rules first and fa
 |---|---|
 | nodes per tree | ≤ 2,000; nodes parsed from richText do not count |
 | depth | ≤ 32, the root is depth 1 |
-| any string (values and keys) | ≤ 4 KiB, except data URLs in props that follow `image.src` rules (`image.src`, `image.srcFull`, `video.poster`, `mediaGallery` `thumb`/`full`/`poster`; each ≤ 256 KiB including the prefix) and `richText.html` (≤ 256 KiB) |
+| any string (values and keys) | ≤ 4 KiB, except data URLs in props that follow `image.src` rules (`image.src`, `image.srcFull`, `video.poster`, `mediaGallery` `thumb`/`full`/`poster`; each ≤ 256 KiB including the prefix) and `richText.html` (≤ 256 KiB) ; in delivered trees `text.text`, `listItem.description` and `field.value` may be up to 128 B longer (the formatted `date`/`number` that replaced `{}`), and no other string may grow |
 | serialized tree (compact JSON) | ≤ 512 KiB; ≤ 960 KiB when the tree contains richText |
 | delivered tree (after formatting and sanitising, §6.4) | ≤ 2 MiB; one richText `doc` ≤ 512 KiB |
 | keys | unique within a tree |
 | handler props | ≤ 500 occurrences, counting onClick, onChange, onSubmit, onToggle, onIndexChange and each actions handler |
-| remote image URLs | ≤ 200 distinct per tree (image src and srcFull, video poster, gallery thumb, full and poster, richText images) |
+| remote image URLs | ≤ 200 distinct per tree (image src and srcFull, video poster, gallery thumb, full and poster, richText images and clip posters; in delivered trees the `doc`'s block and inline `img` `src` and `clip` `poster`) |
 | per richText | ≤ 2,000 parsed nodes, ≤ 50 images, ≤ 10 clips, nesting ≤ 16 (deeper content is flattened) |
 | mediaGallery items | ≤ 64 |
-| playing videos | ≤ 1 per surface (starting one pauses the other) |
+| playing videos | ≤ 1 per surface (starting one pauses the other); richText clips do not count |
 | actions | ≤ 2 per node |
 
 ### 6.4 Remote media and rich text
@@ -1261,8 +1432,11 @@ Fetching:
   `blob:` URL revoked on unmount.
 - hostd serves a media URL only while it appears in a tree (or a richText document) of that plugin that is
   currently delivered to some renderer, and only if its host is on the plugin's `media.images` list (directly
-  or as a group member); a `data-sha256:` reference only while that data URL is in such a tree. Otherwise it
-  answers 404 and the renderer draws the placeholder.
+  or as a group member) and, for a hostname that is also a `when` network entry, only while that toggle is
+  true (a toggle with no stored value has its default); a `data-sha256:` reference only while that data URL is
+  in such a tree. Otherwise it answers 404 and the renderer draws the placeholder. The rule is checked again
+  for every redirect hop and before a cached image is served, so turning the toggle off stops cached images
+  too.
 - A remote URL whose host is not allowed does not invalidate the tree: the renderer draws the placeholder (a
   neutral box with the `alt` text) and nothing is fetched. A failed fetch or decode draws the same placeholder.
 
@@ -1271,7 +1445,8 @@ Video:
   load those hosts directly play video (shim-l3; the web UI with a `media-src` CSP listing the group members);
   egui draws the poster.
 - DASH: manifest ≤ 1 MiB, static, SegmentTemplate only, duration ≤ 3,600 s, ≤ 4,000 segments, `$Number%0Nd$`
-  width ≤ 12; every segment URL resolves to the manifest's host.
+  width ≤ 12; every segment URL resolves to the manifest's host. The manifest and its segments are fetched
+  without credentials or a referrer and without following redirects (a redirect fails that fetch).
 - Ladder: `sources` in order (the first the renderer can play), then `dash`, then the poster. A source that shows
   no frame within 12 s is skipped; 40 s without reaching playback ends at the poster. A user's explicit selection
   retries a failed video once.
@@ -1317,8 +1492,14 @@ Rich text (hostd sanitises; renderers draw):
 - BBCode tags mapped: `[b] [i] [u] [s] [strike] [h1] [h2] [h3] [p] [hr] [list] [olist] [*] [quote] [code]
   [noparse] [url] [url=…] [img] [table] [tr] [th] [td]`; other tags stay as text. Markdown: CommonMark 0.31
   plus GFM tables and strikethrough; raw HTML in Markdown is shown as text.
-- `schemas/fixtures/richtext/` pairs inputs with expected `doc`s; hostd's sanitiser and every renderer are
-  tested against them.
+- `schemas/fixtures/richtext/sanitise/` pairs inputs (`<case>.html`, `<case>.bbcode`, `<case>.md`) with the
+  expected `<case>.doc.json` for the media hosts in its `media.json`. hostd's sanitiser must produce each
+  `doc` exactly, and every renderer draws them. `schemas/fixtures/richtext/valid` and `invalid` hold documents
+  the `doc` rules accept and refuse. `schemas/fixtures/ui-trees/delivered/` holds delivered trees: the shared
+  valid trees as hostd delivers them, plus expanded settings and limit cases.
+  `schemas/fixtures/ui-trees/delivered-invalid/` holds delivered trees that must draw the error card at the
+  pointer and code given in its `expectations.json`. `validate_delivered` and every renderer are tested
+  against both.
 
 ### 6.5 Renderers and fallbacks
 
@@ -1334,10 +1515,13 @@ enabled), and shim-l3 inside Steam (L3 surfaces, using Steam's own components).
 | richText | text and images; clips as posters | full | full |
 | every other node | full | full | full |
 
+Logical pixels (§6.2) scale with the renderer's width: one logical px is (width / 1,280) CSS px, so 1 at 1,280
+px and 1.5 at 1,920 px.
+
 A renderer that cannot draw a node draws its fallback (video becomes its poster, mediaGallery becomes its
 images, richText clips become posters, any other node a host line "Not available here") and never drops
-focusable content. shim-l3 also replaces `textField {secret: true}` and `setting` nodes for `when` toggles with
-host lines (§6.2, §7.3).
+focusable content. shim-l3 also replaces `textField {secret: true}`, `setting` nodes with `homeOnly` (`when`
+toggles) and bare `setting` nodes with host lines (§6.2, §7.3).
 
 ### 6.6 Navigation and buttons
 
@@ -1381,12 +1565,19 @@ Allowed in `packages/shim` (enforced by `tools/compat-ci` lint):
   `FocusNavController` (the list in `tools/compat-ci`; members are probed at runtime, never assumed).
 - `vgp_*` gamepad events and `GamepadButton` values (listen only).
 - Localization keys through `LocalizationManager`.
-- The `location` of Steam's main window, found through `g_PopupManager` (route watch for `gamePage.opened`).
-Forbidden in L2: hashed class names, class maps, webpack/vite module lookup, React internals (`__reactFiber`, `_owner`, props
-patching), `toString()` code matching, DOM queries on Steam's markup. Those belong in `packages/shim-l3` only.
+- The `location` and `navigation` of Steam's main window, found through `g_PopupManager` (`GetPopups`,
+  `GetName`; route watch for `gamePage.opened` and `gamePage.closed`), or SharedJSContext's own `location`;
+  and the global `CLSTAMP` (read only). Forbidden in L2: hashed class names, class maps, webpack/vite module
+  lookup, React internals (`__reactFiber`, `_owner`, props patching), `toString()` code matching, DOM queries
+  on Steam's markup. Those belong in `packages/shim-l3` only.
 
 contract.json (`bathysphere.l2-contract/1`) measures stability, not safety. Which methods plugins may call is
-decided separately (§7.2).
+decided separately (§7.2). compat-ci's shim lint takes the two lists (`--host-internal
+packages/shim/src/host-internal.json --plugin-callable crates/bathys-steam/plugin-callable.json`). With them
+it fails on any contract method key, `SteamClient.Ns.Method` name or core store used in an L2 file of
+`packages/shim` that is on neither list (`unlisted-method`, `unlisted-store`). The generated contract module
+is exempt only while it is byte-equal to `emit-ts` output. compat-ci and shim-l3 validate anchor packs (§7.3)
+with the same rules: every pattern matches the whole string, in ASCII.
 
 ### 7.1 Shim transport (CDP only)
 
@@ -1400,13 +1591,17 @@ decided separately (§7.2).
   only, `callFunctionOn`, `getProperties`, `releaseObject`). There is no TCP listener and no token in Steam's
   page; hostd's TCP listeners reject `Origin: https://steamloopback.host` (§8.1).
 - Injection: per injection hostd draws a binding name (`b` + 32 random hex) and a nonce (64 random hex), calls
-  `Runtime.addBinding {name}` scoped to the target's main world where CDP allows it, then `Runtime.evaluate` with
-  `shim.js` (and later `shim-l3.js`) with both values embedded. The bundle evaluates to the shim's handler
-  object; hostd keeps its `objectId`. The shim copies the binding function into its closure and deletes the
-  global property; nothing of the shim stays on `window`. On every re-injection hostd calls
-  `Runtime.removeBinding` for the previous name. The binding name and nonce do not authenticate the shim against
-  other code in SharedJSContext (Decky, other tools' injections): everything the shim sends is untrusted input,
-  and hostd accepts only what the rules below allow.
+  `Runtime.addBinding {name}` scoped to the target's main world where CDP allows it, then checks the target
+  and its debugger URL again and calls `Runtime.evaluate` with `shim.js` (`returnByValue: false`). `shim.js`
+  is one classic-script expression holding the placeholders `__BATHYS_SHIM_BINDING__` and
+  `__BATHYS_SHIM_NONCE__` exactly once each; hostd replaces them with the JSON strings of the injection's
+  binding name and nonce, and refuses a bundle with any other count. The expression evaluates to the shim's
+  handler object; hostd keeps its `objectId`. The shim never listens on `window` and has no other entry point.
+  The shim copies the binding function into its closure and deletes the global property; nothing of the shim
+  stays on `window`. On every re-injection hostd calls `Runtime.removeBinding` for the previous name. The
+  binding name and nonce do not authenticate the shim against other code in SharedJSContext (Decky, other
+  tools' injections): everything the shim sends is untrusted input, and hostd accepts only what the rules
+  below allow.
 - Shim → host: one JSON object per binding call, ≤ 1 MiB, arriving as `Runtime.bindingCalled`:
   `{nonce, id?, op, p}` (requests) where `op` is a shim op below. hostd drops (and counts in health
   `cdp.dropped`) any payload with a wrong binding name, wrong nonce, another target, session or execution
@@ -1417,35 +1612,62 @@ decided separately (§7.2).
   `surface.tree` and `modal.open` pushes ≤ 4 MiB and `media.get` responses ≤ 8 MiB.
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
-- Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}}
-  -> {hostVersion, api}` (`arity` ≤ 1,000 entries), `shim.result {id, ok, v|e}` (answers `shim.call`,
-  `shim.store` and `shim.internal`), `shim.event {name, payload}`, `l3.health {point, ok, reason?}`, and for the
-  L3 renderer `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `menu.run`,
-  `dialog.answer` (shapes as in §8.2), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded
-  image) and `plugin.instructions {plugin} -> [{id, title, admin, steps: [{text, command?, url?, sha256?,
-  runsCode}]}]` (the installed manifest's instructions with hostd's `runsCode` flags). `point` ∈ `resolver`,
-  `gamePage`, `quickAccessTab`, `contextMenu`, `media`.
+- Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected,
+  actual}]}} -> {hostVersion, api}` (`arity` ≤ 1,000 entries), `shim.result {id, ok, v|e}` (answers
+  `shim.call`, `shim.store` and `shim.internal`), `shim.event {name, payload}`, `l3.health {point, ok,
+  reason?}`, and for the L3 renderer `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`,
+  `copy.done {plugin} -> {}` (after a host Copy in shim-l3, as §8.2), `menu.run`, `dialog.answer` (shapes as
+  in §8.2), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded image) and
+  `plugin.instructions {plugin} -> [{id, title, admin, steps: [{text, command?, url?, sha256?, runsCode}]}]`
+  (the installed manifest's instructions with hostd's `runsCode` flags). `point` ∈ `resolver`, `gamePage`,
+  `quickAccessTab`, `contextMenu`, `media`.
 - Acceptance: shim `surface.open` is accepted only for a (plugin, point, id) in the latest `l3.mounts` push,
-  `menu.run` only for a context-menu entry in it, and `media.get` and `plugin.instructions` only for its plugins.
-  Shim `ui.event`, `ui.setting`, `link.open`, `surface.close` and `dialog.answer` are accepted only for surface
-  instances and dialogs of the current injection. hostd pushes to the shim only the trees, dialogs and modals of
-  those instances, with every `textField {secret: true}` `value` replaced by `""`.
+  `menu.run` only for a context-menu entry in it, and `media.get`, `plugin.instructions` and `copy.done` only
+  for its plugins (`copy.done` otherwise → `EPERM`, and no lockout starts; at most 4 per second per injection,
+  else `ERATE`; an accepted one refuses every plugin's `clipboard.write` for 60 s, §5.3). Shim `ui.event`,
+  `ui.setting`, `link.open`, `surface.close` and `dialog.answer` are accepted only for surface instances and
+  dialogs of the current injection. hostd pushes to the shim only the trees, dialogs and modals of those
+  instances, with every `textField {secret: true}` `value` replaced by `""`.
 - `media.get`: `url` is a remote URL (not `@steam-media`) in a tree delivered to the shim, `asset:<path>` (a
   png, jpg or webp under the plugin's `assets/`, ≤ 10 MiB) or `data-sha256:<64 hex>` (§6.4). hostd answers only
   with the media worker's re-encoded copy.
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
-  text?}` (`op` `launchOptions.get` or `launchOptions.set`, §7.2 host-internal list), `surface.tree`, `l3.mounts
-  {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`, `quickAccessTab` or
-  `contextMenu`; `icon` an `asset:` path the shim fetches with `media.get`), `dialog.open`, `dialog.closed`,
-  `modal.open`, `modal.closed`.
+  text?}` (exactly two operations, both for hostd only: `launchOptions.get` reads an app's launch options and
+  `launchOptions.set` writes them, §7.2 host-internal list), `surface.tree`, `l3.mounts {points: [{plugin,
+  pluginName, point, id, title, icon?}]}` (`point` `gamePage`, `quickAccessTab` or `contextMenu`; `icon` an
+  `asset:` path the shim fetches with `media.get`), `dialog.open`, `dialog.closed`, `modal.open`,
+  `modal.closed`.
 - Steam build: hostd reads the CLSTAMP from Steam's on-disk `steamui/` files with the extractor compat-ci uses
   (§7.3) and uses `hello.steamBuild` (a string) only as a cross-check; on mismatch L3 is `unavailable` ("build
   mismatch").
-- `shim.event` names: `app.started`, `app.stopped`, `gamePage.opened` (from the main window's route) become host
-  events (§5.2); `steam.suspend` and `steam.resume` are host-internal (health, re-injection).
+- `shim.event` names: `app.started`, `app.stopped`, `gamePage.opened` (from the main window's route) become
+  host events (§5.2); `steam.suspend` and `steam.resume` (health, re-injection) and `gamePage.closed {appid}`
+  are host-internal and never reach plugins. The route watch (250 ms) sends `gamePage.closed` once when the
+  main window's route leaves `/library/app/<appid>`, before the `gamePage.opened` of the next game page if the
+  route goes straight to one. hostd then ends that page's focus in the focus ctx, so `{appid?}` falls back to
+  the running game, and open instances re-render (250 ms debounce).
+- Loading shim-l3: hostd loads it once per injection, in its own task, once L3 is switched on and the shim's
+  `hello` names the build hostd read, and only while an anchor pack applies (§7.3). It evaluates `shim-l3.js`
+  (`returnByValue: false`) to its start function and calls `start(this.l3port(), boot)` on the shim's handler
+  (`Runtime.callFunctionOn`, `returnByValue: true`), with `boot = {clstamp, bundler, pack: [every applying
+  anchor pack, developer packs first, highest version first]}`; shim-l3 receives its port from hostd over CDP,
+  never through `window`. start answers `{status, pack}`. `status` is `bathysphere shim-l3 <version>: started`
+  or `inert: <why>`; it is `inert: no port` when the shim already handed out its port in this injection, so
+  shim-l3 installs at most once per injection. `pack` is the index in `boot.pack` of the pack shim-l3
+  validated and took, or null when none applies. The start call has a 5 s timeout. If it times out, hostd asks
+  the handler's `l3State()` every 2 s for up to 30 s: `attached` means the start ran (hostd then names the
+  pack the envelopes select), `stopped` ends the load. If shim-l3 never attached, hostd loads it once more
+  with a 20 s timeout; if that fails too, L3 is unavailable ("shim-l3 did not load") until the next injection.
 
 ### 7.2 Plugin-callable allowlist
 
+- v1.1 ships an empty plugin-callable list (`methods` and `stores` are `{}`), so `steam.call` and
+  `steam.store.get` answer `EPERM` to every name until a reviewed host change adds entries.
+  `crates/bathys-steam/plugin-callable.json` is the list hostd compiles in. Every other tool reads that file,
+  either directly or as `pluginCallable` in `schemas/gen/proto-tables.json`: tools/review, the codemod (which
+  writes it into a converted plugin's `src/decky/callable.ts`) and the wasm validator.
+  `packages/shim/src/plugin-callable.json` is a byte-for-byte copy the shim bundle embeds as a second check,
+  kept equal by a test. Adding an entry is a reviewed change to both files.
 - `steam.call` and `steam.store.get` accept only entries of `crates/bathys-steam/plugin-callable.json`
   (`{"schema": "bathysphere.plugin-callable/1", "methods": {"<Ns.Method>": {"reason", "since", "permission"}},
   "stores": {"<store>": {"<member path>": {"reason", "since", "permission"}}}}`). `permission` is the narrowest
@@ -1470,45 +1692,79 @@ decided separately (§7.2).
   path segment and every key met while serialising (§5.3).
 - Writes a plugin needs become typed broker methods (§5.3).
 - Host-internal: `packages/shim/src/host-internal.json` lists every contract method and store member the shim
-  uses for hostd; plugins cannot name them. In v1.1: `Apps.SetAppLaunchOptions` (`steam.apps.launchOptions.set`,
-  the shim's only write), `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
-  after the first callback or 2 s), `GameSessions.RegisterForAppLifetimeNotifications` (`app.started`,
-  `app.stopped`, the running app), `System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend`
-  (`steam.suspend`, `steam.resume`), and the main window's `location` through `g_PopupManager` (route watch,
-  `gamePage.opened`). compat-ci fails if the shim calls a method or reads a member that is not on the list. Other
-  Steam reads are L0 (§5.3), and `ui.openUrl` in Steam uses `steam://openurl/` at L0, not the shim.
+  uses for hostd; plugins cannot name them. In v1.1: `Apps.SetAppLaunchOptions`
+  (`steam.apps.launchOptions.set`, the shim's only write), `Apps.RegisterForAppDetails` (launch-options read
+  from `strLaunchOptions`; unregistered after the first callback or 2 s),
+  `GameSessions.RegisterForAppLifetimeNotifications` (`app.started`, `app.stopped`, the running app),
+  `User.RegisterForPrepareForSystemSuspendProgress` and `User.RegisterForResumeSuspendedGamesProgress`
+  (`steam.suspend`, `steam.resume`), `SteamUIStore.MainRunningAppID` (fallback `SteamUIStore.m_runningAppIDs`)
+  for the running app, `g_PopupManager.GetPopups` and `GetName` with the main window's `location` and
+  `navigation` (route watch, `gamePage.opened`, `gamePage.closed`), and the globals `CLSTAMP`, `location` and
+  `navigation`. The list is `packages/shim/src/host-internal.json` and equals bathys-proto's lists (a
+  bathys-proto test compares them). compat-ci fails if the shim calls a method or reads a member that is not
+  on the list. Other Steam reads are L0 (§5.3), and `ui.openUrl` in Steam uses `steam://openurl/` at L0, not
+  the shim.
 
 ### 7.3 L3 points (quarantined, health-gated)
 
-- `shim-l3.js` is injected separately, only while `layers.l3` is on and a data pack matches the running build.
-  It adds the Quick Access tab, the game-page section (both in goal 1) and library context-menu entries. Each
-  point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test passes; a
-  failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this Steam build".
-  Theme tokens are not an L3 point in v1.1 (§3.2).
-- Data packs: `$prefix/share/bathysphere/l3/<clstamp>.json`, schema `bathysphere.l3-datapack/1`,
-  bundler-neutral: `{schema, steamui: {clstamp, bundler: "webpack"|"vite"}, symbols: {<name>: <locator>}}`;
-  `clstamp` is a string or a list of strings (one pack may serve several builds). Locators are data from a fixed
-  set of kinds (module export by export names, Vite scope variable, hashed class name); the resolver never
-  evaluates a string from a pack. Required symbols: `react`, `reactDom` (with `createPortal`), `focusable`,
-  `dialogButton`, `modalRoot`, `showModal`, `textField`, `appDetailsAnchor` (the game-page anchor class),
-  `qamTabs` (the Quick Access tab renderer). Optional symbols: `toggleField`, `sliderField`, `dropdown`,
-  `qamTitleClass`; if one is missing, the renderer draws that node from `focusable` plus host CSS and the
-  resolver self-test reports degraded, not failed. compat-ci builds packs from SteamTracking (beta) and from a
-  device's `steamui` folder (stable); they ship with hostd (covered by the release checksum). While
-  `developerMode` is on, hostd also loads packs from `data/l3/` (`bathys l3 add <file>`, trusted only); health
-  shows each pack's source. No pack for the running build → L3 `unavailable` ("no data pack for Steam build
-  <clstamp>").
+- `shim-l3.js` is injected separately, only while `layers.l3` is on and an anchor pack applies to the running
+  build (below). It adds the Quick Access tab, the game-page section (both in goal 1) and library context-menu
+  entries. Each point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test
+  passes; a failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this
+  Steam build". Theme tokens are not an L3 point in v1.1 (§3.2), and `themes` is not a health point.
+- Anchor packs: shim-l3 finds Steam's UI code through anchor packs: JSON documents of schema
+  `bathysphere.l3-anchors/1`, defined in packages/shim-l3/anchors/README.md and schema.json. shim-l3 and
+  compat-ci enforce the same rules. A release ships one pack per bundler era in
+  `$prefix/share/bathysphere/l3/`: `steamui-webpack.json` and `steamui-vite.json`. While `developerMode` is
+  on, hostd also reads packs from `data/l3/`. `bathys l3 add <file>` adds one, only while `developerMode` is
+  on: hostd's setting when hostd runs, else `state.json`; otherwise exit 4. It checks the file as hostd checks
+  an envelope (a regular file of at most 1 MiB; `schema`, `id`, `version`, `appliesTo`). It then copies it
+  atomically to `data/l3/<id>.json` (a hidden temporary file in that folder, fsynced, renamed over the
+  target), replacing a pack of the same id. hostd uses it from the next injection. In each directory hostd
+  reads at most 256 regular files named `*.json` (hidden files and symlinks are skipped), each at most 1 MiB,
+  and checks only the envelope: `schema`; `id` matching `^[a-z0-9][a-z0-9.-]{0,63}$`; an integer `version`
+  from 1 to 2^31; and `appliesTo`, an object with `bundler` (`webpack` or `vite`) and optional inclusive
+  `minClstamp` and `maxClstamp` (digit strings, `minClstamp` not above `maxClstamp`). A file that fails is
+  skipped and logged. hostd loads shim-l3 once per injection and passes every pack that applies to the running
+  client (the bundler from the shim's `hello`, the CLSTAMP read from Steam's `steamui/` files) as the boot
+  field `pack`, a list: developer packs first, then shipped packs, each group highest `version` first, at most
+  16. shim-l3 validates each pack fully, ignores those that fail, and uses the highest `version` of one pack
+  id, the first on a tie, so a developer pack of the same id and version replaces the shipped one. Packs of
+  more than one id make the resolver fail. The pack is chosen at that load and kept for the injection; a
+  changed pack takes effect at the next injection. With no applying pack, L3 is unavailable with the reason
+  `no anchor pack for <bundler> build <clstamp>`. Health `l3.dataPack` is `<id>@<version>` of the pack shim-l3
+  uses, and `l3.packSource` is `release` or `developer`. Each point needs the lookups in its
+  `points.<point>.lookups`; the pack's lookups are data from a fixed set of kinds, and the resolver never
+  evaluates a string from a pack. compat-ci and shim-l3 match lookups by the same rules. A `type: class`
+  export lookup matches a constructor that declares every listed member itself, as an own static or an own
+  member of its prototype. A subclass that only inherits those members is another class and does not match:
+  Steam's TextField module exports a subclass next to TextField. A live instance of the class may inherit
+  them.
+- On Vite builds, `reach: module` means the value is exported by a loaded chunk, or is the module returned by
+  an exported CommonJS wrapper (React, react-dom, react-dom/client). Page code cannot read a chunk's module
+  scope, and hostd reads no module scope for shim-l3 in v1.1 (`[[Scopes]]` reading is left to v1.2). A value
+  held only in module scope therefore needs `reach: live` and is met in the live page; the Vite pack does this
+  for the Quick Access renderers `qam.browserView` and `qam.embedded`. A required `reach: module` lookup that
+  shim-l3 can match only in the live page is still used, and the resolver then reports degraded (`<id> is
+  matched in the live page`).
+- shim-l3 draws a game-page section into its own React root, made with react-dom/client's `createRoot`. It
+  never renders into Steam's tree through portals. The pack lookup is `core.reactDomClient`: kind `export`,
+  reach `module`, an object with member `createRoot` and without `createPortal`. Steam's builds keep only
+  `createRoot` (`hydrateRoot` is removed at build time), so the lookup asks for nothing else.
+  `core.reactDomClient` is in `points.gamePageSection.lookups`, and a pack without it pauses the gamePage
+  point only.
 - Game-page slot: one host container before the visible page anchor, with one sub-slot per plugin and a
   per-sub-slot error boundary. A placeholder focus stop is drawn before the sandbox answers. The appid from the
   fiber must equal the route appid. No router or render patching, and no DOM mutation during Steam's render. The
   slot reattaches after a page rebuild within a 2 s grace and replays early presses within 2.5 s.
   `gamePage.opened` is emitted from the route. When content replaces a focused placeholder, focus moves to the
   first real stop in the next frame.
-- Self-tests: resolver (pack present; every required symbol resolves to a function or class; `GamepadButton`
-  values and `vgp_*` names match the contract), exactly one anchor within 3 s on a `/library/app/<id>` route,
-  appid match, nav-node capture (the captured node is an ancestor of the slot and, after mount, has a child
-  inside the slot), `elementFromPoint` at the slot centre hits the slot and does not cover Play; more than 3
-  failed reattaches in 30 s pauses the point; an error boundary trip pauses only that plugin's sub-slot.
+- Self-tests: resolver (an applying pack; every lookup a point needs resolves, live-only matches reported as
+  degraded; `GamepadButton` values and `vgp_*` names match the contract), exactly one anchor within 3 s on a
+  `/library/app/<id>` route, appid match, nav-node capture (the captured node is an ancestor of the slot and,
+  after mount, has a child inside the slot), `elementFromPoint` at the slot centre hits the slot and does not
+  cover Play; more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
+  plugin's sub-slot.
 - The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed, adds one tab per
   enabled `quickAccessTabs` contribution, renders the same tree as on L1, and restores the original on unmount.
   Its text fields are Steam's TextField so the on-screen keyboard works. A tab is open while Steam's Quick Access
@@ -1516,10 +1772,13 @@ decided separately (§7.2).
   selected, and `surface.open` when the tab is shown again.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
-  and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this
-  in Bathysphere Home" instead, and hostd never sends a secret field's `value` to the shim. A `setting` node for a
-  `when` toggle is drawn as "Change this in Bathysphere Home". Plugin names and icons on dialogs, modals and tabs
-  come from `pluginName` and `media.get`.
+  and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter
+  this in Bathysphere Home" instead, and hostd never sends a secret field's `value` to the shim. Delivered
+  `setting` nodes are drawn as their controls (a text setting opens Steam's TextField like a `textField`), and
+  a change is sent with `ui.setting`. A `setting` with `homeOnly` (a `when` toggle), or one without `control`,
+  is drawn as "Change this in Bathysphere Home". A `code` node's Copy button is drawn only after a device run
+  has shown that writing the clipboard works in SharedJSContext; until then shim-l3 draws `code` without it.
+  Plugin names and icons on dialogs, modals and tabs come from `pluginName` and `media.get`.
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -1531,33 +1790,52 @@ broker), web and remote clients (token and op access), Steam's JS realm and web 
 - Unix socket `hostd.sock` (HTTP/1.1; WebSocket upgrade at `/api/ws`): trusted local clients (CLI, overlay, Home).
   Peer credentials must match hostd's uid. Only these clients may answer consent prompts (`consent.answer`).
 - TCP `127.0.0.1:33771` (only while `web.enabled` or `remote.enabled`, §4) serves the web UI; the LAN port
-  `0.0.0.0:33772` (HTTPS, §8.5) serves paired phones. On TCP every request, static ones included, needs the
-  token (`Authorization: Bearer <token>`; on the LAN port a device token), `?token=` (first page load only) or
-  the `bathys_s` cookie (HttpOnly, SameSite=Strict, Path=/, Secure on the LAN port), which hostd sets on a request
-  to `/` that carried a valid token; else 403. `Host` must be `127.0.0.1:33771` on the loopback port, or an IP
-  literal of one of the device's interfaces with `:33772` on the LAN port (else 403). `Origin` must be absent or
-  equal the scheme and `Host` of that request (else 403). Every TCP response carries
-  `Cross-Origin-Resource-Policy: same-origin`. The token is never served over HTTP. No CORS headers are sent.
+  `0.0.0.0:33772` (HTTPS, §8.5) serves paired phones. There are no cookies: browsers send a 127.0.0.1 cookie
+  to every port, other uids' services included, so hostd sets none and a `Cookie` header is never a
+  credential. A credential is the token (`Authorization: Bearer <token>`; on the LAN port a device token),
+  `?token=<token>` on `GET /` only (the first page load), or, on the `/api/ws` upgrade, where browsers cannot
+  set headers, the WebSocket subprotocol `bathysphere.token.<token>` offered together with `bathysphere.v1`.
+  hostd then selects `bathysphere.v1`, so the token is never echoed; a token subprotocol without
+  `bathysphere.v1`, or more than one, → 403. `/plugin-assets/`, `/media/` and `/api/ws` need a credential
+  (else 403; on the LAN port an `/api/ws` without one is the unpaired session of §8.5). `/` and `/app/*` are
+  served without one, because the page and its code hold no data. A presented credential that is not valid, or
+  two that disagree, → 403 on every path. `Host` must be `127.0.0.1:<port>` on the loopback port, or an IP
+  literal of one of the device's interfaces with `:<port>` on the LAN port, `<port>` being the port that
+  listener bound (33771 and 33772) (else 403). `Origin` must be absent or equal the scheme and `Host` of that
+  request (else 403). Every TCP response carries `Cross-Origin-Resource-Policy: same-origin`. The token is
+  never served over HTTP. No CORS headers are sent.
+- TCP limits: at most 64 connections per listener; a TLS handshake must finish within 10 s; each request's
+  headers must arrive within 5 s, and a kept-alive connection idle for 5 s is closed. One peer may hold at
+  most 8 connections that have not yet made an authenticated request: on the loopback port a peer is the uid
+  that owns the far end of the connection in `/proc/net/tcp*` (an unknown owner counts as one peer), on the
+  LAN port the peer's address. A further connection is closed at accept, so other uids, which have no token,
+  cannot fill the listener.
 - Static (both sockets): `GET /` and `/app/*` → web UI; `GET /plugin-assets/<id>/<path>` → package assets
   (raster images re-encoded, §6.4); `GET /media/<id>?u=<URL>` → re-encoded images (§6.4; 404 unless allowed).
   `/` and `/app/*` carry `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
-  img-src 'self' blob:; media-src <the https origin of each @steam-media member>; connect-src 'self'; font-src
-  'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and
-  `X-Frame-Options: DENY`. The page keeps the token in sessionStorage and removes `?token=` from its URL with
-  `history.replaceState` before any other request. Assets and media carry `Content-Security-Policy: sandbox;
-  default-src 'none'`, `X-Content-Type-Options: nosniff`, allowlisted types only. The LAN port serves only `/`,
-  `/app/*`, `/plugin-assets/*`, `/media/*` and `/api/ws`.
+  img-src 'self' blob:; media-src blob: <the https origin of each @steam-media member>; connect-src 'self'
+  <the same origins>; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`. (DASH manifests and segments are fetched, and
+  MSE plays from `blob:` URLs.) The page keeps the token in sessionStorage (a paired phone's device token is
+  kept only when the user opts in to "Remember this phone", §8.5) and removes `?token=` from its URL with
+  `history.replaceState` before any request that could carry it. The web UI fetches `/plugin-assets/` and
+  `/media/` with `Authorization` and draws the bytes from `blob:` URLs (hence `img-src 'self' blob:`), which
+  it revokes when the renderer is destroyed. Assets and media carry `Content-Security-Policy: sandbox;
+  default-src 'none'`, `X-Content-Type-Options: nosniff`, allowlisted types only. The LAN port serves only
+  `/`, `/app/*`, `/plugin-assets/*`, `/media/*` and `/api/ws`.
 
 ### 8.2 WebSocket messages
-Request `{"id":1,"op":"plugins.list","p":{}}` → response `{"id":1,"ok":true,"v":...}` or `{"id":1,"ok":false,"e":{code,message}}`.
-Server push: `{"ev":"<name>","p":{...}}`. Ids are integers 0..2^53−1. Unknown op or invalid params → `EINVAL`;
-an op (or setting) the client may not use → `EPERM`.
+Request `{"id":1,"op":"plugins.list","p":{}}` → response `{"id":1,"ok":true,"v":...}` or
+`{"id":1,"ok":false,"e":{code,message}}`. Server push: `{"ev":"<name>","p":{...}}`. Ids are integers
+0..2^53−1. Unknown op or invalid params → `EINVAL`; an op (or setting) the client may not use → `EPERM`.
+`hello` must be a connection's first request (anything before it → `EPERM`), and the `client` kind it names
+grants no trust: trust comes only from the transport (§8.1).
 
 Ops:
 ```
 hello {client:"cli"|"overlay"|"home"|"web", version, homeAppid?} -> {hostVersion, api:"1.1.0", trusted:bool}
-health {} -> {layers, isolation, kernel, steam, gamescope, hardware, debugFlag, cdp, restartTracker, web, l3, safeMode}
-plugins.list {} -> [{id, name, version, enabled, state, robustness, source, contributes, permissions, granted, surfaces, lateReplies}]
+health {} -> {layers, isolation, kernel, steam, gamescope, hardware, debugFlag, cdp, restartTracker, web, l3, safeMode, focusAppid?, media?}
+plugins.list {} -> [{id, name, version, enabled, state, robustness, source, contributes, permissions, granted, surfaces, lateReplies, settings?, icon?, shimCallsSuspended?}]
 plugin.enable {id} -> {} ; plugin.disable {id} -> {} ; plugin.uninstall {id, purge?} -> {} ; plugin.rollback {id} -> {consent?}
 plugin.settings.get {id} -> {<key>: value} ; plugin.settings.set {id, key, value} -> {}
 plugin.logs {id, lines?} -> [{ts, level, msg}]
@@ -1569,7 +1847,8 @@ store.catalog {refresh?:bool} -> {plugins:[CatalogEntry], fetchedAt} ; store.sea
 surface.open {plugin, surface, id, ctx} -> {inst, tree} ; surface.close {plugin, surface, id, inst} -> {}
 ui.event {plugin, surface, id, inst, handler, value?} -> {}
 ui.setting {plugin, surface, id, inst, key, value} -> {}
-link.open {plugin, surface, id, inst, href} -> {opened}
+link.open {plugin, surface, id, inst, href} -> {opened} ; copy.done {plugin} -> {}
+
 dialog.answer {dialogId, value} -> {}
 command.run {plugin, id, ctx?} -> {} ; menu.run {plugin, id, ctx} -> {}
 settings.get {} -> {<key>: value} ; settings.set {key, value} -> {}
@@ -1586,9 +1865,13 @@ Access: trusted clients only: `consent.answer`, `consent.pending`, `steam.restar
 `settings.set` of the trusted keys (§4). Not for remote devices (`EPERM`): `remote.devices`, `install.start`,
 `plugin.uninstall`, `plugin.rollback`, `plugin.enable`, `update.apply`, `settings.set`. Unauthenticated, LAN
 port only, 10 attempts per minute: `remote.pair.complete` (after 5 wrong codes the pairing code is spent). Any
-authenticated client: the rest. `ui.event`, `ui.setting`, `link.open` and `surface.close` are accepted only from a
-connection that has that surface instance (or modal) open, and `dialog.answer` only from the connection that
-received that dialog (else `EPERM`). `homeAppid` in `hello` is accepted only from client `home`.
+authenticated client: the rest. `copy.done`: any authenticated client (not an unpaired LAN session), at most 4
+per connection in any 1 s (`ERATE`; a refused one does not count); `plugin` must be an installed plugin (else
+`EINVAL`). The 1 s window belongs to the connection and ends with it; a `copy.done` of a connection that has
+closed is not counted. hostd then refuses every plugin's `clipboard.write` for 60 s (§5.3); the plugin is not
+told. `ui.event`, `ui.setting`, `link.open` and `surface.close` are accepted only from a connection that has
+that surface instance (or modal) open, and `dialog.answer` only from the connection that received that dialog
+(else `EPERM`). `homeAppid` in `hello` is accepted only from client `home`.
 
 Result shapes:
 - `health`: `layers` `{l0, l1, l2, l3}` each `{state: "ok"|"degraded"|"off"|"unavailable", reason?}`;
@@ -1596,47 +1879,73 @@ Result shapes:
   `{landlockAbi: int|null, lsm: [string], userns: bool}`; `steam` `{running, build?, uptimeS?}` (`build` the
   CLSTAMP string); `gamescope` `{present, actionBinding}`; `hardware` `{steamosManager: "present"|"absent",
   interfaces: [{name, backend: "local"|"remote", owner?}], ppd: "present"|"absent"|"unauthorized", provider:
-  {busName, name, version, api, device, state, grants: "ok"|"partial"|"missing"}|null, daemons: [{name, present,
-  authenticated}], knobs: [{knob, backend, owner, lease?, coWriters: [string], overridden, lastReadBack?:
-  "ok"|"mismatch"}]}` (`owner` in `interfaces` the relaying remote's bus name; provider `state` and the knob
-  fields as `system.hardware.get`, §5.3, with `owner` the owning bus name and `lease` the holder's plugin id);
-  `debugFlag` `{present, owner: "bathysphere"|"decky"|"user"|"none"}`; `cdp` `{bind:
-  "loopback"|"any"|"foreign"|"closed"|"unknown", originCheck: bool|null, otherClients: [string], dropped: int}`
-  (`otherClients` from a host table of known CDP users detected by unit or process, e.g. `decky`);
-  `restartTracker` `{lines: int}`; `web` `{bound}`; `l3` `{dataPack: clstamp|null, packSource?:
-  "release"|"developer", bundler?, points: [{point, ok, reason?}]}`; `safeMode` bool.
-- `plugins.list` entry: `state` `"running"|"stopped"|"crashed"|"suspended"|"revoked"`; `robustness`
-  `"outsideSteam"|"stableApi"|"mayPause"`; `source` `"catalog"|"file"`; `contributes` the manifest's
-  (instructions included, each step with hostd's `runsCode` flag); `permissions` and `granted` name lists;
-  `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]`; `lateReplies` the count of
-  dropped late replies (§5.2).
+  {busName, name, version, api, device, state, grants: "ok"|"partial"|"missing"}|null, daemons: [{name,
+  present, authenticated}], knobs: [{knob, backend, owner, lease?, coWriters: [string], overridden,
+  lastReadBack?: "ok"|"mismatch"}]}` (`owner` in `interfaces` the relaying remote's bus name; provider
+  `busName` the provider's unique bus name; provider `state` and the knob fields as `system.hardware.get`,
+  §5.3, with `owner` the owning bus name and `lease` the holder's plugin id); `debugFlag` `{present, owner:
+  "bathysphere"|"decky"|"user"|"none"}`; `cdp` `{bind: "loopback"|"any"|"foreign"|"closed"|"unknown",
+  originCheck: bool|null, otherClients: [string], dropped: int}` (`otherClients` from a host table of known
+  CDP users detected by unit or process, e.g. `decky`); `restartTracker` `{lines: int}`; `web` `{bound}`; `l3`
+  `{dataPack: string|null, packSource?: "release"|"developer", bundler?, points: [{point, ok, reason?}]}`
+  (`dataPack` `<id>@<version>` of the anchor pack shim-l3 took, §7.1, so a developer pack whose envelope hostd
+  accepts but whose body shim-l3 refuses is never reported; only when a start that timed out turns out to have
+  run does hostd name the pack the envelopes select); `safeMode` bool; `hardware.warnings` [string] (at most 8
+  of at most 300 chars; absent when none; Home lists them); `focusAppid` the appid of the current focus ctx
+  (§5.2), absent when there is none; `media` `{state: "idle"|"running"|"unavailable", reason?, images, errors,
+  timeouts}`: `idle` before the first image and after the worker's idle stop, `running` while the media worker
+  runs, `unavailable` with `reason` when no worker is configured, it cannot be set up, or it is paused after
+  repeated crashes; `images` re-encoded images, `errors` refused or failed re-encodings (an input over 10 MiB
+  included), `timeouts` re-encodings that ran out of time, all since hostd started (cache hits are not
+  counted). A change of `focusAppid` or of `media.state` sends `health.changed`.
+- `plugins.list` entry: `state` `"running"|"stopped"|"crashed"|"suspended"|"revoked"` (`revoked` for a revoked
+  version whatever its sandbox does; otherwise the supervisor's state, `suspended` until the user enables the
+  plugin again, §4); `robustness` `"outsideSteam"|"stableApi"|"mayPause"`; `source` `"catalog"|"file"`;
+  `contributes` the manifest's (instructions included, each step with hostd's `runsCode` flag); `permissions`
+  and `granted` name lists; `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]`;
+  `lateReplies` the count of dropped late replies (§5.2); `settings` the installed manifest's `settings`
+  (absent when it has none; the settings form is generated from it); `icon` `/plugin-assets/<id>/<manifest
+  icon path>`, which serves the re-encoded manifest icon (absent without one); `shimCallsSuspended` true while
+  the crash breaker suspends the plugin's `steam.call` and `steam.store.get` (§4; absent otherwise;
+  `plugin.enable` on the enabled plugin lifts it). `bathys plugins settings <id>` lists a plugin's settings
+  from `plugins.list` `settings` and `plugin.settings.get` (a value the user never changed shows its
+  `default`). `bathys plugins settings <id> <key>` prints one value. `bathys plugins settings <id> <key>
+  <value>` sets one with `plugin.settings.set`, the typed value read by the setting's definition (toggle
+  `on`/`off`, slider a number, select and text the text itself) and checked by the same rule hostd applies.
 - `ConsentRequest` (install.start, update.apply and plugin.rollback result, consent.pending entry,
   consent.request push): `{consentId, plugin: {id, name, version, description, authors, icon?}, source:
-  "catalog"|"file", sha256?, robustness, permissions, network: [{host, reason?, when?}], media: {images, video,
-  groups: {<group>: [host]}}, events, background: bool, launchOptions: {vars: [{name, values}], args:
+  "catalog"|"file", sha256?, robustness, permissions, network: [{host, reason?, when?}], media: {images,
+  video, groups: {<group>: [host]}}, events, background: bool, launchOptions: {vars: [{name, values}], args:
   [string]}|null, homeRead, envRead, userUnits, systemRead, hardware: [{permission, lines: [string]}],
   instructions: [{id, title, admin, runsCode}], update?: {from, addedPermissions, changed: [field]},
-  replacesSource: bool}`; `icon` a hostd path that serves the re-encoded icon; `sha256` (of the `.bpk`) for local
-  packages; `hardware` (Phase H) has one entry per requested `system.performance`, `system.power.advanced`,
-  `system.battery`, `system.fan` or `system.profiles` permission, with host-written lines stating this device's
-  envelope from hostd's bounds table, or "Not available on this device" (§4 Consent); `changed` ⊆ `network`,
-  `media`, `events`, `background`, `launchOptions`, `homeRead`, `envRead`, `userUnits`, `systemRead`,
-  `instructions`; `replacesSource` is true when a local
-  package replaces a catalog-installed plugin or the reverse, and then `consent.answer` `keepData` (default false)
-  says whether the plugin keeps its data and openUrl approvals (§4).
+  replacesSource: bool}`; `icon` a hostd path that serves the re-encoded icon; `sha256` (of the `.bpk`) for
+  local packages; `hardware` (Phase H) has one entry per requested `system.performance`,
+  `system.power.advanced`, `system.battery`, `system.fan` or `system.profiles` permission, with host-written
+  lines stating this device's envelope from hostd's bounds table, or "Not available on this device" (§4
+  Consent); `changed` ⊆ `network`, `media`, `events`, `background`, `launchOptions`, `homeRead`, `envRead`,
+  `userUnits`, `systemRead`, `instructions`; `replacesSource` is true when a local package replaces a
+  catalog-installed plugin or the reverse, and then `consent.answer` `keepData` (default false) says whether
+  the plugin keeps its data, openUrl approvals, hardware confirms and hardware rules (§4).
 - `update.check`: `needsConsent` is true when the update adds a permission or changes a consent field (§4).
-  `update.apply`: when `needsConsent` is true, hostd creates a ConsentRequest, pushes it as `consent.request` and
-  returns it as `consent`; the update installs when it is accepted. `plugin.rollback` does the same when the
-  previous version's consent fields differ (§4).
-- `CatalogEntry`: §9.1. `store.search` returns matching entries in catalog order. `fetchedAt` Unix ms or `null`.
+  `update.apply`: when `needsConsent` is true, hostd creates a ConsentRequest, pushes it as `consent.request`
+  and returns it as `consent`; the update installs when it is accepted. `plugin.rollback` does the same when
+  the rollback target's consent fields differ (§4). `needsConsent` is advisory: `update.apply` decides again
+  against what is granted at that moment.
+- `CatalogEntry`: §9.1. `icon` names the catalog's TUF target; v1.1 serves no catalog icons, so clients draw a
+  generic icon until the plugin is installed (then `plugins.list` `icon`). `store.search` returns matching
+  entries in catalog order. `fetchedAt` Unix ms or `null`.
 - `surface.open`: `ctx` from the renderer is `{appid}` for game-page sections and `{}` otherwise; hostd builds
-  the full §5.2 ctx and opens or joins the surface instance (§5.2). The result `tree` is validated (an error card
-  if the plugin's tree was invalid). `surface.close` and `ui.event` for a modal use `surface: "modal"`, `id:
-  modalId` and no `inst`.
+  the full §5.2 ctx and opens or joins the surface instance (§5.2). The result `tree` is validated (an error
+  card if the plugin's tree was invalid). One connection shows at most 64 surface instances at a time: a
+  `surface.open` that would open or join a 65th → `EBUSY`. Opening an instance the connection already shows is
+  allowed. `surface.close` and `ui.event` for a modal use `surface: "modal"`, `id: modalId` and no `inst`.
 - `ui.event`: `handler` must be in the newest or previous delivered tree of that instance (§6.2); `value` per node
   type (`onToggle` bool, `onIndexChange` integer).
-- `ui.setting`: `key` must be in a `setting` node of the instance's delivered tree and `value` of that setting's
-  type (else `EINVAL`); hostd then applies it like `plugin.settings.set`. From shim-l3, a `when` toggle → `EPERM`.
+- `ui.setting`: `key` must be in a `setting` node of the instance's delivered tree and `value` of that
+  setting's type (else `EINVAL`). hostd then applies it like `plugin.settings.set`. After any change to a
+  setting, including `plugin.settings.set` from another client, hostd delivers again, with the new value, the
+  newest tree of every open instance and modal of that plugin whose tree shows the key (§6.2). From shim-l3, a
+  `when` toggle → `EPERM`.
 - `link.open`: `href` must be a link in the sanitised `doc` hostd delivered for that instance (else `EINVAL`);
   hostd then runs the `ui.openUrl` flow (§5.3) with this op as the user activation; result as `ui.openUrl`.
 - `doctor.run`: `consent` is `{<flag>: bool}` with the flags of the checklist's `consentFlags` (at least
@@ -1658,39 +1967,70 @@ Result shapes:
   pushes go only to the target renderer connection (§5.3); `consent.request` and `doctor.progress` only to trusted
   clients.
 
-Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, pluginName, title, body?}` (drawn with
-the plugin's name and icon), `plugins.changed {}`, `health.changed {}`, `consent.request {ConsentRequest}`,
+Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, pluginName, title, body?,
+durationMs}` (drawn with the plugin's name and icon; `durationMs` the plugin's `toasts.show` value
+(1,000–10,000), else 4,000), `plugins.changed {}`, `health.changed {}`, `consent.request {ConsentRequest}`,
 `overlay.visibility {shown}`, `dialog.open {dialogId, plugin, pluginName, kind:
-"confirm"|"details"|"openUrl"|"hardware", over?, title, body?, lines?, ok?, cancel?, destructive?, url?, domain?,
-confirm?, knob?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable domain,
-`confirm` whether it is a confirm, §5.3; `hardware` is a §4 hardware confirm with host-written text and `knob`,
-sent only to Home and overlay connections), `dialog.closed {dialogId}`, `modal.open {plugin, pluginName,
-modalId, surface, id, inst, tree}`, `modal.closed {plugin, modalId}`, `doctor.progress {runId, id, status}`,
-`hardware.changed {knob}` (Phase H: that knob's entry in the hardware.state result changed).
+"confirm"|"details"|"openUrl"|"hardware", over?, title, body?, lines?, ok?, cancel?, destructive?, url?,
+domain?, confirm?, knob?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable
+domain, `confirm` whether it is a confirm, §5.3; `hardware` is a §4 hardware confirm with host-written text
+and `knob`, sent only to Home and overlay connections), `dialog.closed {dialogId}`, `modal.open {plugin,
+pluginName, modalId, surface, id, inst, tree}`, `modal.closed {plugin, modalId}`, `doctor.progress {runId, id,
+status}`, `hardware.changed {knob}` (Phase H: that knob's entry in the hardware.state result changed),
+`consent.resolved {consentId, accepted:bool}` (sent when a pending consent request is answered, `accepted` true
+when the change was accepted and applied, or withdrawn: declined, replaced by a newer request for the same
+plugin, expired, its plugin uninstalled or revoked, `accepted` false; to trusted clients and to the connection
+whose `install.start`, `update.apply` or `plugin.rollback` created it). A host dialog that belongs to no
+plugin, such as the Steam restart confirm, is pushed as `dialog.open` with `plugin`
+`io.github.featherwolf.bathysphere` and `pluginName` `Bathysphere`; that id and every id under it are reserved
+(§3.2), so no installed plugin can share them.
 
 ### 8.3 Overlay and Home (bathys-overlay)
 Native egui app, two modes, both clients over the unix socket (`home` or `overlay`, trusted).
 - **Home** (`--mode home`) is the primary L1 surface in goal 1. It is a non-Steam shortcut: `bathys home add`
-  writes it to `shortcuts.vdf` only while Steam is not running (refused otherwise) and records its appid in
-  state and in the install manifest (§9.4); the user can instead add `$prefix/bin/bathys-home` in desktop Steam.
-  Steam starts it in an `app-steam-app*` scope; it talks only to hostd, never to steamos-manager or CDP. Home
-  accepts no command-line arguments other than `--mode home` and `--tester`, ignores any others, and reads no
-  `BATHYS_*` variable except `BATHYS_HOME` (tests).
+  (alias `install`) writes it to `shortcuts.vdf` of the first native Steam installation in the home folder,
+  else the Flatpak one, only while Steam is not running (otherwise it refuses with exit 4; Bathysphere never
+  restarts Steam for it). It first records `{shortcut: <appid>}` and the paths it creates in the install
+  manifest (§9.4). It writes `homeAppid` to `state.json` only while hostd is not running: while hostd runs,
+  `state.json` is hostd's, and hostd learns the appid from Home's `hello`, records it itself, and also
+  recognises Home's shortcut by its exe. `bathys home remove` (alias `uninstall`) mirrors this. While Steam is
+  not running, it removes the shortcut from every account of every Steam installation in the home folder,
+  native and Flatpak, or from the one `--account <id>` names (an id that no installation has is a usage
+  error). It removes the `{shortcut}` entry, and removes `homeAppid` from `state.json` only while hostd is not
+  running. With several accounts and no login record naming one, `home add` needs `--account <id>`. Before
+  Bathysphere first changes a user's `shortcuts.vdf`, it saves the file as it was next to it, as
+  `shortcuts.vdf.bathysphere-backup`. The backup is made once and never replaced. If anything already exists
+  at that path (a backup from an earlier change, a file Bathysphere did not make, or a symlink), no backup is
+  written and that entry is never followed or overwritten. The backup is created without following links: a
+  temporary file is hard-linked into place, which fails if the name exists. `shortcuts.vdf` itself is replaced
+  atomically. The installer records the backup in its install manifest only when the write reports that it
+  made one, and on uninstall removes it only if it is unchanged; the user can instead add
+  `$prefix/bin/bathys-home` in desktop Steam. Steam starts it in an `app-steam-app*` scope; it talks only to
+  hostd, never to steamos-manager or CDP. Home accepts no command-line arguments other than `--mode home` and
+  `--tester`, ignores any others, and reads no `BATHYS_*` variable except `BATHYS_HOME` (tests).
 - Home is no app: hostd identifies Home's shortcut (the recorded appid, the `homeAppid` Home reports in
   `hello`, or a shortcut whose exe is Home's binary) and never reports it in `steam.apps.current`,
-  `steam.apps.list`, `steam.apps.running`, `app.started`/`app.stopped` or any ctx. While Home has focus, the panel
-  and Quick Access tab ctx is the game that ran before Home, if it still runs, else absent.
-- **Overlay** (`--mode overlay`) has the same screens, is built, and has no default trigger (§8.4). Goal 1 does
-  not depend on it.
+  `steam.apps.list`, `steam.apps.running`, `app.started`/`app.stopped` or any ctx. Home has focus while
+  gamescope's focused app is Home's appid. While Home has focus, the panel and Quick Access tab ctx is the
+  game that ran before Home, if it still runs, else absent.
+- **Overlay** (`--mode overlay`) has the same screens, is built, and has no default trigger (§8.4). It accepts
+  `--start-hidden` (start unmapped) and `--overlay-slot steam|external` (default `steam`); hostd passes the
+  slot from its gamescope probe: `external` only when the gamescope version is older than 3.16.30.2 and the
+  root window is at most 1,200 px wide (those builds give the `STEAM_OVERLAY` slot only to a window wider than
+  1,200 px); `steam` otherwise, unknown version or width included. Without hostd it hides at once and exits
+  after 2 s (after 15 s when it never connected). Goal 1 does not depend on it.
 - Screens: plugin list (robustness label and live status), plugin page (its panels; game-page sections for the
   ctx appid, else a game picker; quick access tabs; commands; settings form generated from `settings`; its
-  Run-this-yourself cards; re-enabling `steam.call` after a crash-breaker trip), store (only when `catalogUrl` is
-  set), updates, host settings (layers with the debug-port notice and its warnings; web UI; remote pairing with
-  the certificate fingerprint; developer mode; Restart Steam under the §4 rule; "Restart Bathysphere in safe
-  mode"), Hardware (Phase H: the §4 knob table with Release, Take control, Move lease and Reset confirm, the
-  provider's state and removal card), health, consent prompts, host dialogs (hardware confirms included) and
-  modals, and the tester screens (`--tester`, §10.1). Draws UI
-  trees with the §6 rules; media in reduced form (§6.5).
+  Run-this-yourself cards; "Re-enable Steam functions" after a crash-breaker trip, §4), store (only when
+  `catalogUrl` is set), updates, host settings (layers with the debug-port notice and its warnings; web UI;
+  remote pairing with the certificate fingerprint; developer mode; Restart Steam under the §4 rule; "Restart
+  Bathysphere in safe mode"), Hardware (Phase H: the §4 knob table with Release, Take control, Move lease and
+  Reset confirm, the provider's state and removal card), health (with `health.hardware.warnings` and
+  `health.media`), consent prompts, host dialogs (hardware confirms included) and modals, and the tester
+  screens (`--tester`, §10.1: the device checks, and a Key test screen that lists every key and button press
+  and release Home receives while it is the focused app and shows the key to bind for the chord checks, for
+  the kits' key-echo checks). Bathysphere's own screens are in English in v1.1; plugins translate their own UI
+  (`i18n/`, §3.1). Draws UI trees with the §6 rules; media in reduced form (§6.5).
 - Run-this-yourself card: the instruction title; a red "Administrator command" banner when `admin`; each shown
   step's text, its command in a code block with a Copy button (and a second red "Downloads or runs code" banner
   when hostd flagged it, §3.2), its URL with a QR code, and its sha256; the fixed footer "Bathysphere never runs
@@ -1701,10 +2041,11 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   on-screen keyboard (to be confirmed by kit v1).
 - Rendering: GL with a required software fallback; no dependency on gamescope's WSI layer. Sizes and scale
   follow the gamescope root window in overlay mode (Deck 1280×800, OXP3 1920×1200) and the window in Home.
-- In overlay mode it sets on its X11 window: `STEAM_OVERLAY=1`, `STEAM_INPUT_FOCUS=1` while shown (0 when hidden),
-  `GAMESCOPE_EXTERNAL_OVERLAY` as fallback per probe. While shown it is full root width with `STEAM_INPUT_FOCUS=1`,
-  following gamescope's rule "width ≥ root width or STEAM_INPUT_FOCUS" (present in 3.16.30.2, 3.16.31 and
-  3.17.0). It is unmapped when hidden and hides itself on B from the root screen.
+- In overlay mode it sets on its X11 window: `STEAM_OVERLAY=1`, `STEAM_INPUT_FOCUS=1` while shown (0 when
+  hidden), `GAMESCOPE_EXTERNAL_OVERLAY` instead of `STEAM_OVERLAY` with `--overlay-slot external`. While shown
+  it is full root width with `STEAM_INPUT_FOCUS=1`, following gamescope's rule "width ≥ root width or
+  STEAM_INPUT_FOCUS" (present in 3.16.30.2, 3.16.31 and 3.17.0). It is unmapped when hidden and hides itself
+  on B from the root screen.
 
 ### 8.4 Chord trigger
 There is no default chord (`overlay.chord` is null). `overlay.chord` (trusted clients only, §4), when set, is a
@@ -1723,14 +2064,19 @@ triggers: `bathys overlay toggle` (bindable in Steam Input as a command), the Ho
 
 ### 8.5 Remote (phone) access
 Off by default. When on, hostd also listens on `0.0.0.0:33772` with HTTPS only (TLS 1.3; a self-signed P-256
-certificate created the first time remote is turned on, `state/remote-cert.pem` and `state/remote-key.pem` 0600;
-Home shows its SHA-256 fingerprint next to the pairing code). There is no plaintext listener. A device is
-accepted only after pairing: a trusted client shows a 6-digit code (`remote.pair.start`, digits with leading
-zeros, valid 2 minutes); after 5 wrong codes that code is spent. The phone sends it with `remote.pair.complete
-{code, deviceName}` (`deviceName` 1–64 chars); hostd issues a per-device token (stored hashed) and the code is
-spent. Device tokens expire after 30 days unused. Remote devices can never answer consent prompts, list paired
-devices or change host settings, and may not use the ops §8.2 denies them; `remote.revoke` is trusted-only. An
-openUrl approval given on a remote device covers only that call (§5.3).
+certificate created the first time remote is turned on, `state/remote-cert.pem` and `state/remote-key.pem`
+0600; Home shows its SHA-256 fingerprint next to the pairing code). There is no plaintext listener. A device
+is accepted only after pairing: a trusted client shows a 6-digit code (`remote.pair.start`, digits with
+leading zeros, valid 2 minutes); after 5 wrong codes that code is spent. The phone sends it with
+`remote.pair.complete {code, deviceName}` (`deviceName` 1–64 chars); hostd issues a per-device token (stored
+hashed: `state/remote-devices.json` keeps only its SHA-256) and the code is spent. On the LAN port `/` and
+`/app/*` are public, and a `/api/ws` session without a device token is unpaired: it may only send
+`remote.pair.complete`. At most 4 unpaired sessions are open at once, each closed after 2 minutes; the limit
+of 10 pairing attempts per minute counts across connections; at most 32 devices are paired. The web UI keeps a
+paired phone's device token in localStorage only when the user ticks "Remember this phone", else in
+sessionStorage. Device tokens expire after 30 days unused. Remote devices can never answer consent prompts,
+list paired devices or change host settings, and may not use the ops §8.2 denies them; `remote.revoke` is
+trusted-only. An openUrl approval given on a remote device covers only that call (§5.3).
 
 ## 9. Store and catalog
 
@@ -1742,17 +2088,20 @@ targets/index/revocations.json             {"revoked":[{"id","versions":"<semver
 targets/packages/<id>/<id>-<version>.bpk
 targets/icons/<id>.png
 ```
-`catalog.json`: `{"catalogVersion": 1, "plugins": [{id, name, description, authors, categories, icon?, versions:
-[{version, api, robustness, permissions, network, media?}]}]}`; `network` lists hostnames (object entries
-flattened to their `host`), `media` is the manifest's. Revocation ranges compare by semver precedence including
-pre-releases (`<1.2.1` also revokes `1.2.1-beta.1`; fail closed). `providers` entries (Phase H) name a Hw1
-provider by its `ProviderName` and a semver range of its `ProviderVersion` (§11.5); they only add refusals
-(§4 Revocation). The catalog never carries provider binaries, device profiles, steamos-manager files, udev or
-tmpfiles rules.
-Target custom metadata for a `.bpk`: `{id, version, api, permissions, network, robustness, layers, sourceCommit,
-review:{reportTarget, approvedBy, date}, rollout:{percent, since}}`. Roles: root 3-of-5 offline keys; targets and the
-`plugins` delegation signed in the release job after a maintainer's approval; snapshot and timestamp online keys,
-timestamp expires in 1 day. Clients pin `root.json` shipped with hostd and update it through TUF.
+`catalog.json`: `{"catalogVersion": 1, "plugins": [{id, name, description, authors, categories, icon?,
+versions: [{version, api, robustness, permissions, network, media?}]}]}`; `network` lists hostnames (object
+entries flattened to their `host`), `media` is the manifest's. Revocation ranges compare by semver precedence
+including pre-releases (`<1.2.1` also revokes `1.2.1-beta.1`; fail closed). `providers` entries (Phase H) name
+a Hw1 provider by its `ProviderName` and a semver range of its `ProviderVersion` (§11.5); they only add
+refusals (§4 Revocation). `revocations.json` is strict: unknown members and repeated member names refuse the
+file. `reason` is 1–300 chars. A provider `name` is a Hw1 `ProviderName` (the pattern in `schemas/hw1.xml`)
+and `versions` a semver range. `providers` may be absent (no provider revocations). The catalog never carries
+provider binaries, device profiles, steamos-manager files, udev or tmpfiles rules. Target custom metadata for
+a `.bpk`: `{id, version, api, permissions, network, robustness, layers, sourceCommit, review:{reportTarget,
+approvedBy, date}, rollout:{percent, since}}`; `reportTarget` names the review report's CI artifact, and
+catalog releases do not publish the reports themselves in v1.1. Roles: root 3-of-5 offline keys; targets and
+the `plugins` delegation signed in the release job after a maintainer's approval; snapshot and timestamp
+online keys, timestamp expires in 1 day. Clients pin `root.json` shipped with hostd and update it through TUF.
 
 ### 9.2 Client (bathys-store)
 Uses the `tough` crate. `refresh()` → verify and cache metadata in `state/tuf/`; `catalog()`; `download(id, version)` → bytes
@@ -1763,106 +2112,174 @@ from `rollout.installSeed`, `id` its UTF-8 bytes, `version` the canonical semver
 separators; `percent` ≥ 100 always offers, 0 never.
 
 ### 9.3 Submission pipeline (store-template/)
-PR to the catalog repo adds `submissions/<id>.json` `{id, source:{repo, commit}, build:{cmd?}}`. CI builds the package from source
-at that commit in a clean container (no network after `npm ci`), runs `tools/review` (deterministic checks + LLM review), uploads
-the report as a CI artifact. A maintainer reads the report and approves; the release job builds again, compares hashes, signs and
-publishes. Updates are reviewed as a diff against the last approved version. Public submissions open only when a second maintainer exists.
-Packages carry no build-time secrets. A value a plugin needs at run time comes from the user (`secrets`) or is public in
-source. Developer-mode local packages (§4) are not built by the catalog and may differ.
-tools/review repeats hostd's install checks for instructions (§3.2), also flags URLs without `sha256` in instructions,
-rejects `launchOptions` regexes that can match a character outside the §3.2 value set, and checks that every `when`
-names a toggle setting. Additions to `launch-vars.json` and `plugin-callable.json` are host changes, reviewed by a
-maintainer in this repository, never by the catalog pipeline.
+PR to the catalog repo adds `submissions/<id>.json` `{id, source:{repo, commit}, build:{cmd?}}`. CI builds the
+package from source at that commit in a clean container (no network after `npm ci`), runs `tools/review`
+(deterministic checks + LLM review), uploads the report as a CI artifact. A maintainer reads the report and
+approves; the release job builds again, compares hashes, signs and publishes. Updates are reviewed as a diff
+against the last approved version. Public submissions open only when a second maintainer exists. Packages
+carry no build-time secrets. A value a plugin needs at run time comes from the user (`secrets`) or is public
+in source. Developer-mode local packages (§4) are not built by the catalog and may differ. tools/review
+repeats hostd's install checks for instructions (§3.2), using bathys-proto built for wasm, which the pipeline
+builds from the same Bathysphere commit as tools/review. Without it, the review reports a high
+`manifest.proto-unavailable` finding and the package needs a maintainer. tools/review also flags URLs without
+`sha256` in instructions, rejects `launchOptions` regexes that can match a character outside the §3.2 value
+set, and checks that every `when` names a toggle setting. An LLM verdict of reject or needs-changes blocks
+publishing unless the approver sets `allow_findings` after reading the report. Additions to the
+launch-variable list (bathys-proto) and `plugin-callable.json` are host changes, reviewed by a maintainer in
+this repository, never by the catalog pipeline.
 
 ### 9.4 Goal-1 distribution
-Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets `developerMode`, then
-`bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere ships as a GitHub pre-release with
-`bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, bin/, share/, LICENSES/), `bathysphere-<ver>-src.tar.gz` (the
-exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`. Testers compare the checksum with a value sent over a separate
-channel. `install.sh` never uses sudo, writes only under `$HOME` and `$XDG_RUNTIME_DIR`, and records every path in the install
-manifest (§2) before creating it. hostd appends to the install manifest every path it creates outside its data, state, cache
-and run dirs: the debug flag (while `debugFlag.owner` is `bathysphere`) and the Home shortcut entry (`{shortcut: <appid>}`).
-`uninstall.sh` removes recorded files, then recorded directories only if they are empty (`rmdir`); it never follows symlinks,
-never recurses into a directory it did not create, and refuses entries outside `$HOME` and `$XDG_RUNTIME_DIR`. It also removes
-`$XDG_DATA_HOME/bathysphere`, `$XDG_STATE_HOME/bathysphere` and `$XDG_CACHE_HOME/bathysphere` (recursively, without following
-symlinks; kept with `--keep-data`), the debug flag when Bathysphere created it, and the Home shortcut while Steam is stopped;
-if Steam is running it prints how to remove the shortcut and exits 2. It never removes `~/bathysphere-reports/`.
-`bathys-verify-clean` checks the same list, the debug flag included, and reports kept data separately.
-The TUF catalog (§9.1–§9.3) is still built and tested in CI but is not required for goal 1.
+Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets
+`developerMode`, then `bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere
+ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, bin/, share/,
+LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
+Testers compare the checksum with a value sent over a separate channel. `install.sh` never uses sudo, writes
+only under `$HOME` and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating
+it. hostd appends to the install manifest (§2) every path it creates outside its data, state, cache and run
+dirs: the debug flag (while `debugFlag.owner` is `bathysphere`). It also appends the Home shortcut entry
+(`{shortcut: <appid>}`) when Home reports its appid in `hello` and no entry exists. `bathys home add` and
+`bathys home remove` record, before they write, what the write creates in a Steam folder that no entry records
+yet: a missing `userdata/`, `userdata/<account>/` or `config/` as `{dir}`; a missing `shortcuts.vdf` as
+`{file, removeIf: "empty-steam-shortcuts"}`; and the backup `shortcuts.vdf.bathysphere-backup` they make of an
+existing `shortcuts.vdf` as `{file, removeIf: "unchanged", sha256}` (the SHA-256 of the file copied). The
+backup entry is dropped again when the write made no backup because something was already at that path; that
+file is the user's and is never recorded. `bathys home add` also records `{shortcut: <appid>}`, and `bathys
+home remove` removes it. Paths are recorded as `install.sh` writes them (the Steam root through `$HOME` as
+given), and a path recorded in another spelling counts as recorded. `install.sh` records `shortcuts.vdf` and a
+missing `config/` for each account in advance, while hostd is still stopped; then it starts hostd and runs
+`bathys home add`. Only the temporary files of an interrupted write (`.shortcuts.vdf.bathys-tmp-*`) cannot be
+named in advance: uninstall removes them, and verify-clean reports them. When the release folder holds
+`SOURCE-NOTE` (a test build from a dirty tree), `install.sh` shows its first line, without control characters,
+before it installs anything. `uninstall.sh` reads the manifest with its own strict parser and removes recorded
+files (one with `removeIf` only while its rule holds), then recorded directories only if they are empty
+(`rmdir`); it never follows symlinks, never recurses into a directory it did not create, and refuses entries
+outside `$HOME` and `$XDG_RUNTIME_DIR`, except the debug flag in a Steam root that a home Steam path leads to
+(for example `~/.local/share/Steam` linked to an SD card, where hostd records the flag at the resolved path);
+`bathys doctor`'s install check (K1) accepts that entry too. It also removes `$XDG_DATA_HOME/bathysphere`,
+`$XDG_STATE_HOME/bathysphere` and `$XDG_CACHE_HOME/bathysphere` (recursively, without following symlinks; kept
+with `--keep-data`), the debug flag when Bathysphere created it, and the Home shortcut while Steam is stopped
+(with `bathys home remove`, from every account); if Steam is running it prints how to remove the shortcut and
+exits 2. It never removes `~/bathysphere-reports/`. `bathys-verify-clean` checks the same list, the debug flag
+included, and reports kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested in CI but is
+not required for goal 1.
 
 ## 10. Testing
-- Rust: `cargo test --workspace`. Device-only parts behind traits with fakes (steamos-manager via a zbus test server on a private
-  bus, including a relayed TdpLimit1 remote whose TdpLimitMin and TdpLimitMax are constant; gamescope atoms against Xvfb when
-  present; CDP against headless Chromium with a fake Steam page titled `SharedJSContext` on `https://steamloopback.host`,
-  a decoy page with the same title on another origin, a foreign 8080 listener and other CDP clients attached).
+- Rust: `cargo test --workspace`, after building `runtime.wasm` (`--profile release-wasm --target
+  wasm32-wasip1`) and `media.wasm` (`--release --target wasm32-wasip1`): the bathys-sandbox and hostd sandbox
+  tests fail without them. Device-only parts behind traits with fakes (steamos-manager via a zbus test server
+  on a private bus, including a relayed TdpLimit1 remote whose TdpLimitMin and TdpLimitMax are constant;
+  gamescope atoms against Xvfb when present; CDP against headless Chromium with a fake Steam page titled
+  `SharedJSContext` on `https://steamloopback.host`, a decoy page with the same title on another origin, a
+  foreign 8080 listener and other CDP clients attached).
+- CLI: `bathys` runs against the real hostd (`crates/bathys-hostd/tests/e2e_cli.rs`: a temporary
+  `BATHYS_HOME`, the real sandbox and `runtime.wasm`, hostd's 1 s consent input delay; status, health,
+  developer mode, `install --file` with pins and on a pseudo-terminal, a pending request answered with
+  `consent answer`, update, rollback with a digest pin, `plugins settings`, uninstall `--purge`, safe mode
+  across restarts and while hostd is stopped). It also runs against a fake hostd that checks every message
+  with bathys-proto (`crates/bathys-cli/tests/`), including the y/N and `--steps` prompts of `bathys doctor`
+  on a pseudo-terminal. In tests, the CLI's Steam detection reads a fake proc tree (`BATHYS_TEST_PROC_ROOT`),
+  so no test starts a process other programs could take for Steam. `installer/test/run.sh` runs every
+  installer case under bash and dash.
 - Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools`.
 - End-to-end (`tests/e2e/`): build runtime.wasm, start hostd with `BATHYS_HOME=tmp`, create a local TUF catalog with
   `bathys-catalog`, install an example plugin from it and one as a developer-mode local package, open its panel over the API,
   click, see the tree change; run the web UI in headless Chromium; run Home and the overlay under Xvfb and screenshot; inject
-  the shim into a fake Steam page over CDP (Runtime.addBinding transport) and mount L3 points from a test data pack.
-- Contract test: every method and store member in `plugin-callable.json` is in `contract.json` (methods), matches the §7.2
-  read-only name rule, has a valid §3.3 `permission`, and matches none of the never-list; the shim's `host-internal.json`
-  equals the §7.2 host-internal list. A CI check refuses `launch-vars.json` keys on the §3.2 denylist.
+  the shim into a fake Steam page over CDP (Runtime.addBinding transport) and mount L3 points from a test anchor pack.
+- Contract test: every method and store member in `plugin-callable.json` is in `contract.json` (methods),
+  matches the §7.2 read-only name rule, has a valid §3.3 `permission`, and matches none of the never-list; the
+  shim's `host-internal.json` equals the §7.2 host-internal list. A CI check refuses keys of bathys-proto's
+  launch-variable list on the §3.2 denylist.
 - Launch options: hostd's parser and rewriter against `schemas/fixtures/launch-options/`.
-- Hardware (Phase H): fakes for power-profiles-daemon, logind and the Hw1 provider on a private bus; lease, confirm,
-  rules-engine, read-back and override tests. `tools/hw-conformance/` runs a provider binary with `--sysfs-root <dir>`
-  and `--bus <address>` against fake sysfs trees that emulate kernel semantics (RAPL truncation and 0 W, MMIO writes
-  that succeed but do not take, EACCES locks, xe EINVAL outside [rpn, rp0] and EAGAIN, oxpec ranges, SoC-slider hex
-  and EINVAL, platform-profile enums) and checks: out-of-range and huge values; authorization (wrong uid, uid 0,
-  remote, inactive and greeter sessions); per-interface remote names claimed only while the knob works; read-back
-  failure; AC and resume re-assertion; drift stop after two overrides; lease release on disconnect; fan revert on
-  temperature, unreadable sensor, sleep, SIGTERM and watchdog; `ExecStopPost` safe state; `Busy` while a co-writer
-  runs; `MaxChargeLevel = -1` → 100; that the exported objects match `schemas/hw1.xml`. It fuzzes the provider's
-  D-Bus and TOML parsers; CI checks that every compiled bound is inside its kind's hard limits and cites a source,
-  and that every grant line names an allowed attribute. Nothing in it needs root: a uid-0 caller comes from an
-  unprivileged user namespace (`unshare`, `setpriv`) that also runs the private bus, and a wrong-uid caller from the
-  fake logind's session table. hostd talks only to providers that pass it at an `ApiVersion` hostd knows.
+- Hardware (Phase H): fakes for power-profiles-daemon, logind and the Hw1 provider on a private bus; lease,
+  confirm, rules-engine, read-back and override tests. `tools/hw-conformance/` runs a provider binary with
+  `--sysfs-root <dir>` and `--bus <address>` against fake sysfs trees that emulate kernel semantics (RAPL
+  truncation and 0 W, MMIO writes that succeed but do not take, EACCES locks, xe EINVAL outside [rpn, rp0] and
+  EAGAIN, oxpec ranges, SoC-slider hex and EINVAL, platform-profile enums) and checks: out-of-range and huge
+  values; authorization (wrong uid, uid 0, remote, inactive and greeter sessions); per-interface remote names
+  claimed only while the knob works; read-back failure; AC and resume re-assertion; drift stop after two
+  overrides; lease release on disconnect; fan revert on temperature, unreadable sensor, sleep, SIGTERM and
+  watchdog; `ExecStopPost` safe state; `Busy` while a co-writer runs; `MaxChargeLevel = -1` → 100; that the
+  exported objects match `schemas/hw1.xml`. It fuzzes the provider's D-Bus and TOML parsers; CI checks that
+  every compiled bound is inside its kind's hard limits and cites a source, and that every grant line names an
+  allowed attribute. Nothing in it needs root: a uid-0 caller comes from an unprivileged user namespace
+  (`unshare`, `setpriv`) that also runs the private bus, and a wrong-uid caller from the fake logind's session
+  table. hostd talks only to providers that pass it at an `ApiVersion` hostd knows. The fakes change the AC
+  state by rewriting the `online` attribute in place, as the kernel does.
 - Sandbox: `--selftest escape` covers every syscall of the §5.1 never-list and the fd closing; a test measures the RSS of
   an idle and a busy plugin against `MemoryMax`; media.wasm framing tests in `crates/bathys-media`.
 - Steam restart rule test against a fake tracker file, a fake `steam-launcher.service`, a fake Steam uptime and a fake
   running game; crash-breaker and safe-mode tests against a fake target that reloads after injection.
-- richText: the sanitiser and every renderer against `schemas/fixtures/richtext/` (`doc` shapes validated with
-  `schemas/richtext-doc.schema.json`); media.wasm fuzzed with malformed images (no trap escapes the sandbox, 2 s bound
-  holds, no state crosses images).
+- richText and delivered trees: the sanitiser and every renderer against `schemas/fixtures/richtext/` (`doc`
+  shapes validated with `schemas/richtext-doc.schema.json`), and `validate_delivered` and every renderer
+  against `schemas/fixtures/ui-trees/delivered/` and `delivered-invalid/` (§6.4); media.wasm fuzzed with
+  malformed images (no trap escapes the sandbox, 2 s bound holds, no state crosses images).
 - Device tests: the checklist (`schemas/tester-checklist.schema.json`, `bathys-tester-checklist/1`) is the source of truth. CI
   validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake.
 
 ### 10.1 Device probe kits and doctor report
-Three staged kits, each a profile filter over the checklist:
-- **Kit v0** (now, before any Bathysphere binary exists, about 10 minutes): `installer/kit/kit-v0.sh`, a read-only POSIX
-  sh script run as `bash kit-v0.sh`, with no binaries and no downloads. It is published with its SHA-256 next to the §9.4
-  `SHA256SUMS`; testers compare it with the value sent over a separate channel before running it. It reads os-release, uname,
-  `/sys/kernel/security/lsm`, the Landlock ABI (python3 ctypes, syscall 444), the userns sysctls, one bwrap run of
-  `/usr/bin/true`, the gamescope, `steam-launcher` and `steamos-manager` user units, the DISPLAY and
-  GAMESCOPE_WAYLAND_DISPLAY keys of `%t/gamescope-environment`, a `busctl --user introspect` of steamos-manager, the
-  8080 listener (`ss -ltn`), Decky presence and a bundler marker in `steamui`; for Phase H: logind `seat0` ActiveSession
-  and that session's User, Remote, Class, State and Type, and `User.Display`; `id`; xe `rpn/rpe/rpa/rp0_freq`;
-  platform-profile handler names; `intel_pstate/status` and `energy_performance_available_preferences`; `smt/control`;
-  SoC-slider parameters; `oxp_ec` presence; the modes and groups of the RAPL, xe, cpufreq, battery and fan files; a
-  `busctl --system introspect` of power-profiles-daemon; thermald, tuned and intel_lpmd unit states. It changes no
-  setting, restarts nothing and writes only its report.
-- **Kit v1** (after M1, about 30 minutes): install from the pre-release tarball (§9.4), Home shortcut and D-pad check,
-  "open Home while a game runs", the on-screen keyboard from a Home text field, sample plugins, `bathys doctor --profile v1` (the automatic subset), uninstall and `bathys-verify-clean`. No L2 or L3;
-  hardware writes only as read, set, read back and restore within 5 s. On the owner's device only: Hw1 provider checks
-  (grant file set, `RemoteInterfaces`, set, read back and restore within 5 s per knob, AC plug cycle, suspend and
-  resume).
+Three staged kits and an `overlay` profile, each a filter over the checklist:
+- **Kit v0** (now, before any Bathysphere binary exists, about 10 minutes):
+  `tools/device-probe/bathys-probe.sh`, a read-only POSIX sh script run as `bash bathys-probe.sh`, with no
+  binaries and no downloads. It is published with its SHA-256 next to the §9.4 `SHA256SUMS`; testers compare
+  it with the value sent over a separate channel before running it. It reads os-release, uname,
+  `/sys/kernel/security/lsm`, the Landlock ABI (python3 ctypes, syscall 444), the userns sysctls, one bwrap
+  run of `/usr/bin/true`, the gamescope, `steam-launcher` and `steamos-manager` user units, the DISPLAY and
+  GAMESCOPE_WAYLAND_DISPLAY keys of `%t/gamescope-environment`, a `busctl --user introspect` of
+  steamos-manager, the 8080 listener (`ss -ltn`), Decky presence and a bundler marker in `steamui`; for Phase
+  H: logind `seat0` ActiveSession and that session's User, Remote, Class, State and Type, and `User.Display`;
+  `id`; xe `rpn/rpe/rpa/rp0_freq`; platform-profile handler names; `intel_pstate/status` and
+  `energy_performance_available_preferences`; `smt/control`; SoC-slider parameters; `oxp_ec` presence; the
+  modes and groups of the RAPL, xe, cpufreq, battery and fan files; a `busctl --system introspect` of
+  power-profiles-daemon; thermald, tuned and intel_lpmd unit states. It changes no setting, restarts nothing
+  and writes only its report.
+- **Kit v1** (after M1, about 30 minutes): install from the pre-release tarball (§9.4), Home shortcut and
+  D-pad check, "open Home while a game runs", the on-screen keyboard from a Home text field, sample plugins,
+  `bathys doctor --profile v1` (the automatic subset), uninstall and `bathys-verify-clean`. Its automatic
+  checks include the plugin scope's `MemoryMax`: `bathys-sandbox --selftest alloc=<MemoryMax + 16 MiB>` under
+  a per-run token, in a scope with a plugin sandbox's limits and a linear-memory cap above them, passes when
+  the sandbox is killed or exits 5, and `IsolationReport.cgroup` is recorded. They also include the media
+  worker's time for a 1080p and a 4K JPEG under its scope (three timed requests each), the measurement the
+  §5.1 decode budget is set from. An automatic item that no probe of the kit covers yet is reported `skip`
+  with "not probed automatically in this kit". Key-echo checks use the Key test screen of Home's `--tester`
+  mode (§8.3); there is no separate key-echo app or shortcut. No L2 or L3, and nothing that needs the overlay:
+  the overlay's checks (its chord, input, gamescope's interactive-overlay rule, show/hide cycles, toasts, the
+  HUD, renderer cost) are the `overlay` profile, run once the overlay has a trigger (§8.4). Hardware writes
+  only as read, set, read back and restore within 5 s, in hostd's `doctor.run` (the doctor itself only reads).
+  On the owner's device only: Hw1 provider checks (grant file set, `RemoteInterfaces`, set, read back and
+  restore within 5 s per knob, AC plug cycle, suspend and resume).
 - **Kit v2** (after M3, opt-in, about 20 minutes): L2 and L3 checks (flag, injection next to other CDP clients, game-page
   slot, Quick Access tab, media), consent per item, at most 3 Steam restarts, each under the §4 restart rule; the
   debug flag is removed afterwards if the kit created it.
+- **Goal-1 sign-off**: kits v1 and v2 with the release tarball on the stock Deck and on the OXP3 (checklist
+  items `SO1`–`SO12`): every Home screen reached and left by D-pad; EnhancedGV (and OXP3Deck on the OXP3)
+  installed through its consent screen; remote images, rich text and @steam-media progressive and DASH
+  playback in Home; Home's resident memory; Copy, live sensors, and Restart Steam or Home's refusal; on the
+  OXP3 (owner) hostd's `e2e_daemon` test with the release's static hostd and the Hw1 provider checks; with L2
+  and L3 on, the Quick Access tab and game-page section and their fallback while paused, and the shim facts of
+  that Steam build. Then `uninstall.sh` and `bathys-verify-clean`. The owner reads one report by hand before
+  the friend sends one.
 - Never on a tester's device: the steamos-manager RootManager probe (owner's device only), EVIOCGRAB or hidraw access,
   a Vulkan layer, L3 crash or coexistence stress tests, account-wide chord changes, creating
   `~/.config/inhibit-short-session-tracker`.
 - Doctor report: `bathys doctor --report` (kit v0 in reduced form) writes
-  `~/bathysphere-reports/bathys-report-<kit version>-<profile>-<UTC time>-<6 hex>.tar.gz` (≤ 25 MiB) holding `report.json`
-  with schema id `bathys-doctor-report/1` (`schemas/doctor-report.schema.json`), plus `summary.txt`, `consent.json`, logs
-  and measurements. `report.json`: `{schema, kit: {version, commit}, tester: {profile, alias}, consent: {<flag>: bool},
-  device: {dmi: {vendor, product, board}, os: {id, versionId, buildId, variantId}, kernel, packages: {<name>: version},
-  steam: {clientBuild, bundler}, decky: bool, display: {width, height}}, runs: [{id, mode}], results: [{id, run, status,
-  expected, observed, data, ms}], answers: [{step, answer, note, at}], measurements: [{id, file, p50, p95, p99, unit}]}`;
-  `status` ∈ `pass`, `fail`, `warn`, `skip`, `na`, `error`, `excluded`. The archive never contains a SteamID64, account or
-  persona names, the user name (paths become `~`), the hostname, machine-id, boot id, serials, UUIDs, MAC or IP addresses
-  other than 127.0.0.1 and 0.0.0.0, game names or appids (unless the tester turns on `includeGameNames`), tokens, or a
-  screenshot the tester did not approve. Nothing is uploaded; the tester sends it by hand over a private channel.
+  `~/bathysphere-reports/bathys-report-<kit version>-<profile>-<UTC time>-<6 hex>.tar.gz` (≤ 25 MiB) holding
+  `report.json` with schema id `bathys-doctor-report/1` (`schemas/doctor-report.schema.json`), plus
+  `summary.txt`, `consent.json`, logs and measurements. `report.json`: `{schema, kit: {version, commit},
+  tester: {profile, alias}, consent: {<flag>: bool}, device: {dmi: {vendor, product, board}, os: {id,
+  versionId, buildId, variantId}, kernel, packages: {<name>: version}, steam: {clientBuild, bundler}, decky:
+  bool, display: {width, height}}, runs: [{id, mode}], results: [{id, run, status, expected, observed, data,
+  ms}], answers: [{step, answer, note, at}], measurements: [{id, file, p50, p95, p99, unit}]}`; `status` ∈
+  `pass`, `fail`, `warn`, `skip`, `na`, `error`, `excluded`. An item whose question has no answer on this
+  system is `na` with the reason (for example the logind check where there is no system bus or no logind).
+  `kit.commit` is the first 12 hex digits of the source commit the binaries were built from (`null` for kit v0
+  or a build without one); the privacy pass leaves it as it is. The archive never contains a SteamID64,
+  account or persona names, the user name (paths become `~`), the hostname, machine-id, boot id, serials,
+  UUIDs, MAC or IP addresses other than 127.0.0.1 and 0.0.0.0 (a dotted four-part number counts as a version,
+  not an IPv4 address, when its key is `version`, `versionId`, `buildId`, `clientBuild` or `kernel` or it is a
+  value under `device.packages`, and in a text file when the label before the line's first colon ends in one
+  of those words; a number in 10/8, 100.64/10, 169.254/16, 172.16/12 or 192.168/16 is always redacted), game
+  names or appids (unless the tester turns on `includeGameNames`), tokens, or a screenshot the tester did not
+  approve. Nothing is uploaded; the tester sends it by hand over a private channel.
 
 ## 11. Hardware (Phase H)
 
@@ -1902,12 +2319,13 @@ hostd re-resolves backends at start, on every `NameOwnerChanged` of a backend na
 introspects and never caches values. An absent backend → `ENOTSUP` with a health reason ("provider not installed",
 "power-profiles-daemon owns EPP", "kernel 7.4 needed", "unrecognised provider"). A knob steamos-manager serves locally is
 never routed to a provider. hostd's calls:
-- steamos-manager, session bus, `/com/steampowered/SteamOSManager1`: get and set `TdpLimit1.TdpLimit` (`TdpLimitMin` and
-  `TdpLimitMax` read), `GpuPerformanceLevel1.GpuPerformanceLevel` then `ManualGpuClock`, `GpuPowerProfile1.GpuPowerProfile`,
-  `PerformanceProfile1.PerformanceProfile`, `BatteryChargeLimit1.MaxChargeLevel` (−1 only on a Steam Deck),
-  `CpuBoost1.CpuBoostState`, `CpuScaling1.CpuScalingGovernor`, `FanControl1.FanControlState`; read only
-  `RemoteInterface1.RemoteInterfaces` and `Manager2.DeviceModel`. Its setters return before they write, so hostd polls
-  the property for up to 1 s and never retries in a loop.
+- steamos-manager, session bus, `/com/steampowered/SteamOSManager1`: get and set `TdpLimit1.TdpLimit`
+  (`TdpLimitMin` and `TdpLimitMax` read), `GpuPerformanceLevel1.GpuPerformanceLevel` then `ManualGpuClock`,
+  `GpuPowerProfile1.GpuPowerProfile`, `PerformanceProfile1.PerformanceProfile`,
+  `BatteryChargeLimit1.MaxChargeLevel` (−1 only on a Steam Deck), `CpuBoost1.CpuBoostState`,
+  `CpuScaling1.CpuScalingGovernor`, `FanControl1.FanControlState` (whose default mode is `os`); read only
+  `RemoteInterface1.RemoteInterfaces` and `Manager2.DeviceModel`. Its setters return before they write, so
+  hostd polls the property for up to 1 s and never retries in a loop.
 - power-profiles-daemon or tuned-ppd, system bus, `org.freedesktop.UPower.PowerProfiles`: read `ActiveProfile`,
   `Profiles`, `PerformanceDegraded` and `ActiveProfileHolds`; `HoldProfile(s profile, s reason, s application_id) → u`
   and `ReleaseProfile(u)`. Holds end when hostd's bus name vanishes. hostd never sets `ActiveProfile` for a plugin.
@@ -1915,10 +2333,13 @@ never routed to a provider. hostd's calls:
 - the Hw1 provider: §11.5.
 
 hostd calls no other hardware or privileged interface: never steamos-manager's system-bus API, `Storage1`,
-`FactoryReset1`, `UpdateBios1`, `UpdateDock1`, `SessionManagement1` or `Wifi*`, never PowerStation, hhd, asusd, LACT,
-scx_loader, intel_lpmd, PackageKit or the systemd system manager; it never writes sysfs and never proxies D-Bus or
-sysfs generically. Co-writers come from the §5.3 conflict table; health reports PowerStation and hhd as daemons that
-accept unauthenticated writes.
+`FactoryReset1`, `UpdateBios1`, `UpdateDock1`, `SessionManagement1` or `Wifi*`, never PowerStation, hhd,
+asusd, LACT, scx_loader, intel_lpmd, PackageKit or the systemd system manager; it never writes sysfs and never
+proxies D-Bus or sysfs generically. Co-writers come from the §5.3 conflict table; health reports PowerStation
+and hhd as daemons that accept unauthenticated writes. A co-writer of a knob removes that knob (it is
+unavailable with the co-writer named) and makes the provider release the knob's remote name. A knob a
+steamos-manager remote serves has the backend `steamos-manager-remote:<bus name>`, or
+`steamos-manager-remote:unknown.remote` when steamos-manager does not name the remote.
 
 ### 11.3 Bounds
 - Hard limits, compiled per knob kind in the provider and in hostd: RAPL 3,000–60,000 mW and at least one power
@@ -1979,6 +2400,8 @@ state is in properties. Every setter, `Release`, `TakeControl` and `Sample` is a
 | `io.github.featherwolf.Bathysphere.Hw1.Error.Disabled` | `ENOTSUP` | the provider's kill switch exists |
 | any other error | `EINTERNAL` | |
 
+Error names for a call with the wrong signature are not part of the contract (hostd maps them as any other error). A remote property set made through steamos-manager (§11.6) fails with the standard `org.freedesktop.DBus.Error.*` names above where one applies, and otherwise with `org.freedesktop.DBus.Error.Failed` and the message `<Hw1 error name>: <message>`, which hostd maps by that name.
+
 ### 11.6 steamos-manager remotes
 A provider fills only gaps. For each remote it serves it claims `io.github.featherwolf.Bathysphere.Hw1.<Interface>` only
 while that knob works, with one `remotes.d` section per interface pointing at
@@ -2007,23 +2430,28 @@ A provider hostd recognises:
   Class `user` and State `active`, checked on every call and never cached; never trusts PIDs, executable paths or
   cgroups for authorization; commits at most 2 writes/s per knob (bursts are coalesced to the newest value) and
   answers at most 20 calls/s per sender;
-- exports nothing without an exact DMI match; has no generic mode;
-- resolves paths by name once, writes with `O_NOFOLLOW` once in ASCII and reads back (RAPL 250 mW, GPU 25 MHz, caps
-  100 MHz, fan duty 2, others exact; a mismatch is `NotApplied`, with no rollback because every accepted value is
-  safe);
-- writes both RAPL package zones (MMIO before MSR), PL2 before PL1 when raising and PL1 before PL2 when lowering, keeps
-  PL2 ≥ PL1 against the values the zone reports, not the values written (firmware can accept a write without taking
-  it: PL1 is raised only up to the zone's observed PL2, PL2 is lowered only down to its observed PL1, and each zone is
-  checked after its writes; a step that would leave PL1 above PL2 is `NotApplied`); derives no bound from register
-  values (with no TDP set, a boost derived from a register PL1 above the boost envelope is `NotApplied`
-  `tdp=<observed W>`), and never writes PL4, `time_window_*`, `enabled`, other zones, the media GT, `scaling_min_freq`,
-  `no_turbo`, `intel_pstate/status`, SMT or CPU-online files, debugfs, efivarfs, `/dev/port`, `/dev/mem`, MSR, SMU,
-  `acpi_call` or PCI;
+- exports nothing without an exact DMI match; has no generic mode; its unit checks the exact four-field DMI
+  match (`ExecCondition`) before any grant is applied;
+- resolves paths by name once, writes with `O_NOFOLLOW` once in ASCII and reads back (RAPL 250 mW, GPU 25 MHz,
+  caps 100 MHz, fan duty ±2, others exact; a mismatch is `NotApplied`, with no rollback because every accepted
+  value is safe); where the fan's enable value does not tell modes apart, it reads the mode from the duty
+  (oxpec reports `pwm1_enable` 0 only at a fan speed of exactly 255, so full speed is `pwm1` ≥ 253 in manual
+  mode);
+- writes both RAPL package zones (the lowest-numbered `package-*` zone of each type, MMIO before MSR), PL2
+  before PL1 when raising and PL1 before PL2 when lowering, keeps PL2 ≥ PL1 against the values the zone
+  reports, not the values written (firmware can accept a write without taking it: PL1 is raised only up to the
+  zone's observed PL2, PL2 is lowered only down to its observed PL1, and each zone is checked after its
+  writes; a step that would leave PL1 above PL2 is `NotApplied`); derives no bound from register values (with
+  no TDP set, a boost derived from a register PL1 above the boost envelope is `NotApplied` `tdp=<observed
+  W>`), and never writes PL4, `time_window_*`, `enabled`, other zones, the media GT, `scaling_min_freq`,
+  `no_turbo`, `intel_pstate/status`, SMT or CPU-online files, debugfs, efivarfs, `/dev/port`, `/dev/mem`, MSR,
+  SMU, `acpi_call` or PCI;
 - returns `Busy` instead of writing a knob power-profiles-daemon, tuned, hhd or PowerStation also writes, and never
   fights a lower value from thermald (it attributes the override);
-- re-asserts held targets after AC changes (2 s debounce, 20 s grace) and resume (+3 s, verified at +10 s) and, outside
-  those windows, stops after two consecutive mismatches with `overridden` until `TakeControl` or a new set from the
-  lease holder;
+- polls AC from the power supply's `online` attribute at least every 2 s; re-asserts held targets after AC
+  changes (2 s debounce, 20 s grace) and resume (+3 s, verified at +10 s) and, except for GPU limits, which
+  are not drift-polled, outside those windows, stops after two consecutive mismatches with `overridden` until
+  `TakeControl` or a new set from the lease holder;
 - ties non-default fan and charge-behaviour states to the caller's bus name; returns the fan to its default on ≥ 90 °C
   or an unreadable package sensor (checked every 1 s; `quiet` then refused for 600 s) and on sleep (holding a logind
   delay inhibitor while non-default; between `PrepareForSleep(true)` and `(false)` only the default fan mode is
@@ -2037,8 +2465,8 @@ A provider hostd recognises:
   (one at a time, or equivalent) and never hold the lock the safety task needs while reading slow EC-backed files;
 - persists only a charge threshold at or above its minimum; everything else is volatile or lease-bound;
 - writes one journal line per write (uid, knob, old value, new value, read-back);
-- has no network, exec, home access, fetched data or self-update; honours `/etc/<provider>/disabled` (setters return
-  `Disabled`; it restores safe state and exits);
+- has no network, exec, home access, fetched data or self-update; honours `/etc/<provider>/disabled` (setters
+  return `Disabled`; it restores safe state and exits); SIGTERM and the kill switch restore every leased knob;
 - publishes `ProviderName`, `ProviderVersion` and `ApiVersion`; passes `tools/hw-conformance` (§10).
 
 Kernel grants. Device-class files are granted by a udev rule that matches the exact DMI board vendor and name on
@@ -2089,38 +2517,47 @@ instructions cards only.
   "no control characters" defined by General_Category (Cc, Cf, Zl, Zp, Co, Cs, Cn) and the strings it covers;
   launch-option values and instruction commands and URLs printable ASCII; lone-surrogate rule; goal-1 and Phase A/B/H
   definitions. Host API version 1.1.0.
-- §0: L1 is Home first (overlay built without a trigger, web UI bound only when enabled); L2 over CDP; L3 data packs;
-  themes are no longer an L3 point; the in-game goal-1 surface is the L3 Quick Access tab.
-- §1: `bathys-media`, `bathys-doctor`, `installer/kit/`; `launch-vars.json` and `plugin-callable.json` in
-  `bathys-steam`, compiled into hostd; the shim's `host-internal.json`; MSRV from `rust-version` (1.85); new No-root
+- §0: L1 is Home first (overlay built without a trigger, web UI bound only when enabled); L2 over CDP; L3
+  anchor packs; themes are no longer an L3 point; the in-game goal-1 surface is the L3 Quick Access tab.
+- §1: `bathys-media`, `bathys-doctor`, `tools/device-probe/`; `plugin-callable.json` in `bathys-steam` (empty
+  in v1.1), compiled into hostd, and the launch-variable list in bathys-proto; bathys-proto and bathys-runtime
+  MIT; the shim's `host-internal.json`; MSRV from `rust-version` (1.97, with a pinned toolchain); new No-root
   rule with `mkdtemp`-only `/tmp` paths; schema `$id` base `Featherwolf`; spec formats read by tests.
-- §2: TCP only for the web UI and only while enabled, LAN port HTTPS only; install manifest (hostd-recorded paths
-  included), reserved names, secrets key, media module, media groups, L3 data packs and developer packs, media cache,
-  reports; capped logs, `runs.json`, `safe-mode`, LAN certificate; systemd unit text with a start limit; only
-  `DISPLAY`, `GAMESCOPE_WAYLAND_DISPLAY` and `XAUTHORITY` taken from gamescope-environment; musl binaries except the
+- §2: TCP only for the web UI and only while enabled, LAN port HTTPS only; install manifest (its three forms,
+  entries and `removeIf` rules `empty-steam-shortcuts` and `unchanged`, the writers' `flock`; hostd- and
+  CLI-recorded paths included), reserved names, secrets key, media module, media groups, L3 anchor packs and
+  developer packs, the `state.json` keys and `remote-devices.json`, `data/plugins/<id>/previous` and
+  `.version-<v>.json`, the gamescope environment row, media cache, reports; capped logs, `runs.json`,
+  `safe-mode`, LAN certificate; systemd unit text with a start limit; only `DISPLAY`,
+  `GAMESCOPE_WAYLAND_DISPLAY` and `XAUTHORITY` taken from gamescope-environment; musl binaries except the
   glibc `bathys-overlay`; `BATHYS_HOME` layout `data/`, `state/`, `run/`, `cache/`, `reports/`.
 - §3.1: the runtime loads manifest `main` (default `main.js`); no ReShade `fx` assets.
-- §3.2: example fixed (adds the `network` permission it needed), extended, and without `themes`; validation spelled
-  out (proto's stricter rules adopted; `bathys-plugin validate` runs the proto validator as wasm); new fields
-  `network` objects with `reason`/`when`, `media` with `@steam-media` (non-group media hosts need `network` and
-  count toward its 16), `events`, `launchOptions` (names from the host allowlist `launch-vars.json` with a CI
-  denylist; `values` full-match with a compile size limit), `homeRead` (wider denylist and a name rule), `envRead`
-  (wider secret-name rules), `userUnits`, `contributes.instructions` (up to 24; printable-ASCII commands; hostd's
-  shell-word admin check and "Downloads or runs code" flag); `contributes.themes` refused; reserved plugin names;
-  consent fields listed, `contributes.background` among them.
+- §3.2: example fixed (adds the `network` permission it needed), extended, and without `themes`; validation
+  spelled out (proto's stricter rules adopted; `bathys-plugin validate` runs the proto validator as wasm); new
+  fields `network` objects with `reason`/`when`, `media` with `@steam-media` (non-group media hosts need
+  `network` and count toward its 16), `events`, `launchOptions` (names from the host allowlist, bathys-proto's
+  launch-variable list, with a CI denylist; `values` full-match with a compile size limit), `homeRead` (wider
+  denylist and a name rule), `envRead` (wider secret-name rules), `userUnits`, `contributes.instructions` (up
+  to 24; printable-ASCII commands; hostd's shell-word admin check and "Downloads or runs code" flag);
+  `contributes.themes` refused; reserved plugin names; consent fields listed, `contributes.background` among
+  them.
 - §3.3: twelve new permissions (four of them Phase H); `system.performance` gains `cpuBoost` and `power.conflicts`; `steam.shim` limited to
   the plugin-callable allowlist with per-entry permissions (B2); always-allowed methods listed explicitly
   (`events.subscribe` included); per-permission base layer; L2 declared for `gamePage.opened` and with L3;
   `steam.apps.read`/`steam.user.read` served from L0; plain-words notes for launch-option and shortcut reads,
   user-initiated `clipboard.write`, `ui.openUrl` and `steam.apps.launch`; rate notes; not-in-v1.1 list.
 - §3.4: JSON robustness values; paused L3 surfaces stay on L1.
-- §4: lazy start only for manifest events (B5); timers do not keep a sandbox alive; rollback rules; broker logging
-  restricted; consent prompt contents (background, plain-words read lines, "Can contact these servers"), update
-  rule, local packages always prompted with SHA-256 and a data choice, prompt focus and input delay, CLI escaping;
-  openUrl sheet and debug-port notice; safe mode by CLI, Home, chord or hostd crash loop; CDP listener ownership
-  and origin check; crash breaker; Steam restart rule (B7) with the running-game condition; overlay without
-  trigger; `web.enabled`; `overlay.chord` default null and trusted-only; `developerMode` and `catalogUrl`
-  trusted-only; `developerMode` no longer relaxes isolation; `layers.l3` requires `layers.l2`; install seed encoding.
+- §4: lazy start only for manifest events (B5); timers do not keep a sandbox alive; rollback rules; broker
+  logging restricted; consent prompt contents (background, plain-words read lines, "Can contact these
+  servers"), update rule, local packages always prompted with SHA-256 and a data choice, prompt focus and
+  input delay, CLI escaping; openUrl sheet and debug-port notice; safe mode by CLI (also while hostd is
+  stopped), Home or hostd crash loop (no overlay chord); CDP listener ownership and origin check; crash
+  breaker; Steam restart rule (B7) with the running-game condition; overlay without trigger; `web.enabled`;
+  `overlay.chord` default null and trusted-only; `developerMode` and `catalogUrl` trusted-only;
+  `developerMode` no longer relaxes isolation; `layers.l3` requires `layers.l2`; install seed encoding;
+  unattended CLI consent with `--yes`, the exact permission list and a mandatory digest or SHA-256 pin (the
+  consent digest); hostd's `EBUSY` for an accept inside the input delay; `bathys consent list|answer|decline`,
+  `bathys steam restart`, `bathys plugins settings`, `bathys l3 add`.
 - §5.1: isolation probes; inherited fds closed; fixed seccomp never-list (io_uring, sockets, signals to others,
   pidfd, TIOCSTI, mount API, …) checked by the selftest; Landlock required whenever present and always for NoBwrap;
   per-sandbox cgroup scope (`MemoryMax` = memory limit + 64M, `CPUWeight`/`IOWeight` 20); IsolationReport `cgroup`
@@ -2158,28 +2595,33 @@ instructions cards only.
   every image-rule prop, 960 KiB richText trees, 2 MiB delivered trees, occurrence-counted handlers, root depth 1);
   every plugin raster image re-encoded, `data-sha256:` references, fetch concurrency; the richText `doc` shape and
   schema; links through `link.open`; renderer fallbacks; X/Y actions and host-reserved buttons; icon list.
-- §7: route watch seam; contract is not a safety list; CDP-only transport with binding, nonce and framing (B8),
-  target matching by type, title and origin, binding removal and drop throttling, shim acceptance rules, typed
-  `arity`, `point` values, `media.get` for assets and data references, `plugin.instructions`, `shim.internal`,
-  Steam build from disk; plugin-callable allowlist with per-entry permissions enforced by hostd, wider never-list and
-  the host-internal list (B2); L3 data packs (several builds, optional symbols, developer packs), slot rules,
-  self-tests, chain-safe Quick Access tab and its open state, secret fields and `when` settings kept off L3.
-- §8: threat model; TCP auth on every request (cookie, Host and Origin checks, CORP), web UI CSP and headers; `/media`
-  endpoint; ops `dialog.answer`, `steam.restart`, `safemode.set`, `remote.pair.complete`, `ui.setting`, `link.open`,
-  `doctor.*`; `inst` in surface ops; `update.apply` and `plugin.rollback` return consent; `shim` client kind removed;
-  access table (local installs and rollback trusted-only, remote limits, connection-bound answers); every result
-  shape (ConsentRequest with `source`, `sha256`, `background`, `replacesSource`; doctor shapes); pushes for dialogs
-  (with `pluginName` and `over`), modals and doctor; Home as the primary goal-1 surface, never an app, with fixed
-  arguments; Run-this-yourself card with step selection and the second banner; on-screen keyboard mechanism;
-  overlay sizing rules; no default chord, chord format and key constraints; InputPlumber not changed (§8.4); remote access
-  HTTPS only with certificate fingerprint, spent codes and expiring tokens.
-- §9: `catalog.json` shape; precedence-based revocation ranges; rollout seed encoding; full target-metadata check; no
-  build-time secrets; review repeats hostd's instruction checks; host allowlists reviewed in this repository;
-  goal-1 distribution (§9.4) with hostd-recorded paths, empty-only `rmdir`, data removal and `--keep-data`.
-- §10: contract test (per-entry permissions, host-internal list), launch-vars denylist check, launch-option
-  fixtures, selftest and memory tests, CDP decoy and foreign-listener fakes, restart-rule, crash-breaker, richText
-  and media tests; device checklist and doctor report schemas; probe kits v0 (published with its SHA-256), v1
-  (Home-in-game and keyboard checks), v2.
+- §7: route watch seam; contract is not a safety list; CDP-only transport with binding, nonce and framing
+  (B8), target matching by type, title and origin, binding removal and drop throttling, shim acceptance rules,
+  typed `arity`, `point` values, `media.get` for assets and data references, `plugin.instructions`,
+  `shim.internal`, Steam build from disk; plugin-callable allowlist with per-entry permissions enforced by
+  hostd, wider never-list and the host-internal list (B2); L3 anchor packs (one per bundler era, developer
+  packs), slot rules, self-tests, chain-safe Quick Access tab and its open state, secret fields and `when`
+  settings kept off L3.
+- §8: threat model; TCP auth (Host and Origin checks, CORP), web UI CSP and headers; `/media` endpoint; ops
+  `dialog.answer`, `steam.restart`, `safemode.set`, `remote.pair.complete`, `ui.setting`, `link.open`,
+  `doctor.*`; `inst` in surface ops; `update.apply` and `plugin.rollback` return consent; `shim` client kind
+  removed; access table (local installs and rollback trusted-only, remote limits, connection-bound answers);
+  every result shape (ConsentRequest with `source`, `sha256`, `background`, `replacesSource`; doctor shapes);
+  pushes for dialogs (with `pluginName` and `over`), modals and doctor; Home as the primary goal-1 surface,
+  never an app, with fixed arguments; Run-this-yourself card with step selection and the second banner;
+  on-screen keyboard mechanism; overlay sizing rules; no default chord, chord format and key constraints;
+  InputPlumber not changed (§8.4); remote access HTTPS only with certificate fingerprint, spent codes and
+  expiring tokens.
+- §9: `catalog.json` shape; precedence-based revocation ranges; rollout seed encoding; full target-metadata
+  check; no build-time secrets; review repeats hostd's instruction checks; host allowlists reviewed in this
+  repository; goal-1 distribution (§9.4) with hostd-recorded paths, empty-only `rmdir`, data removal and
+  `--keep-data`; `bathys home add` and `bathys home remove` record what they create in a Steam folder before
+  they write it; install.sh writes the manifest only while hostd is stopped and shows a test build's
+  SOURCE-NOTE.
+- §10: contract test (per-entry permissions, host-internal list), launch-variable denylist check,
+  launch-option fixtures, selftest and memory tests, CDP decoy and foreign-listener fakes, restart-rule,
+  crash-breaker, richText and media tests; device checklist and doctor report schemas; probe kits v0
+  (published with its SHA-256), v1 (Home-in-game and keyboard checks), v2.
 - §11 (Phase H): hardware defined, replacing the v1.1 placeholder that allowed only steamos-manager's session
   interfaces: non-root provider rule and its reason, backend order and knob table with hostd's exact backend calls,
   bound tiers with compiled hard limits, constant Steam ranges, the Hw1 interface (`schemas/hw1.xml`: leases on the
@@ -2196,3 +2638,25 @@ instructions cards only.
   0 rules, `packageW`, Hw1 remotes cooperative in the conflict table; §8.2 hardware ops, the `hardware.changed` push,
   `hardware` dialogs, ConsentRequest `systemRead` and `hardware`, health shape; §8.3 Hardware screen; §8.4
   InputPlumber outside §11; §9.1 `providers`; §10 hardware fakes, conformance suite and kit hardware probes.
+- Spec reconciliation (later in v1.1): L3 anchor packs (`bathysphere.l3-anchors/1`) replace the `datapack/1`
+  data packs. The release ships one per bundler in `share/bathysphere/l3/`, hostd passes every applying pack
+  to shim-l3, and health `l3.dataPack` is `<id>@<version>`. shim-l3 draws the game-page section in its own
+  React root (react-dom/client), never through a portal; Vite module scope; shim-l3 start and load retry; the
+  DevTools connection's far end is checked; the plugin-callable list is empty and its files are named;
+  `shim.internal` carries only the two launch-options operations.
+- Host-API-visible additions of the reconciliation: `init.memoryLimitMb`; 128-level line nesting;
+  `__bathys.api`; `plugins.list` `settings`, `icon`, `shimCallsSuspended`; op and shim op `copy.done`;
+  host-internal shim event `gamePage.closed`; toast `durationMs`; `health.media`, `health.hardware.warnings`,
+  `health.focusAppid`; push `consent.resolved`; `system.fan.get` read-only mode `manual`; the reserved host
+  id; UTS #39 look-alike and mixed-script rules for `name` and `authors`; the wider admin rule;
+  homeRead/systemRead deny-list additions with the suffix rule; `when` gating of media images; asset
+  extensions enforced at install; strict `revocations.json` with `providers`; repeated member names refused in
+  strict files.
+- No `bathys_s` cookie: TCP clients send the token as a bearer header, as `?token=` on `GET /`, or on the
+  WebSocket upgrade as the subprotocol `bathysphere.token.<token>` next to `bathysphere.v1`; `/` and `/app/*`
+  need no credential. TCP `Host` checks use the bound port. At most 8 unauthenticated TCP connections per
+  peer, a 5 s header timeout, and 64 surface instances per connection. The §5.3 check order: the user
+  activation is checked before the per-method limits and consumed after them. `--overlay-slot` and the
+  overlay's self-exit after losing hostd. A source switch without `keepData` also resets hardware rules and
+  confirms. Rollback goes to the newest older version. `data/plugins/<id>/previous` and `.version-<v>.json`
+  are listed in §2.
