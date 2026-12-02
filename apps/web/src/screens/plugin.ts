@@ -7,15 +7,16 @@
 import { createRenderer, type Renderer } from "@bathysphere/renderer";
 import { type App, type Route, type Screen, errorText, href } from "../app.js";
 import { may } from "../api/access.js";
-import type { LogEntry, PluginEntry, SurfaceKind } from "../api/protocol.js";
+import type { Health, LogEntry, PluginEntry, SurfaceKind } from "../api/protocol.js";
 import { ROBUSTNESS, SURFACE_KIND, SURFACE_STATUS } from "../model/labels.js";
 import { pluginIcon } from "../model/media.js";
 import { buildFields, descriptor } from "../model/settingsForm.js";
+import { focusAppidOf } from "../model/wire.js";
 import { badge, button, emptyState, h, mount, notice, spinner, type Child } from "../ui/dom.js";
-import { avatar, kv, permissionList, robustnessBadge, stateBadge, surfaceChips } from "./common.js";
+import { avatar, kv, permissionList, robustnessBadge, shimPausedBadge, stateBadge, surfaceChips } from "./common.js";
 import { settingsForm } from "./pluginSettings.js";
 import { autoFocus, rendererTheme } from "./rendererOpts.js";
-import { copyText, instructionData, SurfaceHost } from "./surfaceHost.js";
+import { hostCopy, instructionData, SurfaceHost } from "./surfaceHost.js";
 
 interface Tab {
   key: string;
@@ -73,6 +74,15 @@ export function pluginScreen(app: App, route: Route): Screen {
   /** The screen's first session started: surfaces may open. */
   let sessionSeen = false;
   let lastEntry: PluginEntry | undefined;
+  /**
+   * `health.focusAppid` (§5.2: the game page Steam shows, else the running game), read when a
+   * game-page section is shown without an app id in the route, and again on `health.changed`.
+   */
+  let focusAppid: number | null = null;
+  let focus: "unknown" | "loading" | "known" = "unknown";
+  /** The last refused "Re-enable Steam functions" (shown in its notice until it works). */
+  let shimError: string | null = null;
+  let shimBusy = false;
   const form = settingsForm(app, pluginId, (key, value) => {
     if (values) values[key] = value;
   });
@@ -117,14 +127,13 @@ export function pluginScreen(app: App, route: Route): Screen {
   }
 
   function renderHead(p: PluginEntry): void {
-    const iconUrl = pluginIcon(p.id, p.contributes);
     mount(
       head,
       h("p", { class: "small" }, h("a", { attrs: { href: "#/plugins" } }, "‹ Plugins")),
       h(
         "div",
         { class: "plugin-head" },
-        avatar(p.name, iconUrl, true),
+        avatar(app.images, p.name, pluginIcon(p), true),
         h(
           "div",
           { class: "plugin-head-main" },
@@ -136,10 +145,63 @@ export function pluginScreen(app: App, route: Route): Screen {
             p.source === "file" ? badge("Local package, not from the catalog", "warn") : null,
             robustnessBadge(p.robustness),
             stateBadge(p),
+            shimPausedBadge(p),
           ),
         ),
       ),
+      shimNotice(p),
     );
+  }
+
+  /**
+   * `shimCallsSuspended` (§4): the crash breaker paused the plugin's `steam.call` and
+   * `steam.store.get`. "Re-enable Steam functions" sends `plugin.enable` for the (enabled) plugin,
+   * which lifts it. hostd refuses `plugin.enable` to a paired phone (§8.2); the error is shown here.
+   */
+  function shimNotice(p: PluginEntry): HTMLElement | null {
+    if (p.shimCallsSuspended !== true) {
+      shimError = null;
+      return null;
+    }
+    return h(
+      "div",
+      { attrs: { "data-testid": "shim-suspended" } },
+      notice(
+        "warn",
+        "Steam functions paused",
+        h(
+          "p",
+          null,
+          "Steam stopped while this plugin was using one of Steam's functions, so Bathysphere paused its Steam functions. Its other features keep working.",
+        ),
+        h(
+          "div",
+          { class: "btn-row" },
+          button(shimBusy ? "Re-enabling…" : "Re-enable Steam functions", () => void reenableShim(p), {
+            variant: "secondary",
+            disabled: shimBusy || !p.enabled,
+            testid: "shim-reenable",
+          }),
+        ),
+        shimError ? h("p", { class: "field-error", attrs: { role: "alert", "data-testid": "shim-error" } }, shimError) : null,
+      ),
+    );
+  }
+
+  async function reenableShim(p: PluginEntry): Promise<void> {
+    shimBusy = true;
+    shimError = null;
+    renderHead(p);
+    try {
+      await app.client.call("plugin.enable", { id: p.id });
+      app.toast({ title: `Steam functions of ${p.name} are back on`, tone: "good" });
+      await app.reloadPlugins();
+    } catch (e) {
+      shimError = `Could not re-enable them: ${errorText(e)}`;
+    } finally {
+      shimBusy = false;
+      renderHead(app.plugin(p.id) ?? p);
+    }
   }
 
   function renderTabs(p: PluginEntry, cur: Tab): void {
@@ -196,8 +258,11 @@ export function pluginScreen(app: App, route: Route): Screen {
           )
         : null;
     if (t.surface.kind === "gamePageSection") {
-      const appid = routeAppid;
-      const picker = gamePicker(p, t, appid);
+      // An app id in the route wins; without one the section follows the game in focus on the
+      // handheld (health.focusAppid), and the picker offers another.
+      if (routeAppid === null && focus === "unknown") void loadFocus();
+      const appid = routeAppid ?? focusAppid;
+      const picker = gamePicker(p, t, appid, routeAppid === null && appid !== null);
       if (appid === null) {
         dropSurface();
         mount(body, steamStatus, picker);
@@ -210,6 +275,34 @@ export function pluginScreen(app: App, route: Route): Screen {
     openSurface(p, t.surface.kind, t.surface.id, null);
     mount(body, steamStatus, host?.el ?? null);
   }
+
+  let focusAgain = false;
+  async function loadFocus(): Promise<void> {
+    if (!sessionSeen || app.client.current.kind !== "open") return;
+    if (focus === "loading") {
+      focusAgain = true;
+      return;
+    }
+    focus = "loading";
+    focusAgain = false;
+    let next: number | null;
+    try {
+      next = focusAppidOf(await app.client.call<Health>("health"));
+      focus = "known";
+    } catch {
+      focus = "unknown";
+      return;
+    }
+    const changed = next !== focusAppid;
+    focusAppid = next;
+    if (changed && routeAppid === null && currentTab()?.surface?.kind === "gamePageSection") renderBody();
+    if (focusAgain) void loadFocus();
+  }
+
+  const unsubHealth = app.client.on("health.changed", () => {
+    if (routeAppid === null && currentTab()?.surface?.kind === "gamePageSection") void loadFocus();
+    else focus = "unknown";
+  });
 
   function openSurface(p: PluginEntry, kind: SurfaceKind, id: string, appid: number | null): void {
     const key = `${kind}:${id}:${appid ?? ""}`;
@@ -228,9 +321,17 @@ export function pluginScreen(app: App, route: Route): Screen {
     if (sessionSeen && app.client.current.kind === "open") void host.open();
   }
 
-  function gamePicker(p: PluginEntry, t: Tab, appid: number | null): HTMLElement {
+  /** `followsFocus`: `appid` is the handheld's focused game (no app id in the route). */
+  function gamePicker(p: PluginEntry, t: Tab, appid: number | null, followsFocus: boolean): HTMLElement {
     const input = h("input", {
-      attrs: { type: "text", inputmode: "numeric", pattern: "[0-9]*", placeholder: "Steam app id, e.g. 1245620", "aria-label": "Steam app id", value: appid ?? "" },
+      attrs: {
+        type: "text",
+        inputmode: "numeric",
+        pattern: "[0-9]*",
+        placeholder: "Steam app id, e.g. 1245620",
+        "aria-label": "Steam app id",
+        value: followsFocus ? "" : (appid ?? ""),
+      },
     });
     const err = h("p", { class: "field-error", attrs: { "aria-live": "polite" } });
     const submit = (ev: Event) => {
@@ -243,19 +344,35 @@ export function pluginScreen(app: App, route: Route): Screen {
       rememberApp(Number(v));
       app.navigate(href("plugin", p.id, t.key, v));
     };
-    const recent = recentApps().filter((n) => n !== appid);
+    const recent = recentApps().filter((n) => n !== appid && n !== focusAppid);
     const menu = p.contributes.libraryContextMenu ?? [];
+    // The focused game as a choice when another one is shown (the link without an app id follows it).
+    const focusChip =
+      focusAppid !== null && !followsFocus && focusAppid !== appid
+        ? h("a", { class: "chip", attrs: { href: href("plugin", p.id, t.key), "data-testid": "focus-game" } }, `In focus: ${focusAppid}`)
+        : null;
     return h(
       "div",
-      { class: ["card", "game-picker"], attrs: { "data-testid": "game-picker" } },
-      h("h2", null, appid === null ? "Choose a game" : `Game ${appid}`),
+      { class: ["card", "game-picker"], attrs: { "data-testid": "game-picker", "data-follows-focus": followsFocus ? "true" : null } },
+      h("h2", null, appid === null ? "Choose a game" : followsFocus ? `Game in focus: ${appid}` : `Game ${appid}`),
       appid === null
-        ? h("p", { class: "small muted" }, "This section belongs on a game's page. Bathysphere does not tell the web UI which game is running, so enter its Steam app id (it is in the game's store address).")
-        : null,
+        ? h(
+            "p",
+            { class: "small muted" },
+            "This section belongs on a game's page. No game is in focus on your handheld right now (a game's page in Steam, or a running game), so enter the game's Steam app id (it is in the game's store address).",
+          )
+        : followsFocus
+          ? h("p", { class: "small muted" }, "The game whose page Steam shows on your handheld, or else the game that is running. It follows the handheld; enter an app id to pick another game.")
+          : null,
       h("form", { on: { submit }, attrs: { novalidate: true } }, input, button(appid === null ? "Open" : "Switch", () => undefined, { variant: "primary", type: "submit", testid: "open-game" })),
       err,
-      recent.length
-        ? h("div", { class: "chips", attrs: { "aria-label": "Recent games" } }, recent.map((n) => h("a", { class: "chip", attrs: { href: href("plugin", p.id, t.key, n) } }, String(n))))
+      recent.length || focusChip
+        ? h(
+            "div",
+            { class: "chips", attrs: { "aria-label": "Games" } },
+            focusChip,
+            recent.map((n) => h("a", { class: "chip", attrs: { href: href("plugin", p.id, t.key, n) } }, String(n))),
+          )
         : null,
       appid !== null && menu.length
         ? h(
@@ -343,7 +460,8 @@ export function pluginScreen(app: App, route: Route): Screen {
     dropInstructions();
     instr = createRenderer(frame, {
       onEvent: (e) => {
-        if (e.kind === "copy") void copyText(e.text);
+        // The card's Copy buttons are host Copy buttons too (§3.2, D-COPY-PATH): copy.done follows.
+        if (e.kind === "copy") void hostCopy(app, p.id, e.text);
       },
       onClose: () => app.navigate(href("plugin", p.id)),
       theme: rendererTheme(app.theme()),
@@ -499,6 +617,7 @@ export function pluginScreen(app: App, route: Route): Screen {
     onSession: () => {
       sessionSeen = true;
       values = null;
+      focus = "unknown";
       void loadValues();
       if (host) void host.open();
       renderBody();
@@ -522,6 +641,7 @@ export function pluginScreen(app: App, route: Route): Screen {
       renderBody();
     },
     destroy: () => {
+      unsubHealth();
       dropSurface();
       dropInstructions();
     },

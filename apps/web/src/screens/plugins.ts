@@ -5,7 +5,7 @@ import { may } from "../api/access.js";
 import type { PluginEntry } from "../api/protocol.js";
 import { pluginIcon } from "../model/media.js";
 import { button, emptyState, h, mount, notice, spinner } from "../ui/dom.js";
-import { avatar, robustnessBadge, screenHead, stateBadge, surfaceChips } from "./common.js";
+import { avatar, robustnessBadge, screenHead, shimPausedBadge, stateBadge, surfaceChips } from "./common.js";
 
 export function pluginsScreen(app: App): Screen {
   const list = h("div", { attrs: { "data-testid": "plugin-list" } });
@@ -40,7 +40,7 @@ export function pluginsScreen(app: App): Screen {
     return h(
       "li",
       { class: "plugin-row", attrs: { "data-plugin": p.id } },
-      avatar(p.name, pluginIcon(p.id, p.contributes)),
+      avatar(app.images, p.name, pluginIcon(p)),
       h(
         "div",
         { class: "plugin-row-main" },
@@ -48,7 +48,7 @@ export function pluginsScreen(app: App): Screen {
         h("p", { class: "muted small plugin-version" }, `v${p.version}`, p.source === "file" ? " · Local package" : ""),
       ),
       h("div", { class: "plugin-row-act" }, toggle),
-      h("div", { class: ["plugin-meta", "plugin-row-meta"] }, robustnessBadge(p.robustness), stateBadge(p)),
+      h("div", { class: ["plugin-meta", "plugin-row-meta"] }, robustnessBadge(p.robustness), stateBadge(p), shimPausedBadge(p)),
       h("div", { class: "plugin-row-surfaces" }, surfaceChips(p)),
     );
   }

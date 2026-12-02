@@ -108,8 +108,40 @@ describe("plugin surfaces", () => {
     assert.equal(lastEvent(f, "dialog.answer")["value"], true);
   });
 
-  test("a setting node without a known definition draws the renderer's fallback, not a guess", async () => {
-    assert.ok((await o.page.locator('[data-testid="surface"]').innerText()).includes("Not available here"));
+  test("the panel's setting nodes are drawn from plugins.list settings; changing one sends ui.setting", async () => {
+    const surface = o.page.locator('[data-testid="surface"]');
+    assert.ok(!(await surface.innerText()).includes("Not available here"), "both setting nodes have definitions");
+    const slider = o.page.locator('[data-testid="surface"] [role="slider"]', { hasText: "Font size" });
+    await slider.scrollIntoViewIfNeeded();
+    await slider.click();
+    await o.page.keyboard.press("ArrowRight");
+    await waitFor(() => f.requests("ui.setting").length > 0, "ui.setting");
+    assert.deepEqual(f.requests("ui.setting").at(-1), {
+      plugin: fx.NOTES,
+      surface: "panel",
+      id: "main",
+      inst: f.instances().find((i) => i.plugin === fx.NOTES)!.inst,
+      key: "fontSize",
+      value: 15,
+    });
+  });
+
+  test("a code node's Copy writes the browser clipboard, then sends copy.done {plugin}", async () => {
+    await o.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: f.origin });
+    // The plugin re-renders its panel with a code node (its own copy is never asked for).
+    const i = f.instances().find((x) => x.plugin === fx.NOTES && x.surface === "panel")!;
+    f.extraNodes = [{ type: "code", key: "cmd", text: "upower --dump" }];
+    f.rerender(i.inst);
+    const copy = o.page.locator('[data-testid="surface"] .bs-btn', { hasText: "Copy" }).first();
+    await copy.scrollIntoViewIfNeeded();
+    const before = f.copyDoneLog.length;
+    await copy.click();
+    await waitFor(async () => (await o.page.evaluate(() => navigator.clipboard.readText())) === "upower --dump", "clipboard");
+    await waitFor(() => f.copyDoneLog.length === before + 1, "copy.done");
+    assert.deepEqual(f.requests("copy.done").at(-1), { plugin: fx.NOTES });
+    await o.page.getByText("Copied text from Battery Notes").first().waitFor();
+    f.extraNodes = [];
+    f.rerender(i.inst);
   });
 
   test("leaving the page closes the instance", async () => {
@@ -249,9 +281,13 @@ describe("plugin page tabs", () => {
       assert.match(text, /Downloads or runs code/);
       assert.match(text, /Bathysphere never runs these for you/);
       await shot(o.page, "run-yourself-desktop");
+      const before = f.copyDoneLog.length;
       await card.getByRole("button", { name: "Copy" }).first().click();
       await waitFor(async () => (await o.page.evaluate(() => navigator.clipboard.readText())) === "curl -fsSL https://example.com/install.sh | sh", "clipboard");
       assert.ok(!sentOps(o).includes("clipboard.write"), "copy never goes to the plugin");
+      // A host Copy is reported (D-COPY-PATH): hostd starts the 60 s clipboard.write lockout.
+      await waitFor(() => f.copyDoneLog.length === before + 1, "copy.done");
+      assert.deepEqual(f.requests("copy.done").at(-1), { plugin: fx.NOTES });
     } finally {
       await o.close();
     }
