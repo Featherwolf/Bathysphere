@@ -10,10 +10,12 @@
 //! | `os` | `etc/os-release`, falling back to `usr/lib/os-release` (os-release(5) syntax) |
 //! | `kernel` | `proc/sys/kernel/osrelease` |
 //! | `battery` | the first `sys/class/power_supply/*` with `type` = `Battery` and `scope` ≠ `Device` |
+//! | `battery.ac` | `online` of the `Mains` and `USB*` supplies with `scope` ≠ `Device` ([`ac_online`]) |
 //! | `steamos` | `ID=steamos` in os-release |
 //!
 //! Peripheral batteries (controllers, mice) report `scope=Device` and are skipped,
-//! so a Bluetooth pad never shows up as the system battery.
+//! so a Bluetooth pad never shows up as the system battery, and neither does a
+//! peripheral's charger count as external power.
 //!
 //! Distribution notes, from the upstream sources:
 //! - SteamOS 3 ships `ID=steamos` (`ID_LIKE=arch`).
@@ -42,7 +44,7 @@ use crate::error::Result;
 use crate::fs_util::{read_text, SMALL_FILE_LIMIT};
 
 /// The `system.info` result, exactly the SPEC §5.3 shape:
-/// `{vendor, product, os:{id, name, version}, kernel, battery:{percent, charging}|null, steamos}`.
+/// `{vendor, product, os:{id, name, version}, kernel, battery:{percent, charging, ac}|null, steamos}`.
 ///
 /// Unreadable string fields are empty strings rather than `null`, because the spec only
 /// marks `battery` as nullable.
@@ -81,6 +83,23 @@ pub struct BatteryInfo {
     /// `true` only while the battery is actually charging (`status` = `Charging`).
     /// A full battery on AC, or one held at a charge limit (`Not charging`), is `false`.
     pub charging: bool,
+    /// External power online (SPEC §5.3 `ac`, by [`ac_online`]). `true` for a full battery
+    /// on AC or one held at a charge limit, where `charging` is `false`.
+    pub ac: bool,
+}
+
+/// Is external power online (SPEC §5.2 `battery.changed.ac` and `power.ac`, §11.8 rules)?
+///
+/// `adapter_online`: `None` when `power_supply` lists no `Mains` or `USB*` supply (peripherals,
+/// `scope` = `Device`, left out), else whether one of them reports `online` = 1.
+/// `battery_discharging`: `None` without a system battery, else whether its `status` is
+/// `Discharging`. An adapter entry decides; without one, a battery that is not discharging
+/// means AC; a device with neither runs on mains.
+pub fn ac_online(adapter_online: Option<bool>, battery_discharging: Option<bool>) -> bool {
+    match adapter_online {
+        Some(online) => online,
+        None => battery_discharging != Some(true),
+    }
 }
 
 /// Which distribution we are on, for health reporting and provider notes.
@@ -309,7 +328,8 @@ impl SysInfo {
         self.read_trimmed("proc/sys/kernel/osrelease")
     }
 
-    /// The system battery, if any (see the module docs for the selection rule).
+    /// The system battery, if any (see the module docs for the selection rule), with `ac` from
+    /// the external supplies next to it.
     pub fn battery(&self) -> Option<BatteryInfo> {
         let dir = self.path("sys/class/power_supply");
         // Keep the raw names: a lossy conversion would point at a path that does not exist.
@@ -319,19 +339,37 @@ impl SysInfo {
             .map(|e| e.file_name())
             .collect();
         names.sort();
-        names
-            .into_iter()
-            .find_map(|name| self.read_battery(&dir.join(name)))
+        let mut battery: Option<(u8, bool, bool)> = None;
+        let mut adapter_online: Option<bool> = None;
+        for name in names {
+            let entry = dir.join(name);
+            let read = |f: &str| read_trimmed_at(&entry.join(f));
+            let Some(kind) = read("type") else { continue };
+            if read("scope").is_some_and(|s| s.eq_ignore_ascii_case("device")) {
+                continue;
+            }
+            if kind.eq_ignore_ascii_case("battery") {
+                if battery.is_none() {
+                    battery = Self::read_battery(&entry);
+                }
+            } else if kind.eq_ignore_ascii_case("mains")
+                || kind.to_ascii_lowercase().starts_with("usb")
+            {
+                let online = read("online").is_some_and(|o| o == "1");
+                adapter_online = Some(adapter_online.unwrap_or(false) || online);
+            }
+        }
+        let (percent, charging, discharging) = battery?;
+        Some(BatteryInfo {
+            percent,
+            charging,
+            ac: ac_online(adapter_online, Some(discharging)),
+        })
     }
 
-    fn read_battery(&self, dir: &Path) -> Option<BatteryInfo> {
+    /// `(percent, charging, discharging)` of a non-peripheral `Battery` entry.
+    fn read_battery(dir: &Path) -> Option<(u8, bool, bool)> {
         let read = |f: &str| read_trimmed_at(&dir.join(f));
-        if !read("type")?.eq_ignore_ascii_case("battery") {
-            return None;
-        }
-        if read("scope").is_some_and(|s| s.eq_ignore_ascii_case("device")) {
-            return None;
-        }
         if read("present").is_some_and(|p| p == "0") {
             return None;
         }
@@ -350,8 +388,12 @@ impl SysInfo {
             }
         };
         let percent = percent.round().clamp(0.0, 100.0) as u8;
-        let charging = read("status").is_some_and(|s| s.eq_ignore_ascii_case("charging"));
-        Some(BatteryInfo { percent, charging })
+        let status = read("status").unwrap_or_default();
+        Some((
+            percent,
+            status.eq_ignore_ascii_case("charging"),
+            status.eq_ignore_ascii_case("discharging"),
+        ))
     }
 }
 
