@@ -14,7 +14,7 @@ use crate::args::Args;
 use crate::focus::{FocusEngine, FocusKey};
 use crate::input::{Action, Button, ButtonEvent, Dir};
 use crate::media::Media;
-use crate::tree::{render_tree, Env, LocalState, SettingsView, TreeAction};
+use crate::tree::{render_tree, DeliveredSettings, Env, LocalState, TreeAction};
 
 fn schemas() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fixtures")
@@ -33,6 +33,8 @@ struct Harness {
     editing: Option<crate::widgets::Editing>,
     size: egui::Vec2,
     plugin: PluginId,
+    /// The drawn tree's expanded settings (as `App` keeps them per instance).
+    settings: DeliveredSettings,
 }
 
 impl Harness {
@@ -51,15 +53,19 @@ impl Harness {
             editing: None,
             size,
             plugin: PluginId::new("io.example.demo").unwrap(),
+            settings: DeliveredSettings::new(),
         }
+    }
+
+    /// Draw the expanded settings of this delivered tree from now on.
+    fn delivered(&mut self, tree: &Value) -> Node {
+        let (node, settings) = crate::app::deliver_with_settings("Demo", tree);
+        self.settings = settings;
+        node
     }
 
     fn frame(&mut self, tree: &Node, actions: &[Action]) -> Vec<TreeAction> {
         let mut out = Vec::new();
-        let settings = SettingsView {
-            defs: bathys_proto::Manifest::from_value(&demo_manifest()).unwrap().settings,
-            values: serde_json::Map::new(),
-        };
         let instructions = vec![bathys_proto::api::InstructionView {
             id: "battery-report".into(),
             title: "Battery report".into(),
@@ -72,7 +78,7 @@ impl Harness {
                 runs_code: false,
             }],
         }];
-        let Harness { ctx, focus, media, local, editing, size, plugin } = self;
+        let Harness { ctx, focus, media, local, editing, size, plugin, settings } = self;
         let _ = ctx.clone().run(raw(*size / ctx.pixels_per_point()), |ctx| {
             media.begin_frame();
             focus.begin_frame(actions);
@@ -85,7 +91,7 @@ impl Harness {
                         media,
                         local,
                         editing,
-                        settings: Some(&settings),
+                        settings: Some(settings),
                         instructions: &instructions,
                         links: true,
                         out: &mut out,
@@ -278,6 +284,129 @@ fn richtext_fixture_docs_render() {
     }
 }
 
+/// The richText sanitiser fixtures (§6.4): every `<case>.doc.json` hostd's sanitiser must
+/// produce is drawn, chunked and clamped, and walked with every button.
+#[test]
+fn richtext_sanitise_fixture_docs_render() {
+    let dir = schemas().join("richtext/sanitise");
+    let docs: Vec<(String, Value)> =
+        json_files(&dir).into_iter().filter(|(name, _)| name.ends_with(".doc.json")).collect();
+    assert!(docs.len() >= 15, "expected the shared sanitiser fixtures, found {}", docs.len());
+    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+    for (name, doc) in docs {
+        for rt in [
+            json!({"type": "richText", "key": "rt", "chunk": 80, "doc": doc}),
+            json!({"type": "richText", "chunk": 1100, "clamp": 2, "doc": doc}),
+        ] {
+            let t = Node::from_delivered(&json!({"type": "panel", "children": [rt]}))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let (_, actions) = exercise(&mut h, &t);
+            for a in actions {
+                assert!(
+                    matches!(a, TreeAction::Link(_) | TreeAction::LinkList(_) | TreeAction::Viewer { .. }),
+                    "{name}: a rich text only opens links and images: {a:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The shared delivered trees (§6.4 fixtures): each is drawn as hostd delivers it, expanded
+/// settings as controls and bare ones as host lines.
+#[test]
+fn every_shared_delivered_fixture_renders() {
+    let files = json_files(&schemas().join("ui-trees/delivered"));
+    assert!(files.len() >= 20, "expected the shared delivered trees, found {}", files.len());
+    for (size, ppp) in [(egui::vec2(1280.0, 800.0), 1.0), (egui::vec2(1920.0, 1200.0), 1.5)] {
+        for (name, v) in &files {
+            Node::from_delivered(v).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut h = Harness::new(size, ppp);
+            let t = h.delivered(v);
+            exercise(&mut h, &t);
+        }
+    }
+}
+
+#[test]
+fn expanded_settings_are_controls_and_bare_ones_host_lines() {
+    let all = std::fs::read_to_string(schemas().join("ui-trees/delivered/settings--all-controls.json")).unwrap();
+    let all: Value = serde_json::from_str(&all).unwrap();
+    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+    let t = h.delivered(&all);
+    assert_eq!(h.settings.len(), 6);
+    assert!(h.settings["sync"].home_only, "{:?}", h.settings["sync"]);
+    let setting_stops = |h: &Harness| h.focus.last_items().iter().filter(|i| i.key.0.contains("/s:")).count();
+    exercise(&mut h, &t);
+    // Six controls; `homeOnly` stays changeable in a host window.
+    assert_eq!(setting_stops(&h), 6, "{:?}", h.focus.last_frame());
+    // Each control acts on its delivered value.
+    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+    let t = h.delivered(&all);
+    h.frame(&t, &[]);
+    h.frame(&t, &[]);
+    let press = |h: &mut Harness, key: &str, a: Action| {
+        let k = h.focus.last_items().iter().find(|i| i.key.0.contains(&format!("/s:{key}@"))).unwrap().key.clone();
+        h.focus.focus(k);
+        h.frame(&t, &[]);
+        h.frame(&t, &[a])
+    };
+    assert_eq!(
+        press(&mut h, "sync", Action::Activate),
+        [TreeAction::Setting { key: "sync".into(), value: json!(true) }]
+    );
+    assert_eq!(
+        press(&mut h, "showBadges", Action::Activate),
+        [TreeAction::Setting { key: "showBadges".into(), value: json!(false) }]
+    );
+    assert_eq!(
+        press(&mut h, "fontSize", Action::Move(Dir::Right)),
+        [TreeAction::Setting { key: "fontSize".into(), value: json!(19) }],
+        "the slider steps from the delivered 18"
+    );
+    let out = press(&mut h, "region", Action::Activate);
+    assert!(
+        matches!(&out[..], [TreeAction::Select { value, target: crate::tree::SelectTarget::Setting(k), options, .. }] if value == "eu" && k == "region" && options.len() == 3),
+        "{out:?}"
+    );
+    press(&mut h, "nickname", Action::Activate);
+    assert_eq!(h.editing.as_ref().map(|e| e.buf.as_str()), Some("Deck"), "a text setting edits its delivered value");
+    assert_eq!(h.frame(&t, &[]), [TreeAction::KeyboardWanted]);
+    let bare = std::fs::read_to_string(schemas().join("ui-trees/delivered/settings--legacy-bare.json")).unwrap();
+    let bare: Value = serde_json::from_str(&bare).unwrap();
+    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+    let t = h.delivered(&bare);
+    assert!(h.settings.is_empty());
+    let (stops, actions) = exercise(&mut h, &t);
+    assert_eq!((stops, setting_stops(&h)), (1, 0), "only the Done button: bare settings are host lines");
+    assert!(!actions.iter().any(|a| matches!(a, TreeAction::Setting { .. })), "{actions:?}");
+}
+
+/// The shared invalid delivered trees draw the error card, naming the pointer and the code the
+/// fixtures expect.
+#[test]
+fn delivered_invalid_fixtures_draw_the_error_card() {
+    let dir = schemas().join("ui-trees/delivered-invalid");
+    let exp: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("expectations.json")).unwrap()).unwrap();
+    let exp = exp["invalid"].as_object().unwrap();
+    let files: Vec<(String, Value)> = json_files(&dir).into_iter().filter(|(n, _)| n != "expectations.json").collect();
+    assert_eq!(files.len(), exp.len(), "every invalid tree has an expectation");
+    for (name, v) in files {
+        let want = &exp[&name];
+        let e = Node::from_delivered(&v).err().unwrap_or_else(|| panic!("{name} was accepted"));
+        assert_eq!(
+            (e.pointer.as_str(), e.kind.code()),
+            (want["pointer"].as_str().unwrap(), want["code"].as_str().unwrap()),
+            "{name}"
+        );
+        assert!(e.to_string().contains(&format!("at `{}`", e.pointer)), "{name}: the card names the pointer: {e}");
+        let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+        let card = h.delivered(&v);
+        assert!(h.settings.is_empty(), "{name}: an error card has no settings");
+        assert_eq!(card, Node::from_value(&bathys_proto::ui::error_card("Demo", &e)).unwrap(), "{name}");
+        exercise(&mut h, &card);
+    }
+}
+
 fn tree(v: Value) -> Node {
     Node::from_delivered(&v).unwrap()
 }
@@ -385,14 +514,14 @@ fn sliders_step_and_tabs_switch_with_lb_rb() {
 
 #[test]
 fn details_actions_and_select_open_host_dialogs() {
-    let t = tree(json!({"type": "panel", "children": [
+    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+    let t = h.delivered(&json!({"type": "panel", "children": [
         {"type": "listItem", "key": "li", "label": "Row", "onClick": "h:1", "actions": {"secondary": {"label": "Pin", "handler": "h:2"}, "options": {"label": "More", "handler": "h:3"}}},
         {"type": "button", "key": "b", "label": "B", "onClick": "h:4", "details": {"title": "About", "body": "Text"}},
         {"type": "select", "key": "s", "label": "Sort", "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}], "value": "a", "onChange": "h:5"},
         {"type": "instructions", "id": "battery-report"},
-        {"type": "setting", "key": "showPlaytime"}
+        {"type": "setting", "key": "showPlaytime", "label": "Show playtime", "control": "toggle", "value": true}
     ]}));
-    let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
     h.frame(&t, &[]);
     h.frame(&t, &[]);
     let out = h.frame(&t, &[Action::Secondary]);
@@ -415,7 +544,7 @@ fn details_actions_and_select_open_host_dialogs() {
     assert_eq!(
         out,
         vec![TreeAction::Setting { key: "showPlaytime".into(), value: json!(false) }],
-        "default true, A turns it off"
+        "delivered on, A turns it off"
     );
 }
 
@@ -768,4 +897,333 @@ fn overlay_hides_and_quits_when_hostd_is_gone_home_keeps_retrying() {
         frame(&mut a, &ctx, &[]);
         assert_eq!(a.should_quit(), mode == crate::args::Mode::Overlay, "{mode:?}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Busy bars in pushes, toast durations, copy.done, plugins.list fields, health, the Key test
+// ---------------------------------------------------------------------------------------------
+
+/// Draw one frame with these egui events and return the output.
+fn frame_events(a: &mut App, ctx: &egui::Context, size: egui::Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
+    let mut r = raw(size);
+    r.events = events;
+    ctx.run(r, |ctx| a.frame(ctx))
+}
+
+/// Every piece of text a frame painted (a tall window, so long screens are drawn whole).
+fn frame_text(a: &mut App, ctx: &egui::Context) -> String {
+    fn walk(shape: &egui::Shape, s: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => {
+                s.push_str(t.galley.text());
+                s.push('\n');
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, s)),
+            _ => {}
+        }
+    }
+    let out = frame_events(a, ctx, egui::vec2(1280.0, 6000.0), Vec::new());
+    let mut s = String::new();
+    out.shapes.iter().for_each(|c| walk(&c.shape, &mut s));
+    s
+}
+
+fn demo() -> PluginId {
+    PluginId::new("io.example.demo").unwrap()
+}
+
+/// `progress.value: null` (a busy bar) is the one null a tree may hold, in pushes too (§6.2,
+/// SPEC Conventions): a modal and tree pushes carrying one are drawn as delivered.
+#[test]
+fn a_modal_and_tree_pushes_with_a_busy_bar_are_drawn() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    frame(&mut a, &ctx, &[]);
+    let busy = |label: &str| {
+        json!({"type": "panel", "title": "Working", "children": [
+            {"type": "progress", "value": null, "label": label},
+            {"type": "button", "key": "stop", "label": "Stop", "onClick": "h:1"}
+        ]})
+    };
+    let push = |ev: &str, p: Value| bathys_proto::api::Push { ev: ev.into(), p };
+    a.on_push(push(
+        "modal.open",
+        json!({"plugin": "io.example.demo", "pluginName": "Demo", "modalId": "m:1", "surface": "panel", "id": "main", "inst": 7, "tree": busy("Copying")}),
+    ));
+    assert_eq!(a.modals.len(), 1, "the modal push is accepted");
+    assert_eq!(a.modals[0].tree, tree(busy("Copying")), "drawn as delivered, not as the error card");
+    // egui lays a new layer out invisibly once first.
+    frame(&mut a, &ctx, &[]);
+    assert!(frame_text(&mut a, &ctx).contains("Copying"));
+    a.on_push(push(
+        "surface.tree",
+        json!({"plugin": "io.example.demo", "surface": "modal", "id": "m:1", "tree": busy("Still copying")}),
+    ));
+    assert_eq!(a.modals[0].tree, tree(busy("Still copying")));
+    let sid = crate::app::SurfaceId {
+        plugin: demo(),
+        surface: bathys_proto::manifest::SurfaceKind::Panel,
+        id: "main".into(),
+        appid: None,
+    };
+    a.surfaces.insert(sid.clone(), crate::app::SurfaceInst { inst: Some(7), ..Default::default() });
+    a.on_push(push(
+        "surface.tree",
+        json!({"plugin": "io.example.demo", "surface": "panel", "id": "main", "inst": 7, "tree": busy("Indexing")}),
+    ));
+    assert_eq!(a.surfaces[&sid].tree, Some(tree(busy("Indexing"))));
+    // A null outside the tree is refused; one elsewhere in the tree makes it the error card.
+    a.on_push(push(
+        "surface.tree",
+        json!({"plugin": "io.example.demo", "surface": "panel", "id": "main", "inst": 7, "tree": busy("Done"), "x": null}),
+    ));
+    assert_eq!(a.surfaces[&sid].tree, Some(tree(busy("Indexing"))), "an invalid push is ignored");
+    a.on_push(push(
+        "surface.tree",
+        json!({"plugin": "io.example.demo", "surface": "panel", "id": "main", "inst": 7, "tree": {"type": "panel", "title": null, "children": []}}),
+    ));
+    let card = a.surfaces[&sid].tree.clone().unwrap();
+    assert!(
+        matches!(&card.children[..], [_, n] if matches!(&n.kind, bathys_proto::ui::NodeKind::Text { text: Some(t), .. } if t.contains("`/title`"))),
+        "{card:?}"
+    );
+}
+
+/// Toasts stay for the push's `durationMs`, 4 s without one, clamped to 1–10 s (§5.3).
+#[test]
+fn toasts_stay_for_their_duration() {
+    let (mut a, ctx) = app(false);
+    frame(&mut a, &ctx, &[]);
+    for ms in [Some(json!(2000)), None, Some(json!(60_000)), Some(json!(10)), Some(json!(2500.7))] {
+        let mut p = json!({"plugin": "io.example.demo", "pluginName": "Demo", "title": "Saved"});
+        if let Some(ms) = ms {
+            p["durationMs"] = ms;
+        }
+        a.on_push(bathys_proto::api::Push { ev: "toast".into(), p });
+    }
+    let secs: Vec<f64> = a.toasts.iter().map(|t| t.secs).collect();
+    assert_eq!(secs, [2.0, 4.0, 10.0, 1.0, 2.501]);
+    a.start -= std::time::Duration::from_millis(2600);
+    frame(&mut a, &ctx, &[]);
+    assert_eq!(a.toasts.iter().map(|t| t.secs).collect::<Vec<_>>(), [4.0, 10.0]);
+    a.start -= std::time::Duration::from_millis(2000);
+    frame(&mut a, &ctx, &[]);
+    assert_eq!(a.toasts.iter().map(|t| t.secs).collect::<Vec<_>>(), [10.0]);
+}
+
+/// A host Copy button copies here and reports `copy.done {plugin}` (D-COPY-PATH).
+#[test]
+fn a_host_copy_is_reported_with_copy_done() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    a.on_response(Pending::PluginsList, Ok(plugins_json()));
+    frame(&mut a, &ctx, &[]);
+    let sref = crate::app::SurfaceRef {
+        plugin: demo(),
+        surface: bathys_proto::manifest::Surface::Panel,
+        id: "main".into(),
+        inst: Some(1),
+        sid: None,
+    };
+    a.tree_actions.push((sref, TreeAction::Copy("upower --dump".into())));
+    let out = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), Vec::new());
+    assert!(
+        out.platform_output.commands.contains(&egui::OutputCommand::CopyText("upower --dump".into())),
+        "{:?}",
+        out.platform_output.commands
+    );
+    let done: Vec<_> = a.sent.iter().filter(|(op, _)| op == "copy.done").collect();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].1, json!({"plugin": "io.example.demo"}));
+    bathys_proto::api::normalize_params("copy.done", &done[0].1).unwrap();
+    // hostd refusing it (ERATE) is not the user's business: no toast beyond "Copied".
+    let n = a.toasts.len();
+    a.on_response(
+        Pending::CopyDone,
+        Err(bathys_proto::rpc::RpcError::new(bathys_proto::rpc::ErrorCode::Erate, "at most 4 per second")),
+    );
+    assert_eq!(a.toasts.len(), n);
+}
+
+/// A plugin page for a plugin whose Steam functions the crash breaker paused offers "Re-enable
+/// Steam functions", which sends `plugin.enable` (§4).
+#[test]
+fn a_paused_plugin_offers_re_enable_steam_functions() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut list = plugins_json();
+    list[0]["shimCallsSuspended"] = json!(true);
+    a.on_response(Pending::PluginsList, Ok(list));
+    frame(&mut a, &ctx, &[]);
+    assert!(frame_text(&mut a, &ctx).contains("Steam functions paused"), "the plugin list says so");
+    a.open_plugin(&demo());
+    for _ in 0..3 {
+        frame(&mut a, &ctx, &[]);
+    }
+    assert!(frame_text(&mut a, &ctx).contains("Re-enable Steam functions"));
+    assert_eq!(a.focus.current(), Some(&FocusKey::new("shimresume:io.example.demo")), "first on the page");
+    frame(&mut a, &ctx, &[Button::A]);
+    assert!(
+        a.sent.iter().any(|(op, p)| op == "plugin.enable" && p == &json!({"id": "io.example.demo"})),
+        "{:?}",
+        a.sent
+    );
+    // Without the suspension there is no such button.
+    let (mut b, ctx) = app(false);
+    b.on_response(Pending::PluginsList, Ok(plugins_json()));
+    b.open_plugin(&demo());
+    frame(&mut b, &ctx, &[]);
+    assert!(!frame_text(&mut b, &ctx).contains("Re-enable Steam functions"));
+}
+
+/// The settings form and the plugin's icon come from `plugins.list` (§8.2), not from disk.
+#[test]
+fn the_settings_form_and_icon_come_from_plugins_list() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut list = plugins_json();
+    list[0]["settings"] = demo_manifest()["settings"].clone();
+    list[0]["icon"] = json!("/plugin-assets/io.example.demo/assets/icon.png");
+    a.on_response(Pending::PluginsList, Ok(list));
+    assert_eq!(crate::screens::plugin_icon(&a.plugins[0]), Some("/plugin-assets/io.example.demo/assets/icon.png"));
+    let mut odd = a.plugins[0].clone();
+    for bad in ["https://example.com/x.png", "/plugin-assets/x/../../etc", "/media/x.png", "/plugin-assets/a b.png"] {
+        odd.icon = Some(bad.into());
+        assert_eq!(crate::screens::plugin_icon(&odd), None, "{bad}");
+    }
+    assert!(a.manifests[&demo()].is_none(), "nothing is installed on disk here");
+    a.open_plugin(&demo());
+    a.on_response(Pending::PluginSettings(demo()), Ok(json!({"showPlaytime": false, "fontSize": 20})));
+    a.plugin_tab.insert(demo(), crate::app::PluginTab::Settings);
+    for _ in 0..3 {
+        frame(&mut a, &ctx, &[]);
+    }
+    let text = frame_text(&mut a, &ctx);
+    for label in ["Show playtime", "Font size", "Mode", "Name"] {
+        assert!(text.contains(label), "{label}: {text}");
+    }
+    for _ in 0..10 {
+        if a.focus.current().is_some_and(|k| k.0.contains("/s:showPlaytime")) {
+            break;
+        }
+        frame(&mut a, &ctx, &[Button::Dir(Dir::Down)]);
+    }
+    frame(&mut a, &ctx, &[Button::A]);
+    let set: Vec<_> = a.sent.iter().filter(|(op, _)| op == "plugin.settings.set").collect();
+    assert_eq!(set.len(), 1, "{:?}", a.sent);
+    assert_eq!(
+        set[0].1,
+        json!({"id": "io.example.demo", "key": "showPlaytime", "value": true}),
+        "stored off, A turns it on"
+    );
+}
+
+/// Health lists `health.hardware.warnings` and `health.media`; Hardware lists the warnings too.
+#[test]
+fn health_lists_hardware_warnings_and_the_media_worker() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut h = crate::nav_tests::fake_hostd::health();
+    a.on_response(Pending::Health, Ok(h.clone()));
+    a.on_response(
+        Pending::Hardware,
+        Ok(json!({"provider": h["hardware"]["provider"], "knobs": h["hardware"]["knobs"]})),
+    );
+    a.go_section(crate::app::Section::Health);
+    let text = frame_text(&mut a, &ctx);
+    for w in h["hardware"]["warnings"].as_array().unwrap() {
+        assert!(text.contains(w.as_str().unwrap()), "{w}: {text}");
+    }
+    assert!(text.contains("Image worker:") && text.contains("running"), "{text}");
+    assert!(text.contains("12 images, 1 refused or failed, 0 too slow"), "{text}");
+    a.go_section(crate::app::Section::Hardware);
+    assert!(frame_text(&mut a, &ctx).contains("Problems found"));
+    // Without warnings or media.
+    h["hardware"].as_object_mut().unwrap().remove("warnings");
+    h.as_object_mut().unwrap().remove("media");
+    a.on_response(Pending::Health, Ok(h));
+    a.go_section(crate::app::Section::Health);
+    let text = frame_text(&mut a, &ctx);
+    assert!(!text.contains("Problems found") && text.contains("not reported"), "{text}");
+}
+
+/// The tester's Key test screen (D-KEY-TEST-APP) lists key and button presses and releases with
+/// counters, shows the chord to bind, and B leaves it.
+#[test]
+fn the_key_test_screen_lists_keys_and_buttons_and_b_leaves_it() {
+    let (mut a, ctx) = app(true);
+    trusted(&mut a);
+    a.settings.insert("overlay.chord".into(), json!("ctrl+shift+f13"));
+    for _ in 0..3 {
+        frame(&mut a, &ctx, &[]);
+    }
+    frame(&mut a, &ctx, &[Button::Dir(Dir::Right)]);
+    assert_eq!(a.focus.current(), Some(&FocusKey::new("tester:tap")));
+    frame(&mut a, &ctx, &[Button::Dir(Dir::Right)]);
+    assert_eq!(a.focus.current(), Some(&FocusKey::new("tester:keytest")));
+    frame(&mut a, &ctx, &[Button::A]);
+    for _ in 0..3 {
+        frame(&mut a, &ctx, &[]);
+    }
+    assert_eq!(a.screen(), &Screen::KeyTest);
+    let text = frame_text(&mut a, &ctx);
+    for cap in ["Ctrl", "Shift", "F13", "This is the overlay chord from Settings."] {
+        assert!(text.contains(cap), "{cap}: {text}");
+    }
+    let tx = a.key_test_sender().expect("the tester mode has a key test channel");
+    tx.send(crate::keytest::KeyEvent::button("Guide", true)).unwrap();
+    tx.send(crate::keytest::KeyEvent::button("Guide", false)).unwrap();
+    let key = |key: egui::Key, pressed: bool| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame_events(
+        &mut a,
+        &ctx,
+        egui::vec2(1280.0, 800.0),
+        vec![key(egui::Key::F13, true), key(egui::Key::F13, false), key(egui::Key::F14, true)],
+    );
+    let k = &a.key_test;
+    assert_eq!(
+        (k.key_presses, k.key_releases, k.button_presses, k.button_releases, k.chord_presses),
+        (2, 1, 1, 1, 1),
+        "{:?}",
+        k.log
+    );
+    let text = frame_text(&mut a, &ctx);
+    for line in ["Key press", "Key release", "Button press", "Guide", "F14"] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    assert_eq!(a.screen(), &Screen::KeyTest, "unbound keys do not leave the screen");
+    frame(&mut a, &ctx, &[Button::B]);
+    frame(&mut a, &ctx, &[]);
+    assert_eq!(a.screen(), &Screen::Section(crate::app::Section::Tester), "B leaves it");
+    assert_eq!(a.focus.current(), Some(&FocusKey::new("tester:keytest")), "focus back on the button");
+    // Nothing is listed while the screen is closed.
+    tx.send(crate::keytest::KeyEvent::button("A", true)).unwrap();
+    frame(&mut a, &ctx, &[]);
+    assert_eq!(a.key_test.button_presses, 1);
+}
+
+/// Turning on a `when` toggle lets hostd serve the images it refused (§3.2, §6.4): once a
+/// setting change of a plugin is applied, its failed remote images are asked for again.
+#[test]
+fn a_setting_change_retries_the_plugins_refused_images() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    frame(&mut a, &ctx, &[]);
+    let src = bathys_proto::ui::ImageSrc::Remote("https://hasheous.org/cover.png".into());
+    let path = crate::media::hostd_path(&demo(), &src).unwrap();
+    a.media.on_image(&ctx, path.clone(), Err("404".into()));
+    a.on_response(
+        Pending::SettingChange(demo(), "Saving the setting".into()),
+        Err(bathys_proto::rpc::RpcError::new(bathys_proto::rpc::ErrorCode::Einval, "no")),
+    );
+    assert!(a.media.failed(&path), "a refused change retries nothing");
+    assert!(a.toasts.iter().any(|t| t.title == "Saving the setting failed"));
+    a.on_response(Pending::SettingChange(demo(), "Saving the setting".into()), Ok(json!({})));
+    assert!(!a.media.failed(&path));
 }

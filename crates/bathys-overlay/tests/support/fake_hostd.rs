@@ -143,7 +143,9 @@ fn plugin_entry(installed_extra: bool) -> Value {
             {"surface": "gamePageSection", "id": "notes", "title": "Game notes", "status": "paused"},
             {"surface": "quickAccessTab", "id": "qam", "title": "Demo", "status": "unavailable"}
         ],
-        "lateReplies": 0
+        "lateReplies": 0,
+        "settings": demo_manifest()["settings"],
+        "icon": format!("/plugin-assets/{DEMO}/assets/icon.png")
     })];
     if installed_extra {
         list.push(json!({
@@ -156,9 +158,46 @@ fn plugin_entry(installed_extra: bool) -> Value {
     Value::Array(list)
 }
 
+/// The demo plugin's settings as stored before anyone changes them.
+pub fn default_plugin_settings() -> serde_json::Map<String, Value> {
+    [
+        ("showPlaytime", json!(true)),
+        ("sync", json!(false)),
+        ("fontSize", json!(14)),
+        ("mode", json!("a")),
+        ("name", json!("")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
+}
+
+/// A `setting` node as hostd delivers it (§6.2): expanded from the demo manifest with the stored
+/// value; the `when` toggle `sync` carries `homeOnly`.
+fn delivered_setting(key: &str, values: &serde_json::Map<String, Value>) -> Value {
+    let m = bathys_proto::Manifest::from_value(&demo_manifest()).expect("demo manifest");
+    let def = m.settings.iter().find(|d| d.key() == key).expect("a demo setting");
+    let home_only = m.network.iter().any(|n| n.when.as_deref() == Some(key));
+    bathys_proto::ui::DeliveredSetting::from_def(def, values.get(key), home_only).to_value()
+}
+
 /// The main panel: every Phase A and B node, in the form hostd delivers (no `date`/`number`,
-/// `data-sha256:` instead of `data:`, rich text as a sanitised `doc`).
+/// `data-sha256:` instead of `data:`, rich text as a sanitised `doc`, settings expanded), with
+/// the default setting values.
 pub fn main_tree(st_counter: u64, toggle: bool, slider: f64, mode: &str, chip: &str, tab: &str) -> Value {
+    main_tree_with(&default_plugin_settings(), st_counter, toggle, slider, mode, chip, tab)
+}
+
+/// [`main_tree`] with these stored setting values.
+pub fn main_tree_with(
+    settings: &serde_json::Map<String, Value>,
+    st_counter: u64,
+    toggle: bool,
+    slider: f64,
+    mode: &str,
+    chip: &str,
+    tab: &str,
+) -> Value {
     let doc = json!({"v": 1, "blocks": [
         {"t": "h", "level": 2, "inl": [{"t": "text", "s": "Patch notes"}]},
         {"t": "p", "inl": [{"t": "text", "s": "Fixed ", "b": true}, {"t": "text", "s": "the "}, {"t": "a", "href": "https://store.steampowered.com/news/", "inl": [{"t": "text", "s": "news"}]}, {"t": "text", "s": " page, "}, {"t": "text", "s": "italic", "i": true}, {"t": "text", "s": " and "}, {"t": "text", "s": "code", "code": true}, {"t": "text", "s": "."}]},
@@ -198,8 +237,8 @@ pub fn main_tree(st_counter: u64, toggle: bool, slider: f64, mode: &str, chip: &
             {"type": "callout", "title": "Heads up", "text": "This is a callout.", "tone": "warn", "focusStop": true},
             {"type": "code", "text": "upower --dump"},
             {"type": "instructions", "key": "instr", "id": "battery-report"},
-            {"type": "setting", "key": "fontSize"},
-            {"type": "setting", "key": "sync"},
+            delivered_setting("fontSize", settings),
+            delivered_setting("sync", settings),
             {"type": "card", "key": "card", "tone": "neutral", "onClick": "h:13", "children": [
                 {"type": "text", "text": "A clickable card", "variant": "heading"},
                 {"type": "text", "text": "Cards hold text and images.", "variant": "muted"}
@@ -232,6 +271,16 @@ fn simple_tree(title: &str, text: &str) -> Value {
     ]})
 }
 
+/// The demo's modal: a busy bar (`progress.value: null`, the one null a tree may hold) above a
+/// button.
+fn modal_tree() -> Value {
+    json!({"type": "panel", "title": "A modal", "children": [
+        {"type": "text", "text": "Modal content"},
+        {"type": "progress", "value": null, "label": "Syncing"},
+        {"type": "button", "key": "b", "label": "OK", "onClick": "h:40"}
+    ]})
+}
+
 /// A consent request with every field filled.
 pub fn consent_request(id: &str) -> Value {
     json!({
@@ -240,8 +289,9 @@ pub fn consent_request(id: &str) -> Value {
         "source": "catalog",
         "robustness": "stableApi",
         "permissions": ["network", "steam.apps.launchOptions", "system.performance"],
-        "network": [{"host": "api.weather.example", "reason": "Forecasts"}, {"host": "sync.weather.example", "reason": "Sync places", "when": "sync"}],
-        "media": {"images": ["@steam-media", "img.weather.example"], "video": [], "groups": {"@steam-media": ["shared.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com"]}},
+        "network": [{"host": "api.weather.example", "reason": "Forecasts"}, {"host": "sync.weather.example", "reason": "Sync places", "when": "sync"},
+                    {"host": "radar.weather.example", "reason": "Radar maps", "when": "radar"}],
+        "media": {"images": ["@steam-media", "img.weather.example", "radar.weather.example"], "video": [], "groups": {"@steam-media": ["shared.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com"]}},
         "events": ["app.started"],
         "background": true,
         "launchOptions": {"vars": [{"name": "XESS", "values": "^(0|1)$"}], "args": ["-dx12"]},
@@ -280,7 +330,8 @@ pub fn consent_request_hostile(id: &str) -> Value {
     })
 }
 
-fn health() -> Value {
+/// The `health` result (with hardware warnings and the media worker, as g09 and g07 fill them).
+pub fn health() -> Value {
     json!({
         "layers": {"l0": {"state": "ok"}, "l1": {"state": "ok"}, "l2": {"state": "off", "reason": "Turned off in Settings"}, "l3": {"state": "off", "reason": "Needs L2"}},
         "isolation": {"bwrap": true, "landlock_abi": 6, "seccomp": true, "cgroup": true},
@@ -296,6 +347,10 @@ fn health() -> Value {
             "knobs": [
                 {"knob": "tdp", "backend": "steamos-manager", "owner": "steam", "coWriters": [], "overridden": false},
                 {"knob": "fan", "backend": "provider", "owner": "io.github.featherwolf.Bathysphere.Hw1", "lease": DEMO, "coWriters": ["hhd"], "overridden": true, "lastReadBack": "ok"}
+            ],
+            "warnings": [
+                "hhd writes the TDP too: Bathysphere's TDP changes may be overwritten.",
+                "The fan curve read back differs from the one written (fan_mode)."
             ]
         },
         "debugFlag": {"present": false, "owner": "none"},
@@ -303,7 +358,8 @@ fn health() -> Value {
         "restartTracker": {"lines": 0},
         "web": {"bound": false},
         "l3": {"dataPack": null, "points": []},
-        "safeMode": false
+        "safeMode": false,
+        "media": {"state": "running", "images": 12, "errors": 1, "timeouts": 0}
     })
 }
 
@@ -327,7 +383,7 @@ impl FakeHostd {
         let m = demo_manifest();
         bathys_proto::Manifest::from_value(&m).expect("demo manifest is valid");
         std::fs::write(mdir.join("manifest.json"), serde_json::to_vec_pretty(&m).unwrap()).unwrap();
-        for t in [main_tree(0, false, 3.0, "a", "all", "one"), media_tree(), simple_tree("x", "y")] {
+        for t in [main_tree(0, false, 3.0, "a", "all", "one"), media_tree(), simple_tree("x", "y"), modal_tree()] {
             bathys_proto::ui::Node::from_delivered(&t).expect("demo trees are valid delivered trees");
         }
         let socket = run.join("hostd.sock");
@@ -354,15 +410,7 @@ impl FakeHostd {
             ] {
                 s.settings.insert(k.into(), v);
             }
-            for (k, v) in [
-                ("showPlaytime", json!(true)),
-                ("sync", json!(false)),
-                ("fontSize", json!(14)),
-                ("mode", json!("a")),
-                ("name", json!("")),
-            ] {
-                s.plugin_settings.insert(k.into(), v);
-            }
+            s.plugin_settings = default_plugin_settings();
         }
         let (tx, _) = broadcast::channel(256);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -562,27 +610,23 @@ async fn websocket(
 
 type Pushes = Vec<(&'static str, Value)>;
 
-/// bathys-proto's `normalize_result`/`check_push` reject `progress.value: null` inside trees
-/// (their null rules know no tree paths), although §6.2 allows exactly that null. Trees are
-/// checked with `Node::from_delivered` instead; everything else with the proto checks.
+/// bathys-proto's result check (its null rules allow `progress.value: null` in the tree), plus
+/// the delivered-tree rules for the tree itself, which that check leaves to the UI validator.
 fn check_result(op: &str, v: &Value) -> Result<(), String> {
+    bathys_proto::api::normalize_result(op, v).map_err(|e| e.message)?;
     if op == "surface.open" {
         bathys_proto::ui::Node::from_delivered(&v["tree"]).map_err(|e| e.to_string())?;
-        let mut rest = v.clone();
-        rest["tree"] = json!({"type": "panel"});
-        return bathys_proto::api::normalize_result(op, &rest).map(|_| ()).map_err(|e| e.message);
     }
-    bathys_proto::api::normalize_result(op, v).map(|_| ()).map_err(|e| e.message)
+    Ok(())
 }
 
+/// bathys-proto's push check, plus the delivered-tree rules for a pushed tree.
 fn check_push(p: &bathys_proto::api::Push) -> Result<(), String> {
+    bathys_proto::api::check_push(p)?;
     if p.ev == "surface.tree" || p.ev == "modal.open" {
         bathys_proto::ui::Node::from_delivered(&p.p["tree"]).map_err(|e| e.to_string())?;
-        let mut rest = p.clone();
-        rest.p["tree"] = json!({"type": "panel"});
-        return bathys_proto::api::check_push(&rest);
     }
-    bathys_proto::api::check_push(p)
+    Ok(())
 }
 
 fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'static str, String)>, Pushes) {
@@ -590,7 +634,7 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
     let tree_push = |s: &State, inst: u64| -> (&'static str, Value) {
         (
             "surface.tree",
-            json!({"plugin": DEMO, "surface": "panel", "id": "main", "inst": inst, "tree": main_tree(s.counter, s.toggle, s.slider, &s.mode, &s.chip, &s.tab)}),
+            json!({"plugin": DEMO, "surface": "panel", "id": "main", "inst": inst, "tree": main_tree_with(&s.plugin_settings, s.counter, s.toggle, s.slider, &s.mode, &s.chip, &s.tab)}),
         )
     };
     match op {
@@ -644,7 +688,7 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
                 ("plugins.changed", json!({})),
                 (
                     "toast",
-                    json!({"plugin": STORE_PLUGIN, "pluginName": "Weather", "title": "Installed", "body": "Weather is ready."}),
+                    json!({"plugin": STORE_PLUGIN, "pluginName": "Weather", "title": "Installed", "body": "Weather is ready.", "durationMs": 4000}),
                 ),
             ],
         ),
@@ -652,7 +696,9 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
             let inst = s.next_inst;
             s.next_inst += 1;
             let tree = match (p["surface"].as_str(), p["id"].as_str()) {
-                (Some("panel"), Some("main")) => main_tree(s.counter, s.toggle, s.slider, &s.mode, &s.chip, &s.tab),
+                (Some("panel"), Some("main")) => {
+                    main_tree_with(&s.plugin_settings, s.counter, s.toggle, s.slider, &s.mode, &s.chip, &s.tab)
+                }
                 (Some("panel"), Some("media")) => media_tree(),
                 (Some("gamePageSection"), _) => {
                     simple_tree("Game notes", &format!("Notes for app {}", p["ctx"]["appid"]))
@@ -688,7 +734,7 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
                     "dialog.open",
                     json!({"dialogId": "0123456789abcdef0123456789abcdef", "plugin": DEMO, "pluginName": "Demo Notes", "kind": "confirm", "title": "Delete this note?", "body": "It cannot be restored.", "ok": "Delete", "cancel": "Keep"}),
                 )),
-                "h:6" => pushes.push(("modal.open", json!({"plugin": DEMO, "pluginName": "Demo Notes", "modalId": "m:1", "surface": "panel", "id": "main", "inst": inst, "tree": simple_tree("A modal", "Modal content")}))),
+                "h:6" => pushes.push(("modal.open", json!({"plugin": DEMO, "pluginName": "Demo Notes", "modalId": "m:1", "surface": "panel", "id": "main", "inst": inst, "tree": modal_tree()}))),
                 "h:9" => {
                     s.chip = v.as_str().unwrap_or("all").to_owned();
                     pushes.push(tree_push(&s, inst));
@@ -702,9 +748,16 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
             (Ok(json!({})), pushes)
         }
         "ui.setting" => {
+            // As hostd: apply it, then deliver again, with the new value, the tree that shows it.
             let k = p["key"].as_str().unwrap_or_default().to_owned();
             s.plugin_settings.insert(k, p["value"].clone());
-            (Ok(json!({})), vec![])
+            let mut pushes: Pushes = vec![];
+            if let (Some("panel"), Some("main"), Some(inst)) =
+                (p["surface"].as_str(), p["id"].as_str(), p["inst"].as_u64())
+            {
+                pushes.push(tree_push(&s, inst));
+            }
+            (Ok(json!({})), pushes)
         }
         "link.open" => (Ok(json!({"opened": false})), vec![]),
         "dialog.answer" => (Ok(json!({})), vec![("dialog.closed", json!({"dialogId": p["dialogId"]}))]),
@@ -719,6 +772,7 @@ fn handle(op: &str, p: &Value, st: &Arc<Mutex<State>>) -> (Result<Value, (&'stat
         | "hardware.lease.move"
         | "hardware.confirm.reset"
         | "remote.revoke"
+        | "copy.done"
         | "doctor.answer" => (Ok(json!({})), vec![]),
         "overlay.hide" => (Ok(json!({})), vec![("overlay.visibility", json!({"shown": false}))]),
         "overlay.show" => (Ok(json!({})), vec![("overlay.visibility", json!({"shown": true}))]),
