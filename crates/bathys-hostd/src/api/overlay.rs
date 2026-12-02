@@ -564,4 +564,24 @@ mod tests {
         assert_eq!(OverlaySlot::External.as_arg(), "external");
         assert_eq!(OverlaySlot::Steam.as_arg(), "steam");
     }
+
+    /// HOSTD-PATHS-GSENV: hostd's gamescope environment carries no `XDG_RUNTIME_DIR`, so a
+    /// relative `GAMESCOPE_WAYLAND_DISPLAY` resolves through the environment file at bathys-proto's
+    /// `Paths::gamescope_environment_file` (§2).
+    #[test]
+    fn the_session_is_found_through_the_proto_environment_file() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::under(d.path());
+        let overlay = SystemOverlay::new(&paths);
+        let file = paths.gamescope_environment_file();
+        let dir = file.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = [("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0".to_owned())];
+        let _l = std::os::unix::net::UnixListener::bind(dir.join("gamescope-0")).unwrap();
+        assert!(overlay.session_of(&env).is_none(), "a relative name alone does not resolve");
+        std::fs::write(&file, "DISPLAY=:1\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n").unwrap();
+        let s = overlay.session_of(&env).unwrap();
+        assert_eq!(s.wayland_socket(), Some(dir.join("gamescope-0")));
+        assert_eq!(s.x_display.as_deref(), Some(":1"));
+    }
 }
