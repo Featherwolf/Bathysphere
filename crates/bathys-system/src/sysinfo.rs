@@ -83,8 +83,8 @@ pub struct BatteryInfo {
     /// `true` only while the battery is actually charging (`status` = `Charging`).
     /// A full battery on AC, or one held at a charge limit (`Not charging`), is `false`.
     pub charging: bool,
-    /// External power online (SPEC §5.3 `ac`, by [`ac_online`]). `true` for a full battery
-    /// on AC or one held at a charge limit, where `charging` is `false`.
+    /// External power online (SPEC §5.3 `ac`, by [`ac_online`]). Also `true` for a full
+    /// battery on AC, or one held at a charge limit on AC, where `charging` is `false`.
     pub ac: bool,
 }
 
