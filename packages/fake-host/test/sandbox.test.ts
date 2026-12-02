@@ -277,6 +277,11 @@ for (const mode of MODES) {
         const [name, treeCode, treeMessage] = (await host.invoke("tree", { n: 127 })) as [string, string, string];
         assert.deepEqual([name, treeCode], ["RangeError", "EINVAL"]);
         assert.match(treeMessage, /tree line would nest more than 128/);
+        await host.settle();
+        assert.ok(
+          host.logs.some((l) => l.level === "warn" && l.msg.startsWith("__bathys.pushTree: the tree line would nest")),
+          "dropped with a log line",
+        );
         assert.equal(host.running, true);
         assert.equal(host.crashes.length, 0);
       } finally {
