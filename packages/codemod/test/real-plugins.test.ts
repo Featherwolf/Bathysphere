@@ -33,7 +33,7 @@ describe("input pins", () => {
     put("src/index.tsx", "export default 1;\n");
     put("main.py", "x = 1\n");
     const d0 = contentDigest(dir);
-    for (const [rel, text] of [["dist/index.js", "built"], [".test-out/a.test.mjs", "built"], ["out/x.js", "built"], [".ruff_cache/0.1/x", "cache"], [".mypy_cache/x", "cache"], [".pytest_cache/x", "cache"], ["__pycache__/main.cpython-312.pyc", "cache"], ["node_modules/a/index.js", "dep"], [".bathys/x", "dev"]]) {
+    for (const [rel, text] of [["dist/index.js", "built"], [".test-out/a.test.mjs", "built"], ["out/x.js", "built"], [".ruff_cache/0.1/x", "cache"], [".mypy_cache/x", "cache"], [".pytest_cache/x", "cache"], ["__pycache__/main.cpython-312.pyc", "cache"], ["node_modules/a/index.js", "dep"], [".bathys/x", "dev"]] as const) {
       put(rel, text);
       assert.equal(contentDigest(dir), d0, rel);
     }

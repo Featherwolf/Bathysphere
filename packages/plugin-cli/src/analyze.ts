@@ -22,7 +22,7 @@ import { jsonLocations, positionOf, type JsonLocations } from "./jsonloc.js";
 import { permissionDiagnostics, permissionTable, type PermissionUse } from "./permcheck.js";
 import { caseClashes, checkStaticFiles, collectStaticFiles, MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, type Project } from "./project.js";
 import { protoCheckPackage, protoTables, protoValidateManifest, type ProtoSummary } from "./proto.js";
-import { locateReview, unbuiltReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview } from "./review.js";
+import { locateReview, unbuiltReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview, staleReviewBuild } from "./review.js";
 import { schemaValidate } from "./schema.js";
 import { scanUses, sourceFiles } from "./usage.js";
 import { SOURCE_PLACEHOLDER } from "./create.js";
@@ -230,6 +230,10 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
       if (unbuilt) {
         diags.push({ severity: "warning", code: "review.unbuilt", message: `tools/review is in this checkout (${unbuilt}) but not built, so permissions were checked with the CLI's own source scan; build it with \`npm run build -w tools/review\` for the review's checks` });
       }
+    }
+    const staleBuild = cli && bundled?.code ? staleReviewBuild(cli) : undefined;
+    if (staleBuild) {
+      diags.push({ severity: "warning", code: "review.build-stale", message: `tools/review (${staleBuild}) was built before its last source change, so its checks ran with older rules; rebuild it with \`npm run build -w tools/review\`` });
     }
     let table: PermissionUse[] | undefined;
     let incomplete = false;

@@ -124,7 +124,9 @@ points at another template.
    bathys-proto accepts) is detected: its manifest, broker and permission results are dropped (one
    `review.stale` warning) and the CLI's own scan decides. `--no-review` (or
    `BATHYS_REVIEW_CLI=off`) skips it. When the checkout has `tools/review` but it is not built,
-   `validate` says so (`review.unbuilt`) instead of falling back silently. The review gets this
+   `validate` says so (`review.unbuilt`) instead of falling back silently, and when its `dist/`
+   is older than its `src/` it warns that the review ran older rules (`review.build-stale`). The
+   review gets this
    CLI's `bathys-proto.wasm` (`BATHYS_PROTO_WASM`), which it uses as its oracle.
    An event listener whose permission is missing is `events.permission-missing`: the SDK leaves
    the event out of `events.subscribe` (with only a log line), so the listener never runs. The

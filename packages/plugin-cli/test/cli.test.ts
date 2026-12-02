@@ -85,6 +85,40 @@ describe("bathys-plugin", () => {
     }
   });
 
+  test("validate says so when tools/review in the checkout is built from older sources (no silent stale rules)", () => {
+    // Found by verification: after a rule change in tools/review/src, validate kept running the
+    // old dist/ without a word, so the author was told the package passes rules that had changed.
+    const stub = 'process.stdout.write(JSON.stringify({ schema: "x", findings: [], permissions: [], manifest: { valid: true, schemaChecked: false }, maxSeverity: "info" }));\n';
+    const p = project({
+      "src/main.js": BRIDGE_MAIN,
+      "tools/review/package.json": '{"name":"@bathysphere/review"}\n',
+      "tools/review/src/cli.ts": "// source\n",
+      "tools/review/dist/src/cli.js": stub,
+    });
+    try {
+      const reviewDir = join(p.dir, "tools", "review");
+      const at = (rel: string, secs: number) => {
+        const t = new Date(Date.now() + secs * 1000);
+        utimesSync(join(reviewDir, rel), t, t);
+      };
+      const diags = () => {
+        const v = cli(["validate", "--json"], p.dir, { BATHYS_REVIEW_CLI: join(reviewDir, "dist", "src", "cli.js") });
+        assert.equal(v.code, 0, v.stderr);
+        return (JSON.parse(v.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
+      };
+      at("dist/src/cli.js", 10);
+      assert.ok(!diags().some((x) => x.code === "review.build-stale"), "built after its sources: no warning");
+      at("src/cli.ts", 20);
+      const d = diags().find((x) => x.code === "review.build-stale");
+      assert.ok(d, "a source newer than the build is reported");
+      assert.match(d.message, /npm run build -w tools\/review/);
+      at("dist/src/cli.js", 30);
+      assert.ok(!diags().some((x) => x.code === "review.build-stale"), "rebuilt: no warning");
+    } finally {
+      p.cleanup();
+    }
+  });
+
   test("errors exit 1 with file:line diagnostics", () => {
     const p = project({ "src/main.js": 'import fs from "node:fs";\nfs.readFileSync("x");\n' }, manifest({ id: "Bad Id" }));
     try {

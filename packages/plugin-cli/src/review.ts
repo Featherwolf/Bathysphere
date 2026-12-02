@@ -9,7 +9,7 @@
  * this package. `BATHYS_REVIEW_CLI=off` turns it off.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +72,29 @@ export function unbuiltReview(projectRoot?: string, env: NodeJS.ProcessEnv = pro
   if (!pkg) return undefined;
   const dir = dirname(pkg);
   return existsSync(join(dir, "dist", "src", "cli.js")) ? undefined : dir;
+}
+
+/** Newest modification time of the files under `dir` (0 when there is none). */
+function newest(dir: string): number {
+  let t = 0;
+  if (!existsSync(dir)) return t;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs);
+  }
+  return t;
+}
+
+/**
+ * tools/review's directory when `cli` is a checkout's `tools/review/dist/src/cli.js` built before
+ * the last change to that checkout's `tools/review/src/`, so `validate` can say it ran older rules
+ * instead of doing so silently (an installed package has no `src/` and is used as it is).
+ */
+export function staleReviewBuild(cli: string): string | undefined {
+  const distSrc = dirname(resolve(cli));
+  const dir = dirname(dirname(distSrc));
+  if (!existsSync(join(dir, "package.json")) || !existsSync(join(dir, "src"))) return undefined;
+  return newest(join(dir, "src")) > newest(distSrc) ? dir : undefined;
 }
 
 /** This CLI's own bathys-proto.wasm, which the review uses as its oracle (it fails closed without one). */
