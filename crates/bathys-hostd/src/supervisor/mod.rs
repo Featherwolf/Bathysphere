@@ -23,7 +23,7 @@
 //! - lazy start (surface opened incl. L3 mounts, command or menu, a manifest event,
 //!   `background: true` at session start); idle stop after 60 s with no open surface, modal or
 //!   dialog and nothing pending; crash backoff 1 s, 5 s, 30 s, and suspension after 5 crashes in
-//!   10 minutes (persisted in `StateExt::suspended`, emitted as
+//!   10 minutes (persisted in `StateFile::suspended`, emitted as
 //!   [`crate::events::Event::PluginDeactivated`] with `CrashSuspended`);
 //! - surface instances (one per (plugin, surface, id[, appid])), `inst` numbering, `render` on
 //!   first open and on `{appid?}` ctx change (250 ms debounce), `surface.closed` after the last

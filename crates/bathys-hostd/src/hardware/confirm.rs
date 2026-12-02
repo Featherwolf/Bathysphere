@@ -133,7 +133,7 @@ pub fn fan_words(mode: &str) -> String {
 pub fn remembered(ctx: &HostCtx, plugin: &PluginCtx, knob: Knob) -> bool {
     let version = plugin.version().to_string();
     ctx.state().read(|d| {
-        d.ext.hardware_confirms.get(&plugin.id).is_some_and(|c| c.version == version && c.knobs.contains(&knob))
+        d.file.hardware_confirms.get(&plugin.id).is_some_and(|c| c.version == version && c.knobs.contains(&knob))
     })
 }
 
@@ -141,7 +141,7 @@ pub fn remembered(ctx: &HostCtx, plugin: &PluginCtx, knob: Knob) -> bool {
 pub fn remember(ctx: &HostCtx, plugin: &PluginCtx, knob: Knob) -> RpcResult<()> {
     let version = plugin.version().to_string();
     ctx.state().update(|d| {
-        let e = d.ext.hardware_confirms.entry(plugin.id.clone()).or_insert_with(HardwareConfirms::default);
+        let e = d.file.hardware_confirms.entry(plugin.id.clone()).or_insert_with(HardwareConfirms::default);
         if e.version != version {
             *e = HardwareConfirms { version, knobs: Default::default() };
         }
@@ -155,13 +155,13 @@ pub fn withdraw(ctx: &HostCtx, plugin: &PluginId, knob: Option<Knob>) -> RpcResu
     ctx.state().update(|d| {
         match knob {
             None => {
-                d.ext.hardware_confirms.remove(plugin);
+                d.file.hardware_confirms.remove(plugin);
             }
             Some(k) => {
-                if let Some(e) = d.ext.hardware_confirms.get_mut(plugin) {
+                if let Some(e) = d.file.hardware_confirms.get_mut(plugin) {
                     e.knobs.remove(&k);
                     if e.knobs.is_empty() {
-                        d.ext.hardware_confirms.remove(plugin);
+                        d.file.hardware_confirms.remove(plugin);
                     }
                 }
             }

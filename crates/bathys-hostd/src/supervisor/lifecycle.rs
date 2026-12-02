@@ -600,7 +600,7 @@ impl Core {
     /// 5 crashes in 10 minutes: suspend until the user enables the plugin again (§4).
     async fn suspend(self: &Arc<Self>, plugin: &PluginId) {
         let persisted = self.ctx.state().update(|d| {
-            d.ext.suspended.insert(plugin.clone());
+            d.file.suspended.insert(plugin.clone());
             Ok(())
         });
         if let Err(e) = persisted {
@@ -646,7 +646,7 @@ impl Core {
     /// `clear_suspension`: forget the crash history and the suspension.
     pub async fn clear_suspension(self: &Arc<Self>, plugin: &PluginId) {
         let r = self.ctx.state().update(|d| {
-            d.ext.suspended.remove(plugin);
+            d.file.suspended.remove(plugin);
             Ok(())
         });
         if let Err(e) = r {
@@ -1087,7 +1087,7 @@ impl Core {
     /// The `plugins.list` state.
     pub fn status(&self, plugin: &PluginId) -> crate::types::RuntimeStatus {
         use bathys_proto::api::PluginState;
-        let suspended = self.ctx.state().read(|d| d.ext.suspended.contains(plugin));
+        let suspended = self.ctx.state().read(|d| d.file.suspended.contains(plugin));
         let st = self.lock();
         let slot = st.slots.get(plugin);
         let late_replies = slot.map_or(0, |s| s.late_replies);

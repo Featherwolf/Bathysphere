@@ -254,13 +254,13 @@ async fn enable_disable_uninstall_and_purge() {
     assert!(!cache.exists(), "media cache removed");
     let doc = h.ctx().state().snapshot();
     assert!(!doc.file.granted.contains_key(&id) && !doc.file.consented.contains_key(&id) && !doc.is_enabled(&id));
-    assert!(doc.ext.plugin_settings.contains_key(&id));
+    assert!(doc.file.plugin_settings.contains_key(&id));
     assert!(!h.paths.plugin_dir(&id).exists());
 
     let id = h.install_dir(&dir).await;
     home.request("plugin.uninstall", json!({"id": id, "purge": true})).await.unwrap();
     assert!(!data.exists(), "purge removes the plugin's data");
-    assert!(!h.ctx().state().snapshot().ext.plugin_settings.contains_key(&id));
+    assert!(!h.ctx().state().snapshot().file.plugin_settings.contains_key(&id));
     h.shutdown().await;
 }
 
@@ -930,7 +930,7 @@ async fn plugins_list_has_settings_icon_and_shim_call_suspension() {
     h.ctx()
         .state()
         .update(|d| {
-            d.ext.shim_calls_suspended.insert(id.clone());
+            d.file.shim_calls_suspended.insert(id.clone());
             Ok(())
         })
         .unwrap();
@@ -940,7 +940,7 @@ async fn plugins_list_has_settings_icon_and_shim_call_suspension() {
     home.request("plugin.enable", json!({"id": id})).await.unwrap();
     let e = listed(&web.request("plugins.list", json!({})).await.unwrap(), id.as_str()).unwrap();
     assert!(e.get("shimCallsSuspended").is_none(), "{e}");
-    assert!(!h.ctx().state().read(|d| d.ext.shim_calls_suspended.contains(&id)));
+    assert!(!h.ctx().state().read(|d| d.file.shim_calls_suspended.contains(&id)));
     h.shutdown().await;
 }
 

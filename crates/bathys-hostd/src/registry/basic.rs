@@ -118,7 +118,7 @@ impl RegistryCore {
         let ctx = Arc::new(PluginCtx::new(manifest, &doc.granted(&p.id), p.current.dir.clone(), p.current.source));
         Some(PluginRecord {
             enabled: doc.is_enabled(&p.id),
-            shim_calls_suspended: doc.ext.shim_calls_suspended.contains(&p.id),
+            shim_calls_suspended: doc.file.shim_calls_suspended.contains(&p.id),
             revoked,
             ctx,
             installed: p,
@@ -157,7 +157,7 @@ impl RegistryCore {
         if !doc.is_enabled(id) {
             return Err(rpc_err(ErrorCode::Eperm, format!("`{id}` is disabled")));
         }
-        if doc.ext.suspended.contains(id) {
+        if doc.file.suspended.contains(id) {
             return Err(rpc_err(ErrorCode::Eperm, format!("`{id}` is suspended after repeated crashes")));
         }
         if !doc.file.consented.contains_key(id) {
