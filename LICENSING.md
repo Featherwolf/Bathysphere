@@ -19,8 +19,18 @@ does not put the plugin under the GPL: plugins talk to the host only through a m
 across a process and sandbox boundary, and the only code a plugin is combined with (the SDK it
 bundles, and the runtime and protocol types that run it inside the sandbox) is MIT.
 
-`packages/shim-l3` contains code adapted from EnhancedGV (BSD-3-Clause, Copyright (c) 2026 Featherwolf
-and contributors); its notice is kept in `packages/shim-l3/NOTICE`.
+Code adapted from EnhancedGV (BSD-3-Clause, Copyright (c) 2026, Featherwolf) is in three packages.
+Each one's `NOTICE` lists what was adapted and carries EnhancedGV's licence:
+
+- `packages/shim/NOTICE`
+- `packages/shim-l3/NOTICE` (it also covers the renderer and SDK code its bundle contains)
+- `packages/renderer/NOTICE` (it also covers Project Nayuki's QR Code generator, MIT,
+  `src/vendor/qrcodegen.ts`)
+
+`apps/web/NOTICE` covers the web UI, whose bundle contains `@bathysphere/renderer`; its build
+writes the web UI's and the renderer's notices to `dist/app/NOTICE.txt`, which hostd serves with
+the page. A release collects the notices of everything it ships in
+`LICENSES/THIRD-PARTY-NOTICES.txt` (`installer/release/README.md`).
 
 Contributions are accepted under the licence of the directory they change, with a DCO sign-off
 (see `CONTRIBUTING.md`).
