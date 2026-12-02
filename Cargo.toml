@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.97"
 license = "GPL-2.0-or-later"
 authors = ["Featherwolf"]
 repository = "https://github.com/Featherwolf/bathysphere"
@@ -23,10 +23,36 @@ sha2 = "0.10"
 hex = "0.4"
 tempfile = "3"
 
+# Debug and test builds keep line tables only: panics and backtraces still name file and line,
+# and the target dir of a full `cargo test --workspace` stays a fraction of the size. dev and test
+# must match, or cargo builds every dependency twice when a test run follows a `cargo build` (as
+# the sandbox and hostd test setup does). For a debugger session, set CARGO_PROFILE_DEV_DEBUG=true
+# and CARGO_PROFILE_TEST_DEBUG=true.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+# The wasm modules keep their name sections (strip = "debuginfo" removes only DWARF), so
+# wasmtime's trap backtraces name their functions: runtime.wasm (release-wasm inherits this) and
+# media.wasm (built with --release, installer/release/artifacts.tsv).
 [profile.release]
 lto = "thin"
 codegen-units = 4
 strip = "debuginfo"
+
+# The three static musl binaries of a release (bin/bathys, bin/bathys-hostd, bin/bathys-sandbox)
+# are linked without symbol tables, about 23 % smaller (installer/release/README.md). Per package,
+# so the wasm modules above keep their name sections.
+[profile.release.package.bathys-cli]
+strip = "symbols"
+
+[profile.release.package.bathys-hostd]
+strip = "symbols"
+
+[profile.release.package.bathys-sandbox]
+strip = "symbols"
 
 [profile.release-wasm]
 inherits = "release"

@@ -217,8 +217,10 @@ cargo build -p bathys-sandbox --no-default-features             # the library al
 ```
 
 - The musl build needs no extra toolchain settings here.
-- It is 19.5 MB as built and 14.7 MB stripped (4.8 MB gzipped).
-- wasmtime 51 needs rustc 1.97, so this crate's `rust-version` is 1.97, above the workspace's 1.85.
+- The release profile links it without a symbol table (`strip = "symbols"` for this package in the
+  workspace `Cargo.toml`): 14.7 MB, 4.8 MB gzipped (19.5 MB with the symbol table).
+- wasmtime 51 needs rustc 1.97, which is the workspace's `rust-version` (`rust-toolchain.toml` pins
+  it).
 
 ## Tests
 

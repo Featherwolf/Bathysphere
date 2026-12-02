@@ -42,6 +42,7 @@ release-wasm`; the media worker tests also `cargo build -p bathys-media --target
 with the profiles of `installer/release/artifacts.tsv` (runtime.wasm with `release-wasm`,
 media.wasm with `--release`, a static musl `bathys-sandbox`;
 `BATHYS_E2E_PREBUILT=1` skips that), bundle their plugins from `tests/fixtures/e2e/` with the
-repository's esbuild and `@bathysphere/sdk` (run `npm ci` first), and `e2e_shim` uses headless
-Chromium (`BATHYS_TEST_CHROMIUM`, default `/opt/pw-browsers/chromium`). `e2e_daemon` starts the
+repository's esbuild and `@bathysphere/sdk` (run `npm ci` first), and `e2e_shim` and `steam_cdp`
+use headless Chromium (`BATHYS_TEST_CHROMIUM`, default `/opt/pw-browsers/chromium`; without it
+they skip, and with `BATHYS_TEST_REQUIRE_CHROMIUM=1`, as in CI, they fail). `e2e_daemon` starts the
 `bathys-hostd` binary itself; as root it drops to uid 65534 with `setpriv`.
