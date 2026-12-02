@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use bathys_proto::rpc::broker::{
     boot_id_for, BatteryInfo, BatterySensors, GpuSensors, OsInfo, Sensors, SystemInfo, ThrottleSensors,
 };
-use bathys_system::sysinfo::SysInfo;
+use bathys_system::sysinfo::{ac_online, SysInfo};
 
 use crate::types::PluginId;
 
@@ -117,16 +117,11 @@ pub struct PowerSupply {
 }
 
 impl PowerSupply {
-    /// External power online (§5.2 `battery.changed.ac`, `power.ac`). Without any adapter entry
-    /// the battery's status decides; without a battery the device runs on mains.
+    /// External power online (§5.2 `battery.changed.ac`, `power.ac`), by bathys-system's rule
+    /// (`BatteryInfo.ac`): an adapter entry decides; without one the battery's status does;
+    /// without a battery the device runs on mains.
     pub fn ac(&self) -> bool {
-        if self.has_adapter {
-            return self.adapter_online;
-        }
-        match &self.battery {
-            Some(b) => !b.discharging,
-            None => true,
-        }
+        ac_online(self.has_adapter.then_some(self.adapter_online), self.battery.as_ref().map(|b| b.discharging))
     }
 
     /// The `system.info` / `battery.changed` battery.
@@ -503,11 +498,22 @@ mod tests {
         put(r, "sys/class/power_supply/hidpp_battery_0/scope", "Device\n", 0o444);
         put(r, "sys/class/power_supply/ACAD/type", "Mains\n", 0o444);
         put(r, "sys/class/power_supply/ACAD/online", "0\n", 0o444);
+        // bathys-system's `BatteryInfo` reads the same tree to the same values.
+        let system = || {
+            SysInfo::with_root(r).battery().map(|b| BatteryInfo { percent: b.percent, charging: b.charging, ac: b.ac })
+        };
         let ps = power_supply(r);
         assert_eq!(ps.battery_info(), Some(BatteryInfo { percent: 57, charging: false, ac: false }));
+        assert_eq!(ps.battery_info(), system());
         put(r, "sys/class/power_supply/ACAD/online", "1\n", 0o444);
         put(r, "sys/class/power_supply/BAT0/status", "Charging\n", 0o444);
         assert_eq!(power_supply(r).battery_info(), Some(BatteryInfo { percent: 57, charging: true, ac: true }));
+        assert_eq!(power_supply(r).battery_info(), system());
+        // Unplugged while held at a charge limit: the adapter decides, not the status.
+        put(r, "sys/class/power_supply/ACAD/online", "0\n", 0o444);
+        put(r, "sys/class/power_supply/BAT0/status", "Not charging\n", 0o444);
+        assert!(!power_supply(r).ac());
+        assert_eq!(power_supply(r).battery_info(), system());
         // No supplies at all: a desktop on mains, no battery.
         let e = tempfile::tempdir().unwrap();
         let ps = power_supply(e.path());
