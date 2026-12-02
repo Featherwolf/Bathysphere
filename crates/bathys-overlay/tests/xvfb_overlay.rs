@@ -78,6 +78,15 @@ impl Xvfb {
 
 impl Drop for Xvfb {
     fn drop(&mut self) {
+        // SIGTERM, so Xvfb removes its socket and lock file; SIGKILL only if it hangs.
+        let _ = Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status();
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -229,12 +238,17 @@ fn home_dir() -> tempfile::TempDir {
 }
 
 fn start_overlay(display: &str, home: &Path, args: &[&str], log: &Path) -> Proc {
+    start_overlay_logging(display, home, args, log, "info")
+}
+
+/// [`start_overlay`] with this `RUST_LOG`.
+fn start_overlay_logging(display: &str, home: &Path, args: &[&str], log: &Path, rust_log: &str) -> Proc {
     let logf = std::fs::File::create(log).unwrap();
     let child = Command::new(BIN)
         .args(args)
         .env("DISPLAY", display)
         .env("BATHYS_HOME", home)
-        .env("RUST_LOG", "info")
+        .env("RUST_LOG", rust_log)
         .env_remove("WAYLAND_DISPLAY")
         .stdout(Stdio::null())
         .stderr(logf)
@@ -314,11 +328,11 @@ fn overlay_mode_atoms_navigation_consent_and_hiding_1280x800() {
             .is_some(),
         "toggle"
     );
-    // Down to the slider, Right: one step up.
+    // Down to the slider, Right: one step up (an integral value goes out as a JSON integer).
     let t = Instant::now();
     key(d, &["Down", "Right"]);
     assert!(
-        fake.wait_for("ui.event", t, Duration::from_secs(5), |p| p["handler"] == "h:3" && p["value"] == json!(4.0))
+        fake.wait_for("ui.event", t, Duration::from_secs(5), |p| p["handler"] == "h:3" && p["value"] == json!(4))
             .is_some(),
         "slider step"
     );
@@ -526,6 +540,76 @@ fn home_mode_ignores_shortcut_arguments_and_runs_the_tester() {
     shots.push(shot(d, &dir, "02-tester-step"));
     let log = std::fs::read_to_string(dir.join("home.log")).unwrap_or_default();
     assert!(log.contains("ignoring arguments: [\"--bathys-shortcut=home\"]"), "{log}");
+    eprintln!("{shots:?}");
+}
+
+/// The Key test screen of Home `--tester` (§8.3, D-KEY-TEST-APP) in the real binary: it reads the
+/// window's X11 key events next to winit's, so keys egui has no name for (`XF86Launch9`, the
+/// chord's key, and the modifiers) are listed by keysym, presses and releases; Escape (B) still
+/// leaves the screen.
+#[test]
+fn home_key_test_screen_lists_x11_keysyms() {
+    if !tools_present() {
+        return;
+    }
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let x = Xvfb::start(1280, 800);
+    let d = &x.display;
+    let home = home_dir();
+    let fake = FakeHostd::start(home.path());
+    let dir = out_dir("keytest");
+    let log = dir.join("home.log");
+    let _proc = start_overlay_logging(
+        d,
+        home.path(),
+        &["--mode", "home", "--tester"],
+        &log,
+        "info,bathys_overlay::app=debug,bathys_overlay::keytest=debug",
+    );
+    assert!(wait_until(Duration::from_secs(30), || fake.hellos().iter().any(|c| c == "home")));
+    let focused = wait_until(Duration::from_secs(15), || {
+        Command::new("xdotool")
+            .env("DISPLAY", d)
+            .args(["search", "--onlyvisible", "--name", "^Bathysphere$", "windowfocus", "--sync"])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    assert!(focused, "could not focus the Home window");
+    std::thread::sleep(Duration::from_millis(800));
+    let text = || std::fs::read_to_string(&log).unwrap_or_default();
+    key(d, &["Right"]);
+    assert!(press_until(d, &log, "Right", "tester:keytest", 4), "to Key test: {}", last_focus(&log));
+    key(d, &["Return"]);
+    assert!(
+        wait_until(Duration::from_secs(10), || text().contains("reading this window's X11 key events")),
+        "the X11 listener started: {}",
+        text()
+    );
+    // xdotool maps a spare keycode for a keysym the keymap lacks (MappingNotify).
+    key(d, &["F13", "ctrl+shift+XF86Launch9"]);
+    for want in
+        ["Key press F13", "Key release F13", "Key press Control_L", "Key press XF86Launch9", "Key release XF86Launch9"]
+    {
+        assert!(wait_until(Duration::from_secs(5), || text().contains(want)), "{want}: {}", text());
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    // Each key once down and once up: Xvfb sends a KeyRelease and KeyPress pair for an XTest
+    // key's first press, which is not a release.
+    let t = text();
+    for k in ["F13", "Control_L", "Shift_L", "XF86Launch9"] {
+        for what in ["press", "release"] {
+            let line = format!("key test: Key {what} {k}\n");
+            assert_eq!(t.matches(&line).count(), 1, "{line:?}: {t}");
+        }
+    }
+    let shots = vec![shot(d, &dir, "01-key-test")];
+    key(d, &["Escape"]);
+    assert!(
+        wait_until(Duration::from_secs(5), || last_focus(&log) == "tester:keytest"),
+        "B leaves the Key test screen: {}",
+        last_focus(&log)
+    );
     eprintln!("{shots:?}");
 }
 

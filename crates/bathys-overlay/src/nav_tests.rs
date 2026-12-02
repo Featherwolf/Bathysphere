@@ -12,7 +12,7 @@
 //! event at all. Both runs must visit the same widgets in the same order.
 
 #[path = "../tests/support/fake_hostd.rs"]
-mod fake_hostd;
+pub(crate) mod fake_hostd;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc;
@@ -375,6 +375,18 @@ fn tour(via: Via) -> Live {
         l.press(Button::Dir(Dir::Left));
         assert_eq!(l.focused(), rail, "{via:?}: Left from the content of {}", s.label());
     }
+
+    // The tester's Key test screen: open it, every widget reachable, B leaves it.
+    l.section(Section::Tester);
+    l.go_to("tester:keytest");
+    l.press(Button::A);
+    assert!(l.wait(|a| matches!(a.screen(), Screen::KeyTest)), "{via:?}: Key test screen");
+    l.settle();
+    l.check_all_reachable("key test");
+    assert_eq!(l.focused(), "keytest:clear", "{via:?}: the screen opens on its only button");
+    l.press(Button::B);
+    assert!(matches!(l.app.screen(), Screen::Section(Section::Tester)), "{via:?}: B leaves the Key test screen");
+    assert_eq!(l.focused(), "tester:keytest", "{via:?}: focus back where it was");
 
     // The plugin page, every tab of it.
     l.section(Section::Plugins);
