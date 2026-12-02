@@ -436,8 +436,17 @@ pkgver() {
       return 0
     done
   done
-  if have rpm; then
-    if _pk_o=$(run_t 5 rpm -q --qf '%{VERSION}-%{RELEASE}' "$_pk_n" 2>/dev/null); then
+  # Only a system rpm database, named with --dbpath: Debian's rpm defaults to ~/.rpmdb and
+  # creates it on the first query, and this probe writes nothing but its report.
+  _pk_rdb=
+  for _pk_r in /usr/lib/sysimage/rpm /var/lib/rpm; do
+    if [ -f "$R$_pk_r/rpmdb.sqlite" ] || [ -f "$R$_pk_r/Packages" ] || [ -f "$R$_pk_r/Packages.db" ]; then
+      _pk_rdb=$R$_pk_r
+      break
+    fi
+  done
+  if [ -n "$_pk_rdb" ] && have rpm; then
+    if _pk_o=$(run_t 5 rpm --dbpath "$_pk_rdb" -q --qf '%{VERSION}-%{RELEASE}' "$_pk_n" 2>/dev/null); then
       case $_pk_o in '' | *' '*) ;; *)
         _pv=$_pk_o
         _ps=rpm

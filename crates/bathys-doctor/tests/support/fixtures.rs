@@ -1023,6 +1023,7 @@ pub fn bazzite_ally() -> Fixture {
         ],
         "hhd@allyuser.service loaded active running Handheld Daemon\n",
     );
+    fx.file("/usr/lib/sysimage/rpm/rpmdb.sqlite", "");
     fx.rule("rpm -q --qf %{VERSION}-%{RELEASE} gamescope", 0, "3.16.4-104.bazzite");
     fx.rule("rpm -q --qf %{VERSION}-%{RELEASE} hhd", 0, "3.18.2-1.fc43");
     fx.rule("rpm -q --qf %{VERSION}-%{RELEASE} tuned-ppd", 0, "2.26.0-1.fc43");
