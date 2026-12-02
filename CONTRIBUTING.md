@@ -13,9 +13,55 @@ submit it under the licence of the directory it touches (see `LICENSING.md`).
 Welcome. Code is judged by what it does, not by who or what wrote it. You are still responsible for
 every line you submit: understand it, test it, and sign off on it.
 
+## Building and testing
+
+Prerequisites (Debian and Ubuntu package names):
+
+- Rust from rustup. `rust-toolchain.toml` pins the toolchain (the workspace `rust-version`, 1.97)
+  with rustfmt, clippy and the `wasm32-wasip1` and `x86_64-unknown-linux-musl` targets; rustup
+  installs them on first use.
+- Node 22 and npm.
+- Python 3.11 or later, with pytest and jsonschema (`tools/compat-ci/requirements-dev.txt`).
+- `pkg-config` and `libudev-dev`, for bathys-overlay.
+- `clang`, `llvm` (`llvm-ar-18`), `lld` (`wasm-ld`), `wasi-libc` and `libclang-rt-18-dev-wasm32`,
+  for the C code (QuickJS, libwebp) in runtime.wasm and media.wasm. `.cargo/config.toml` points
+  the wasm32-wasip1 C build at them and sets `WASI_SDK=/usr`, so the build downloads no wasi-sdk.
+- `musl-tools`, for the static musl builds (a release, and hostd's end-to-end tests).
+- For the tests that otherwise skip with a `SKIP` line: `bubblewrap` (the sandbox's Full
+  isolation; Ubuntu 24.04 also needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`),
+  `dbus`, Chromium, and `xvfb`, `xdotool`, `x11-apps`, `x11-utils` and `imagemagick` for
+  bathys-overlay's Xvfb tests. The browser tests take Playwright from a global install
+  (`npm install -g playwright`, `playwright install chromium`, `NODE_PATH="$(npm root -g)"`);
+  hostd's and bathys-steam's CDP tests take Chromium from `BATHYS_TEST_CHROMIUM` and
+  `BATHYS_CHROMIUM` (default `/opt/pw-browsers/chromium`).
+
+Several tests use other parts' build outputs, so the order matters. `.github/workflows/ci.yml`
+runs the same steps:
+
+```sh
+npm ci && npm run build --workspaces --if-present   # hostd's e2e tests bundle plugins with the SDK
+npm run build-tests -w packages/shim                 # hostd's steam_cdp tests load its test page
+cargo build -p bathys-runtime --target wasm32-wasip1 --profile release-wasm   # runtime.wasm
+cargo build -p bathys-media --target wasm32-wasip1 --release                  # media.wasm
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm test --workspaces --if-present
+node examples/scripts/check.mjs
+python3 -m pytest tools
+(cd tools/hw-conformance && cargo test)              # its own Cargo workspace
+```
+
+- runtime.wasm and media.wasm come before `cargo test`: the bathys-sandbox tests fail without
+  runtime.wasm, and the media, doctor and hostd tests load media.wasm. They are built with the
+  release's profiles (`installer/release/artifacts.tsv`). The tests look for both under `target/`;
+  with another `CARGO_TARGET_DIR`, the crates' READMEs name the variables that point at them.
+- The npm tests come after `cargo test`: fake-host, the examples check and apps/web's proto check
+  use the native `bathys-runtime` and the compiled bathys-proto in `target/debug/`.
+
 ## Before you open a pull request
 
-- `cargo test --workspace`, `npm test --workspaces` and `python3 -m pytest tools` pass.
+- The commands above pass (CI runs them on every pull request).
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.

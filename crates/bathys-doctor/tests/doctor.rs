@@ -1011,16 +1011,13 @@ fn media_timing_records_requests_that_do_not_come_back() {
 }
 
 fn media_wasm() -> Option<PathBuf> {
+    // The release profile, as shipped (installer/release/artifacts.tsv).
     let p = std::env::var_os("BATHYS_TEST_MEDIA_WASM").map(PathBuf::from).or_else(|| {
-        ["target/wasm32-wasip1/release-wasm/bathys-media.wasm", "target/wasm32-wasip1/release/bathys-media.wasm"]
-            .iter()
-            .map(|r| workspace().join(r))
-            .find(|p| p.is_file())
+        let p = workspace().join("target/wasm32-wasip1/release/bathys-media.wasm");
+        p.is_file().then_some(p)
     });
     if p.is_none() {
-        eprintln!(
-            "SKIP: build media.wasm first (cargo build -p bathys-media --target wasm32-wasip1 --profile release-wasm)"
-        );
+        eprintln!("SKIP: build media.wasm first (cargo build -p bathys-media --target wasm32-wasip1 --release)");
     }
     p
 }

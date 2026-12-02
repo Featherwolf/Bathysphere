@@ -328,7 +328,8 @@ their own outputs with the release's profiles (`installer/release/artifacts.tsv`
 with `release-wasm`, media.wasm with `--release`, a static musl release `bathys-sandbox`) into
 the same target directory before the first test, unless `BATHYS_E2E_PREBUILT` is set; they need
 `npm ci` at the repository root (esbuild, `@bathysphere/sdk`) and, for `e2e_shim`, Chromium
-(`BATHYS_TEST_CHROMIUM`, else `/opt/pw-browsers/chromium`; skipped with a message without it).
+(`BATHYS_TEST_CHROMIUM`, else `/opt/pw-browsers/chromium`; skipped with a message without it,
+or failed when `BATHYS_TEST_REQUIRE_CHROMIUM=1`, as in CI).
 
 Commands: `cargo test -p bathys-hostd` (everything), `cargo test -p bathys-hostd --test smoke`,
 `cargo test -p bathys-hostd --test e2e_plugin -- --nocapture` (with the `MEASURE` lines),

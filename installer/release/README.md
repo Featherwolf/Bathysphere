@@ -71,8 +71,9 @@ against the host glibc even if cargo-zigbuild is installed), `BATHYS_RELEASE_MIN
 
 ### Build machine
 
-- Rust from rustup with the `x86_64-unknown-linux-musl` and `wasm32-wasip1` targets, at the
-  toolchain in `build-info.txt` of the release you want to reproduce.
+- Rust from rustup. `rust-toolchain.toml` pins the toolchain with the `x86_64-unknown-linux-musl`
+  and `wasm32-wasip1` targets, and rustup installs them on first use; to reproduce an older
+  release, use the toolchain in its `build-info.txt`.
 - `musl-gcc` (Debian/Ubuntu `musl-tools`), for the C code in ring and AWS-LC.
 - clang, `llvm-ar-18` and the wasi-libc sysroot in `/usr` (Debian/Ubuntu `clang`, `llvm`,
   `wasi-libc`, `libclang-rt-18-dev-wasm32`), for QuickJS and libwebp in the wasm modules
@@ -87,8 +88,9 @@ Network: `npm ci --prefer-offline` and `cargo --locked` need the npm and crates.
 or warm caches. Nothing else is downloaded. Without `WASI_SDK`, rquickjs-sys's build script would
 fetch wasi-sdk 24 (119 MB, with curl and no checksum) for runtime.wasm, although nothing in it is
 used: `.cargo/config.toml` compiles QuickJS with the system clang and the wasi-libc sysroot in
-`/usr`, and the Rust bindings are the ones rquickjs-sys ships. `build-release.sh` sets
-`WASI_SDK=/usr`, that same toolchain, so the build works offline and runtime.wasm is the same.
+`/usr`, and the Rust bindings are the ones rquickjs-sys ships. `.cargo/config.toml` sets
+`WASI_SDK=/usr` (and `build-release.sh` exports it as well), that same toolchain, so every build
+works offline and runtime.wasm is the same.
 
 ## What the build does
 
@@ -302,6 +304,10 @@ and about 4 GB in the target dir.
 | `share/bathysphere/shim/shim-l3.js`, `shim.js`, `web/` | 433 KB, 95 KB, 262 KB |
 | `LICENSES/THIRD-PARTY-NOTICES.txt` | 1.25 MB (396 crates, 278 distinct texts) |
 
-The musl binaries keep their symbol tables (`strip = "debuginfo"` in the workspace release
-profile), so crash backtraces have names; stripping symbols would save about 23 % (hostd 41.6 to
-32.2 MB, sandbox 19.5 to 14.7 MB, bathys 9.9 to 7.8 MB). zig already strips bathys-overlay.
+The sizes above are 0.1.0's, whose musl binaries kept their symbol tables. They are now linked
+without them (`strip = "symbols"` for bathys-cli, bathys-hostd and bathys-sandbox in the
+workspace `Cargo.toml`), which saves about 23 % (hostd 41.6 to 32.2 MB, sandbox 19.5 to 14.7 MB,
+bathys 9.9 to 7.8 MB); their crash backtraces then show addresses instead of function names.
+runtime.wasm and media.wasm keep their name sections (`strip = "debuginfo"` in the release
+profile, which release-wasm inherits), so wasmtime's trap backtraces still name their functions.
+zig already strips bathys-overlay.
