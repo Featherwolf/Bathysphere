@@ -91,10 +91,6 @@ pub fn parse_gamescope_environment(text: &str) -> Vec<(&'static str, String)> {
     out
 }
 
-fn is_clstamp(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// Why paths could not be resolved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathsError {
@@ -270,15 +266,9 @@ impl Paths {
         self.share_dir().join("media.wasm")
     }
 
-    /// `$prefix/share/bathysphere/l3/`: shipped L3 data packs (§7.3).
+    /// `$prefix/share/bathysphere/l3/`: shipped L3 anchor packs, one per bundler era (§7.3).
     pub fn l3_packs_dir(&self) -> PathBuf {
         self.share_dir().join("l3")
-    }
-
-    /// `$prefix/share/bathysphere/l3/<clstamp>.json`. `None` unless `clstamp` is all digits (it
-    /// comes from Steam's files).
-    pub fn l3_pack(&self, clstamp: &str) -> Option<PathBuf> {
-        is_clstamp(clstamp).then(|| self.l3_packs_dir().join(format!("{clstamp}.json")))
     }
 
     /// `$prefix/share/bathysphere/media-groups.json` (§3.2).
@@ -564,8 +554,6 @@ mod tests {
         let p = Paths::from_vars(vars(&[("HOME", "/home/deck"), ("XDG_RUNTIME_DIR", "/run/user/1000")])).unwrap();
         let share = "/home/deck/.local/lib/bathysphere/share/bathysphere";
         assert_eq!(p.media_wasm(), Path::new(&format!("{share}/media.wasm")));
-        assert_eq!(p.l3_pack("11272995").unwrap(), Path::new(&format!("{share}/l3/11272995.json")));
-        assert_eq!(p.l3_pack("../x"), None);
         assert_eq!(p.media_groups_file(), Path::new(&format!("{share}/media-groups.json")));
         assert_eq!(p.cache_dir, Path::new("/home/deck/.cache/bathysphere"));
         let id: PluginId = "io.github.alice.notes".parse().unwrap();
@@ -623,7 +611,7 @@ mod tests {
             "/media/<id>/",
             "shim.js",
             "shim-l3.js",
-            "l3/<clstamp>.json",
+            "l3/steamui-webpack.json",
             "`storage.json`, `secrets.bin`, `files/`",
         ] {
             assert!(s2.contains(f), "{f}");

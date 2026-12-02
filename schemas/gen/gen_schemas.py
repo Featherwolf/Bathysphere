@@ -522,10 +522,10 @@ def runtime_protocol_schema():
 # Op shapes bathys-proto defines whose SPEC.md wording is still waiting for the spec editor (the
 # same names as AWAITING_SPEC in crates/bathys-proto/src/lib.rs). Once SPEC.md lists an op, its
 # SPEC shape is used and the entry here is ignored; remove it then.
-PENDING_SPEC_OPS = {"copy.done": "{plugin}"}
+PENDING_SPEC_OPS = {}
 # Pushes, and members of existing pushes, waiting the same way.
-PENDING_SPEC_PUSHES = {"consent.resolved": "{consentId, accepted:bool}"}
-PENDING_SPEC_PUSH_FIELDS = {"toast": {"durationMs": {"type": "integer", "minimum": 1000, "maximum": 10000}}}
+PENDING_SPEC_PUSHES = {}
+PENDING_SPEC_PUSH_FIELDS = {}
 
 
 def with_pending(parsed, names, pending):
@@ -578,6 +578,7 @@ def hostd_api_schema():
     for n, fields in PENDING_SPEC_PUSH_FIELDS.items():
         for f, sch in fields.items():
             pushes[n]["properties"].setdefault(f, sch)
+    pushes["toast"]["properties"]["durationMs"] = {"type": "integer", "minimum": 1000, "maximum": 10000}
     pushes["dialog.open"]["properties"]["knob"] = enum(*KNOBS)
     pushes["hardware.changed"]["properties"]["knob"] = enum(*KNOBS)
     pushes["surface.tree"]["required"] = [r for r in pushes["surface.tree"]["required"] if r != "inst"]
