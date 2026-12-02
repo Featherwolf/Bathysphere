@@ -160,7 +160,7 @@ export const REVIEW_ONLY_RULES: ReadonlySet<string> = new Set([
   "manifest.system-read-sensitive", "manifest.env-read-identifying", "manifest.events-wakeups",
   "manifest.api-floor", "manifest.instruction-admin-command", "manifest.instruction-runs-code", "manifest.instruction-url",
   "manifest.instruction-unpinned", "manifest.instruction-text-admin", "manifest.credential-prompt", "manifest.login-prompt",
-  "manifest.scam-lure", "manifest.authors", "manifest.license", "manifest.source", "manifest.main", "manifest.schema-unavailable",
+  "manifest.scam-lure", "manifest.main", "manifest.schema-unavailable",
   "manifest.proto-unavailable", "manifest.launch-values-unverified", "permission.network-unused",
 ]);
 
@@ -646,7 +646,8 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   }
   const descWhy = textProblem(m.description, 1, 300);
   if (descWhy) add("high", "manifest.description", "/description", `description ${descWhy}`, String(m.description).slice(0, 80));
-  // authors, license and source are optional for bathys-proto (invalid values are errors) but the catalog wants them.
+  // authors, license and source are optional for bathys-proto but the catalog wants them: a missing
+  // one is advice (medium), an invalid value is a store rule (high), since bathys-proto refuses it.
   if (m.authors === undefined) add("medium", "manifest.authors", "", "authors should list the plugin's authors (the catalog shows them)");
   else if (!Array.isArray(m.authors)) add("high", "manifest.authors", "/authors", "authors must be an array of names");
   else {

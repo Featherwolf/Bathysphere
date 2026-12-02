@@ -354,6 +354,7 @@ pub fn media_timing_with(
     };
     let mut images = Vec::new();
     let mut measurements = Vec::new();
+    let mut summary: Vec<String> = Vec::new();
     let mut all_ok = true;
     let mut started = None;
     for (n, (id, w, h)) in MEDIA_IMAGES.iter().enumerate() {
@@ -369,19 +370,32 @@ pub fn media_timing_with(
             }
             started = Some(status_of(&r));
         }
+        // Times of the requests that came back (the measurement), and of every request with its
+        // status and, for one that did not come back, why: a decode that runs out of its budget
+        // is what this probe is for.
         let mut ms = Vec::new();
+        let mut every_ms = Vec::new();
         let mut statuses = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
         let mut out = Value::Null;
         for _ in 0..MEDIA_SAMPLES {
             let t0 = Instant::now();
             let r = worker.request(&jpeg, Request::Auto);
             let took = t0.elapsed().as_secs_f64() * 1000.0;
             let st = status_of(&r);
-            if let Ok(e) = &r {
-                out = json!({"format": format!("{:?}", e.format), "width": e.width, "height": e.height, "bytes": e.bytes.len()});
-                ms.push(took);
-            } else {
-                all_ok = false;
+            every_ms.push((took * 10.0).round() / 10.0);
+            match &r {
+                Ok(e) => {
+                    out = json!({"format": format!("{:?}", e.format), "width": e.width, "height": e.height, "bytes": e.bytes.len()});
+                    ms.push(took);
+                }
+                Err(e) => {
+                    all_ok = false;
+                    let why: String = e.to_string().chars().take(160).collect();
+                    if !errors.contains(&why) {
+                        errors.push(why);
+                    }
+                }
             }
             statuses.push(st);
         }
@@ -391,9 +405,21 @@ pub fn media_timing_with(
             samples: ms.clone(),
             unit: "ms".into(),
         };
+        let back = ms.len();
+        let pct = |q: f64| if back == 0 { Value::Null } else { json!(m.pct(q)) };
         images.push(json!({"id": id, "width": w, "height": h, "inputBytes": jpeg.len(), "status": statuses,
-                           "p50Ms": m.pct(50.0), "p95Ms": m.pct(95.0), "output": out}));
-        if !ms.is_empty() {
+                           "ms": every_ms, "errors": errors, "p50Ms": pct(50.0), "p95Ms": pct(95.0), "output": out}));
+        if back == MEDIA_SAMPLES {
+            summary.push(format!("{id} p95 {:.0} ms", m.pct(95.0)));
+        } else {
+            let slowest = every_ms.iter().copied().fold(0.0_f64, f64::max);
+            let first = statuses.iter().find(|s| *s != "ok").cloned().unwrap_or_default();
+            summary.push(format!(
+                "{id} {} of {MEDIA_SAMPLES} not back ({first}, slowest request {slowest:.0} ms)",
+                MEDIA_SAMPLES - back
+            ));
+        }
+        if back > 0 {
             measurements.push(m);
         }
     }
@@ -405,8 +431,6 @@ pub fn media_timing_with(
                       "precompiled": st.precompiled, "memoryMaxMiB": limits.memory_max_mb, "cpuQuotaPercent": limits.cpu_quota_percent,
                       "budgetMs": MEDIA_BUDGET_MS, "timeouts": st.timeouts, "failed": st.failed});
     drop(worker);
-    let summary: Vec<String> =
-        measurements.iter().map(|m| format!("{} p95 {:.0} ms", m.id.trim_start_matches("HS9."), m.pct(95.0))).collect();
     let scope = if cgroup == Some(true) { "in its scope" } else { "without a cgroup scope" };
     let status = if all_ok && !over && cgroup == Some(true) { CheckStatus::Pass } else { CheckStatus::Warn };
     let observed = if all_ok {
@@ -854,8 +878,24 @@ pub fn gamescope(cfg: &BinaryConfig, env: &Env, facts: &Facts, include_game_name
 /// Home's memory budget in [`home_memory`] (the renderer budget L1-12 proposes).
 pub const HOME_BUDGET_MIB: f64 = 200.0;
 
-/// SO5: Home's resident memory with its children while it runs. Home is `bathys-overlay --mode
-/// home` (or `bathys-home`); the command line is read only to find it and is never recorded.
+/// Does `bathys-overlay` with these arguments (without the program) run Home? It decides as the
+/// overlay's own argument parser does: the first `--mode` (or `--mode=`) counts, only `overlay`
+/// makes it the overlay window, and without one it is Home.
+fn runs_home(args: &[&str]) -> bool {
+    for (i, a) in args.iter().enumerate() {
+        if *a == "--mode" {
+            return args.get(i + 1) != Some(&"overlay");
+        }
+        if let Some(v) = a.strip_prefix("--mode=") {
+            return v != "overlay";
+        }
+    }
+    true
+}
+
+/// SO5: Home's resident memory with its children while it runs. Home is `bathys-home`, or
+/// `bathys-overlay` in Home mode ([`runs_home`]: `--mode home`, or no `--mode` at all); the
+/// command line is read only to find it and is never recorded.
 pub fn home_memory(env: &Env) -> Probe {
     let t = Instant::now();
     let proc = env.p("/proc");
@@ -868,11 +908,10 @@ pub fn home_memory(env: &Env) -> Probe {
             continue;
         }
         let cmd = fsx::read_small(&proc.join(&name).join("cmdline"), 64 * 1024).unwrap_or_default();
-        let args: Vec<&str> = cmd.split('\0').collect();
+        let args: Vec<&str> = cmd.split('\0').filter(|a| !a.is_empty()).collect();
         let home = comm == "bathys-home"
             || args.first().is_some_and(|a| a.ends_with("/bathys-home"))
-            || args.windows(2).any(|w| w == ["--mode", "home"])
-            || args.contains(&"--mode=home");
+            || runs_home(args.get(1..).unwrap_or_default());
         if home {
             homes.push(pid);
         }
@@ -955,21 +994,36 @@ pub fn home_shortcut(cfg: &BinaryConfig, env: &Env) -> Probe {
 
 /// Steam's debug flag in a Steam root this home leads to (`<root>/.cef-enable-remote-debugging`,
 /// logical paths), the one manifest entry that may be outside the home folder: hostd records the
-/// flag at the resolved root when `~/.local/share/Steam` links to another drive (an SD card), and
-/// uninstall.sh removes it there too.
+/// flag at the resolved root, which is outside the home folder's path when `~/.local/share/Steam`
+/// links to another drive (an SD card) or when HOME itself is reached through a link
+/// (`/home/<user>` to `/var/home/<user>`), and uninstall.sh removes it there too.
 pub fn steam_flag_paths(env: &Env) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let mut add = |f: PathBuf| {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    };
     for r in bathys_steam::paths::discover_roots(&env.p(&env.home)) {
         for d in std::iter::once(&r.path).chain(&r.aliases) {
             for dir in [env.logical(d), env.logical(&std::fs::canonicalize(d).unwrap_or_else(|_| d.clone()))] {
-                let f = dir.join(bathys_steam::cdp::flag::DEBUG_FLAG_FILE);
-                if !out.contains(&f) {
-                    out.push(f);
-                }
+                add(dir.join(bathys_steam::cdp::flag::DEBUG_FLAG_FILE));
             }
         }
     }
+    // Where hostd itself puts the flag (any existing Steam folder, also one Steam has not filled
+    // yet); the state folder only names its record, which is not read here.
+    let state = env.p(env.home.join(".local/state"));
+    for l in bathys_steam::cdp::flag::DebugFlag::new(env.p(&env.home), &state).locations() {
+        add(env.logical(&l.path));
+    }
     out
+}
+
+/// A plain absolute path, as uninstall.sh takes one: no empty, `.` or `..` part and no trailing
+/// `/`, so what it names is where it is written (`/home/deck/../../etc` is not in the home folder).
+fn plain_path(p: &str) -> bool {
+    p.starts_with('/') && !p.ends_with('/') && p[1..].split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
 /// K1 (automatic part): the install's files, unit and install manifest.
@@ -993,15 +1047,16 @@ pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
             e.iter()
                 .filter_map(crate::install_manifest::Entry::path)
                 .filter(|p| {
-                    !(p.starts_with(&format!("{home}/"))
-                        || rt.as_ref().is_some_and(|r| p.starts_with(&format!("{r}/"))))
+                    !(plain_path(p)
+                        && (p.starts_with(&format!("{home}/"))
+                            || rt.as_ref().is_some_and(|r| p.starts_with(&format!("{r}/")))))
                 })
                 .collect()
         })
         .unwrap_or_default();
     let flags = if not_in_home.is_empty() { Vec::new() } else { steam_flag_paths(env) };
     let (flag_elsewhere, outside): (Vec<&str>, Vec<&str>) =
-        not_in_home.into_iter().partition(|p| flags.iter().any(|f| f == Path::new(p)));
+        not_in_home.into_iter().partition(|p| plain_path(p) && flags.iter().any(|f| f == Path::new(p)));
     let outside: Vec<String> = outside.into_iter().map(|p| env.tilde(Path::new(p))).collect();
     let data = json!({"binaries": bins, "runtimeWasm": runtime, "unitFile": unit_file, "unitEnabled": enabled,
                       "installManifest": entries.as_ref().map(|e| e.len()), "entriesOutsideHome": outside,
@@ -1034,7 +1089,7 @@ pub fn install(cfg: &BinaryConfig, env: &Env, facts: &Facts) -> Probe {
             if flag_elsewhere.is_empty() {
                 "installed: binaries, runtime, enabled unit, manifest lists only home paths".to_owned()
             } else {
-                "installed: binaries, runtime, enabled unit, manifest lists only home paths and Steam's debug flag in its folder on another drive".to_owned()
+                "installed: binaries, runtime, enabled unit, manifest lists only home paths and Steam's debug flag where a Steam folder this home leads to really is".to_owned()
             },
             data,
             t,
@@ -1142,6 +1197,20 @@ mod tests {
         assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
         assert_eq!(p.data["steamDebugFlagsElsewhere"], 1);
         assert!(p.observed.contains("debug flag"), "{}", p.observed);
+        // hostd writes the flag in Flatpak Steam's data folder as soon as it exists, before Steam
+        // has filled it (here: the Flatpak's data moved to the card and linked back).
+        std::fs::create_dir_all(root.join("run/media/deck/sd/flatpak/data/Steam")).unwrap();
+        std::fs::create_dir_all(root.join("home/deck/.var/app")).unwrap();
+        std::os::unix::fs::symlink(
+            root.join("run/media/deck/sd/flatpak"),
+            root.join("home/deck/.var/app/com.valvesoftware.Steam"),
+        )
+        .unwrap();
+        let p = run(&[
+            "/home/deck/.local/lib/bathysphere/bin/bathys",
+            "/run/media/deck/sd/flatpak/data/Steam/.cef-enable-remote-debugging",
+        ]);
+        assert_eq!(p.status, CheckStatus::Pass, "every place hostd writes the flag: {}", p.observed);
         // Anything else outside the home folder still fails: another file in that root, the flag
         // of a Steam folder this home does not lead to, a flag-named file anywhere else.
         for bad in [
@@ -1149,11 +1218,31 @@ mod tests {
             "/run/media/deck/sd/Other/.cef-enable-remote-debugging",
             "/run/media/deck/sd/.cef-enable-remote-debugging",
             "/etc/.cef-enable-remote-debugging",
+            // Written under the home folder but leading out of it (uninstall.sh refuses these).
+            "/home/deck/../../etc/passwd",
+            "/home/deck/.local/share/Steam/../../../../run/media/deck/sd/Steam/steam.sh",
+            "/run/media/deck/sd/Steam/./.cef-enable-remote-debugging",
         ] {
             let p = run(&["/home/deck/.local/lib/bathysphere/bin/bathys", bad]);
             assert_eq!(p.status, CheckStatus::Fail, "{bad}");
             assert!(p.observed.contains("1 manifest entries outside your home folder"), "{bad}: {}", p.observed);
         }
+        // HOME reached through a link (/home/lnk -> /var/home/lnk, as on Fedora Atomic systems):
+        // hostd records the flag under the resolved home, which is the same drive.
+        mk("var/home/lnk/.local/share/Steam/steam.sh", "");
+        mk("var/home/lnk/.config/systemd/user/bathysphere-hostd.service", "[Unit]\n");
+        std::os::unix::fs::symlink("../var/home/lnk", root.join("home/lnk")).unwrap();
+        let env = Env::fake(&root, "/home/lnk", "lnk", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
+        let v = json!([{"path": "/home/lnk/.local/lib/bathysphere"}, {"path": "/var/home/lnk/.local/share/Steam/.cef-enable-remote-debugging"}]);
+        std::fs::write(state.join("install-manifest.json"), v.to_string()).unwrap();
+        let p = install(&cfg, &env, &facts);
+        assert_eq!(
+            (p.status, p.data["steamDebugFlagsElsewhere"].clone()),
+            (CheckStatus::Pass, json!(1)),
+            "{}",
+            p.observed
+        );
+        assert!(!p.observed.contains("another drive"), "the resolved home is not another drive: {}", p.observed);
     }
 
     #[test]
@@ -1195,6 +1284,24 @@ mod tests {
         assert!(!p.data.to_string().contains("tester") && !p.data.to_string().contains("/home/"), "no command line");
         proc(20, "bathys-overlay", &["bathys-overlay", "--mode", "home"], 300_000, "");
         assert_eq!(home_memory(&env).status, CheckStatus::Warn);
+        // The mode is decided the way bathys-overlay decides it: the first --mode, else Home (the
+        // shortcut a user adds in desktop Steam passes nothing).
+        let _ = std::fs::remove_dir_all(root.join("proc/20"));
+        let _ = std::fs::remove_dir_all(root.join("proc/21"));
+        proc(30, "bathys-overlay", &["/home/deck/.local/lib/bathysphere/bin/bathys-overlay"], 80_000, "");
+        let p = home_memory(&env);
+        assert_eq!(
+            (p.status, p.data["rssMiB"].clone()),
+            (CheckStatus::Pass, json!(78.1)),
+            "no --mode is Home: {}",
+            p.observed
+        );
+        let _ = std::fs::remove_dir_all(root.join("proc/30"));
+        proc(31, "bathys-overlay", &["bathys-overlay", "--mode=overlay", "--mode", "home"], 80_000, "");
+        proc(32, "bathys-overlay", &["bathys-overlay", "--mode", "--start-hidden"], 50_000, "");
+        let p = home_memory(&env);
+        assert_eq!(p.data["processes"], 1, "the first --mode decides: {}", p.data);
+        assert_eq!(p.data["rssMiB"], 48.8, "{}", p.data);
     }
 
     #[test]

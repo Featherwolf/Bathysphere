@@ -163,5 +163,14 @@ mod tests {
         for id in ["SO1", "SO2", "SO4", "SO6", "SO7"] {
             assert!(applies_to(item(id), "deck-stock") && applies_to(item(id), "cachyos-oxp3"), "{id}");
         }
+        // A step for the owner is never shown on the friend's stock Deck (SO12 asks for hostd's
+        // unredacted log, which stays on the owner's device).
+        for i in &c.items {
+            let owner = i.question.contains("(owner)")
+                || i.steps.iter().any(|s| s.say.starts_with("Owner:") || s.say.contains("owner notes"));
+            if owner {
+                assert!(!applies_to(i, "deck-stock") && applies_to(i, "cachyos-oxp3"), "{} is for the owner", i.id);
+            }
+        }
     }
 }

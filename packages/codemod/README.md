@@ -164,6 +164,8 @@ each must convert without failures, leave its input untouched, validate and buil
 environment: `BATHYS_CODEMOD_RESEARCH` (a directory with `decky-plugin-template`,
 `SDH-AnimationChanger` and `decky-storage-cleaner`), `BATHYS_CODEMOD_ENHANCEDGV` and
 `BATHYS_CODEMOD_OXP3DECK`; an unset or missing one skips its tests and names the variable. Each
-input is pinned by a content digest in `test/snapshots/inputs.json`: another revision is still
+input is pinned by a content digest in `test/snapshots/inputs.json` of the files a conversion reads
+(build outputs such as `dist/` and `.test-out/`, dependencies, tool caches and symlinks are left
+out, so building or testing the input checkout keeps its pin): another revision is still
 converted, validated, built and rendered, but its report snapshot is skipped until
 `UPDATE_SNAPSHOTS=1` re-pins it.

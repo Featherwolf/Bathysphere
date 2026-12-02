@@ -5,8 +5,8 @@
 //! Personal words are read only into memory and never written: the user name, the host name,
 //! and from Steam's `loginusers.vdf` the persona and account names, the SteamID64s and their
 //! account ids, the `userdata/<n>` folder names, and `AutoLoginUser` from `registry.vdf`. Then,
-//! in this order: the home folder in paths becomes `~` (also `/home/<user>` and
-//! `/var/home/<user>`), `USER=`/`LOGNAME=`/`@<user>.` become `<user>`, SteamID64s `[steamid]`,
+//! in this order: the home folder in paths becomes `~` (also the folder HOME links to,
+//! `/home/<user>` and `/var/home/<user>`, longest first), `USER=`/`LOGNAME=`/`@<user>.` become `<user>`, SteamID64s `[steamid]`,
 //! `userdata/<digits>` `userdata/<account>`, MAC addresses `[mac]`, UUIDs `[uuid]`, e-mail
 //! addresses `[email]`, IPv4 addresses other than 127.0.0.1 and 0.0.0.0 `[ip]`, IPv6 addresses
 //! `[ip]`, runs of 32+ hex digits `[hex]`, and each personal word (whole word, any case, also in
@@ -223,10 +223,21 @@ impl Redactor {
         let h = env.home.to_string_lossy().into_owned();
         if !h.is_empty() && h != "/" {
             homes.extend(forms(&h));
+            // HOME reached through a link: paths through its target are the home folder too.
+            if let Ok(real) = std::fs::canonicalize(env.p(&env.home)) {
+                let real = env.logical(&real).to_string_lossy().into_owned();
+                if real != h && real != "/" {
+                    homes.extend(forms(&real));
+                }
+            }
         }
         if !env.user.is_empty() {
             homes.extend(forms(&format!("/home/{}", env.user)));
         }
+        // Longest first, so a prefix never cuts a longer one (`/var/home/<user>` before
+        // `/home/<user>`).
+        homes.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        homes.dedup();
         r.homes = homes;
         if !env.user.is_empty() {
             r.users = forms(&env.user);
@@ -689,12 +700,39 @@ mod tests {
         for keep in ["1.2.3.4.5", "1.2.3.4..5", "1.1.2.3.4", "v1.2.3.4.5.", "6.1.2.3.4-x"] {
             assert_eq!(r.line(keep, false), keep);
         }
-        let mut v = serde_json::json!({"note": "connected to 192.168.1.20.", "seen": ".8.8.4.4", "version": "3.16.30.2."});
+        let mut v =
+            serde_json::json!({"note": "connected to 192.168.1.20.", "seen": ".8.8.4.4", "version": "3.16.30.2."});
         r.json(&mut v);
         assert_eq!(v, serde_json::json!({"note": "connected to [ip].", "seen": ".[ip]", "version": "3.16.30.2."}));
         assert_eq!(bathys_proto::doctor::privacy_issues(&v, false), Vec::<String>::new());
         let t = r.text("gateway: 8.8.4.4.\nKernel: 6.1.2.3.\n");
         assert_eq!(t, "gateway: [ip].\nKernel: 6.1.2.3.\n");
+    }
+
+    #[test]
+    fn the_resolved_home_is_the_home_too() {
+        // HOME reached through a link whose target the user name does not give (a home moved to
+        // another folder and linked back): paths through the target are the home folder as well,
+        // or the privacy check finds `/home/<name>` and no report is written.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("home/deck/.local/share/Steam")).unwrap();
+        std::fs::create_dir_all(root.join("data/home")).unwrap();
+        std::os::unix::fs::symlink("../../home/deck", root.join("data/home/mine")).unwrap();
+        let env =
+            Env::fake(root, "/data/home/mine", "ubuntu", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
+        let mut r = Redactor::for_env(&env);
+        assert_eq!(
+            r.line("/data/home/mine/.steam and /home/deck/.local/share/Steam", false),
+            "~/.steam and ~/.local/share/Steam"
+        );
+        let mut v = serde_json::json!({"linkTarget": "/home/deck/.local/share/Steam"});
+        r.json(&mut v);
+        assert_eq!(bathys_proto::doctor::privacy_issues(&v, false), Vec::<String>::new(), "{v}");
+        // The longer prefix goes first: /var/home/<user> is not cut at /home/<user>.
+        let env = Env::fake(root, "/home/deck", "deck", 1000, std::sync::Arc::new(crate::env::ScriptedRunner::new()));
+        let mut r = Redactor::for_env(&env);
+        assert_eq!(r.line("/var/home/deck/x /home/deck/y", false), "~/x ~/y");
     }
 
     #[test]

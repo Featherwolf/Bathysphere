@@ -166,6 +166,51 @@ describe("the bin (bin/bathys-plugin.js)", () => {
     }
   });
 
+  test("a change to bathys-proto or the validator crate rebuilds plugin-cli, so validate never runs a stale bathys-proto.wasm", () => {
+    // Found by verification: after bathys-proto's admin rule changed, validate kept using the old
+    // rules until someone rebuilt plugin-cli by hand, because only packages/*/src was compared.
+    const t = tmp();
+    try {
+      const pk = join(t.dir, "packages");
+      const order = join(t.dir, "order.txt");
+      const stub = (dir: string, marker: string) =>
+        `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(order)}, "${dir}\\n");\nmkdirSync("dist", { recursive: true });\nwriteFileSync(${JSON.stringify(marker)}, ${JSON.stringify(marker === "dist/cli.js" ? 'export function run(argv) { process.stdout.write(JSON.stringify(argv)); process.exit(0); }\n' : "export {};\n")});\n`;
+      writeFiles(t.dir, {
+        "crates/bathys-proto/src/lib.rs": "// proto\n",
+        "crates/bathys-steam/plugin-callable.json": "{}\n",
+      });
+      writeFiles(pk, {
+        "sdk/scripts/build.mjs": stub("sdk", "dist/index.js"),
+        "renderer/scripts/build.mjs": stub("renderer", "dist/index.js"),
+        "fake-host/scripts/build.mjs": stub("fake-host", "dist/index.js"),
+        "plugin-cli/scripts/build.mjs": stub("plugin-cli", "dist/cli.js"),
+        "plugin-cli/src/cli.ts": "// the source checkout\n",
+        "plugin-cli/wasm/src/lib.rs": "// validator\n",
+        "plugin-cli/wasm/Cargo.toml": "[package]\n",
+        "plugin-cli/bin/bathys-plugin.js": readFileSync(BIN),
+      });
+      const bin = join(pk, "plugin-cli", "bin", "bathys-plugin.js");
+      assert.equal(run(bin, ["a"], t.dir).stdout, '["a"]');
+      assert.equal(readFileSync(order, "utf8"), "sdk\nrenderer\nfake-host\nplugin-cli\n");
+      let n = 1;
+      for (const changed of ["crates/bathys-proto/src/lib.rs", "crates/bathys-steam/plugin-callable.json", "packages/plugin-cli/wasm/src/lib.rs", "packages/plugin-cli/wasm/Cargo.toml"]) {
+        const later = new Date(Date.now() + 5000 * n++);
+        utimesSync(join(t.dir, changed), later, later);
+        const r = run(bin, ["b"], t.dir);
+        assert.equal(r.stdout, '["b"]', changed);
+        assert.match(r.stderr, /building @bathysphere\/plugin-cli \(the bathys-proto validator's sources changed since its last build\) first/, changed);
+        assert.ok(readFileSync(order, "utf8").endsWith("fake-host\nplugin-cli\nplugin-cli\n"), `${changed}: only plugin-cli is rebuilt`);
+        writeFiles(t.dir, { "order.txt": "sdk\nrenderer\nfake-host\nplugin-cli\n" });
+        // The rebuild refreshed dist/: the next run builds nothing, even when cargo kept the old module.
+        const later2 = new Date(Date.now() + 5000 * n++);
+        utimesSync(join(pk, "plugin-cli", "dist", "cli.js"), later2, later2);
+        assert.equal(run(bin, ["c"], t.dir).stderr, "", changed);
+      }
+    } finally {
+      t.cleanup();
+    }
+  });
+
   test("a failed first build stops with the package and the command to run; an install without dist/ says reinstall", () => {
     const t = tmp();
     try {

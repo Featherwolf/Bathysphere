@@ -25,28 +25,81 @@ const RESPONSE_MAX = 5 * 1024 * 1024;
 const FILES_QUOTA = 50 * 1024 * 1024;
 const MEDIA_GROUPS = PROTO_TABLES.mediaGroups as Record<string, readonly string[]>;
 
-/** Is `ip` a public address (not loopback, private, link-local, CGNAT, multicast, unspecified, ULA, mapped v4)? */
+/** IPv4 ranges hostd refuses (crates/bathys-hostd/src/broker/net/addr.rs `is_public_v4`). */
+const BLOCKED_V4: readonly (readonly [number, number])[] = [
+  [0x00000000, 8], // "this network", unspecified
+  [0x0a000000, 8], // private
+  [0x64400000, 10], // CGNAT
+  [0x7f000000, 8], // loopback
+  [0xa9fe0000, 16], // link-local
+  [0xac100000, 12], // private
+  [0xc0000000, 24], // IETF protocol assignments
+  [0xc0000200, 24], // TEST-NET-1
+  [0xc0586300, 24], // 6to4 relay anycast
+  [0xc0a80000, 16], // private
+  [0xc6120000, 15], // benchmarking
+  [0xc6336400, 24], // TEST-NET-2
+  [0xcb007100, 24], // TEST-NET-3
+  [0xe0000000, 4], // multicast
+  [0xf0000000, 4], // reserved, broadcast
+];
+
+function publicV4(n: number): boolean {
+  return !BLOCKED_V4.some(([net, prefix]) => ((n ^ net) >>> (32 - prefix)) === 0);
+}
+
+/** The eight 16-bit groups of an IPv6 address `isIP` accepted (`::` and a dotted IPv4 tail expanded). */
+function v6Groups(ip: string): number[] {
+  let s = ip.toLowerCase();
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    s = `${s.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = s.includes("::") ? (s.split("::") as [string, string]) : [s, undefined];
+  const h = head === "" ? [] : head.split(":");
+  const t = tail === undefined || tail === "" ? [] : tail.split(":");
+  const groups = tail === undefined ? h : [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t];
+  return groups.map((g) => parseInt(g, 16));
+}
+
+/**
+ * Is `ip` a public address that `net.fetch` may connect to? hostd's rule (§5.4,
+ * crates/bathys-hostd/src/broker/net/addr.rs `is_public`): loopback, private, link-local, CGNAT,
+ * multicast, unspecified, broadcast, reserved, documentation and benchmarking ranges, IETF
+ * protocol assignments, 6to4 relay anycast, unique-local and site-local v6, v4-mapped and
+ * v4-compatible v6, discard-only v6, and NAT64 / 6to4 addresses whose embedded IPv4 address is
+ * not public are refused. test/units.test.ts checks it against hostd's own tests.
+ */
 export function isPublicIp(ip: string): boolean {
   const kind = isIP(ip);
   if (kind === 4) {
-    const [a, b] = ip.split(".").map(Number) as [number, number, number, number];
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 192 && b === 0) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    return true;
+    const [a, b, c, d] = ip.split(".").map(Number) as [number, number, number, number];
+    return publicV4(((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
   }
-  if (kind === 6) {
-    const l = ip.toLowerCase();
-    if (l === "::" || l === "::1") return false;
-    if (l.startsWith("::ffff:")) return false;
-    if (/^f[cd]/.test(l) || /^fe[89ab]/.test(l) || l.startsWith("ff")) return false;
-    return true;
-  }
-  return false;
+  if (kind !== 6) return false;
+  const g = v6Groups(ip);
+  const v4At = (i: number) => ((g[i]! << 16) | g[i + 1]!) >>> 0;
+  if (g.every((x) => x === 0)) return false; // unspecified
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return false; // loopback
+  // ::/96 (v4-compatible) and ::ffff:0:0/96 (v4-mapped): never.
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0 || g[5] === 0xffff)) return false;
+  // 64:ff9b::/96 (NAT64) only for a public IPv4; 64:ff9b:1::/48 (local-use NAT64) never.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return publicV4(v4At(6));
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return false;
+  // 2002::/16 (6to4) only for a public embedded IPv4.
+  if (g[0] === 0x2002) return publicV4(v4At(1));
+  const first = g[0]!;
+  const blocked = (first & 0xff00) === 0xff00 // multicast ff00::/8
+    || (first & 0xfe00) === 0xfc00 // unique local fc00::/7
+    || (first & 0xffc0) === 0xfe80 // link-local fe80::/10
+    || (first & 0xffc0) === 0xfec0 // site-local fec0::/10
+    || (first === 0x0100 && g.slice(1, 4).every((x) => x === 0)) // discard-only 100::/64
+    || (first === 0x2001 && g[1]! < 0x0200) // IETF protocol assignments 2001::/23 (Teredo included)
+    || (first === 0x2001 && g[1] === 0x0db8) // documentation 2001:db8::/32
+    || (first === 0x3fff && g[1]! < 0x1000) // documentation 3fff::/20
+    || first === 0x5f00; // SRv6 SIDs 5f00::/16
+  return !blocked;
 }
 
 /** Which manifest entry allows fetching `host` (or why not). */

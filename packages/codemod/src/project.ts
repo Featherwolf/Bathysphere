@@ -36,7 +36,11 @@ export interface DeckyProject {
   flags: string[];
 }
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "out", ".pnpm-store", "__pycache__", ".venv", "venv", ".test-out", ".bathys"]);
+/** Directories a conversion never reads: dependencies, build outputs and tool caches. */
+const SKIP_DIRS = new Set([
+  "node_modules", ".git", "dist", "out", ".pnpm-store", "__pycache__", ".venv", "venv", ".test-out", ".bathys", ".ruff_cache", ".mypy_cache",
+  ".pytest_cache",
+]);
 const MAX_FILES = 20000;
 
 function walk(root: string, dir: string, out: string[]): void {
@@ -99,11 +103,22 @@ function rollupInput(root: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The files of a Decky plugin directory a conversion reads (relative POSIX paths, sorted by
+ * directory walk): symlinks and the directories in SKIP_DIRS (dependencies, build outputs, tool
+ * caches) are left out.
+ */
+export function projectFiles(dir: string): string[] {
+  const root = resolve(dir);
+  const files: string[] = [];
+  walk(root, root, files);
+  return files;
+}
+
 export function readProject(dir: string): DeckyProject {
   const root = resolve(dir);
   if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`${dir} is not a directory`);
-  const files: string[] = [];
-  walk(root, root, files);
+  const files = projectFiles(root);
   const pluginJson = readJson(join(root, "plugin.json"));
   const packageJson = readJson(join(root, "package.json"));
   let entry = rollupInput(root);

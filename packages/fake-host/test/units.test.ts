@@ -15,6 +15,7 @@ import {
   HOST_INTERNAL_METHODS,
   HOST_INTERNAL_STORES,
   HOST_RELEASE_VERSION,
+  isPublicIp,
   memberNever,
   methodNever,
   normalizeParams,
@@ -212,6 +213,33 @@ describe("the release version in User-Agent (§5.4)", () => {
     const ws = /\[workspace\.package\][\s\S]*?\nversion = "([^"]+)"/.exec(cargo);
     assert.ok(ws, "workspace.package version");
     assert.equal(HOST_RELEASE_VERSION, ws[1]);
+  });
+});
+
+describe("the public-address rule of net.fetch (§5.4)", () => {
+  test("isPublicIp agrees with hostd's addr::is_public on every address of hostd's own tests", () => {
+    // Found by verification: fake-host let TEST-NET-2/3, 6to4 relay, NAT64 and 6to4 with a
+    // private IPv4, site-local, documentation and non-compressed loopback IPv6 through (and
+    // refused 192.0.1.x, which hostd allows), so a plugin test passed where hostd answers ENET.
+    const addr = readFileSync(join(repo, "crates", "bathys-hostd", "src", "broker", "net", "addr.rs"), "utf8");
+    const list = (fn: string): string[] => {
+      const body = new RegExp(`fn ${fn}\\(\\) \\{[\\s\\S]*?for a in \\[([\\s\\S]*?)\\] \\{`).exec(addr);
+      assert.ok(body, fn);
+      return [...body[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+    };
+    const refused = list("non_public_addresses_are_refused");
+    const allowed = list("public_addresses_are_allowed");
+    assert.ok(refused.length > 40 && allowed.length > 10);
+    for (const a of refused) assert.equal(isPublicIp(a), false, `${a} is not public for hostd`);
+    for (const a of allowed) assert.equal(isPublicIp(a), true, `${a} is public for hostd`);
+    // The same addresses written out in full, and the edges of each blocked range.
+    for (const a of ["0:0:0:0:0:0:0:1", "0:0:0:0:0:ffff:7f00:1", "0:0:0:0:0:0:0:0", "FE80::1", "FEC0::1", "2001:DB8::1", "0.0.0.1", "100.64.0.0", "192.0.0.255", "192.0.2.255", "198.18.255.255", "198.51.100.255", "203.0.113.0"]) {
+      assert.equal(isPublicIp(a), false, a);
+    }
+    for (const a of ["192.0.1.1", "192.0.3.1", "198.51.101.1", "203.0.114.1", "192.88.98.1", "2001:200::1", "3fff:1000::1", "5f01::1", "101::1", "fbff::1", "ff::1"]) {
+      assert.equal(isPublicIp(a), true, a);
+    }
+    assert.equal(isPublicIp("example.com"), false, "not an address");
   });
 });
 

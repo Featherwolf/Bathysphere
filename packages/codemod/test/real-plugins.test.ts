@@ -13,11 +13,39 @@
 // from; another revision still converts, validates, builds and renders, but its report snapshot is
 // skipped (UPDATE_SNAPSHOTS=1 re-pins and rewrites the snapshot).
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { convert, renderPanels } from "@bathysphere/codemod";
 import { contentDigest, errorsOf, firstDiff, pinnedInput, pluginCli, snapshot, treeDigest, workDir } from "./helpers";
+
+describe("input pins", () => {
+  test("the content digest covers what the codemod reads, not build outputs or caches", () => {
+    // Found by verification: running OXP3Deck's own tests (dist/, .test-out/) or ruff
+    // (.ruff_cache/) in the input checkout changed its digest, so the report snapshot was skipped
+    // although the source revision was the pinned one.
+    const dir = workDir("pin-digest");
+    const put = (rel: string, text: string) => {
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), text);
+    };
+    put("plugin.json", '{"name":"x"}');
+    put("src/index.tsx", "export default 1;\n");
+    put("main.py", "x = 1\n");
+    const d0 = contentDigest(dir);
+    for (const [rel, text] of [["dist/index.js", "built"], [".test-out/a.test.mjs", "built"], ["out/x.js", "built"], [".ruff_cache/0.1/x", "cache"], [".mypy_cache/x", "cache"], [".pytest_cache/x", "cache"], ["__pycache__/main.cpython-312.pyc", "cache"], ["node_modules/a/index.js", "dep"], [".bathys/x", "dev"]]) {
+      put(rel, text);
+      assert.equal(contentDigest(dir), d0, rel);
+    }
+    symlinkSync(join(dir, "src"), join(dir, "src-link"));
+    assert.equal(contentDigest(dir), d0, "a symlink is not followed (the codemod does not read it)");
+    put("src/index.tsx", "export default 2;\n");
+    const d1 = contentDigest(dir);
+    assert.notEqual(d1, d0, "a source change changes the digest");
+    put("src/other.ts", "export {};\n");
+    assert.notEqual(contentDigest(dir), d1, "a new source file changes the digest");
+  });
+});
 
 const RESEARCH = process.env.BATHYS_CODEMOD_RESEARCH;
 const fromResearch = (name: string) => (RESEARCH ? { dir: join(RESEARCH, name) } : { unset: "BATHYS_CODEMOD_RESEARCH" });

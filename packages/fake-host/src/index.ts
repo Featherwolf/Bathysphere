@@ -35,6 +35,7 @@ export type { Mode, SandboxExit } from "./transport/types.js";
 export { decodeRuntimeLine, encodeHostMessage, ProtocolViolation, MAX_LINE_BYTES } from "./protocol.js";
 export type { HostMessage, RuntimeMessage } from "./protocol.js";
 export { normalizeParams } from "./broker/params.js";
+export { isPublicIp } from "./broker/net.js";
 export { applyLaunchOptions, getLaunchOptions, parse as parseLaunchOptions, quoteArg, valueAllowed } from "./launch-options.js";
 export { find, findAll, handlersOf, locateHandler, textContent, walk } from "./tree.js";
 export type { NodeQuery, WireNode } from "./tree.js";

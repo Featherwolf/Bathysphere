@@ -37,6 +37,12 @@ pub const DECKY_NAME_ALLOWLIST: &[&str] = &[
     "Autoflatpaks",
 ];
 
+/// Can `s` stand in a result's free text (`observed`) as it is? Not when the privacy rule (§10.1)
+/// would take a dotted four-part number in it for an address: the redaction would write `[ip]`.
+fn in_free_text(s: &str) -> bool {
+    !bathys_proto::doctor::privacy_issues(&json!({ "observed": s }), true).iter().any(|p| p.contains("IP address"))
+}
+
 /// The `observed` text of an automatic item that no probe of this kit covers yet.
 pub const NOT_PROBED: &str = "not probed automatically in this kit";
 
@@ -281,10 +287,14 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
                 run,
                 CheckStatus::Pass,
                 &expected,
-                format!(
-                    "gamescope {}; Lua script folders recorded",
-                    s.gamescope_version.as_deref().unwrap_or("not found")
-                ),
+                match s.gamescope_version.as_deref() {
+                    // In free text a four-part version is an address to the privacy pass (§10.1);
+                    // data.version keeps it.
+                    Some(v) if !in_free_text(v) => {
+                        "gamescope found (its version is in data.version); Lua script folders recorded".to_owned()
+                    }
+                    v => format!("gamescope {}; Lua script folders recorded", v.unwrap_or("not found")),
+                },
                 json!({"version": s.gamescope_version, "luaScripts": gs["luaScripts"]}),
                 ms("gamescope"),
             )

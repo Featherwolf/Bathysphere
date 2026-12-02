@@ -229,6 +229,29 @@ describe("manifest v1.1: names, text, sizes, paths", () => {
     assert.deepEqual(high({ authors: ["a‍b"] }), ["manifest.authors@/authors/0"]);
     ok({ name: "Café 日本 🎮" });
   });
+  it("an invalid authors, license or source value is a store refusal (bathys-proto refuses it); a missing one is advice", () => {
+    const refused: Record<string, unknown>[] = [
+      { authors: "alice" }, { authors: ["a‍b"] }, { authors: [""] }, { authors: [" "] }, { authors: ["x".repeat(65)] }, { authors: Array.from({ length: 17 }, () => "a") },
+      { authors: [5] }, { license: 5 }, { license: "MIT/Apache" }, { license: "" }, { license: "x".repeat(65) }, { source: "http://example.com/x" }, { source: 1 }, { source: null },
+      { source: "https://" + "a".repeat(510) },
+    ];
+    for (const over of refused) {
+      const r = V(over);
+      assert.equal(r.summary.valid, false, `the store refuses ${JSON.stringify(over).slice(0, 80)}`);
+      assert.ok(r.findings.some((f) => f.severity === "high" && f.pointer?.startsWith(`/${Object.keys(over)[0]}`)), JSON.stringify(over).slice(0, 80));
+    }
+    const advice = (drop: string) => {
+      const m = JSON.parse(manifestJson({ api: "^1.1", authors: ["alice"], license: "MIT", source: "https://github.com/alice/x" })) as Record<string, unknown>;
+      delete m[drop];
+      return validateManifest(JSON.stringify(m), files(), { schemaPath: null, protoWasm: null });
+    };
+    for (const k of ["authors", "license", "source"]) {
+      const r = advice(k);
+      assert.equal(r.summary.valid, true, `a missing ${k} is accepted`);
+      assert.deepEqual(r.findings.filter((f) => f.rule === `manifest.${k}`).map((f) => f.severity), ["medium"], k);
+    }
+    assert.equal(V({ authors: [] }).summary.valid, true, "an empty authors list is accepted");
+  });
   it("$schema must be a string; a BOM and oversized manifests are refused", () => {
     ok({ $schema: "https://example.com/s.json" });
     assert.deepEqual(high({ $schema: 5 }), ["manifest.schema-key@/$schema"]);

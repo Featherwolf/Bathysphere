@@ -3554,7 +3554,6 @@
     "needs": [],
     "risk": "none",
     "devices": [
-     "deck-stock",
      "cachyos-oxp3"
     ]
    }

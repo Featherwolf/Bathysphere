@@ -152,6 +152,11 @@ fn fixtures_kit_v0_and_v1() {
         for (pkg, v) in report["device"]["packages"].as_object().unwrap() {
             assert!(!v.as_str().unwrap().contains("[ip]"), "{name}: {pkg} {v}");
         }
+        // The fixtures plant no address where a result's text is written: a "[ip]" there is a
+        // version the doctor put in free text, where the privacy pass must take it for one.
+        for r in report["results"].as_array().unwrap() {
+            assert!(!r["observed"].as_str().unwrap().contains("[ip]"), "{name}: {}: {}", r["id"], r["observed"]);
+        }
         assert_eq!(report["tester"]["profile"], profile);
         assert_eq!(report["runs"][0]["mode"], if fx.vars.contains_key("DISPLAY") { "gamemode" } else { "desktop" });
         // Only read-only commands ran.
@@ -927,6 +932,82 @@ fn memory_max_stops_a_sandbox_past_its_scope() {
         }
         None => eprintln!("SKIP: no writable cgroup v1 memory controller for the kill case"),
     }
+}
+
+/// Where no user manager runs, a stand-in for a scope's `CPUQuota`: a cgroup v1 `cpu` cgroup with
+/// a fixed quota (far below the media scope's 50%, so decodes run out of their 2 s budget).
+#[derive(Debug)]
+struct CpuQuotaScope {
+    dir: PathBuf,
+}
+
+impl CpuQuotaScope {
+    fn new(tag: &str, percent: u32) -> Option<CpuQuotaScope> {
+        let root = Path::new("/sys/fs/cgroup/cpu");
+        if !root.join("cpu.cfs_quota_us").is_file() {
+            return None;
+        }
+        let dir = root.join(format!("bathys-doctor-{tag}-{}", std::process::id()));
+        std::fs::create_dir(&dir).ok()?;
+        let scope = CpuQuotaScope { dir };
+        std::fs::write(scope.dir.join("cpu.cfs_period_us"), "100000").ok()?;
+        std::fs::write(scope.dir.join("cpu.cfs_quota_us"), (percent * 1000).to_string()).ok()?;
+        Some(scope)
+    }
+}
+
+impl bathys_sandbox::ScopeRunner for CpuQuotaScope {
+    fn prefix(&self, _unit: &str, _limits: &bathys_sandbox::CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        let join = format!("echo $$ > '{}/cgroup.procs' && exec \"$@\"", self.dir.display());
+        Ok(vec!["/bin/sh".into(), "-c".into(), join.into(), "sh".into()])
+    }
+}
+
+impl Drop for CpuQuotaScope {
+    fn drop(&mut self) {
+        for _ in 0..50 {
+            if std::fs::remove_dir(&self.dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+fn media_timing_records_requests_that_do_not_come_back() {
+    // HS9 is the measurement the decode budget is set from: a request that runs out of time
+    // must still show how long it took and why, and the summary must name its image.
+    let (Some((exec, wasm)), Some(media)) = (real_binaries(), media_wasm()) else { return };
+    let Some(scope) = CpuQuotaScope::new("hs9", 5) else {
+        eprintln!("SKIP: no writable cgroup v1 cpu controller");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = bins(dir.path());
+    b.sandbox_exec = exec;
+    b.runtime_wasm = wasm;
+    b.sandbox = true;
+    let (p, _m) = bathys_doctor::binaries::media_timing_with(&b, &media, Arc::new(scope));
+    eprintln!("media timing at 5% CPU: {} {}", p.observed, p.data);
+    let images = p.data["images"].as_array().unwrap_or_else(|| panic!("{} {}", p.observed, p.data));
+    let mut not_back = 0;
+    for img in images {
+        let id = img["id"].as_str().unwrap();
+        let ms = img["ms"].as_array().unwrap_or_else(|| panic!("{id}: no per-request times in {img}"));
+        assert_eq!(ms.len(), bathys_doctor::binaries::MEDIA_SAMPLES, "{id}: every request is timed: {img}");
+        let statuses = img["status"].as_array().unwrap();
+        if statuses.iter().any(|s| s != "ok") {
+            not_back += 1;
+            assert!(p.observed.contains(id), "{id} did not come back, the summary must say so: {}", p.observed);
+            assert!(!img["errors"].as_array().unwrap().is_empty(), "{id}: why it did not come back: {img}");
+        }
+    }
+    if not_back == 0 {
+        eprintln!("SKIP: every image decoded within the budget even at 5% CPU");
+        return;
+    }
+    assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Warn, "{}", p.observed);
 }
 
 fn media_wasm() -> Option<PathBuf> {

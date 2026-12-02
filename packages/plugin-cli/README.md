@@ -17,7 +17,9 @@ From a Bathysphere checkout: `npm ci` at the repository root links `bathys-plugi
 run builds `@bathysphere/sdk`, `renderer`, `fake-host` and this package (this needs cargo with the
 `wasm32-wasip1` target, for the manifest validator); after that it starts at once, and it rebuilds
 a package (and the ones after it in that order) only when its `src/` or build script changed after
-its last build, so a source change is never run stale. The bin is
+its last build (for this package also `wasm/`, `crates/bathys-proto` and
+`crates/bathys-steam/plugin-callable.json`, which make `dist/bathys-proto.wasm`), so a source
+change is never run stale. The bin is
 `bin/bathys-plugin.js`, a small launcher, because npm links a bin only when its file exists and
 `dist/` is not committed. A project created by a CLI that runs from a checkout gets `file:` links to
 that checkout's packages (see `create`), so its `npm install` works without a registry.

@@ -121,7 +121,8 @@ plugin data.
   50 MiB quota), `assets`, `home` (`fs.home.*`), `systemFiles` (`fs.system.*`).
 - `net`: `routes` (a mock table: exact URL or RegExp, method, response or function, `error`,
   `delayMs`), or `server` (forward allowed requests to a local HTTP server with the original
-  `Host`), and `dns` (resolved addresses; a non-public one fails with `ENET`). The §5.4 rules run
+  `Host`), and `dns` (resolved addresses; a non-public one fails with `ENET`, by hostd's address
+  rule, exported as `isPublicIp`). The §5.4 rules run
   first: manifest `network` hosts and their toggles, media hosts, dropped request headers, the
   host's `User-Agent` and `Accept-Encoding`, decoded bodies, lowercase joined response headers
   without `set-cookie`, the 5 MiB limit, inline vs `saveTo`.

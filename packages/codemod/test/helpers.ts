@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectFiles } from "@bathysphere/codemod";
 
 /** packages/codemod (the tests run from .test-out/). */
 export const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,19 +93,17 @@ export function snapshot(name: string, actual: string): { ok: boolean; expected?
   return { ok: expected === actual, expected };
 }
 
-/** A digest of the files' paths and bytes under `dir` (no times; node_modules and .git left out). */
+/**
+ * A digest of the paths and bytes of the files a conversion reads under `dir` (`projectFiles`: no
+ * times, symlinks, dependencies, build outputs or tool caches), so building or testing an input
+ * checkout does not change its pin.
+ */
 export function contentDigest(dir: string): string {
   const h = createHash("sha256");
-  const walk = (d: string): void => {
-    for (const name of readdirSync(d).sort()) {
-      if (name === "node_modules" || name === ".git") continue;
-      const p = join(d, name);
-      const st = lstatSync(p);
-      if (st.isDirectory()) walk(p);
-      else if (st.isFile()) h.update(`${relative(dir, p).split(sep).join("/")}\0${st.size}\0`).update(readFileSync(p));
-    }
-  };
-  walk(dir);
+  for (const rel of projectFiles(dir)) {
+    const p = join(dir, ...rel.split("/"));
+    h.update(`${rel}\0${lstatSync(p).size}\0`).update(readFileSync(p));
+  }
   return h.digest("hex");
 }
 
