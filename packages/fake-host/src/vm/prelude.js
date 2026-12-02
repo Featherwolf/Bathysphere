@@ -422,7 +422,10 @@
       }
       const n = send('{"t":"tree","surface":' + stringify(surface) + ',"id":' + stringify(id) + instPart + ',"tree":' + text + "}");
       if (n !== 0) {
-        const e = new RangeErrorCtor(`__bathys.pushTree: ${refusal("tree", n)}`);
+        // §5.2: the tree is dropped with a log line, and the plugin learns it here too.
+        const why = `__bathys.pushTree: ${refusal("tree", n)}`;
+        emitLog("warn", why);
+        const e = new RangeErrorCtor(why);
         ObjectDefineProperty(e, "code", { value: "EINVAL", writable: true, enumerable: false, configurable: true });
         throw e;
       }

@@ -368,6 +368,11 @@ fn lines_deeper_than_128_levels_are_never_sent() {
     assert_eq!((&v[0], &v[1]), (&json!("RangeError"), &json!("EINVAL")), "{v}");
     assert!(v[2].as_str().unwrap().contains("tree line would nest more than 128"), "{v}");
     assert_eq!(h.pushes.len(), pushes + 1, "nothing was sent");
+    let warned = h.logs_at(LogLevel::Warn);
+    assert!(
+        warned.iter().any(|m| m.starts_with("__bathys.pushTree: the tree line would nest")),
+        "dropped with a log line: {warned:?}"
+    );
     // Every line that did go out is within the limit (the harness decodes each with bathys-proto).
     assert!(h.raw.iter().all(|l| bathys_proto::rpc::json_nesting_depth(l) <= bathys_proto::rpc::MAX_JSON_DEPTH));
     h.shutdown();

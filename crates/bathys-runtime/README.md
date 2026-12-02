@@ -40,7 +40,8 @@ The wasm artifact is `target/wasm32-wasip1/release-wasm/bathys-runtime.wasm`; in
 - A protocol line nests at most 128 arrays and objects, envelope included (§5.2,
   `bathys_proto::rpc::MAX_JSON_DEPTH`), in both directions. The runtime never writes a deeper one:
   a `call` rejects with `EINVAL` and nothing is sent, a `reply` becomes an `EPLUGIN` error reply, and
-  `pushTree` throws a `RangeError` with code `EINVAL`, as for a line over 1 MiB. A deeper host line
+  a `tree` is dropped with a `warn` log line and `pushTree` throws a `RangeError` with code `EINVAL`,
+  as for a line over 1 MiB. A deeper host line
   settles its call with `EINVAL`, gets an `EINVAL` reply when it is an invoke, ends the runtime when
   it is `init` (exit 3), and is otherwise logged and ignored.
 - At most 1,000 active timers (§5.2): the 1,001st `setTimeout`/`setInterval` throws a `RangeError`
