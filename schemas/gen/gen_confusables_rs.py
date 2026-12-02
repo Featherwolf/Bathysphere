@@ -24,7 +24,14 @@ import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+USAGE = "usage: python3 -I schemas/gen/gen_confusables_rs.py UCD_DIR [OUT_FILE]"
+if len(sys.argv) not in (2, 3) or sys.argv[1] in ("-h", "--help"):
+    print(USAGE, file=sys.stderr)
+    print("UCD_DIR: a directory with the four Unicode 15.1.0 files listed at the top of this script", file=sys.stderr)
+    sys.exit(0 if sys.argv[1:] in (["-h"], ["--help"]) else 2)
 UCD = Path(sys.argv[1])
+if not UCD.is_dir():
+    sys.exit(f"{UCD} is not a directory\n{USAGE}")
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE.parent.parent / "crates/bathys-proto/src/confusable_tables.rs"
 VERSION = "15.1.0"
 SHA256 = {

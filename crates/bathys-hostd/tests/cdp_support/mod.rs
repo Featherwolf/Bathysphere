@@ -3,7 +3,8 @@
 //! plays `https://steamloopback.host`, headless Chromium with its DevTools port, a second
 //! DevTools client that drives the page (as Decky would be), and waits on layers and events.
 //! Tests skip with a message when Chromium is not installed (`BATHYS_TEST_CHROMIUM` overrides
-//! `/opt/pw-browsers/chromium`).
+//! `/opt/pw-browsers/chromium`); with `BATHYS_TEST_REQUIRE_CHROMIUM=1` (CI sets it) they fail
+//! instead.
 
 #![allow(dead_code)]
 
@@ -110,6 +111,12 @@ impl Drop for Chromium {
     }
 }
 
+/// `BATHYS_TEST_REQUIRE_CHROMIUM=1`: a missing or unstartable Chromium fails the test instead of
+/// skipping it, so CI cannot pass without running the Chromium tests.
+pub fn chromium_required() -> bool {
+    std::env::var_os("BATHYS_TEST_REQUIRE_CHROMIUM").is_some_and(|v| v == "1")
+}
+
 pub fn chromium_bin() -> Option<PathBuf> {
     let p = std::env::var_os("BATHYS_TEST_CHROMIUM")
         .map(PathBuf::from)
@@ -122,11 +129,12 @@ pub fn chromium_bin() -> Option<PathBuf> {
 pub async fn chromium(site_port: u16) -> Option<Chromium> {
     use std::os::unix::process::CommandExt;
     let Some(bin) = chromium_bin() else {
+        assert!(!chromium_required(), "no Chromium (set BATHYS_TEST_CHROMIUM) and BATHYS_TEST_REQUIRE_CHROMIUM=1");
         eprintln!("SKIP: no Chromium (set BATHYS_TEST_CHROMIUM)");
         return None;
     };
     let profile = tempfile::Builder::new().prefix("bathys-chromium-").tempdir().unwrap();
-    let child = Command::new(bin)
+    let spawned = Command::new(&bin)
         .args([
             "--headless=new",
             "--no-sandbox",
@@ -151,8 +159,15 @@ pub async fn chromium(site_port: u16) -> Option<Chromium> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0)
-        .spawn()
-        .ok()?;
+        .spawn();
+    let child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            assert!(!chromium_required(), "cannot start Chromium {}: {e}", bin.display());
+            eprintln!("SKIP: cannot start Chromium {}: {e}", bin.display());
+            return None;
+        }
+    };
     let mut c = Chromium { child, port: 0, _profile: profile };
     let file = c._profile.path().join("DevToolsActivePort");
     for _ in 0..200 {

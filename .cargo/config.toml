@@ -2,7 +2,14 @@
 # C toolchain for crates that compile C for wasm32-wasip1 (rquickjs-sys, used by bathys-runtime):
 # Debian's clang with the wasi-libc sysroot. These flags come after the ones rquickjs-sys's build
 # script sets for its own wasi-sdk, so they win.
+#
+# WASI_SDK: without it, rquickjs-sys's build script downloads wasi-sdk 24 (119 MB, with curl and
+# no checksum) into the target dir and points CC, AR and --sysroot at it. Nothing in it is used:
+# the three settings above take precedence and the bindings are the ones rquickjs-sys ships. /usr
+# is the same system toolchain, so a clean build stays offline. Like every [env] entry, it does
+# not override a WASI_SDK that is already set.
 [env]
 CC_wasm32_wasip1 = "clang"
 AR_wasm32_wasip1 = "llvm-ar-18"
 CFLAGS_wasm32_wasip1 = "--target=wasm32-wasi --sysroot=/usr -I/usr/include/wasm32-wasi -L/usr/lib/wasm32-wasi"
+WASI_SDK = "/usr"
