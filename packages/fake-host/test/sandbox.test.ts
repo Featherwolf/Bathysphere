@@ -289,9 +289,43 @@ for (const mode of MODES) {
       }
     });
 
+    test("a host line deeper than 128 levels is answered, not processed: an invoke gets EINVAL, a deep init ends the runtime", async () => {
+      // An invoke {"t":"invoke",…,"p":{"v":V}} nests 2 + depth(V). The runtime answers a deeper one
+      // with EINVAL itself (the handler never sees it) and keeps running.
+      const src = String.raw`
+        let seen = 0;
+        __bathys.onInvoke(async (m, p) => { if (m === "deep") { seen++; return "handled"; } if (m === "seen") return seen; return null; });`;
+      const nest = (n: number): unknown => {
+        let v: unknown = 1;
+        for (let i = 0; i < n; i++) v = [v];
+        return v;
+      };
+      const host = await FakeHost.start({ bundle: src, manifest: probeManifest(), mode, activate: false });
+      try {
+        assert.equal(await host.invoke("deep", { v: nest(126) }), "handled", "128 levels are processed");
+        const o = await host.invokeOutcome("deep", { v: nest(127) });
+        assert.equal(o.ok, false);
+        if (!o.ok) {
+          assert.equal(o.e.code, "EINVAL");
+          assert.match(o.e.message, /the host line nests 129 arrays and objects; at most 128 are allowed/);
+        }
+        assert.equal(await host.invoke("seen", {}), 1, "the handler never saw the deep invoke");
+        assert.equal(host.running, true);
+        assert.equal(host.crashes.length, 0);
+      } finally {
+        await host.stop();
+      }
+      // init {"t":"init",…,"settings":{"k":V}} nests 2 + depth(V): a protocol failure (exit 3).
+      await assert.rejects(
+        FakeHost.start({ bundle: src, manifest: probeManifest(), mode, fixtures: { settings: { k: nest(127) as never } } }),
+        (e: Error) => /ended before ready \(protocol\)/.test(e.message) && /init line nests 129 arrays and objects/.test(e.message),
+      );
+    });
+
     test("restart() starts a new sandbox run and re-renders open surfaces", async () => {
       // 1 s, not less: a busy machine can keep a healthy start or render from answering within
-      // 300 ms of wall time, which the watchdog (like the runtime's epoch timer) counts.
+      // 300 ms of wall time, which the fake host's watchdog counts (stricter than the real
+      // sandbox, whose 2 s budget counts the wasm thread's CPU time, with a 10 s wall backstop).
       const host = await startProbe(mode, {}, { watchdogMs: 1000 });
       try {
         const s = await host.render("panel", "main");

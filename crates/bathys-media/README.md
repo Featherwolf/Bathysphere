@@ -50,7 +50,8 @@ request byte or input that ends inside a frame ends the worker; the client never
 
 - **bathys-sandbox `--media`** (not this crate) reads the frames. It creates a fresh Store and
   instance of the precompiled media.wasm for every frame (new linear memory, capped at 192 MiB), gives
-  it the whole frame as its stdin, and lets it run for at most 2 s of wasm time. A trap, a timeout, a
+  it the whole frame as its stdin, and lets it use at most 2 s of CPU time on its wasm thread (and at
+  most 10 s of wall time) from the end of the frame. A trap, a timeout, a
   non-zero exit or a malformed result becomes a status-2 result plus a `BATHYS-ERROR media …`
   stderr line, and the worker takes the next frame.
 - **media.wasm** (`src/main.rs`) is a WASI command. It reads one frame, runs the pipeline, writes
@@ -71,7 +72,7 @@ natively. The client restarts the worker in these cases:
 | Event | Client result | Worker |
 |---|---|---|
 | status 1 / 2 | `Refused` / `Failed(Some(BATHYS-ERROR text))` | kept |
-| no result within the deadline (default 10 s; the sandbox's own bound is 2 s) | `Timeout` | killed, next request starts a fresh one |
+| no result within the deadline (default 15 s, from when the frame is queued; the sandbox's own bound is 2 s of CPU time and 10 s of wall time) | `Timeout` | killed, next request starts a fresh one |
 | result header or encoded bytes fail the checks below | `Protocol` | killed |
 | worker died (OOM kill at `MemoryMax`, SIGSYS, crash) | `Crashed`; if it died before taking the frame, retried once on a fresh worker | replaced |
 | 5 such losses within 10 minutes | `Unavailable(retry_in)` for 60 s | not restarted |
@@ -84,7 +85,7 @@ correct CRC and nothing after IEND (exactly what the encoder writes; a worker th
 took over can therefore not hand renderers an iCCP, zTXt or vendor chunk to parse); a WebP must be a
 simple `VP8 ` file with consistent RIFF and chunk sizes and the announced key-frame size. A worker
 whose output fails these checks is treated as compromised and replaced. Waiting for frame bytes is
-not wasm time, so a frame that arrives slowly still gets its full 2 s (`tests/worker.rs`).
+not wasm time, so a frame that arrives slowly still gets its full budget (`tests/worker.rs`).
 
 ## Pipeline (`codec::process`)
 
@@ -264,10 +265,9 @@ SSE2, the same image takes 91 ms.
   or 1, so the client cannot offer it. A max box (for example u16 max width and height in the frame)
   would let JPEG decode at 1/2, 1/4 or 1/8 scale. That makes large sources several times faster and
   smaller, and most images are drawn at thumbnail or hero size (§6.2).
-- The 2 s budget is busy wall time, while each sandbox's scope has `CPUQuota=50%`. On a throttled
-  device a 1.2 s image (4096² JPEG here) needs about 2.4 s of wall time and fails as a timeout.
-  Counting thread CPU time, or exempting the media worker from the quota, would keep the budget
-  meaningful.
+- The 2 s budget counts the wasm thread's CPU time (D-MEDIA-BUDGET), with a 10 s wall-clock
+  backstop, because each sandbox's scope has `CPUQuota=50%`: on a throttled device a 1.2 s image
+  (4096² JPEG here) needs about 2.4 s of wall time, which a wall-clock budget turned into a timeout.
 - §5.1 lists PNG, JPEG, WebP and AVIF as inputs. GIF (the first frame) is accepted too, because
   Steam news and BBCode content is full of GIFs. hostd can refuse GIF before sending if the spec
   keeps it out.

@@ -51,8 +51,10 @@ The wasm artifact is `target/wasm32-wasip1/release-wasm/bathys-runtime.wasm`; in
   encoder buffers end in the clean out-of-memory exit 5, not an allocation abort. The buffers the
   natives build outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`,
   `URLSearchParams`) are reserved with `try_reserve_exact`; when one cannot be allocated the runtime
-  ends with the same exit 5. The `url` crate allocates infallibly, so `URL` first checks that three
-  times its input (the longest serialization percent-encoding can produce) can be allocated.
+  ends with the same exit 5. The `url` crate allocates infallibly, and how much it needs depends on
+  the input (a percent-encoded path grows by doubling, an IDNA host takes four bytes per character),
+  so the runtime binary's global allocator ends the runtime with exit 5 (`BATHYS-CRASH oom`) when an
+  allocation fails inside a call into it, instead of letting the instance abort.
 
 ## Inside the plugin
 

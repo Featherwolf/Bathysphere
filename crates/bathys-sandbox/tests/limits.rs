@@ -56,15 +56,18 @@ fn plugin_out_of_memory_ends_with_the_runtime_oom_exit() {
 }
 
 /// RT-FALLIBLE-NATIVES: the buffers the runtime's natives build outside the QuickJS heap (atob,
-/// btoa, TextDecoder, URL) are reserved fallibly, so an input too big for the linear memory left
-/// ends in the runtime's out-of-memory exit (5, `BATHYS-CRASH oom`), not in an aborted instance
-/// (a trap). The same calls on 1 MiB work.
+/// btoa, TextDecoder, URL) are reserved fallibly, and the url crate (which allocates infallibly)
+/// runs under the runtime's fatal-on-failure allocator, so an input too big for the linear memory
+/// left ends in the runtime's out-of-memory exit (5, `BATHYS-CRASH oom`), not in an aborted
+/// instance (a trap). The same calls on 1 MiB work.
 #[test]
 fn native_buffers_past_the_memory_cap_end_in_the_oom_exit() {
     let mode = modes()[0];
     // 48 MiB of linear memory, a 40 MiB QuickJS heap: each input fits in the heap, and the native's
-    // buffers for it do not fit in what is left of the linear memory.
-    for (native, mb) in [("atob", 20), ("btoa", 20), ("decode", 16), ("url", 10)] {
+    // buffers for it do not fit in what is left of the linear memory. The URL sizes are ones where
+    // the url crate's own growth (a doubling serialization; four bytes per host character in IDNA)
+    // ran out of memory and trapped while the runtime checked only for three times the input.
+    for (native, mb) in [("atob", 20), ("btoa", 20), ("decode", 16), ("url", 7), ("url", 10), ("urlhost", 5)] {
         let dir = plugin_dir();
         let mut s = spec(mode, dir.path());
         s.memory_limit_mb = 48;

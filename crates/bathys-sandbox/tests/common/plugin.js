@@ -8,7 +8,8 @@
 //   alloc                allocate until memory runs out
 //   hold:<mb>            allocate and keep <mb> MiB
 //   recurse              unbounded recursion
-//   native:<name>:<mb>   atob, btoa, TextDecoder (decode) or URL (url) on about <mb> MiB
+//   native:<name>:<mb>   atob, btoa, TextDecoder (decode) or URL (url: a long path,
+//                        urlhost: a long upper-case host) on about <mb> MiB
 let clicks = 0;
 const kept = [];
 
@@ -72,8 +73,12 @@ function command(id) {
         case "decode":
           return new TextDecoder().decode(new Uint8Array(n).fill(0xff)).length;
         case "url":
-          // Spaces in a path are percent-encoded: the serialization is three times the input.
+          // Spaces in a path are percent-encoded: the serialization is three times the input, in
+          // a buffer the url crate grows by doubling.
           return new URL("http://x/" + " ".repeat(n) + "a").href.length;
+        case "urlhost":
+          // A host outside [a-z.] goes through IDNA, four bytes per character.
+          return new URL("http://" + "A".repeat(n) + "/").href.length;
         default:
           throw Object.assign(new Error(`unknown native ${a}`), { code: "EINVAL" });
       }
