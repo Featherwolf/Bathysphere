@@ -30,7 +30,7 @@ use bathys_proto::layers::LayerState;
 use bathys_proto::paths::Paths;
 
 pub use clock::{Clock, FakeClock, SystemClock};
-pub use state::{HardwareConfirms, LoadOutcome, StateDoc, StateExt, StateStore};
+pub use state::{HardwareConfirms, LoadOutcome, StateDoc, StateStore};
 
 use crate::clients::ClientHub;
 use crate::events::{Event, EventBus, HostUiSource, Subscription};
@@ -353,7 +353,7 @@ impl HostCtx {
     pub fn plugin_settings(&self, m: &Manifest) -> Map<String, Value> {
         let mut out = m.default_settings();
         self.0.state.read(|d| {
-            if let Some(saved) = d.ext.plugin_settings.get(&m.id) {
+            if let Some(saved) = d.file.plugin_settings.get(&m.id) {
                 for (k, v) in saved {
                     if let Some(Ok(v)) = m.setting(k).map(|def| def.check_value(v)) {
                         out.insert(k.clone(), v);
@@ -371,7 +371,7 @@ impl HostCtx {
         let def = m.setting(key).ok_or_else(|| rpc_err(ErrorCode::Einval, format!("unknown setting `{key}`")))?;
         let v = def.check_value(value).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
         self.0.state.update(|d| {
-            d.ext.plugin_settings.entry(m.id.clone()).or_default().insert(key.to_owned(), v.clone());
+            d.file.plugin_settings.entry(m.id.clone()).or_default().insert(key.to_owned(), v.clone());
             Ok(())
         })?;
         let settings = self.plugin_settings(m);
