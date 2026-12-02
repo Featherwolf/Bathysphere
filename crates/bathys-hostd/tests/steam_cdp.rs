@@ -878,9 +878,19 @@ async fn a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_un
         }
     })
     .await;
-    wait_layer(&ctx, false, &[LayerState::Unavailable]).await;
-    let reason = ctx.layer_health().l2.reason.unwrap_or_default();
-    assert!(reason.contains("not held by the checked Steam process"), "{reason}");
+    // L2 starts Unavailable ("connecting to Steam"), so wait for the reason, not the state.
+    step("L2 names the connection the checked owner does not hold", async {
+        loop {
+            let l2 = ctx.layer_health().l2;
+            let reason = l2.reason.unwrap_or_default();
+            if reason.contains("not held by the checked Steam process") {
+                assert_eq!(l2.state, LayerState::Unavailable);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
     // Nothing was sent on the connection: no binding, no evaluation.
     let page = Driver::attach(chrome.port, STEAM_URL).await;
     tokio::time::sleep(Duration::from_millis(600)).await;
