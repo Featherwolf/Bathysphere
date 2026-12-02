@@ -45,6 +45,12 @@ pub struct Args {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage(pub String);
 
+/// `-5`, `-0.5`, `-.5`, `-1e3`: a value (a slider setting below zero), never an option.
+fn is_negative_number(t: &str) -> bool {
+    let body = &t[1..];
+    body.starts_with(|c: char| c.is_ascii_digit() || c == '.') && body.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
 impl Args {
     /// Parse `argv` (without the program name).
     pub fn parse(argv: &[String]) -> Result<Args, Usage> {
@@ -52,7 +58,7 @@ impl Args {
         let mut it = argv.iter();
         let mut rest = false;
         while let Some(t) = it.next() {
-            if rest || t == "-" || !t.starts_with('-') {
+            if rest || t == "-" || !t.starts_with('-') || is_negative_number(t) {
                 a.words.push(t.clone());
                 continue;
             }
@@ -140,16 +146,22 @@ Usage: bathys [--json] [--yes] <command> ...
   plugins uninstall <id> [--purge]
   plugins rollback <id>           Go back to the previous version (may ask for consent)
   plugins logs <id> [--lines N]
+  plugins settings <id> [<key> [<value>]]  A plugin's settings: all, one, or set one
   install --file <plugin.bpk>     Install a local package (developer mode)
   install <id> [--version V]      Install from the catalog
         [--keep-data]             Keep the plugin's data when a local package replaces a catalog one
-        [--accept-permissions a,b] With --yes and no terminal: the exact permission list to allow
-        [--accept-sha256 HEX]     Also require this package checksum
-        [--accept-consent HEX]    Also require this consent digest (printed with every prompt)
+        [--accept-permissions a,b] With --yes: the exact permission list to allow
+        [--accept-consent HEX]    With --yes: the consent digest (printed with every prompt)
+        [--accept-sha256 HEX]     With --yes, for a local package: its checksum (instead of the digest)
+  consent [list]                  Consent requests waiting for an answer
+  consent answer <id>             Answer one (the prompt, or --yes with the options above)
+  consent decline <id>
   update check | update apply <id>
   store search <words> [--category C] | store list [--refresh]
   settings get [key] | settings set <key> <value>
   overlay toggle|show|hide
+  steam restart                   Ask hostd to restart Steam (refused while a game runs)
+  l3 add <pack.json>              Add a developer L3 anchor pack (developer mode)
   remote pair | remote devices | remote revoke <device-id>
   home add | home remove          Add or remove the Bathysphere Home shortcut in Steam
         [--account ID]            Steam account (when several use this device)
@@ -157,11 +169,11 @@ Usage: bathys [--json] [--yes] <command> ...
   safe-mode on|off
   version
 
-Consent prompts need an interactive terminal; with --yes, --accept-permissions must list exactly
-the permissions the plugin asks for, and a plugin that also asks for servers, media, events, the
-background, launch options, files, variables, services or instructions needs --accept-consent
-(or, for a local package, --accept-sha256) to pin all of it. Output is for people; --json prints
-JSON for scripts.
+Consent prompts need an interactive terminal. With --yes, --accept-permissions must list exactly
+the permissions the plugin asks for, and the request must be pinned: --accept-consent with the
+consent digest of the prompt a person reviewed, or, for a local package, --accept-sha256 with the
+package checksum. Without the pin nothing is allowed. Output is for people; --json prints JSON for
+scripts.
 Exit status: 0 done, 1 failed, 2 usage, 3 hostd not reachable, 4 refused.
 ";
 
@@ -196,5 +208,21 @@ mod tests {
         let a = p(&["plugins", "uninstall", "a.b", "--purge"]).unwrap();
         assert!(a.flag("purge"));
         assert!(a.only(&["purge"]).is_ok() && a.only(&[]).is_err());
+    }
+
+    /// A negative number is a value, not an option: `plugins settings <id> <slider> -5` sets a
+    /// slider whose range is below zero without needing `--`.
+    #[test]
+    fn negative_numbers_are_words() {
+        for n in ["-5", "-0.5", "-.5", "-10", "-1e3"] {
+            let a = p(&["plugins", "settings", "a.b", "level", n]).unwrap();
+            assert_eq!(a.words, ["plugins", "settings", "a.b", "level", n], "{n}");
+            assert!(a.opts.is_empty(), "{n}");
+        }
+        assert_eq!(p(&["x", "--lines", "-3"]).unwrap().opt("lines"), Some("-3"));
+        for bad in ["-x", "-5x", "--5", "-.", "-e3", "-"] {
+            let r = p(&["x", bad]);
+            assert!(r.is_err() || r.unwrap().words == ["x", "-"], "{bad}");
+        }
     }
 }

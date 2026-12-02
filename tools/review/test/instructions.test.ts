@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import { adminReason, extraAdminReason, extraRunsCode, parseable, runsCode, tokenize, unpinnedUrl, urlProblem } from "../src/instructions.js";
 import { analyzeValues, VALUES_SIZE_LIMIT } from "../src/rust-regex.js";
 import { CONTROL_RANGES, UNICODE_VERSION, hasControl } from "../src/unicode-tables.js";
-import { findProtoWasm, protoValidate } from "../src/proto-wasm.js";
+import { findProtoWasm, protoInstructions, protoValidate } from "../src/proto-wasm.js";
 import { TEST_DIR } from "./helpers.js";
 
 const REPO = path.resolve(TEST_DIR, "../../..");
@@ -32,6 +32,31 @@ describe("instruction commands (bathys-proto port)", () => {
     }
   });
 
+  // REVIEW-ORACLES: the port is checked against bathys-proto itself (compiled to wasm), on the
+  // shared cases and on mutations of them, so a rule change in proto that cases.json does not cover
+  // still shows up here.
+  const wasm = findProtoWasm();
+  it("agrees with bathys-proto's wasm on every case and on mutations of them", { skip: !fs.existsSync(CASES) ? "cases.json not present" : !wasm ? "bathys-proto.wasm not built (packages/plugin-cli)" : false }, () => {
+    const { cases } = JSON.parse(fs.readFileSync(CASES, "utf8")) as { cases: { command: string }[] };
+    const cmds = cases.map((c) => c.command);
+    let seed = 7;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    const bits = ["'", '"', "`", "\\", "$(", ")", "|", ">", "\n", "=", "{", "}", " sudo", " --user", " -c ", " env $X", " xargs -I R R", " flatpak install", " --system", " eval x", " ~/.bashrc"];
+    for (const c of cases) for (let k = 0; k < 12; k++) {
+      const a = Array.from(c.command);
+      a.splice(rnd(a.length + 1), rnd(3) === 0 ? 1 : 0, bits[rnd(bits.length)]!);
+      cmds.push(a.join(""));
+    }
+    const want = protoInstructions(wasm!, cmds);
+    assert.equal(want.length, cmds.length);
+    cmds.forEach((cmd, k) => {
+      const w = want[k]!;
+      assert.equal(runsCode(cmd), w.runsCode, `runsCode: ${JSON.stringify(cmd)}`);
+      if (w.unparseable) assert.throws(() => adminReason(cmd), JSON.stringify(cmd));
+      else assert.equal(adminReason(cmd), w.adminReason, `admin: ${JSON.stringify(cmd)}`);
+    });
+  });
+
   it("tokenizes like a POSIX shell (quote removal, operators)", () => {
     const words = (cmd: string) => tokenize(cmd).map((t) => ("word" in t ? t.word : `<${t.op}>`));
     assert.deepEqual(words("a 'b c' \"d \\\"e\\\"\" f\\ g"), ["a", "b c", 'd "e"', "f g"]);
@@ -41,7 +66,12 @@ describe("instruction commands (bathys-proto port)", () => {
   });
 
   it("review-only: root and polkit paths hostd does not list", () => {
-    for (const cmd of ["sudoedit /etc/x", "kdesu x", "machinectl shell root@", "systemd-run --scope x", "busctl --system call x", "flatpak install flathub x", "pacman -Syu", "steamos-devmode enable"]) {
+    // These are bathys-proto's own admin rule now (the store refuses admin: false for them).
+    for (const cmd of ["sudoedit /etc/x", "kdesu x", "machinectl shell root@", "systemd-run --scope x", "busctl --system call x", "flatpak install flathub x"]) {
+      assert.notEqual(adminReason(cmd), null, cmd);
+    }
+    for (const cmd of ["pacman -Syu", "steamos-devmode enable"]) {
+      assert.equal(adminReason(cmd), null, cmd);
       assert.notEqual(extraAdminReason(cmd), null, cmd);
     }
     for (const cmd of ["upower --dump", "systemd-run --user x", "flatpak install --user flathub x", "busctl --user list", "echo pacman"]) assert.equal(extraAdminReason(cmd), null, cmd);

@@ -5,7 +5,7 @@
 // and moved into dist/ file by file, so a test importing the package while it rebuilds never sees a
 // half-written file.
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +50,18 @@ try {
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(a, to);
   }
+  // The plugin-callable list hostd compiles in, as bathys-proto exports it (schemas/gen/proto-tables.json
+  // `pluginCallable`), read by src/callable.ts. Outside the repository an existing dist copy is kept.
+  const tables = join(root, "..", "..", "schemas", "gen", "proto-tables.json");
+  const callableOut = join(tmp, "data", "plugin-callable.json");
+  mkdirSync(dirname(callableOut), { recursive: true });
+  if (existsSync(tables)) {
+    const list = JSON.parse(readFileSync(tables, "utf8")).pluginCallable;
+    if (!list || list.schema !== "bathysphere.plugin-callable/1") throw new Error(`${tables} has no pluginCallable list`);
+    writeFileSync(callableOut, `${JSON.stringify(list, null, 2)}\n`);
+  } else if (existsSync(join(dist, "data", "plugin-callable.json"))) {
+    copyFileSync(join(dist, "data", "plugin-callable.json"), callableOut);
+  } else throw new Error("schemas/gen/proto-tables.json not found: cannot write dist/data/plugin-callable.json");
   const tsc = spawnSync(
     process.execPath,
     [createRequire(import.meta.url).resolve("typescript/bin/tsc"), "-p", join(root, "tsconfig.build.json"), "--outDir", tmp],

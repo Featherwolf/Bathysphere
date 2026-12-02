@@ -11,16 +11,19 @@
 //!    valid or not, so a flood of bad calls cannot load hostd) (`ERATE`);
 //! 2. `caps::authorize` (unknown method `EINVAL`, permission or layer `EPERM`);
 //! 3. `rpc::broker::normalize_params` (strict params, `EINVAL`/`EQUOTA`);
-//! 4. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
-//!    `caps::IN_FLIGHT_LIMITS` (`ERATE`; `ui.refresh` per surface instance);
-//! 5. user activation for `caps::ACTIVATION_WINDOWS` methods, after their own pre-checks
-//!    (`clipboard.write` lockout, `ui.openUrl` open surface): consumed, else `EPERM`;
-//! 6. [`route`]: core methods here; `steam.*`, `fs.home.*`, `fs.system.*`,
+//! 4. for `caps::ACTIVATION_WINDOWS` methods, their own pre-checks (`clipboard.write`
+//!    lockout, `ui.openUrl` open surface), then the user activation is peeked, not consumed
+//!    (`EPERM`; such a refusal counts towards no rate limit);
+//! 5. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
+//!    `caps::IN_FLIGHT_LIMITS`, counted (`ERATE`; `ui.refresh` per surface instance); a call
+//!    refused here keeps its activation;
+//! 6. the activation is consumed (`EPERM` if another call took it in between);
+//! 7. [`route`]: core methods here; `steam.*`, `fs.home.*`, `fs.system.*`,
 //!    `session.env.read`, `systemd.user.units` → [`crate::steam::SteamService::call`];
 //!    `system.*`, `display.look.*` → [`crate::hardware::Hardware::call`];
-//! 7. `rpc::broker::normalize_result`: a result of the wrong shape never reaches the plugin
+//! 8. `rpc::broker::normalize_result`: a result of the wrong shape never reaches the plugin
 //!    (`EINTERNAL`);
-//! 8. log `{method, plugin, ms, code}` at debug — never params, results, or secret values (§4);
+//! 9. log `{method, plugin, ms, code}` at debug — never params, results, or secret values (§4);
 //!    an unknown method name is logged as `(unknown)`, never as the plugin's text.
 //!
 //! Core methods (M2 files): `plugin.info`, `settings.get`, `events.subscribe`
@@ -254,6 +257,11 @@ pub trait Media: Send + Sync {
     /// Re-encode raw image bytes (≤ 10 MiB) that hostd read itself (artwork, §5.3
     /// `steam.artwork.set`). Errors: `EQUOTA`, `EINVAL` (refused), `ENOTSUP` (no media worker).
     async fn reencode(&self, bytes: Vec<u8>, want: ImageWant) -> RpcResult<EncodedImage>;
+
+    /// `health.media` (§8.2): the worker's state (`idle` until the first image and after an
+    /// idle stop, `running`, `unavailable` with the reason) and the images re-encoded, refused
+    /// or failed, and timed out since hostd started. A change of state sends `health.changed`.
+    fn health(&self) -> bathys_proto::api::MediaHealth;
 }
 
 /// What [`build`] returns.
@@ -402,15 +410,26 @@ impl CoreBroker {
                 p.get("inst").map(Value::to_string).unwrap_or_default()
             )
         });
+        // The activation is peeked before the rate limits and consumed after them: a call
+        // refused for want of one does not count, and one refused by a rate limit keeps it.
+        let window = caps::activation_window_ms(method);
+        let no_activation = |window: u64| {
+            rpc_err(
+                ErrorCode::Eperm,
+                format!("`{method}` needs a user action of the plugin in the last {} s", window / 1000),
+            )
+        };
+        if let Some(window) = window {
+            self.before_activation(call, method)?;
+            if !self.sh.limits.has_activation(plugin, method, window) {
+                return Err(no_activation(window));
+            }
+        }
         self.sh.limits.check_rates(plugin, method, instance.as_deref()).map_err(|r| rpc_err(ErrorCode::Erate, r.0))?;
         let _slot = self.sh.limits.enter(plugin, call.run, method).map_err(|r| rpc_err(ErrorCode::Erate, r.0))?;
-        if let Some(window) = caps::activation_window_ms(method) {
-            self.before_activation(call, method)?;
+        if let Some(window) = window {
             if !self.sh.limits.consume_activation(plugin, method, window) {
-                return Err(rpc_err(
-                    ErrorCode::Eperm,
-                    format!("`{method}` needs a user action of the plugin in the last {} s", window / 1000),
-                ));
+                return Err(no_activation(window));
             }
         }
         let v = match route(method) {
@@ -565,6 +584,35 @@ mod tests {
         b.call(&call, "clipboard.write", &json!({"text": "x"})).await.unwrap();
         let e = b.call(&call, "clipboard.write", &json!({"text": "y"})).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Eperm, "one write per activation");
+    }
+
+    /// BROKER-CHECK-ORDER (§5.3): the activation is peeked before the rate limits and consumed
+    /// after them. A launch refused for want of an activation does not use up the 1-per-30-s
+    /// budget, and one refused by that budget keeps its activation.
+    #[tokio::test(start_paused = true)]
+    async fn the_activation_is_peeked_before_rates_and_consumed_after_them() {
+        const L: &str = r#"{"manifestVersion":1,"id":"io.example.dispatch.launch","name":"L","version":"1.0.0",
+            "description":"d","api":"^1.1","permissions":["steam.apps.launch"]}"#;
+        let d = tempfile::tempdir().unwrap();
+        let ctx = testing::ctx(d.path());
+        let sh = Shared::new(ctx.clone(), BrokerConfig::fake(ctx.paths()));
+        let b = CoreBroker { sh: sh.clone(), listener: Mutex::new(None) };
+        let call = testing::call_ctx(L, &[Permission::SteamAppsLaunch]);
+        let launch = json!({"appid": 620});
+        let user_action = |e: &crate::types::RpcError| e.code == ErrorCode::Eperm && e.message.contains("user action");
+
+        let e = b.call(&call, "steam.apps.launch", &launch).await.unwrap_err();
+        assert!(user_action(&e), "{e:?}");
+        b.record_activation(&call.plugin.id, UserActivation::CommandOrMenu);
+        // Passes every check (the refused call above counted nothing) and reaches Steam.
+        let r = b.call(&call, "steam.apps.launch", &launch).await;
+        assert!(r.as_ref().err().is_none_or(|e| e.code != ErrorCode::Erate && !user_action(e)), "{r:?}");
+        assert!(!sh.limits.has_activation(&call.plugin.id, "steam.apps.launch", 5000), "consumed");
+
+        b.record_activation(&call.plugin.id, UserActivation::CommandOrMenu);
+        let e = b.call(&call, "steam.apps.launch", &launch).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Erate, "1 per 30 s");
+        assert!(sh.limits.has_activation(&call.plugin.id, "steam.apps.launch", 5000), "kept after ERATE");
     }
 
     #[tokio::test]

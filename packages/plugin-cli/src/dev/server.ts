@@ -24,6 +24,8 @@ import { isInside, type Project } from "../project.js";
 import { devPage } from "./page.js";
 
 export interface DevOptions {
+  /** Open the first panel (else Quick Access tab) when a host starts (default true). */
+  openFirst?: boolean;
   /** Port (default 5175; 0 = any free port). */
   port?: number;
   /** The port was asked for explicitly: do not fall back to a free one when it is taken. */
@@ -162,6 +164,19 @@ export async function startDev(project: Project, opts: DevOptions = {}): Promise
       }
       runningManifest = manifest;
       generation++;
+      // A new host has no surface open: open the first panel (else the first Quick Access tab) so
+      // the page does not start on an empty frame. A restart keeps what was open.
+      if (how !== "restart" && opts.openFirst !== false) {
+        const c = host!.manifest.contributes;
+        const first = c?.panels?.[0] ? { surface: "panel" as const, id: c.panels[0].id } : c?.quickAccessTabs?.[0] ? { surface: "quickAccessTab" as const, id: c.quickAccessTabs[0].id } : undefined;
+        if (first) {
+          try {
+            await host!.render(first.surface, first.id);
+          } catch (e) {
+            log(`could not open ${first.surface} ${first.id}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      }
       log(`${how === "restart" ? "reloaded" : "started"} ${host!.manifest.name} in ${host!.mode} mode (generation ${generation})`);
       emit({ type: "reload", generation, how });
     } catch (e) {

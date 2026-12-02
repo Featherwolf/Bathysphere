@@ -284,12 +284,14 @@ dependencies = [
 name = "bathys-doctor"
 version = "0.1.0"
 dependencies = [
+ "bathys-media",
  "bathys-proto",
  "bathys-sandbox",
  "bathys-steam",
  "bathys-system",
  "flate2",
  "hex",
+ "jpeg-encoder",
  "libc",
  "serde",
  "serde_json",

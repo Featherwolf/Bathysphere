@@ -76,8 +76,26 @@ fn invalid_manifest_fixtures_cover_every_rule_kind() {
     let pointers: BTreeSet<String> =
         map.values().map(|e| e["pointer"].as_str().unwrap().split('/').nth(1).unwrap_or("").to_owned()).collect();
     for field in [
-        "", "manifestVersion", "id", "name", "version", "api", "main", "icon", "contributes", "permissions", "network", "media", "events",
-        "launchOptions", "homeRead", "envRead", "userUnits", "systemRead", "settings", "tier",
+        "",
+        "manifestVersion",
+        "id",
+        "name",
+        "version",
+        "api",
+        "main",
+        "icon",
+        "contributes",
+        "permissions",
+        "network",
+        "media",
+        "events",
+        "launchOptions",
+        "homeRead",
+        "envRead",
+        "userUnits",
+        "systemRead",
+        "settings",
+        "tier",
     ] {
         assert!(pointers.contains(field), "no invalid fixture for `{field}`");
     }
@@ -160,7 +178,8 @@ fn richtext_docs() {
 /// `schemas/fixtures/launch-options/cases.json`: hostd's parser and rewriter (§5.3).
 #[test]
 fn launch_option_cases() {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(schemas_dir().join("fixtures/launch-options/cases.json")).unwrap()).unwrap();
+    let doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(schemas_dir().join("fixtures/launch-options/cases.json")).unwrap()).unwrap();
     let manifest = json!({"manifestVersion": 1, "id": "io.github.alice.xess", "name": "XeSS", "version": "1.0.0", "description": "x", "api": "^1.1",
                           "permissions": ["steam.apps.launchOptions"], "launchOptions": doc["decl"]});
     let m = Manifest::from_value(&manifest).unwrap_or_else(|e| panic!("{e}"));

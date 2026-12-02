@@ -22,9 +22,10 @@ import { jsonLocations, positionOf, type JsonLocations } from "./jsonloc.js";
 import { permissionDiagnostics, permissionTable, type PermissionUse } from "./permcheck.js";
 import { caseClashes, checkStaticFiles, collectStaticFiles, MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, type Project } from "./project.js";
 import { protoCheckPackage, protoTables, protoValidateManifest, type ProtoSummary } from "./proto.js";
-import { locateReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview } from "./review.js";
+import { locateReview, unbuiltReview, reviewDiagnostics, reviewPermissionTable, reviewStaleness, runReview, staleReviewBuild } from "./review.js";
 import { schemaValidate } from "./schema.js";
 import { scanUses, sourceFiles } from "./usage.js";
+import { SOURCE_PLACEHOLDER } from "./create.js";
 
 export interface AnalyzeOptions {
   /** Run tools/review's deterministic checks when available (default true). */
@@ -123,6 +124,26 @@ export function checkManifest(text: string): { diagnostics: Diagnostic[]; summar
   return { diagnostics: diags, ...(proto.summary ? { summary: proto.summary } : {}), ...(locs ? { locations: locs } : {}) };
 }
 
+/**
+ * The index of `"network"` in `permissions` when the manifest gives it nothing to reach: no
+ * `network` entry and no `media` hostname (a media group such as `@steam-media` needs no
+ * permission). bathys-proto accepts such a manifest; tools/review reports the same
+ * `permission.network-unused`.
+ */
+export function networkUnused(raw: { permissions?: unknown; network?: unknown; media?: unknown }): number | undefined {
+  const perms = Array.isArray(raw.permissions) ? raw.permissions : [];
+  const at = perms.indexOf("network");
+  if (at < 0) return undefined;
+  if (Array.isArray(raw.network) && raw.network.length > 0) return undefined;
+  return mediaHostnames(raw).length === 0 ? at : undefined;
+}
+
+/** The `media` entries that are hostnames (not groups such as `@steam-media`): they need `network`. */
+function mediaHostnames(raw: { media?: unknown }): string[] {
+  const media = raw.media !== null && typeof raw.media === "object" ? (raw.media as Record<string, unknown>) : {};
+  return ["images", "video"].flatMap((k) => (Array.isArray(media[k]) ? (media[k] as unknown[]) : [])).filter((h): h is string => typeof h === "string" && !h.startsWith("@"));
+}
+
 /** Runs every check on `project`. Never throws for problems in the project (they are diagnostics). */
 export async function analyze(project: Project, opts: AnalyzeOptions = {}): Promise<Analysis> {
   const diags: Diagnostic[] = [];
@@ -130,6 +151,35 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   const m = checkManifest(manifestText);
   diags.push(...m.diagnostics);
   const out: Analysis = { project, diagnostics: diags, manifestText, ...(m.summary ? { summary: m.summary } : {}) };
+  // `bathys-plugin create` writes a placeholder source when it knows no repository.
+  try {
+    const raw = JSON.parse(manifestText) as { source?: unknown; permissions?: unknown; network?: unknown; media?: unknown };
+    const src = raw.source;
+    const unused = networkUnused(raw);
+    if (unused !== undefined) {
+      const pointer = `/permissions/${unused}`;
+      diags.push({
+        severity: "warning",
+        code: "permission.network-unused",
+        file: "manifest.json",
+        pointer,
+        ...at(m.locations, pointer),
+        message: 'permission "network" is requested, but there is no network entry and no media hostname for it to reach; remove it (the manifest is valid, but the consent prompt asks for network access the plugin cannot use)',
+      });
+    }
+    if (typeof src === "string" && src.startsWith(SOURCE_PLACEHOLDER)) {
+      diags.push({
+        severity: "warning",
+        code: "manifest.source-placeholder",
+        file: "manifest.json",
+        pointer: "/source",
+        ...at(m.locations, "/source"),
+        message: `source is still the placeholder ${JSON.stringify(src)}: set it to the https URL of this plugin's source repository (the store builds the package from it, SPEC §9)`,
+      });
+    }
+  } catch {
+    /* invalid JSON: checkManifest reported it */
+  }
 
   // Package files.
   const collected = collectStaticFiles(project);
@@ -175,6 +225,16 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   if (m.summary) {
     const declared = m.summary.permissions;
     const cli = opts.review === false ? undefined : locateReview(project.root);
+    if (!cli && opts.review !== false) {
+      const unbuilt = unbuiltReview(project.root);
+      if (unbuilt) {
+        diags.push({ severity: "warning", code: "review.unbuilt", message: `tools/review is in this checkout (${unbuilt}) but not built, so permissions were checked with the CLI's own source scan; build it with \`npm run build -w tools/review\` for the review's checks` });
+      }
+    }
+    const staleBuild = cli && bundled?.code ? staleReviewBuild(cli) : undefined;
+    if (staleBuild) {
+      diags.push({ severity: "warning", code: "review.build-stale", message: `tools/review (${staleBuild}) was built before its last source change, so its checks ran with older rules; rebuild it with \`npm run build -w tools/review\`` });
+    }
     let table: PermissionUse[] | undefined;
     let incomplete = false;
     if (cli && bundled?.code) {
@@ -211,6 +271,21 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
         if (!buildErrorFiles.has(f.file)) diags.push({ severity: "warning", code: "permissions.scan-failed", file: f.file, message: `could not scan for host.* calls: ${f.message}` });
       }
       table = permissionTable(declared, scan.uses, tables, m.summary.events);
+      // A media.images hostname is reached by the host's media path, not by a host.* call: it
+      // uses "network" as much as net.fetch does.
+      const net = table.find((r) => r.permission === "network");
+      let rawManifest: { media?: unknown } = {};
+      try {
+        rawManifest = JSON.parse(manifestText) as { media?: unknown };
+      } catch {
+        /* checkManifest reported it */
+      }
+      const mediaHosts = mediaHostnames(rawManifest);
+      if (net && mediaHosts.length > 0) {
+        net.used = true;
+        const line = at(m.locations, "/media").line ?? 0;
+        net.evidence.push({ method: "media", via: `media.images ${mediaHosts.join(", ")}`, file: "manifest.json", line });
+      }
       out.permissionSource = "source scan";
       // With a file unscanned, "requested but unused" would be a guess: report only what was found.
       incomplete = scan.failures.length > 0;

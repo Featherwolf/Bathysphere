@@ -13,6 +13,9 @@ import type { SourceKind } from "./types.js";
 
 export const HOST_API_VERSION = "1.1.0";
 
+/** The id Bathysphere's own dialogs carry; it and the ids under it are reserved (§3.2, bathys-proto api::HOST_PLUGIN_ID). */
+export const HOST_PLUGIN_ID = "io.github.featherwolf.bathysphere";
+
 /**
  * Every broker method of §5.3 in spec order (= bathys-proto caps.rs METHODS) and the permission it
  * needs; `null` = always allowed (§3.3 first row).
@@ -108,6 +111,17 @@ export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2"; la
 ];
 
 /** Permission -> broker methods it allows (§3.3 / §5.3). `steam.shortcuts.read` has none of its own. */
+/**
+ * Permissions that widen other methods' results instead of adding methods (§3.3; bathys-proto
+ * caps::WIDENS, exported as `widens` in schemas/gen/proto-tables.json, which test/spec-tables.test.ts
+ * compares). A call to one of `methods` keeps a declared widening permission from looking unused, but
+ * never makes an undeclared one look needed.
+ */
+export const WIDENS: readonly { permission: string; methods: readonly string[]; adds: string }[] = [
+  { permission: "steam.shortcuts.read", methods: ["steam.apps.list", "steam.apps.details"], adds: "the shortcut field to steam.apps.details results and shortcuts to steam.apps.list" },
+  { permission: "system.power.advanced", methods: ["system.sensors.read"], adds: "the packageW field to system.sensors.read results" },
+];
+
 export const PERMISSION_METHODS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   PERMISSIONS.map((p) => [p.name, METHODS.filter(([, perm]) => perm === p.name).map(([m]) => m)]),
 );
@@ -286,7 +300,7 @@ export const KNOWN_EVENTS: ReadonlySet<string> = new Set(EVENTS.map((e) => e.nam
 export const EVENT_PERMISSION: ReadonlyMap<string, string | null> = new Map(EVENTS.map((e) => [e.name, e.permission]));
 export const EVENT_NEEDS_L2: ReadonlySet<string> = new Set(EVENTS.filter((e) => e.needsL2).map((e) => e.name));
 /** Shim events that never reach plugins (caps.rs HOST_INTERNAL_EVENTS). */
-export const HOST_INTERNAL_EVENTS: ReadonlySet<string> = new Set(["steam.suspend", "steam.resume"]);
+export const HOST_INTERNAL_EVENTS: ReadonlySet<string> = new Set(["gamePage.closed", "steam.suspend", "steam.resume"]);
 
 /**
  * Members of the frozen `__bathys` bridge: exactly what the runtime prelude installs

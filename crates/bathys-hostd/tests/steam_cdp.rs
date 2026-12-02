@@ -543,9 +543,11 @@ async fn leaving_the_game_page_ends_its_focus_body() {
     wait_layer(&ctx, false, &[LayerState::Ok, LayerState::Degraded]).await;
     let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
     let mut sub = ctx.subscribe("test");
-    let focus = |want: Option<u32>| move |e: &Event| match e {
-        Event::FocusChanged { ctx } if ctx.appid.map(|a| a.0) == want => Some(()),
-        _ => None,
+    let focus = |want: Option<u32>| {
+        move |e: &Event| match e {
+            Event::FocusChanged { ctx } if ctx.appid.map(|a| a.0) == want => Some(()),
+            _ => None,
+        }
     };
     step("event", page.eval("window.__double.event('app.started', {appid: 620})")).await;
     next_event(&mut sub, "focus on the running game", focus(Some(620))).await;
@@ -571,6 +573,87 @@ async fn leaving_the_game_page_ends_its_focus_body() {
     assert!(plugin_events.iter().all(|e| !e.contains("Closed")), "{plugin_events:?}");
     assert_eq!(svc.focus_ctx().appid, None);
     assert_eq!(step("health", svc.health()).await.cdp.dropped, 0, "every event was accepted");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_copy_in_steam_starts_the_clipboard_lockout() {
+    tokio::time::timeout(TEST_TIME, a_host_copy_in_steam_starts_the_clipboard_lockout_body())
+        .await
+        .expect("the test finishes");
+}
+
+/// HOSTD-HOST-COPY (D-COPY-PATH): shim-l3's `copy.done {plugin}` after a host Copy refuses
+/// plugins' `clipboard.write` for the next 60 s (§5.3). Only a plugin of the latest `l3.mounts`
+/// counts (`EPERM` otherwise, and no lockout), and at most 4 per second (`ERATE`).
+async fn a_host_copy_in_steam_starts_the_clipboard_lockout_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let packs = tempfile::tempdir().unwrap();
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), dev.path().to_owned(), None, |_| {}).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    for _ in 0..200 {
+        if mounts(&page).await.last().is_some_and(|m| !m.as_array().unwrap().is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(mounts(&page).await.last().is_some_and(|m| !m.as_array().unwrap().is_empty()), "the plugin is mounted");
+
+    // A plugin with clipboard.write and a fresh activation may write.
+    let writer = harness::manifest("io.example.steam.writer", json!({"permissions": ["clipboard.write"]})).to_string();
+    let call = call_ctx(&writer, &[Permission::ClipboardWrite]);
+    let broker = ctx.svc().broker.clone();
+    let click = || bathys_hostd::broker::UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() };
+    let write = |text: &'static str| {
+        let (broker, call) = (broker.clone(), call.clone());
+        broker.record_activation(&call.plugin.id, click());
+        async move { broker.call(&call, "clipboard.write", &json!({"text": text})).await }
+    };
+    step("write", write("before")).await.expect("no host copy yet");
+    let answer = |id: Value| {
+        let page = &page;
+        async move {
+            step("answer", page.until(&format!("window.__double.state.responses[{id}]"), "the copy.done answer")).await
+        }
+    };
+
+    // A plugin that is not mounted in Steam: refused, and no lockout.
+    let id =
+        step("request", page.eval("window.__double.request('copy.done', {plugin: 'io.example.steam.writer'})")).await;
+    assert_eq!(answer(id).await["e"]["code"], "EPERM");
+    step("write", write("still allowed")).await.expect("a refused copy.done starts no lockout");
+
+    // The mounted plugin's host Copy: plugins' writes are refused.
+    let id = step("request", page.eval("window.__double.request('copy.done', {plugin: 'io.example.steam.l3'})")).await;
+    let r = answer(id).await;
+    assert!(r.get("e").is_none(), "{r}");
+    assert_eq!(r["v"], json!({}), "{r}");
+    let e = step("write", write("overwrite")).await.expect_err("the lockout runs");
+    assert_eq!(e.code, ErrorCode::Eperm, "{e:?}");
+    assert!(e.message.contains("60 s"), "{}", e.message);
+
+    // Four per second: once that copy is a second old, five sent at once get four answers and
+    // one ERATE.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let ids = step(
+        "requests",
+        page.eval("[1, 2, 3, 4, 5].map(() => window.__double.request('copy.done', {plugin: 'io.example.steam.l3'}))"),
+    )
+    .await;
+    let mut codes = Vec::new();
+    for id in ids.as_array().unwrap() {
+        let r = answer(id.clone()).await;
+        codes.push(r["e"]["code"].as_str().unwrap_or("ok").to_owned());
+    }
+    codes.sort();
+    assert_eq!(codes, ["ERATE", "ok", "ok", "ok", "ok"]);
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
@@ -628,7 +711,11 @@ async fn health_names_the_pack_shim_l3_took_body() {
     }
     let resolver = health.l3.points.iter().find(|p| p.point == bathys_proto::api::L3Point::Resolver);
     let reason = resolver.and_then(|p| p.reason.as_deref()).unwrap_or_default();
-    assert!(resolver.is_some_and(|p| !p.ok) && reason.contains("cannot tell Steam's bundler"), "{:?}", health.l3.points);
+    assert!(
+        resolver.is_some_and(|p| !p.ok) && reason.contains("cannot tell Steam's bundler"),
+        "{:?}",
+        health.l3.points
+    );
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
@@ -791,9 +878,19 @@ async fn a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_un
         }
     })
     .await;
-    wait_layer(&ctx, false, &[LayerState::Unavailable]).await;
-    let reason = ctx.layer_health().l2.reason.unwrap_or_default();
-    assert!(reason.contains("not held by the checked Steam process"), "{reason}");
+    // L2 starts Unavailable ("connecting to Steam"), so wait for the reason, not the state.
+    step("L2 names the connection the checked owner does not hold", async {
+        loop {
+            let l2 = ctx.layer_health().l2;
+            let reason = l2.reason.unwrap_or_default();
+            if reason.contains("not held by the checked Steam process") {
+                assert_eq!(l2.state, LayerState::Unavailable);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
     // Nothing was sent on the connection: no binding, no evaluation.
     let page = Driver::attach(chrome.port, STEAM_URL).await;
     tokio::time::sleep(Duration::from_millis(600)).await;

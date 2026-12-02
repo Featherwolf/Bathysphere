@@ -129,7 +129,7 @@ Backend events (`decky.emit`): `timer_event`. They never arrive; the plugin must
 
 ## Files
 
-Generated: `.gitignore`, `BATHYSPHERE-PORT.md`, `LICENSE`, `bathysphere-port.json`, `manifest.json`, `package.json`, `src/decky/api.ts`, `src/decky/backend.ts`, `src/decky/compat.ts`, `src/decky/dom.ts`, `src/decky/features/toasts.ts`, `src/decky/icons.ts`, `src/decky/missing.ts`, `src/decky/steam.ts`, `src/decky/ui.ts`, `src/main.tsx`, `test/main.test.ts`, `test/tsconfig.json`, `tsconfig.json`.
+Generated: `.gitignore`, `BATHYSPHERE-PORT.md`, `LICENSE`, `bathysphere-port.json`, `manifest.json`, `package.json`, `src/decky/api.ts`, `src/decky/backend.ts`, `src/decky/callable.ts`, `src/decky/compat.ts`, `src/decky/dom.ts`, `src/decky/features/toasts.ts`, `src/decky/icons.ts`, `src/decky/missing.ts`, `src/decky/steam.ts`, `src/decky/ui.ts`, `src/main.tsx`, `test/main.test.ts`, `test/tsconfig.json`, `tsconfig.json`.
 
 Converted:
 

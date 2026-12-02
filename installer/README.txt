@@ -23,13 +23,18 @@ If it is different, stop and tell us.
 2. Unpack and install
 ---------------------
 
-Replace 0.1.0 with the version you got. It is the part of the file
-name between "bathysphere-" and "-x86_64" (a test build says, for
-example, 0.1.0-dirty):
+The download is called bathysphere-<version>-x86_64.tar.gz. In the
+commands below, type the version you got in place of <version>: it is
+the part of the file name between "bathysphere-" and "-x86_64" (a test
+build ends in -dirty):
 
-    tar -xzf bathysphere-0.1.0-x86_64.tar.gz
-    cd bathysphere-0.1.0-x86_64
+    tar -xzf bathysphere-<version>-x86_64.tar.gz
+    cd bathysphere-<version>-x86_64
     bash install.sh
+
+A test build (built from changes that were not committed) has a file
+SOURCE-NOTE in this folder, and install.sh shows its first line before
+it installs anything.
 
 Always type "bash install.sh", also if your terminal uses fish.
 

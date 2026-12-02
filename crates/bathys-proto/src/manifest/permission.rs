@@ -151,11 +151,7 @@ mod tests {
 
     fn spec_33() -> String {
         let spec = include_str!("../../../../docs/spec/SPEC.md");
-        spec.split("### 3.3 Permissions (v1)")
-            .nth(1)
-            .and_then(|s| s.split("\n### ").next())
-            .expect("§3.3 present")
-            .to_owned()
+        spec.split("### 3.3 Permissions (v1)").nth(1).and_then(|s| s.split("\n### ").next()).expect("§3.3 present").to_owned()
     }
 
     #[test]

@@ -10,8 +10,10 @@
 //! the package), at most 2,000 entries and 50 MiB, a valid manifest whose package paths exist.
 //! The SHA-256 it reports is over the sorted (path, contents) list, not over a tarball.
 //!
-//! Each version's source and SHA-256 are kept in `data/plugins/<id>/<version>.fake.json`, so a
-//! host restarted on the same `BATHYS_HOME` sees the same installed set.
+//! Each version's source and SHA-256 are kept in `data/plugins/<id>/.fake-<version>.json`, so a
+//! host restarted on the same `BATHYS_HOME` sees the same installed set. The leading dot keeps
+//! the record from ever being a version directory's name (a pre-release such as
+//! `1.0.0-a.fake.json` is a valid version).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -99,7 +101,7 @@ impl FakeStore {
     }
 
     fn sidecar_path(&self, id: &PluginId, version: &Version) -> PathBuf {
-        self.paths.plugin_dir(id).join(format!("{version}.fake.json"))
+        self.paths.plugin_dir(id).join(format!(".fake-{version}.json"))
     }
 }
 
@@ -424,6 +426,29 @@ mod tests {
         store.remove_version(&id, &Version::new(1, 0, 0)).await.unwrap();
         store.remove_plugin(&id).await.unwrap();
         assert!(store.installed().await.unwrap().is_empty());
+    }
+
+    /// STORE-PLUGIN-DIR-LAYOUT: a version's record can never take a version directory's name
+    /// (`1.0.0-a`'s record used to be `1.0.0-a.fake.json`, itself a valid version).
+    #[tokio::test]
+    async fn version_records_never_collide_with_version_directories() {
+        let d = tempfile::tempdir().unwrap();
+        let store = FakeStore::new(Paths::under(d.path()));
+        let id = PluginId::new("io.example.fake.clash").unwrap();
+        let mut sha = BTreeMap::new();
+        for v in ["1.0.0-a", "1.0.0-a.fake.json"] {
+            let staged = store.open_file(&package(d.path(), id.as_str(), v)).await.unwrap();
+            store.install(&staged).await.unwrap_or_else(|e| panic!("{v}: {e:?}"));
+            sha.insert(staged.manifest.version.clone(), staged.sha256.clone());
+            store.set_current(&id, &staged.manifest.version).await.unwrap();
+        }
+        let list = store.installed().await.unwrap();
+        assert_eq!(list[0].versions.len(), 2);
+        for v in &list[0].versions {
+            assert!(v.dir.is_dir(), "{}", v.version);
+            assert_eq!(Some(&v.sha256), sha.get(&v.version), "{}", v.version);
+        }
+        assert!(store.paths.plugin_dir(&id).join(".fake-1.0.0-a.json").is_file());
     }
 
     #[tokio::test]

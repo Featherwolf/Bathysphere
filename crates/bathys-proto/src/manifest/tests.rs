@@ -206,7 +206,9 @@ fn network_and_media() {
     passes(p(json!(["network"]), json!({"network": ["api.example.com"]})));
     let e = fails_at(p(json!([]), json!({"network": ["api.example.com"]})), "/network");
     assert!(e.has("/network", IssueKind::Dependency), "{e}");
-    for host in ["localhost", "x.local", "a.home.arpa", "10.0.0.1", "*.example.com", "example.com.", "Example.com", "example", "a.example.com:443"] {
+    for host in
+        ["localhost", "x.local", "a.home.arpa", "10.0.0.1", "*.example.com", "example.com.", "Example.com", "example", "a.example.com:443"]
+    {
         fails_at(p(json!(["network"]), json!({"network": [host]})), "/network/0");
     }
     fails_at(p(json!(["network"]), json!({"network": ["a.example.com", {"host": "a.example.com"}]})), "/network/1/host");
@@ -246,7 +248,15 @@ fn when_gates_media_hosts() {
     let off = json!({"extra": false}).as_object().unwrap().clone();
     assert!(image_host_allowed(&m, &groups, &on, "img.example.com"));
     assert!(!image_host_allowed(&m, &groups, &off, "img.example.com"));
-    assert!(!image_host_allowed(&m, &groups, &Map::new(), "img.example.com"), "an absent value is off");
+    assert!(!image_host_allowed(&m, &groups, &Map::new(), "img.example.com"), "an absent value is its default (off)");
+    // Found while verifying WHEN-MEDIA: a caller that passes only stored values must not turn a
+    // default-on toggle off, so an absent value counts as the setting's default.
+    let default_on = json!([{"type": "toggle", "key": "extra", "label": "Extra sources", "default": true}]);
+    let m_on = passes(with(json!({"permissions": ["network"], "settings": default_on,
+                    "network": [{"host": "img.example.com", "when": "extra"}], "media": {"images": ["img.example.com"]}})));
+    assert!(image_host_allowed(&m_on, &groups, &Map::new(), "img.example.com"));
+    assert!(!image_host_allowed(&m_on, &groups, &off, "img.example.com"));
+    assert!(m_on.toggle_on(&Map::new(), "extra") && !m.toggle_on(&Map::new(), "extra") && !m.toggle_on(&on, "nope"));
     assert!(
         image_host_allowed(&m, &groups, &on, "IMG.EXAMPLE.COM") && !image_host_allowed(&m, &groups, &off, "IMG.EXAMPLE.COM"),
         "case-insensitive"
@@ -313,15 +323,40 @@ fn scoped_reads() {
     let hr = |paths: Value| with(json!({"permissions": ["fs.home.read"], "homeRead": paths}));
     passes(hr(json!([".config/MangoHud/MangoHud.conf", ".local/share/xess/status"])));
     fails_at(with(json!({"permissions": ["fs.home.read"]})), "/permissions/0");
-    for bad in [".ssh/id_rsa", ".config", ".config/", ".config/../x", "/etc/x", ".config/bathysphere/x", ".config/Code/User/settings.json",
-                ".config/app/token.json", ".config/app/id_ed25519", ".config/app/x.pem", ".config/app/api-keys", ".config/app/Session",
-                ".local/share/STEAM/x", ".config/*.conf"] {
+    for bad in [
+        ".ssh/id_rsa",
+        ".config",
+        ".config/",
+        ".config/../x",
+        "/etc/x",
+        ".config/bathysphere/x",
+        ".config/Code/User/settings.json",
+        ".config/app/token.json",
+        ".config/app/id_ed25519",
+        ".config/app/x.pem",
+        ".config/app/api-keys",
+        ".config/app/Session",
+        ".local/share/STEAM/x",
+        ".config/*.conf",
+    ] {
         fails_at(hr(json!([bad])), "/homeRead/0");
     }
     passes(hr(json!([".config/app/monkeys.conf"])));
     let er = |names: Value| with(json!({"permissions": ["session.env.read"], "envRead": names}));
     passes(er(json!(["VK_DRIVER_FILES", "XDG_CURRENT_DESKTOP", "MESA_LOADER_DRIVER_OVERRIDE"])));
-    for bad in ["lower", "GITHUB_TOKEN", "MY_SECRET_X", "AWS_KEY", "DB_PASS", "SSH_AUTH_SOCK", "PWD", "XDG_SESSION_ID", "API_URL", "HTTP_PROXY", "MYAUTHX"] {
+    for bad in [
+        "lower",
+        "GITHUB_TOKEN",
+        "MY_SECRET_X",
+        "AWS_KEY",
+        "DB_PASS",
+        "SSH_AUTH_SOCK",
+        "PWD",
+        "XDG_SESSION_ID",
+        "API_URL",
+        "HTTP_PROXY",
+        "MYAUTHX",
+    ] {
         fails_at(er(json!([bad])), "/envRead/0");
     }
     let uu = |names: Value| with(json!({"permissions": ["systemd.user.read"], "userUnits": names}));
@@ -348,8 +383,16 @@ fn permissions_and_settings() {
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 5, "max": 5, "step": 1, "default": 5}])), "/settings/0/max");
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 0, "max": 5, "step": 0, "default": 1}])), "/settings/0/step");
     fails_at(s(json!([{"key": "s", "type": "slider", "label": "S", "min": 0, "max": 5, "step": 1, "default": 6}])), "/settings/0/default");
-    fails_at(s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}], "default": "b"}])), "/settings/0/default");
-    fails_at(s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}, {"value": "a", "label": "B"}], "default": "a"}])), "/settings/0/options/1/value");
+    fails_at(
+        s(json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}], "default": "b"}])),
+        "/settings/0/default",
+    );
+    fails_at(
+        s(
+            json!([{"key": "m", "type": "select", "label": "M", "options": [{"value": "a", "label": "A"}, {"value": "a", "label": "B"}], "default": "a"}]),
+        ),
+        "/settings/0/options/1/value",
+    );
     fails_at(s(json!([{"key": "x", "type": "text", "label": "X", "default": "x".repeat(1025)}])), "/settings/0/default");
     fails_at(s(json!([{"key": "x", "type": "color", "label": "X", "default": ""}])), "/settings/0/type");
 }
@@ -426,6 +469,12 @@ fn media_deserializes_with_validation() {
     let man = passes(with(json!({"permissions": ["network"], "media": {"images": ["@steam-media", "cdn.example.com"]}})));
     let again: Media = serde_json::from_value(serde_json::to_value(&man.media).unwrap()).unwrap();
     assert_eq!(again, man.media);
+    // Found while verifying the decoder: a repeated `images` was kept as its last copy.
+    let e = serde_json::from_str::<Media>(r#"{"images": ["@steam-media"], "images": []}"#).unwrap_err();
+    assert!(e.to_string().contains("duplicate field `images`"), "{e}");
+    assert!(serde_json::from_str::<Media>(r#"{"video": [], "video": ["@steam-media"]}"#).is_err());
+    assert!(serde_json::from_str::<Media>(r#"["@steam-media"]"#).is_err());
+    assert_eq!(serde_json::from_str::<Media>(r#"{"images": ["@steam-media"]}"#).unwrap().images.len(), 1);
 }
 
 #[test]
@@ -461,4 +510,18 @@ fn lookalike_and_mixed_script_names_and_authors() {
     {
         passes(with(patch));
     }
+    // Found while verifying the rule: an author is reserved by the word `Valve`, not by a surname
+    // that contains it, and each word of an author (not the whole entry) keeps to one script.
+    passes(with(json!({"authors": ["Carlos Valverde", "Ana Valverde-Ruiz", "Naveen Valvekar", "Иван Petrov", "Mohammed علي"]})));
+    for (patch, at) in [
+        (json!({"authors": ["ValveSoftware"]}), "/authors/0"),
+        (json!({"authors": ["Bob", "Gabe @ Valve"]}), "/authors/1"),
+        (json!({"authors": ["Иван P\u{435}trov"]}), "/authors/0"),
+    ] {
+        let e = fails_at(with(patch.clone()), at);
+        assert!(e.has(at, IssueKind::Forbidden), "{patch}: {e}");
+    }
+    // A plugin name keeps the stricter rules.
+    fails_at(with(json!({"name": "Valverde Tools"})), "/name");
+    fails_at(with(json!({"name": "Иван Petrov"})), "/name");
 }

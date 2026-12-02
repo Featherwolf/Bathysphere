@@ -17,8 +17,7 @@
  * (broker, surfaces, dialogs, timers, events) is shared, so both modes behave identically except
  * for engine differences (V8 instead of QuickJS: stack traces, error messages of built-ins).
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { declaredLayers, treeContextFromManifest, validateWireTree, TreeError, type Layers, type Manifest, type SettingValue, type TreeContext } from "@bathysphere/sdk";
 import { Broker, BrokerState, METHOD_IMPLS, type CallRecord, type DialogRequest, type HostServices } from "./broker/index.js";
@@ -27,6 +26,7 @@ import { BrokerError, FakeHostError, InvokeError, type ErrorCode } from "./error
 import type { Fixtures } from "./fixtures.js";
 import { decodeRuntimeLine, encodeHostMessage, invokeTimeoutMs, invokeTimeoutPauses, MAX_ACTIVE_TIMERS, ProtocolViolation, type HostMessage, type LogLevel, type RuntimeMessage } from "./protocol.js";
 import { isObject, utf8Length, wire } from "./rules.js";
+import { makeScratch, releaseScratch } from "./scratch.js";
 import { PROTO_TABLES } from "./tables.js";
 import { locateRuntime, nativeTransport, vmTransport } from "./transport/process.js";
 import type { Mode, SandboxExit, Transport } from "./transport/types.js";
@@ -73,6 +73,14 @@ export interface FakeHostOptions {
   startTimeoutMs?: number;
   /** native mode: quiet period that counts as idle for `settle()` (default 25 ms; on Linux the runtime must also be waiting on stdin). */
   quietMs?: number;
+  /**
+   * Strict mode (default: env `BATHYS_FAKE_HOST_STRICT=1`, which `bathys-plugin test` sets): an
+   * event listener the SDK left out of `events.subscribe` because the manifest lacks its permission
+   * (or L2 for `gamePage.opened`) makes the next `settle()` (and so `click`, `change`, `render`
+   * and the other drivers) throw a `FakeHostError`, instead of only logging a warning. hostd would
+   * never deliver that event, so the listener never runs.
+   */
+  strict?: boolean;
 }
 
 export interface LogRecord {
@@ -94,7 +102,8 @@ export interface TreePush {
 }
 
 export interface Problem {
-  kind: "tree" | "protocol" | "late-reply" | "dropped-tree" | "log-dropped";
+  /** `event-dropped`: the SDK left an event the plugin listens for out of `events.subscribe` (missing permission or layer). */
+  kind: "tree" | "protocol" | "late-reply" | "dropped-tree" | "log-dropped" | "event-dropped";
   message: string;
   at: number;
 }
@@ -246,6 +255,9 @@ export class FakeHost {
   exit: SandboxExit | undefined;
 
   private readonly opts: FakeHostOptions;
+  private readonly strict: boolean;
+  /** Strict-mode failures not yet thrown by `settle()`. */
+  private strictFailures: string[] = [];
   private readonly root: string;
   private readonly pluginDir: string;
   private readonly fixtures: Fixtures;
@@ -268,6 +280,14 @@ export class FakeHost {
   private readyWaiter: { resolve: () => void; reject: (e: Error) => void } | undefined;
   private ready = false;
   private activation: { at: number; kind: "ui" | "command"; dialogMs: number } | undefined;
+
+  /** Does the pending user activation count for `method` within `windowMs` (time in host dialogs not counted)? */
+  private activationFits(method: string, windowMs: number): boolean {
+    const a = this.activation;
+    if (!a) return false;
+    if (a.kind === "command" && method !== "steam.apps.launch") return false;
+    return this.clock.now() - a.at - (this.dialogMsNow() - a.dialogMs) <= windowMs;
+  }
   private dialogOpenSince: number | undefined;
   private dialogTotalMs = 0;
   private openDialog: { rec: DialogRecord; resolve: (v: unknown) => void } | undefined;
@@ -280,13 +300,14 @@ export class FakeHost {
 
   private constructor(opts: FakeHostOptions, setup: { mode: Mode; manifest: Manifest; root: string; pluginDir: string }) {
     this.opts = opts;
+    this.strict = opts.strict ?? process.env.BATHYS_FAKE_HOST_STRICT === "1";
     this.mode = setup.mode;
     this.manifest = setup.manifest;
     this.root = setup.root;
     this.pluginDir = setup.pluginDir;
     this.fixtures = opts.fixtures ?? {};
     this.clock = opts.clock === "manual" ? new ManualClock() : opts.clock === "real" || opts.clock === undefined ? new RealClock() : opts.clock;
-    if (this.clock instanceof ManualClock) this.clock.settle = () => this.settle();
+    if (this.clock instanceof ManualClock) this.clock.settle = () => this.settleQuietly();
     this.granted = new Set(opts.granted ?? setup.manifest.permissions ?? []);
     this.declared = declaredLayers(setup.manifest);
     const health = { l2: this.fixtures.health?.l2 ?? true, l3: this.fixtures.health?.l3 ?? true };
@@ -302,7 +323,7 @@ export class FakeHost {
 
   /** Starts the plugin: spawns the sandbox, sends `init`, waits for `ready`, then `activate`. */
   static async start(opts: FakeHostOptions): Promise<FakeHost> {
-    const root = mkdtempSync(join(existsSync("/tmp") ? "/tmp" : tmpdir(), "bathys-fake-"));
+    const root = makeScratch();
     let started: FakeHost | undefined;
     try {
       const { manifest, pluginDir } = await preparePlugin(opts, root);
@@ -321,7 +342,7 @@ export class FakeHost {
       // A sandbox that started (activate failed, say) must not outlive the rejected start: its
       // pipes would keep the test process alive.
       if (started) await started.abort("the host did not start");
-      rmSync(root, { recursive: true, force: true });
+      releaseScratch(root);
       throw e;
     }
   }
@@ -424,7 +445,7 @@ export class FakeHost {
     }
     for (const t of this.timers.values()) this.clock.clear(t);
     this.timers.clear();
-    rmSync(this.root, { recursive: true, force: true });
+    releaseScratch(this.root);
     return this.exit;
   }
 
@@ -645,6 +666,12 @@ export class FakeHost {
     }
     const source = text.startsWith("runtime: ") ? "runtime" : "plugin";
     this.logs.push({ level, msg: text, at: now, source });
+    // The SDK's warning for a listener it leaves out of events.subscribe (sdk events.ts effectiveSet).
+    const dropped = /^host\.events: left out of events\.subscribe: (.*)$/.exec(text);
+    if (dropped) {
+      this.problems.push({ kind: "event-dropped", message: dropped[1]!, at: now });
+      if (this.strict) this.strictFailures.push(dropped[1]!);
+    }
     if (this.echo) process.stderr.write(`[${this.manifest.id} ${level}] ${text}\n`);
   }
 
@@ -780,6 +807,7 @@ export class FakeHost {
       i.fixedCtx = fixed;
     }
     await this._render(key);
+    this.throwStrict();
     return new SurfaceHandle(this, { kind: "instance", key });
   }
 
@@ -966,7 +994,11 @@ export class FakeHost {
     const p: Record<string, unknown> = "modalId" in rec ? { surface: "modal", id: rec.modalId, handler } : { surface: rec.surface, id: rec.id, inst: rec.inst, handler };
     if (value !== undefined) p.value = value;
     if ("touched" in rec) rec.touched = ++this.touchSeq;
-    return this.invoke("ui.event", p);
+    const reply = await this.invoke("ui.event", p);
+    // The SDK pushes the re-rendered tree after the handler's reply (autoRefresh): resolve once the
+    // plugin is idle again, so a test can read the new tree right away.
+    await this.settle();
+    return reply;
   }
 
   /**
@@ -1141,6 +1173,19 @@ export class FakeHost {
    * exactly; native: no output for `quietMs`) and no broker call is being answered.
    */
   async settle(): Promise<void> {
+    await this.settleQuietly();
+    this.throwStrict();
+  }
+
+  /** Strict mode: the listeners the SDK dropped since the last check, as one error. */
+  private throwStrict(): void {
+    if (this.strictFailures.length === 0) return;
+    const list = this.strictFailures;
+    this.strictFailures = [];
+    throw new FakeHostError(`strict mode: ${list.join("; ")} (the SDK left it out of events.subscribe, so the listener never runs; add the permission to manifest.json)`);
+  }
+
+  private async settleQuietly(): Promise<void> {
     const quiet = this.opts.quietMs ?? 25;
     for (let rounds = 0; rounds < 10_000; rounds++) {
       const seen = this.activity;
@@ -1275,12 +1320,9 @@ export class FakeHost {
         }
       },
       openDialog: (d) => this.showDialog(d),
+      hasActivation: (method, windowMs) => this.activationFits(method, windowMs),
       consumeActivation: (method, windowMs) => {
-        const a = this.activation;
-        if (!a) return false;
-        if (a.kind === "command" && method !== "steam.apps.launch") return false;
-        const elapsed = this.clock.now() - a.at - (this.dialogMsNow() - a.dialogMs);
-        if (elapsed > windowMs) return false;
+        if (!this.activationFits(method, windowMs)) return false;
         this.activation = undefined;
         return true;
       },

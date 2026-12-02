@@ -3,7 +3,9 @@
 //! every plugin-supplied string escaped ([`crate::text::esc`]). Interactive answers need a
 //! terminal: the prompt starts on "Don't allow", input typed during the first second is thrown
 //! away, and only typing `allow` allows. Without a terminal (or with `--yes`) the caller must name
-//! the exact permission set with `--accept-permissions`; anything else refuses.
+//! the exact permission set with `--accept-permissions` and pin the whole request with
+//! `--accept-consent <digest>` (or, for a local package, `--accept-sha256`); anything else
+//! refuses (SPEC §4 Consent, D-UNATTENDED-CONSENT).
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
@@ -25,8 +27,10 @@ pub enum Decision {
         /// `keepData` (only sent when `replacesSource`).
         keep_data: Option<bool>,
     },
-    /// Refuse, saying why.
+    /// Not allowed by the command line (no terminal, a missing or wrong pin), saying why.
     Refuse(String),
+    /// The person chose "Don't allow" on the terminal.
+    Decline(String),
 }
 
 /// What the command line said.
@@ -63,42 +67,6 @@ pub fn digest(r: &ConsentRequest) -> String {
     c.consent_id = String::new();
     c.plugin.icon = None;
     bathys_doctor::archive::sha256_hex(&serde_json::to_vec(&c).unwrap_or_default())
-}
-
-/// The consent fields other than permissions (SPEC §3.2) that this request asks for, by name.
-pub fn other_consent_fields(r: &ConsentRequest) -> Vec<&'static str> {
-    let mut v = Vec::new();
-    if !r.network.is_empty() {
-        v.push("network");
-    }
-    if !r.media.images.is_empty() || !r.media.video.is_empty() || !r.media.groups.is_empty() {
-        v.push("media");
-    }
-    if !r.events.is_empty() {
-        v.push("events");
-    }
-    if r.background {
-        v.push("background");
-    }
-    if r.launch_options.is_some() {
-        v.push("launchOptions");
-    }
-    if !r.home_read.is_empty() {
-        v.push("homeRead");
-    }
-    if !r.env_read.is_empty() {
-        v.push("envRead");
-    }
-    if !r.user_units.is_empty() {
-        v.push("userUnits");
-    }
-    if !r.system_read.is_empty() {
-        v.push("systemRead");
-    }
-    if !r.instructions.is_empty() {
-        v.push("instructions");
-    }
-    v
 }
 
 /// The full prompt text.
@@ -178,6 +146,14 @@ pub fn render(r: &ConsentRequest) -> String {
         }
         for h in media_hosts {
             line(format!("  - {} (images and video)", esc(h)));
+            // A media host that is also a `when` network entry loads images only while that
+            // toggle is on (§3.2, §6.4); the host's words, on their own line.
+            if r.media.images.contains(h) {
+                if let Some(w) = r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref())
+                {
+                    line(format!("      Bathysphere loads its images only while the setting {} is on", quoted(w)));
+                }
+            }
         }
     }
     if !r.media.groups.is_empty() {
@@ -239,14 +215,18 @@ pub fn render(r: &ConsentRequest) -> String {
 }
 
 /// The answer without a terminal (or with `--yes`): allowed only when `--yes` is given,
-/// `--accept-permissions` names exactly the requested set, and, when the request asks for any
-/// consent field besides permissions, `--accept-sha256` matches the package (`--accept-sha256`
-/// is checked whenever it is given).
+/// `--accept-permissions` names exactly the requested set, and the request is pinned: by
+/// `--accept-consent` with its [`digest`], or, for a local package, by `--accept-sha256` with the
+/// package's SHA-256 (which fixes every consent field). Every pin given must match. The pin is
+/// mandatory every time, also when the plugin asks only for permissions: it proves the request
+/// is the one a person reviewed (D-UNATTENDED-CONSENT).
 pub fn decide_unattended(r: &ConsentRequest, pol: &Policy) -> Decision {
     if !pol.yes {
-        return Decision::Refuse(
-            "consent needs an interactive terminal; for scripts pass --yes and --accept-permissions with the exact permission list".into(),
-        );
+        return Decision::Refuse(format!(
+            "consent needs an interactive terminal; for scripts pass --yes, --accept-permissions with the exact \
+             permission list and --accept-consent {} (or, for a local package, --accept-sha256)",
+            digest(r)
+        ));
     }
     let Some(given) = &pol.accept_permissions else {
         return Decision::Refuse(
@@ -275,35 +255,26 @@ pub fn decide_unattended(r: &ConsentRequest, pol: &Policy) -> Decision {
         }
         return Decision::Refuse(why);
     }
-    let digest_ok = match &pol.accept_consent {
-        Some(want) => {
-            if !want.eq_ignore_ascii_case(&digest(r)) {
-                return Decision::Refuse("the request differs from the one --accept-consent was made for".into());
-            }
-            true
+    if let Some(want) = &pol.accept_consent {
+        if !want.eq_ignore_ascii_case(&digest(r)) {
+            return Decision::Refuse("the request differs from the one --accept-consent was made for".into());
         }
-        None => false,
-    };
-    let sha_ok = match &pol.accept_sha256 {
-        Some(want_sha) => {
-            if r.sha256.as_deref().map(str::to_ascii_lowercase) != Some(want_sha.to_ascii_lowercase()) {
-                return Decision::Refuse("the package SHA-256 does not match --accept-sha256".into());
-            }
-            true
+    }
+    if let Some(want_sha) = &pol.accept_sha256 {
+        if r.sha256.as_deref().map(str::to_ascii_lowercase) != Some(want_sha.to_ascii_lowercase()) {
+            return Decision::Refuse("the package SHA-256 does not match --accept-sha256".into());
         }
-        None => false,
-    };
-    // Consent covers more than permissions (SPEC §3.2 consent fields): servers, media, events,
-    // background, launch options, readable paths, units and instructions. A permission list
-    // alone cannot pin those, so a script must also pin the exact package with
-    // --accept-sha256 (which fixes every one of them); otherwise the request is refused.
-    let other = other_consent_fields(r);
-    if !other.is_empty() && !sha_ok && !digest_ok {
+    }
+    // Consent covers more than permissions (SPEC §3.2 consent fields: servers, media, events,
+    // background, launch options, readable paths, units, instructions, hardware lines), and a
+    // later version can change any of them. The permission list cannot pin those, so every
+    // unattended answer also pins the whole request.
+    if pol.accept_consent.is_none() && pol.accept_sha256.is_none() {
         return Decision::Refuse(format!(
-            "it also asks for {}, which --accept-permissions does not cover; pin the whole request with \
-             --accept-consent {} (or a local package with --accept-sha256), or answer in a terminal or in Bathysphere Home",
-            other.join(", "),
-            digest(r)
+            "--yes also needs a pin of the whole request: --accept-consent {} (the consent digest printed above){}; \
+             or answer in a terminal or in Bathysphere Home",
+            digest(r),
+            if r.source == PackageSource::File { ", or --accept-sha256 with the package's SHA-256" } else { "" }
         ));
     }
     Decision::Accept { keep_data: r.replaces_source.then_some(pol.keep_data) }
@@ -334,7 +305,7 @@ pub fn ask(r: &ConsentRequest, out: &mut dyn Write) -> Decision {
     let mut line = String::new();
     let stdin = std::io::stdin();
     if stdin.lock().read_line(&mut line).unwrap_or(0) == 0 || line.trim() != "allow" {
-        return Decision::Refuse("you chose \"Don't allow\"".into());
+        return Decision::Decline("you chose \"Don't allow\"".into());
     }
     let keep_data = if r.replaces_source {
         let _ = write!(out, "Keep this plugin's data? Type \"keep\" to keep it, or press Enter to start empty: ");
@@ -413,6 +384,7 @@ mod tests {
         let pol = |yes: bool, list: Option<&[&str]>| Policy {
             yes,
             accept_permissions: list.map(|l| l.iter().map(|s| s.to_string()).collect()),
+            accept_sha256: Some("ab".repeat(32)),
             ..Policy::default()
         };
         assert!(matches!(decide_unattended(&r, &pol(false, Some(&["storage", "notifications"]))), Decision::Refuse(_)));
@@ -424,40 +396,23 @@ mod tests {
             matches!(decide_unattended(&r, &pol(true, Some(&["storage", "notifications", "clipboard.write"]))), Decision::Refuse(m) if m.contains("clipboard.write"))
         );
         assert!(matches!(decide_unattended(&r, &pol(true, Some(&["storage", "bogus"]))), Decision::Refuse(_)));
-        assert!(
-            matches!(decide_unattended(&r, &pol(true, Some(&["notifications", "storage"]))), Decision::Refuse(m) if m.contains("--accept-sha256")),
-            "the right permissions, but servers and paths are not pinned"
-        );
         let mut p = pol(true, Some(&["notifications", "storage"]));
+        p.accept_sha256 = None;
+        assert!(
+            matches!(decide_unattended(&r, &p), Decision::Refuse(m) if m.contains("--accept-consent") && m.contains("--accept-sha256")),
+            "the right permissions, but the request is not pinned"
+        );
         p.accept_sha256 = Some("00".repeat(32));
         assert!(matches!(decide_unattended(&r, &p), Decision::Refuse(_)));
         p.accept_sha256 = Some("AB".repeat(32));
         p.keep_data = true;
         assert_eq!(decide_unattended(&r, &p), Decision::Accept { keep_data: Some(true) });
-        let none = sample(&[]);
-        assert!(
-            matches!(decide_unattended(&none, &pol(true, Some(&[]))), Decision::Refuse(m) if m.contains("network") && m.contains("--accept-sha256")),
-            "the sample asks for servers, launch options and more: a permission list alone is not enough"
-        );
-        let mut bare = sample(&[]);
-        bare.network.clear();
-        bare.media = Default::default();
-        bare.events.clear();
-        bare.background = false;
-        bare.launch_options = None;
-        bare.home_read.clear();
-        bare.env_read.clear();
-        bare.user_units.clear();
-        bare.system_read.clear();
-        bare.instructions.clear();
-        assert!(other_consent_fields(&bare).is_empty());
-        assert_eq!(decide_unattended(&bare, &pol(true, Some(&[]))), Decision::Accept { keep_data: Some(false) });
     }
 
-    /// An update (or a script written for an older version) that adds a server, a path or a
-    /// launch option without changing permissions must not be accepted by a permission list.
+    /// The pin is mandatory every time: also for a request that asks only for permissions, and
+    /// also when a script was written for an older version that asked for nothing else.
     #[test]
-    fn unattended_refuses_new_consent_fields_without_a_package_pin() {
+    fn unattended_always_needs_a_pin() {
         let base = |f: &dyn Fn(&mut ConsentRequest)| {
             let mut r = sample(&["storage"]);
             r.network.clear();
@@ -470,11 +425,26 @@ mod tests {
             r.user_units.clear();
             r.system_read.clear();
             r.instructions.clear();
+            r.replaces_source = false;
             f(&mut r);
             r
         };
         let pol = Policy { yes: true, accept_permissions: Some(vec!["storage".into()]), ..Policy::default() };
-        assert!(matches!(decide_unattended(&base(&|_| {}), &pol), Decision::Accept { .. }));
+        let bare = base(&|_| {});
+        assert!(
+            matches!(decide_unattended(&bare, &pol), Decision::Refuse(m) if m.contains("--accept-consent")),
+            "permissions only, no pin"
+        );
+        let mut pinned = pol.clone();
+        pinned.accept_consent = Some(digest(&bare));
+        assert_eq!(decide_unattended(&bare, &pinned), Decision::Accept { keep_data: None });
+        let mut catalog = bare.clone();
+        catalog.source = PackageSource::Catalog;
+        catalog.sha256 = None;
+        assert!(
+            matches!(decide_unattended(&catalog, &pol), Decision::Refuse(m) if !m.contains("--accept-sha256")),
+            "a catalog request has no package hash to pin"
+        );
         type Change = Box<dyn Fn(&mut ConsentRequest)>;
         let cases: Vec<(&str, Change)> = vec![
             ("network", Box::new(|r| r.network = sample(&[]).network)),
@@ -490,9 +460,12 @@ mod tests {
         ];
         for (field, f) in cases {
             let r = base(&*f);
+            assert!(matches!(decide_unattended(&r, &pol), Decision::Refuse(_)), "{field}: no pin");
+            let mut old = pol.clone();
+            old.accept_consent = Some(digest(&bare));
             assert!(
-                matches!(decide_unattended(&r, &pol), Decision::Refuse(m) if m.contains(field)),
-                "{field} needs more than a permission list"
+                matches!(decide_unattended(&r, &old), Decision::Refuse(m) if m.contains("differs")),
+                "{field}: a digest made for the request without it"
             );
             let mut pinned = pol.clone();
             pinned.accept_sha256 = Some("ab".repeat(32));
@@ -511,6 +484,25 @@ mod tests {
                 "{field}: catalog has no package hash"
             );
         }
+    }
+
+    /// A media host that is also a `when` network entry is shown with its toggle (§3.2, §6.4).
+    #[test]
+    fn a_gated_media_host_shows_its_toggle() {
+        let mut r = sample(&["storage"]);
+        r.network.push(bathys_proto::api::ConsentHost {
+            host: "img.example.com".into(),
+            reason: None,
+            when: Some("nonSteamSources".into()),
+        });
+        let t = render(&r);
+        assert!(
+            t.contains("  - img.example.com (images and video)\n      Bathysphere loads its images only while the setting \"nonSteamSources\" is on\n"),
+            "{t}"
+        );
+        // An ungated media host has no such line.
+        let t = render(&sample(&["storage"]));
+        assert!(!t.contains("loads its images only while"), "{t}");
     }
 
     #[test]

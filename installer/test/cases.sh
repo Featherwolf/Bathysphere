@@ -14,7 +14,7 @@ kill_uninstall kill_bare manifest_forms corrupt hostile keep_data dry_run steam_
 steam_at_install systemd_down manager_env home_checks platform xdg_custom usage decky artwork
 installed_copy flags warnings accounts backup_kept linked_config symlink_targets shell_options
 runtime_dir cli_interrupted reports_link newline_entry novdf steam_elsewhere type_change cdpath
-verify_leftovers slow_hostd kill_backup home_present"
+verify_leftovers slow_hostd kill_backup home_present backup_recorded source_note every_root"
 
 TL='~'
 
@@ -966,9 +966,9 @@ c_accounts() {
 	t_same before after "two accounts"
 }
 
-# A shortcuts backup that was there before is the user's: `bathys home add|remove` would
-# overwrite it, so it waits under another name while they run and comes back unchanged. If a run
-# stops half way, the next run puts it back.
+# A shortcuts backup that was there before is the user's: `bathys home add|remove` never write
+# over it and nothing records it, so it stays unchanged. A backup an earlier version moved aside
+# (<backup>.bathys-saved) and left there when a run stopped half way is put back by the next run.
 c_backup_kept() {
 	t_new_world
 	t_populate
@@ -1248,6 +1248,10 @@ c_novdf() {
 	t_out "Added the \"Bathysphere\" shortcut"
 	jq -e --arg p "$t_cfg/shortcuts.vdf" 'map(select(.file == $p and .removeIf == "empty-steam-shortcuts")) | length == 1' \
 		"$T_MANIFEST" >/dev/null || t_fail "shortcuts.vdf is not recorded with its rule"
+	# install.sh takes no lock on the manifest, so it writes it only while hostd is stopped: the
+	# advance record of shortcuts.vdf is there when hostd starts.
+	jq -e --arg p "$t_cfg/shortcuts.vdf" 'map(select(.file == $p)) | length == 1' "$S/manifest-at-start" >/dev/null ||
+		t_fail "install.sh recorded shortcuts.vdf after hostd started"
 	t_run "$REL1/uninstall.sh"
 	t_rc 0 "uninstall"
 	t_out "Nothing left."
@@ -1593,4 +1597,154 @@ c_home_present() {
 	t_rc 0 "uninstall"
 	t_snap after
 	t_same before after "install, reinstall, upgrade, uninstall"
+}
+
+# HOME-MANIFEST-RECORD: the backup `bathys home add|remove` makes of an existing shortcuts.vdf is
+# recorded by bathys itself before it makes it, with the checksum of the file it copies
+# ("removeIf": "unchanged"), and uninstall removes it only while it is unchanged. Also when the
+# shortcut is added after the install (Steam was running then), and when Steam wrote a
+# shortcuts.vdf after install.sh had recorded the file as one bathys would create.
+c_backup_recorded() {
+	t_new_world
+	t_populate
+	t_paths
+	t_bk="$(t_vdf).bathysphere-backup"
+	t_snap before
+	t_sum=$(sha256sum <"$(t_vdf)")
+	t_sum=${t_sum%% *}
+	t_run "$REL1/install.sh"
+	t_rc 0 "install"
+	t_there "$t_bk"
+	jq -e --arg p "$t_bk" --arg s "$t_sum" \
+		'map(select(.file == $p and .removeIf == "unchanged" and .sha256 == $s)) | length == 1' "$T_MANIFEST" >/dev/null ||
+		t_fail "the backup is not recorded with its checksum"
+	t_manifest_ok
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall"
+	t_out "Nothing left."
+	t_snap after
+	t_same before after "a backup bathys made"
+	# The user changed the backup since: it stays.
+	t_run "$REL1/install.sh"
+	t_rc 0 "install again"
+	printf 'my own notes\n' >>"$t_bk"
+	t_run "$REL1/bathys-verify-clean"
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall with a changed backup"
+	t_out "was changed since, so it stays"
+	t_there "$t_bk"
+	rm -f "$t_bk"
+	t_snap after2
+	t_same before after2 "a changed backup"
+	# Steam ran during the install; the shortcut is added later with bathys home add.
+	t_start_steam
+	t_run "$REL1/install.sh"
+	t_rc 0 "install while Steam runs"
+	t_stop_steam
+	t_gone "$t_bk"
+	# shellcheck disable=SC2016 # the script expands its own $1
+	printf '%s\n' 'exec "$1" home add' >"$W/home-add.sh"
+	t_run "$W/home-add.sh" "$T_PREFIX/bin/bathys"
+	t_rc 0 "bathys home add after the install"
+	t_there "$t_bk"
+	t_manifest_ok
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall after a later home add"
+	t_out "Nothing left."
+	t_snap after3
+	t_same before after3 "a shortcut added after the install"
+	# An account without shortcuts.vdf at install time: install.sh records the file bathys would
+	# create; Steam then writes one of its own before bathys home add runs. Its backup is
+	# recorded and removed, and Steam's file (it holds the user's shortcut) stays.
+	t_cfg2="$H/.local/share/Steam/userdata/87654321/config"
+	rm -rf "$H/.local/share/Steam/userdata/12345678"
+	mkdir -p "$t_cfg2"
+	t_snap before4
+	t_start_steam
+	t_run "$REL1/install.sh"
+	t_rc 0 "install while Steam runs, no shortcuts.vdf"
+	t_stop_steam
+	printf '\000shortcuts\000\0000\000\001AppName\000Steam Game\000\010\010\010' >"$t_cfg2/shortcuts.vdf"
+	t_run "$W/home-add.sh" "$T_PREFIX/bin/bathys"
+	t_rc 0 "bathys home add after Steam wrote shortcuts.vdf"
+	t_there "$t_cfg2/shortcuts.vdf.bathysphere-backup"
+	t_manifest_ok
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall"
+	t_out "it now holds your shortcuts"
+	t_gone "$t_cfg2/shortcuts.vdf.bathysphere-backup"
+	tr '\000' '\n' <"$t_cfg2/shortcuts.vdf" | grep -q -x 'Steam Game' || t_fail "Steam's shortcut is gone"
+	rm -f "$t_cfg2/shortcuts.vdf"
+	t_snap after4
+	t_same before4 after4 "a shortcuts.vdf Steam wrote after the install"
+}
+
+# A test build carries SOURCE-NOTE: install.sh shows its first line (only that, without control
+# characters) before it installs anything; a release without it shows nothing. README.txt names
+# the folder by its version placeholder, not by one version.
+c_source_note() {
+	t_new_world
+	t_populate
+	t_paths
+	t_snap before
+	t_copy_release "$REL1" "$W/rel"
+	printf 'NOT FOR PUBLICATION: TEST BUILD FROM A DIRTY TREE\033[2J\n\nThe programs in this folder were built from changes.\n' \
+		>"$W/rel/SOURCE-NOTE"
+	t_payload "$W/rel"
+	t_run "$W/rel/install.sh"
+	t_rc 0 "install a test build"
+	t_out "NOT FOR PUBLICATION: TEST BUILD FROM A DIRTY TREE?[2J"
+	t_no_out "The programs in this folder"
+	t_no_out "release holds files this installer does not use"
+	if grep -q "$(printf '\033')" "$W/out"; then
+		t_fail "a control character from SOURCE-NOTE reached the terminal"
+	fi
+	t_note=$(grep -n -F "NOT FOR PUBLICATION" "$W/out" | head -n 1 | cut -d: -f1)
+	t_inst=$(grep -n -F "Installing into" "$W/out" | head -n 1 | cut -d: -f1)
+	if [ -z "$t_note" ] || [ -z "$t_inst" ] || [ "$t_note" -ge "$t_inst" ]; then
+		t_fail "the SOURCE-NOTE line does not come before the install"
+		t_show
+	fi
+	t_run "$W/rel/uninstall.sh"
+	t_rc 0 "uninstall"
+	t_run "$REL1/install.sh"
+	t_rc 0 "install a release build"
+	t_no_out "NOT FOR PUBLICATION"
+	t_no_out "SOURCE-NOTE"
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall"
+	t_snap after
+	t_same before after "a test build"
+	grep -q -F 'bathysphere-<version>-x86_64' "$INST/README.txt" || t_fail "README.txt does not name bathysphere-<version>-x86_64"
+	if grep -q -F '0.1.0' "$INST/README.txt"; then
+		t_fail "README.txt names one version"
+	fi
+}
+
+# Home was added while only Flatpak Steam was there, and a native Steam appeared before the
+# uninstall (`bathys home add` prefers it): `bathys home remove` still takes the shortcut out of
+# Flatpak Steam, and both Steam folders end as they were.
+c_every_root() {
+	t_new_world
+	t_fp="$H/.var/app/com.valvesoftware.Steam/data/Steam"
+	mkdir -p "$t_fp/userdata/12345678/config" "$t_fp/steamapps"
+	printf '\000shortcuts\000\0000\000\001AppName\000My Game\000\001Exe\000"/usr/bin/mygame"\000\010\010\010' \
+		>"$t_fp/userdata/12345678/config/shortcuts.vdf"
+	t_paths
+	python3 "$HERE/helpers/snap.py" "$H/.var" >"$W/flatpak.before"
+	t_run "$REL1/install.sh"
+	t_rc 0 "install with Flatpak Steam only"
+	tr '\000' '\n' <"$t_fp/userdata/12345678/config/shortcuts.vdf" | grep -q -e '--bathys-shortcut=home' ||
+		t_fail "no Home shortcut in Flatpak Steam's shortcuts.vdf"
+	mkdir -p "$H/.local/share/Steam/userdata/12345678/config" "$H/.local/share/Steam/steamapps"
+	python3 "$HERE/helpers/snap.py" "$H/.local/share/Steam" >"$W/native.before"
+	t_run "$REL1/uninstall.sh"
+	t_rc 0 "uninstall after a native Steam appeared"
+	t_out "Nothing left."
+	python3 "$HERE/helpers/snap.py" "$H/.var" >"$W/flatpak.after"
+	python3 "$HERE/helpers/snap.py" "$H/.local/share/Steam" >"$W/native.after"
+	cmp -s "$W/flatpak.before" "$W/flatpak.after" || t_fail "Flatpak Steam's folder changed: $(diff "$W/flatpak.before" "$W/flatpak.after" | head -n 4)"
+	cmp -s "$W/native.before" "$W/native.after" || t_fail "native Steam's folder changed"
+	t_run "$REL1/bathys-verify-clean"
+	t_rc 0 "verify-clean"
 }

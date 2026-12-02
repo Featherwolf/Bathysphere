@@ -114,6 +114,18 @@ impl PluginLimits {
             last_modal: None,
         }
     }
+
+    /// The pending activation counts for `method` and is inside its window (dialog time not
+    /// counted).
+    fn fresh_activation(&self, now: Instant, method: &str, window_ms: u64) -> bool {
+        match &self.activation {
+            Some((a, at)) => {
+                a.as_caps().counts_for(method)
+                    && self.clock.effective(now).saturating_sub(*at) <= Duration::from_millis(window_ms)
+            }
+            None => false,
+        }
+    }
 }
 
 /// A taken in-flight slot; dropping it releases the slot.
@@ -234,18 +246,18 @@ impl Limiter {
     /// `window_ms` old (dialog time excluded).
     pub fn consume_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
         self.with(plugin, |l, now| {
-            let fresh = match &l.activation {
-                Some((a, at)) => {
-                    a.as_caps().counts_for(method)
-                        && l.clock.effective(now).saturating_sub(*at) <= Duration::from_millis(window_ms)
-                }
-                None => false,
-            };
+            let fresh = l.fresh_activation(now, method, window_ms);
             if fresh {
                 l.activation = None;
             }
             fresh
         })
+    }
+
+    /// Is there an activation [`Limiter::consume_activation`] would accept, without consuming
+    /// it (§5.3 check order: peeked before the rate limits, consumed after them)?
+    pub fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
+        self.with(plugin, |l, now| l.fresh_activation(now, method, window_ms))
     }
 
     /// Drop the plugin's pending activation (a `link.open` press spends itself on its sheet).

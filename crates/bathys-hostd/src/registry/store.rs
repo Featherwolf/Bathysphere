@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use semver::{Version, VersionReq};
+use semver::Version;
 
 use bathys_proto::store::{Catalog, Revocations, TargetCustom};
 
@@ -87,26 +87,17 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-/// A Hw1 provider revocation (`revocations.json` `providers`, §9.1, §4 "Revocation").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderRevocation {
-    /// `ProviderName`.
-    pub name: String,
-    /// Revoked `ProviderVersion` range (semver precedence, pre-releases included).
-    pub versions: VersionReq,
-    /// Shown to the user.
-    pub reason: String,
-}
+/// A Hw1 provider revocation (`revocations.json` `providers`, §9.1, §4 "Revocation"); proto
+/// owns the type (strict parse, `ProviderName` rule).
+pub use bathys_proto::store::ProviderRevocation;
 
 /// The last verified catalog state (§9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogSnapshot {
     /// `targets/index/catalog.json`.
     pub catalog: Catalog,
-    /// `targets/index/revocations.json` `revoked`.
+    /// `targets/index/revocations.json`: `revoked` plugin versions and refused Hw1 `providers`.
     pub revocations: Revocations,
-    /// `targets/index/revocations.json` `providers`.
-    pub provider_revocations: Vec<ProviderRevocation>,
     /// Custom metadata of every package target (rollout percentages live here, §9.2).
     pub targets: Vec<TargetCustom>,
     /// When the metadata was last verified, Unix ms (`store.catalog` `fetchedAt`).
@@ -290,5 +281,39 @@ impl StoreBackend for UnlinkedStore {
     }
     async fn remove_plugin(&self, _id: &PluginId) -> Result<(), StoreError> {
         Err(StoreError::NoCatalog(UNLINKED.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(current: &str, versions: &[&str]) -> InstalledPlugin {
+        let v = |s: &str| InstalledVersion {
+            version: Version::parse(s).unwrap(),
+            dir: PathBuf::from(format!("/p/{s}")),
+            source: PackageSource::Catalog,
+            sha256: String::new(),
+        };
+        InstalledPlugin {
+            id: PluginId::new("io.example.rollback.target").unwrap(),
+            current: v(current),
+            versions: versions.iter().map(|s| v(s)).collect(),
+        }
+    }
+
+    /// STORE-ROLLBACK-TARGET (D-ROLLBACK-TARGET, §4): the rollback target is the newest installed
+    /// version older than the current one, not the version that was current before (an undo).
+    #[test]
+    fn the_rollback_target_is_the_newest_older_version() {
+        let p = installed("2.0.0", &["1.0.0", "1.5.0", "2.0.0", "2.1.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::new(1, 5, 0), "newer versions are never a target");
+        // After rolling back from 2.1.0 to 2.0.0, rolling back again goes to 1.5.0, not to 2.1.0.
+        let p = installed("2.0.0", &["1.5.0", "2.0.0", "2.1.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::new(1, 5, 0));
+        // Pre-releases order by semver precedence.
+        let p = installed("1.0.0", &["1.0.0-rc.1", "1.0.0-beta.2", "1.0.0"]);
+        assert_eq!(p.previous().unwrap().version, Version::parse("1.0.0-rc.1").unwrap());
+        assert!(installed("1.0.0", &["1.0.0", "1.2.0"]).previous().is_none(), "nothing older");
     }
 }

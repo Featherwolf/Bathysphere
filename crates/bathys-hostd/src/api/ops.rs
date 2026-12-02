@@ -118,7 +118,11 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
             .uninstall(&p.id, p.purge.unwrap_or(false))
             .await
             .map(|()| Empty {})),
-        n::PLUGIN_ROLLBACK => typed!(req, ops::PluginRollback, |p| svc.registry.rollback(&p.id).await),
+        n::PLUGIN_ROLLBACK => typed!(req, ops::PluginRollback, |p| svc
+            .registry
+            .rollback(&p.id)
+            .await
+            .inspect(|m| note_origin(state, conn, m.consent.as_deref()))),
         n::PLUGIN_SETTINGS_GET => typed!(req, ops::PluginSettingsGet, |p| {
             svc.registry.get(&p.id).map(|r| ctx.plugin_settings(&r.ctx.manifest)).ok_or_else(|| not_installed(&p.id))
         }),
@@ -129,13 +133,21 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
             }
         }),
         n::PLUGIN_LOGS => typed!(req, ops::PluginLogs, |p| svc.supervisor.logs(&p.id, p.lines)),
-        n::INSTALL_START => typed!(req, ops::InstallStart, |p| svc.registry.install_start(&p).await),
+        n::INSTALL_START => typed!(req, ops::InstallStart, |p| svc
+            .registry
+            .install_start(&p)
+            .await
+            .inspect(|c| note_origin(state, conn, Some(c)))),
         n::CONSENT_ANSWER => {
             typed!(req, ops::ConsentAnswer, |p| svc.registry.consent_answer(&p).await.map(|()| Empty {}))
         }
         n::CONSENT_PENDING => typed!(req, ops::ConsentPending, |_p| Ok(svc.registry.consent_pending())),
         n::UPDATE_CHECK => typed!(req, ops::UpdateCheck, |_p| svc.registry.update_check().await),
-        n::UPDATE_APPLY => typed!(req, ops::UpdateApply, |p| svc.registry.update_apply(&p.id).await),
+        n::UPDATE_APPLY => typed!(req, ops::UpdateApply, |p| svc
+            .registry
+            .update_apply(&p.id)
+            .await
+            .inspect(|m| note_origin(state, conn, m.consent.as_deref()))),
         n::STORE_CATALOG => typed!(req, ops::StoreCatalog, |p| svc.registry.catalog(p.refresh.unwrap_or(false)).await),
         n::STORE_SEARCH => typed!(req, ops::StoreSearch, |p| svc.registry.search(&p.q, p.category.as_deref()).await),
         n::SURFACE_OPEN => typed!(req, ops::SurfaceOpen, |p| svc.supervisor.open_surface(conn, &p).await),
@@ -145,6 +157,7 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
         n::UI_EVENT => typed!(req, ops::UiEvent, |p| svc.supervisor.ui_event(conn, &p).await.map(|()| Empty {})),
         n::UI_SETTING => typed!(req, ops::UiSetting, |p| svc.supervisor.ui_setting(conn, &p).await.map(|()| Empty {})),
         n::LINK_OPEN => typed!(req, ops::LinkOpen, |p| svc.supervisor.link_open(conn, &p).await),
+        n::COPY_DONE => typed!(req, ops::CopyDone, |p| copy_done(state, conn, &p.plugin)),
         n::DIALOG_ANSWER => typed!(req, ops::DialogAnswer, |p| svc.dialogs.answer(conn, &p).map(|()| Empty {})),
         n::COMMAND_RUN => {
             typed!(req, ops::CommandRun, |p| svc.supervisor.run_command(conn, &p).await.map(|()| Empty {}))
@@ -191,6 +204,26 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
         }
         // check_access refuses unknown ops before this point; keep the match total anyway.
         other => failed(req.id, rpc_err(ErrorCode::Einval, format!("unknown op `{other}`"))),
+    }
+}
+
+/// `copy.done {plugin}` (§8.2, D-COPY-PATH): a renderer copied the text of a host Copy button
+/// of an installed plugin. At most [`api::COPY_DONE_PER_SECOND`] per connection in any second
+/// (`ERATE`); then every plugin's `clipboard.write` is refused for 60 s (§5.3), so none can
+/// replace what the user is about to paste. An unknown plugin is `EINVAL` and counts nothing.
+fn copy_done(state: &ApiState, conn: ConnId, plugin: &crate::types::PluginId) -> RpcResult<Empty> {
+    if state.ctx.svc().registry.get(plugin).is_none() {
+        return Err(RpcError::invalid(format!("`{plugin}` is not installed")));
+    }
+    state.take_copy_slot(conn, tokio::time::Instant::now())?;
+    state.ctx.svc().broker.note_host_copy();
+    Ok(Empty {})
+}
+
+/// The op of `conn` created consent request `c`: it gets `consent.resolved` too (§8.2).
+fn note_origin(state: &ApiState, conn: ConnId, c: Option<&api::ConsentRequest>) {
+    if let Some(c) = c {
+        state.note_consent_origin(&c.consent_id, conn);
     }
 }
 
@@ -249,7 +282,15 @@ fn pair_start(state: &ApiState) -> RpcResult<api::RemotePairStart> {
     state.pairing.start(state.ctx.clock(), cert.fingerprint)
 }
 
-/// `plugins.list` from the registry and the supervisor (§8.2).
+/// The hostd path that serves an installed plugin's re-encoded manifest `icon` (§8.2
+/// `plugins.list` `icon`; as `ConsentRequest.plugin.icon` without the consent id).
+pub fn installed_icon_path(m: &bathys_proto::manifest::Manifest) -> Option<String> {
+    m.icon.as_ref().map(|icon| format!("/plugin-assets/{}/{icon}", m.id))
+}
+
+/// `plugins.list` from the registry and the supervisor (§8.2): the installed manifest's
+/// `settings` (the settings form), its icon path, and the crash breaker's `steam.call`
+/// suspension (`shimCallsSuspended`, lifted by `plugin.enable`).
 pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
     let svc = ctx.svc();
     let health = ctx.layer_health();
@@ -259,6 +300,8 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         Layer::L2 => health.l2.state,
         Layer::L3 => health.l3.state,
     };
+    // Read now, not at the registry's last reload: the crash breaker suspends without one.
+    let shim_suspended = ctx.state().read(|d| d.ext.shim_calls_suspended.clone());
     svc.registry
         .list()
         .into_iter()
@@ -287,9 +330,9 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
                     })
                     .collect(),
                 late_replies: rt.late_replies,
-                settings: Vec::new(),
-                icon: None,
-                shim_calls_suspended: false,
+                settings: m.settings.clone(),
+                icon: installed_icon_path(m),
+                shim_calls_suspended: shim_suspended.contains(&r.ctx.id),
             }
         })
         .collect()
@@ -316,8 +359,8 @@ pub async fn health(state: &ApiState) -> Health {
         web: WebHealth { bound: state.tcp.loopback().is_some() },
         l3: steam.l3,
         safe_mode: ctx.safe_mode().on(),
-        focus_appid: None,
-        media: None,
+        focus_appid: svc.steam.focus_ctx().appid,
+        media: Some(svc.media.health()),
     }
 }
 

@@ -63,9 +63,17 @@ bs_vc_entries() {
 			if ! bs_entry_check "$bs_vp"; then
 				bs_vc_add warn entry "$bs_vd" "not checked: $BS_EC"
 			elif [ "$BS_EC" = ok ] && bs_there "$BS_ER"; then
+				bs_vh=
 				eval "bs_vx=\${M_X$bs_vi-}"
+				eval "bs_vh=\${M_H$bs_vi-}"
 				if [ -n "$bs_vx" ] || [ "${bs_vp##*/}" = shortcuts.vdf ]; then
-					if [ "$bs_vx" != "$BS_VDF_MARK" ]; then
+					if [ "$bs_vx" = "$BS_UNCHANGED_MARK" ]; then
+						if bs_unchanged "$BS_ER" "$bs_vh"; then
+							bs_vc_add fail entry "$bs_vd" "a file Bathysphere made (as it made it) is still there"
+						else
+							bs_vc_add kept entry "$bs_vd" "Bathysphere made this file, but it was changed since, so it stays"
+						fi
+					elif [ "$bs_vx" != "$BS_VDF_MARK" ]; then
 						bs_vc_add warn entry "$bs_vd" "not checked: the install manifest has no rule to remove it"
 					elif bs_vdf_empty "$BS_ER"; then
 						bs_vc_add fail entry "$bs_vd" "an empty Steam shortcuts file that Bathysphere made is still there"

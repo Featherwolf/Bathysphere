@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Optional parity check with bathys-proto itself: the manifest validator compiled to wasm
-// (packages/plugin-cli builds it to dist/bathys-proto.wasm). SPEC §3.2 makes `bathys-plugin validate`
-// use that module because Rust `regex` compilation with a size limit, NFKC case folding and the
-// Unicode tables cannot be reproduced exactly in JavaScript. The review's built-in rules stay the
-// fallback; when the module is present, every problem bathys-proto reports that the built-in rules
-// missed becomes a `manifest.proto` finding.
+// bathys-proto itself: the manifest validator compiled to wasm (packages/plugin-cli builds it to
+// dist/bathys-proto.wasm). SPEC §3.2 makes `bathys-plugin validate` use that module because Rust
+// `regex` compilation with a size limit, NFKC case folding and the Unicode tables cannot be
+// reproduced exactly in JavaScript. The review uses it as its oracle: every problem bathys-proto
+// reports that the built-in rules missed becomes a `manifest.proto` finding, the reserved-name and
+// Highly Restrictive verdicts for `name` and `authors` come from it (`text`), and the review's
+// tables of plugin-callable entries and widening permissions can be read from it (`tables`).
+// Without the module the review fails closed (a high `manifest.proto-unavailable` finding).
 //
 // The module is only read, never built or changed. It is a wasm32-wasip1 cdylib needing five WASI
 // imports (random_get, environ_sizes_get, environ_get, fd_write, proc_exit); they are provided with
@@ -92,4 +94,34 @@ function run(wasmPath: string, request: Record<string, unknown>): Record<string,
 /** Validate manifest text with bathys-proto (`Manifest::parse`). Throws when the module cannot run. */
 export function protoValidate(wasmPath: string, text: string): ProtoResult {
   return run(wasmPath, { op: "manifest", text }) as unknown as ProtoResult;
+}
+
+export interface TextVerdict { reserved: boolean; highlyRestrictive: boolean }
+
+/** bathys-proto's reserved-name (UTS #39 look-alikes included) and Highly Restrictive verdicts for a name and authors (§3.2). */
+export function protoText(wasmPath: string, name: string | undefined, authors: readonly string[]): { name?: TextVerdict; authors: TextVerdict[] } {
+  return run(wasmPath, { op: "text", ...(name === undefined ? {} : { name }), authors }) as unknown as { name?: TextVerdict; authors: TextVerdict[] };
+}
+
+export interface InstructionVerdict { adminReason: string | null; unparseable: boolean; runsCode: boolean }
+
+/** bathys-proto's instruction command verdicts (`admin_reason`, `runs_code`). */
+export function protoInstructions(wasmPath: string, commands: readonly string[]): InstructionVerdict[] {
+  return (run(wasmPath, { op: "instructions", commands }) as unknown as { results: InstructionVerdict[] }).results;
+}
+
+export interface ProtoTables {
+  permissions: { name: string; layer: string }[];
+  methods: { name: string; permission: string | null }[];
+  events: { name: string; permission: string | null; needsL2: boolean }[];
+  /** caps::WIDENS: permissions that widen other methods' results (§3.3). Absent from an older module. */
+  widens?: { permission: string; methods: string[]; adds: string }[];
+  /** The plugin-callable allowlist hostd compiles in (§7.2). Absent from an older module. */
+  pluginCallable?: { schema: string; methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> } | null;
+  hostInternalEvents?: string[];
+}
+
+/** bathys-proto's exported tables. */
+export function protoTables(wasmPath: string): ProtoTables {
+  return run(wasmPath, { op: "tables" }) as unknown as ProtoTables;
 }

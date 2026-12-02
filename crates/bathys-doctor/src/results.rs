@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Checklist results: each automatic item of the chosen kit gets a status from the kit v0 facts
 //! and the binary probes. Items whose consent flags are off are `skip`, items for another device
-//! are `na`, excluded items `excluded`, and automatic items the doctor has no probe for yet are
-//! `skip` with the reason (hostd's `doctor.run` and the Tester app run them).
+//! are `na`, excluded items `excluded`, and automatic items no probe of this kit covers yet are
+//! `skip`, saying so (`bathys doctor` and hostd's `doctor.run` run the same probes).
 
 use std::collections::BTreeMap;
 
@@ -37,11 +37,21 @@ pub const DECKY_NAME_ALLOWLIST: &[&str] = &[
     "Autoflatpaks",
 ];
 
+/// Can `s` stand in a result's free text (`observed`) as it is? Not when the privacy rule (§10.1)
+/// would take a dotted four-part number in it for an address: the redaction would write `[ip]`.
+fn in_free_text(s: &str) -> bool {
+    !bathys_proto::doctor::privacy_issues(&json!({ "observed": s }), true).iter().any(|p| p.contains("IP address"))
+}
+
+/// The `observed` text of an automatic item that no probe of this kit covers yet.
+pub const NOT_PROBED: &str = "not probed automatically in this kit";
+
 /// What the results are computed from.
 pub struct Inputs<'a> {
     /// Kit v0 facts.
     pub facts: &'a Facts,
-    /// Binary probes by id (`selftest`, `coldStart`, `cdp`, `gamescope`, `home`, `install`, `hostd`).
+    /// Binary probes by id (`selftest`, `coldStart`, `memoryMax`, `mediaTiming`, `cdp`, `gamescope`,
+    /// `home`, `homeMemory`, `install`, `hostd`).
     pub probes: &'a BTreeMap<String, Probe>,
     /// Resolved consent.
     pub consent: &'a BTreeMap<String, bool>,
@@ -232,6 +242,9 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
         }
         "HS5" => from_probe("selftest"),
         "HS7" => from_probe("coldStart"),
+        "HS8" => from_probe("memoryMax"),
+        "HS9" => from_probe("mediaTiming"),
+        "SO5" => from_probe("homeMemory"),
         "L0-1" => {
             let mut d = section(f, "steamosManager");
             d["writes"] = json!(
@@ -274,10 +287,14 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
                 run,
                 CheckStatus::Pass,
                 &expected,
-                format!(
-                    "gamescope {}; Lua script folders recorded",
-                    s.gamescope_version.as_deref().unwrap_or("not found")
-                ),
+                match s.gamescope_version.as_deref() {
+                    // In free text a four-part version is an address to the privacy pass (§10.1);
+                    // data.version keeps it.
+                    Some(v) if !in_free_text(v) => {
+                        "gamescope found (its version is in data.version); Lua script folders recorded".to_owned()
+                    }
+                    v => format!("gamescope {}; Lua script folders recorded", v.unwrap_or("not found")),
+                },
                 json!({"version": s.gamescope_version, "luaScripts": gs["luaScripts"]}),
                 ms("gamescope"),
             )
@@ -395,15 +412,21 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
             )
         }
         "H3" => {
-            let l = f.data.get("phaseH").map(|p| p["logind"].clone()).unwrap_or(Value::Null);
-            let (st, obs) = match s.logind_ok {
-                Some(true) => (CheckStatus::Pass, "seat0's active session is this user's local active session"),
-                Some(false) => (
+            let mut l = f.data.get("phaseH").map(|p| p["logind"].clone()).unwrap_or(Value::Null);
+            let (st, obs) = match (s.logind_ok, s.logind_unknown.as_deref()) {
+                (Some(true), _) => (CheckStatus::Pass, "seat0's active session is this user's local active session"),
+                (Some(false), _) => (
                     CheckStatus::Warn,
                     "seat0's active session is not this user's local active session (SSH, greeter or another user)",
                 ),
-                None => (CheckStatus::Error, "logind could not be asked"),
+                // Nothing to ask (a container, a chroot): not this device's answer.
+                (None, Some("no-system-bus")) => (CheckStatus::Na, "no system bus here, so logind was not asked"),
+                (None, Some("not-running")) => (CheckStatus::Na, "logind is not running on the system bus"),
+                (None, _) => (CheckStatus::Error, "logind is on the system bus but did not answer"),
             };
+            if l.is_null() {
+                l = json!({"unknown": s.logind_unknown});
+            }
             r(id, run, st, &expected, obs, l, ms("phaseH"))
         }
         "K4" => {
@@ -443,15 +466,7 @@ pub fn result_for(item: &Item, inp: &Inputs<'_>, run: &str) -> Option<ReportResu
                 ms("tracker"),
             )
         }
-        _ => r(
-            id,
-            run,
-            CheckStatus::Skip,
-            &expected,
-            "no automatic probe in bathys doctor yet: the Tester app (hostd's doctor.run) runs it",
-            json!({}),
-            0,
-        ),
+        _ => r(id, run, CheckStatus::Skip, &expected, NOT_PROBED, json!({}), 0),
     })
 }
 

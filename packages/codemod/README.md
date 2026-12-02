@@ -101,7 +101,7 @@ not rewritten stays exactly as it was.
 | `fetch`, `fetchNoCors` | `host.net.fetch` (`network`, hosts from literal, constant and template URLs) | medium |
 | `localStorage` | kept in `host.storage` (`storage`) | medium |
 | `navigator.clipboard.writeText` | `host.clipboard.write` (`clipboard.write`) | high |
-| `SteamClient.*` | the matching broker method (`steam.apps.*`, the plugin-callable allowlist) or a logged stand-in | low |
+| `SteamClient.*` | the matching broker method (`steam.apps.*`, or the plugin-callable allowlist hostd compiles in, read from bathys-proto's export at build time and written into the plugin as `src/decky/callable.ts`; empty in v1.1, so other reads are a manual port) or a logged stand-in | low |
 | `callable()`, `call()`, `serverAPI.callPluginMethod()` | a stub in `src/decky/backend.ts` that rejects with `ENOTSUP`, plus a report entry per Python method | none |
 | `routerHook.addRoute` | a panel of its own | medium |
 | `routerHook.addPatch`, `afterPatch`/`beforePatch`/`replacePatch`, `findModule*`, `findInReactTree`, webpack lookups, Steam CSS class maps, `addGlobalComponent` | L3-only: not supported in plugins (SPEC §0); the report names the closest contribution (`gamePageSections`, `quickAccessTabs`, `libraryContextMenu`) | none |
@@ -160,6 +160,12 @@ when `target/*/bathys-runtime` is built, `native` mode), the CLI, and five real 
 (the Decky plugin template, SDH-AnimationChanger, decky-storage-cleaner, EnhancedGV, OXP3Deck):
 each must convert without failures, leave its input untouched, validate and build with
 `bathys-plugin`, render every panel in fake-host, and produce the report in `test/snapshots/`
-(`UPDATE_SNAPSHOTS=1` accepts a deliberate change). Their locations come from
-`BATHYS_CODEMOD_RESEARCH`, `BATHYS_CODEMOD_ENHANCEDGV` and `BATHYS_CODEMOD_OXP3DECK`; a missing
-one skips its tests.
+(`UPDATE_SNAPSHOTS=1` accepts a deliberate change). Their locations come only from the
+environment: `BATHYS_CODEMOD_RESEARCH` (a directory with `decky-plugin-template`,
+`SDH-AnimationChanger` and `decky-storage-cleaner`), `BATHYS_CODEMOD_ENHANCEDGV` and
+`BATHYS_CODEMOD_OXP3DECK`; an unset or missing one skips its tests and names the variable. Each
+input is pinned by a content digest in `test/snapshots/inputs.json` of the files a conversion reads
+(build outputs such as `dist/` and `.test-out/`, dependencies, tool caches and symlinks are left
+out, so building or testing the input checkout keeps its pin): another revision is still
+converted, validated, built and rendered, but its report snapshot is skipped until
+`UPDATE_SNAPSHOTS=1` re-pins it.

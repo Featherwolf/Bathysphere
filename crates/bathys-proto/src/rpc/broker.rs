@@ -628,12 +628,13 @@ pub fn fetch_url(url: &str) -> Result<String, RpcError> {
 
 /// May the plugin fetch `url` (§5.4)? The host must equal a manifest `network` host or a
 /// non-group `media` host (ASCII case-insensitive, no subdomains), and a `when` host is allowed
-/// only while its toggle (in `settings`) is true. `EINVAL` for a bad URL, `EPERM` otherwise.
+/// only while its toggle is on ([`Manifest::toggle_on`]: its value in `settings`, or its default
+/// when `settings` does not hold it). `EINVAL` for a bad URL, `EPERM` otherwise.
 pub fn check_fetch_target(m: &Manifest, settings: &Map<String, Value>, url: &str) -> Result<String, RpcError> {
     let host = fetch_url(url)?;
     if let Some(n) = m.network.iter().find(|n| n.host == host) {
         if let Some(w) = &n.when {
-            if settings.get(w) != Some(&Value::Bool(true)) {
+            if !m.toggle_on(settings, w) {
                 return Err(RpcError::new(ErrorCode::Eperm, format!("`{host}` is allowed only while setting `{w}` is on")));
             }
         }
@@ -1724,22 +1725,57 @@ macro_rules! methods {
         }
 
         /// Decode `v` as the result of broker method `name` and re-encode it in canonical form.
-        /// Unknown methods are `EINVAL`; a result that does not match the method's type (or holds
-        /// a `null` the shape does not allow) is `EINTERNAL` (a host bug). Lets fake hosts and
-        /// tests check results against the types.
+        /// Unknown methods are `EINVAL`; a result that does not match the method's type, holds
+        /// a `null` the shape does not allow, or breaks a rule of its type's [`Validate`] (a
+        /// `system.fan.get` `mode` or `modes` entry that is not a fan mode) is `EINTERNAL` (a host
+        /// bug). Lets fake hosts and tests check results against the types.
         pub fn normalize_result(name: &str, v: &Value) -> Result<Value, RpcError> {
             let bad = |e: String| RpcError::new(ErrorCode::Einternal, format!("invalid result for `{name}`: {e}"));
             match name {
                 $($name => {
                     crate::strict::check_nulls(v, result_null_rules(name)).map_err(bad)?;
-                    serde_json::from_value::<<$marker as BrokerMethod>::Result>(v.clone())
-                        .map_err(|e| bad(e.to_string()))
-                        .and_then(|r| result_value::<$marker>(&r))
+                    let r = serde_json::from_value::<<$marker as BrokerMethod>::Result>(v.clone()).map_err(|e| bad(e.to_string()))?;
+                    {
+                        #[allow(unused_imports)]
+                        use result_check::{NoResultCheck as _, ValidateResult as _};
+                        (&result_check::ResultCheck(&r)).check()
+                    }
+                    .map_err(|e| bad(e.message))?;
+                    result_value::<$marker>(&r)
                 })*
                 other => Err(RpcError::new(ErrorCode::Einval, format!("unknown method `{other}`"))),
             }
         }
     };
+}
+
+/// Runs a result type's [`Validate`] when it has one (Rust's method lookup picks the by-value
+/// `ValidateResult` impl before the by-reference `NoResultCheck` one), so [`normalize_result`]
+/// checks every result type that has rules beyond its shape without a list to keep in step.
+mod result_check {
+    use super::{RpcError, Validate};
+
+    pub struct ResultCheck<'a, T>(pub &'a T);
+
+    pub trait ValidateResult {
+        fn check(&self) -> Result<(), RpcError>;
+    }
+
+    impl<T: Validate> ValidateResult for ResultCheck<'_, T> {
+        fn check(&self) -> Result<(), RpcError> {
+            self.0.validate()
+        }
+    }
+
+    pub trait NoResultCheck {
+        fn check(&self) -> Result<(), RpcError>;
+    }
+
+    impl<T> NoResultCheck for &ResultCheck<'_, T> {
+        fn check(&self) -> Result<(), RpcError> {
+            Ok(())
+        }
+    }
 }
 
 /// Marker types, one per broker method (`methods::StorageGet` …), implementing [`BrokerMethod`].

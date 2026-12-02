@@ -11,7 +11,7 @@ import { REVIEW_ONLY_RULES, validateManifest } from "./manifest.js";
 import { contentDigest, fileRole, isText, loadPackage, sniff, type FileRole } from "./pkg.js";
 import {
   ASSET_EXTENSIONS, EVENT_NEEDS_L2, EVENT_PERMISSION, HARDWARE_CONSENT_PERMISSIONS, HARDWARE_SINKS, KNOWN_PERMISSIONS, MEDIA_GROUPS, SYSTEM_SET_METHODS,
-  METHOD_PERMISSION, PACKAGE_LIMITS, PERMISSION_LAYER, PERMISSION_METHODS, SENSITIVE_PERMISSIONS, ROBUSTNESS_LABEL,
+  METHOD_PERMISSION, PACKAGE_LIMITS, PERMISSION_LAYER, PERMISSION_METHODS, SENSITIVE_PERMISSIONS, ROBUSTNESS_LABEL, WIDENS,
 } from "./spec.js";
 import { scanText, trimEvidence, type UrlRef } from "./text-scan.js";
 import { checkBuildManifest } from "./supply-chain.js";
@@ -235,8 +235,10 @@ export function checkPackage(pkg: LoadedPackage, prev: LoadedPackage | null, opt
   for (const iu of main?.impliedUses ?? []) pushEv(iu.permission, { file: mainPath, line: iu.line, method: iu.why, kind: "implied", dead: iu.dead, strong: !iu.weak && !iu.why.startsWith("system.sensors.read packageW") });
   // These widen other calls' results or the host's own fetches; they keep a declared permission from
   // looking unused but never make an undeclared one look used (the calls work without them).
-  for (const m of ["steam.apps.list", "steam.apps.details"]) {
-    if (liveMethod(m)) { const u = main!.uses.find((x) => x.method === m && x.kind !== "literal" && !x.dead)!; pushEv("steam.shortcuts.read", { file: mainPath, line: u.line, method: `${m} (shortcut entries)`, kind: "implied", dead: false, strong: false }); }
+  for (const w of WIDENS) {
+    for (const m of w.methods) {
+      if (liveMethod(m)) { const u = main!.uses.find((x) => x.method === m && x.kind !== "literal" && !x.dead)!; pushEv(w.permission, { file: mainPath, line: u.line, method: `${m} (${w.adds})`, kind: "implied", dead: false, strong: false }); }
+    }
   }
   if (man.media.hosts.length) pushEv("network", { file: "manifest.json", line: mres.lineOf("/media/images"), method: `media host ${man.media.hosts[0]}`, kind: "implied", dead: false, strong: true });
   const permRows: PermissionRow[] = [];
@@ -261,7 +263,7 @@ export function checkPackage(pkg: LoadedPackage, prev: LoadedPackage | null, opt
         rule: "permissions.unused", severity: "medium", category: "permissions", file: "manifest.json", line: mline(perm),
         message: ev.length
           ? `declares "${perm}" but uses it only in code that never runs (${ev.map((e) => `line ${e.line}`).slice(0, 3).join(", ")}); request it in the update that needs it`
-          : perm === "steam.shortcuts.read" ? `declares "${perm}" but never lists apps or reads app details, the only calls it widens; over-broad permissions widen the consent prompt for nothing`
+          : WIDENS.some((w) => w.permission === perm) ? `declares "${perm}" but never calls ${WIDENS.find((w) => w.permission === perm)!.methods.join(" or ")}, the only calls it widens; over-broad permissions widen the consent prompt for nothing`
           : `declares "${perm}" but main.js never uses it; over-broad permissions widen the consent prompt for nothing`,
         evidence: perm,
       });
@@ -298,7 +300,7 @@ export function checkPackage(pkg: LoadedPackage, prev: LoadedPackage | null, opt
       r = { host: h, declared: declaredHosts.has(h) || source === "media-group", referenced: [], notes: [], ...(source ? { source } : {}), ...(whenOf.has(h) ? { when: whenOf.get(h)! } : {}) };
       if (source === "media") r.notes.push("media host (images fetched by hostd; net.fetch allowed too)");
       if (source === "media-group") r.notes.push("member of a declared media group (images only, fetched by hostd; not a net.fetch target)");
-      if (whenOf.has(h) && man.media.hosts.includes(h)) r.notes.push(`net.fetch only while setting ${whenOf.get(h)} is on; remote images are fetched whatever the toggle says (also a media.images hostname)`);
+      if (whenOf.has(h) && man.media.hosts.includes(h)) r.notes.push(`only while setting ${whenOf.get(h)} is on (net.fetch, and remote images as a media.images hostname)`);
       else if (whenOf.has(h)) r.notes.push(`only while setting ${whenOf.get(h)} is on`);
       hostRows.set(h, r);
     }
@@ -348,14 +350,9 @@ export function checkPackage(pkg: LoadedPackage, prev: LoadedPackage | null, opt
     const anyFetch = fetches.some((f) => !f.dead) || (main?.media ?? []).some((m) => !m.dead && m.built);
     add({ rule: "network.unused-host", severity: anyFetch ? "low" : "medium", category: "network", file: "manifest.json", line: ml, message: anyFetch ? `declared host ${h} is never written literally in main.js (URL built at runtime?)` : `declares host ${h} but main.js never fetches anything or shows remote media; remove it until a feature needs it`, evidence: h });
   }
-  // A gated host that is also a media hostname: image nodes reach it with the toggle off (the toggle
-  // gates only net.fetch); each image reference to it is contact the user did not switch on.
-  for (const [h, key] of whenOf) {
-    if (!man.media.hosts.includes(h)) continue;
-    for (const ms of (main?.media ?? []).filter((x) => !x.dead && x.host === h && x.rule !== "link").slice(0, 5)) {
-      add({ rule: "network.when-media-ungated", severity: "medium", category: "network", file: mainPath, line: ms.line, message: `${ms.built ? "builds a" : "shows a"} remote ${ms.rule} from ${h}, which is gated by setting "${key}" but is also a media.images hostname: hostd fetches it whether or not the toggle is on${ms.built ? ", with whatever the URL carries" : ""}`, evidence: trimEvidence(lineAt(text(mainPath), ms.line)) });
-    }
-  }
+  // A gated host that is also a media.images hostname is gated for images too (bathys-proto
+  // image_host_allowed): with the toggle off, hostd fetches nothing and the renderer draws the
+  // placeholder, so image references to it need no finding of their own.
   // A host gated by a toggle (§3.2 `when`) answers EPERM while the toggle is off; code that never reads it cannot tell.
   for (const [h, key] of whenOf) {
     const r = hostRows.get(h);

@@ -59,7 +59,7 @@ pub fn bare_ctx(root: &Path, safe: bool) -> HostCtx {
     use std::os::unix::fs::MetadataExt;
     let paths = Paths::under(root);
     let uid = std::fs::metadata(root).map(|m| m.uid()).unwrap_or_else(|_| crate::config::current_uid());
-    let gamescope_env_file = crate::config::gamescope_env_file(&paths);
+    let gamescope_env_file = paths.gamescope_environment_file();
     HostCtx::open(CtxOptions {
         paths,
         uid,

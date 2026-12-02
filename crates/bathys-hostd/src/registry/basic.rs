@@ -212,14 +212,21 @@ impl RegistryCore {
         self.version_manifest(rec, iv).ok()
     }
 
-    /// Discard the staged packages of consents that will not be answered.
+    /// Discard the staged packages of consents that will not be answered, and tell clients
+    /// they are withdrawn (`consent.resolved {accepted: false}`).
     pub(super) async fn discard_all(&self, gone: Vec<PendingConsent>) {
         for p in gone {
             if let Some(s) = &p.staged {
                 self.store.discard(s).await;
             }
+            self.resolved(&p, false);
         }
         self.host_ui_changed();
+    }
+
+    /// A pending consent is no longer pending (§8.2 `consent.resolved`).
+    pub(super) fn resolved(&self, p: &PendingConsent, accepted: bool) {
+        self.ctx.emit(crate::events::Event::ConsentResolved { consent_id: p.request.consent_id.clone(), accepted });
     }
 
     /// Tell M5 whether a consent prompt is up (looks are suspended under host UI, §5.3).

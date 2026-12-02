@@ -33,18 +33,68 @@ pub const V1_1_LAUNCH_VARS: &[&str] =
 
 /// Prefixes no allowlist key may start with (ASCII case-insensitive; the CI denylist of §3.2).
 pub const DENIED_VAR_PREFIXES: &[&str] = &[
-    "LD_", "BASH_", "PYTHON", "PERL", "RUBY", "NODE_", "GIO_", "GTK_", "QT_", "XDG_", "DBUS_", "STEAM_",
-    "PRESSURE_VESSEL_", "__EGL_", "__GLX_", "LIBGL_", "GST_", "MANGOHUD", "PROTON_LOG", "PROTON_REMOTE_DEBUG",
-    "DOTNET_", "COMPLUS_", "CORECLR_", "MONO_", "MALLOC_", "VK_LOADER_", "VKBASALT", "LUA_INIT",
+    "LD_",
+    "BASH_",
+    "PYTHON",
+    "PERL",
+    "RUBY",
+    "NODE_",
+    "GIO_",
+    "GTK_",
+    "QT_",
+    "XDG_",
+    "DBUS_",
+    "STEAM_",
+    "PRESSURE_VESSEL_",
+    "__EGL_",
+    "__GLX_",
+    "LIBGL_",
+    "GST_",
+    "MANGOHUD",
+    "PROTON_LOG",
+    "PROTON_REMOTE_DEBUG",
+    "DOTNET_",
+    "COMPLUS_",
+    "CORECLR_",
+    "MONO_",
+    "MALLOC_",
+    "VK_LOADER_",
+    "VKBASALT",
+    "LUA_INIT",
 ];
 
 /// Names no allowlist key may equal (ASCII case-insensitive).
 pub const DENIED_VAR_NAMES: &[&str] = &[
-    "PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "WINEDEBUG",
-    "WINEDLLPATH", "WINEPREFIX", "WINELOADER", "WINESERVER", "GCONV_PATH", "LOCPATH", "GLIBC_TUNABLES",
-    "SDL_DYNAMIC_API", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "VK_INSTANCE_LAYERS", "ENABLE_VKBASALT",
-    "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES", "VK_LAYER_PATH", "VK_ADD_LAYER_PATH",
-    "VK_IMPLICIT_LAYER_PATH", "VK_EXPLICIT_LAYER_PATH",
+    "PATH",
+    "HOME",
+    "SHELL",
+    "ENV",
+    "IFS",
+    "TMPDIR",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "WINEDEBUG",
+    "WINEDLLPATH",
+    "WINEPREFIX",
+    "WINELOADER",
+    "WINESERVER",
+    "GCONV_PATH",
+    "LOCPATH",
+    "GLIBC_TUNABLES",
+    "SDL_DYNAMIC_API",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "VK_INSTANCE_LAYERS",
+    "ENABLE_VKBASALT",
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "VK_ADD_DRIVER_FILES",
+    "VK_LAYER_PATH",
+    "VK_ADD_LAYER_PATH",
+    "VK_IMPLICIT_LAYER_PATH",
+    "VK_EXPLICIT_LAYER_PATH",
 ];
 
 /// Is `name` on the §3.2 denylist for launch-variable allowlist keys?
@@ -64,9 +114,7 @@ pub fn is_env_name(s: &str) -> bool {
 
 /// Characters a launch-option value may contain: `^[A-Za-z0-9_.,:=+@^-]{1,128}$` (§3.2).
 pub fn is_launch_value(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= MAX_LAUNCH_VALUE_BYTES
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.,:=+@^-".contains(&b))
+    !s.is_empty() && s.len() <= MAX_LAUNCH_VALUE_BYTES && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.,:=+@^-".contains(&b))
 }
 
 /// Why a `values` pattern is not acceptable.
@@ -234,9 +282,9 @@ impl MediaGroups {
         }
         for (name, hosts) in &self.groups {
             let f = format!("groups.{name}");
-            let ok_name = name.strip_prefix('@').is_some_and(|n| {
-                !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            });
+            let ok_name = name
+                .strip_prefix('@')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
             if !ok_name {
                 return Err(aerr(f, "group names are `@` followed by [a-z0-9-]"));
             }
@@ -307,7 +355,9 @@ mod tests {
         for n in V1_1_LAUNCH_VARS {
             assert!(!is_denied_launch_var(n), "{n}");
         }
-        for bad in ["LD_PRELOAD", "ld_preload", "Path", "PROTON_LOG", "PROTON_LOG_DIR", "VK_DRIVER_FILES", "vk_icd_filenames", "STEAM_COMPAT_X"] {
+        for bad in
+            ["LD_PRELOAD", "ld_preload", "Path", "PROTON_LOG", "PROTON_LOG_DIR", "VK_DRIVER_FILES", "vk_icd_filenames", "STEAM_COMPAT_X"]
+        {
             assert!(is_denied_launch_var(bad), "{bad}");
         }
         assert!(!is_denied_launch_var("VK_DRIVER_FILES_X"));

@@ -19,7 +19,8 @@ use serde_json::{Map, Value};
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// Implement `Serialize`/`Deserialize` for `#[serde(remote = "Self")]` types so that they
-/// deserialize only from JSON objects.
+/// deserialize only from JSON objects. The derived decoder reads the object's members directly
+/// (no `Map` in between), so it still refuses a member named twice.
 macro_rules! object_only {
     ($($t:ty),* $(,)?) => {$(
         impl ::serde::Serialize for $t {
@@ -30,14 +31,40 @@ macro_rules! object_only {
 
         impl<'de> ::serde::Deserialize<'de> for $t {
             fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                // `Map` deserializes from JSON objects only.
-                let m = <::serde_json::Map<String, ::serde_json::Value> as ::serde::Deserialize>::deserialize(d)?;
-                <$t>::deserialize(::serde_json::Value::Object(m)).map_err(::serde::de::Error::custom)
+                struct Object;
+                impl<'de> ::serde::de::Visitor<'de> for Object {
+                    type Value = $t;
+                    fn expecting(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                        f.write_str("a JSON object")
+                    }
+                    fn visit_map<A: ::serde::de::MapAccess<'de>>(self, map: A) -> Result<$t, A::Error> {
+                        <$t>::deserialize(::serde::de::value::MapAccessDeserializer::new(map))
+                    }
+                }
+                d.deserialize_map(Object)
             }
         }
     )*};
 }
 pub(crate) use object_only;
+
+/// Decode a `T` from a JSON object only (serde's derives also take an array, fields by
+/// position). `T`'s derived decoder reads the members directly, so `deny_unknown_fields` and its
+/// refusal of a member named twice still apply; going through a `serde_json::Map` first would keep
+/// the last copy silently.
+pub(crate) fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_map(Object(std::marker::PhantomData))
+}
 
 /// Params of a call/op/invoke: an object. An absent `p` is decoded as `{}` by the envelope; a
 /// `p` that is `null`, an array or a scalar is refused (`EINVAL`).
@@ -78,14 +105,16 @@ pub fn check_nulls(v: &Value, rules: &[NullRule]) -> Result<(), String> {
                     NullRule::Root => ptr.is_empty(),
                     NullRule::Field(f) => ptr.rsplit('/').next().is_some_and(|last| !ptr.is_empty() && last == escape(f)),
                     NullRule::Below(p) | NullRule::Tree(p) => ptr == p || ptr.starts_with(&format!("{p}/")),
-                    NullRule::Children(p) => {
-                        ptr.strip_prefix(p).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/'))
-                    }
+                    NullRule::Children(p) => ptr.strip_prefix(p).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/')),
                 });
                 if ok {
                     Ok(())
                 } else {
-                    Err(if ptr.is_empty() { "null is not allowed here".into() } else { format!("`{ptr}` must not be null (omit the field instead)") })
+                    Err(if ptr.is_empty() {
+                        "null is not allowed here".into()
+                    } else {
+                        format!("`{ptr}` must not be null (omit the field instead)")
+                    })
                 }
             }
             Value::Array(a) => {
@@ -138,9 +167,7 @@ pub fn js_json_len(v: &Value) -> usize {
         },
         Value::String(s) => js_string_len(s),
         Value::Array(a) => 2 + a.iter().map(js_json_len).sum::<usize>() + a.len().saturating_sub(1),
-        Value::Object(m) => {
-            2 + m.iter().map(|(k, x)| js_string_len(k) + 1 + js_json_len(x)).sum::<usize>() + m.len().saturating_sub(1)
-        }
+        Value::Object(m) => 2 + m.iter().map(|(k, x)| js_string_len(k) + 1 + js_json_len(x)).sum::<usize>() + m.len().saturating_sub(1),
     }
 }
 
@@ -212,9 +239,12 @@ pub struct DuplicateKey {
 /// The first object member name that appears twice in the same object of JSON `text`.
 /// `Ok(None)` when every object's names are unique; `Err` when `text` is not JSON.
 ///
-/// serde_json (like `JSON.parse`) keeps the last of repeated names, so a strict file (manifest.json,
-/// catalog.json, revocations.json, submissions; SPEC Conventions) is checked with this first:
-/// readers that kept different copies would see different documents.
+/// serde_json (like `JSON.parse`) keeps the last of repeated names wherever it decodes into a map
+/// or a `Value`, so a strict file (manifest.json, catalog.json, revocations.json, submissions; SPEC
+/// Conventions) is checked with this first ([`crate::manifest::Manifest::parse`],
+/// [`crate::store::Catalog::parse`], [`crate::store::Revocations::parse`]): readers that kept
+/// different copies would see different documents. (serde's derived struct decoders refuse a
+/// repeated field of their own; this also covers maps, `Value`s and unknown members.)
 pub fn find_duplicate_key(text: &str) -> Result<Option<DuplicateKey>, serde_json::Error> {
     use crate::manifest::PathSeg;
     use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};

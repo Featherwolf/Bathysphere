@@ -118,7 +118,10 @@ fn storage_and_files() {
 
 #[test]
 fn network() {
-    ok("net.fetch", json!({"url": "https://api.example.com/x?y=1", "method": "POST", "headers": {"content-type": "application/json"}, "body": "{}"}));
+    ok(
+        "net.fetch",
+        json!({"url": "https://api.example.com/x?y=1", "method": "POST", "headers": {"content-type": "application/json"}, "body": "{}"}),
+    );
     ok("net.fetch", json!({"url": "https://api.example.com/f.zip", "saveTo": "downloads/f.zip"}));
     bad("net.fetch", json!({"url": "http://api.example.com/"}));
     bad("net.fetch", json!({"url": "https://127.0.0.1/"}));
@@ -146,6 +149,20 @@ fn network() {
     assert_eq!(check_fetch_target(&m, &off, "https://pics.example.com/a.png").unwrap_err().code, ErrorCode::Eperm);
     assert!(check_fetch_target(&m, &on, "https://pics.example.com/a.png").is_ok());
     assert_eq!(check_fetch_target(&m, &on, "ftp://pics.example.com/").unwrap_err().code, ErrorCode::Einval);
+    // A toggle `settings` does not hold counts as its default: on when the default is true.
+    let defaults_on = crate::Manifest::parse(&m_json_with_default(true)).unwrap();
+    assert!(check_fetch_target(&defaults_on, &Map::new(), "https://pics.example.com/a.png").is_ok());
+    let mut stored_off = Map::new();
+    stored_off.insert("pics".into(), json!(false));
+    assert_eq!(check_fetch_target(&defaults_on, &stored_off, "https://pics.example.com/a.png").unwrap_err().code, ErrorCode::Eperm);
+}
+
+fn m_json_with_default(default: bool) -> String {
+    json!({"manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.0.0", "description": "Notes.",
+           "api": "^1.1", "main": "main.js", "permissions": ["network"],
+           "network": ["api.example.com", {"host": "pics.example.com", "reason": "Pictures", "when": "pics"}],
+           "settings": [{"key": "pics", "type": "toggle", "label": "Pictures", "default": default}]})
+    .to_string()
 }
 
 #[test]
@@ -165,7 +182,10 @@ fn steam_methods() {
     bad("steam.gamefiles.find", json!({"appid": 570, "root": "install", "names": ["*.dll"], "depth": 11}));
     bad("steam.gamefiles.find", json!({"appid": 570, "root": "install", "names": ["*.dll"], "max": 20001}));
     bad("steam.gamefiles.find", json!({"appid": 570, "root": "install", "names": []}));
-    ok("steam.gamefiles.read", json!({"appid": 570, "root": "prefix", "path": "pfx/drive_c/windows/win.ini", "maxBytes": 4096, "fromEnd": true}));
+    ok(
+        "steam.gamefiles.read",
+        json!({"appid": 570, "root": "prefix", "path": "pfx/drive_c/windows/win.ini", "maxBytes": 4096, "fromEnd": true}),
+    );
     bad("steam.gamefiles.read", json!({"appid": 570, "root": "install", "path": "../x"}));
     assert!(gamefiles_prefix_denied("drive_c/users/steamuser/x") && gamefiles_prefix_denied("System.reg"));
     assert!(gamefiles_prefix_denied("drive_c/Users") && !gamefiles_prefix_denied("drive_c/windows/win.ini"));
@@ -193,6 +213,13 @@ fn system_methods() {
     // Fan: `manual` is a read-back only (another writer's duty): reported, never offered or set.
     res_ok("system.fan.get", json!({"mode": "manual", "modes": ["auto", "quiet", "max"]}));
     res_ok("system.fan.get", json!({"mode": "max", "modes": ["auto", "quiet", "max"], "reverted": "sleep"}));
+    // Found while verifying FAN-MANUAL-READ: the result type's own rules run on results too
+    // (`manual` is only read, never offered; modes and reverts are from the lists).
+    res_bad("system.fan.get", json!({"mode": "turbo", "modes": ["auto"]}));
+    res_bad("system.fan.get", json!({"mode": "auto", "modes": ["auto", "manual"]}));
+    res_bad("system.fan.get", json!({"mode": "auto", "modes": ["auto"], "reverted": "nope"}));
+    assert_eq!(normalize_result("system.fan.get", &json!({"mode": "turbo", "modes": ["auto"]})).unwrap_err().code, ErrorCode::Einternal);
+    res_bad("ui.modal.open", json!({"modalId": "x:3"}));
     let fan =
         |mode: &str, modes: &[&str]| Fan { mode: mode.into(), modes: modes.iter().map(|m| (*m).to_owned()).collect(), reverted: None };
     assert!(fan("manual", &["auto", "quiet", "max"]).validate().is_ok());
@@ -201,7 +228,10 @@ fn system_methods() {
     bad("system.fan.set", json!({"mode": "manual"}));
     ok("system.fan.set", json!({"mode": "quiet"}));
     assert!(FAN_READ_ONLY_MODES.iter().all(|m| !FAN_MODES.contains(m)));
-    res_ok("system.power.conflicts", json!([{"id": "power-profiles-daemon", "name": "power-profiles-daemon", "kind": "cpu", "unit": "power-profiles-daemon.service", "active": true, "how": "Stop it"}]));
+    res_ok(
+        "system.power.conflicts",
+        json!([{"id": "power-profiles-daemon", "name": "power-profiles-daemon", "kind": "cpu", "unit": "power-profiles-daemon.service", "active": true, "how": "Stop it"}]),
+    );
     res_bad("system.power.conflicts", json!([{"id": "x", "name": "x", "kind": "maybe", "active": true, "how": "x"}]));
     for id in POWER_CONFLICT_IDS {
         assert!(id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'), "{id}");
@@ -238,7 +268,15 @@ fn ui_methods() {
     bad("ui.modal.close", json!({"modalId": "m:01"}));
     assert!(is_modal_id("m:0") && is_modal_id("m:42") && !is_modal_id("m:") && !is_modal_id("m:-1") && !is_modal_id("x:1"));
     ok("ui.openUrl", json!({"url": "https://example.com/a"}));
-    for u in ["http://example.com/", "steam://openurl/https://x", "javascript:alert(1)", "file:///etc/passwd", "https://u:p@example.com/", "https://example.com:444/", "https://192.168.0.1/"] {
+    for u in [
+        "http://example.com/",
+        "steam://openurl/https://x",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://u:p@example.com/",
+        "https://example.com:444/",
+        "https://192.168.0.1/",
+    ] {
         bad("ui.openUrl", json!({"url": u}));
     }
     bad("ui.openUrl", json!({"url": format!("https://example.com/{}", "a".repeat(2048))}));
@@ -257,14 +295,23 @@ fn ui_methods() {
 
 #[test]
 fn results() {
-    res_ok("plugin.info", json!({"id": "io.github.alice.notes", "version": "1.0.0", "dataDir": "(virtual)", "layers": {"l0": true, "l1": true, "l2": false, "l3": false}}));
-    res_bad("plugin.info", json!({"id": "io.github.alice.notes", "version": "1.0.0", "dataDir": "/home/deck", "layers": {"l0": true, "l1": true, "l2": false, "l3": false}}));
+    res_ok(
+        "plugin.info",
+        json!({"id": "io.github.alice.notes", "version": "1.0.0", "dataDir": "(virtual)", "layers": {"l0": true, "l1": true, "l2": false, "l3": false}}),
+    );
+    res_bad(
+        "plugin.info",
+        json!({"id": "io.github.alice.notes", "version": "1.0.0", "dataDir": "/home/deck", "layers": {"l0": true, "l1": true, "l2": false, "l3": false}}),
+    );
     res_ok("ui.confirm", json!(true));
     res_bad("ui.confirm", json!({}));
     res_ok("ui.modal.open", json!({"modalId": "m:3"}));
     res_ok("ui.openUrl", json!({"opened": false}));
     res_ok("storage.keys", json!(["a", "b"]));
-    res_ok("steam.apps.launchOptions.get", json!({"text": "PROTON_LOG=1 %command% -novid", "managed": {"vars": {"XESS": "1"}, "args": ["-novid"]}, "warnings": []}));
+    res_ok(
+        "steam.apps.launchOptions.get",
+        json!({"text": "PROTON_LOG=1 %command% -novid", "managed": {"vars": {"XESS": "1"}, "args": ["-novid"]}, "warnings": []}),
+    );
     res_ok("fs.stat", json!({"dir": false, "size": 3, "modifiedMs": 1}));
     res_bad("fs.stat", json!({"dir": false, "size": -3, "modifiedMs": 1}));
     res_ok("systemd.user.units", json!([{"unit": "steam-launcher.service", "load": "loaded", "active": "active", "file": ""}]));

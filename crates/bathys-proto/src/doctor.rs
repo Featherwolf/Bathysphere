@@ -52,8 +52,15 @@ pub enum CheckStatus {
 
 impl CheckStatus {
     /// Every status, in §10.1 order.
-    pub const ALL: [CheckStatus; 7] =
-        [CheckStatus::Pass, CheckStatus::Fail, CheckStatus::Warn, CheckStatus::Skip, CheckStatus::Na, CheckStatus::Error, CheckStatus::Excluded];
+    pub const ALL: [CheckStatus; 7] = [
+        CheckStatus::Pass,
+        CheckStatus::Fail,
+        CheckStatus::Warn,
+        CheckStatus::Skip,
+        CheckStatus::Na,
+        CheckStatus::Error,
+        CheckStatus::Excluded,
+    ];
 
     /// Wire name.
     pub const fn as_str(self) -> &'static str {
@@ -734,7 +741,12 @@ impl DoctorReport {
         if !is_version(&self.kit.version) {
             out.push("kit.version must be MAJOR.MINOR.PATCH[-tag]".into());
         }
-        if self.kit.commit.as_ref().is_some_and(|c| !(7..=40).contains(&c.len()) || !c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+        if self
+            .kit
+            .commit
+            .as_ref()
+            .is_some_and(|c| !(7..=40).contains(&c.len()) || !c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
             out.push("kit.commit is 7–40 lowercase hex".into());
         }
         if !is_id(&self.tester.profile, 32) || !is_id(&self.tester.alias, 32) {
@@ -1002,7 +1014,8 @@ mod tests {
         assert!(serde_json::from_value::<DoctorStatus>(json!({"state": "waiting", "results": []})).is_err());
         assert!(serde_json::from_value::<DoctorStatus>(json!({"state": "waiting", "results": [], "step": step})).is_ok());
         assert!(serde_json::from_value::<DoctorStatus>(json!({"state": "done", "results": [], "step": step})).is_err());
-        let nine = json!({"id": "s", "say": "x", "options": (0..9).map(|i| json!({"value": format!("o{i}"), "label": "L"})).collect::<Vec<_>>()});
+        let nine =
+            json!({"id": "s", "say": "x", "options": (0..9).map(|i| json!({"value": format!("o{i}"), "label": "L"})).collect::<Vec<_>>()});
         assert!(serde_json::from_value::<DoctorStatus>(json!({"state": "waiting", "results": [], "step": nine})).is_err());
     }
 

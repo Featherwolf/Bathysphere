@@ -36,6 +36,16 @@
       "kind": "forbidden",
       "schemaSkip": "the reserved-name rule is Rust-only"
     },
+    "author-reserved-camel-case.json": {
+      "pointer": "/authors/0",
+      "kind": "forbidden",
+      "schemaSkip": "the reserved-name rule is Rust-only"
+    },
+    "author-word-mixes-scripts.json": {
+      "pointer": "/authors/0",
+      "kind": "forbidden",
+      "schemaSkip": "the Highly Restrictive profile is Rust-only"
+    },
     "id-reserved-for-the-host.json": {
       "pointer": "/id",
       "kind": "forbidden",

@@ -120,9 +120,14 @@ impl Knob {
     /// The permission its methods need.
     pub const fn permission(self) -> Permission {
         match self {
-            Knob::Tdp | Knob::Gpu | Knob::GpuPowerProfile | Knob::Profile | Knob::CpuBoost | Knob::Governor | Knob::Energy | Knob::Boost => {
-                Permission::SystemPerformance
-            }
+            Knob::Tdp
+            | Knob::Gpu
+            | Knob::GpuPowerProfile
+            | Knob::Profile
+            | Knob::CpuBoost
+            | Knob::Governor
+            | Knob::Energy
+            | Knob::Boost => Permission::SystemPerformance,
             Knob::ChargeLimit | Knob::ChargeBehaviour => Permission::SystemBattery,
             Knob::Fan => Permission::SystemFan,
             Knob::Epp | Knob::CpuLimits | Knob::SocBalance | Knob::GpuRange | Knob::PackagePower => Permission::SystemPowerAdvanced,

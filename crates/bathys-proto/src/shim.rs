@@ -384,7 +384,9 @@ pub enum MediaRef<'a> {
 /// Classify a `media.get` URL (§7.1). `EINVAL` for anything else.
 pub fn media_ref(url: &str) -> Result<MediaRef<'_>, RpcError> {
     if let Some(p) = url.strip_prefix("asset:") {
-        if crate::rules::is_image_path(p) && p.starts_with("assets/") && !p.ends_with(".jpeg") || p.ends_with(".jpeg") && p.starts_with("assets/") {
+        if crate::rules::is_image_path(p) && p.starts_with("assets/") && !p.ends_with(".jpeg")
+            || p.ends_with(".jpeg") && p.starts_with("assets/")
+        {
             return Ok(MediaRef::Asset(p));
         }
         return Err(RpcError::invalid("asset must be a png, jpg or webp under assets/"));
@@ -589,9 +591,7 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
             }
         }
         push_names::L3_MOUNTS => de::<L3Mounts>(p),
-        other if push_names::ALL.contains(&other) => {
-            api::check_push(&api::Push { ev: other.to_owned(), p: p.clone() })
-        }
+        other if push_names::ALL.contains(&other) => api::check_push(&api::Push { ev: other.to_owned(), p: p.clone() }),
         other => Err(format!("unknown shim push `{other}`")),
     }
 }
@@ -660,7 +660,11 @@ mod tests {
         assert!(decode_binding_payload(&json!({"nonce": nonce, "op": "x"}).to_string(), &nonce).is_none());
         assert!(decode_binding_payload(&json!({"nonce": nonce, "op": "hello", "extra": 1}).to_string(), &nonce).is_none());
         assert!(decode_binding_payload(&json!([nonce, "hello"]).to_string(), &nonce).is_none());
-        assert!(decode_binding_payload(&format!("{{\"nonce\":\"{nonce}\",\"op\":\"hello\",\"p\":\"{}\"}}", "x".repeat(MAX_SHIM_PAYLOAD_BYTES)), &nonce).is_none());
+        assert!(decode_binding_payload(
+            &format!("{{\"nonce\":\"{nonce}\",\"op\":\"hello\",\"p\":\"{}\"}}", "x".repeat(MAX_SHIM_PAYLOAD_BYTES)),
+            &nonce
+        )
+        .is_none());
         assert!(is_binding_name(&format!("b{}", "0".repeat(32))));
         assert!(!is_binding_name(&"0".repeat(33)));
     }
@@ -707,7 +711,11 @@ mod tests {
         assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.set", "appid": 570})).is_err());
         assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.get", "appid": 570})).is_ok());
         assert!(check_host_push("l3.mounts", &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "quickAccessTab", "id": "qam", "title": "Notes", "icon": "asset:assets/qam.png"}]})).is_ok());
-        assert!(check_host_push("l3.mounts", &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "theme", "id": "x", "title": "X"}]})).is_err());
+        assert!(check_host_push(
+            "l3.mounts",
+            &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "theme", "id": "x", "title": "X"}]})
+        )
+        .is_err());
         assert!(check_host_push("modal.closed", &json!({"plugin": id, "modalId": "m:1"})).is_ok());
         assert!(check_host_push("nope", &json!({})).is_err());
         assert_eq!(host_message_limit(Some("surface.tree"), false), MAX_TREE_PUSH_BYTES);

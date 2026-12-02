@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectFiles } from "@bathysphere/codemod";
 
 /** packages/codemod (the tests run from .test-out/). */
 export const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -90,6 +91,37 @@ export function snapshot(name: string, actual: string): { ok: boolean; expected?
   }
   const expected = readFileSync(file, "utf8");
   return { ok: expected === actual, expected };
+}
+
+/**
+ * A digest of the paths and bytes of the files a conversion reads under `dir` (`projectFiles`: no
+ * times, symlinks, dependencies, build outputs or tool caches), so building or testing an input
+ * checkout does not change its pin.
+ */
+export function contentDigest(dir: string): string {
+  const h = createHash("sha256");
+  for (const rel of projectFiles(dir)) {
+    const p = join(dir, ...rel.split("/"));
+    h.update(`${rel}\0${lstatSync(p).size}\0`).update(readFileSync(p));
+  }
+  return h.digest("hex");
+}
+
+/**
+ * Is `digest` the pinned revision of input `name` (test/snapshots/inputs.json)? UPDATE_SNAPSHOTS=1
+ * (or no pin yet) records it.
+ */
+export function pinnedInput(name: string, digest: string): { ok: true } | { ok: false; why: string } {
+  const file = join(SNAPSHOTS, "inputs.json");
+  const pins = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
+  if (process.env.UPDATE_SNAPSHOTS === "1" || pins[name] === undefined) {
+    pins[name] = digest;
+    mkdirSync(SNAPSHOTS, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(Object.fromEntries(Object.entries(pins).sort(([a], [b]) => a.localeCompare(b))), null, 2)}\n`);
+    return { ok: true };
+  }
+  if (pins[name] === digest) return { ok: true };
+  return { ok: false, why: `${name} is not the pinned revision (content ${digest.slice(0, 12)}, pinned ${pins[name]!.slice(0, 12)}); UPDATE_SNAPSHOTS=1 re-pins it` };
 }
 
 /** The first differing line of two texts, for assertion messages. */

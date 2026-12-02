@@ -140,13 +140,22 @@ fn fixtures_kit_v0_and_v1() {
         }
         let parsed: bathys_proto::doctor::DoctorReport = serde_json::from_value(report.clone()).unwrap();
         assert!(parsed.issues().is_empty(), "{name}: {:?}", parsed.issues());
-        assert!(bathys_doctor::privacy_problems(&report, false).is_empty());
-        // proto's own check only objects to dotted versions (gamescope 3.16.30.2 and the like).
-        for p in bathys_proto::doctor::privacy_issues(&report, false) {
-            assert!(
-                p.contains("contains IP address") && (p.contains("packages") || p.contains("ersion")),
-                "{name}: {p}"
-            );
+        // proto's own check, unchanged (§10.1: dotted versions only under version keys and in
+        // device.packages), finds nothing in the report or in the facts log.
+        assert_eq!(bathys_proto::doctor::privacy_issues(&report, false), Vec::<String>::new(), "{name}");
+        assert_eq!(bathys_proto::doctor::privacy_issues(&facts, false), Vec::<String>::new(), "{name}");
+        // The versions stay where §10.1 lets them stand.
+        if let Some(v) = facts.pointer("/gamescope/version").and_then(Value::as_str) {
+            assert!(!v.contains("[ip]"), "{name}: {v}");
+            assert!(run.summary.contains(&format!("gamescope version: {v}")), "{name}: the summary keeps it");
+        }
+        for (pkg, v) in report["device"]["packages"].as_object().unwrap() {
+            assert!(!v.as_str().unwrap().contains("[ip]"), "{name}: {pkg} {v}");
+        }
+        // The fixtures plant no address where a result's text is written: a "[ip]" there is a
+        // version the doctor put in free text, where the privacy pass must take it for one.
+        for r in report["results"].as_array().unwrap() {
+            assert!(!r["observed"].as_str().unwrap().contains("[ip]"), "{name}: {}: {}", r["id"], r["observed"]);
         }
         assert_eq!(report["tester"]["profile"], profile);
         assert_eq!(report["runs"][0]["mode"], if fx.vars.contains_key("DISPLAY") { "gamemode" } else { "desktop" });
@@ -268,6 +277,41 @@ fn answers_and_refusals() {
     if let Some(errs) = schema_check("doctor-report.schema.json", &run.report_json()) {
         assert!(errs.is_empty(), "{errs:?}");
     }
+}
+
+#[test]
+fn kit_v0_uses_the_same_version_keys() {
+    // SPEC §10.1: kit v0 (tools/device-probe) and the doctor treat a dotted four-part number as a
+    // version under the same keys, bathys-proto's VERSION_KEYS.
+    let probe = std::fs::read_to_string(workspace().join("tools/device-probe/bathys-probe.sh")).unwrap();
+    let line =
+        probe.lines().find(|l| l.contains(", vk, \" \")")).expect("bathys-probe.sh splits its version keys into vk");
+    let list = line.split('"').nth(1).unwrap();
+    assert_eq!(list.split(' ').collect::<Vec<_>>(), bathys_proto::doctor::VERSION_KEYS);
+}
+
+#[test]
+fn h3_says_why_logind_was_not_asked() {
+    let result = |fx: Fixture| {
+        let (_dir, run, _, _) = run_fixture(fx, "v0");
+        let report: Value = serde_json::from_str(&run.report_json()).unwrap();
+        report["results"].as_array().unwrap().iter().find(|r| r["id"] == "H3").cloned().unwrap()
+    };
+    // No system bus at all (a container, a chroot): na with the reason, not an error.
+    let mut fx = fixtures::deck_webpack();
+    fx.bus.buses = vec![BusKind::Session];
+    fx.bus.logind = None;
+    let h3 = result(fx);
+    assert_eq!(h3["status"], "na", "{h3}");
+    assert!(h3["observed"].as_str().unwrap().contains("no system bus"), "{h3}");
+    assert_eq!(h3["data"]["unknown"], "no-system-bus");
+    // logind owns its name but gives no answer: that is an error.
+    let mut fx = fixtures::deck_webpack();
+    fx.bus = std::mem::take(&mut fx.bus).own(BusKind::System, "org.freedesktop.login1");
+    fx.bus.logind = None;
+    let h3 = result(fx);
+    assert_eq!(h3["status"], "error", "{h3}");
+    assert!(h3["observed"].as_str().unwrap().contains("did not answer"), "{h3}");
 }
 
 #[test]
@@ -608,6 +652,13 @@ fn gamescope_atoms_under_xvfb() {
     };
     let run = bathys_doctor::collect(&cfg, &opts("v1")).unwrap().finish().unwrap();
     let report: Value = serde_json::from_str(&run.report_json()).unwrap();
+    let l05 = report["results"].as_array().unwrap().iter().find(|r| r["id"] == "L0-5").unwrap();
+    assert_eq!(l05["status"], "pass", "{l05}");
+    assert!(!report.to_string().contains("620"));
+    // L1-5 (the overlay's gamescope rule) is in the overlay profile now.
+    assert!(!report["results"].as_array().unwrap().iter().any(|r| r["id"] == "L1-5"));
+    let run = bathys_doctor::collect(&cfg, &opts("overlay")).unwrap().finish().unwrap();
+    let report: Value = serde_json::from_str(&run.report_json()).unwrap();
     let l15 = report["results"].as_array().unwrap().iter().find(|r| r["id"] == "L1-5").unwrap();
     assert_eq!(l15["status"], "pass", "{l15}");
 }
@@ -670,22 +721,52 @@ fn fake_devtools(shared: bool) -> (u16, std::thread::JoinHandle<()>) {
     (port, h)
 }
 
+/// Run one step of a test on its own thread; a step that hangs fails the test, naming the step,
+/// instead of stalling the whole run.
+fn within<T: Send + 'static>(step: &str, limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(v) => v,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("{step} did not finish within {limit:?}"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{step} panicked"),
+    }
+}
+
+/// Join a helper thread, failing the test if it is still running after `limit`.
+fn join_within(step: &str, h: std::thread::JoinHandle<()>, limit: Duration) {
+    let deadline = std::time::Instant::now() + limit;
+    while !h.is_finished() {
+        assert!(std::time::Instant::now() < deadline, "{step} did not finish within {limit:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.join().unwrap_or_else(|_| panic!("{step} panicked"));
+}
+
 #[test]
 fn cdp_only_while_l2_is_on() {
+    // Every step has its own deadline (the probe's own reads give up after 3 s each).
+    let step = Duration::from_secs(30);
     let dir = tempfile::tempdir().unwrap();
     let mut fx = fixtures::oxp3_with_som();
     let root = dir.path().join("root");
     fx.build(&root);
     let (env, _) = Fixture::env(&mut fx, &root);
-    let facts = bathys_doctor::facts::collect(&env, &fx.bus);
+    let bus = fx.bus.clone();
+    let env2 = env.clone();
+    let facts = within("facts", step, move || bathys_doctor::facts::collect(&env2, &bus));
     let mut b = bins(dir.path());
-    let p = bathys_doctor::binaries::cdp(&b, &facts);
+    let (b1, f1) = (b.clone(), facts.clone());
+    let p = within("cdp with L2 off", step, move || bathys_doctor::binaries::cdp(&b1, &f1));
     assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Skip, "L2 off");
     let (port, h) = fake_devtools(true);
     b.l2_on = Some(true);
     b.cdp = ("127.0.0.1".into(), port);
-    let p = bathys_doctor::binaries::cdp(&b, &facts);
-    h.join().unwrap();
+    let (b1, f1) = (b.clone(), facts.clone());
+    let p = within("cdp with L2 on", step, move || bathys_doctor::binaries::cdp(&b1, &f1));
+    join_within("the fake DevTools endpoint", h, step);
     assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Pass, "{}", p.observed);
     assert_eq!(p.data["sharedJsContext"], true);
     assert_eq!(p.data["targets"], 2);
@@ -706,8 +787,10 @@ fn cdp_only_while_l2_is_on() {
         reports_dir: dir.path().join("r"),
         allow_root: false,
     };
-    let run = bathys_doctor::collect(&cfg, &o).unwrap().finish().unwrap();
-    h.join().unwrap();
+    let run = within("the kit v2 run", Duration::from_secs(120), move || {
+        bathys_doctor::collect(&cfg, &o).unwrap().finish().unwrap()
+    });
+    join_within("the fake DevTools endpoint", h, step);
     let report: Value = serde_json::from_str(&run.report_json()).unwrap();
     let r = report["results"].as_array().unwrap().iter().find(|r| r["id"] == "L2-1").unwrap();
     assert_eq!(r["status"], "pass", "{r}");
@@ -758,6 +841,245 @@ fn real_sandbox_selftest_and_cold_start() {
     // Without a token the exec refuses the selftest (exit 64).
     let out = Command::new(&b.sandbox_exec).args(["--selftest", "escape"]).output().unwrap();
     assert_eq!(out.status.code(), Some(64));
+}
+
+/// A scope that limits nothing (it only runs the command): what a broken user manager would give.
+#[derive(Debug)]
+struct PlainScope;
+
+impl bathys_sandbox::ScopeRunner for PlainScope {
+    fn prefix(&self, _unit: &str, _limits: &bathys_sandbox::CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        Ok(["/bin/sh", "-c", "exec \"$@\"", "sh"].iter().map(Into::into).collect())
+    }
+}
+
+/// Where no user manager runs (containers), a stand-in for systemd-run's scope: a cgroup v1
+/// memory cgroup below this process's own, with the scope's MemoryMax and no swap, so the
+/// kernel's OOM killer does what the scope's does.
+#[derive(Debug)]
+struct MemoryCgroupScope {
+    dir: PathBuf,
+}
+
+impl MemoryCgroupScope {
+    fn new(tag: &str) -> Option<MemoryCgroupScope> {
+        let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        let rel = own.lines().find_map(|l| {
+            let mut f = l.splitn(3, ':');
+            let _ = f.next();
+            let ctrl = f.next()?;
+            let path = f.next()?;
+            ctrl.split(',').any(|c| c == "memory").then(|| path.trim_start_matches('/').to_owned())
+        })?;
+        let dir =
+            Path::new("/sys/fs/cgroup/memory").join(rel).join(format!("bathys-doctor-{tag}-{}", std::process::id()));
+        std::fs::create_dir(&dir).ok()?;
+        Some(MemoryCgroupScope { dir })
+    }
+}
+
+impl bathys_sandbox::ScopeRunner for MemoryCgroupScope {
+    fn prefix(&self, _unit: &str, limits: &bathys_sandbox::CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        let bytes = (u64::from(limits.memory_max_mb) << 20).to_string();
+        std::fs::write(self.dir.join("memory.limit_in_bytes"), &bytes).map_err(|e| e.to_string())?;
+        // No swap, where the kernel accounts it.
+        let _ = std::fs::write(self.dir.join("memory.memsw.limit_in_bytes"), &bytes);
+        let _ = std::fs::write(self.dir.join("memory.swappiness"), "0");
+        let join = format!("echo $$ > '{}/cgroup.procs' && exec \"$@\"", self.dir.display());
+        Ok(vec!["/bin/sh".into(), "-c".into(), join.into(), "sh".into()])
+    }
+}
+
+impl Drop for MemoryCgroupScope {
+    fn drop(&mut self) {
+        for _ in 0..50 {
+            if std::fs::remove_dir(&self.dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+fn memory_max_stops_a_sandbox_past_its_scope() {
+    let Some((exec, wasm)) = real_binaries() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = bins(dir.path());
+    b.sandbox_exec = exec;
+    b.runtime_wasm = wasm;
+    b.sandbox = true;
+    use bathys_proto::doctor::CheckStatus;
+    // No scope at all: nothing limits the sandbox, and the probe says so.
+    let p = bathys_doctor::binaries::memory_max_with(&b, Arc::new(bathys_sandbox::NoScope));
+    assert_eq!(p.status, CheckStatus::Fail, "{} {}", p.observed, p.data);
+    assert_eq!(p.data["cgroup"], false);
+    assert!(p.observed.contains("without a cgroup scope"), "{}", p.observed);
+    // A scope that limits nothing: the selftest grows past MemoryMax (its own cap is above it).
+    let p = bathys_doctor::binaries::memory_max_with(&b, Arc::new(PlainScope));
+    assert_eq!(p.status, CheckStatus::Fail, "{} {}", p.observed, p.data);
+    assert_eq!((p.data["cgroup"].clone(), p.data["memoryMaxMiB"].clone()), (json!(true), json!(128)));
+    assert!(p.data["grantedMiB"].as_u64().unwrap() >= 144, "{}", p.data);
+    assert!(p.observed.contains("did not stop it"), "{}", p.observed);
+    // A memory cgroup with the scope's MemoryMax: the kernel kills the sandbox.
+    match MemoryCgroupScope::new("hs8") {
+        Some(scope) => {
+            let p = bathys_doctor::binaries::memory_max_with(&b, Arc::new(scope));
+            assert_eq!(p.status, CheckStatus::Pass, "{} {}", p.observed, p.data);
+            assert_eq!(p.data["exit"], "Signal(9)");
+            assert_eq!(p.data["cgroup"], true);
+            assert_eq!(p.data["tokenChecked"], true);
+        }
+        None => eprintln!("SKIP: no writable cgroup v1 memory controller for the kill case"),
+    }
+}
+
+/// Where no user manager runs, a stand-in for a scope's `CPUQuota`: a cgroup v1 `cpu` cgroup with
+/// a fixed quota (far below the media scope's 50%, so decodes run out of their 2 s budget).
+#[derive(Debug)]
+struct CpuQuotaScope {
+    dir: PathBuf,
+}
+
+impl CpuQuotaScope {
+    fn new(tag: &str, percent: u32) -> Option<CpuQuotaScope> {
+        let root = Path::new("/sys/fs/cgroup/cpu");
+        if !root.join("cpu.cfs_quota_us").is_file() {
+            return None;
+        }
+        let dir = root.join(format!("bathys-doctor-{tag}-{}", std::process::id()));
+        std::fs::create_dir(&dir).ok()?;
+        let scope = CpuQuotaScope { dir };
+        std::fs::write(scope.dir.join("cpu.cfs_period_us"), "100000").ok()?;
+        std::fs::write(scope.dir.join("cpu.cfs_quota_us"), (percent * 1000).to_string()).ok()?;
+        Some(scope)
+    }
+}
+
+impl bathys_sandbox::ScopeRunner for CpuQuotaScope {
+    fn prefix(&self, _unit: &str, _limits: &bathys_sandbox::CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        let join = format!("echo $$ > '{}/cgroup.procs' && exec \"$@\"", self.dir.display());
+        Ok(vec!["/bin/sh".into(), "-c".into(), join.into(), "sh".into()])
+    }
+}
+
+impl Drop for CpuQuotaScope {
+    fn drop(&mut self) {
+        for _ in 0..50 {
+            if std::fs::remove_dir(&self.dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+fn media_timing_records_requests_that_do_not_come_back() {
+    // HS9 is the measurement the decode budget is set from: a request that runs out of time
+    // must still show how long it took and why, and the summary must name its image.
+    let (Some((exec, wasm)), Some(media)) = (real_binaries(), media_wasm()) else { return };
+    let Some(scope) = CpuQuotaScope::new("hs9", 5) else {
+        eprintln!("SKIP: no writable cgroup v1 cpu controller");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = bins(dir.path());
+    b.sandbox_exec = exec;
+    b.runtime_wasm = wasm;
+    b.sandbox = true;
+    let (p, _m) = bathys_doctor::binaries::media_timing_with(&b, &media, Arc::new(scope));
+    eprintln!("media timing at 5% CPU: {} {}", p.observed, p.data);
+    let images = p.data["images"].as_array().unwrap_or_else(|| panic!("{} {}", p.observed, p.data));
+    let mut not_back = 0;
+    for img in images {
+        let id = img["id"].as_str().unwrap();
+        let ms = img["ms"].as_array().unwrap_or_else(|| panic!("{id}: no per-request times in {img}"));
+        assert_eq!(ms.len(), bathys_doctor::binaries::MEDIA_SAMPLES, "{id}: every request is timed: {img}");
+        let statuses = img["status"].as_array().unwrap();
+        if statuses.iter().any(|s| s != "ok") {
+            not_back += 1;
+            assert!(p.observed.contains(id), "{id} did not come back, the summary must say so: {}", p.observed);
+            assert!(!img["errors"].as_array().unwrap().is_empty(), "{id}: why it did not come back: {img}");
+        }
+    }
+    if not_back == 0 {
+        eprintln!("SKIP: every image decoded within the budget even at 5% CPU");
+        return;
+    }
+    assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Warn, "{}", p.observed);
+}
+
+fn media_wasm() -> Option<PathBuf> {
+    let p = std::env::var_os("BATHYS_TEST_MEDIA_WASM").map(PathBuf::from).or_else(|| {
+        ["target/wasm32-wasip1/release-wasm/bathys-media.wasm", "target/wasm32-wasip1/release/bathys-media.wasm"]
+            .iter()
+            .map(|r| workspace().join(r))
+            .find(|p| p.is_file())
+    });
+    if p.is_none() {
+        eprintln!(
+            "SKIP: build media.wasm first (cargo build -p bathys-media --target wasm32-wasip1 --profile release-wasm)"
+        );
+    }
+    p
+}
+
+#[test]
+fn media_timing_through_the_real_worker() {
+    let (Some((exec, wasm)), Some(media)) = (real_binaries(), media_wasm()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = bins(dir.path());
+    b.sandbox_exec = exec;
+    b.runtime_wasm = wasm;
+    b.sandbox = true;
+    use bathys_proto::doctor::CheckStatus;
+    let (p, m) = bathys_doctor::binaries::media_timing_with(&b, &media, Arc::new(bathys_sandbox::NoScope));
+    eprintln!("media timing: {} {}", p.observed, p.data);
+    // Without a scope the numbers do not show the CPU quota: never a plain pass.
+    assert_eq!(p.status, CheckStatus::Warn, "{} {}", p.observed, p.data);
+    assert!(p.observed.contains("without a cgroup scope"), "{}", p.observed);
+    let images = p.data["images"].as_array().unwrap();
+    assert_eq!(images.len(), 2);
+    for (img, (id, w, h)) in images.iter().zip(bathys_doctor::binaries::MEDIA_IMAGES) {
+        assert_eq!(
+            (img["id"].as_str().unwrap(), img["width"].as_u64().unwrap(), img["height"].as_u64().unwrap()),
+            (*id, u64::from(*w), u64::from(*h))
+        );
+        assert_eq!(img["status"].as_array().unwrap().len(), bathys_doctor::binaries::MEDIA_SAMPLES, "{img}");
+    }
+    // The 1080p JPEG always fits the budget; it comes back re-encoded at full size.
+    assert!(images[0]["status"].as_array().unwrap().iter().all(|s| s == "ok"), "{}", images[0]);
+    assert_eq!(
+        (images[0]["output"]["width"].clone(), images[0]["output"]["height"].clone()),
+        (json!(1920), json!(1080))
+    );
+    assert!(m.iter().any(|m| m.id == "HS9.jpeg1080p" && m.samples.len() == bathys_doctor::binaries::MEDIA_SAMPLES));
+    // In a run: HS8, HS9 and SO5 get their probes' results, and the timings become measurement files.
+    let mut fx = fixtures::deck_webpack();
+    let root = dir.path().join("root");
+    fx.build(&root);
+    let (env, _) = Fixture::env(&mut fx, &root);
+    let share = b.prefix.join("share/bathysphere");
+    std::fs::create_dir_all(&share).unwrap();
+    std::fs::copy(&media, share.join("media.wasm")).unwrap();
+    let cfg = DoctorConfig {
+        env,
+        bus: Arc::new(fx.bus.clone()),
+        binaries: b,
+        reports_dir: dir.path().join("r"),
+        allow_root: true,
+    };
+    let mut o = opts("v1");
+    o.ids = Some(vec!["HS8".into(), "HS9".into(), "SO5".into()]);
+    let run = bathys_doctor::collect(&cfg, &o).unwrap().finish().unwrap();
+    let report: Value = serde_json::from_str(&run.report_json()).unwrap();
+    let r = |id: &str| report["results"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned().unwrap();
+    assert_eq!(r("HS8")["status"], "fail", "no scope in this configuration: {}", r("HS8"));
+    assert_eq!(r("HS9")["status"], "warn", "{}", r("HS9"));
+    assert_eq!(r("SO5")["status"], "skip", "{}", r("SO5"));
+    assert!(run.file("measurements/media-jpeg1080p.csv").is_some_and(|c| c.starts_with("sample,ms\n")));
+    assert!(report["measurements"].as_array().unwrap().iter().any(|m| m["id"] == "HS9.jpeg1080p"));
 }
 
 /// Personal data planted where the shared fixtures have none: a friend's own group the user was

@@ -5,15 +5,23 @@
 # `bathys home remove` the way crates/bathys-cli/src/home.rs does: refused (exit 4) while a
 # process named "steam" of this user runs; the shortcut goes into the first Steam root's
 # userdata/<account>/config/shortcuts.vdf (binary VDF, one entry with the launch option
-# --bathys-shortcut=home); the previous file is copied to shortcuts.vdf.bathysphere-backup;
-# {"shortcut": <appid>} is added to or removed from the install manifest the way
-# crates/bathys-doctor/src/install_manifest.rs does (the form is kept, a new file is a pretty
-# array with sorted keys). Files are written like bathys-steam's atomic_write: a temporary
-# .<name>.bathys-tmp-<unique> next to the file, renamed over it; the backup is written the same
-# way. If the file $FAKE_SYSTEMD/bathys-die exists, it kills itself (SIGKILL) right after it
+# --bathys-shortcut=home) and is removed from every account of every Steam root; before the
+# first change the previous file is copied to
+# shortcuts.vdf.bathysphere-backup, never over anything already at that path (bathys-steam
+# links a temporary file into place). Before it writes, it records in the install manifest what
+# the write creates, as crates/bathys-cli/src/home.rs does: missing folders as {"dir"}, a missing
+# shortcuts.vdf as {"file", "removeIf": "empty-steam-shortcuts"}, the backup as {"file",
+# "removeIf": "unchanged", "sha256"} (dropped again when no backup was made), never a path that
+# is recorded already, written the way install.sh writes paths (HOME as given); and
+# {"shortcut": <appid>}. The manifest is changed the way crates/bathys-doctor/src/
+# install_manifest.rs does (the form is kept, a new file is a pretty array with sorted keys, the
+# line form keeps its lines when entries are only appended). Files are written like
+# bathys-steam's atomic_write: a temporary .<name>.bathys-tmp-<unique> next to the file, renamed
+# over it. If the file $FAKE_SYSTEMD/bathys-die exists, it kills itself (SIGKILL) right after it
 # wrote the temporary shortcuts file, as an interrupted run would. Exit codes: 0 ok, 1 failed,
 # 2 usage, 4 refused.
 
+import hashlib
 import json
 import os
 import signal
@@ -58,11 +66,101 @@ def steam_running():
     return False
 
 
-def steam_root():
+def steam_roots():
+    """Every Steam installation, deduplicated, in candidate order (native ones first)."""
+    out = []
     for c in CANDIDATES:
         if os.path.isdir(c) and any(os.path.exists(os.path.join(c, d)) for d in ("userdata", "config", "steamapps")):
-            return os.path.realpath(c)
+            r = os.path.realpath(c)
+            if r not in out:
+                out.append(r)
+    return out
+
+
+def steam_root():
+    roots = steam_roots()
+    return roots[0] if roots else None
+
+
+def root_aliases(root):
+    return [c for c in CANDIDATES if os.path.isdir(c) and os.path.realpath(c) == root]
+
+
+def recorded_base(root):
+    """The root as install.sh writes paths in it (lib/common.sh bs_each_steam_root)."""
+    home_real = os.path.realpath(HOME)
+    if root == home_real or root.startswith(home_real + "/"):
+        return HOME + root[len(home_real):]
+    aliases = root_aliases(root)
+    return aliases[0] if aliases else root
+
+
+def variants(root, path):
+    rel = path[len(root):]
+    out = [recorded_base(root) + rel, path] + [a + rel for a in root_aliases(root)]
+    home_real = os.path.realpath(HOME)
+    if path.startswith(home_real + "/"):
+        out.append(HOME + path[len(home_real):])
+    return out
+
+
+def entry_path(e):
+    for k in ("path", "file", "dir"):
+        if isinstance(e.get(k), str):
+            return e[k]
     return None
+
+
+def absent(p):
+    return not os.path.lexists(p)
+
+
+def plan(root, acc, vdf):
+    """What writing vdf creates: missing folders, the file, or the backup (with its sum)."""
+    out = []
+    ud = os.path.join(root, "userdata")
+    for d in (ud, os.path.join(ud, acc), os.path.join(ud, acc, "config")):
+        if absent(d):
+            out.append(("dir", d, None))
+    if absent(vdf):
+        out.append(("vdf", vdf, None))
+    elif absent(vdf + ".bathysphere-backup"):
+        with open(vdf, "rb") as f:
+            out.append(("backup", vdf + ".bathysphere-backup", hashlib.sha256(f.read()).hexdigest()))
+    return out
+
+
+def record(root, planned, shortcut):
+    added = []
+
+    def change(entries):
+        for kind, path, sha in planned:
+            form = recorded_base(root) + path[len(root):]
+            vs = variants(root, path)
+            if kind == "backup":
+                entry = {"file": form, "removeIf": "unchanged", "sha256": sha}
+                entries[:] = [e for e in entries if not (("file" in e or "path" in e) and entry_path(e) in vs)]
+            else:
+                if any(entry_path(e) in vs for e in entries):
+                    continue
+                entry = {"dir": form} if kind == "dir" else {"file": form, "removeIf": "empty-steam-shortcuts"}
+            entries.append(entry)
+            added.append(entry)
+        if shortcut is not None and shortcut not in entries:
+            entries.append(shortcut)
+            added.append(shortcut)
+    manifest_update(change)
+    return added
+
+
+def forget(entries_to_drop):
+    if entries_to_drop:
+        manifest_update(lambda entries: entries.__setitem__(slice(None), [e for e in entries if e not in entries_to_drop]))
+
+
+def settle(added, made_backup):
+    if not made_backup:
+        forget([e for e in added if e.get("removeIf") == "unchanged"])
 
 
 def accounts(root):
@@ -110,15 +208,24 @@ def atomic_write(path, data):
 
 
 def write_vdf(path, data):
+    """Write the file; returns whether this write made the backup."""
     tmp, path = atomic_write(path, data)
     if os.path.exists(os.path.join(os.environ.get("FAKE_SYSTEMD", "/nonexistent"), "bathys-die")):
         os.kill(os.getpid(), signal.SIGKILL)
-    if os.path.exists(path):
+    made = False
+    backup = path + ".bathysphere-backup"
+    if os.path.exists(path) and absent(backup):
         with open(path, "rb") as f:
             old = f.read()
-        btmp, bpath = atomic_write(path + ".bathysphere-backup", old)
-        os.rename(btmp, bpath)
+        btmp, _ = atomic_write(backup, old)
+        try:
+            os.link(btmp, backup)
+            made = True
+        except FileExistsError:
+            pass
+        os.unlink(btmp)
     os.rename(tmp, path)
+    return made
 
 
 # --- install manifest, as crates/bathys-doctor/src/install_manifest.rs ----------------------
@@ -154,7 +261,8 @@ def parse(text):
     return "lines", None, out
 
 
-def manifest_edit(entry, add):
+def manifest_update(change):
+    """Change the entries (change(entries) edits the list in place) keeping the form."""
     if os.path.islink(MANIFEST):
         raise OSError("the install manifest is a symlink")
     text = ""
@@ -165,28 +273,20 @@ def manifest_edit(entry, add):
     if p is None:
         raise OSError("the install manifest is not in a known form")
     form, doc, entries = p
-    if add:
-        if entry in entries:
-            return
-        if form == "array":
-            doc.append(entry)
-            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        elif form == "object":
-            doc["entries"].append(entry)
-            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        else:
-            out = text if text.endswith("\n") or not text else text + "\n"
-            out += json.dumps(entry, separators=(",", ":")) + "\n"
+    old = list(entries)
+    change(entries)
+    if entries == old:
+        return
+    if form == "array":
+        out = json.dumps(entries, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    elif form == "object":
+        doc["entries"] = entries
+        out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    elif entries[:len(old)] == old:
+        out = text if text.endswith("\n") or not text else text + "\n"
+        out += "".join(json.dumps(e, separators=(",", ":"), ensure_ascii=False) + "\n" for e in entries[len(old):])
     else:
-        if entry not in entries:
-            return
-        if form == "array":
-            out = json.dumps([e for e in doc if e != entry], indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        elif form == "object":
-            doc["entries"] = [e for e in doc["entries"] if e != entry]
-            out = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        else:
-            out = "".join(json.dumps(e, separators=(",", ":"), ensure_ascii=False) + "\n" for e in entries if e != entry)
+        out = "".join(json.dumps(e, separators=(",", ":"), ensure_ascii=False) + "\n" for e in entries)
     os.makedirs(STATE, exist_ok=True)
     tmp = os.path.join(STATE, ".install-manifest.%d.tmp" % os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -230,12 +330,15 @@ def home_add(args):
     if os.path.exists(vdf):
         with open(vdf, "rb") as f:
             data = f.read()
+    shortcut = {"shortcut": a}
     if blob not in data:
         # Insert before the final two end markers.
         data = data[:-2] + b"\x00" + b"99\x00" + blob + data[-2:]
+        added = record(root, plan(root, acc[0], vdf), shortcut)
         os.makedirs(os.path.dirname(vdf), exist_ok=True)
-        write_vdf(vdf, data)
-    manifest_edit({"shortcut": a}, True)
+        settle(added, write_vdf(vdf, data))
+    else:
+        record(root, [], shortcut)
     print('Added "Bathysphere" to your Steam library (non-Steam shortcut, appid %d).' % a)
     return 0
 
@@ -244,24 +347,28 @@ def home_remove(args):
     if steam_running():
         print(RUNNING, file=sys.stderr)
         return 4
-    root = steam_root()
-    if root is None:
+    roots = steam_roots()
+    if not roots:
         print("no Steam installation found in your home folder", file=sys.stderr)
         return 1
     a = appid()
     blob = b"\x0099\x00" + entry_bytes(a)
     removed = False
-    for acc in accounts(root):
-        vdf = os.path.join(root, "userdata", acc, "config", "shortcuts.vdf")
-        if not os.path.exists(vdf):
-            continue
-        with open(vdf, "rb") as f:
-            data = f.read()
-        if blob in data:
-            write_vdf(vdf, data.replace(blob, b""))
-            removed = True
+    # Every account of every Steam installation (a shortcut made in Flatpak Steam before a
+    # native Steam appeared is still removed).
+    for root in roots:
+        for acc in accounts(root):
+            vdf = os.path.join(root, "userdata", acc, "config", "shortcuts.vdf")
+            if not os.path.exists(vdf):
+                continue
+            with open(vdf, "rb") as f:
+                data = f.read()
+            if blob in data:
+                added = record(root, plan(root, acc, vdf), None)
+                settle(added, write_vdf(vdf, data.replace(blob, b"")))
+                removed = True
     if removed:
-        manifest_edit({"shortcut": a}, False)
+        forget([{"shortcut": a}])
         print('Removed the "Bathysphere" shortcut (appid %d).' % a)
     else:
         print("There is no Bathysphere Home shortcut in your Steam library.")

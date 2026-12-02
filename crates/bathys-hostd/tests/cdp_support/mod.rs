@@ -204,6 +204,12 @@ pub async fn open_tab(port: u16, url: &str) {
 // The test's own DevTools client (another client on the same page, as Decky would be)
 // ---------------------------------------------------------------------------------------------
 
+/// One `Runtime.evaluate` of the driver may take this long (a hung page fails the test instead
+/// of hanging it).
+pub const EVAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// [`Driver::until`] gives up after this.
+pub const UNTIL_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct Driver {
     /// The session.
     pub s: CdpSession,
@@ -216,15 +222,21 @@ impl Driver {
     }
 
     pub async fn eval(&self, expr: &str) -> Value {
-        self.s.evaluate_value(expr).await.unwrap_or_else(|e| panic!("evaluate {expr}: {e}"))
+        match tokio::time::timeout(EVAL_TIMEOUT, self.s.evaluate_value(expr)).await {
+            Ok(r) => r.unwrap_or_else(|e| panic!("evaluate {expr}: {e}")),
+            Err(_) => panic!("evaluate {expr}: no answer within {EVAL_TIMEOUT:?}"),
+        }
     }
 
     pub async fn eval_lossy(&self, expr: &str) -> Option<Value> {
-        self.s.evaluate_value(expr).await.ok()
+        tokio::time::timeout(EVAL_TIMEOUT, self.s.evaluate_value(expr)).await.ok()?.ok()
     }
 
+    /// Poll `expr` until it is neither null nor false, for at most [`UNTIL_TIMEOUT`] in all
+    /// (each evaluation bounded by [`EVAL_TIMEOUT`]).
     pub async fn until(&self, expr: &str, what: &str) -> Value {
-        for _ in 0..200 {
+        let deadline = tokio::time::Instant::now() + UNTIL_TIMEOUT;
+        while tokio::time::Instant::now() < deadline {
             if let Some(v) = self.eval_lossy(expr).await {
                 if !v.is_null() && v != json!(false) {
                     return v;

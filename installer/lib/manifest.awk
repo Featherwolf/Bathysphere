@@ -29,17 +29,19 @@
 # a JSON array of entries, an object with an "entries" array, or one JSON object per line.
 # Empty input is an empty array. Path entries are objects with "path", "file" or "dir"; the
 # Home shortcut entry is {"shortcut": <appid>}. A path entry may carry "removeIf" (a string): the
-# path is removed only when that condition holds (install.sh writes "empty-steam-shortcuts" for a
-# shortcuts.vdf that `bathys home add` creates). Anything that cannot be decoded exactly is an
-# error: invalid UTF-8, a lone surrogate escape, \u0000, duplicate keys, an entry that is not an
-# object, an entry with two path keys or with both a path and a shortcut, a path or "removeIf"
-# that is not a string, a shortcut that is not an integer from 0 to 4294967295. Objects with none
-# of these keys are "unknown" entries: reported, kept, never acted on.
+# path is removed only when that condition holds ("empty-steam-shortcuts" for a shortcuts.vdf
+# that `bathys home add` creates; "unchanged", with "sha256", for the shortcuts backup `bathys
+# home` makes: removed only while the file's SHA-256 is still that one). Anything that cannot be
+# decoded exactly is an error: invalid UTF-8, a lone surrogate escape, \u0000, duplicate keys, an
+# entry that is not an object, an entry with two path keys or with both a path and a shortcut, a
+# path, "removeIf" or "sha256" that is not a string, a shortcut that is not an integer from 0 to
+# 4294967295. Objects with none of these keys are "unknown" entries: reported, kept, never acted
+# on.
 #
 # Output of mode=manifest (single-quoted, safe for eval):
 #   M_FORM=array|object|lines  M_N=<count>
 #   M_K<i>=path|file|dir|shortcut|unknown  M_P<i>=<decoded path>  M_D<i>=<path for display>
-#   M_S<i>=<appid>  M_X<i>=<its "removeIf", or empty>
+#   M_S<i>=<appid>  M_X<i>=<its "removeIf", or empty>  M_H<i>=<its "sha256", or empty>
 # On error: prints nothing on stdout, a reason on stderr, and exits 1.
 
 BEGIN {
@@ -553,6 +555,7 @@ function check_entries(i, n, j, k, npk, v, s) {
 		EP[i] = ""
 		ES[i] = ""
 		EX[i] = ""
+		EH[i] = ""
 		s = 0
 		for (j = 1; j <= CN[n]; j++) {
 			k = KV[n, j]
@@ -571,6 +574,12 @@ function check_entries(i, n, j, k, npk, v, s) {
 					return 0
 				}
 				EX[i] = SVAL[v]
+			} else if (k == "sha256") {
+				if (TY[v] != "str") {
+					MERR = "entry " i ": \"sha256\" is not a string"
+					return 0
+				}
+				EH[i] = SVAL[v]
 			} else if (k == "shortcut") {
 				s = 1
 				if (TY[v] != "num" || RV[v] !~ /^[0-9]+$/ || length(RV[v]) > 10 || (length(RV[v]) == 10 && RV[v] > "4294967295")) {
@@ -652,7 +661,7 @@ function do_manifest(i, home) {
 	home = ENVIRON["HOME"]
 	printf "M_FORM=%s\nM_N=%d\n", FORM, NE
 	for (i = 1; i <= NE; i++) {
-		printf "M_K%d=%s\nM_X%d=%s\n", i, EK[i], i, shq(EX[i])
+		printf "M_K%d=%s\nM_X%d=%s\nM_H%d=%s\n", i, EK[i], i, shq(EX[i]), i, shq(EH[i])
 		if (EK[i] == "shortcut")
 			printf "M_S%d=%s\n", i, ES[i]
 		else if (EK[i] != "unknown")

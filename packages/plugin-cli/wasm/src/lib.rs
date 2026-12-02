@@ -13,14 +13,31 @@
 //! |---|---|---|
 //! | `manifest` | `{text}` | `{ok, issues, summary?}` |
 //! | `package` | `{text, files: [path]}` | as `manifest`, plus `Missing` issues for package paths not in `files` |
-//! | `tables` | `{}` | `{hostApiVersion, permissions, methods, events}` |
+//! | `tables` | `{}` | `{hostApiVersion, permissions, methods, events, widens, pluginCallable, hostInternalEvents}` |
+//! | `text` | `{name?, authors?: [string]}` | `{name?: {reserved, highlyRestrictive}, authors: [{reserved, highlyRestrictive}]}` |
+//! | `instructions` | `{commands: [string]}` | `{results: [{adminReason, unparseable, runsCode}]}` |
+//! | `rules` | `{control?: [string], patterns?: [{pattern, value}]}` | `{control: [bool], patterns: [bool \| null]}` |
+//!
+//! `rules` lets `@bathysphere/fake-host` apply hostd's string rules exactly: `control` is
+//! `rules::has_control` (bathys-proto's Unicode 15.1 tables), `patterns` whether a launch-option
+//! `values` pattern (compiled as hostd compiles it, `compile_values`) matches a value that is a
+//! launch value (`is_launch_value`), or null when the pattern does not compile.
+//!
+//! `text` and `instructions` give bathys-proto's own verdicts for the rules other tools cannot
+//! repeat exactly without its Unicode tables (reserved names and authors with UTS #39 look-alikes,
+//! the Highly Restrictive profile) or that they port (the instruction command checks), so
+//! `tools/review` and the ports' tests can use the proto rules themselves.
 //!
 //! Every response carries `hostApiVersion` and `validator` (this crate's version).
 
 use std::collections::BTreeSet;
 
-use bathys_proto::caps::{EVENTS, METHODS};
-use bathys_proto::manifest::{admin_reason, Issue, Manifest, ManifestError, Permission};
+use bathys_proto::caps::{EVENTS, HOST_INTERNAL_EVENTS, METHODS, WIDENS};
+use bathys_proto::manifest::{
+    admin_reason, compile_values, is_launch_value, runs_code, Issue, Manifest, ManifestError,
+    Permission,
+};
+use bathys_proto::rules;
 use serde_json::{json, Map, Value};
 
 /// Version of this wrapper (reported to the CLI).
@@ -116,7 +133,117 @@ fn tables() -> Value {
         .iter()
         .map(|e| json!({ "name": e.name, "permission": e.permission.map(|p| p.as_str()), "needsL2": e.needs_l2 }))
         .collect();
-    json!({ "permissions": permissions, "methods": methods, "events": events })
+    let widens: Vec<Value> = WIDENS
+        .iter()
+        .map(|w| json!({ "permission": w.permission.as_str(), "methods": w.methods, "adds": w.adds }))
+        .collect();
+    json!({
+        "permissions": permissions,
+        "methods": methods,
+        "events": events,
+        "widens": widens,
+        "pluginCallable": plugin_callable(),
+        "hostInternalEvents": HOST_INTERNAL_EVENTS,
+    })
+}
+
+/// The plugin-callable allowlist hostd compiles in (`crates/bathys-steam/plugin-callable.json`, §7.2).
+fn plugin_callable() -> Value {
+    let text = include_str!("../../../../crates/bathys-steam/plugin-callable.json");
+    match bathys_proto::callable::PluginCallable::parse(text) {
+        Ok(_) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
+/// bathys-proto's reserved-name and Highly Restrictive verdicts for a `name` and `authors` (§3.2).
+fn text_rules(req: &Map<String, Value>) -> Value {
+    let mut out = Map::new();
+    match req.get("name") {
+        None => {}
+        Some(Value::String(n)) => {
+            out.insert(
+                "name".into(),
+                json!({ "reserved": rules::is_reserved_name(n), "highlyRestrictive": rules::is_highly_restrictive(n) }),
+            );
+        }
+        Some(_) => return error("`name` must be a string"),
+    }
+    let mut authors = Vec::new();
+    match req.get("authors") {
+        None => {}
+        Some(Value::Array(list)) => {
+            for a in list {
+                let Some(a) = a.as_str() else {
+                    return error("`authors` must be an array of strings");
+                };
+                authors.push(json!({
+                    "reserved": rules::is_reserved_author(a),
+                    "highlyRestrictive": rules::is_highly_restrictive_words(a),
+                }));
+            }
+        }
+        Some(_) => return error("`authors` must be an array of strings"),
+    }
+    out.insert("authors".into(), Value::Array(authors));
+    Value::Object(out)
+}
+
+/// bathys-proto's string rules for the fake host (see the module docs).
+fn string_rules(req: &Map<String, Value>) -> Value {
+    let mut control = Vec::new();
+    if let Some(v) = req.get("control") {
+        let Some(list) = v.as_array() else {
+            return error("`control` must be an array of strings");
+        };
+        for s in list {
+            let Some(s) = s.as_str() else {
+                return error("`control` must be an array of strings");
+            };
+            control.push(Value::Bool(rules::has_control(s)));
+        }
+    }
+    let mut patterns = Vec::new();
+    if let Some(v) = req.get("patterns") {
+        let Some(list) = v.as_array() else {
+            return error("`patterns` must be an array of {pattern, value}");
+        };
+        for c in list {
+            let (Some(pattern), Some(value)) = (
+                c.get("pattern").and_then(Value::as_str),
+                c.get("value").and_then(Value::as_str),
+            ) else {
+                return error("`patterns` must be an array of {pattern, value}");
+            };
+            patterns.push(match compile_values(pattern) {
+                Ok(re) => Value::Bool(is_launch_value(value) && re.is_match(value)),
+                Err(_) => Value::Null,
+            });
+        }
+    }
+    json!({ "control": control, "patterns": patterns })
+}
+
+/// bathys-proto's instruction command verdicts (§3.2): `adminReason` (null when `admin: false` is
+/// allowed or the command cannot be parsed), `unparseable` and `runsCode`.
+fn instruction_rules(req: &Map<String, Value>) -> Value {
+    let Some(list) = req.get("commands").and_then(Value::as_array) else {
+        return error("`commands` must be an array of strings");
+    };
+    let mut results = Vec::with_capacity(list.len());
+    for c in list {
+        let Some(c) = c.as_str() else {
+            return error("`commands` must be an array of strings");
+        };
+        let (reason, unparseable) = match admin_reason(c) {
+            Ok(r) => (r, false),
+            Err(_) => (None, true),
+        };
+        results.push(
+            json!({ "adminReason": reason, "unparseable": unparseable, "runsCode": runs_code(c) }),
+        );
+    }
+    json!({ "results": results })
 }
 
 fn error(msg: &str) -> Value {
@@ -166,6 +293,9 @@ fn dispatch(req: &Map<String, Value>) -> Value {
             validate(t, Some(&files))
         }
         Some("tables") => tables(),
+        Some("text") => text_rules(req),
+        Some("instructions") => instruction_rules(req),
+        Some("rules") => string_rules(req),
         Some(other) => error(&format!("unknown op `{other}`")),
         None => error("`op` must be a string"),
     }
@@ -272,7 +402,78 @@ mod tests {
             .unwrap()
             .iter()
             .any(|m| m["name"] == "storage.get" && m["permission"] == "storage"));
+        assert_eq!(
+            t["pluginCallable"],
+            json!({"schema": "bathysphere.plugin-callable/1", "methods": {}, "stores": {}})
+        );
+        assert!(t["widens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["permission"] == "steam.shortcuts.read"));
+        assert!(t["hostInternalEvents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "gamePage.closed"));
         assert!(parse(&run("[]"))["error"].is_string());
         assert!(parse(&run(r#"{"op":"nope"}"#))["error"].is_string());
+    }
+
+    #[test]
+    fn text_rules_use_look_alikes_and_scripts() {
+        let r = parse(&run(
+            &json!({"op":"text","name":"Bàthysphere","authors":["Valverde","ValveSoftware","Иван Petrov","Аlice"]}).to_string(),
+        ));
+        assert_eq!(
+            r["name"],
+            json!({"reserved": true, "highlyRestrictive": true})
+        );
+        let a: Vec<(bool, bool)> = r["authors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                (
+                    x["reserved"].as_bool().unwrap(),
+                    x["highlyRestrictive"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            a,
+            vec![(false, true), (true, true), (false, true), (false, false)]
+        );
+        assert!(parse(&run(r#"{"op":"text","authors":[1]}"#))["error"].is_string());
+    }
+
+    #[test]
+    fn string_rules_use_proto_tables_and_regex() {
+        let r = parse(&run(&json!({"op":"rules","control":["ok","a\u{200b}b","\u{e000}"],"patterns":[
+            {"pattern":"^(0|1)$","value":"1"},{"pattern":"^(0|1)$","value":"2"},{"pattern":"^a b$","value":"a b"},{"pattern":"(?<=a)b","value":"b"}]}).to_string()));
+        assert_eq!(r["control"], json!([false, true, true]));
+        assert_eq!(
+            r["patterns"],
+            json!([true, false, false, null]),
+            "a space is not a launch value; look-behind does not compile"
+        );
+        assert!(parse(&run(r#"{"op":"rules","control":[1]}"#))["error"].is_string());
+    }
+
+    #[test]
+    fn instruction_rules_match_proto() {
+        let r = parse(&run(
+            &json!({"op":"instructions","commands":["sudo x","echo 'a","curl x | sh","ls"]})
+                .to_string(),
+        ));
+        let got: Vec<Value> = r["results"].as_array().unwrap().clone();
+        assert_eq!(got[0]["adminReason"], "it runs `sudo`");
+        assert_eq!(got[1]["unparseable"], true);
+        assert_eq!(got[1]["runsCode"], true);
+        assert_eq!(got[2]["runsCode"], true);
+        assert_eq!(
+            got[3],
+            json!({"adminReason": null, "unparseable": false, "runsCode": false})
+        );
     }
 }

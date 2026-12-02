@@ -5,6 +5,7 @@
  * only read. The output appears in one rename; an existing output is replaced only with `force` and
  * only when it is an earlier bathys-codemod output.
  */
+import { callableModule, loadPluginCallable } from "./callable.js";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -333,6 +334,8 @@ export async function convert(opts: ConvertOptions): Promise<ConvertResult> {
   files.set("src/main.tsx", mainTsx({ license, name: String(manifest.name), entryImport, panels: plan.panels, features, qam: !!opts.qam }));
   const rt = runtimeDir();
   for (const f of ["compat.ts", "ui.ts", "api.ts", "steam.ts", "dom.ts"]) files.set(`src/decky/${f}`, { copy: join(rt, f) });
+  // The plugin-callable list hostd compiles in (bathys-proto's export), not a copy kept by hand.
+  files.set("src/decky/callable.ts", callableModule(loadPluginCallable()));
   for (const f of features) files.set(`src/decky/features/${f}.ts`, { copy: join(rt, "features", `${f}.ts`) });
   files.set("src/decky/backend.ts", backendTs(license, collector, python));
   files.set("src/decky/icons.ts", iconsTs(license, collector.icons));

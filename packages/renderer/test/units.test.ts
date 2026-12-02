@@ -6,7 +6,13 @@ import { DashError, fillTemplate, parseDurationSec } from "../src/dash.js";
 import { checkDeliveredTree } from "../src/gate.js";
 import { blockLen, groupBlocks, splitBlock } from "../src/richtext.js";
 import type { Block } from "../src/nodes.js";
-import { adminReason, codeBanners } from "../src/shell.js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ADMIN_WORDS, COMMAND_STRING_PROGRAMS, FLATPAK_SYSTEM_SUBCOMMANDS, MACHINECTL_SHELLS, MAX_COMMAND_NESTING, PIPE_SHELLS, PIPE_WRAPPERS,
+  RESERVED_COMMAND_PREFIXES, SYSTEM_BUS_OPTIONS, SYSTEM_BUS_PROGRAMS, USER_FLAG_PROGRAMS, WRAPPERS, adminReason, codeBanners,
+} from "../src/shell.js";
+import { REPO } from "./paths.js";
 import { charLength, utf8Length } from "../src/text.js";
 import { stepValue } from "../src/views.js";
 
@@ -198,6 +204,28 @@ describe("code banners", () => {
       assert.equal(adminReason(cmd) !== undefined, admin, cmd);
     }
     assert.equal(adminReason("flatpak install -y flathub org.x.App"), "it runs `flatpak install` without `--user`");
-    assert.equal(adminReason("X=su; ${X}do true"), "its command word `${X}do` is built by expansion");
+    assert.equal(adminReason("X=su; ${X}do true"), "it runs `su`", "the part of `X=su` after `=` is an admin word");
+    assert.equal(adminReason("X=s; ${X}udo true"), "its command word `${X}udo` is built by expansion");
+  });
+
+  // The port's tables are bathys-proto's (crates/bathys-proto/src/manifest/instructions.rs), in order.
+  const RS = join(REPO, "crates", "bathys-proto", "src", "manifest", "instructions.rs");
+  test("the tables equal bathys-proto's instructions.rs", { skip: existsSync(RS) ? false : "instructions.rs not present" }, () => {
+    const src = readFileSync(RS, "utf8");
+    const strings = (body: string) => [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`) as string);
+    const list = (name: string) => {
+      const m = new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`).exec(src);
+      assert.ok(m, name);
+      return strings(m[1]!);
+    };
+    const tables: Record<string, readonly string[]> = {
+      ADMIN_WORDS, FLATPAK_SYSTEM_SUBCOMMANDS, USER_FLAG_PROGRAMS, SYSTEM_BUS_PROGRAMS, SYSTEM_BUS_OPTIONS, MACHINECTL_SHELLS, PIPE_SHELLS,
+      RESERVED_COMMAND_PREFIXES, COMMAND_STRING_PROGRAMS, PIPE_WRAPPERS,
+    };
+    for (const [name, value] of Object.entries(tables)) assert.deepEqual([...value], list(name), name);
+    assert.equal(MAX_COMMAND_NESTING, Number(/MAX_COMMAND_NESTING: usize = (\d+);/.exec(src)![1]));
+    const body = /pub const WRAPPERS: &\[Wrapper\] = &\[([\s\S]*?)\n\];/.exec(src)![1]!;
+    const rows = [...body.matchAll(/wrapper\(\s*"([^"]+)",\s*&\[([\s\S]*?)\],\s*(\d+),?\s*\)/g)].map((m) => ({ name: m[1]!, argOptions: strings(m[2]!), operands: Number(m[3]) }));
+    assert.deepEqual(WRAPPERS.map((w) => ({ name: w.name, argOptions: [...w.argOptions], operands: w.operands })), rows);
   });
 });

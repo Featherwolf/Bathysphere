@@ -1,34 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The plugin-callable allowlist of SPEC §7.2 (what `steam.call` and `steam.store.get` accept) and the
-// never-list by name (bathys-proto crates/bathys-proto/src/callable.rs). The allowlist is read from
-// packages/shim/src/plugin-callable.json when the repository is around (BATHYS_PLUGIN_CALLABLE
-// overrides the path), else the copy below is used; test/callable.test.ts keeps the copy equal to
-// the file and the never-list equal to packages/shim/src/never-list.json and host-internal.json.
+// never-list by name (bathys-proto crates/bathys-proto/src/callable.rs). The allowlist is the one
+// hostd compiles in, crates/bathys-steam/plugin-callable.json: it is read from that file when the
+// repository is around (BATHYS_PLUGIN_CALLABLE overrides the path), else from bathys-proto's wasm
+// (`tables`, the same file compiled in), else the copy below is used (v1.1 ships an empty list, so
+// every steam.call and steam.store.get answers EPERM). test/spec-tables.test.ts keeps the copy
+// equal to the file and the never-list equal to packages/shim/src/never-list.json.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findProtoWasm, protoTables } from "./proto-wasm.js";
 
 export interface CallableAllowlist {
   methods: Record<string, { permission: string }>;
   stores: Record<string, Record<string, { permission: string }>>;
 }
 
-/** The v1.1 allowlist (packages/shim/src/plugin-callable.json, schema bathysphere.plugin-callable/1). */
-export const BUILTIN_CALLABLE: CallableAllowlist = {
-  methods: {
-    "Apps.GetMyAchievementsForApp": { permission: "steam.apps.read" },
-    "Apps.GetPlaytime": { permission: "steam.apps.read" },
-    "Apps.GetSoundtrackDetails": { permission: "steam.apps.read" },
-    "Settings.GetCurrentLanguage": { permission: "steam.apps.read" },
-    "System.GetOSType": { permission: "system.info" },
-    "System.GetSystemInfo": { permission: "system.info" },
-    "UI.GetUIMode": { permission: "steam.apps.read" },
-  },
-  stores: {
-    SteamUIStore: { m_runningAppIDs: { permission: "steam.apps.read" }, m_mainInstanceUIMode: { permission: "steam.apps.read" } },
-  },
-};
+/** The v1.1 allowlist (crates/bathys-steam/plugin-callable.json, schema bathysphere.plugin-callable/1): empty (D-PLUGIN-CALLABLE). */
+export const BUILTIN_CALLABLE: CallableAllowlist = { methods: {}, stores: {} };
 
 export const NEVER_WORDS = ["Secret", "Token", "Password", "Credential", "SteamGuard", "Cookie", "AuthSession", "AccountName", "Login", "Email", "Phone", "Wallet", "Payment", "Purchase", "Machine"];
 export const NEVER_NAMESPACES = ["Console", "Auth", "Messaging", "WebChat", "Parental"];
@@ -48,41 +38,65 @@ export const NEVER_STORE = "securitystore";
 export const READ_PREFIXES = ["Get", "Is", "Has", "BIs", "BHas", "BCan"];
 export const HOST_INTERNAL_METHODS = [
   "Apps.SetAppLaunchOptions", "Apps.RegisterForAppDetails", "GameSessions.RegisterForAppLifetimeNotifications",
-  "System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend",
+  "User.RegisterForPrepareForSystemSuspendProgress", "User.RegisterForResumeSuspendedGamesProgress",
 ];
-export const HOST_INTERNAL_STORES = ["g_PopupManager"];
+/** callable.rs HOST_INTERNAL_STORES: store members the shim reads only for hostd (a member, or a path below one). */
+export const HOST_INTERNAL_STORES: Readonly<Record<string, readonly string[]>> = {
+  g_PopupManager: ["GetPopups", "GetName", "window.location", "window.navigation"],
+  SteamUIStore: ["MainRunningAppID", "m_runningAppIDs"],
+};
+
+/** callable.rs `is_host_internal_member`. */
+export function isHostInternalMember(store: string, p: string): boolean {
+  return (HOST_INTERNAL_STORES[store] ?? []).some((m) => p === m || (p.startsWith(m) && p[m.length] === "."));
+}
 
 let cached: { file: string | null; list: CallableAllowlist } | null = null;
 
-/** The allowlist: from the repository's JSON file when found (read-only), else the built-in copy. */
+type RawAllowlist = { schema?: string; methods?: Record<string, { permission?: string }>; stores?: Record<string, Record<string, { permission?: string }>> };
+
+function fromRaw(j: RawAllowlist | null | undefined): CallableAllowlist | null {
+  if (!j || j.schema !== "bathysphere.plugin-callable/1") return null;
+  const methods: CallableAllowlist["methods"] = {};
+  for (const [k, v] of Object.entries(j.methods ?? {})) if (typeof v?.permission === "string") methods[k] = { permission: v.permission };
+  const stores: CallableAllowlist["stores"] = {};
+  for (const [s, members] of Object.entries(j.stores ?? {})) {
+    stores[s] = {};
+    for (const [k, v] of Object.entries(members ?? {})) if (typeof v?.permission === "string") stores[s]![k] = { permission: v.permission };
+  }
+  return { methods, stores };
+}
+
+/**
+ * The allowlist: from crates/bathys-steam/plugin-callable.json when found (read-only), else from
+ * bathys-proto's wasm (the list hostd compiles in), else the built-in copy.
+ */
 export function callableAllowlist(env: NodeJS.ProcessEnv = process.env): CallableAllowlist {
   const file = findCallableFile(env);
   if (cached && cached.file === file) return cached.list;
-  let list = BUILTIN_CALLABLE;
+  let list: CallableAllowlist | null = null;
   if (file) {
     try {
-      const j = JSON.parse(fs.readFileSync(file, "utf8")) as { schema?: string; methods?: Record<string, { permission?: string }>; stores?: Record<string, Record<string, { permission?: string }>> };
-      if (j.schema === "bathysphere.plugin-callable/1") {
-        const methods: CallableAllowlist["methods"] = {};
-        for (const [k, v] of Object.entries(j.methods ?? {})) if (typeof v?.permission === "string") methods[k] = { permission: v.permission };
-        const stores: CallableAllowlist["stores"] = {};
-        for (const [s, members] of Object.entries(j.stores ?? {})) {
-          stores[s] = {};
-          for (const [k, v] of Object.entries(members ?? {})) if (typeof v?.permission === "string") stores[s]![k] = { permission: v.permission };
-        }
-        list = { methods, stores };
-      }
-    } catch { /* unreadable: keep the built-in copy */ }
+      list = fromRaw(JSON.parse(fs.readFileSync(file, "utf8")) as RawAllowlist);
+    } catch { /* unreadable: try the wasm, then the built-in copy */ }
   }
-  cached = { file, list };
-  return list;
+  if (!list) {
+    const wasm = findProtoWasm(env);
+    if (wasm) {
+      try {
+        list = fromRaw(protoTables(wasm).pluginCallable as RawAllowlist | null | undefined);
+      } catch { /* an older or broken module: the built-in copy */ }
+    }
+  }
+  cached = { file, list: list ?? BUILTIN_CALLABLE };
+  return cached.list;
 }
 
 function findCallableFile(env: NodeJS.ProcessEnv): string | null {
   if (env.BATHYS_PLUGIN_CALLABLE) return env.BATHYS_PLUGIN_CALLABLE;
   let dir = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i++) {
-    const cand = path.join(dir, "packages", "shim", "src", "plugin-callable.json");
+    const cand = path.join(dir, "crates", "bathys-steam", "plugin-callable.json");
     if (fs.existsSync(cand)) return cand;
     const parent = path.dirname(dir);
     if (parent === dir) break;
@@ -124,7 +138,7 @@ export function neverCallable(method: string): { severity: "high" | "medium"; wh
 /** Why a `steam.store.get` store/path can never be read, or null (callable.rs `member_never`, plus the path syntax). */
 export function neverStoreRead(store: string, p: string): string | null {
   if (store === NEVER_STORE) return "the security store is never readable";
-  if (HOST_INTERNAL_STORES.includes(store)) return "a store the shim reads only for hostd";
+  if (isHostInternalMember(store, p)) return "a store member the shim reads only for hostd";
   const sw = NEVER_WORDS.find((x) => containsCi(store, x));
   if (sw) return `store "${store}" is named like credential or account data ("${sw}")`;
   for (const seg of p.split(".")) {

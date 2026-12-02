@@ -25,13 +25,19 @@ const NEVER_METHODS = [
 ];
 const NEVER_METHOD_PREFIXES = ["Apps.SetShortcut", "RemotePlay.Install"];
 const SYSTEM_POWER_WORDS = ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"];
-const HOST_INTERNAL_METHODS = [
+/** `bathys_proto::callable::HOST_INTERNAL_METHODS`: the shim uses them for hostd; plugins cannot name them. */
+export const HOST_INTERNAL_METHODS: readonly string[] = [
   "Apps.SetAppLaunchOptions",
   "Apps.RegisterForAppDetails",
   "GameSessions.RegisterForAppLifetimeNotifications",
-  "System.RegisterForOnSuspendRequest",
-  "System.RegisterForOnResumeFromSuspend",
+  "User.RegisterForPrepareForSystemSuspendProgress",
+  "User.RegisterForResumeSuspendedGamesProgress",
 ];
+/** `bathys_proto::callable::HOST_INTERNAL_STORES`: the store members the shim reads for hostd. */
+export const HOST_INTERNAL_STORES: Readonly<Record<string, readonly string[]>> = {
+  g_PopupManager: ["GetPopups", "GetName", "window.location", "window.navigation"],
+  SteamUIStore: ["MainRunningAppID", "m_runningAppIDs"],
+};
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
 const containsCi = (hay: string, needle: string): boolean => hay.toLowerCase().includes(needle.toLowerCase());
@@ -86,10 +92,17 @@ export function keyNever(name: string): string | undefined {
   return containsCi(name, "LaunchOption") ? "launch options are read only by the host" : undefined;
 }
 
+/** Is `path` of `store` a host-internal member (one of `HOST_INTERNAL_STORES`, or a path below one)? */
+export function isHostInternalMember(store: string, path: string): boolean {
+  const members = Object.hasOwn(HOST_INTERNAL_STORES, store) ? HOST_INTERNAL_STORES[store]! : [];
+  return members.some((m) => path === m || path.startsWith(m + "."));
+}
+
 export function memberNever(store: string, path: string): string | undefined {
   if (store === "securitystore") return "`securitystore` is never listed";
   const w = neverWord(store);
   if (w) return `names containing \`${w}\` are never callable`;
+  if (isHostInternalMember(store, path)) return "host-internal; plugins cannot name it";
   for (const seg of path.split(".")) {
     const r = keyNever(seg);
     if (r) return r;

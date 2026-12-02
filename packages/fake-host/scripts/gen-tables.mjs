@@ -30,6 +30,7 @@ const pick = {
   changeReasons: t.changeReasons,
   chargeBehaviours: t.chargeBehaviours,
   fanModes: t.fanModes,
+  fanReadOnlyModes: t.fanReadOnlyModes,
   fanReverts: t.fanReverts,
   powerConflictIds: t.powerConflictIds,
   launchVars: t.launchVars.vars,

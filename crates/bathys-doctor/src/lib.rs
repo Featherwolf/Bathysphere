@@ -6,8 +6,9 @@
 //!   `oxp_ec`, file modes and groups, power-profiles-daemon, the Hw1 provider,
 //!   thermald/tuned/intel_lpmd).
 //! - [`binaries`]: the kit v1 probes that need Bathysphere's binaries: the sandbox escape
-//!   selftest under a per-run token, runtime cold start and memory, CDP reachability (only while
-//!   L2 is on), gamescope's atoms and action binding, the Home shortcut, the install, hostd.
+//!   selftest under a per-run token, runtime cold start and memory, the plugin scope's
+//!   `MemoryMax`, image decode time in the media worker, CDP reachability (only while L2 is on),
+//!   gamescope's atoms and action binding, the Home shortcut, the install, hostd.
 //! - [`checklist`]: the shipped `bathys-tester-checklist/1` and its guided manual steps.
 //! - [`results`]: checklist results from the above.
 //! - [`redact`]: kit v0's privacy pass over every file of the archive; then [`privacy_problems`]
@@ -168,11 +169,30 @@ pub fn random_hex(n: usize) -> String {
     hex::encode(b)
 }
 
-/// The kit commit, from `BATHYS_COMMIT` at build time (lowercase hex), else `null`.
+/// `kit.commit`: the first 12 hex digits of `BATHYS_COMMIT` at build time (installer/release
+/// passes exactly those), else `null`.
 pub fn kit_commit() -> Option<String> {
-    option_env!("BATHYS_COMMIT")
-        .filter(|c| (7..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-        .map(str::to_owned)
+    commit_id(option_env!("BATHYS_COMMIT"))
+}
+
+/// Hex digits of `kit.commit` (the form installer/release writes).
+pub const KIT_COMMIT_LEN: usize = 12;
+
+/// `kit.commit` for a build's commit id (7 to 40 lowercase hex digits): its first
+/// [`KIT_COMMIT_LEN`] digits; anything else gives `None`.
+pub fn commit_id(raw: Option<&str>) -> Option<String> {
+    raw.filter(|c| (7..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .map(|c| c[..c.len().min(KIT_COMMIT_LEN)].to_owned())
+}
+
+/// Redact `report.json`. `kit.commit` is kept as built: it is only hex digits (the report's own
+/// rules check that), and the `[hex]` rule would take a long one for a secret and break the report.
+fn redact_report(red: &mut redact::Redactor, rv: &mut Value) {
+    let commit = rv.pointer("/kit/commit").cloned();
+    red.json(rv);
+    if let (Some(c), Some(slot)) = (commit, rv.pointer_mut("/kit/commit")) {
+        *slot = c;
+    }
 }
 
 /// Run the probes of `opts.profile`.
@@ -182,7 +202,8 @@ pub fn collect(cfg: &DoctorConfig, opts: &RunOptions) -> Result<Collected, Docto
     }
     let checklist = checklist::checklist();
     if !checklist.profiles.contains_key(&opts.profile) {
-        return Err(DoctorError::Usage(format!("unknown profile `{}` (v0, v1 or v2)", opts.profile)));
+        let known: Vec<&str> = checklist.profiles.keys().map(String::as_str).collect();
+        return Err(DoctorError::Usage(format!("unknown profile `{}` ({})", opts.profile, known.join(", "))));
     }
     let consent = checklist.resolve_consent(&opts.consent).map_err(|e| DoctorError::Usage(e.message))?;
     if let Some(ids) = &opts.ids {
@@ -242,6 +263,14 @@ pub fn collect(cfg: &DoctorConfig, opts: &RunOptions) -> Result<Collected, Docto
         measurements.extend(m);
         record("coldStart", p, &mut log);
     }
+    if wants("HS8") && b.sandbox {
+        record("memoryMax", binaries::memory_max(b), &mut log);
+    }
+    if wants("HS9") && b.sandbox {
+        let (p, m) = binaries::media_timing(b);
+        measurements.extend(m);
+        record("mediaTiming", p, &mut log);
+    }
     if wants("L0-5") || wants("L1-5") {
         record("gamescope", binaries::gamescope(b, &cfg.env, &facts, include_games), &mut log);
     }
@@ -250,6 +279,9 @@ pub fn collect(cfg: &DoctorConfig, opts: &RunOptions) -> Result<Collected, Docto
     }
     if wants("L2-1") {
         record("cdp", binaries::cdp(b, &facts), &mut log);
+    }
+    if wants("SO5") {
+        record("homeMemory", binaries::home_memory(&cfg.env), &mut log);
     }
     let inputs = results::Inputs { facts: &facts, probes: &probes, consent: &consent };
     let results: Vec<ReportResult> = items.iter().filter_map(|i| results::result_for(i, &inputs, "r1")).collect();
@@ -274,22 +306,9 @@ pub fn collect(cfg: &DoctorConfig, opts: &RunOptions) -> Result<Collected, Docto
 }
 
 /// Privacy findings in a report-like JSON document: bathys-proto's
-/// [`bathys_proto::doctor::privacy_issues`], except that a dotted number under a version key
-/// (gamescope `3.16.30.2`, a package `1.0.0.85-1`, the kernel) is not an IP address.
+/// [`bathys_proto::doctor::privacy_issues`] (§10.1), unchanged.
 pub fn privacy_problems(v: &Value, include_game_names: bool) -> Vec<String> {
     bathys_proto::doctor::privacy_issues(v, include_game_names)
-        .into_iter()
-        .filter(|p| {
-            if !p.contains("contains IP address") {
-                return true;
-            }
-            let path = p.split(": ").next().unwrap_or("").to_ascii_lowercase();
-            !(path.contains("version")
-                || path.contains(".packages")
-                || path.contains("kernel")
-                || path.contains("clientbuild"))
-        })
-        .collect()
 }
 
 impl Collected {
@@ -385,7 +404,7 @@ impl Collected {
             measurements,
         };
         let mut rv = serde_json::to_value(&report).map_err(|e| DoctorError::Invalid(vec![e.to_string()]))?;
-        red.json(&mut rv);
+        redact_report(&mut red, &mut rv);
         let report: DoctorReport =
             serde_json::from_value(rv.clone()).map_err(|e| DoctorError::Invalid(vec![e.to_string()]))?;
         let issues = report.issues();
@@ -566,10 +585,50 @@ mod tests {
     }
 
     #[test]
+    fn kit_commit_survives_the_privacy_pass() {
+        let full = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(commit_id(Some(full)).as_deref(), Some("0123456789ab"));
+        assert_eq!(commit_id(Some("0123456789ab")).as_deref(), Some("0123456789ab"));
+        assert_eq!(commit_id(Some("abc1234")).as_deref(), Some("abc1234"));
+        for bad in ["ABCDEF1234", "abc12", "0123456789abcdef0123456789abcdef012345678", "g123456789", ""] {
+            assert_eq!(commit_id(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(commit_id(None), None);
+        if let Some(c) = kit_commit() {
+            assert!(c.len() <= KIT_COMMIT_LEN);
+        }
+        // Even a full commit id (32+ hex digits, which the [hex] rule replaces elsewhere) stays a
+        // valid kit.commit, so `bathys doctor --report` still writes a report.
+        let mut rv = json!({
+            "schema": REPORT_SCHEMA, "kit": {"version": "0.1.0-tester", "commit": full},
+            "tester": {"profile": "v1", "alias": "T-1"}, "consent": {},
+            "device": {"dmi": {"vendor": null, "product": null, "board": null}, "os": {"id": null, "versionId": null, "buildId": null, "variantId": null},
+                       "kernel": "", "packages": {}, "steam": {"clientBuild": null, "bundler": null}, "decky": false, "display": {"width": null, "height": null}},
+            "runs": [{"id": "r1", "mode": "desktop"}],
+            "results": [{"id": "K0", "run": "r1", "status": "pass", "expected": "", "observed": full, "data": {}, "ms": 0}],
+            "answers": [], "measurements": []
+        });
+        redact_report(&mut redact::Redactor::with_words(&[]), &mut rv);
+        assert_eq!(rv["kit"]["commit"], full);
+        assert_eq!(rv["results"][0]["observed"], "[hex]", "only kit.commit is kept");
+        let report: DoctorReport = serde_json::from_value(rv.clone()).unwrap();
+        assert_eq!(report.issues(), Vec::<String>::new());
+        assert_eq!(privacy_problems(&rv, false), Vec::<String>::new());
+    }
+
+    #[test]
     fn version_numbers_are_not_addresses() {
-        let v = json!({"device": {"packages": {"gamescope": "3.16.30.2-2"}}, "results": [{"data": {"gamescopeVersion": "3.16.30.2", "note": "seen 10.1.2.3"}}]});
+        // Versions where §10.1 says they are versions; the private ranges never.
+        let v = json!({"device": {"packages": {"gamescope": "3.16.30.2-2"}, "kernel": "6.1.2.3"}, "gamescope": {"version": "3.16.30.2"}, "results": [{"data": {"note": "seen 10.1.2.3"}}]});
         let p = privacy_problems(&v, false);
         assert_eq!(p.len(), 1, "{p:?}");
         assert!(p[0].contains("10.1.2.3"));
+        // No key filter of the doctor's own hides an address any more.
+        let v = json!({"version": "192.168.1.20", "gamescopeVersion": "10.0.0.7", "kernelHost": "172.16.4.4", "device": {"packages": {"x": "192.168.0.9"}}, "clientBuild": "8.8.4.4"});
+        let p = privacy_problems(&v, false);
+        assert_eq!(p.len(), 4, "{p:?}");
+        for ip in ["192.168.1.20", "10.0.0.7", "172.16.4.4", "192.168.0.9"] {
+            assert!(p.iter().any(|x| x.ends_with(ip)), "{ip} in {p:?}");
+        }
     }
 }

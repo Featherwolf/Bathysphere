@@ -1,8 +1,0 @@
-{
-  "$comment": "SPDX-License-Identifier: MIT. Variants of the bathys-plugin template: the directories copied, in order, for `bathys-plugin create --template <variant>`.",
-  "variants": {
-    "panel": ["common", "panel"],
-    "game-page": ["common", "game-page"],
-    "hardware": ["common", "hardware"]
-  }
-}

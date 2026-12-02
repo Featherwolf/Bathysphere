@@ -209,9 +209,8 @@ fn op_params() {
     assert!(close(json!({"plugin": NOTES, "surface": "panel", "id": "x"})).is_err(), "inst required");
     assert!(close(json!({"plugin": NOTES, "surface": "modal", "id": "m:1"})).is_ok());
     assert!(close(json!({"plugin": NOTES, "surface": "modal", "id": "m:1", "inst": 1})).is_err(), "modals take no inst");
-    let ev = |value: Value| {
-        n("ui.event", &json!({"plugin": NOTES, "surface": "panel", "id": "x", "inst": 1, "handler": "h:1", "value": value}))
-    };
+    let ev =
+        |value: Value| n("ui.event", &json!({"plugin": NOTES, "surface": "panel", "id": "x", "inst": 1, "handler": "h:1", "value": value}));
     assert!(ev(json!(true)).is_ok() && ev(json!(2)).is_ok() && ev(json!("s")).is_ok());
     assert!(ev(json!({})).is_err() && ev(json!([1])).is_err() && ev(Value::Null).is_err());
     let dialog = "0123456789abcdef0123456789abcdef";
@@ -298,7 +297,8 @@ fn pushes() {
     assert!(p("doctor.progress", json!({"runId": "r1", "id": "K1", "status": "pass"})).is_ok());
     assert!(p("doctor.progress", json!({"runId": "r1", "id": "K1", "status": "ok"})).is_err());
     assert!(p("hardware.changed", json!({"knob": "fan"})).is_ok() && p("hardware.changed", json!({"knob": "rgb"})).is_err());
-    let hw = json!({"dialogId": id, "plugin": NOTES, "pluginName": "Notes", "kind": "hardware", "title": "Fan", "body": "x", "knob": "fan"});
+    let hw =
+        json!({"dialogId": id, "plugin": NOTES, "pluginName": "Notes", "kind": "hardware", "title": "Fan", "body": "x", "knob": "fan"});
     assert!(p("dialog.open", hw.clone()).is_ok());
     let mut no_knob = hw.clone();
     no_knob.as_object_mut().unwrap().remove("knob");
@@ -435,7 +435,11 @@ fn consent_request_from_manifest() {
         .to_string(),
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let c = ConsentRequest::new(&m, ConsentContext { consent_id: "c1".into(), ..ConsentContext::default() }, &crate::manifest::MediaGroups::builtin());
+    let c = ConsentRequest::new(
+        &m,
+        ConsentContext { consent_id: "c1".into(), ..ConsentContext::default() },
+        &crate::manifest::MediaGroups::builtin(),
+    );
     let v = serde_json::to_value(&c).unwrap();
     assert_eq!(v["network"][1], json!({"host": "cdn.example.com", "reason": "Pictures", "when": "pics"}));
     assert_eq!(v["network"][0], json!({"host": "api.example.com"}));

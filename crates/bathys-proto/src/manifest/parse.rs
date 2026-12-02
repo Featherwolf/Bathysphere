@@ -101,8 +101,7 @@ fn below_denied(path: &str, denied: &str, case_insensitive: bool) -> bool {
 }
 
 /// Substrings of an `envRead` name that refuse it.
-const ENV_SECRET_SUBSTRINGS: &[&str] =
-    &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "COOKIE", "CREDENTIAL", "PRIVATE", "APIKEY", "AUTH"];
+const ENV_SECRET_SUBSTRINGS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "COOKIE", "CREDENTIAL", "PRIVATE", "APIKEY", "AUTH"];
 /// `_`-separated parts of an `envRead` name that refuse it.
 const ENV_SECRET_PARTS: &[&str] = &["KEY", "KEYS", "PASS", "PWD", "PIN", "OTP", "SESSION", "SID", "DSN", "CERT", "PROXY"];
 /// `envRead` names refused outright.
@@ -310,10 +309,7 @@ impl std::error::Error for ManifestError {}
 fn secret_segment(seg: &str) -> bool {
     let s = seg.to_ascii_lowercase();
     let b = s.as_bytes();
-    if ["token", "secret", "passw", "credential", "cookie", "auth", "session", "wallet", "keyring"]
-        .iter()
-        .any(|w| s.contains(w))
-    {
+    if ["token", "secret", "passw", "credential", "cookie", "auth", "session", "wallet", "keyring"].iter().any(|w| s.contains(w)) {
         return true;
     }
     if s.ends_with(".pem") || s.ends_with(".key") {
@@ -457,15 +453,17 @@ pub fn check_user_unit(u: &str) -> Result<(), (IssueKind, String)> {
     if ok {
         Ok(())
     } else {
-        Err((IssueKind::Pattern, "must be a unit name like `foo.service` (^[A-Za-z0-9:_.@-]{1,240}\\.(service|socket|timer|path|target|mount)$)".into()))
+        Err((
+            IssueKind::Pattern,
+            "must be a unit name like `foo.service` (^[A-Za-z0-9:_.@-]{1,240}\\.(service|socket|timer|path|target|mount)$)".into(),
+        ))
     }
 }
 
 /// `launchOptions.args[].value`: `^-[A-Za-z0-9_.=-]{1,32}$`.
 fn is_launch_arg(s: &str) -> bool {
-    s.strip_prefix('-').is_some_and(|r| {
-        !r.is_empty() && r.len() <= 32 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.=-".contains(&b))
-    })
+    s.strip_prefix('-')
+        .is_some_and(|r| !r.is_empty() && r.len() <= 32 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.=-".contains(&b)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -699,6 +697,7 @@ fn json_type(v: &Value) -> &'static str {
 /// Why a `name` or author that mixes scripts is refused (UTS #39 Highly Restrictive, §3.2).
 const MIXED_SCRIPTS: &str =
     "mixes scripts: use one script (with Latin, Han, kana, Hangul or Bopomofo only in the CJK combinations of UTS #39's Highly Restrictive profile)";
+const MIXED_SCRIPTS_IN_A_WORD: &str = "a word mixes scripts: use one script per word (with Latin, Han, kana, Hangul or Bopomofo only in the CJK combinations of UTS #39's Highly Restrictive profile)";
 
 pub(super) fn parse_str(json: &str, rules: &Validation<'_>) -> Result<Manifest, ManifestError> {
     let syntax = |e: serde_json::Error| ManifestError {
@@ -743,11 +742,9 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         let p = root.key("manifestVersion");
         match mv.as_f64() {
             Some(n) if mv.is_number() && n == f64::from(MANIFEST_VERSION) => {}
-            Some(_) if mv.is_number() => c.push(
-                &p,
-                IssueKind::Enum,
-                format!("unsupported manifestVersion {mv}; this host reads version {MANIFEST_VERSION}"),
-            ),
+            Some(_) if mv.is_number() => {
+                c.push(&p, IssueKind::Enum, format!("unsupported manifestVersion {mv}; this host reads version {MANIFEST_VERSION}"))
+            }
             _ => c.type_error(&p, "the number 1", mv),
         }
     }
@@ -824,14 +821,14 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
             for (i, item) in items.iter().enumerate() {
                 let ip = p.index(i);
                 if let Some(a) = c.text(&ip, item, 1, MAX_NAME_CHARS) {
-                    if rules::is_reserved_name(&a) {
+                    if rules::is_reserved_author(&a) {
                         c.push(
                             &ip,
                             IssueKind::Forbidden,
-                            "authors containing `Bathysphere` or `Valve`, or equal to `Steam` (look-alikes included), are reserved",
+                            "authors containing `Bathysphere` or the word `Valve`, or equal to `Steam` (look-alikes included), are reserved",
                         );
-                    } else if !rules::is_highly_restrictive(&a) {
-                        c.push(&ip, IssueKind::Forbidden, MIXED_SCRIPTS);
+                    } else if !rules::is_highly_restrictive_words(&a) {
+                        c.push(&ip, IssueKind::Forbidden, MIXED_SCRIPTS_IN_A_WORD);
                     } else {
                         authors.push(a);
                     }

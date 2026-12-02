@@ -372,5 +372,5 @@ test("a wrong boot object or a build mismatch fails the resolver (and nothing mo
   // started without the shim's port (not through its handler): inert, nothing sent
   const src = (await import("./hostd")).L3;
   const r = await host.cdp.send("Runtime.evaluate", { expression: `(${src})(null, {})`, returnByValue: true });
-  assert.equal((r.result as { value?: unknown }).value, "inert: no port");
+  assert.deepEqual((r.result as { value?: unknown }).value, { status: "inert: no port", pack: null });
 });

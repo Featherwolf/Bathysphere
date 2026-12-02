@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The overlay window and its chord (§4 "Overlay", §8.3, §8.4). Owner: M4.
 //!
-//! - **Process**: hostd starts `bathys-overlay --mode overlay` only when asked (`overlay.*`
-//!   ops, a bound chord) and only inside a gamescope session (`DISPLAY` or
-//!   `GAMESCOPE_WAYLAND_DISPLAY` known from `gamescope-environment`; else `ENOTSUP`). The child
-//!   gets an empty environment plus the user-session variables it needs to find hostd
-//!   ([`PASSED_VARS`]) and the three gamescope variables, nothing else (§2). After first use it
-//!   stays running hidden for a fast re-open; it is stopped with hostd.
+//! - **Process**: hostd starts `bathys-overlay --mode overlay --overlay-slot <slot>` only when
+//!   asked (`overlay.*` ops, a bound chord) and only inside a gamescope session (`DISPLAY` or
+//!   `GAMESCOPE_WAYLAND_DISPLAY` known from `gamescope-environment`; else `ENOTSUP`). The slot
+//!   is `steam` (`STEAM_OVERLAY`) unless the gamescope probe says that slot cannot take the
+//!   overlay, then `external` ([`slot_for`]). The child gets an empty environment plus the
+//!   user-session variables it needs to find hostd ([`PASSED_VARS`]) and the three gamescope
+//!   variables, nothing else (§2). After first use it stays running hidden for a fast re-open;
+//!   hostd stops it when it stops, and the overlay exits by itself 2 s after it loses hostd
+//!   (a crashed hostd included).
 //! - **Visibility**: hostd owns the shown/hidden state and pushes `overlay.visibility {shown}`
 //!   to every client (the overlay maps or unmaps its window); an overlay connection that says
 //!   `hello` gets the current state at once. Showing and hiding also emit the §5.2
@@ -52,6 +55,43 @@ pub const PASSED_VARS: &[&str] = &[
     "BATHYS_PREFIX",
 ];
 
+/// The gamescope slot the overlay window takes (`--overlay-slot`, §8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverlaySlot {
+    /// `STEAM_OVERLAY`, the interactive slot.
+    #[default]
+    Steam,
+    /// `GAMESCOPE_EXTERNAL_OVERLAY`, the display-only fallback.
+    External,
+}
+
+impl OverlaySlot {
+    /// The `--overlay-slot` value.
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            OverlaySlot::Steam => "steam",
+            OverlaySlot::External => "external",
+        }
+    }
+}
+
+/// The overlay's slot for a gamescope build and root width (§8.3 "fallback per probe").
+/// gamescope gives the interactive `STEAM_OVERLAY` slot to a window that is full root width or
+/// carries `STEAM_INPUT_FOCUS` since 3.16.30.2; older builds only to one wider than 1,200 px.
+/// So only an older build (version known) on a root at most 1,200 px wide (known) cannot take
+/// the full-width overlay there, and gets the external slot. Unknown means `steam`.
+pub fn slot_for(
+    version: Option<bathys_system::gamescope::version::GamescopeVersion>,
+    root_width: Option<u16>,
+) -> OverlaySlot {
+    let old = version.is_some_and(|v| v < bathys_system::gamescope::version::STEAMOS_3_9);
+    if old && root_width.is_some_and(|w| w <= 1200) {
+        OverlaySlot::External
+    } else {
+        OverlaySlot::Steam
+    }
+}
+
 /// A running overlay process.
 pub trait OverlayProcess: Send + fmt::Debug {
     /// Still running?
@@ -77,8 +117,8 @@ impl fmt::Debug for ChordBinding {
 /// The device-only side of the overlay.
 #[async_trait]
 pub trait OverlayBackend: Send + Sync + fmt::Debug {
-    /// Start `bathys-overlay --mode overlay` with exactly `env`.
-    fn spawn(&self, env: Vec<(OsString, OsString)>) -> std::io::Result<Box<dyn OverlayProcess>>;
+    /// Start `bathys-overlay --mode overlay --overlay-slot <slot>` with exactly `env`.
+    fn spawn(&self, env: Vec<(OsString, OsString)>, slot: OverlaySlot) -> std::io::Result<Box<dyn OverlayProcess>>;
 
     /// Bind `chord` (already valid per §8.4) in the gamescope session described by `env`.
     async fn bind_chord(&self, env: &[(&'static str, String)], chord: &str) -> Result<ChordBinding, String>;
@@ -86,6 +126,9 @@ pub trait OverlayBackend: Send + Sync + fmt::Debug {
     /// Does gamescope offer `gamescope_action_binding` in this session
     /// (`health.gamescope.actionBinding`)?
     async fn action_binding(&self, env: &[(&'static str, String)]) -> bool;
+
+    /// The overlay slot for this session ([`slot_for`] over the gamescope probe).
+    async fn slot(&self, env: &[(&'static str, String)]) -> OverlaySlot;
 }
 
 /// The real overlay: `$prefix/bin/bathys-overlay` and gamescope's action binding through
@@ -123,9 +166,9 @@ fn session_of(env: &[(&'static str, String)]) -> Option<bathys_system::gamescope
 
 #[async_trait]
 impl OverlayBackend for SystemOverlay {
-    fn spawn(&self, env: Vec<(OsString, OsString)>) -> std::io::Result<Box<dyn OverlayProcess>> {
+    fn spawn(&self, env: Vec<(OsString, OsString)>, slot: OverlaySlot) -> std::io::Result<Box<dyn OverlayProcess>> {
         let child = tokio::process::Command::new(&self.exec)
-            .args(["--mode", "overlay"])
+            .args(["--mode", "overlay", "--overlay-slot", slot.as_arg()])
             .env_clear()
             .envs(env)
             .stdin(std::process::Stdio::null())
@@ -170,6 +213,28 @@ impl OverlayBackend for SystemOverlay {
         let Some(session) = session_of(env) else { return false };
         bathys_system::gamescope::probe(Some(session), None).await.action_binding()
     }
+
+    async fn slot(&self, env: &[(&'static str, String)]) -> OverlaySlot {
+        let Some(session) = session_of(env) else { return OverlaySlot::Steam };
+        let display = session.x_display.clone();
+        let probe = bathys_system::gamescope::probe(Some(session), Some(std::path::Path::new("gamescope"))).await;
+        let width = match display {
+            Some(d) => bathys_system::gamescope::x11::with_x11(Some(d), Duration::from_secs(2), |x| {
+                use x11rb::protocol::xproto::ConnectionExt as _;
+                let g = x
+                    .connection()
+                    .get_geometry(x.root())
+                    .map_err(|e| bathys_system::Error::X11(e.to_string()))?
+                    .reply()
+                    .map_err(|e| bathys_system::Error::X11(e.to_string()))?;
+                Ok(g.width)
+            })
+            .await
+            .ok(),
+            None => None,
+        };
+        slot_for(probe.version, width)
+    }
 }
 
 /// A recording fake for tests: spawns nothing, records each spawn's environment, binds chords
@@ -182,6 +247,8 @@ pub struct FakeOverlay {
 #[derive(Debug, Default)]
 struct FakeInner {
     spawns: Vec<Vec<(OsString, OsString)>>,
+    slots: Vec<OverlaySlot>,
+    slot: OverlaySlot,
     alive: Vec<Arc<std::sync::atomic::AtomicBool>>,
     chords: Vec<String>,
     fire: Option<mpsc::Sender<()>>,
@@ -210,6 +277,16 @@ impl FakeOverlay {
         self.lock().spawns.clone()
     }
 
+    /// The `--overlay-slot` of every spawn so far.
+    pub fn spawn_slots(&self) -> Vec<OverlaySlot> {
+        self.lock().slots.clone()
+    }
+
+    /// What [`OverlayBackend::slot`] answers.
+    pub fn set_slot(&self, slot: OverlaySlot) {
+        self.lock().slot = slot;
+    }
+
     /// Make the running overlay process exit (a crash).
     pub fn crash(&self) {
         for a in &self.lock().alive {
@@ -235,10 +312,11 @@ impl FakeOverlay {
 
 #[async_trait]
 impl OverlayBackend for FakeOverlay {
-    fn spawn(&self, env: Vec<(OsString, OsString)>) -> std::io::Result<Box<dyn OverlayProcess>> {
+    fn spawn(&self, env: Vec<(OsString, OsString)>, slot: OverlaySlot) -> std::io::Result<Box<dyn OverlayProcess>> {
         let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let mut i = self.lock();
         i.spawns.push(env);
+        i.slots.push(slot);
         i.alive.push(alive.clone());
         Ok(Box::new(FakeProcess(alive)))
     }
@@ -260,6 +338,10 @@ impl OverlayBackend for FakeOverlay {
     async fn action_binding(&self, env: &[(&'static str, String)]) -> bool {
         env.iter().any(|(k, _)| *k == "GAMESCOPE_WAYLAND_DISPLAY") && self.lock().action_binding
     }
+
+    async fn slot(&self, _env: &[(&'static str, String)]) -> OverlaySlot {
+        self.lock().slot
+    }
 }
 
 /// A bound chord, with the setting and gamescope environment it was bound for.
@@ -278,12 +360,20 @@ pub struct Overlay {
     backend: Arc<dyn OverlayBackend>,
     state: Mutex<State>,
     action_binding: std::sync::atomic::AtomicBool,
+    /// The slot of the last probe (`steam` until the first).
+    slot: Mutex<OverlaySlot>,
 }
 
 impl Overlay {
     /// The overlay over `backend`.
     pub fn new(ctx: HostCtx, backend: Arc<dyn OverlayBackend>) -> Overlay {
-        Overlay { ctx, backend, state: Mutex::new(State::default()), action_binding: Default::default() }
+        Overlay {
+            ctx,
+            backend,
+            state: Mutex::new(State::default()),
+            action_binding: Default::default(),
+            slot: Mutex::new(OverlaySlot::Steam),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -328,9 +418,10 @@ impl Overlay {
             let mut s = self.lock();
             let alive = s.process.as_mut().is_some_and(|p| p.running());
             if !alive {
+                let slot = *self.slot.lock().unwrap_or_else(|p| p.into_inner());
                 let p = self
                     .backend
-                    .spawn(env)
+                    .spawn(env, slot)
                     .map_err(|e| rpc_err(ErrorCode::Enotsup, format!("cannot start the overlay: {e}")))?;
                 s.process = Some(p);
                 tracing::info!("overlay started");
@@ -390,6 +481,7 @@ impl Overlay {
         'outer: loop {
             let env = self.ctx.gamescope_env();
             self.action_binding.store(self.backend.action_binding(&env).await, std::sync::atomic::Ordering::Relaxed);
+            *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = self.backend.slot(&env).await;
             let want = self.ctx.settings().overlay.chord;
             let current = bound.as_ref().map(|(c, e, _)| (c.clone(), e.clone()));
             match (&want, current) {
@@ -446,5 +538,23 @@ impl Overlay {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bathys_system::gamescope::version::{GamescopeVersion, STEAMOS_3_9};
+
+    #[test]
+    fn the_external_slot_only_where_steam_overlay_cannot_take_a_full_width_window() {
+        let old = GamescopeVersion::new(3, 16, 20);
+        assert_eq!(slot_for(Some(old), Some(1200)), OverlaySlot::External);
+        assert_eq!(slot_for(Some(old), Some(1280)), OverlaySlot::Steam, "wider than 1,200 px works on old builds");
+        assert_eq!(slot_for(Some(STEAMOS_3_9), Some(800)), OverlaySlot::Steam, "full width suffices since 3.16.30.2");
+        assert_eq!(slot_for(None, Some(800)), OverlaySlot::Steam, "unknown version");
+        assert_eq!(slot_for(Some(old), None), OverlaySlot::Steam, "unknown width");
+        assert_eq!(OverlaySlot::External.as_arg(), "external");
+        assert_eq!(OverlaySlot::Steam.as_arg(), "steam");
     }
 }

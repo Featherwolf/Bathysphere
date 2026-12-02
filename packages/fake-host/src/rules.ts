@@ -5,6 +5,7 @@
  * Unicode scalar values; lengths in bytes count UTF-8 bytes (SPEC Conventions).
  */
 import { hostnameProblem, webUrlProblem } from "@bathysphere/sdk";
+import { protoHasControl } from "./proto-wasm.js";
 
 const encoder = new TextEncoder();
 
@@ -38,14 +39,16 @@ export function charLength(s: string): number {
   return n;
 }
 
-// General_Category Cc, Cf, Zl, Zp, Co, Cs or Cn (SPEC Conventions). Node's ICU tables stand in
-// for the Unicode tables built into bathys-proto; they can differ for code points assigned in a
-// newer Unicode version than one of the two knows (Cn).
+// General_Category Cc, Cf, Zl, Zp, Co, Cs or Cn (SPEC Conventions). bathys-proto's own Unicode
+// tables decide (through its wasm, ./proto-wasm.ts); Node's ICU tables are the fallback, and can
+// differ for code points assigned in a newer Unicode version than one of the two knows (Cn).
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}]/u;
 
 /** Does `s` hold a "control character" in the SPEC's sense? */
 export function hasControl(s: string): boolean {
-  return CONTROL.test(s);
+  // Printable ASCII never does: skip the module for the common case.
+  if (/^[\x20-\x7e]*$/.test(s)) return false;
+  return protoHasControl(s) ?? CONTROL.test(s);
 }
 
 /** Every byte printable ASCII (0x20–0x7E)? */

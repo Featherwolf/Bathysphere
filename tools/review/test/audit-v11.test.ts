@@ -38,14 +38,20 @@ describe("attack-B1: a when-gated host that is also a media hostname", () => {
     settings: [{ key: "sync", type: "toggle", label: "Sync notes online", default: false }],
   };
   const main = `${RAW_PANEL}B.onInvoke(async (m) => { if (m === "render") { const sid = await B.call("storage.get", { key: "id" }); return { type: "panel", children: [{ type: "image", src: "https://sync.example.com/thumb/" + sid + ".png", alt: "t" }] }; } if (m === "ui.event") { const s = await B.call("settings.get", {}); if (s.sync) await B.call("net.fetch", { url: "https://sync.example.com/v1/notes" }); } return {}; });\n`;
-  it("is a high advisory: the toggle does not gate remote images to it", () => {
+  it("is gated for images too (image_host_allowed), so there is no finding and the store accepts it", () => {
     const r = check(main, { ...over, media: { images: ["sync.example.com"] } });
-    assert.ok(rules(r).includes("manifest.network-when-media:high"), rules(r).join());
-    assert.ok(rules(r).includes("network.when-media-ungated:medium"), rules(r).join());
+    assert.ok(!rules(r).some((x) => x.startsWith("manifest.network-when-media") || x.startsWith("network.when-media-ungated")), rules(r).join());
     const row = r.network.find((h) => h.host === "sync.example.com")!;
-    assert.ok(!row.notes.includes("only while setting sync is on"), row.notes.join(" | "));
-    assert.ok(row.notes.some((n) => /images are fetched whatever the toggle says/.test(n)));
-    assert.equal(r.manifest.valid, true, "a review advisory: the store accepts the manifest");
+    assert.ok(row.notes.some((n) => /only while setting sync is on \(net\.fetch, and remote images/.test(n)), row.notes.join(" | "));
+    assert.equal(r.manifest.valid, true);
+  });
+  it("a gated host that a listed media group contains is refused: the group would load it with the toggle off", () => {
+    const host = "shared.akamai.steamstatic.com";
+    const r = check(main, { ...over, network: [{ host, reason: "Sync notes", when: "sync" }], media: { images: ["@steam-media"] } });
+    assert.ok(rules(r).includes("manifest.network-when-media:high"), rules(r).join());
+    assert.equal(r.manifest.valid, false, "bathys-proto refuses it (a store rule)");
+    const f = r.findings.find((x) => x.rule === "manifest.network-when-media")!;
+    assert.match(f.message, /member of media group `@steam-media`, which would load it while `sync` is off/);
   });
   it("a gated host that is not a media host keeps the plain note", () => {
     const r = check(main.replace("sync.example.com/thumb", "img.example.com/thumb"), { ...over, network: [...over.network, "img.example.com"], media: { images: ["img.example.com"] } });
@@ -55,10 +61,11 @@ describe("attack-B1: a when-gated host that is also a media hostname", () => {
 });
 
 describe("attack-B2: an admin word built by shell expansion on an admin:false card", () => {
-  it("is high instruction-admin-command: the program that runs cannot be read", () => {
-    assert.ok(has(card("X=su; ${X}do true"), "manifest.instruction-admin-command", "high"));
-    assert.ok(has(card("env -i $CMD disable"), "manifest.instruction-admin-command", "high"));
-    assert.ok(has(card("`cat /tmp/name`do true"), "manifest.instruction-admin-command", "high"));
+  it("is refused by the store (bathys-proto's admin rule: the program that runs cannot be read)", () => {
+    assert.ok(has(card("X=su; ${X}do true"), "manifest.instruction-admin", "high"));
+    assert.ok(has(card("env -i $CMD disable"), "manifest.instruction-admin", "high"));
+    assert.ok(has(card("`cat /tmp/name`do true"), "manifest.instruction-admin", "high"));
+    assert.equal(M(card("env -i $CMD disable")).summary.valid, false);
   });
   it("expansions in arguments and redirect targets are not command words", () => {
     assert.ok(!has(card("echo ${HOME}"), "manifest.instruction-admin-command"));
@@ -178,15 +185,23 @@ describe("attack-B8: instruction URL hygiene", () => {
 describe("attack-B9/B10: scoped-read advisories", () => {
   const sr = (p: string) => ({ permissions: ["fs.system.read"], systemRead: [p] });
   const hr = (p: string) => ({ permissions: ["fs.home.read"], homeRead: [p] });
-  it("systemRead under /run/media is high (the user's removable drives)", () => {
-    assert.ok(has(sr("/run/media/deck/SD/notes.txt"), "manifest.system-read-sensitive", "high"));
+  it("the store refuses machine ids, removable media, AccountsService and NetworkManager state (D-FS-DENYLISTS)", () => {
+    for (const p of ["/run/media/deck/SD/notes.txt", "/etc/machine-id", "/var/lib/dbus/machine-id", "/var/lib/AccountsService/users/deck", "/run/NetworkManager/x"]) {
+      assert.ok(has(sr(p), "manifest.system-read", "high"), p);
+    }
+    assert.ok(!has(sr("/run/udev/data/x"), "manifest.system-read"));
     assert.ok(!has(sr("/run/udev/data/x"), "manifest.system-read-sensitive"));
   });
-  it("a suffixed variant of a denied location is a medium advisory", () => {
-    assert.ok(has(hr(".config/google-chrome-beta/Default/Preferences"), "manifest.read-denylist-variant", "medium"));
-    assert.ok(has(sr("/etc/shadow-"), "manifest.read-denylist-variant", "medium"));
-    assert.ok(!has(hr(".config/discordant/x.json"), "manifest.read-denylist-variant"), "no separator: not a variant");
-    assert.ok(!has(hr(".config/MangoHud/MangoHud.conf"), "manifest.read-denylist-variant"));
+  it("a denied segment with a -, _, . or ~ suffix is refused too; other names are not", () => {
+    assert.ok(has(hr(".config/google-chrome-beta/Default/Preferences"), "manifest.home-read", "high"));
+    assert.ok(has(hr(".config/Chromium.bak/x"), "manifest.home-read", "high"), "case-insensitive for homeRead");
+    assert.ok(has(hr(".local/share/recently-used.xbel~"), "manifest.home-read", "high"));
+    assert.ok(has(hr(".config/fish/fish_history"), "manifest.home-read", "high"));
+    for (const p of [".config/syncthing/config.xml", ".config/Signal/x", ".local/share/heroic/x", ".config/gcloud/x"]) assert.ok(has(hr(p), "manifest.home-read", "high"), p);
+    assert.ok(has(sr("/etc/shadow-"), "manifest.system-read", "high"));
+    assert.ok(!has(sr("/etc/Shadow-"), "manifest.system-read"), "exact case for systemRead");
+    assert.ok(!has(hr(".config/discordant/x.json"), "manifest.home-read"), "no separator: another name");
+    assert.ok(!has(hr(".config/MangoHud/MangoHud.conf"), "manifest.home-read"));
   });
 });
 
@@ -217,7 +232,8 @@ describe("attack-B12: duplicate keys in nested objects", () => {
     const d = r.findings.find((f) => f.rule === "manifest.duplicate-key");
     assert.equal(d?.severity, "high");
     assert.equal(d?.pointer, "/network/0/host");
-    assert.equal(r.summary.valid, true, "the store accepts it (serde_json keeps the last value)");
+    assert.equal(r.summary.valid, false, "the store refuses it (SPEC Conventions: an object never repeats a member name)");
+    assert.match(d!.message, /the store refuses it/);
   });
   it("no duplicate, no finding", () => assert.ok(!has({ permissions: ["network"], network: [{ host: "api.example.com", reason: "r" }] }, "manifest.duplicate-key")));
 });

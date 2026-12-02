@@ -72,7 +72,7 @@ if (why) {
 const bad = join(out, "proto-check-negative.jsonl");
 const entry = { id: "a.b.c", name: "A", version: "1.0.0", enabled: true, state: "running", robustness: "outsideSteam", source: "catalog", contributes: {}, permissions: [], granted: [], surfaces: [], lateReplies: 0 };
 const negatives = [
-  { kind: "result", op: "plugins.list", v: [{ ...entry, settings: [] }] }, // the proposed field is not in v1.1
+  { kind: "result", op: "plugins.list", v: [{ ...entry, sleeping: true }] }, // a field that is not in v1.1
   { kind: "result", op: "plugins.list", v: [{ ...entry, state: "sleeping" }] },
   { kind: "request", op: "surface.open", v: { plugin: "a.b.c", surface: "gamePageSection", id: "x", ctx: {} } }, // needs ctx.appid
   { kind: "request", op: "dialog.answer", v: { dialogId: "nothex", value: true } },

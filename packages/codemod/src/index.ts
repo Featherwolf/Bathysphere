@@ -35,7 +35,7 @@ export {
   UI_TYPES,
 } from "./mappings.js";
 export type { ComponentRule, Confidence, PropRule } from "./mappings.js";
-export { readProject, resolveImport } from "./project.js";
+export { projectFiles, readProject, resolveImport } from "./project.js";
 export type { DeckyProject } from "./project.js";
 export { analyzePython } from "./python.js";
 export type { PyMethod, PythonReport } from "./python.js";

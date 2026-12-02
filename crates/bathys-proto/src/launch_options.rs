@@ -337,8 +337,7 @@ pub fn get(text: &str, decl: &LaunchOptionsDecl, from_file: bool) -> LaunchOptio
 
 /// Re-quote a game argument as one shell word.
 pub fn quote_arg(value: &str) -> String {
-    let safe = !value.is_empty()
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./=:,+@%^-".contains(&b));
+    let safe = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./=:,+@%^-".contains(&b));
     if safe {
         value.to_owned()
     } else {
@@ -383,12 +382,8 @@ pub fn apply(
     let mut head: Vec<HeadWord> = p.head.clone();
     let mut new_vars = Vec::new();
     for (name, value) in vars {
-        let at: Vec<usize> = head
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| matches!(h, HeadWord::Var { name: n, .. } if n == name))
-            .map(|(i, _)| i)
-            .collect();
+        let at: Vec<usize> =
+            head.iter().enumerate().filter(|(_, h)| matches!(h, HeadWord::Var { name: n, .. } if n == name)).map(|(i, _)| i).collect();
         match value {
             None => head.retain(|h| !matches!(h, HeadWord::Var { name: n, .. } if n == name)),
             Some(v) => {
@@ -508,7 +503,15 @@ mod tests {
         assert_eq!(p.tail.as_deref(), Some("# note"));
         let p = parse("%command% 'a|b'").unwrap();
         assert!(p.tail.is_none());
-        for bad in ["%command% %command%", "'%command%'", "a%command%", "x; %command%", "%command% 'x", "FOO=\"x %command%", "%command% | grep '%command%'"] {
+        for bad in [
+            "%command% %command%",
+            "'%command%'",
+            "a%command%",
+            "x; %command%",
+            "%command% 'x",
+            "FOO=\"x %command%",
+            "%command% | grep '%command%'",
+        ] {
             assert_eq!(parse(bad), Err(Unparsed), "{bad}");
         }
         let p = parse("-name \"Player One\" C:\\a.ini").unwrap();

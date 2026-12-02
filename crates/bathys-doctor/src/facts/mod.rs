@@ -16,7 +16,7 @@ mod stack;
 mod steam;
 
 pub use power::x_root_size;
-pub use stack::{version_from_binary, GAMESCOPE_ENV_KEYS, PACKAGES};
+pub use stack::{gamescope_environment_file, version_from_binary, GAMESCOPE_ENV_KEYS, PACKAGES};
 pub use steam::{listeners, Listener};
 
 use std::collections::BTreeMap;
@@ -156,6 +156,9 @@ pub struct Summary {
     pub hwmon_names: Vec<String>,
     /// logind seat0 session is this user's active local session.
     pub logind_ok: Option<bool>,
+    /// Why logind was not asked or did not answer (`logind_ok` is `None`): `no-system-bus`,
+    /// `not-running` (nothing owns `org.freedesktop.login1`) or `no-answer`.
+    pub logind_unknown: Option<String>,
     /// The Hw1 provider is present.
     pub hw1_present: bool,
 }

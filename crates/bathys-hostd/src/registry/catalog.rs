@@ -385,7 +385,7 @@ impl RegistryCore {
         // Provider revocations (§9.1 `providers`) go to M5, which adds them to its shipped
         // known-bad table and stops using a matching Hw1 provider.
         self.ctx.svc().hardware.set_provider_revocations(
-            snap.provider_revocations.iter().map(|p| (p.name.clone(), p.versions.clone())).collect(),
+            snap.revocations.providers.iter().map(|p| (p.name.clone(), p.versions.clone())).collect(),
         );
         let _g = self.lifecycle.lock().await;
         if let Err(e) = self.reload().await {

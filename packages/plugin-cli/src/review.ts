@@ -9,7 +9,7 @@
  * this package. `BATHYS_REVIEW_CLI=off` turns it off.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,10 +61,54 @@ export function locateReview(projectRoot?: string, env: NodeJS.ProcessEnv = proc
   return (projectRoot ? walkUp(projectRoot, rel) : undefined) ?? walkUp(dirname(fileURLToPath(import.meta.url)), rel);
 }
 
+/**
+ * tools/review's directory when the checkout has it but it is not built (no dist/src/cli.js), so
+ * `validate` can say it fell back to its own source scan instead of doing so silently.
+ */
+export function unbuiltReview(projectRoot?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.BATHYS_REVIEW_CLI === "off" || env.BATHYS_REVIEW_CLI === "0") return undefined;
+  const rel = join("tools", "review", "package.json");
+  const pkg = (projectRoot ? walkUp(projectRoot, rel) : undefined) ?? walkUp(dirname(fileURLToPath(import.meta.url)), rel);
+  if (!pkg) return undefined;
+  const dir = dirname(pkg);
+  return existsSync(join(dir, "dist", "src", "cli.js")) ? undefined : dir;
+}
+
+/** Newest modification time of the files under `dir` (0 when there is none). */
+function newest(dir: string): number {
+  let t = 0;
+  if (!existsSync(dir)) return t;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs);
+  }
+  return t;
+}
+
+/**
+ * tools/review's directory when `cli` is a checkout's `tools/review/dist/src/cli.js` built before
+ * the last change to that checkout's `tools/review/src/`, so `validate` can say it ran older rules
+ * instead of doing so silently (an installed package has no `src/` and is used as it is).
+ */
+export function staleReviewBuild(cli: string): string | undefined {
+  const distSrc = dirname(resolve(cli));
+  const dir = dirname(dirname(distSrc));
+  if (!existsSync(join(dir, "package.json")) || !existsSync(join(dir, "src"))) return undefined;
+  return newest(join(dir, "src")) > newest(distSrc) ? dir : undefined;
+}
+
+/** This CLI's own bathys-proto.wasm, which the review uses as its oracle (it fails closed without one). */
+function ownProtoWasm(): string | undefined {
+  const p = join(dirname(fileURLToPath(import.meta.url)), "bathys-proto.wasm");
+  return existsSync(p) ? p : undefined;
+}
+
 /** Runs `bathys-review check <target>` and parses its report. Rejects when it fails to run. */
 export function runReview(cli: string, target: string, timeoutMs = 120_000): Promise<ReviewReport> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [cli, "check", target], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ANTHROPIC_API_KEY: "" } });
+    const wasm = process.env.BATHYS_PROTO_WASM ?? ownProtoWasm();
+    const env: NodeJS.ProcessEnv = { ...process.env, ANTHROPIC_API_KEY: "", ...(wasm ? { BATHYS_PROTO_WASM: wasm } : {}) };
+    const child = spawn(process.execPath, [cli, "check", target], { stdio: ["ignore", "pipe", "pipe"], env });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);

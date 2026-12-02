@@ -3,7 +3,7 @@
 /**
  * `bathys-plugin`: the Bathysphere plugin author's tool.
  *
- *   bathys-plugin create <dir> [--template panel|game-page|hardware] [--id ..] [--name ..] [--author ..] [--description ..] [--deps auto|registry|checkout]
+ *   bathys-plugin create <dir> [--template panel|game-page|hardware] [--id ..] [--name ..] [--author ..] [--description ..] [--source <https url>] [--deps auto|registry|checkout]
  *   bathys-plugin validate [dir] [--no-review] [--json] [--verbose]
  *   bathys-plugin build [dir] [--review] [--json] [--verbose]
  *   bathys-plugin pack [dir] [--out file.bpk] [--no-build] [--no-review] [--json] [--verbose]
@@ -31,6 +31,7 @@ commands:
   create <dir>     a new plugin project from the template
                    --template panel|game-page|hardware (default panel), --id <reverse-dns>,
                    --name <name>, --author <name>, --description <text>,
+                   --source <https url> (default: the git origin remote, else a placeholder),
                    --deps auto|registry|checkout (auto: file: links to this Bathysphere
                    checkout when bathys-plugin runs from one, else version ranges)
   validate [dir]   check the manifest (bathys-proto's own rules, compiled to wasm, and the JSON
@@ -104,7 +105,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   switch (cmd) {
     case "create": {
-      const { values, positionals } = parse(rest, { template: { type: "string", default: "panel" }, id: { type: "string" }, name: { type: "string" }, author: { type: "string" }, description: { type: "string" }, deps: { type: "string", default: "auto" } }, 1);
+      const { values, positionals } = parse(rest, { template: { type: "string", default: "panel" }, id: { type: "string" }, name: { type: "string" }, author: { type: "string" }, description: { type: "string" }, source: { type: "string" }, deps: { type: "string", default: "auto" } }, 1);
       if (values.help) return print(USAGE), 0;
       if (positionals.length !== 1) throw new UsageError("create needs a directory: bathys-plugin create <dir>");
       const t = values.template as string;
@@ -117,6 +118,7 @@ export async function main(argv: string[]): Promise<number> {
         ...(values.name ? { name: values.name as string } : {}),
         ...(values.author ? { author: values.author as string } : {}),
         ...(values.description ? { description: values.description as string } : {}),
+        ...(values.source ? { source: values.source as string } : {}),
         deps: deps as "auto" | "registry" | "checkout",
       });
       if (values.json) return print(JSON.stringify(r, null, 2)), 0;

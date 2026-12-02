@@ -144,6 +144,8 @@ def cases():
     refuse("duplicate-shortcut-key", b'[{"shortcut": 1, "shortcut": 2}]')
     refuse("duplicate-key-unknown", b'[{"a": 1, "a": 1}]')
     refuse("removeif-not-string", b'[{"file": "/home/u/a", "removeIf": 5}]')
+    refuse("sha256-not-string", b'[{"file": "/home/u/a", "removeIf": "unchanged", "sha256": 5}]')
+    refuse("sha256-null", b'[{"file": "/home/u/a", "removeIf": "unchanged", "sha256": null}]')
     refuse("two-path-keys", b'[{"path": "/home/u/a", "file": "/home/u/a"}]')
     refuse("path-and-shortcut", b'[{"path": "/home/u/a", "shortcut": 1}]')
     refuse("path-not-string", b'[{"path": 5}]')
@@ -263,6 +265,22 @@ def writer():
             want_x = ["empty-steam-shortcuts" if e.get("removeIf") else "" for e in got]
             if xs != want_x:
                 fail("write-" + form, "removeIf read back as %r, expected %r" % (xs, want_x))
+    # The "unchanged" rule reads back with its checksum (M_H), in every form.
+    sha = "ab" * 32
+    for text in (
+        '[{"file": "/home/u/b", "removeIf": "unchanged", "sha256": "%s"}, {"dir": "/home/u"}]' % sha,
+        '{"entries": [{"sha256": "%s", "removeIf": "unchanged", "file": "/home/u/b"}, {"dir": "/home/u"}]}' % sha,
+        '{"file":"/home/u/b","removeIf":"unchanged","sha256":"%s"}\n{"dir":"/home/u"}\n' % sha,
+    ):
+        COUNT[0] += 1
+        rc, out, err = run_awk("manifest", text.encode())
+        if rc != 0:
+            fail("sha256-read", "refused %r: %r" % (text, err))
+            continue
+        p = subprocess.run(["dash", "-c", r'eval "$(cat)"; printf "%s|%s|%s|%s" "$M_X1" "$M_H1" "$M_X2" "$M_H2"'],
+                           input=out, capture_output=True)
+        if p.stdout.decode() != "unchanged|%s||" % sha:
+            fail("sha256-read", "read back as %r from %r" % (p.stdout, text))
     # The single pretty object becomes the line form, with entries on one line each.
     text = json.dumps({"path": "/home/u/x"}, indent=2) + "\n"
     rc, out, err = run_awk("write", text.encode(), {"BATHYS_M_ADD": "file%s/home/u/y\n" % tab})

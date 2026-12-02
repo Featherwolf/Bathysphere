@@ -73,6 +73,7 @@ sandbox is ended then, so nothing is left running.
 | `unscriptedDialogs` | a host dialog nobody scripted is cancelled (`cancel`, default) or waits for `host.dialogs.answer()` (`wait`) |
 | `surfacesIn` | `home` (default) or `steam` (L3 surfaces: hardware confirms are refused) |
 | `echoLogs` | copy plugin logs to stderr (or `FAKE_HOST_LOGS=1`) |
+| `strict` | fail the next `render`, `click`, `change`, `event` or `settle` with a `FakeHostError` when the SDK left an event listener out of `events.subscribe` (its permission or layer is not in the manifest, so the listener would never run); default `BATHYS_FAKE_HOST_STRICT=1`, which `bathys-plugin test` sets. Off, it is an `event-dropped` entry in `host.problems` |
 
 ## Driving the plugin
 
@@ -84,7 +85,9 @@ sandbox is ended then, so nothing is left running.
   `event(handler, value?, scope?)` send `ui.event` the way a renderer would: the handler must be
   in the newest or previous tree, values are checked against the node (a slider value in range and
   on step, a select option, …), and the right kinds carry user activation (§5.3: not
-  `slider`/`textField` `onChange` or `onIndexChange`). Section headers toggle locally.
+  `slider`/`textField` `onChange` or `onIndexChange`). Section headers toggle locally. They resolve
+  with the handler's reply once the plugin is idle again (they `settle()`), so the tree the SDK
+  pushes after the handler (`autoRefresh`) is already in `tree`.
 - `close(surface, id)`, `closeModal()` (B on a modal), `command(id)`, `menu(id, appid)`,
   `setSetting(key, value)`, `pressHostCopy()`.
 - Device and Steam: `launchGame(appid)`, `stopGame(appid)`, `openGamePage(appid | null)`,
@@ -118,7 +121,8 @@ plugin data.
   50 MiB quota), `assets`, `home` (`fs.home.*`), `systemFiles` (`fs.system.*`).
 - `net`: `routes` (a mock table: exact URL or RegExp, method, response or function, `error`,
   `delayMs`), or `server` (forward allowed requests to a local HTTP server with the original
-  `Host`), and `dns` (resolved addresses; a non-public one fails with `ENET`). The §5.4 rules run
+  `Host`), and `dns` (resolved addresses; a non-public one fails with `ENET`, by hostd's address
+  rule, exported as `isPublicIp`). The §5.4 rules run
   first: manifest `network` hosts and their toggles, media hosts, dropped request headers, the
   host's `User-Agent` and `Accept-Encoding`, decoded bodies, lowercase joined response headers
   without `set-cookie`, the 5 MiB limit, inline vs `saveTo`.

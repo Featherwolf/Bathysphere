@@ -1227,7 +1227,15 @@ mod tests {
         assert_eq!(p(json!({"status": "inert: no port", "pack": null})).unwrap().pack, PackTaken::None);
         assert_eq!(p(json!({"status": "started"})).unwrap().pack, PackTaken::Unknown);
         assert_eq!(p(json!("bathysphere shim-l3 0.1.0: started")).unwrap().pack, PackTaken::Unknown);
-        for bad in [json!(null), json!(3), json!({"pack": 0}), json!({"status": 1}), json!({"status": "s", "pack": -1}), json!({"status": "s", "pack": 1.5}), json!({"status": "s", "pack": "0"})] {
+        for bad in [
+            json!(null),
+            json!(3),
+            json!({"pack": 0}),
+            json!({"status": 1}),
+            json!({"status": "s", "pack": -1}),
+            json!({"status": "s", "pack": 1.5}),
+            json!({"status": "s", "pack": "0"}),
+        ] {
             assert_eq!(p(bad.clone()), None, "{bad}");
         }
     }

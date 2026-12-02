@@ -5,8 +5,11 @@
 // runtime globals. Each rule has a case it flags and one it does not.
 
 import assert from "node:assert/strict";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { callableAllowlist } from "../src/callable.js";
 import { analyzeJs, type AnalysisContext } from "../src/js-analysis.js";
+import { FIXTURES } from "./helpers.js";
 import { MEDIA_GROUPS } from "../src/spec.js";
 
 const ctx = (over: Partial<AnalysisContext> = {}): AnalysisContext => ({
@@ -129,10 +132,23 @@ describe("code nodes and tree references (§6.2 Phase A)", () => {
 });
 
 describe("steam.call and steam.store.get targets (§7.2)", () => {
-  it("records the entry permission of allowlisted targets", () => {
-    const r = run(`host.steam.call("Apps.GetPlaytime", [10]); host.steam.store.get("SteamUIStore", "m_runningAppIDs"); __bathys.call("steam.call", { method: "System.GetOSType" });`);
-    assert.deepEqual(r.impliedUses.map((u) => u.permission).sort(), ["steam.apps.read", "steam.apps.read", "system.info"]);
-    assert.ok(!r.findings.some((f) => f.rule.startsWith("broker.callable")));
+  it("records the entry permission of allowlisted targets (a fixture list: v1.1 ships an empty one)", () => {
+    const code = `host.steam.call("Apps.GetPlaytime", [10]); host.steam.store.get("SteamUIStore", "m_mainInstanceUIMode"); __bathys.call("steam.call", { method: "System.GetOSType" });`;
+    const saved = process.env.BATHYS_PLUGIN_CALLABLE;
+    process.env.BATHYS_PLUGIN_CALLABLE = path.join(FIXTURES, "plugin-callable.fixture.json");
+    try {
+      const r = run(code);
+      assert.deepEqual(r.impliedUses.map((u) => u.permission).sort(), ["steam.apps.read", "steam.apps.read", "system.info"]);
+      assert.ok(!r.findings.some((f) => f.rule.startsWith("broker.callable")));
+    } finally {
+      if (saved === undefined) delete process.env.BATHYS_PLUGIN_CALLABLE;
+      else process.env.BATHYS_PLUGIN_CALLABLE = saved;
+    }
+    // The shipped list is empty: the same calls are unlisted, so hostd answers EPERM.
+    assert.deepEqual(callableAllowlist(), { methods: {}, stores: {} });
+    const shipped = run(code);
+    assert.deepEqual(shipped.impliedUses.map((u) => u.permission), []);
+    assert.ok(shipped.findings.some((f) => f.rule.startsWith("broker.callable")), shipped.findings.map((f) => f.rule).join());
   });
   it("flags never-listed, host-internal, write and unlisted targets, and computed ones", () => {
     const f = rules(`host.steam.call("Auth.GetRefreshInfo"); host.steam.call("Apps.SetAppLaunchOptions", [1, "x"]); host.steam.call("Apps.RunGame", [1]); host.steam.call("Apps.GetFoo", []); host.steam.store.get("securitystore", "x"); host.steam.call(location.hash);`);

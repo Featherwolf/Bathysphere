@@ -25,7 +25,6 @@ use crate::ctx::HostCtx;
 use crate::steam::session::{UserSession, STEAM_LAUNCHER_UNIT};
 use crate::types::{rpc_err, AppId, ConnId, ErrorCode, PluginId, RpcResult};
 
-
 /// The unit of `/proc/<pid>/stat` start times: `USER_HZ`, fixed at 100 in the Linux userspace
 /// ABI on every architecture Bathysphere ships for.
 const USER_HZ: u64 = 100;

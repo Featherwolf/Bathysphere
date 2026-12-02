@@ -26,20 +26,27 @@ with their permission, permissions with their layer, events, activation windows,
 variables, media groups, package limits, asset types, robustness labels); the other tables are derived from
 those lists. `test/spec-tables.test.ts` compares them with `schemas/gen/proto-tables.json` and with the Rust
 and JSON sources they come from (`caps.rs`, `parse.rs`, `instructions.rs`, `allowlists.rs`, `callable.rs`,
-the runtime prelude, the bathys-store limits, the shim's `plugin-callable.json` and `never-list.json`), so
+the runtime prelude, the bathys-store limits, `crates/bathys-steam/plugin-callable.json` and the shim's
+`never-list.json`), so
 a change on either side fails a test. The tables are compiled in, not read at run time (bathys-store's
 differential test compiles `src/` into a scratch directory).
 
 The control-character table (SPEC Conventions: Cc, Cf, Zl, Zp, Co, Cs, Cn) is bathys-proto's Unicode 15.1
 table (`src/unicode-tables.ts`, tested against `unicode_tables.rs`), not Node's ICU, which is newer.
 
-**bathys-proto parity.** When `packages/plugin-cli/dist/bathys-proto.wasm` exists (or `BATHYS_PROTO_WASM`
-names it; `BATHYS_PROTO_WASM=off` turns it off), `check` also runs the manifest and package through
-bathys-proto itself. What bathys-proto refuses and the TypeScript port did not is reported as
-`manifest.proto` (high) at its JSON Pointer, so the store's verdict and the review cannot drift apart;
-`manifest.protoChecked` in the JSON says whether it ran. If the module is present but fails to load,
-there is one info finding (`manifest.proto-unavailable`). The tests check that no fixture in
-`schemas/fixtures/manifests/` gets a `manifest.proto` finding, i.e. the port alone agrees with bathys-proto.
+**bathys-proto is the oracle.** The review uses bathys-proto compiled to wasm
+(`packages/plugin-cli/dist/bathys-proto.wasm`, found by walking up, or `BATHYS_PROTO_WASM`;
+`BATHYS_PROTO_WASM=off` turns it off) and fails closed without it: when the module is missing or fails to
+run, `manifest.proto-unavailable` is a high finding, so the package goes to a person. With it, `check` runs
+the manifest and package through bathys-proto itself, and what bathys-proto refuses and the TypeScript rules
+did not is reported as `manifest.proto` (high) at its JSON Pointer, so the store's verdict and the review
+cannot drift apart; `manifest.protoChecked` in the JSON says whether it ran. The rules that need
+bathys-proto's Unicode tables come from the module (`text`): reserved names and authors with UTS #39
+look-alikes, and the Highly Restrictive profile (`manifest.name-reserved`, `manifest.name-scripts`,
+`manifest.authors-reserved`, `manifest.authors-scripts`); without it only the NFKC substring and whole-word
+rules run. The tests check that no fixture in `schemas/fixtures/manifests/` gets a `manifest.proto` finding,
+and compare the instruction port with the module's verdicts (`instructions`) on the shared cases and on
+mutations of them.
 
 ## Stages
 
@@ -58,8 +65,8 @@ there is one info finding (`manifest.proto-unavailable`). The tests check that n
   the Rust `semver` crate grammar: comma-separated comparators, `^` by default, no `||` or hyphen ranges),
   plus `schemas/manifest.schema.json` through Ajv when the file exists (found by walking up from the tool, or
   `--schema` / `BATHYS_MANIFEST_SCHEMA`; `--no-schema` turns it off); duplicate keys in any object
-  (`JSON.parse` and serde_json keep the last value, a person reading the file sees the first; review-only
-  high at the member's pointer, e.g. `/network/0/host`); lone UTF-16 surrogate escapes, which serde_json
+  (SPEC Conventions: the store refuses them; high at the member's pointer, e.g. `/network/0/host`); the
+  reserved id `io.github.featherwolf.bathysphere` and the ids below it; lone UTF-16 surrogate escapes, which serde_json
   refuses (`manifest.invalid-json`). Manifest findings carry a JSON Pointer (`pointer`) as well as a line. Both modes
   agree with every fixture in `schemas/fixtures/manifests/`, at the pointer its `expectations.json` names.
   v1.1 fields: `network` entries as strings or `{host, reason, when}` (`when` names a toggle setting),
@@ -67,7 +74,8 @@ there is one info finding (`manifest.proto-unavailable`). The tests check that n
   `launchOptions` (`vars` from the host's allowlist with a `values` pattern, `args`), the scoped reads
   `homeRead`, `envRead`, `userUnits`, `systemRead` with bathys-proto's allow and deny lists,
   `contributes.instructions`, the reserved `themes`, text without control characters, case-sensitive asset
-  extensions, reserved names compared after NFKC case folding, and layers computed like bathys-proto's
+  extensions, reserved names and authors (above), a `when` host that a listed media group contains
+  (`network-when-media`: the group would load it with the toggle off), and layers computed like bathys-proto's
   `declared_layers` (settings imply L1; `gamePage.opened` or L3 implies L2; the robustness label comes from
   the highest layer). Launch-variable `values` are parsed as a Rust `regex` (`src/rust-regex.ts`): what the
   `regex` crate refuses (look-around, back-references, `\e`, bad repetitions, duplicate capture names,
@@ -87,24 +95,22 @@ there is one info finding (`manifest.proto-unavailable`). The tests check that n
   values at write time), `launch-values-broad` (medium: any long value for `WINEDLLOVERRIDES`,
   `DXVK_CONFIG` or `MESA`), `network-when-default`
   and `network-when-label` (a gating toggle that defaults to on, or whose label does not say it goes
-  online), `network-when-media` (high: a gated host that is also a `media.images` hostname; the toggle
-  gates only `net.fetch`, so hostd fetches images from it with the toggle off; the host table says so and
-  each image reference to it is `network.when-media-ungated`, medium), `home-read-sensitive` /
-  `system-read-sensitive` / `env-read-identifying` (shell histories, browser and chat profiles,
-  `/etc/machine-id`, removable drives under `/run/media` (high), `USER`/`HOSTNAME`...),
-  `read-denylist-variant` (medium: a suffixed variant of a denied location such as `/etc/shadow-` or
-  `.config/google-chrome-beta`), `events-wakeups` (low: `app.started`, `app.stopped`,
+  online; a gated `media.images` hostname is gated for images too, so it needs no finding),
+  `permission.network-unused` (low: the `network` permission with no network entry and no media hostname),
+  `home-read-sensitive` / `system-read-sensitive` / `env-read-identifying` (shell histories, mail and chat
+  clients, other launchers, `/etc/hostname`, `USER`/`HOSTNAME`...; machine ids, `/run/media`,
+  AccountsService and NetworkManager state, and suffixed variants of denied locations such as
+  `/etc/shadow-` or `.config/google-chrome-beta`, are store refusals now), `events-wakeups` (low: `app.started`, `app.stopped`,
   `steam.apps.running` or `battery.changed` with `network` or `background`, a capability combination the
   approver should look at; what the code sends is judged by the data-flow rules), `api-floor` (a manifest
   using v1.1 fields with `api` below `^1.1`), and the instruction card checks below;
 - "Run this yourself" cards (`contributes.instructions`, SPEC §3.2): each step's command is tokenized like
   bathys-proto (`src/instructions.ts`, tested against `schemas/fixtures/instructions/cases.json`): a command
   that needs root or polkit without `admin: true` and a command that downloads and runs code are refused as
-  bathys-proto refuses them. On top, review-only checks: root paths hostd does not list (`sudoedit`, `kdesu`,
-  `pacman`, `machinectl shell`, `systemd-run` without `--user`, `busctl --system`, `flatpak install`
-  without `--user`; `instruction-admin-command`, medium, grouped per card when it is marked admin; high on
-  an `admin: false` card whose command word is built by an expansion such as `X=su; ${X}do true`, which
-  hostd's word check cannot see through), code execution shapes it misses (pipes into
+  bathys-proto refuses them (the admin words, flatpak, systemd, bus and machinectl rules, wrappers, command
+  strings and command words built by expansion such as `X=s; ${X}udo true`). On top, review-only checks:
+  root paths hostd does not list (`pacman`, `apt`, `steamos-devmode`, `mount`...; `instruction-admin-command`,
+  medium, grouped per card when it is marked admin), code execution shapes it misses (pipes into
   `perl`/`node`/`source`, download then run, with output files from `-o`/`-O`/`--output(-document)` in any
   spelling (`-fsSLo x`, `-ox`, `--output=x`) or the URL's last segment for `wget` and `curl -O`, `pip
   install`, `npm -g`, writes to autostart, systemd user units and shell profiles; `instruction-runs-code`,
@@ -133,9 +139,14 @@ there is one info finding (`manifest.proto-unavailable`). The tests check that n
   `gpuRange` `system.power.advanced`, `fan` `system.fan`, `chargeBehaviour` `system.battery`; rules built
   at runtime keep the declared knob permissions from looking unused without counting as a use of
   undeclared ones); a literal table of permission names is not a use. Reading `packageW` without
-  `system.power.advanced` is `permissions.implied-undeclared` (low: the field is always absent then). `steam.shortcuts.read` has no method of its own (it widens `steam.apps.list`/`details`), so only
-  a declared one counts as used. `steam.call` and `steam.store.get` targets are checked against the shim's
-  `plugin-callable.json` (found by walking up, `BATHYS_PLUGIN_CALLABLE`, or a built-in copy) and
+  `system.power.advanced` is `permissions.implied-undeclared` (low: the field is always absent then). The
+  permissions that widen other methods' results (`WIDENS` in `src/spec.ts`, bathys-proto `caps::WIDENS`:
+  `steam.shortcuts.read` widens `steam.apps.list`/`details`, `system.power.advanced` widens
+  `system.sensors.read`) count as used when declared and one of those methods is called, but such a call
+  never makes them look needed. `steam.call` and `steam.store.get` targets are checked against the
+  plugin-callable list hostd compiles in, `crates/bathys-steam/plugin-callable.json` (found by walking up,
+  `BATHYS_PLUGIN_CALLABLE`, else the wasm's `tables`, else a built-in copy; v1.1 ships it empty, so every
+  target is unlisted and answers `EPERM`) and
   `never-list.json`: never-listed and host-internal targets are high, write targets medium, other unlisted
   ones low, computed ones medium. `broker.unknown-method` names the method first (plugin-cli parses it);
 - network: `net.fetch` URLs are resolved through constants, templates, concatenation and helpers; the host

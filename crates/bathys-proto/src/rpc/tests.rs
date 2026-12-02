@@ -239,7 +239,10 @@ fn typed_invokes() {
     assert_eq!(e.to_rpc().code, ErrorCode::Einval);
     let inv = ok("command", json!({"id": "refresh", "ctx": {"appid": 10}}));
     let line = HostToRuntime::invoke(3, &inv);
-    assert_eq!(serde_json::to_value(&line).unwrap(), json!({"t": "invoke", "id": 3, "m": "command", "p": {"id": "refresh", "ctx": {"appid": 10}}}));
+    assert_eq!(
+        serde_json::to_value(&line).unwrap(),
+        json!({"t": "invoke", "id": 3, "m": "command", "p": {"id": "refresh", "ctx": {"appid": 10}}})
+    );
 }
 
 #[test]
@@ -276,7 +279,10 @@ fn host_events_match_spec() {
     }
     let ok = |name: &str, p: Value| HostEvent::from_parts(name, p.clone()).unwrap_or_else(|e| panic!("{name} {p}: {e:?}"));
     assert_eq!(ok("app.started", json!({"appid": 570})), HostEvent::AppStarted { appid: AppId(570) });
-    assert_eq!(ok("battery.changed", json!({"percent": 80, "charging": true, "ac": true})).payload(), json!({"percent": 80, "charging": true, "ac": true}));
+    assert_eq!(
+        ok("battery.changed", json!({"percent": 80, "charging": true, "ac": true})).payload(),
+        json!({"percent": 80, "charging": true, "ac": true})
+    );
     ok("power.ac", json!({"online": false}));
     ok("steam.apps.running", json!({"appids": [570, 730]}));
     ok("session.resume", json!({}));
@@ -331,4 +337,22 @@ fn outcome_helpers() {
     assert!(spec_5_2().contains("at most 768 KiB in encoded form"));
     assert!(spec_5_2().contains("at most 1,000 active timers per plugin") && MAX_ACTIVE_TIMERS == 1000);
     assert!(spec_5_2().contains("at most 10\ntrees/s") || spec_5_2().contains("at most 10 trees/s"));
+}
+
+/// The object-only types (`RpcError`, `FocusCtx`, `AppCtx`, `LayerFlags`) refuse a member named
+/// twice, as their derived decoders do; decoding through a `serde_json::Map` kept the last copy.
+#[test]
+fn object_only_types_refuse_repeated_members() {
+    let e = serde_json::from_str::<RpcError>(r#"{"code": "EPERM", "message": "a", "message": "b"}"#).unwrap_err();
+    assert!(e.to_string().contains("duplicate field `message`"), "{e}");
+    assert!(serde_json::from_str::<RpcError>(r#"["EPERM", "a"]"#).is_err(), "an array is not an object");
+    let ok: RpcError = serde_json::from_str(r#"{"code": "EPERM", "message": "a"}"#).unwrap();
+    assert_eq!(ok.code, ErrorCode::Eperm);
+    let flags = serde_json::to_string(&LayerFlags::default()).unwrap();
+    let first = flags.trim_start_matches('{').split(',').next().unwrap().to_owned();
+    let twice = flags.replacen('{', &format!("{{{first},"), 1);
+    assert!(serde_json::from_str::<LayerFlags>(&twice).is_err(), "{twice}");
+    assert!(serde_json::from_str::<LayerFlags>(&flags).is_ok());
+    // From a `Value` (already one copy per member) they still decode.
+    assert!(serde_json::from_value::<RpcError>(json!({"code": "EPERM", "message": "a"})).is_ok());
 }

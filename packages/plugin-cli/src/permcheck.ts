@@ -15,12 +15,26 @@ export interface PermissionUse {
   evidence: { method: string; via: string; file: string; line: number; column?: number }[];
 }
 
-/** Permissions that add fields to other methods' results instead of (or besides) methods of their own. */
-const IMPLIED_BY: Readonly<Record<string, string[]>> = {
-  "steam.shortcuts.read": ["steam.apps.list", "steam.apps.details"],
+/**
+ * Permissions used by other methods besides their own: `files.plugin` for `net.fetch` `saveTo` and
+ * artwork from `files/` (§3.3 notes). The permissions that widen other methods' results come from
+ * bathys-proto's `caps::WIDENS` (`tables.widens`, `steam.shortcuts.read` and `system.power.advanced`);
+ * the copy below is only for an older validator module without that table.
+ */
+const USED_BY: Readonly<Record<string, string[]>> = {
   "files.plugin": ["net.fetch", "steam.artwork.set"],
-  "system.power.advanced": ["system.sensors.read"],
 };
+const WIDENS_FALLBACK: ReadonlyArray<{ permission: string; methods: string[] }> = [
+  { permission: "steam.shortcuts.read", methods: ["steam.apps.list", "steam.apps.details"] },
+  { permission: "system.power.advanced", methods: ["system.sensors.read"] },
+];
+
+/** A declared permission counts as used when one of these methods is called (never the other way round). */
+export function impliedBy(tables: ProtoTables): Record<string, string[]> {
+  const out: Record<string, string[]> = { ...USED_BY };
+  for (const w of tables.widens ?? WIDENS_FALLBACK) out[w.permission] = [...(out[w.permission] ?? []), ...w.methods];
+  return out;
+}
 
 export function permissionTable(declared: readonly string[], uses: readonly Use[], tables: ProtoTables, manifestEvents: readonly string[] = []): PermissionUse[] {
   const methodPerm = new Map(tables.methods.map((m) => [m.name, m.permission]));
@@ -57,7 +71,7 @@ export function permissionTable(declared: readonly string[], uses: readonly Use[
       r.evidence.push({ method: `event:${e}`, via: `manifest events "${e}"`, file: "manifest.json", line: 0 });
     }
   }
-  for (const [perm, methods] of Object.entries(IMPLIED_BY)) {
+  for (const [perm, methods] of Object.entries(impliedBy(tables))) {
     const r = rows.get(perm);
     if (r && !r.used && methods.some((m) => usedMethods.has(m))) r.used = true;
   }
@@ -67,8 +81,24 @@ export function permissionTable(declared: readonly string[], uses: readonly Use[
 export function permissionDiagnostics(rows: readonly PermissionUse[], source: string): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const r of rows) {
+    // An event listener without its permission is dropped by the SDK before events.subscribe (with
+    // only a log line), so the listener never runs: say so instead of "fails with EPERM".
+    const events = r.evidence.filter((e) => e.method.startsWith("event:") && e.file !== "manifest.json");
+    if (r.used && !r.declared && events.length > 0) {
+      const e = events[0]!;
+      const more = events.length > 1 ? ` (and ${events.length - 1} more)` : "";
+      out.push({
+        severity: "warning",
+        code: "events.permission-missing",
+        file: e.file,
+        ...(e.line > 0 ? { line: e.line } : {}),
+        ...(e.column !== undefined && e.line > 0 ? { column: e.column } : {}),
+        message: `${e.via}${more} listens for an event that needs permission "${r.permission}", which manifest.json does not request: the SDK leaves it out of events.subscribe, so the listener never runs (${source})`,
+      });
+      if (r.evidence.length === events.length) continue;
+    }
     if (r.used && !r.declared) {
-      const e = r.evidence[0]!;
+      const e = r.evidence.find((x) => !x.method.startsWith("event:")) ?? r.evidence[0]!;
       const more = r.evidence.length > 1 ? ` (and ${r.evidence.length - 1} more)` : "";
       out.push({
         severity: "warning",

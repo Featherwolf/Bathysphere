@@ -29,11 +29,15 @@ use serde_json::{Map, Value};
 use crate::layers::{Layer, LayerSet, Robustness};
 
 pub use allowlists::{
-    compile_values, is_denied_launch_var, is_env_name, is_launch_value, AllowlistError, LaunchVarAllowlist, LaunchVarEntry,
-    MediaGroups, ValuesPatternError, DENIED_VAR_NAMES, DENIED_VAR_PREFIXES, LAUNCH_VARS_SCHEMA, MAX_LAUNCH_VALUE_BYTES,
-    MAX_VALUES_PATTERN_CHARS, MEDIA_GROUPS_SCHEMA, STEAM_MEDIA, V1_1_LAUNCH_VARS, VALUES_REGEX_SIZE_LIMIT,
+    compile_values, is_denied_launch_var, is_env_name, is_launch_value, AllowlistError, LaunchVarAllowlist, LaunchVarEntry, MediaGroups,
+    ValuesPatternError, DENIED_VAR_NAMES, DENIED_VAR_PREFIXES, LAUNCH_VARS_SCHEMA, MAX_LAUNCH_VALUE_BYTES, MAX_VALUES_PATTERN_CHARS,
+    MEDIA_GROUPS_SCHEMA, STEAM_MEDIA, V1_1_LAUNCH_VARS, VALUES_REGEX_SIZE_LIMIT,
 };
-pub use instructions::{admin_reason, runs_code, tokenize as shell_tokenize, Token as ShellToken, Unparseable, ADMIN_WORDS, PIPE_SHELLS};
+pub use instructions::{
+    admin_reason, runs_code, tokenize as shell_tokenize, Token as ShellToken, Unparseable, Wrapper, ADMIN_WORDS, COMMAND_STRING_PROGRAMS,
+    FLATPAK_SYSTEM_SUBCOMMANDS, MACHINECTL_SHELLS, MAX_COMMAND_NESTING, PIPE_SHELLS, RESERVED_COMMAND_PREFIXES, SYSTEM_BUS_OPTIONS,
+    SYSTEM_BUS_PROGRAMS, USER_FLAG_PROGRAMS, WRAPPERS,
+};
 pub use parse::{
     check_env_read_name, check_home_read_path, check_system_read_path, check_user_unit, parse_settings, FieldPath, Issue, IssueKind,
     ManifestError, PathSeg, DENYLIST_SUFFIX_CHARS, HOME_READ_DENIED_NAMES, HOME_READ_DENYLIST, HOME_READ_PREFIXES, MAX_MANIFEST_BYTES,
@@ -108,7 +112,9 @@ pub struct PluginId(String);
 
 /// Error returned for a string that is not a valid [`PluginId`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid plugin id `{0}`: must be reverse-DNS like `io.github.alice.notes` (^[a-z0-9]+(\\.[a-z0-9-]+){{2,}}$, at most 128 characters)")]
+#[error(
+    "invalid plugin id `{0}`: must be reverse-DNS like `io.github.alice.notes` (^[a-z0-9]+(\\.[a-z0-9-]+){{2,}}$, at most 128 characters)"
+)]
 pub struct InvalidPluginId(pub String);
 
 impl PluginId {
@@ -312,10 +318,7 @@ impl Validation<'static> {
         use std::sync::OnceLock;
         static VARS: OnceLock<LaunchVarAllowlist> = OnceLock::new();
         static GROUPS: OnceLock<MediaGroups> = OnceLock::new();
-        Validation {
-            launch_vars: VARS.get_or_init(LaunchVarAllowlist::builtin),
-            media_groups: GROUPS.get_or_init(MediaGroups::builtin),
-        }
+        Validation { launch_vars: VARS.get_or_init(LaunchVarAllowlist::builtin), media_groups: GROUPS.get_or_init(MediaGroups::builtin) }
     }
 }
 
@@ -411,12 +414,7 @@ impl Manifest {
     pub fn surfaces(&self) -> Vec<SurfaceDecl<'_>> {
         let c = &self.contributes;
         let mut out = Vec::new();
-        out.extend(c.panels.iter().map(|p| SurfaceDecl {
-            kind: SurfaceKind::Panel,
-            id: &p.id,
-            title: &p.title,
-            icon: p.icon.as_deref(),
-        }));
+        out.extend(c.panels.iter().map(|p| SurfaceDecl { kind: SurfaceKind::Panel, id: &p.id, title: &p.title, icon: p.icon.as_deref() }));
         out.extend(c.game_page_sections.iter().map(|p| SurfaceDecl {
             kind: SurfaceKind::GamePageSection,
             id: &p.id,
@@ -440,6 +438,17 @@ impl Manifest {
     /// Find a setting definition by key.
     pub fn setting(&self, key: &str) -> Option<&SettingDef> {
         self.settings.iter().find(|s| s.key() == key)
+    }
+
+    /// Is toggle `key` on: `true` in `settings`, or, when `settings` does not hold `key`, `true`
+    /// as the setting's default? A caller that passes only the stored values gets the same answer
+    /// as one that fills the defaults in (`when` gates: [`image_host_allowed`],
+    /// [`crate::rpc::broker::check_fetch_target`]).
+    pub fn toggle_on(&self, settings: &Map<String, Value>, key: &str) -> bool {
+        match settings.get(key) {
+            Some(v) => *v == Value::Bool(true),
+            None => self.setting(key).is_some_and(|d| d.default_value() == Value::Bool(true)),
+        }
     }
 
     /// Is `key` a `toggle` setting that gates a `network` host (`when`, §3.2)? Such settings are
@@ -498,11 +507,7 @@ impl Manifest {
             .package_paths()
             .into_iter()
             .filter(|(_, p)| !exists(p))
-            .map(|(path, p)| Issue {
-                path,
-                kind: IssueKind::Missing,
-                message: format!("`{p}` does not exist in the package"),
-            })
+            .map(|(path, p)| Issue { path, kind: IssueKind::Missing, message: format!("`{p}` does not exist in the package") })
             .collect();
         if issues.is_empty() {
             Ok(())
@@ -515,8 +520,7 @@ impl Manifest {
     /// to `self` (§3.2, §4): added permissions and changed consent fields. Removed permissions
     /// need no consent.
     pub fn consent_change(&self, granted: &Manifest) -> ConsentChange {
-        let added_permissions =
-            self.permissions.iter().copied().filter(|p| !granted.permissions.contains(p)).collect::<Vec<_>>();
+        let added_permissions = self.permissions.iter().copied().filter(|p| !granted.permissions.contains(p)).collect::<Vec<_>>();
         let mut changed = Vec::new();
         let c = &self.contributes;
         let g = &granted.contributes;
@@ -751,8 +755,7 @@ impl<'de> Deserialize<'de> for Media {
             #[serde(default)]
             video: Vec<MediaSource>,
         }
-        let m = <::serde_json::Map<String, Value> as Deserialize>::deserialize(d)?;
-        let raw: Raw = serde_json::from_value(Value::Object(m)).map_err(serde::de::Error::custom)?;
+        let raw: Raw = crate::strict::deserialize_object(d)?;
         for (name, list) in [("images", &raw.images), ("video", &raw.video)] {
             if list.len() > MAX_MEDIA_ENTRIES {
                 return Err(serde::de::Error::custom(format!("`{name}` has at most {MAX_MEDIA_ENTRIES} entries")));
@@ -815,16 +818,17 @@ impl Media {
 
 /// May hostd fetch an image from `host` for this plugin right now (§3.2, §6.4)? The host must be
 /// on `media.images` (directly or through a listed group), and a hostname that is also a `when`
-/// network entry loads only while that toggle is true in `settings` (otherwise the renderer draws
-/// the placeholder). A manifest cannot gate a host that one of its media groups contains (it is
-/// refused at parse), so a group member is never gated.
+/// network entry loads only while that toggle is on ([`Manifest::toggle_on`]: its value in
+/// `settings`, or its default when `settings` does not hold it); otherwise the renderer draws the
+/// placeholder. A manifest cannot gate a host that one of its media groups contains (it is refused
+/// at parse), so a group member is never gated.
 pub fn image_host_allowed(m: &Manifest, groups: &MediaGroups, settings: &Map<String, Value>, host: &str) -> bool {
     if !m.media.allows_image_host(host, groups) {
         return false;
     }
     let host = host.to_ascii_lowercase();
     match m.network.iter().find(|n| n.host == host).and_then(|n| n.when.as_deref()) {
-        Some(toggle) => settings.get(toggle) == Some(&Value::Bool(true)),
+        Some(toggle) => m.toggle_on(settings, toggle),
         None => true,
     }
 }
@@ -1105,9 +1109,7 @@ impl ContributionKind {
         match self {
             ContributionKind::Panels | ContributionKind::Commands | ContributionKind::Instructions => Layer::L1,
             ContributionKind::Looks => Layer::L0,
-            ContributionKind::QuickAccessTabs | ContributionKind::GamePageSections | ContributionKind::LibraryContextMenu => {
-                Layer::L3
-            }
+            ContributionKind::QuickAccessTabs | ContributionKind::GamePageSections | ContributionKind::LibraryContextMenu => Layer::L3,
         }
     }
 

@@ -13,7 +13,8 @@
 //!   [`crate::supervisor::Supervisor::delivered_data_url`]; its SHA-256 is checked again); a
 //!   remote `https://` URL without a port, only while it is in a delivered tree
 //!   ([`crate::supervisor::Supervisor::delivered_media`]) and its host is on the plugin's
-//!   `media.images` list (directly or through a group).
+//!   `media.images` list (directly or through a group); a hostname that is also a `when`
+//!   network entry only while that toggle is on (`image_host_allowed`, §3.2).
 //! - **Remote fetching** uses the `net.fetch` egress ([`super::net::Egress`]: one DNS answer,
 //!   every address public, the vetted address connected, TLS for the declared name): ≤ 10 MiB
 //!   decoded, up to 3 redirects whose targets are again `https://` URLs on `media.images`
@@ -41,6 +42,7 @@ use tokio::time::Instant;
 
 use bathys_media::client::{Encoded, MediaConfig, MediaError, MediaWorker};
 use bathys_media::frame::{Format, Request};
+use bathys_proto::api::{MediaHealth, MediaState};
 use bathys_proto::manifest::MediaGroups;
 use bathys_proto::paths::Paths;
 
@@ -127,6 +129,41 @@ pub struct HostMedia {
     groups: MediaGroups,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     admission: Mutex<Admission>,
+    health: Arc<Mutex<HealthCell>>,
+}
+
+/// What `health.media` is built from (§8.2): the worker thread's outcome and hostd's counters
+/// since it started.
+#[derive(Default)]
+struct HealthCell {
+    /// The worker, once the thread has made it (status is read from other threads).
+    worker: Option<Arc<MediaWorker>>,
+    /// Why the worker cannot run (the thread refused every request).
+    refused: Option<String>,
+    images: u64,
+    errors: u64,
+    timeouts: u64,
+    /// The state last reported, so a change sends `health.changed`.
+    last: Option<MediaState>,
+}
+
+impl HealthCell {
+    fn snapshot(&self, enabled: bool) -> MediaHealth {
+        let (state, reason) = if !enabled {
+            (MediaState::Unavailable, Some("no media worker is configured".to_owned()))
+        } else if let Some(why) = &self.refused {
+            (MediaState::Unavailable, Some(why.clone()))
+        } else {
+            match self.worker.as_ref().map(|w| w.status()) {
+                Some(st) if st.paused_for.is_some() => {
+                    (MediaState::Unavailable, Some("paused after repeated crashes".to_owned()))
+                }
+                Some(st) if st.running => (MediaState::Running, None),
+                _ => (MediaState::Idle, None),
+            }
+        };
+        MediaHealth { state, reason, images: self.images, errors: self.errors, timeouts: self.timeouts }
+    }
 }
 
 impl fmt::Debug for HostMedia {
@@ -158,9 +195,16 @@ fn encoded(e: Encoded) -> EncodedImage {
 }
 
 /// The worker thread: decides isolation once, then serves every request in order.
-fn worker_thread(settings: MediaSettings, cache_root: PathBuf, uid: u32, rx: mpsc::Receiver<Job>) {
+fn worker_thread(
+    settings: MediaSettings,
+    cache_root: PathBuf,
+    uid: u32,
+    rx: mpsc::Receiver<Job>,
+    health: Arc<Mutex<HealthCell>>,
+) {
     let refuse = |rx: mpsc::Receiver<Job>, why: String| {
         tracing::error!(why = %why, "the media worker cannot run; images draw placeholders");
+        health.lock().unwrap_or_else(|p| p.into_inner()).refused = Some(why.clone());
         while let Ok(job) = rx.recv() {
             let _ = job.reply.send(Err(MediaError::Spawn(why.clone())));
         }
@@ -190,9 +234,10 @@ fn worker_thread(settings: MediaSettings, cache_root: PathBuf, uid: u32, rx: mps
     }
     cfg.on_stderr = Some(Arc::new(|line: &str| tracing::debug!(line, "media worker")));
     let worker = match MediaWorker::new(cfg) {
-        Ok(w) => w,
+        Ok(w) => Arc::new(w),
         Err(e) => return refuse(rx, e.to_string()),
     };
+    health.lock().unwrap_or_else(|p| p.into_inner()).worker = Some(worker.clone());
     while let Ok(job) = rx.recv() {
         let _ = job.reply.send(worker.request(&job.bytes, job.want));
     }
@@ -208,14 +253,37 @@ enum Source {
 
 impl HostMedia {
     pub(crate) fn new(shared: Weak<Shared>, settings: MediaSettings, paths: Paths, uid: u32) -> HostMedia {
+        // The members consent showed, the CSP allows and delivered trees are checked against
+        // (§3.2: they ship in `media-groups.json`).
+        let groups = crate::consent::load_media_groups(&paths);
         HostMedia {
             shared,
             settings,
             paths,
             uid,
-            groups: MediaGroups::builtin(),
+            groups,
             jobs: Mutex::new(None),
             admission: Mutex::new(Admission::default()),
+            health: Arc::new(Mutex::new(HealthCell::default())),
+        }
+    }
+
+    /// Count one re-encoding outcome and send `health.changed` when the worker's state changed.
+    fn note(&self, r: &Result<Encoded, MediaError>) {
+        let health = {
+            let mut h = self.health.lock().unwrap_or_else(|p| p.into_inner());
+            match r {
+                Ok(_) => h.images += 1,
+                Err(MediaError::Timeout(_)) => h.timeouts += 1,
+                Err(_) => h.errors += 1,
+            }
+            let now = h.snapshot(self.settings.enabled);
+            (h.last.replace(now.state) != Some(now.state)).then_some(())
+        };
+        if health.is_some() {
+            if let Ok(sh) = self.shared() {
+                sh.ctx.emit(crate::events::Event::HealthChanged);
+            }
         }
     }
 
@@ -229,6 +297,7 @@ impl HostMedia {
             return Err(rpc_err(ErrorCode::Enotsup, "the media worker is not available"));
         }
         if bytes.len() > MAX_IMAGE_BYTES {
+            self.note(&Err(MediaError::InputTooLarge(bytes.len())));
             return Err(rpc_err(ErrorCode::Equota, "the image is over 10 MiB"));
         }
         let (reply, rx) = oneshot::channel();
@@ -238,9 +307,10 @@ impl HostMedia {
             if jobs.is_none() {
                 let (tx, jrx) = mpsc::channel();
                 let (settings, root, uid) = (self.settings.clone(), self.paths.cache_dir.clone(), self.uid);
+                let health = self.health.clone();
                 std::thread::Builder::new()
                     .name("bathys-media-client".into())
-                    .spawn(move || worker_thread(settings, root, uid, jrx))
+                    .spawn(move || worker_thread(settings, root, uid, jrx, health))
                     .map_err(|e| internal(format!("cannot start the media thread: {e}")))?;
                 *jobs = Some(tx);
             }
@@ -250,10 +320,9 @@ impl HostMedia {
                 return Err(rpc_err(ErrorCode::Enotsup, "the media worker is not available"));
             }
         }
-        rx.await
-            .map_err(|_| rpc_err(ErrorCode::Enotsup, "the media worker is not available"))?
-            .map(encoded)
-            .map_err(media_err)
+        let r = rx.await.map_err(|_| rpc_err(ErrorCode::Enotsup, "the media worker is not available"))?;
+        self.note(&r);
+        r.map(encoded).map_err(media_err)
     }
 
     fn classify(reference: &str) -> RpcResult<Source> {
@@ -327,11 +396,20 @@ impl HostMedia {
         .await
     }
 
+    /// Is `url` an allowed remote image of `plugin` right now: `https://` without a port, its
+    /// host on `media.images` (directly or through a group) and, for a hostname that is also a
+    /// `when` network entry, only while that toggle is on (§3.2, §6.4; a toggle with no stored
+    /// value has its default). Checked for every redirect hop and before a cache hit.
     fn check_remote(&self, plugin: &PluginCtx, url: &str) -> RpcResult<String> {
         let u = bathys_proto::rules::parse_web_url(url, bathys_proto::rules::MAX_WEB_URL_BYTES)
             .map_err(|_| rpc_err(ErrorCode::Eperm, "not an allowed image URL"))?;
-        if u.port.is_some() || !plugin.manifest.media.allows_image_host(&u.host, &self.groups) {
+        let m = &plugin.manifest;
+        if u.port.is_some() || !m.media.allows_image_host(&u.host, &self.groups) {
             return Err(rpc_err(ErrorCode::Eperm, "the image host is not on the plugin's media.images list"));
+        }
+        let settings = self.shared()?.ctx.plugin_settings(m);
+        if !bathys_proto::manifest::image_host_allowed(m, &self.groups, &settings, &u.host) {
+            return Err(rpc_err(ErrorCode::Eperm, "the image host is turned off by the plugin's settings"));
         }
         Ok(u.host)
     }
@@ -560,6 +638,10 @@ impl Media for HostMedia {
     async fn reencode(&self, bytes: Vec<u8>, want: ImageWant) -> RpcResult<EncodedImage> {
         self.encode(bytes, want).await
     }
+
+    fn health(&self) -> MediaHealth {
+        self.health.lock().unwrap_or_else(|p| p.into_inner()).snapshot(self.settings.enabled)
+    }
 }
 
 /// A PNG of `w`×`h` RGBA pixels (tests and fixtures).
@@ -607,7 +689,7 @@ mod tests {
             .unwrap_or_else(|| profile.join("bathys-sandbox"));
         let wasm = std::env::var_os("BATHYS_TEST_MEDIA_WASM")
             .map(PathBuf::from)
-            .unwrap_or_else(|| profile.parent().unwrap().join("wasm32-wasip1/release-wasm/bathys-media.wasm"));
+            .unwrap_or_else(|| profile.parent().unwrap().join("wasm32-wasip1/release/bathys-media.wasm"));
         (exec.is_file() && wasm.is_file()).then_some((exec, wasm))
     }
 
@@ -638,6 +720,42 @@ mod tests {
         assert_eq!(left, vec!["mid", "new"]);
     }
 
+    /// §3.2: `@steam-media`'s members ship in `media-groups.json`. Image requests use the same
+    /// members as consent, the CSP and the delivered-tree rules: a host the file adds loads, a
+    /// built-in host the file leaves out does not.
+    #[tokio::test]
+    async fn remote_images_follow_the_shipped_media_groups() {
+        const STEAM: &str = r#"{"manifestVersion":1,"id":"io.example.media.groups","name":"G","version":"1.0.0",
+            "description":"d","api":"^1.1","media":{"images":["@steam-media"]}}"#;
+        let first = Env::new();
+        let file = first.ctx.paths().media_groups_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"schema":"bathysphere.media-groups/1","groups":{"@steam-media":["cdn.fastly.steamstatic.com","media.newcdn-steamstatic.com"]}}"#,
+        )
+        .unwrap();
+        // The host starts with the file in place.
+        let env = Env::reuse(first);
+        let c = env.call_ctx(STEAM, &[]);
+        let media = env.ctx.svc().media.clone();
+        let (added, kept, dropped) = (
+            "https://media.newcdn-steamstatic.com/a.png",
+            "https://cdn.fastly.steamstatic.com/a.png",
+            "https://shared.akamai.steamstatic.com/a.png",
+        );
+        for u in [added, kept, dropped] {
+            env.sup.deliver(u, true);
+        }
+        let not_listed = |e: &crate::types::RpcError| e.code == ErrorCode::Eperm && e.message.contains("media.images");
+        for u in [added, kept] {
+            let e = media.plugin_image(&c.plugin, u).await.unwrap_err();
+            assert!(!not_listed(&e), "{u} is a member of the shipped group: {e:?}");
+        }
+        let e = media.plugin_image(&c.plugin, dropped).await.unwrap_err();
+        assert!(not_listed(&e), "{dropped} is not in the shipped group: {e:?}");
+    }
+
     #[tokio::test]
     async fn references_are_checked_before_anything_is_read_or_fetched() {
         let env = Env::new();
@@ -665,10 +783,68 @@ mod tests {
         assert!(matches!(e.code, ErrorCode::Enotsup | ErrorCode::Equota));
     }
 
+    /// WHEN-MEDIA (§3.2, §6.4): a `media.images` hostname that is also a `when` network entry
+    /// (EnhancedGV's hasheous.org behind `nonSteamSources`) loads only while the toggle is on.
+    /// Refused with it off (its default), nothing is fetched; with it on the image is fetched
+    /// (this host has no media worker, so re-encoding is `ENOTSUP`).
+    #[tokio::test]
+    async fn a_when_gated_media_host_loads_only_while_its_toggle_is_on() {
+        const GATED: &str = r#"{"manifestVersion":1,"id":"io.example.media.gated","name":"G","version":"1.0.0",
+            "description":"d","api":"^1.1","permissions":["network"],
+            "network":[{"host":"store.example.com"},{"host":"hasheous.org","reason":"r","when":"nonSteamSources"}],
+            "media":{"images":["hasheous.org","store.example.com"]},
+            "settings":[{"key":"nonSteamSources","type":"toggle","label":"Look up emulated games","default":false}]}"#;
+        let png = tiny_png(2, 2, [1, 2, 3, 255]);
+        let srv = tls::serve(&["hasheous.org", "store.example.com"], move |t| match t {
+            "/logo.png" | "/steam.png" => {
+                [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", png.len()).into_bytes(), png.clone()].concat()
+            }
+            "/to-gated" => {
+                b"HTTP/1.1 302 Found\r\nLocation: https://hasheous.org/logo.png\r\nContent-Length: 0\r\n\r\n".to_vec()
+            }
+            _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        })
+        .await;
+        let resolver = Arc::new(StaticResolver::default());
+        for h in ["hasheous.org", "store.example.com"] {
+            resolver.set(h, vec![tls::LOCAL]);
+        }
+        let egress = EgressConfig::for_tests(resolver, vec![srv.ca.clone()], srv.port, vec![tls::LOCAL]);
+        let env = Env::with_config(move |cfg| cfg.egress = egress);
+        let c = env.call_ctx(GATED, &[]);
+        let media = env.ctx.svc().media.clone();
+        let (gated, plain, via) = (
+            "https://hasheous.org/logo.png",
+            "https://store.example.com/steam.png",
+            "https://store.example.com/to-gated",
+        );
+        for u in [gated, plain, via] {
+            env.sup.deliver(u, true);
+        }
+
+        let e = media.plugin_image(&c.plugin, gated).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Eperm, "{e:?}");
+        assert!(e.message.contains("turned off"), "{e:?}");
+        // An ungated host of the same plugin is fetched; a redirect to the gated host is not.
+        assert_eq!(media.plugin_image(&c.plugin, plain).await.unwrap_err().code, ErrorCode::Enotsup);
+        assert_eq!(media.plugin_image(&c.plugin, via).await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(srv.targets.lock().unwrap().clone(), vec!["/steam.png", "/to-gated"], "nothing gated fetched");
+
+        env.ctx.set_plugin_setting(&c.plugin.manifest, "nonSteamSources", &serde_json::json!(true)).unwrap();
+        assert_eq!(media.plugin_image(&c.plugin, gated).await.unwrap_err().code, ErrorCode::Enotsup, "fetched");
+        assert_eq!(srv.targets.lock().unwrap().last().map(String::as_str), Some("/logo.png"));
+
+        // Off again: refused before any cache or network use.
+        env.ctx.set_plugin_setting(&c.plugin.manifest, "nonSteamSources", &serde_json::json!(false)).unwrap();
+        let n = srv.targets.lock().unwrap().len();
+        assert_eq!(media.plugin_image(&c.plugin, gated).await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(srv.targets.lock().unwrap().len(), n);
+    }
+
     #[tokio::test]
     async fn assets_data_urls_and_remote_images_are_reencoded_and_cached() {
         let Some((exec, wasm)) = worker_files() else {
-            eprintln!("SKIPPED: bathys-sandbox or bathys-media.wasm is not built");
+            eprintln!("SKIPPED: bathys-sandbox or bathys-media.wasm is not built (cargo build -p bathys-media --target wasm32-wasip1 --release)");
             return;
         };
         let png = tiny_png(4, 3, [10, 20, 30, 128]);
@@ -747,5 +923,45 @@ mod tests {
         // Artwork re-encoding always gives PNG.
         let img = media.reencode(opaque.clone(), ImageWant::Png).await.unwrap();
         assert_eq!(img.mime, "image/png");
+        // health.media: the worker runs until its idle stop; cache hits and refusals before
+        // decoding are not counted, the fake PNG and the HTML page are errors.
+        let h = media.health();
+        assert_eq!(h.state, MediaState::Running, "{h:?}");
+        assert_eq!((h.images, h.errors, h.timeouts, h.reason), (4, 2, 0, None));
+    }
+
+    /// MD-HEALTH-STATUS: without a media worker `health.media` is unavailable with the reason; a
+    /// worker that cannot start counts the failed image and its first state change sends
+    /// `health.changed`.
+    #[tokio::test]
+    async fn media_health_reports_the_worker_state_and_counters() {
+        let env = Env::new();
+        let h = env.ctx.svc().media.health();
+        assert_eq!((h.state, h.reason.as_deref()), (MediaState::Unavailable, Some("no media worker is configured")));
+        assert_eq!((h.images, h.errors, h.timeouts), (0, 0, 0));
+
+        let d = tempfile::tempdir().unwrap();
+        let missing = d.path().join("missing");
+        let env =
+            Env::with_config(|cfg| cfg.media = settings(missing.join("bathys-sandbox"), missing.join("media.wasm")));
+        let mut bus = env.ctx.subscribe("test");
+        assert_eq!(env.ctx.svc().media.health().state, MediaState::Idle, "nothing started yet");
+        let e = env.ctx.svc().media.reencode(tiny_png(1, 1, [0, 0, 0, 255]), ImageWant::Png).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Enotsup);
+        let h = env.ctx.svc().media.health();
+        assert_ne!(h.state, MediaState::Running, "{h:?}");
+        assert_eq!((h.images, h.errors, h.timeouts), (0, 1, 0));
+        let e = env.ctx.svc().media.reencode(vec![0; MAX_IMAGE_BYTES + 1], ImageWant::Auto).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Equota);
+        assert_eq!(env.ctx.svc().media.health().errors, 2, "too large counts as an error");
+        let got = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(crate::events::Received::Event(crate::events::Event::HealthChanged)) = bus.recv().await {
+                    return;
+                }
+            }
+        })
+        .await;
+        assert!(got.is_ok(), "health.changed after the first state change");
     }
 }

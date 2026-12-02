@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bathys_steam::shortcuts::{ShortcutsFile, HOME_KEY};
 use serde_json::{json, Value};
 use support::fake_hostd::{FakeHostd, LOCAL, WEATHER};
-use support::{fake_steam, Sandbox};
+use support::{fake_steam, fake_steam_at, Sandbox};
 
 fn no_violations(h: &FakeHostd) {
     let v = h.st().violations.clone();
@@ -54,6 +54,9 @@ fn hostd_not_running() {
     let r = sb.run(&["status"]);
     assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains("hostd is not running"), "{r:?}");
+    // The unit is bathysphere-hostd.service (§2).
+    assert!(r.err.contains("systemctl --user start bathysphere-hostd.service"), "{r:?}");
+    assert!(sb.run(&["plugins"]).err.contains("start bathysphere-hostd.service"));
     let j = sb.run(&["--json", "status"]);
     assert_eq!(j.code, 3);
     let v = j.json();
@@ -284,6 +287,222 @@ fn local_install_consent_without_a_terminal() {
     let ip = h.st().last("install.start").unwrap();
     assert_eq!(ip["source"], "file");
     assert!(Path::new(ip["path"].as_str().unwrap()).is_absolute());
+    assert_eq!(h.st().early_accepts, 0, "the unattended answer waited for hostd's input delay");
+    no_violations(&h);
+}
+
+/// hostd refuses an `accept` within 1 s of the request (`EBUSY`). An unattended answer comes
+/// right after the request, so the CLI waits until the delay has passed (CLI-YES-CONSENT-EBUSY).
+#[test]
+fn unattended_accept_waits_for_the_input_delay() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    let (pkg, sha) = bpk(&sb);
+    h.st().settings.developer_mode = true;
+    let t0 = Instant::now();
+    let r = sb.run(&[
+        "--yes",
+        "install",
+        "--file",
+        pkg.to_str().unwrap(),
+        "--accept-permissions",
+        "storage,notifications",
+        "--accept-sha256",
+        &sha,
+    ]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(t0.elapsed() >= support::fake_hostd::INPUT_DELAY);
+    assert_eq!(h.st().early_accepts, 0);
+    assert_eq!(h.st().answers.last().unwrap()["accept"], true);
+    // update apply and rollback answer the same way.
+    let r = sb.run(&["update", "check"]);
+    assert_eq!(r.code, 0);
+    let r = sb.run(&["update", "apply", LOCAL, "--yes", "--accept-permissions", "storage,clipboard.write"]);
+    let d = digest_of(&r.out);
+    let r = sb.run(&[
+        "update",
+        "apply",
+        LOCAL,
+        "--yes",
+        "--accept-permissions",
+        "storage,clipboard.write",
+        "--accept-consent",
+        &d,
+    ]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.st().early_accepts, 0);
+    no_violations(&h);
+}
+
+/// Every unattended answer needs a pin, also for a plugin that asks only for permissions.
+#[test]
+fn unattended_answer_without_a_pin_is_refused() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    let bare = json!({
+        "manifestVersion": 1, "id": "io.example.bare", "name": "Bare", "version": "1.0.0",
+        "description": "Only storage.", "authors": ["alice"], "license": "MIT",
+        "source": "https://github.com/alice/bare", "api": "^1.1",
+        "contributes": {"panels": [{"id": "main", "title": "Bare"}]}, "permissions": ["storage"]
+    });
+    bathys_proto::Manifest::from_value(&bare).unwrap();
+    h.st().catalog_manifests.insert("io.example.bare".into(), bare);
+    let r = sb.run(&["install", "io.example.bare", "--yes", "--accept-permissions", "storage"]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("--accept-consent"), "{r:?}");
+    assert_eq!(h.st().answers.last().unwrap()["accept"], false);
+    let d = digest_of(&r.out);
+    let r = sb.run(&["install", "io.example.bare", "--yes", "--accept-permissions", "storage", "--accept-consent", &d]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.st().answers.last().unwrap()["accept"], true);
+    no_violations(&h);
+}
+
+/// `consent list`, `consent answer` and `consent decline` for a request another client started.
+#[test]
+fn consent_list_answer_and_decline() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    assert_eq!(sb.run(&["consent"]).out, "No consent request is waiting.\n");
+    // A catalog install started elsewhere (the web UI): the request waits in hostd.
+    let m = h.st().catalog_manifests[WEATHER].clone();
+    let req = h.st().consent_for_test(&m);
+    let cid = req["consentId"].as_str().unwrap().to_owned();
+    let r = sb.run(&["consent", "list"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.contains(&cid) && r.out.contains("Weather 2.0.0 (catalog, install)"), "{}", r.out);
+    let d = digest_of(&r.out.replace("  digest ", "\nConsent digest: "));
+    let v = sb.run(&["--json", "consent", "list"]).json();
+    assert_eq!(v[0]["consentId"], cid.as_str());
+    assert_eq!(v[0]["digest"], d.as_str());
+    // A command line without its pin leaves the request pending (it is not this command's).
+    let r = sb.run(&["consent", "answer", &cid, "--yes", "--accept-permissions", "network,notifications"]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("stays pending"), "{r:?}");
+    assert!(h.st().pending.contains_key(&cid));
+    assert!(h.st().answers.is_empty());
+    // With the pin: allowed, after the input delay.
+    let r = sb.run(&[
+        "consent",
+        "answer",
+        &cid,
+        "--yes",
+        "--accept-permissions",
+        "network,notifications",
+        "--accept-consent",
+        &d,
+    ]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.contains("Allowed. hostd is installing Weather 2.0.0"), "{}", r.out);
+    assert!(h.st().pending.is_empty());
+    assert_eq!(h.st().early_accepts, 0);
+    assert_eq!(sb.run(&["consent", "answer", &cid, "--yes"]).code, 1, "no such request any more");
+    // Decline.
+    let req = h.st().consent_for_test(&m);
+    let cid = req["consentId"].as_str().unwrap().to_owned();
+    let r = sb.run(&["consent", "decline", &cid]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.st().answers.last().unwrap(), &json!({"consentId": cid, "accept": false}));
+    assert_eq!(sb.run(&["consent", "answer", "not an id"]).code, 2);
+    // On a terminal: the prompt; "Don't allow" declines it.
+    let req = h.st().consent_for_test(&m);
+    let cid = req["consentId"].as_str().unwrap().to_owned();
+    let (code, out, _) = on_pty(&sb, &["consent", "answer", &cid], &[("Type \"allow\"", "\n")]);
+    assert_eq!(code, 4, "{out}");
+    assert!(out.contains("Can contact these servers:"), "{out}");
+    assert_eq!(h.st().answers.last().unwrap()["accept"], false);
+    no_violations(&h);
+}
+
+/// `plugins settings`: all of them, one, and a change typed by the setting's definition.
+#[test]
+fn plugin_settings_get_and_set() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    h.st().plugins[0]["settings"] = json!([
+        {"key": "sync", "type": "toggle", "label": "Sync notes", "default": false},
+        {"key": "size", "type": "slider", "label": "Text size", "min": 8, "max": 32, "step": 1, "default": 14},
+        {"key": "theme", "type": "select", "label": "Theme", "default": "dark",
+         "options": [{"value": "dark", "label": "Dark"}, {"value": "light", "label": "Light"}]}
+    ]);
+    let r = sb.run(&["plugins", "settings", LOCAL]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.contains("sync   off    toggle  Sync notes") && r.out.contains("size   14"), "{}", r.out);
+    assert_eq!(sb.run(&["plugins", "settings", LOCAL, "theme"]).out, "dark\n");
+    assert_eq!(sb.run(&["plugins", "settings", LOCAL, "sync", "on"]).code, 0);
+    assert_eq!(h.st().last("plugin.settings.set").unwrap(), json!({"id": LOCAL, "key": "sync", "value": true}));
+    assert_eq!(sb.run(&["plugins", "settings", LOCAL, "size", "20"]).code, 0);
+    assert_eq!(h.st().last("plugin.settings.set").unwrap()["value"], 20);
+    assert_eq!(sb.run(&["--json", "plugins", "settings", LOCAL]).json()["size"], 20);
+    for bad in [["size", "99"], ["size", "big"], ["theme", "pink"], ["sync", "maybe"], ["nope", "1"]] {
+        let r = sb.run(&["plugins", "settings", LOCAL, bad[0], bad[1]]);
+        assert_eq!(r.code, 2, "{bad:?}: {r:?}");
+    }
+    assert_eq!(sb.run(&["plugins", "settings", LOCAL, "nope"]).code, 2);
+    assert_eq!(sb.run(&["plugins", "settings", "io.example.missing"]).code, 1);
+    no_violations(&h);
+}
+
+/// `steam restart`: hostd's refusal (`EBUSY`, naming the condition) is exit 4.
+#[test]
+fn steam_restart_follows_hostd() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    let r = sb.run(&["steam", "restart"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.st().restarts, 1);
+    h.st().restart_refusal =
+        Some((bathys_proto::ErrorCode::Ebusy, "Celeste is running; confirm the restart in Bathysphere Home".into()));
+    let r = sb.run(&["--json", "steam", "restart"]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("Steam was not restarted: Celeste is running"), "{r:?}");
+    assert_eq!(r.json()["error"]["code"], "EBUSY");
+    h.st().restart_refusal = Some((bathys_proto::ErrorCode::Enotsup, "switch to Desktop Mode and back".into()));
+    assert_eq!(sb.run(&["steam", "restart"]).code, 1);
+    h.st().restart_refusal = None;
+    assert_eq!(sb.run(&["steam", "restart", "--yes"]).code, 0, "--yes is a global flag");
+    assert_eq!(sb.run(&["steam", "restart", "--purge"]).code, 2);
+    assert_eq!(h.st().restarts, 2);
+    no_violations(&h);
+}
+
+/// `l3 add`: developer mode only, the envelope checked, an atomic copy to data/l3/<id>.json.
+#[test]
+fn l3_add_copies_a_developer_pack() {
+    let sb = Sandbox::new();
+    let pack = sb.dir.path().join("my pack.json");
+    let body = json!({"schema": "bathysphere.l3-anchors/1", "id": "steamui-webpack", "version": 7,
+                      "appliesTo": {"bundler": "webpack", "minClstamp": "1700000000"}, "lookups": {}});
+    std::fs::write(&pack, serde_json::to_vec_pretty(&body).unwrap()).unwrap();
+    let target = sb.bh().join("data/l3/steamui-webpack.json");
+    // hostd not running, no state.json: developer mode is off.
+    let r = sb.run(&["l3", "add", pack.to_str().unwrap()]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("developer mode"), "{r:?}");
+    // hostd not running, state.json says on.
+    std::fs::create_dir_all(sb.bh().join("state")).unwrap();
+    std::fs::write(sb.bh().join("state/state.json"), r#"{"settings": {"developerMode": true}}"#).unwrap();
+    let r = sb.run(&["--json", "l3", "add", pack.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(r.json()["id"], "steamui-webpack");
+    assert_eq!(std::fs::read(&target).unwrap(), std::fs::read(&pack).unwrap());
+    let left: Vec<_> = std::fs::read_dir(target.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "no temporary file is left: {left:?}");
+    // While hostd runs, its setting decides.
+    let h = FakeHostd::start(&sb.bh());
+    let r = sb.run(&["l3", "add", pack.to_str().unwrap()]);
+    assert_eq!(r.code, 4, "{r:?}");
+    h.st().settings.developer_mode = true;
+    let r = sb.run(&["l3", "add", pack.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.contains("steamui-webpack@7 (webpack)"), "{}", r.out);
+    // A file that is not a pack hostd loads.
+    std::fs::write(&pack, br#"{"schema": "bathysphere.datapack/1"}"#).unwrap();
+    let r = sb.run(&["l3", "add", pack.to_str().unwrap()]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(r.err.contains("schema"), "{r:?}");
+    assert_eq!(sb.run(&["l3", "add"]).code, 2);
+    assert_eq!(sb.run(&["l3", "add", "/nonexistent.json"]).code, 2);
     no_violations(&h);
 }
 
@@ -306,10 +525,12 @@ fn catalog_install_replacing_a_local_package_asks_about_data() {
     let m = support::fake_hostd::manifest(LOCAL, "3.0.0", &["storage"]);
     h.st().catalog_manifests.insert(LOCAL.into(), m);
     let args = ["install", LOCAL, "--version", "3.0.0", "--yes", "--accept-permissions", "storage", "--keep-data"];
-    // The permission list alone does not pin the background, events and instructions it asks for.
+    // The permission list alone does not pin the request (the background, events and
+    // instructions it asks for): the digest is mandatory.
     let r = sb.run(&args);
     assert_eq!(r.code, 4, "{r:?}");
-    assert!(r.err.contains("background") && r.err.contains("--accept-consent"), "{r:?}");
+    assert!(r.err.contains("pin of the whole request") && r.err.contains("--accept-consent"), "{r:?}");
+    assert!(!r.err.contains("--accept-sha256"), "a catalog request has no package checksum: {r:?}");
     assert_eq!(h.st().answers.last().unwrap()["accept"], false, "the refusal reached hostd");
     // A script pins the request it reviewed: the next request (new consent id) has the same digest.
     let d = digest_of(&r.out);
@@ -321,7 +542,7 @@ fn catalog_install_replacing_a_local_package_asks_about_data() {
     assert_eq!(h.st().answers.last().unwrap()["keepData"], true);
     let r = sb.run(&["install", WEATHER, "--yes", "--accept-permissions", "network,notifications"]);
     assert_eq!(r.code, 4, "servers are not pinned by a permission list: {r:?}");
-    assert!(r.err.contains("network") && r.err.contains("media"), "{r:?}");
+    assert!(r.err.contains(&format!("--accept-consent {}", digest_of(&r.out))), "{r:?}");
     for want in [
         "Can contact these servers:",
         "  - api.example.com\n",
@@ -343,6 +564,7 @@ fn catalog_install_replacing_a_local_package_asks_about_data() {
     assert_eq!(r.code, 0, "{r:?}");
     assert!(h.st().answers.last().unwrap().get("keepData").is_none());
     assert_eq!(sb.run(&["install", "io.example.missing", "--yes", "--accept-permissions", "none"]).code, 1);
+    assert_eq!(h.st().early_accepts, 0);
     no_violations(&h);
 }
 
@@ -440,7 +662,8 @@ fn l2_needs_the_debug_port_notice() {
 }
 
 /// Drive `bathys` on a pseudo-terminal with a Python script (`pty.fork`): `script` is a list of
-/// (wait for this text, then send this) steps. Returns (exit code, transcript, seconds).
+/// (wait for this text after the previous match, then send this) steps. Returns (exit code,
+/// transcript, seconds).
 fn on_pty(sb: &Sandbox, args: &[&str], script: &[(&str, &str)]) -> (i32, String, f64) {
     let py = r#"
 import json, os, pty, select, sys, time
@@ -448,11 +671,11 @@ args, steps = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(args[0], args)
-buf = b""
-def read_until(text, timeout=20):
-    global buf
+buf, pos = b"", 0
+def read_until(text, timeout=60):
+    global buf, pos
     end = time.time() + timeout
-    while text.encode() not in buf:
+    while buf.find(text.encode(), pos) < 0:
         r, _, _ = select.select([fd], [], [], max(0, end - time.time()))
         if not r:
             raise SystemExit("timeout waiting for %r; got %r" % (text, buf))
@@ -463,6 +686,7 @@ def read_until(text, timeout=20):
         if not chunk:
             raise SystemExit("eof waiting for %r" % text)
         buf += chunk
+    pos = buf.find(text.encode(), pos) + len(text)
 t0 = time.time()
 for want, send in steps:
     read_until(want)
@@ -565,49 +789,104 @@ fn interactive_consent_on_a_terminal() {
     no_violations(&h);
 }
 
-struct FakeSteamProcess(std::process::Child);
-
-impl Drop for FakeSteamProcess {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+/// The doctor's prompts on a terminal: "Start? [y/N]", `--steps` (each guided step asks for a
+/// number and a note) and "Write it? [y/N]" for `--report`.
+#[test]
+fn doctor_prompts_on_a_terminal() {
+    let sb = Sandbox::new();
+    let (code, out, _) = on_pty(&sb, &["doctor", "--profile", "v0"], &[("Start? [y/N] ", "\n")]);
+    assert_eq!(code, 4, "{out}");
+    assert!(out.contains("not started"), "{out}");
+    // How many guided steps this machine has (they depend on it).
+    let v = sb.run(&["--json", "doctor", "--yes", "--profile", "v0"]).json();
+    let steps = v["guidedSteps"].as_array().unwrap().len();
+    let mut script = vec![("Start? [y/N] ", "y\n")];
+    for i in 0..steps {
+        if i == 0 {
+            script.push(("Answer (number, Enter skips): ", "1\n"));
+            script.push(("Note (optional, no names or addresses): ", "checked by the test\n"));
+        } else {
+            script.push(("Answer (number, Enter skips): ", "\n"));
+        }
     }
+    script.push(("Write it? [y/N] ", "n\n"));
+    let (code, out, _) = on_pty(&sb, &["doctor", "--profile", "v0", "--steps", "--report"], &script);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("{steps} guided steps. Press Enter to skip one.")), "{out}");
+    if steps > 0 {
+        assert!(out.contains(&format!("[1/{steps}]")), "{out}");
+    }
+    assert!(out.contains("== Summary ==") && out.contains("No report written."), "{out}");
+    assert!(!sb.bh().join("reports").exists() || std::fs::read_dir(sb.bh().join("reports")).unwrap().count() == 0);
+    // "y" writes the report.
+    let (code, out, _) = on_pty(
+        &sb,
+        &["doctor", "--profile", "v0", "--report"],
+        &[("Start? [y/N] ", "y\n"), ("Write it? [y/N] ", "y\n")],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Report written: "), "{out}");
+    assert_eq!(std::fs::read_dir(sb.bh().join("reports")).unwrap().count(), 1);
 }
 
-/// The Home tests look for a running `steam` process machine-wide (as the CLI does), so they run
-/// one at a time and wait until no `steam` process is left over.
-static HOME_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn wait_until_steam_stopped() {
-    let t = Instant::now();
-    while bathys_steam::running::ProcScanner::system().steam_running() {
-        assert!(t.elapsed() < Duration::from_secs(20), "a `steam` process keeps running on this machine");
-        std::thread::sleep(Duration::from_millis(50));
+/// Every file and folder under `dir` (relative path → content, `None` for a folder).
+fn tree(dir: &Path) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    fn walk(base: &Path, d: &Path, out: &mut std::collections::BTreeMap<String, Option<Vec<u8>>>) {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            if e.file_type().unwrap().is_dir() {
+                out.insert(rel, None);
+                walk(base, &p, out);
+            } else {
+                out.insert(rel, Some(std::fs::read(&p).unwrap()));
+            }
+        }
     }
+    walk(dir, dir, &mut out);
+    out
 }
 
-/// A process whose `comm` is `steam` (a copy of `sleep`).
-fn fake_steam_process(dir: &Path) -> FakeSteamProcess {
-    let exe = dir.join("steam");
-    std::fs::copy("/bin/sleep", &exe).unwrap();
-    let child = Command::new(&exe).arg("60").spawn().unwrap();
-    let t = Instant::now();
-    while !bathys_steam::running::ProcScanner::system().steam_running() {
-        assert!(t.elapsed() < Duration::from_secs(5), "fake steam not visible");
-        std::thread::sleep(Duration::from_millis(20));
+/// What installer/uninstall.sh does with the manifest's path entries (README "The install
+/// manifest"): files go (a `removeIf` rule must hold: `empty-steam-shortcuts` only while the file
+/// holds no shortcuts, `unchanged` only while its SHA-256 is the recorded one; any other rule
+/// keeps the file), then folders with rmdir, deepest first.
+fn uninstall_by_manifest(manifest: &Path) {
+    let entries = bathys_doctor::install_manifest::read(manifest).unwrap_or_default();
+    let mut dirs = Vec::new();
+    for e in &entries {
+        let Some(p) = e.path() else { continue };
+        let p = Path::new(p);
+        if e.0.get("dir").is_some() {
+            dirs.push(p.to_owned());
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(p) else { continue };
+        let go = match e.remove_if() {
+            None => true,
+            Some("empty-steam-shortcuts") => bytes == b"\x00shortcuts\x00\x08\x08",
+            Some("unchanged") => e.sha256() == Some(bathys_doctor::archive::sha256_hex(&bytes).as_str()),
+            Some(_) => false,
+        };
+        if go {
+            std::fs::remove_file(p).unwrap();
+        }
     }
-    FakeSteamProcess(child)
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.as_os_str().len()));
+    for d in dirs {
+        let _ = std::fs::remove_dir(d);
+    }
 }
 
 #[test]
 fn home_shortcut_add_and_remove() {
-    let _g = HOME_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    wait_until_steam_stopped();
     let sb = Sandbox::new();
     let root = fake_steam(&sb.home(), 52079950);
     let vdf = root.join("userdata/52079950/config/shortcuts.vdf");
     let manifest_file = sb.bh().join("state/install-manifest.json");
     let state_file = sb.bh().join("state/state.json");
+    let steam_before = tree(&root);
 
     // Not installed yet.
     let r = sb.run(&["home", "add"]);
@@ -616,30 +895,26 @@ fn home_shortcut_add_and_remove() {
     let overlay = sb.bh().join("prefix/bin/bathys-overlay");
     std::fs::write(&overlay, b"#!/bin/sh\n").unwrap();
     std::fs::create_dir_all(state_file.parent().unwrap()).unwrap();
-    std::fs::write(
-        &state_file,
-        serde_json::to_vec(&json!({"enabled": ["com.example.notes"], "settings": {"autoUpdate": true}})).unwrap(),
-    )
-    .unwrap();
+    // hostd's other state.json keys (HOSTD-STATEFILE-EXT) are kept.
+    let state = json!({"enabled": ["com.example.notes"], "settings": {"autoUpdate": true},
+        "pluginSettings": {"com.example.notes": {"sync": true}},
+        "hardwareConfirms": {"com.example.notes": {"version": "1.0.0", "knobs": ["fan"]}},
+        "suspended": ["com.example.crashy"], "shimCallsSuspended": ["com.example.notes"]});
+    std::fs::write(&state_file, serde_json::to_vec(&state).unwrap()).unwrap();
 
     // Steam running: refused, nothing written.
-    {
-        let _steam = fake_steam_process(sb.dir.path());
-        let r = sb.run(&["home", "add"]);
-        assert_eq!(r.code, 4, "{r:?}");
-        assert!(r.err.contains("Steam is running") && r.err.contains("never restarts Steam"), "{r:?}");
-        assert!(!vdf.exists());
-        assert_eq!(sb.run(&["home", "remove"]).code, 4);
-    }
-    wait_until_steam_stopped();
-
+    sb.steam_running(true);
     let r = sb.run(&["home", "add"]);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("Steam is running") && r.err.contains("never restarts Steam"), "{r:?}");
+    assert!(!vdf.exists());
+    assert!(!manifest_file.exists(), "nothing recorded either");
+    assert_eq!(sb.run(&["home", "remove"]).code, 4);
+    sb.steam_running(false);
+
+    let r = sb.run(&["--json", "home", "add"]);
     assert_eq!(r.code, 0, "{r:?}");
-    assert!(
-        r.out.contains("Added \"Bathysphere\" to your Steam library") && r.out.contains("never restarts Steam"),
-        "{}",
-        r.out
-    );
+    let v = r.json();
     let f = ShortcutsFile::load(&vdf).unwrap();
     let s = f.find_owned(HOME_KEY).expect("our shortcut");
     assert_eq!(s.app_name, "Bathysphere");
@@ -649,37 +924,56 @@ fn home_shortcut_add_and_remove() {
         "{}",
         s.launch_options
     );
-    let entries = bathys_doctor::install_manifest::read(&manifest_file).unwrap();
-    assert_eq!(entries.iter().filter_map(|e| e.shortcut()).collect::<Vec<_>>(), [s.appid as u64]);
+    // The new shortcuts.vdf was recorded with its rule (HOME-MANIFEST-RECORD), and the appid.
+    let vdf_entry = json!({"file": vdf.to_str().unwrap(), "removeIf": "empty-steam-shortcuts"});
+    assert_eq!(v["recorded"], json!([vdf_entry]));
+    let entries: Vec<Value> =
+        bathys_doctor::install_manifest::read(&manifest_file).unwrap().into_iter().map(|e| e.0).collect();
+    assert_eq!(entries, [vdf_entry.clone(), json!({"shortcut": s.appid})]);
     let st: Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
     assert_eq!(st["homeAppid"], s.appid);
-    assert_eq!(st["enabled"], json!(["com.example.notes"]), "other state is kept");
+    let mut want = state.clone();
+    want["homeAppid"] = s.appid.into();
+    assert_eq!(st, want, "other state is kept");
     check_state(&st);
 
-    // Again: idempotent.
+    // Again: idempotent, nothing recorded twice.
     let r = sb.run(&["--json", "home", "add"]);
     assert_eq!(r.code, 0);
     let v = r.json();
     assert_eq!((v["created"].clone(), v["changed"].clone()), (json!(false), json!(false)));
-    assert_eq!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().len(), 1);
+    assert_eq!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().len(), 2);
 
-    let r = sb.run(&["home", "remove"]);
+    // Remove: shortcuts.vdf is backed up first, and the backup is recorded with its checksum.
+    let with_ours = std::fs::read(&vdf).unwrap();
+    let r = sb.run(&["--json", "home", "remove"]);
     assert_eq!(r.code, 0, "{r:?}");
-    assert!(r.out.contains("Removed the \"Bathysphere\" shortcut"), "{}", r.out);
     assert!(ShortcutsFile::load(&vdf).unwrap().find_owned(HOME_KEY).is_none());
-    assert!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().is_empty());
+    let backup = bathys_steam::shortcuts::backup_path(&vdf);
+    assert_eq!(std::fs::read(&backup).unwrap(), with_ours);
+    let backup_entry = json!({"file": backup.to_str().unwrap(), "removeIf": "unchanged",
+                              "sha256": bathys_doctor::archive::sha256_hex(&with_ours)});
+    assert_eq!(r.json()["recorded"], json!([backup_entry]));
+    let entries: Vec<Value> =
+        bathys_doctor::install_manifest::read(&manifest_file).unwrap().into_iter().map(|e| e.0).collect();
+    assert_eq!(entries, [vdf_entry, backup_entry], "the shortcut entry is gone");
     let st: Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
-    assert!(st.get("homeAppid").is_none());
+    assert_eq!(st, state);
+    check_state(&st);
     assert_eq!(sb.run(&["home", "remove"]).out, "There is no Bathysphere Home shortcut in your Steam library.\n");
+    // What uninstall does with these entries leaves the Steam folder as it was.
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&root), steam_before, "uninstall leaves the Steam folder as it was");
 
     // While hostd runs, state.json is hostd's: the CLI leaves it alone.
+    std::fs::remove_file(&manifest_file).unwrap();
     let h = FakeHostd::start(&sb.bh());
     let before = std::fs::read(&state_file).unwrap();
     let r = sb.run(&["home", "add"]);
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.out.contains("hostd is running"), "{}", r.out);
     assert_eq!(std::fs::read(&state_file).unwrap(), before);
-    assert_eq!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().len(), 1);
+    assert_eq!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().len(), 2);
     drop(h);
 
     // Two accounts and no login record: the CLI asks which one.
@@ -697,6 +991,137 @@ fn home_shortcut_add_and_remove() {
             && !root2.join("userdata/1001/config/shortcuts.vdf").exists()
     );
     assert_eq!(sb2.run(&["home", "add", "--account", "7"]).code, 2);
+}
+
+/// HOME-MANIFEST-RECORD: whatever `home add` and `home remove` create in the Steam folder is
+/// recorded first, never twice (also not next to install.sh's advance records), and uninstall's
+/// rules then leave the folder exactly as it was: an account without `userdata/<id>/`, the
+/// user's own shortcuts file, and a backup that was the user's.
+#[test]
+fn home_records_what_it_creates() {
+    let sb = Sandbox::new();
+    std::fs::write(sb.bh().join("prefix/bin/bathys-overlay"), b"#!/bin/sh\n").unwrap();
+    let manifest_file = sb.bh().join("state/install-manifest.json");
+    let account = 52079950u32;
+    let root = fake_steam(&sb.home(), account);
+    let acct = root.join(format!("userdata/{account}"));
+
+    // 1. Steam has the login record but no userdata/<id>/ yet: the folders are recorded too.
+    std::fs::remove_dir_all(root.join("userdata")).unwrap();
+    let before = tree(&root);
+    let r = sb.run(&["--json", "home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let s = |p: &Path| p.to_str().unwrap().to_owned();
+    assert_eq!(
+        r.json()["recorded"],
+        json!([{"dir": s(&root.join("userdata"))}, {"dir": s(&acct)}, {"dir": s(&acct.join("config"))},
+               {"file": s(&acct.join("config/shortcuts.vdf")), "removeIf": "empty-steam-shortcuts"}])
+    );
+    assert_eq!(sb.run(&["home", "remove"]).code, 0);
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&root), before, "an account Steam had not made a folder for");
+    std::fs::remove_file(&manifest_file).unwrap();
+
+    // 2. The user's own shortcuts.vdf: the backup is the file as it was, recorded with its sum.
+    std::fs::create_dir_all(acct.join("config")).unwrap();
+    let vdf = acct.join("config/shortcuts.vdf");
+    let original = user_shortcuts(Path::new("/elsewhere/bathys-overlay"));
+    std::fs::write(&vdf, &original).unwrap();
+    let before = tree(&root);
+    let r = sb.run(&["--json", "home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let backup = bathys_steam::shortcuts::backup_path(&vdf);
+    assert_eq!(
+        r.json()["recorded"],
+        json!([{"file": s(&backup), "removeIf": "unchanged", "sha256": bathys_doctor::archive::sha256_hex(&original)}])
+    );
+    // The backup is made once: remove neither replaces nor records it again.
+    let r = sb.run(&["--json", "home", "remove"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(r.json()["recorded"], json!([]));
+    assert_eq!(std::fs::read(&vdf).unwrap(), original);
+    assert_eq!(bathys_doctor::install_manifest::read(&manifest_file).unwrap().len(), 1);
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&root), before, "the user's shortcuts file, and no backup left");
+    std::fs::remove_file(&manifest_file).unwrap();
+
+    // 3. A backup that was there before is the user's: never recorded, never changed.
+    std::fs::write(&backup, b"USER BACKUP FROM LAST YEAR\n").unwrap();
+    let before = tree(&root);
+    let r = sb.run(&["--json", "home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(r.json()["recorded"], json!([]));
+    assert_eq!(sb.run(&["home", "remove"]).code, 0);
+    assert_eq!(std::fs::read(&backup).unwrap(), b"USER BACKUP FROM LAST YEAR\n");
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&root), before, "the user's backup stays");
+    std::fs::remove_file(&backup).unwrap();
+    std::fs::remove_file(&manifest_file).unwrap();
+
+    // 4. install.sh recorded config/ and shortcuts.vdf in advance (its forms, HOME as given, in
+    // the line form): nothing is recorded twice, and the form is kept.
+    std::fs::remove_dir_all(acct.join("config")).unwrap();
+    let pre = format!(
+        "{}\n{}\n",
+        json!({"dir": s(&acct.join("config"))}),
+        json!({"file": s(&acct.join("config/shortcuts.vdf")), "removeIf": "empty-steam-shortcuts"})
+    );
+    std::fs::write(&manifest_file, &pre).unwrap();
+    let r = sb.run(&["--json", "home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(r.json()["recorded"], json!([]));
+    let text = std::fs::read_to_string(&manifest_file).unwrap();
+    assert!(text.starts_with(&pre), "the lines stay as written: {text}");
+    assert_eq!(text.lines().count(), 3, "only the shortcut entry was added: {text}");
+
+    // 5. A failed write records nothing that it did not create.
+    std::fs::remove_file(&manifest_file).unwrap();
+    let junk = b"\x00shortcuts\x00\x00\x30\x00\x01AppName\x00My game";
+    std::fs::write(acct.join("config/shortcuts.vdf"), junk).unwrap();
+    assert_eq!(sb.run(&["home", "add"]).code, 1);
+    assert!(bathys_doctor::install_manifest::read(&manifest_file).unwrap_or_default().is_empty());
+}
+
+/// Home is removed from every Steam installation it is in: a shortcut `home add` made while
+/// only Flatpak Steam was there is still removed after a native Steam appears (which `home add`
+/// now prefers), and uninstall's rules then leave both Steam folders as they were.
+#[test]
+fn home_remove_clears_every_steam_installation() {
+    let sb = Sandbox::new();
+    std::fs::write(sb.bh().join("prefix/bin/bathys-overlay"), b"#!/bin/sh\n").unwrap();
+    let manifest_file = sb.bh().join("state/install-manifest.json");
+    let account = 52079950u32;
+    let flatpak = sb.home().join(".var/app/com.valvesoftware.Steam");
+    let fp = fake_steam_at(&flatpak.join("data/Steam"), account);
+    let fp_vdf = fp.join(format!("userdata/{account}/config/shortcuts.vdf"));
+    let flatpak_before = tree(&flatpak);
+    let r = sb.run(&["home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(ShortcutsFile::load(&fp_vdf).unwrap().find_owned(HOME_KEY).is_some());
+
+    let native = fake_steam(&sb.home(), account);
+    let native_before = tree(&native);
+    let r = sb.run(&["--json", "home", "remove"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(
+        ShortcutsFile::load(&fp_vdf).unwrap().find_owned(HOME_KEY).is_none(),
+        "the Flatpak Steam shortcut is gone: {}",
+        r.out
+    );
+    assert_eq!(r.json()["removed"].as_array().map(Vec::len), Some(1), "{}", r.out);
+    assert_eq!(sb.run(&["home", "remove"]).out, "There is no Bathysphere Home shortcut in your Steam library.\n");
+    uninstall_by_manifest(&manifest_file);
+    assert_eq!(tree(&flatpak), flatpak_before, "Flatpak Steam's folder is as it was");
+    assert_eq!(tree(&native), native_before, "native Steam's folder is untouched");
+
+    // --account picks the account in every installation that has it; one none has is refused.
+    let r = sb.run(&["home", "add"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(native.join(format!("userdata/{account}/config/shortcuts.vdf")).is_file(), "add prefers native Steam");
+    assert_eq!(sb.run(&["home", "remove", "--account", "7"]).code, 2);
+    let r = sb.run(&["home", "remove", "--account", &account.to_string()]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.out.starts_with("Removed the \"Bathysphere\" shortcut"), "{}", r.out);
 }
 
 /// A `shortcuts.vdf` with the kinds of entries users have: a game with tags, play time and odd
@@ -766,8 +1191,6 @@ fn user_shortcuts(overlay: &Path) -> Vec<u8> {
 /// `bathys home add/remove` never changes, renumbers or removes a shortcut it did not create.
 #[test]
 fn home_shortcut_writer_never_touches_user_shortcuts() {
-    let _g = HOME_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    wait_until_steam_stopped();
     let sb = Sandbox::new();
     let root = fake_steam(&sb.home(), 52079950);
     let overlay = sb.bh().join("prefix/bin/bathys-overlay");
@@ -831,11 +1254,14 @@ fn home_shortcut_writer_never_touches_user_shortcuts() {
     assert_eq!(std::fs::read(&vdf).unwrap(), junk);
 }
 
-/// The file the CLI wrote still parses as hostd's `state.json` (strict).
+/// The file the CLI wrote still parses as hostd's `state.json` (strict), with hostd's own keys.
 fn check_state(v: &Value) {
     let s: bathys_proto::api::StateFile =
         serde_json::from_value(v.clone()).unwrap_or_else(|e| panic!("state.json: {e}: {v}"));
-    assert!(s.home_appid.is_some());
+    assert_eq!(s.plugin_settings.len(), 1, "pluginSettings kept: {v}");
+    assert_eq!(s.hardware_confirms.len(), 1, "hardwareConfirms kept: {v}");
+    assert_eq!(s.suspended.len(), 1, "suspended kept: {v}");
+    assert_eq!(s.shim_calls_suspended.len(), 1, "shimCallsSuspended kept: {v}");
 }
 
 #[test]

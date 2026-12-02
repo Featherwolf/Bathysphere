@@ -57,6 +57,12 @@ export interface ProtoTables {
   permissions: { name: string; layer: string; description: string }[];
   methods: { name: string; permission: string | null; layer: string | null }[];
   events: { name: string; permission: string | null; needsL2: boolean }[];
+  /** bathys-proto `caps::WIDENS`: permissions that widen other methods' results (§3.3). */
+  widens?: { permission: string; methods: string[]; adds: string }[];
+  /** The plugin-callable list hostd compiles in (§7.2). */
+  pluginCallable?: { schema: string; methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> } | null;
+  /** Shim events that never reach plugins. */
+  hostInternalEvents?: string[];
 }
 
 /** The parts of the WebAssembly JS API used here (the DOM lib is not loaded). */

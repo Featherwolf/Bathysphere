@@ -22,7 +22,7 @@
     "g_PopupManager": {
       "GetPopups": { "use": "find Steam's main window (popup named SP BPM or SP Desktop) for the route watch" },
       "GetName": { "use": "popup name, to pick the main window" },
-      "window.location": { "use": "the main window's route (gamePage.opened from /library/app/<appid>)" },
+      "window.location": { "use": "the main window's route (gamePage.opened when it enters /library/app/<appid>, gamePage.closed when it leaves)" },
       "window.navigation": { "use": "currententrychange events on the main window, to see route changes without polling delay" }
     },
     "SteamUIStore": {

@@ -9,7 +9,8 @@
 //!
 //! Build outputs: unless `BATHYS_E2E_PREBUILT` is set, the first test of a binary runs
 //! `cargo build -p bathys-runtime --target wasm32-wasip1 --profile release-wasm`,
-//! `cargo build -p bathys-media --target wasm32-wasip1 --profile release-wasm` and
+//! `cargo build -p bathys-media --target wasm32-wasip1 --release` (the profiles
+//! `installer/release/artifacts.tsv` ships them with) and
 //! `cargo build -p bathys-sandbox --release --target x86_64-unknown-linux-musl` (the static build
 //! §2 ships; `--release` for the host target when the musl target is not installed) into this
 //! workspace's target directory, so the tests always run the current sources. With
@@ -61,7 +62,7 @@ pub struct Artifacts {
     pub sandbox: PathBuf,
     /// `runtime.wasm` (release-wasm profile).
     pub runtime_wasm: PathBuf,
-    /// `media.wasm` (release-wasm profile).
+    /// `media.wasm` (release profile, as shipped).
     pub media_wasm: PathBuf,
     /// The `bathys-hostd` binary cargo built for these tests.
     pub hostd: PathBuf,
@@ -116,16 +117,18 @@ pub fn artifacts() -> &'static Artifacts {
     static A: OnceLock<Artifacts> = OnceLock::new();
     A.get_or_init(|| {
         let t = target_dir();
-        let wasm_dir = t.join("wasm32-wasip1/release-wasm");
+        let runtime_dir = t.join("wasm32-wasip1/release-wasm");
+        let media_dir = t.join("wasm32-wasip1/release");
         let musl = t.join(MUSL).join("release/bathys-sandbox");
         let host = t.join("release/bathys-sandbox");
         let mut sandbox = if musl.is_file() { musl.clone() } else { host.clone() };
         if std::env::var_os("BATHYS_E2E_PREBUILT").is_none() {
             let started = Instant::now();
-            for pkg in ["bathys-runtime", "bathys-media"] {
-                cargo(&["build", "-p", pkg, "--target", "wasm32-wasip1", "--profile", "release-wasm"])
-                    .unwrap_or_else(|e| panic!("{e}"));
-            }
+            // The profiles a release ships them with (installer/release/artifacts.tsv).
+            cargo(&["build", "-p", "bathys-runtime", "--target", "wasm32-wasip1", "--profile", "release-wasm"])
+                .unwrap_or_else(|e| panic!("{e}"));
+            cargo(&["build", "-p", "bathys-media", "--target", "wasm32-wasip1", "--release"])
+                .unwrap_or_else(|e| panic!("{e}"));
             sandbox = match cargo(&["build", "-p", "bathys-sandbox", "--release", "--target", MUSL]) {
                 Ok(()) => musl,
                 Err(e) => {
@@ -138,8 +141,9 @@ pub fn artifacts() -> &'static Artifacts {
         }
         let a = Artifacts {
             sandbox: env_path("BATHYS_TEST_SANDBOX").unwrap_or(sandbox),
-            runtime_wasm: env_path("BATHYS_TEST_RUNTIME_WASM").unwrap_or_else(|| wasm_dir.join("bathys-runtime.wasm")),
-            media_wasm: env_path("BATHYS_TEST_MEDIA_WASM").unwrap_or_else(|| wasm_dir.join("bathys-media.wasm")),
+            runtime_wasm: env_path("BATHYS_TEST_RUNTIME_WASM")
+                .unwrap_or_else(|| runtime_dir.join("bathys-runtime.wasm")),
+            media_wasm: env_path("BATHYS_TEST_MEDIA_WASM").unwrap_or_else(|| media_dir.join("bathys-media.wasm")),
             hostd: env_path("BATHYS_E2E_HOSTD").unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_bathys-hostd"))),
         };
         for p in [&a.sandbox, &a.runtime_wasm, &a.media_wasm, &a.hostd] {

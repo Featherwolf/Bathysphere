@@ -447,8 +447,7 @@ export const systemMethods: Record<string, MethodImpl> = {
   "systemd.user.units": (_p, ctx) =>
     (ctx.host.manifest.userUnits ?? []).map((unit) => ({ unit, ...(ctx.state.units[unit] ?? { load: "not-found", active: "inactive", file: "" }) })),
   "clipboard.write": (p, ctx) => {
-    if (ctx.host.clock.now() - ctx.state.lastHostCopy < 60_000) ctx.fail("EPERM", "clipboard.write is refused for 60 s after a host Copy button was used");
-    if (!ctx.host.consumeActivation("clipboard.write", 2000)) ctx.fail("EPERM", "clipboard.write needs a user action in the last 2 s");
+    // The broker checked the 60 s lockout and consumed the user activation (§5.3).
     ctx.state.clipboard = p.text as string;
     return {};
   },

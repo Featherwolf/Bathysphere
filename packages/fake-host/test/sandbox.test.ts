@@ -205,6 +205,8 @@ for (const mode of MODES) {
       // Found by hand: the sandbox kept running after the rejected start, and its pipes kept the
       // test process from exiting.
       const processes = () => process.getActiveResourcesInfo().filter((r) => r === "ProcessWrap").length;
+      // The previous test's sandbox handle may still be closing: count from a quiet start.
+      for (let i = 0; i < 100 && processes() > 0; i++) await new Promise((r) => setTimeout(r, 10));
       const before = processes();
       const src = '__bathys.onInvoke((m) => { if (m === "activate") throw new Error("boom in activate"); return {}; });';
       await assert.rejects(FakeHost.start({ bundle: src, manifest: probeManifest(), mode }), /activate: EPLUGIN: boom in activate/);

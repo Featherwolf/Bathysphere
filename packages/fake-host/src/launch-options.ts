@@ -16,6 +16,7 @@
 import { BrokerError } from "./errors.js";
 import { isLaunchValue } from "./rules.js";
 import { PROTO_TABLES } from "./tables.js";
+import { protoPatternMatches } from "./proto-wasm.js";
 
 export const COMMAND = "%command%";
 
@@ -280,7 +281,11 @@ function compileValues(values: string): RegExp | undefined {
 export function valueAllowed(name: string, manifestValues: string, value: string, allowlist = ALLOWLIST): boolean {
   const entry = allowlist[name];
   if (!entry || !isLaunchValue(value)) return false;
-  const matches = (p: string): boolean => compileValues(p)?.test(value) ?? false;
+  // bathys-proto's Rust regex decides when its wasm is around; JavaScript's RegExp is the fallback.
+  const matches = (p: string): boolean => {
+    const proto = protoPatternMatches(p, value);
+    return proto === undefined ? (compileValues(p)?.test(value) ?? false) : proto === true;
+  };
   return matches(manifestValues) && (entry.values === undefined || matches(entry.values));
 }
 

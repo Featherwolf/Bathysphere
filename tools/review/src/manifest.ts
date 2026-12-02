@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import {
-  CONTRIBUTION_LAYER, EVENT_PERMISSION, HOST_API_VERSION, HOST_INTERNAL_EVENTS, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
+  CONTRIBUTION_LAYER, EVENT_PERMISSION, HOST_API_VERSION, HOST_INTERNAL_EVENTS, HOST_PLUGIN_ID, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
   NOT_IN_V1_1, PACKAGE_LIMITS, permissionsForLayers, robustness,
 } from "./spec.js";
 import { parseRange, parseSemver, satisfies } from "./semver.js";
@@ -28,7 +28,7 @@ import {
   urlProblem, urlsInCommand,
 } from "./instructions.js";
 import { analyzeValues, VALUES_SIZE_LIMIT } from "./rust-regex.js";
-import { findProtoWasm, protoValidate } from "./proto-wasm.js";
+import { findProtoWasm, protoText, protoValidate } from "./proto-wasm.js";
 import { CREDENTIAL_PROMPT_RE, LOGIN_PROMPT_RE, LURE_RE } from "./text-scan.js";
 import type { InstructionSummary, ManifestSummary, NetworkEntry, RawFinding, Severity } from "./types.js";
 
@@ -114,13 +114,19 @@ export const HOME_READ_DENYLIST = [
   ".local/share/lutris", ".config/sunshine", ".config/Moonlight Game Streaming Project", ".config/chiaki", ".config/kdeconnect",
   ".config/discord", ".config/obs-studio", ".local/share/PrismLauncher", ".local/share/TelegramDesktop", ".config/keepassxc",
   ".config/Bitwarden", ".config/1Password", ".config/filezilla", ".config/remmina", ".local/share/remmina", ".local/share/klipper",
-  ".config/Code", ".config/VSCodium", ".cache/chromium", ".cache/google-chrome", ".cache/BraveSoftware",
+  ".config/Code", ".config/VSCodium", ".cache/chromium", ".cache/google-chrome", ".cache/BraveSoftware", ".config/syncthing",
+  ".local/state/syncthing", ".config/gcloud", ".config/Nextcloud", ".config/Slack", ".config/Signal", ".config/Element", ".local/share/heroic",
 ];
+/** bathys-proto parse.rs HOME_READ_DENIED_NAMES: a segment of one of these names refuses a homeRead path wherever it stands. */
+export const HOME_READ_DENIED_NAMES = ["fish_history", "recently-used.xbel"];
+/** bathys-proto parse.rs DENYLIST_SUFFIX_CHARS: a denied segment still matches when one of these and anything follow it. */
+export const DENYLIST_SUFFIX_CHARS = ["-", "_", ".", "~"];
 export const SYSTEM_READ_PREFIXES = ["/etc/", "/usr/share/", "/var/lib/", "/run/"];
 /** bathys-proto parse.rs SYSTEM_READ_DENYLIST (whole segments, case-sensitive). */
 export const SYSTEM_READ_DENYLIST = [
   "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d", "/etc/ssh", "/etc/NetworkManager", "/etc/wireguard",
-  "/var/lib/polkit-1", "/var/lib/NetworkManager", "/var/lib/iwd", "/var/lib/bluetooth", "/var/lib/systemd", "/run/user",
+  "/var/lib/polkit-1", "/var/lib/NetworkManager", "/var/lib/iwd", "/var/lib/bluetooth", "/var/lib/systemd", "/run/user", "/etc/machine-id",
+  "/var/lib/dbus/machine-id", "/var/lib/AccountsService", "/run/NetworkManager", "/run/media",
 ];
 export const ENV_SECRET_SUBSTRINGS = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "COOKIE", "CREDENTIAL", "PRIVATE", "APIKEY", "AUTH"];
 export const ENV_SECRET_PARTS = ["KEY", "KEYS", "PASS", "PWD", "PIN", "OTP", "SESSION", "SID", "DSN", "CERT", "PROXY"];
@@ -135,14 +141,10 @@ const HOME_READ_SENSITIVE: [RegExp, string][] = [
   [/^\.(config|local\/share)\/(heroic|bottles|steamtinkerlaunch|itch|minigalaxy|gogdl)(\/|$)/i, "another game launcher's data (accounts, tokens)"],
 ];
 const SYSTEM_READ_SENSITIVE: [RegExp, "high" | "medium", string][] = [
-  [/^\/(etc|var\/lib\/dbus)\/machine-id$/, "high", "a stable device identifier shared by every plugin (it defeats the per-plugin boot id of §5.3)"],
-  // SteamOS and other distributions mount SD cards and USB drives here: the user's own files, often
-  // world-readable, outside $HOME and so outside homeRead's prefixes and deny list.
-  [/^\/run\/media(\/|$)/, "high", "on a removable drive (SD card or USB disk) mounted for the user: the user's own files, outside the homeRead rules"],
   [/^\/etc\/(hostname|passwd|group)$/, "medium", "a list of user or host names"],
-  [/^\/var\/lib\/(AccountsService|sddm)(\/|$)/, "medium", "user account data (names, e-mail addresses)"],
+  [/^\/var\/lib\/sddm(\/|$)/, "medium", "user account data (names, e-mail addresses)"],
   [/^\/etc\/(wpa_supplicant|ssl\/private|krb5\.keytab|openvpn)(\/|$)/, "medium", "network or key material"],
-  [/^\/run\/(NetworkManager|systemd\/sessions)(\/|$)/, "medium", "network or session state"],
+  [/^\/run\/systemd\/sessions(\/|$)/, "medium", "session state"],
   [/^\/var\/lib\/flatpak(\/|$)/, "medium", "the installed-software inventory"],
 ];
 const ENV_IDENTIFYING = new Set(["USER", "LOGNAME", "HOME", "HOSTNAME", "MAIL", "XDG_RUNTIME_DIR", "USERNAME"]);
@@ -153,27 +155,28 @@ const ENV_IDENTIFYING = new Set(["USER", "LOGNAME", "HOME", "HOSTNAME", "MAIL", 
  * but never makes `summary.valid` false, and never stands in for a store refusal at the same place.
  */
 export const REVIEW_ONLY_RULES: ReadonlySet<string> = new Set([
-  "manifest.duplicate-key", "manifest.launch-values-charset", "manifest.launch-values-broad", "manifest.network-when-default",
-  "manifest.network-when-label", "manifest.network-when-media", "manifest.network-nonpublic", "manifest.home-read-sensitive",
-  "manifest.system-read-sensitive", "manifest.read-denylist-variant", "manifest.env-read-identifying", "manifest.events-wakeups",
+  "manifest.launch-values-charset", "manifest.launch-values-broad", "manifest.network-when-default",
+  "manifest.network-when-label", "manifest.network-nonpublic", "manifest.home-read-sensitive",
+  "manifest.system-read-sensitive", "manifest.env-read-identifying", "manifest.events-wakeups",
   "manifest.api-floor", "manifest.instruction-admin-command", "manifest.instruction-runs-code", "manifest.instruction-url",
   "manifest.instruction-unpinned", "manifest.instruction-text-admin", "manifest.credential-prompt", "manifest.login-prompt",
-  "manifest.scam-lure", "manifest.authors", "manifest.license", "manifest.source", "manifest.main", "manifest.schema-unavailable",
-  "manifest.proto-unavailable", "manifest.launch-values-unverified",
+  "manifest.scam-lure", "manifest.main", "manifest.schema-unavailable",
+  "manifest.proto-unavailable", "manifest.launch-values-unverified", "permission.network-unused",
 ]);
 
-/** Advisory: a path segment that is a denied segment followed by [-_.~] (`shadow-`, `google-chrome-beta`). */
-export function denylistVariant(p: string, denylist: readonly string[], caseInsensitive: boolean): string | null {
-  const norm = (x: string) => (caseInsensitive ? x.toLowerCase() : x);
-  const segs = p.split("/").map(norm);
-  for (const d of denylist) {
-    const ds = d.split("/").map(norm);
-    if (segs.length < ds.length) continue;
-    const last = ds[ds.length - 1]!;
-    const seg = segs[ds.length - 1]!;
-    if (ds.slice(0, -1).every((x, i) => segs[i] === x) && seg !== last && seg.startsWith(last) && /[-_.~]/.test(seg[last.length] ?? "")) return d;
-  }
-  return null;
+/** bathys-proto `matches_denied_segment`: equal, or `denied` followed by one of DENYLIST_SUFFIX_CHARS and anything. */
+function matchesDeniedSegment(seg: string, denied: string, caseInsensitive: boolean): boolean {
+  const [a, b] = caseInsensitive ? [asciiLower(seg), asciiLower(denied)] : [seg, denied];
+  return a === b || (a.startsWith(b) && DENYLIST_SUFFIX_CHARS.includes(a[b.length] ?? ""));
+}
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/** bathys-proto `below_denied`: whole segments; the entry's last segment also matches with a suffix. */
+function belowDenied(p: string, denied: string, caseInsensitive: boolean): boolean {
+  const segs = p.split("/");
+  const d = denied.split("/");
+  const eq = (a: string, b: string) => (caseInsensitive ? asciiLower(a) === asciiLower(b) : a === b);
+  return segs.length >= d.length && d.slice(0, -1).every((x, i) => eq(segs[i]!, x)) && matchesDeniedSegment(segs[d.length - 1]!, d[d.length - 1]!, caseInsensitive);
 }
 
 /** bathys-proto `check_text`: min..max characters, no control characters (SPEC Conventions), not blank. */
@@ -251,11 +254,8 @@ export function homeReadProblem(p: string): [boolean, string] | null {
   const prefix = HOME_READ_PREFIXES.find((x) => p.startsWith(x));
   if (!prefix) return [false, "must start with .config/, .cache/ or .local/share/ (relative to $HOME)"];
   if (!relSegmentsOk(p.slice(prefix.length))) return [false, "after the prefix, segments must match [A-Za-z0-9_-][A-Za-z0-9._-]* (no globs, hidden or empty segments)"];
-  const segs = p.split("/").map((x) => x.toLowerCase());
-  for (const d of HOME_READ_DENYLIST) {
-    const ds = d.split("/").map((x) => x.toLowerCase());
-    if (segs.length >= ds.length && ds.every((x, i) => segs[i] === x)) return [true, `${d} and everything below it may not be read`];
-  }
+  for (const d of HOME_READ_DENYLIST) if (belowDenied(p, d, true)) return [true, `${d} and everything below it may not be read`];
+  for (const n of HOME_READ_DENIED_NAMES) if (p.split("/").some((x) => matchesDeniedSegment(x, n, true))) return [true, `${n} may not be read`];
   const seg = p.split("/").find(secretSegment);
   if (seg !== undefined) return [true, `segment "${seg}" looks like it holds secrets`];
   return null;
@@ -269,10 +269,7 @@ export function systemReadProblem(p: string): [boolean, string] | null {
   if (!prefix) return [false, "must be /proc/cmdline or start with /etc/, /usr/share/, /var/lib/ or /run/"];
   if (!relSegmentsOk(p.slice(prefix.length))) return [false, "after the prefix, segments must match [A-Za-z0-9_-][A-Za-z0-9._-]* (no globs, hidden or empty segments)"];
   const segs = p.split("/");
-  for (const d of SYSTEM_READ_DENYLIST) {
-    const ds = d.split("/");
-    if (segs.length >= ds.length && ds.every((x, i) => segs[i] === x)) return [true, `${d} and everything below it may not be read`];
-  }
+  for (const d of SYSTEM_READ_DENYLIST) if (belowDenied(p, d, false)) return [true, `${d} and everything below it may not be read`];
   const seg = segs.find(secretSegment);
   if (seg !== undefined) return [true, `segment "${seg}" looks like it holds secrets`];
   return null;
@@ -324,6 +321,49 @@ export function nfkcCasefold(s: string): string {
 export function isReservedName(name: string): boolean {
   const f = nfkcCasefold(name);
   return f.includes("bathysphere") || f.includes("valve") || f.trim() === "steam";
+}
+
+/**
+ * The words of an author's name (bathys-proto rules.rs author_words, without the UTS #39 skeleton,
+ * which needs bathys-proto's tables): NFKC, combining marks and default-ignorable code points
+ * removed, runs of letters and digits, each split again between letters and digits and before an
+ * uppercase letter that follows a lowercase one.
+ */
+export function authorWords(s: string): string[] {
+  let clean = "";
+  for (const c of s.normalize("NFKC").normalize("NFD")) {
+    const cp = c.codePointAt(0)!;
+    if (/\p{M}/u.test(c) || DEFAULT_IGNORABLE.some(([lo, hi]) => cp >= lo && cp <= hi)) continue;
+    clean += c;
+  }
+  const out: string[] = [];
+  for (const run of clean.split(/[^\p{Alphabetic}\p{N}]/u).filter((r) => r !== "")) {
+    out.push(run);
+    let word = "";
+    let prev: string | undefined;
+    for (const c of run) {
+      if (prev !== undefined) {
+        const lowerUpper = /\p{Lowercase}/u.test(prev) && /\p{Uppercase}/u.test(c);
+        if (lowerUpper || /\p{Alphabetic}/u.test(prev) !== /\p{Alphabetic}/u.test(c)) {
+          out.push(word);
+          word = "";
+        }
+      }
+      word += c;
+      prev = c;
+    }
+    out.push(word);
+  }
+  return out;
+}
+
+/**
+ * §3.2 reserved authors without look-alikes (the fallback when bathys-proto's wasm is missing):
+ * after NFKC and case folding the entry contains `bathysphere`, is `steam`, or has a word `valve`.
+ */
+export function isReservedAuthor(author: string): boolean {
+  const f = nfkcCasefold(author);
+  return f.includes("bathysphere") || f.trim() === "steam" || authorWords(author).some((w) => nfkcCasefold(w) === "valve");
 }
 
 /** Find the 1-based line of the first `"key"` (optionally followed by a value needle) in JSON text. */
@@ -551,6 +591,23 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     return { manifest: null, text, findings, summary: emptySummary(), lineOf };
   }
   lines = pointerLines(text);
+  // bathys-proto compiled to wasm: the review's oracle (src/proto-wasm.ts). Without it the review
+  // fails closed: the rules only bathys-proto can check exactly (UTS #39 look-alikes, the Highly
+  // Restrictive profile, Rust regex) are missing, so the result needs a person.
+  const wasm = opts.protoWasm === undefined ? findProtoWasm() : opts.protoWasm;
+  if (opts.protoWasm === undefined && !wasm) {
+    add("high", "manifest.proto-unavailable", "", "bathys-proto compiled to wasm was not found (build packages/plugin-cli, or set BATHYS_PROTO_WASM): the reserved-name look-alike and mixed-script rules, Rust regex checks and every other rule only bathys-proto implements were not run");
+  }
+  let wasmFailed = false;
+  const protoTextVerdicts = (name: string | undefined, authors: readonly string[]) => {
+    if (!wasm || wasmFailed) return null;
+    try {
+      return protoText(wasm, name, authors);
+    } catch {
+      wasmFailed = true;
+      return null;
+    }
+  };
   if (bom) add("high", "manifest.bom", "", "manifest.json starts with a UTF-8 byte order mark; bathys-proto (serde_json) refuses it as invalid JSON. Save the file without a BOM");
   const compact = Buffer.byteLength(JSON.stringify(m));
   if (compact > PACKAGE_LIMITS.maxManifestBytes) add("high", "manifest.too-large", "", `the manifest is ${compact} bytes as compact JSON; at most ${PACKAGE_LIMITS.maxManifestBytes} (256 KiB) are allowed (§3.2)`);
@@ -559,7 +616,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   // file sees the first (and other parsers may keep it).
   for (const d of duplicateKeys(text)) {
     const where = d.pointer.lastIndexOf("/") === 0 ? "top-level key" : `key at ${d.pointer}`;
-    add("high", "manifest.duplicate-key", d.pointer, `${where} "${d.key}" appears ${d.count} times; the store uses the last value, while a person reading manifest.json sees the first`, d.key);
+    add("high", "manifest.duplicate-key", d.pointer, `${where} "${d.key}" appears ${d.count} times; the store refuses it (SPEC Conventions: an object never repeats a member name)`, d.key);
   }
 
   if (m.manifestVersion !== 1) add("high", "manifest.version", "/manifestVersion", `manifestVersion must be 1 (got ${JSON.stringify(m.manifestVersion)})`);
@@ -569,21 +626,46 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   if (typeof m.id !== "string" || !ID_RE.test(m.id) || m.id.length > 128) {
     add("high", "manifest.id", "/id", "id must be reverse-DNS (^[a-z0-9]+(\\.[a-z0-9-]+){2,}$), at most 128 characters", String(m.id));
   }
+  else if (m.id === HOST_PLUGIN_ID || m.id.startsWith(`${HOST_PLUGIN_ID}.`)) {
+    add("high", "manifest.id-reserved", "/id", `\`${HOST_PLUGIN_ID}\` and the ids under it are reserved for Bathysphere itself (§3.2)`, m.id);
+  }
   if (typeof m.version !== "string" || [...m.version].length > 64 || !parseSemver(m.version)) add("high", "manifest.semver", "/version", "version must be SemVer 2.0 (at most 64 characters)", String(m.version));
   if (typeof m.api !== "string" || [...m.api].length > 64 || !parseRange(m.api)) add("high", "manifest.api", "/api", "api must be a SemVer range of at most 64 characters", String(m.api));
   else if (!satisfies(HOST_API_VERSION, m.api)) add("high", "manifest.api-unsatisfied", "/api", `api range "${m.api}" does not include the host API ${HOST_API_VERSION}`, m.api);
   const nameWhy = textProblem(m.name, 1, 64);
   if (nameWhy) add("high", "manifest.name", "/name", `name ${nameWhy}`, String(m.name));
-  else if (isReservedName(m.name as string)) add("high", "manifest.name-reserved", "/name", `name "${String(m.name)}" is reserved: names that contain Bathysphere or Valve, or are Steam (after NFKC and case folding), are refused (§3.2)`, String(m.name));
+  const authorList = Array.isArray(m.authors) ? m.authors.filter((a): a is string => typeof a === "string") : [];
+  const textVerdicts = protoTextVerdicts(nameWhy ? undefined : (m.name as string), authorList);
+  if (!nameWhy) {
+    const name = m.name as string;
+    if (textVerdicts?.name ? textVerdicts.name.reserved : isReservedName(name)) {
+      add("high", "manifest.name-reserved", "/name", `name "${name}" is reserved: names that contain Bathysphere or Valve, or are Steam (after NFKC and case folding, look-alikes included), are refused (§3.2)`, name);
+    } else if (textVerdicts?.name && !textVerdicts.name.highlyRestrictive) {
+      add("high", "manifest.name-scripts", "/name", `name "${name}" mixes scripts: it must meet UTS #39's Highly Restrictive profile (one script, or Latin with Han and kana, Bopomofo or Hangul) (§3.2)`, name);
+    }
+  }
   const descWhy = textProblem(m.description, 1, 300);
   if (descWhy) add("high", "manifest.description", "/description", `description ${descWhy}`, String(m.description).slice(0, 80));
-  // authors, license and source are optional for bathys-proto (invalid values are errors) but the catalog wants them.
+  // authors, license and source are optional for bathys-proto but the catalog wants them: a missing
+  // one is advice (medium), an invalid value is a store rule (high), since bathys-proto refuses it.
   if (m.authors === undefined) add("medium", "manifest.authors", "", "authors should list the plugin's authors (the catalog shows them)");
   else if (!Array.isArray(m.authors)) add("high", "manifest.authors", "/authors", "authors must be an array of names");
   else {
     if (m.authors.length > 16) add("high", "manifest.authors", "/authors", `at most 16 authors (got ${m.authors.length})`);
     if (m.authors.length === 0) add("medium", "manifest.authors", "/authors", "authors is empty; the catalog shows who wrote the plugin");
-    m.authors.forEach((a, i) => { const why = textProblem(a, 1, 64); if (why) add("high", "manifest.authors", `/authors/${i}`, `authors[${i}] ${why}`, String(a)); });
+    let k = 0;
+    m.authors.forEach((a, i) => {
+      const why = textProblem(a, 1, 64);
+      if (why) add("high", "manifest.authors", `/authors/${i}`, `authors[${i}] ${why}`, String(a));
+      if (typeof a !== "string") return;
+      const v = textVerdicts?.authors[k++];
+      if (why) return;
+      if (v ? v.reserved : isReservedAuthor(a)) {
+        add("high", "manifest.authors-reserved", `/authors/${i}`, `authors[${i}] "${a}" is reserved: authors containing Bathysphere or the word Valve, or equal to Steam (look-alikes included), are refused (§3.2)`, a);
+      } else if (v && !v.highlyRestrictive) {
+        add("high", "manifest.authors-scripts", `/authors/${i}`, `authors[${i}] "${a}": a word mixes scripts; each word must meet UTS #39's Highly Restrictive profile (§3.2)`, a);
+      }
+    });
   }
   if (m.license === undefined) add("medium", "manifest.license", "", "license (SPDX expression) is required for the catalog");
   else if (typeof m.license !== "string" || !/^[A-Za-z0-9.+:() -]{1,64}$/.test(m.license) || !/[A-Za-z0-9]/.test(m.license)) add("high", "manifest.license", "/license", "license must be an SPDX expression like MIT (1 to 64 of [A-Za-z0-9.+:() -])", String(m.license));
@@ -731,13 +813,21 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     const total = netArr.length + media.hosts.length;
     if (mediaOk && netArr.length <= 16 && total > 16) add("high", "manifest.network-count", "/media", `network entries plus distinct media hostnames number at most 16 (got ${total})`);
   }
-  // A gated host that is also a media hostname: hostd fetches remote images for it whatever the toggle
-  // says (the toggle gates only net.fetch, bathys-proto rpc/broker.rs check_fetch_target), while the
-  // consent prompt lists the host as gated. Image nodes can then carry data to it with the toggle off.
+  // The "network" permission with nothing to reach (no network entry, no media hostname; a media
+  // group needs no permission): valid, but the consent prompt asks for it for nothing.
+  if (hasPerm("network") && netArr.length === 0 && media.hosts.length === 0) {
+    add("low", "permission.network-unused", `/permissions/${rawPerms.indexOf("network")}`, 'permission "network" is requested, but there is no network entry and no media hostname for it to reach; remove it (bathys-proto accepts the manifest)', "network");
+  }
+  // A gated host that is also a media.images hostname is gated there too (bathys-proto
+  // image_host_allowed: its images draw the placeholder while the toggle is off). A gated host that
+  // a listed media group contains is refused: the group would load it while the toggle is off.
+  const usedGroups = [...new Set([...media.images, ...media.video].filter((x) => x.startsWith("@")))];
   for (const w of whens) {
-    if (!media.hosts.includes(w.host)) continue;
-    const k = Array.isArray((m.media as { images?: unknown } | undefined)?.images) ? ((m.media as { images: unknown[] }).images).indexOf(w.host) : -1;
-    add("high", "manifest.network-when-media", w.ptr, `host ${w.host} is gated by setting "${w.key}", but it is also a media.images hostname${k >= 0 ? ` (media.images[${k}])` : ""}: the toggle does not gate remote images to this host, so hostd fetches them (and whatever the URL carries) while the toggle is off`, w.host);
+    for (const g of usedGroups) {
+      if ((MEDIA_GROUPS[g] ?? []).includes(w.host.toLowerCase())) {
+        add("high", "manifest.network-when-media", w.ptr, `\`${w.host}\` is a member of media group \`${g}\`, which would load it while \`${w.key}\` is off`, w.host);
+      }
+    }
   }
 
   // events
@@ -803,12 +893,6 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   for (const p of systemRead) {
     const hit = SYSTEM_READ_SENSITIVE.find(([re]) => re.test(p));
     if (hit) add(hit[1], "manifest.system-read-sensitive", `/systemRead/${idx("systemRead", p)}`, `systemRead "${p}" is ${hit[2]}; not something a plugin should collect`, p);
-  }
-  for (const [field, list, deny, ci] of [["homeRead", homeRead, HOME_READ_DENYLIST, true], ["systemRead", systemRead, SYSTEM_READ_DENYLIST, false]] as const) {
-    for (const p of list) {
-      const d = denylistVariant(p, deny, ci);
-      if (d) add("medium", "manifest.read-denylist-variant", `/${field}/${idx(field, p)}`, `${field} "${p}" is a variant of the denied location ${d} (a suffixed copy, backup or channel of it); the store's deny list compares whole names, check why the plugin needs it`, p);
-    }
   }
   for (const n of envRead) {
     if (ENV_IDENTIFYING.has(n)) add(hasPerm("network") ? "medium" : "low", "manifest.env-read-identifying", `/envRead/${idx("envRead", n)}`, `envRead ${n} identifies the user or the device${hasPerm("network") ? ", and the plugin can contact servers" : ""}`, n);
@@ -912,7 +996,6 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
 
   // bathys-proto itself (wasm), when available.
   let protoChecked: boolean | null = null;
-  const wasm = opts.protoWasm === undefined ? findProtoWasm() : opts.protoWasm;
   if (wasm) {
     try {
       const r = protoValidate(wasm, text);
@@ -930,7 +1013,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
         add("high", "manifest.proto", i.pointer, `bathys-proto refuses ${i.path} (${i.kind}): ${i.message}`, i.pointer);
       }
     } catch (e) {
-      add("info", "manifest.proto-unavailable", "", `could not run bathys-proto from ${wasm}: ${(e as Error).message}`);
+      add("high", "manifest.proto-unavailable", "", `could not run bathys-proto from ${wasm}: ${(e as Error).message}`);
     }
   }
 

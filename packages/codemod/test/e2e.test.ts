@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { convert } from "@bathysphere/codemod";
 import { FakeHost, textContent } from "@bathysphere/fake-host";
+import { callableModule, loadPluginCallable } from "../src/callable";
 import { errorsOf, FIXTURES, pluginCli, runtimeBuilt, treeDigest, workDir } from "./helpers";
 
 const input = join(FIXTURES, "mini-decky");
@@ -19,6 +20,11 @@ before(async () => {
   digest = treeDigest(input);
   out = workDir("mini-decky");
   await convert({ input, output: out, stubMissingDeps: true, inputName: "mini-decky" });
+});
+
+test("the SteamClient stand-in's callable list is written from the exported plugin-callable list", () => {
+  assert.equal(readFileSync(join(out, "src", "decky", "callable.ts"), "utf8"), callableModule(loadPluginCallable()));
+  assert.match(readFileSync(join(out, "src", "decky", "steam.ts"), "utf8"), /import \{ CALLABLE \} from "\.\/callable";/);
 });
 
 test("the Decky plugin directory is only read", () => {

@@ -2,7 +2,7 @@
 //! The API component: shared state, the token file, the unix-socket listener and the
 //! background tasks (§8.1). Owner: M4.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use super::auth::{peer_allowed, Sessions};
+use super::auth::peer_allowed;
 use super::doctor::Doctor;
 use super::http::{route, Via};
 use super::overlay::Overlay;
@@ -39,7 +39,11 @@ pub const MAX_CLIENT_MESSAGE_BYTES: usize = 1024 * 1024;
 /// How long shutdown waits for the accept loops and sessions.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
-/// A client must send its request headers within this.
+/// The window `copy.done` is counted in (§8.2: at most 4 per second per connection).
+pub const COPY_DONE_WINDOW: Duration = Duration::from_secs(1);
+
+/// A unix-socket client must send its request headers within this (TCP clients:
+/// [`super::tcp::TCP_HEADER_TIMEOUT`]).
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Unpaired LAN WebSocket sessions (they may only send `remote.pair.complete`) open at once.
@@ -54,6 +58,8 @@ pub const UNPAIRED_SESSION_TTL: Duration = Duration::from_millis(bathys_proto::a
 struct Tracked {
     kill: watch::Sender<bool>,
     device: Option<String>,
+    /// Its `copy.done` requests in the last second (§8.2); dropped with the connection.
+    copies: VecDeque<tokio::time::Instant>,
 }
 
 /// What every part of the API shares.
@@ -63,8 +69,6 @@ pub struct ApiState {
     /// Configuration.
     pub cfg: ApiConfig,
     token: RwLock<Option<String>>,
-    /// TCP cookie sessions.
-    pub sessions: Sessions,
     /// Remote pairing and devices.
     pub pairing: Pairing,
     lan_cert: Mutex<Option<LanCert>>,
@@ -79,6 +83,9 @@ pub struct ApiState {
     pub tcp: TcpState,
     /// Slots for unpaired LAN sessions ([`MAX_UNPAIRED_SESSIONS`]).
     pub unpaired: Arc<tokio::sync::Semaphore>,
+    /// The connection whose op created each pending consent request (it gets
+    /// `consent.resolved` even when it is not trusted, §8.2).
+    consent_origins: Mutex<BTreeMap<String, ConnId>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -106,17 +113,62 @@ impl ApiState {
 
     /// Track a WebSocket session so it can be ended (device revoked, listener closed).
     pub fn track(&self, conn: ConnId, device: Option<String>, kill: watch::Sender<bool>) {
-        self.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(conn, Tracked { kill, device });
+        let t = Tracked { kill, device, copies: VecDeque::new() };
+        self.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(conn, t);
     }
 
-    /// Stop tracking a session.
+    /// Stop tracking a session (it closed): forget its connection-bound state (its
+    /// `copy.done` window with it).
     pub fn untrack(&self, conn: ConnId) {
         self.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&conn);
     }
 
-    /// A device is revoked or expired: forget its cookie sessions and end its connections.
+    /// Count one `copy.done` of `conn` at `now`: `ERATE` when the connection already sent
+    /// [`bathys_proto::api::COPY_DONE_PER_SECOND`] in the second before `now` (a refused one
+    /// does not count). The window lives in the tracked session, so a request that finishes
+    /// after its session closed is refused like any request of a closed connection
+    /// (`EINTERNAL`) and leaves nothing behind.
+    pub fn take_copy_slot(&self, conn: ConnId, now: tokio::time::Instant) -> crate::types::RpcResult<()> {
+        let mut all = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(tracked) = all.get_mut(&conn) else {
+            return Err(crate::types::rpc_err(crate::types::ErrorCode::Einternal, "connection is gone"));
+        };
+        let window = &mut tracked.copies;
+        while window.front().is_some_and(|t| now.duration_since(*t) >= COPY_DONE_WINDOW) {
+            window.pop_front();
+        }
+        if window.len() >= bathys_proto::api::COPY_DONE_PER_SECOND as usize {
+            return Err(crate::types::rpc_err(
+                crate::types::ErrorCode::Erate,
+                format!("at most {} copy.done per second", bathys_proto::api::COPY_DONE_PER_SECOND),
+            ));
+        }
+        window.push_back(now);
+        Ok(())
+    }
+
+    /// Remember that `conn`'s op created consent request `consent_id`.
+    pub fn note_consent_origin(&self, consent_id: &str, conn: ConnId) {
+        let mut m = self.consent_origins.lock().unwrap_or_else(|p| p.into_inner());
+        // Pending requests are few (one per plugin); keep the map small even if events are lost.
+        if m.len() >= 256 {
+            m.pop_first();
+        }
+        m.insert(consent_id.to_owned(), conn);
+    }
+
+    /// Forget and return the connection that created consent request `consent_id`.
+    pub fn take_consent_origin(&self, consent_id: &str) -> Option<ConnId> {
+        self.consent_origins.lock().unwrap_or_else(|p| p.into_inner()).remove(consent_id)
+    }
+
+    /// Connections that have `copy.done` state (tests: it is dropped on close).
+    pub fn copy_windows(&self) -> usize {
+        self.conns.lock().unwrap_or_else(|p| p.into_inner()).values().filter(|t| !t.copies.is_empty()).count()
+    }
+
+    /// A device is revoked or expired: end its connections.
     pub fn drop_device(&self, device_id: &str) {
-        self.sessions.revoke_device(device_id);
         for t in self.conns.lock().unwrap_or_else(|p| p.into_inner()).values() {
             if t.device.as_deref() == Some(device_id) {
                 let _ = t.kill.send(true);
@@ -153,12 +205,12 @@ impl HostApi {
             overlay: Arc::new(Overlay::new(ctx.clone(), config.overlay.clone())),
             doctor: Doctor::new(ctx.clone(), config.doctor.clone()),
             token: RwLock::new(None),
-            sessions: Sessions::default(),
             lan_cert: Mutex::new(None),
             csp,
             conns: Mutex::new(BTreeMap::new()),
             tcp: TcpState::default(),
             unpaired: Arc::new(tokio::sync::Semaphore::new(MAX_UNPAIRED_SESSIONS)),
+            consent_origins: Mutex::new(BTreeMap::new()),
             cfg: config,
             ctx,
         };
@@ -308,6 +360,8 @@ pub(super) async fn serve_http<I>(state: Arc<ApiState>, io: I, via: Via, stop: w
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let header_timeout =
+        if matches!(via, Via::Unix { .. }) { HEADER_READ_TIMEOUT } else { super::tcp::TCP_HEADER_TIMEOUT };
     let svc_stop = stop.clone();
     let service = service_fn(move |req: hyper::Request<Incoming>| {
         let state = state.clone();
@@ -317,7 +371,7 @@ where
     });
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_READ_TIMEOUT)
+        .header_read_timeout(header_timeout)
         .max_buf_size(64 * 1024)
         .serve_connection(TokioIo::new(io), service)
         .with_upgrades();
@@ -325,5 +379,59 @@ where
     tokio::select! {
         r = conn => if let Err(e) = r { tracing::debug!(error = %e, "API connection ended with an error") },
         _ = stop.changed() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn copy_done_allows_four_per_second_per_connection_and_forgets_closed_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let cfg = super::super::ApiConfig::fake(ctx.paths());
+        let api = HostApi::new(ctx, cfg);
+        let st = api.state();
+        let (a, b) = (ConnId(1), ConnId(2));
+        st.track(a, None, watch::channel(false).0);
+        st.track(b, None, watch::channel(false).0);
+        let t0 = tokio::time::Instant::now();
+        for i in 0..bathys_proto::api::COPY_DONE_PER_SECOND {
+            st.take_copy_slot(a, t0 + Duration::from_millis(u64::from(i) * 100)).unwrap();
+        }
+        let e = st.take_copy_slot(a, t0 + Duration::from_millis(900)).unwrap_err();
+        assert_eq!(e.code, crate::types::ErrorCode::Erate);
+        // Another connection has its own window.
+        st.take_copy_slot(b, t0 + Duration::from_millis(900)).unwrap();
+        // Any 1 s window: at t0 + 1 s the first copy has left it, the second has not.
+        st.take_copy_slot(a, t0 + Duration::from_millis(1000)).unwrap();
+        assert!(st.take_copy_slot(a, t0 + Duration::from_millis(1050)).is_err());
+        assert_eq!(st.copy_windows(), 2);
+        st.untrack(a);
+        st.untrack(b);
+        assert_eq!(st.copy_windows(), 0);
+    }
+
+    /// A `copy.done` still in flight when its session closes (the session untracks the
+    /// connection while the spawned request runs on another worker) leaves no window behind:
+    /// windows live and die with the tracked connection.
+    #[tokio::test]
+    async fn a_copy_done_finishing_after_its_session_closed_leaves_no_window() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let cfg = super::super::ApiConfig::fake(ctx.paths());
+        let api = HostApi::new(ctx, cfg);
+        let st = api.state();
+        let a = ConnId(7);
+        st.track(a, None, watch::channel(false).0);
+        let t0 = tokio::time::Instant::now();
+        st.take_copy_slot(a, t0).unwrap();
+        st.untrack(a);
+        assert_eq!(st.copy_windows(), 0);
+        // The late request of the closed connection.
+        let late = st.take_copy_slot(a, t0 + Duration::from_millis(5));
+        assert_eq!(st.copy_windows(), 0, "no window for a closed connection ({late:?})");
+        assert_eq!(late.unwrap_err().code, crate::types::ErrorCode::Einternal);
     }
 }

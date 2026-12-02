@@ -137,7 +137,7 @@ export const steamMethods: Record<string, MethodImpl> = {
   "steam.apps.launch": (p, ctx) => {
     const a = app(ctx, p.appid as number);
     notShortcut(ctx, a);
-    if (!ctx.host.consumeActivation("steam.apps.launch", 5000)) ctx.fail("EPERM", "steam.apps.launch needs a user action in the last 5 s");
+    // The broker checked and consumed the user activation before the rate limits ran (§5.3).
     ctx.state.launched.push(a.appid);
     return {};
   },

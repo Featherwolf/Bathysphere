@@ -1,12 +1,30 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! gamescope, SteamOS Manager and the input and power services.
 
+use std::path::PathBuf;
+
 use serde_json::{json, Value};
 
 use super::host::{pkgver, unit_active};
 use super::Ctx;
 use crate::bus::{parse_introspection, BusKind};
+use crate::env::Env;
 use crate::fsx::{self, read_bytes, read_small, safe_token};
+
+/// The gamescope session's environment file (logical path), where bathys-proto's
+/// [`bathys_proto::paths::Paths::gamescope_environment_file`] puts it for this user's runtime
+/// directory (§2); `None` without one.
+pub fn gamescope_environment_file(env: &Env) -> Option<PathBuf> {
+    let rt = env.runtime_dir.clone()?;
+    let home = env.home.clone();
+    let paths = bathys_proto::paths::Paths::from_vars(|k| match k {
+        "HOME" => Some(home.clone().into_os_string()),
+        "XDG_RUNTIME_DIR" => Some(rt.clone().into_os_string()),
+        _ => None,
+    })
+    .ok()?;
+    Some(paths.gamescope_environment_file())
+}
 
 /// Keys taken from `%t/gamescope-environment` (display names and Steam feature flags only).
 pub const GAMESCOPE_ENV_KEYS: &[&str] = &[
@@ -73,7 +91,7 @@ pub(crate) fn gamescope(c: &mut Ctx<'_>) {
         },
     };
     let rt = env.runtime_dir.clone().map(|d| env.p(d));
-    let file = rt.as_ref().map(|d| d.join("gamescope-environment"));
+    let file = gamescope_environment_file(env).map(|f| env.p(f));
     let exists = file.as_ref().is_some_and(|f| f.is_file());
     let age = if exists { file.as_ref().and_then(|f| fsx::age_seconds(f)) } else { None };
     let mut keys = serde_json::Map::new();
@@ -378,6 +396,22 @@ pub(crate) fn services(c: &mut Ctx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_file_is_protos() {
+        let runner = std::sync::Arc::new(crate::env::ScriptedRunner::new());
+        let mut env = Env::fake("/tmp/fake-root", "/home/deck", "deck", 1000, runner);
+        assert_eq!(gamescope_environment_file(&env), Some(PathBuf::from("/run/user/1000/gamescope-environment")));
+        let p = bathys_proto::paths::Paths::from_vars(|k| match k {
+            "HOME" => Some("/home/deck".into()),
+            "XDG_RUNTIME_DIR" => Some("/run/user/1000".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(gamescope_environment_file(&env), Some(p.gamescope_environment_file()));
+        env.runtime_dir = None;
+        assert_eq!(gamescope_environment_file(&env), None, "never the process's own runtime directory");
+    }
 
     #[test]
     fn gamescope_version_in_binary() {

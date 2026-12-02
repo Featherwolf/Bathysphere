@@ -3,7 +3,7 @@
 // (the project's own node:test files with @bathysphere/fake-host importable).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { findTestFiles, loadProject, runTests } from "@bathysphere/plugin-cli";
@@ -65,6 +65,57 @@ describe("bathys-plugin", () => {
       assert.match(human.stdout, new RegExp(`sha256 ${pj.sha256}`), "packing again gives the same bytes");
     } finally {
       t.cleanup();
+    }
+  });
+
+  test("validate says so when tools/review is in the checkout but not built (no silent fallback)", () => {
+    const p = project({ "src/main.js": BRIDGE_MAIN, "tools/review/package.json": '{"name":"@bathysphere/review"}\n' });
+    try {
+      const v = cli(["validate", "--json"], p.dir, { BATHYS_REVIEW_CLI: join(p.dir, "no-such-cli.js") });
+      assert.equal(v.code, 0, v.stderr);
+      const r = JSON.parse(v.stdout) as { diagnostics: { code: string; message: string }[]; permissionSource?: string };
+      const d = r.diagnostics.find((x) => x.code === "review.unbuilt");
+      assert.ok(d, JSON.stringify(r.diagnostics));
+      assert.match(d.message, /npm run build -w tools\/review/);
+      // Turned off on purpose: no warning.
+      const off = JSON.parse(cli(["validate", "--json"], p.dir, NO_REVIEW).stdout) as { diagnostics: { code: string }[] };
+      assert.ok(!off.diagnostics.some((x) => x.code === "review.unbuilt"));
+    } finally {
+      p.cleanup();
+    }
+  });
+
+  test("validate says so when tools/review in the checkout is built from older sources (no silent stale rules)", () => {
+    // Found by verification: after a rule change in tools/review/src, validate kept running the
+    // old dist/ without a word, so the author was told the package passes rules that had changed.
+    const stub = 'process.stdout.write(JSON.stringify({ schema: "x", findings: [], permissions: [], manifest: { valid: true, schemaChecked: false }, maxSeverity: "info" }));\n';
+    const p = project({
+      "src/main.js": BRIDGE_MAIN,
+      "tools/review/package.json": '{"name":"@bathysphere/review"}\n',
+      "tools/review/src/cli.ts": "// source\n",
+      "tools/review/dist/src/cli.js": stub,
+    });
+    try {
+      const reviewDir = join(p.dir, "tools", "review");
+      const at = (rel: string, secs: number) => {
+        const t = new Date(Date.now() + secs * 1000);
+        utimesSync(join(reviewDir, rel), t, t);
+      };
+      const diags = () => {
+        const v = cli(["validate", "--json"], p.dir, { BATHYS_REVIEW_CLI: join(reviewDir, "dist", "src", "cli.js") });
+        assert.equal(v.code, 0, v.stderr);
+        return (JSON.parse(v.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
+      };
+      at("dist/src/cli.js", 10);
+      assert.ok(!diags().some((x) => x.code === "review.build-stale"), "built after its sources: no warning");
+      at("src/cli.ts", 20);
+      const d = diags().find((x) => x.code === "review.build-stale");
+      assert.ok(d, "a source newer than the build is reported");
+      assert.match(d.message, /npm run build -w tools\/review/);
+      at("dist/src/cli.js", 30);
+      assert.ok(!diags().some((x) => x.code === "review.build-stale"), "rebuilt: no warning");
+    } finally {
+      p.cleanup();
     }
   });
 
@@ -131,11 +182,64 @@ describe("the bin (bin/bathys-plugin.js)", () => {
       const r = run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["validate", "--json"], t.dir);
       assert.equal(r.code, 0, r.stderr);
       assert.equal(r.stdout, '["validate","--json"]', "stdout carries only the command's output");
-      assert.match(r.stderr, /building @bathysphere\/renderer, @bathysphere\/fake-host, @bathysphere\/plugin-cli first/);
+      assert.match(r.stderr, /building @bathysphere\/renderer \(not built yet\), @bathysphere\/fake-host \(not built yet\), @bathysphere\/plugin-cli \(not built yet\) first/);
       assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\n");
       // Built now: the next run builds nothing.
       assert.equal(run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["x"], t.dir).stdout, '["x"]');
       assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\n");
+      // A source change after the last build rebuilds that package and the ones after it, not the ones before.
+      const later = new Date(Date.now() + 5000);
+      writeFiles(pk, { "fake-host/src/host.ts": "// changed\n" });
+      utimesSync(join(pk, "fake-host", "src", "host.ts"), later, later);
+      const s2 = run(join(pk, "plugin-cli", "bin", "bathys-plugin.js"), ["y"], t.dir);
+      assert.equal(s2.stdout, '["y"]');
+      assert.match(s2.stderr, /building @bathysphere\/fake-host \(sources changed since its last build\), @bathysphere\/plugin-cli \(a package it uses was rebuilt\) first/);
+      assert.equal(readFileSync(order, "utf8"), "renderer\nfake-host\nplugin-cli\nfake-host\nplugin-cli\n");
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  test("a change to bathys-proto or the validator crate rebuilds plugin-cli, so validate never runs a stale bathys-proto.wasm", () => {
+    // Found by verification: after bathys-proto's admin rule changed, validate kept using the old
+    // rules until someone rebuilt plugin-cli by hand, because only packages/*/src was compared.
+    const t = tmp();
+    try {
+      const pk = join(t.dir, "packages");
+      const order = join(t.dir, "order.txt");
+      const stub = (dir: string, marker: string) =>
+        `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(order)}, "${dir}\\n");\nmkdirSync("dist", { recursive: true });\nwriteFileSync(${JSON.stringify(marker)}, ${JSON.stringify(marker === "dist/cli.js" ? 'export function run(argv) { process.stdout.write(JSON.stringify(argv)); process.exit(0); }\n' : "export {};\n")});\n`;
+      writeFiles(t.dir, {
+        "crates/bathys-proto/src/lib.rs": "// proto\n",
+        "crates/bathys-steam/plugin-callable.json": "{}\n",
+      });
+      writeFiles(pk, {
+        "sdk/scripts/build.mjs": stub("sdk", "dist/index.js"),
+        "renderer/scripts/build.mjs": stub("renderer", "dist/index.js"),
+        "fake-host/scripts/build.mjs": stub("fake-host", "dist/index.js"),
+        "plugin-cli/scripts/build.mjs": stub("plugin-cli", "dist/cli.js"),
+        "plugin-cli/src/cli.ts": "// the source checkout\n",
+        "plugin-cli/wasm/src/lib.rs": "// validator\n",
+        "plugin-cli/wasm/Cargo.toml": "[package]\n",
+        "plugin-cli/bin/bathys-plugin.js": readFileSync(BIN),
+      });
+      const bin = join(pk, "plugin-cli", "bin", "bathys-plugin.js");
+      assert.equal(run(bin, ["a"], t.dir).stdout, '["a"]');
+      assert.equal(readFileSync(order, "utf8"), "sdk\nrenderer\nfake-host\nplugin-cli\n");
+      let n = 1;
+      for (const changed of ["crates/bathys-proto/src/lib.rs", "crates/bathys-steam/plugin-callable.json", "packages/plugin-cli/wasm/src/lib.rs", "packages/plugin-cli/wasm/Cargo.toml"]) {
+        const later = new Date(Date.now() + 5000 * n++);
+        utimesSync(join(t.dir, changed), later, later);
+        const r = run(bin, ["b"], t.dir);
+        assert.equal(r.stdout, '["b"]', changed);
+        assert.match(r.stderr, /building @bathysphere\/plugin-cli \(the bathys-proto validator's sources changed since its last build\) first/, changed);
+        assert.ok(readFileSync(order, "utf8").endsWith("fake-host\nplugin-cli\nplugin-cli\n"), `${changed}: only plugin-cli is rebuilt`);
+        writeFiles(t.dir, { "order.txt": "sdk\nrenderer\nfake-host\nplugin-cli\n" });
+        // The rebuild refreshed dist/: the next run builds nothing, even when cargo kept the old module.
+        const later2 = new Date(Date.now() + 5000 * n++);
+        utimesSync(join(pk, "plugin-cli", "dist", "cli.js"), later2, later2);
+        assert.equal(run(bin, ["c"], t.dir).stderr, "", changed);
+      }
     } finally {
       t.cleanup();
     }

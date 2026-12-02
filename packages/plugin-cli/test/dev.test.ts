@@ -59,9 +59,9 @@ describe("dev server", () => {
       assert.match(page, /id="frame"/);
       assert.match(page, /"width":1280,"height":800/);
 
-      // The preview API is proxied: open the panel and press Add.
-      assert.deepEqual((await json(`${dev.url}api/open`, { surface: "panel", id: "main" })).body, { ok: true, result: 1 });
+      // The first panel is open from the start (no empty frame); the preview API is proxied: press Add.
       let state = (await json(`${dev.url}state`)).body;
+      assert.deepEqual((state.surfaces as { surface: string; id: string; inst: number }[]).map((x) => [x.surface, x.id, x.inst]), [["panel", "main", 1]]);
       const addId = /"label":"Add","onClick":"(h:\d+)"/.exec(treeText(state))![1];
       await json(`${dev.url}api/event`, { surface: "panel", id: "main", inst: 1, handler: addId });
       state = await waitFor(async () => {
@@ -91,7 +91,7 @@ describe("dev server", () => {
       writeFiles(p.dir, { "src/main.tsx": MAIN("Again"), "manifest.json": JSON.stringify(manifest({ name: "Renamed", permissions: ["storage"] })) });
       assert.equal((await fresh).how, "new-host");
       assert.equal(dev.host?.manifest.name, "Renamed");
-      assert.deepEqual((await json(`${dev.url}state`)).body.surfaces, [], "a new host has no open surfaces");
+      assert.deepEqual(((await json(`${dev.url}state`)).body.surfaces as { surface: string; id: string; inst: number }[]).map((x) => [x.surface, x.id, x.inst]), [["panel", "main", 1]], "a new host opens the first panel again");
 
       // Files the build writes do not trigger rebuilds.
       const gen = dev.generation;
@@ -140,12 +140,10 @@ describe("dev server fixtures", () => {
     let dev: DevServer | undefined;
     try {
       dev = await startDev(loadProject(p.dir), { port: 0, mode: "vm", debounceMs: 50, fixtures: join(p.dir, "fixtures.json") });
-      await json(`${dev.url}api/open`, { surface: "panel", id: "main" });
       assert.match(treeText((await json(`${dev.url}state`)).body), /Count 5/);
       const next = dev.next((e) => e.type === "reload");
       writeFiles(p.dir, { "fixtures.json": JSON.stringify({ storage: { n: 7 } }) });
       assert.equal((await next).how, "new-host");
-      await json(`${dev.url}api/open`, { surface: "panel", id: "main" });
       assert.match(treeText((await json(`${dev.url}state`)).body), /Count 7/);
     } finally {
       await dev?.close();
@@ -182,7 +180,6 @@ describe("dev page in Chromium", () => {
     try {
       dev = await startDev(loadProject(p.dir), { port: 0, mode: "vm", debounceMs: 50 });
       if ((await json(`${dev.url}dev/status`)).body.renderer !== "renderer") return t.skip("@bathysphere/renderer is not built");
-      await json(`${dev.url}api/open`, { surface: "panel", id: "main" });
       browser = await pw.chromium.launch();
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
       // A fake standard-mapping gamepad (the renderer polls navigator.getGamepads).

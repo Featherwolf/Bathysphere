@@ -3309,6 +3309,9 @@ var host = {
     /**
      * Permission `system.fan` (Phase H, leased): fan modes from the backend (`auto`, `quiet`, `max`, or
      * steamos-manager's `os` and `firmware`). The first non-default mode needs a host confirm in Home.
+     * `get().mode` may also read `"manual"`: a Hw1 provider's fan at a manual duty that is neither its
+     * quiet nor its full one (another writer's). It is never in `modes`, and `set("manual")` is refused
+     * with `EINVAL`.
      */
     fan: {
       get: async () => call("system.fan.get"),

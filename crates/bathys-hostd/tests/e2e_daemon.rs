@@ -104,6 +104,13 @@ fn the_installed_daemon_starts_runs_a_plugin_and_stops() {
     for d in ["prefix", "prefix/bin", "prefix/share", "prefix/share/bathysphere"] {
         chmod(&root.join(d), 0o755);
     }
+    // hostd itself from the install too, so the uid can run it even when the checkout lives
+    // under a 0700 directory (a hard link where possible: the debug binary is large).
+    let hostd = prefix.join("bin/bathys-hostd");
+    if std::fs::hard_link(&a.hostd, &hostd).is_err() {
+        std::fs::copy(&a.hostd, &hostd).unwrap();
+        chmod(&hostd, 0o755);
+    }
     // The package, readable by hostd's uid.
     let pkgs = root.join("pkgs");
     std::fs::create_dir_all(&pkgs).unwrap();
@@ -128,7 +135,7 @@ fn the_installed_daemon_starts_runs_a_plugin_and_stops() {
     let stderr_path = root.join("hostd.stderr");
     let stderr = std::fs::File::create(&stderr_path).unwrap();
     let t0 = Instant::now();
-    let mut child = as_user(uid, &a.hostd)
+    let mut child = as_user(uid, &hostd)
         .args(["--foreground", "--log-level", "info"])
         .env_clear()
         .env("BATHYS_HOME", &home)
@@ -152,8 +159,11 @@ fn the_installed_daemon_starts_runs_a_plugin_and_stops() {
     let rss_idle = rss_kib(pid);
     measure(&format!("daemon_cold_start_to_ready_ms={cold_start:.0} hostd_rss_idle_kib={rss_idle}"));
 
-    // The independent client: install, open, click.
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/e2e/ws_client.py");
+    // The independent client: install, open, click. Copied next to the install so the uid can
+    // read it even when the checkout lives under a 0700 directory.
+    let script = root.join("ws_client.py");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/e2e/ws_client.py"), &script).unwrap();
+    chmod(&script, 0o644);
     let out = as_user(uid, Path::new("python3"))
         .arg("-I")
         .arg(&script)

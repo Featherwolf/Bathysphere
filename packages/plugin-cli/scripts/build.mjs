@@ -5,8 +5,8 @@
 // - cargo builds wasm/ (bathys-proto's manifest validator) for wasm32-wasip1 into
 //   dist/bathys-proto.wasm (SPEC §3.2: validate runs the proto validator compiled to wasm);
 // - schemas/manifest.schema.json is copied to dist/schemas/;
-// - the plugin template is copied to dist/template/: the repository's template/ when it exists,
-//   else this package's templates/ (the built-in panel, game-page and hardware variants).
+// - the plugin template is copied to dist/template/ from the repository's template/ (the build fails
+//   without it, unless an earlier dist/template is there to keep).
 // Output is staged in a temporary directory and moved into dist/ file by file with atomic
 // renames, so a test run importing the package while it rebuilds never sees a half-written file.
 //
@@ -99,9 +99,15 @@ try {
   else if (existsSync(join(dist, "schemas", "manifest.schema.json"))) copyFileSync(join(dist, "schemas", "manifest.schema.json"), join(tmp, "schemas", "manifest.schema.json"));
   else throw new Error("schemas/manifest.schema.json not found");
 
-  // The template.
+  // The template: the repository's template/ (BSD-3-Clause, like the projects made from it). There is
+  // no built-in copy to fall back to; outside the repository an existing dist/template is kept.
   const repoTemplate = join(repo, "template");
-  const templateSrc = existsSync(repoTemplate) ? repoTemplate : join(root, "templates");
+  let templateSrc = repoTemplate;
+  if (!existsSync(repoTemplate)) {
+    if (!existsSync(join(dist, "template", "template.json"))) throw new Error(`the plugin template is missing: ${repoTemplate} does not exist`);
+    templateSrc = join(dist, "template");
+    console.warn("warning: keeping the existing dist/template (no template/ in this checkout)");
+  }
   const skip = new Set(["node_modules", "dist", ".bathys", ".git", ".test-out"]);
   for (const f of walk(templateSrc, skip)) {
     const to = join(tmp, "template", relative(templateSrc, f));
