@@ -10,13 +10,14 @@
  * runs unchanged under the page's CSP (no eval, no inline styles).
  */
 import type { ClientClass } from "./api/access.js";
+import { HostImages, mediaFetcher } from "./api/assets.js";
 import { HostError, type ConnState, type HostClient } from "./api/client.js";
-import type { ConsentRequest, HelloResult, HostSettingsView, PluginEntry, ToastPush } from "./api/protocol.js";
+import type { ConsentRequest, ConsentResolvedPush, HelloResult, HostSettingsView, PluginEntry, ToastPush } from "./api/protocol.js";
 import type { TokenStore } from "./api/token.js";
 import { pluginIcon } from "./model/media.js";
 import { readPluginEntries } from "./model/wire.js";
 import { button, h, icon, mount, notice } from "./ui/dom.js";
-import { clip, PLUGIN_TOAST_LIMITS, Toasts, type ToastSpec } from "./ui/toasts.js";
+import { clip, PLUGIN_TOAST_LIMITS, pluginToastMs, Toasts, type ToastSpec } from "./ui/toasts.js";
 import { parseRoute, type Route } from "./routes.js";
 
 export { href, parseRoute, type Route } from "./routes.js";
@@ -29,7 +30,11 @@ export interface PendingConsent {
   version: string;
   consent: ConsentRequest | null;
   startedAt: number;
-  state: "waiting" | "done";
+  /**
+   * `waiting` for the handheld; `done` once accepted (`consent.resolved` or the plugin list showing
+   * the version); `declined` when `consent.resolved` says it was declined or withdrawn.
+   */
+  state: "waiting" | "done" | "declined";
 }
 
 export interface AppState {
@@ -96,7 +101,14 @@ export class App {
     pending: [],
     updates: 0,
   });
-  readonly toasts = new Toasts();
+  /**
+   * Fetches a hostd media path (`/plugin-assets/`, `/media/`) with the token (§8.1): the renderer's
+   * `mediaFetch` hook, and the source of {@link images}.
+   */
+  readonly mediaFetch: (url: string) => Promise<Blob | null>;
+  /** `blob:` URLs of plugin icons for the host's own screens. */
+  readonly images: HostImages;
+  readonly toasts: Toasts;
   private readonly root: HTMLElement;
   private readonly shell: HTMLElement;
   private readonly main: HTMLElement;
@@ -116,6 +128,9 @@ export class App {
     this.lan = deps.lan;
     this.version = deps.version;
     this.screensFor = deps.screens;
+    this.mediaFetch = mediaFetcher(() => this.tokens.bearer());
+    this.images = new HostImages(this.mediaFetch);
+    this.toasts = new Toasts(this.images);
     this.conn = h("span", { class: "conn", attrs: { "data-testid": "conn", "aria-live": "polite" } });
     this.banner = h("div", { attrs: { "data-testid": "banner" } });
     this.main = h("main", { class: "content", attrs: { id: "main", tabindex: "-1" } });
@@ -142,6 +157,7 @@ export class App {
     this.client.onState((s) => this.onConn(s));
     this.client.on("plugins.changed", () => this.scheduleReload());
     this.client.on("toast", (p) => this.onToast(p as unknown as ToastPush));
+    this.client.on("consent.resolved", (p) => this.onConsentResolved(p as unknown as ConsentResolvedPush));
     this.client.on("overlay.visibility", (p) => this.state.set({ overlayShown: p["shown"] === true }));
     this.state.subscribe(() => {
       this.renderNav();
@@ -274,6 +290,26 @@ export class App {
     if (changed) this.state.set({ pending: next });
   }
 
+  /**
+   * `consent.resolved` (§8.2): the handheld answered a consent this connection started, or hostd
+   * withdrew it (declined, replaced by a newer request, expired, plugin uninstalled or revoked).
+   * The waiting card becomes done or declined; an accepted one is also settled by the plugin list.
+   */
+  private onConsentResolved(r: ConsentResolvedPush): void {
+    if (typeof r.consentId !== "string" || typeof r.accepted !== "boolean") return;
+    const pending = this.state.get().pending;
+    const hit = pending.find((p) => p.state === "waiting" && p.consent?.consentId === r.consentId);
+    if (!hit) return;
+    const state = r.accepted ? ("done" as const) : ("declined" as const);
+    this.state.set({ pending: pending.map((p) => (p === hit ? { ...p, state } : p)) });
+    if (r.accepted) {
+      this.toast({ title: hit.kind === "install" ? `Installed ${hit.name}` : `Updated ${hit.name} to ${hit.version}`, tone: "good" });
+      this.scheduleReload();
+    } else {
+      this.toast({ title: hit.kind === "install" ? `${hit.name} was not installed` : `${hit.name} was not updated`, body: "The request was declined on the handheld or withdrawn.", tone: "warn" });
+    }
+  }
+
   private scheduleReload(): void {
     if (this.reloadTimer !== null) return;
     this.reloadTimer = window.setTimeout(() => {
@@ -289,8 +325,10 @@ export class App {
     const L = PLUGIN_TOAST_LIMITS;
     const spec: ToastSpec = {
       from: clip(typeof p.pluginName === "string" ? p.pluginName : (entry?.name ?? "A plugin"), L.from),
-      iconUrl: entry ? pluginIcon(entry.id, entry.contributes) : null,
+      iconUrl: entry ? pluginIcon(entry) : null,
       title: clip(p.title, L.title),
+      // The plugin's `toasts.show` duration, bounded to 1,000–10,000 ms; 4,000 without one (§8.2).
+      ttl: pluginToastMs(p.durationMs),
     };
     if (typeof p.body === "string") spec.body = clip(p.body, L.body);
     this.toast(spec);
@@ -353,7 +391,9 @@ export class App {
           h(
             "p",
             null,
-            "This page's sign-in has ended (Bathysphere restarted, so its token changed). Open the web UI again from Bathysphere Home on your handheld: Settings, Web UI, Open in browser.",
+            s.noToken
+              ? "This page was opened without its sign-in link. Open the web UI from Bathysphere Home on your handheld: Settings, Web UI, Open in browser."
+              : "This page's sign-in has ended (Bathysphere restarted, so its token changed). Open the web UI again from Bathysphere Home on your handheld: Settings, Web UI, Open in browser.",
           ),
           button("Try again", () => this.client.retryNow(), { variant: "secondary" }),
         ),

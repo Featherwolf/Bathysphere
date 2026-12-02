@@ -9,6 +9,7 @@
  */
 import type { PluginEntry } from "../api/protocol.js";
 import { PLUGIN_STATE, ROBUSTNESS, SURFACE_KIND, SURFACE_STATUS } from "./labels.js";
+import { isSettingDef } from "./settingsForm.js";
 
 type Obj = Record<string, unknown>;
 
@@ -65,10 +66,20 @@ export function pluginEntryProblem(v: unknown): string | null {
     if (!isStr(s["status"]) || !own(SURFACE_STATUS, s["status"])) return "unknown surface status";
   }
   if (typeof v["lateReplies"] !== "number" || !Number.isFinite(v["lateReplies"])) return "`lateReplies` is not a number";
-  if (own(v, "settings") && v["settings"] !== undefined && !(Array.isArray(v["settings"]) && v["settings"].every((d) => isObj(d) && isStr(d["key"]) && isStr(d["type"]) && isStr(d["label"])))) {
+  if (own(v, "settings") && v["settings"] !== undefined && !(Array.isArray(v["settings"]) && v["settings"].every(isSettingDef))) {
     return "`settings` has the wrong shape";
   }
+  if (!optStr(v, "icon")) return "`icon` is not text";
+  if (own(v, "shimCallsSuspended") && v["shimCallsSuspended"] !== undefined && typeof v["shimCallsSuspended"] !== "boolean") {
+    return "`shimCallsSuspended` is not a boolean";
+  }
   return null;
+}
+
+/** `health.focusAppid` when it is a Steam app id (§5.2), else `null` (absent: no focus ctx). */
+export function focusAppidOf(h: { focusAppid?: unknown } | null | undefined): number | null {
+  const f = h?.focusAppid;
+  return typeof f === "number" && Number.isInteger(f) && f > 0 && f <= 0xffffffff ? f : null;
 }
 
 /** The entries of a `plugins.list` result the page can draw, and how many it dropped. */

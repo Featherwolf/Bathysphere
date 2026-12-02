@@ -4,8 +4,11 @@
  * or an update, but the consent prompt is drawn only by Home, the overlay or the CLI on the
  * handheld, and only they may answer it (`consent.answer` is trusted-only; `consent.request` is
  * pushed to trusted clients only). So the web UI shows what the prompt will ask, read-only, and
- * waits: the plugin list changing to the new version is the only sign it was allowed. There is
- * no Allow or Don't allow control on this page, and the client refuses `consent.answer` itself.
+ * waits for `consent.resolved {consentId, accepted}`, which hostd sends to the connection that
+ * started the request: accepted (installed or updated), or declined or withdrawn (expired, replaced
+ * by a newer request, plugin uninstalled or revoked). The plugin list changing to the new version
+ * also settles it (after a reconnect the push goes to the old connection). There is no Allow or
+ * Don't allow control on this page, and the client refuses `consent.answer` itself.
  */
 import type { App, PendingConsent } from "../app.js";
 import type { ConsentRequest } from "../api/protocol.js";
@@ -98,6 +101,18 @@ export function consentWaitCard(app: App, p: PendingConsent): HTMLElement {
           h("a", { class: ["btn", "btn-primary"], attrs: { href: `#/plugin/${encodeURIComponent(p.pluginId)}` } }, "Open"),
           button("Done", () => app.dismissPending(p.pluginId), { variant: "ghost" }),
         ),
+      ),
+    );
+  }
+  if (p.state === "declined") {
+    return h(
+      "div",
+      { attrs: { "data-testid": "consent-declined", "data-plugin": p.pluginId } },
+      notice(
+        "warn",
+        p.kind === "install" ? `${p.name} was not installed` : `${p.name} was not updated`,
+        h("p", null, "The request was declined on the handheld, or it was withdrawn (it expired, or a newer request replaced it). Nothing changed."),
+        h("div", { class: "btn-row" }, button("Done", () => app.dismissPending(p.pluginId), { variant: "ghost", testid: "dismiss-pending" })),
       ),
     );
   }

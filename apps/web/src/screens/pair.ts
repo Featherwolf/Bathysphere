@@ -4,8 +4,9 @@
  * an unpaired connection that may send only `remote.pair.complete {code, deviceName}`. Home on
  * the handheld shows the 6-digit code (valid 2 minutes, spent after 5 wrong tries) next to the
  * certificate's SHA-256 fingerprint, which the user compares with what this browser shows for
- * the site. hostd answers `{deviceId, token}`; the token is kept (see token.ts), hostd is asked
- * for the session cookie with it, and the page reconnects as a paired device.
+ * the site. hostd answers `{deviceId, token}`; the token is kept (see token.ts: localStorage only
+ * when the user ticks "Remember this phone", which starts unticked, else sessionStorage), and the
+ * page reconnects as a paired device, offering the token as its WebSocket subprotocol.
  */
 import { type App, type Screen, errorText } from "../app.js";
 import { HostError } from "../api/client.js";
@@ -52,8 +53,9 @@ export function pairScreen(app: App): Screen {
   });
   const name = h("input", { attrs: { type: "text", id: "pair-name", maxlength: 64, autocomplete: "off", "data-testid": "pair-name" } });
   name.value = guessDeviceName(navigator.userAgent);
-  const remember = h("input", { attrs: { type: "checkbox", id: "pair-remember", checked: true } });
-  remember.checked = true;
+  // §8.5: the device token goes to localStorage only when the user opts in.
+  const remember = h("input", { attrs: { type: "checkbox", id: "pair-remember", "data-testid": "pair-remember" } });
+  remember.checked = false;
   let busy = false;
   const submitBtn = button("Pair", () => undefined, { variant: "primary", type: "submit", testid: "pair-submit" });
 
@@ -80,13 +82,6 @@ export function pairScreen(app: App): Screen {
       const deviceName = name.value.trim();
       const r = await app.client.call<RemotePairComplete>("remote.pair.complete", { code: code.value, deviceName });
       app.tokens.setDevice({ deviceId: r.deviceId, token: r.token, name: deviceName }, remember.checked);
-      // Ask hostd for the session cookie with the new token; the WebSocket then carries it.
-      try {
-        const res = await fetch("/", { headers: { Authorization: `Bearer ${r.token}` }, cache: "no-store", credentials: "same-origin" });
-        await res.body?.cancel();
-      } catch {
-        /* the reconnect checks again */
-      }
       mount(status, notice("good", "Paired", h("p", null, `This browser is now paired as “${deviceName}”.`)));
       app.client.restart();
     } catch (e) {
@@ -121,7 +116,17 @@ export function pairScreen(app: App): Screen {
         { on: { submit: (e) => void submit(e) }, attrs: { "data-testid": "pair-form", novalidate: true } },
         h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "pair-code" } }, "Pairing code"), code, h("span", { class: "field-hint", attrs: { id: "pair-code-hint" } }, "6 digits")),
         h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "pair-name" } }, "Name for this device"), name),
-        h("label", { class: "check", attrs: { for: "pair-remember" } }, remember, "Remember this phone on this browser"),
+        h(
+          "label",
+          { class: "check", attrs: { for: "pair-remember" } },
+          remember,
+          h(
+            "span",
+            { class: "check-text" },
+            "Remember this phone",
+            h("span", { class: "field-hint" }, "Keeps it paired on this browser after you close it. Leave it off on a shared phone."),
+          ),
+        ),
         h("div", { class: "btn-row" }, submitBtn),
         status,
       ),
