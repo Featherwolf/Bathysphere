@@ -9,7 +9,10 @@
 //! 1. **The process environment** (`GAMESCOPE_WAYLAND_DISPLAY`, `DISPLAY`): set when hostd
 //!    was started inside the session, or when the unit uses
 //!    `EnvironmentFile=-%t/gamescope-environment`.
-//! 2. **`$XDG_RUNTIME_DIR/gamescope-environment`**: *not* written by gamescope. SteamOS's
+//! 2. **The session's environment file**, `$XDG_RUNTIME_DIR/gamescope-environment` as
+//!    bathys-proto's [`Paths::gamescope_environment_file`] names it (hostd, the doctor and
+//!    this crate all take the path from there; under `BATHYS_HOME` it is that tree's
+//!    `run/gamescope-environment`). It is *not* written by gamescope. SteamOS's
 //!    `gamescope-session` script writes it (`env > $XDG_RUNTIME_DIR/gamescope-environment`,
 //!    right after gamescope reports its displays over the ready socket), and Valve's own
 //!    session units read it (`EnvironmentFile=%t/gamescope-environment`). It is `env`
@@ -28,10 +31,8 @@ use std::fs;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
+use bathys_proto::paths::Paths;
 use serde::{Deserialize, Serialize};
-
-/// Name of the environment file written by SteamOS's `gamescope-session`.
-pub const ENVIRONMENT_FILE: &str = "gamescope-environment";
 
 /// Largest environment file read (an `env` dump is a few KiB; anything bigger is ignored).
 pub const ENVIRONMENT_FILE_LIMIT: u64 = 1024 * 1024;
@@ -42,7 +43,7 @@ pub const ENVIRONMENT_FILE_LIMIT: u64 = 1024 * 1024;
 pub enum SessionSource {
     /// This process's environment.
     Environment,
-    /// `$XDG_RUNTIME_DIR/gamescope-environment`.
+    /// The session's environment file ([`Paths::gamescope_environment_file`]).
     EnvironmentFile(PathBuf),
     /// Found a `gamescope-<n>` socket in `$XDG_RUNTIME_DIR`.
     SocketScan,
@@ -63,15 +64,30 @@ pub struct GamescopeSession {
 }
 
 impl GamescopeSession {
-    /// Detect from the real process environment.
+    /// Detect from the real process environment, with the environment file where
+    /// bathys-proto's [`Paths::from_env`] puts it (that source is skipped when the paths
+    /// cannot be resolved).
     pub fn detect() -> Option<GamescopeSession> {
         let env: HashMap<String, String> = std::env::vars().collect();
-        Self::detect_with(&env)
+        let file = Paths::from_env()
+            .ok()
+            .map(|p| p.gamescope_environment_file());
+        Self::detect_with(&env, file.as_deref())
     }
 
     /// Detect using `env` instead of the process environment (tests; or hostd passing a
-    /// snapshot). Only `GAMESCOPE_WAYLAND_DISPLAY`, `DISPLAY` and `XDG_RUNTIME_DIR` are read.
-    pub fn detect_with(env: &HashMap<String, String>) -> Option<GamescopeSession> {
+    /// snapshot) and `environment_file`, the session's environment file as bathys-proto's
+    /// [`Paths::gamescope_environment_file`] names it (`None` skips that source; the caller
+    /// maps it into a test root if it uses one). Only `GAMESCOPE_WAYLAND_DISPLAY`, `DISPLAY`
+    /// and `XDG_RUNTIME_DIR` are read from `env`.
+    ///
+    /// Relative socket names from the file resolve against the file's own `XDG_RUNTIME_DIR`,
+    /// else `env`'s, else the directory the file is in. The socket scan needs `env`'s
+    /// `XDG_RUNTIME_DIR`.
+    pub fn detect_with(
+        env: &HashMap<String, String>,
+        environment_file: Option<&Path>,
+    ) -> Option<GamescopeSession> {
         let runtime_dir = env
             .get("XDG_RUNTIME_DIR")
             .filter(|s| !s.is_empty())
@@ -92,32 +108,35 @@ impl GamescopeSession {
             }
         }
 
-        let dir = runtime_dir?;
-        let file = dir.join(ENVIRONMENT_FILE);
         // Non-blocking, regular files only, bounded: a FIFO or a huge file here must not
         // hang or exhaust hostd.
-        if let Ok(text) = crate::fs_util::read_text(&file, ENVIRONMENT_FILE_LIMIT) {
-            let vars = parse_env_file(&text);
-            if let Some(wl) = vars
-                .get("GAMESCOPE_WAYLAND_DISPLAY")
-                .filter(|s| !s.is_empty())
-            {
-                let file_runtime = vars
-                    .get("XDG_RUNTIME_DIR")
+        if let Some(file) = environment_file {
+            if let Ok(text) = crate::fs_util::read_text(file, ENVIRONMENT_FILE_LIMIT) {
+                let vars = parse_env_file(&text);
+                if let Some(wl) = vars
+                    .get("GAMESCOPE_WAYLAND_DISPLAY")
                     .filter(|s| !s.is_empty())
-                    .map(PathBuf::from);
-                let s = GamescopeSession {
-                    wayland_display: wl.clone(),
-                    x_display: vars.get("DISPLAY").filter(|s| !s.is_empty()).cloned(),
-                    runtime_dir: Some(file_runtime.unwrap_or_else(|| dir.clone())),
-                    source: SessionSource::EnvironmentFile(file),
-                };
-                if s.socket_exists() {
-                    return Some(s);
+                {
+                    let file_runtime = vars
+                        .get("XDG_RUNTIME_DIR")
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from)
+                        .or_else(|| runtime_dir.clone())
+                        .or_else(|| file.parent().map(Path::to_path_buf));
+                    let s = GamescopeSession {
+                        wayland_display: wl.clone(),
+                        x_display: vars.get("DISPLAY").filter(|s| !s.is_empty()).cloned(),
+                        runtime_dir: file_runtime,
+                        source: SessionSource::EnvironmentFile(file.to_path_buf()),
+                    };
+                    if s.socket_exists() {
+                        return Some(s);
+                    }
                 }
             }
         }
 
+        let dir = runtime_dir?;
         let name = scan_sockets(&dir)?;
         Some(GamescopeSession {
             wayland_display: name,
@@ -180,6 +199,7 @@ fn scan_sockets(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bathys_proto::paths::GAMESCOPE_ENVIRONMENT_FILE;
     use std::os::unix::net::UnixListener;
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -202,43 +222,36 @@ mod tests {
     fn detection_order_and_staleness() {
         let dir = tempfile::tempdir().unwrap();
         let rt = dir.path().to_str().unwrap();
+        let file = dir.path().join(GAMESCOPE_ENVIRONMENT_FILE);
+        let detect =
+            |pairs: &[(&str, &str)]| GamescopeSession::detect_with(&env(pairs), Some(&file));
 
         // Nothing at all.
-        assert_eq!(
-            GamescopeSession::detect_with(&env(&[("XDG_RUNTIME_DIR", rt)])),
-            None
-        );
-        assert_eq!(GamescopeSession::detect_with(&env(&[])), None);
+        assert_eq!(detect(&[("XDG_RUNTIME_DIR", rt)]), None);
+        assert_eq!(GamescopeSession::detect_with(&env(&[]), None), None);
 
         // A stale environment file (socket missing) is ignored.
-        fs::write(
-            dir.path().join(ENVIRONMENT_FILE),
-            "DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n",
-        )
-        .unwrap();
-        assert_eq!(
-            GamescopeSession::detect_with(&env(&[("XDG_RUNTIME_DIR", rt)])),
-            None
-        );
+        fs::write(&file, "DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n").unwrap();
+        assert_eq!(detect(&[("XDG_RUNTIME_DIR", rt)]), None);
 
         // Socket appears: the file wins over the scan and provides DISPLAY.
         let _l0 = UnixListener::bind(dir.path().join("gamescope-0")).unwrap();
-        let s = GamescopeSession::detect_with(&env(&[("XDG_RUNTIME_DIR", rt)])).unwrap();
+        let s = detect(&[("XDG_RUNTIME_DIR", rt)]).unwrap();
         assert_eq!(s.wayland_display, "gamescope-0");
         assert_eq!(s.x_display.as_deref(), Some(":0"));
-        assert_eq!(
-            s.source,
-            SessionSource::EnvironmentFile(dir.path().join(ENVIRONMENT_FILE))
-        );
+        assert_eq!(s.source, SessionSource::EnvironmentFile(file.clone()));
         assert_eq!(s.wayland_socket(), Some(dir.path().join("gamescope-0")));
+        // Only the given file is read: no file, no file source.
+        let s = GamescopeSession::detect_with(&env(&[("XDG_RUNTIME_DIR", rt)]), None).unwrap();
+        assert_eq!(s.source, SessionSource::SocketScan);
 
         // The process environment wins when its socket exists.
         let _l1 = UnixListener::bind(dir.path().join("gamescope-1")).unwrap();
-        let s = GamescopeSession::detect_with(&env(&[
+        let s = detect(&[
             ("XDG_RUNTIME_DIR", rt),
             ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-1"),
             ("DISPLAY", ":1"),
-        ]))
+        ])
         .unwrap();
         assert_eq!(
             (s.wayland_display.as_str(), s.x_display.as_deref()),
@@ -248,33 +261,72 @@ mod tests {
 
         // An environment file that is a FIFO (or a device, or huge) is skipped without
         // blocking; detection falls through to the socket scan.
-        fs::remove_file(dir.path().join(ENVIRONMENT_FILE)).unwrap();
+        fs::remove_file(&file).unwrap();
         if std::process::Command::new("mkfifo")
-            .arg(dir.path().join(ENVIRONMENT_FILE))
+            .arg(&file)
             .status()
             .is_ok_and(|s| s.success())
         {
-            let s = GamescopeSession::detect_with(&env(&[("XDG_RUNTIME_DIR", rt)])).unwrap();
+            let s = detect(&[("XDG_RUNTIME_DIR", rt)]).unwrap();
             assert_eq!(s.source, SessionSource::SocketScan);
         }
-        fs::remove_file(dir.path().join(ENVIRONMENT_FILE)).ok();
-        fs::write(
-            dir.path().join(ENVIRONMENT_FILE),
-            "DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n",
-        )
-        .unwrap();
+        fs::remove_file(&file).ok();
 
         // Without a usable file, the scan picks the lowest socket and knows no X display.
-        fs::remove_file(dir.path().join(ENVIRONMENT_FILE)).unwrap();
         fs::write(dir.path().join("gamescope-7"), "not a socket").unwrap();
-        let s = GamescopeSession::detect_with(&env(&[
+        let s = detect(&[
             ("XDG_RUNTIME_DIR", rt),
             ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-9"),
-        ]))
+        ])
         .unwrap();
         assert_eq!(s.source, SessionSource::SocketScan);
         assert_eq!(s.wayland_display, "gamescope-0");
         assert_eq!(s.x_display, None);
+    }
+
+    /// The file is the proto path, and a relative socket name in it resolves without
+    /// `XDG_RUNTIME_DIR` in `env` (hostd passes only the file's display keys).
+    #[test]
+    fn the_file_is_the_proto_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = dir.path().join("run");
+        fs::create_dir_all(&rt).unwrap();
+        let paths = Paths::from_vars(|k| match k {
+            "HOME" => Some("/home/deck".into()),
+            "XDG_RUNTIME_DIR" => Some(rt.clone().into_os_string()),
+            _ => None,
+        })
+        .unwrap();
+        let file = paths.gamescope_environment_file();
+        assert_eq!(file, rt.join(GAMESCOPE_ENVIRONMENT_FILE));
+        let _l = UnixListener::bind(rt.join("gamescope-0")).unwrap();
+        fs::write(&file, "DISPLAY=:0\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n").unwrap();
+        let s = GamescopeSession::detect_with(
+            &env(&[("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")]),
+            Some(&file),
+        )
+        .unwrap();
+        assert_eq!(s.source, SessionSource::EnvironmentFile(file.clone()));
+        assert_eq!(s.wayland_socket(), Some(rt.join("gamescope-0")));
+        // The file's own XDG_RUNTIME_DIR wins over the directory it is in.
+        let other = tempfile::tempdir().unwrap();
+        let _l2 = UnixListener::bind(other.path().join("gamescope-0")).unwrap();
+        fs::write(
+            &file,
+            format!(
+                "XDG_RUNTIME_DIR={}\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n",
+                other.path().display()
+            ),
+        )
+        .unwrap();
+        let s = GamescopeSession::detect_with(&env(&[]), Some(&file)).unwrap();
+        assert_eq!(s.wayland_socket(), Some(other.path().join("gamescope-0")));
+        // Under BATHYS_HOME the file is that tree's, never the real session's.
+        let iso = Paths::under(dir.path());
+        assert_eq!(
+            iso.gamescope_environment_file(),
+            dir.path().join("run").join(GAMESCOPE_ENVIRONMENT_FILE)
+        );
     }
 
     #[test]
@@ -282,10 +334,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("gs.sock");
         let _l = UnixListener::bind(&sock).unwrap();
-        let s = GamescopeSession::detect_with(&env(&[(
-            "GAMESCOPE_WAYLAND_DISPLAY",
-            sock.to_str().unwrap(),
-        )]))
+        let s = GamescopeSession::detect_with(
+            &env(&[("GAMESCOPE_WAYLAND_DISPLAY", sock.to_str().unwrap())]),
+            None,
+        )
         .unwrap();
         assert_eq!(s.wayland_socket(), Some(sock));
         assert_eq!(s.runtime_dir, None);

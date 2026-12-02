@@ -7,15 +7,38 @@
 //! least `T + 2`).
 //!
 //! Precedence (§11.8): app and batteryBelow, app and power, app, batteryBelow, power, the rule
-//! with an empty `when`. A rule matches when every condition it names holds. Inside one class the
-//! lowest matching `batteryBelow` wins (the most specific), then a rule that also names `power`,
-//! then list order. A rule naming app, power and batteryBelow is in the first class.
+//! with an empty `when`. A rule matches when every condition it names holds; a `batteryBelow`
+//! that names no `power` holds on AC too. Inside one class the lowest matching `batteryBelow`
+//! wins (the most specific), then a rule that also names `power`, then list order (unique `when`s
+//! leave list order only as the last, deterministic tie-break). A rule naming app, power and
+//! batteryBelow is in the first class.
+//!
+//! `cpuLimits.minPerfPct` is accepted only in a rule whose `when.power` is `ac`
+//! ([`check_ac_only`]): `system.profiles.set` refuses any other with `EINVAL`, so such a rule can
+//! win only on AC.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use bathys_proto::rpc::broker::{HardwareRule, PowerSource, RuleWhen};
 
 use crate::types::AppId;
+
+/// The rule-level checks `system.profiles.set` adds to the params' shape (§5.3, §11.8): a rule
+/// that sets `cpuLimits.minPerfPct` must name `"power": "ac"`. The message names the first rule
+/// that does not; stored rules that fail this are dropped at load, like invalid params.
+pub fn check_ac_only(rules: &[HardwareRule]) -> Result<(), String> {
+    for (i, r) in rules.iter().enumerate() {
+        let min_perf = r.set.cpu_limits.as_ref().is_some_and(|c| c.min_perf_pct.is_some());
+        if min_perf && r.when.power != Some(PowerSource::Ac) {
+            return Err(format!(
+                "rules[{i}] (`{}`) sets `cpuLimits.minPerfPct`, which is accepted only in a rule whose \
+                 `when.power` is `ac`",
+                r.id
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// What rules are evaluated against.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -194,6 +217,72 @@ mod tests {
             winner(&rules(json!([{"id": "x", "when": {"app": 1}, "set": {"fan": "max"}}])), &RuleContext::default()),
             None
         );
+    }
+
+    fn ctx(on_ac: bool, below: &[u32], appid: Option<u32>) -> RuleContext {
+        RuleContext { app: appid.map(app), on_ac, below: below.iter().copied().collect() }
+    }
+
+    /// Within one class (§11.8): the lowest matching `batteryBelow` first, then a rule that
+    /// also names `power`, then declaration order. A `batteryBelow` matches on AC too.
+    #[test]
+    fn within_a_class_lowest_threshold_then_power_then_order() {
+        let battery_class = rules(json!([
+            {"id": "b20", "when": {"batteryBelow": 20}, "set": {"fan": "quiet"}},
+            {"id": "b20-battery", "when": {"batteryBelow": 20, "power": "battery"}, "set": {"fan": "quiet"}},
+            {"id": "b10", "when": {"batteryBelow": 10}, "set": {"fan": "quiet"}},
+            {"id": "b20-ac", "when": {"batteryBelow": 20, "power": "ac"}, "set": {"fan": "max"}}
+        ]));
+        let app_class = rules(json!([
+            {"id": "g30", "when": {"app": 570, "batteryBelow": 30}, "set": {"fan": "quiet"}},
+            {"id": "g15", "when": {"app": 570, "batteryBelow": 15}, "set": {"fan": "quiet"}},
+            {"id": "g15-ac", "when": {"app": 570, "batteryBelow": 15, "power": "ac"}, "set": {"fan": "max"}}
+        ]));
+        // The order of the list changes none of these (only the last tie-break uses it).
+        for reversed in [false, true] {
+            let list = |rs: &[HardwareRule]| {
+                let mut v = rs.to_vec();
+                if reversed {
+                    v.reverse();
+                }
+                v
+            };
+            let (b, g) = (list(&battery_class), list(&app_class));
+            let w = |rs: &[HardwareRule], c: &RuleContext| winner(rs, c).map(|r| r.id.clone());
+            assert_eq!(w(&b, &ctx(false, &[20], None)).as_deref(), Some("b20-battery"), "names power");
+            assert_eq!(w(&b, &ctx(true, &[20], None)).as_deref(), Some("b20-ac"), "names power, on AC");
+            assert_eq!(w(&b, &ctx(false, &[10, 20], None)).as_deref(), Some("b10"), "lowest threshold first");
+            assert_eq!(w(&b, &ctx(true, &[10, 20], None)).as_deref(), Some("b10"), "batteryBelow matches on AC");
+            assert_eq!(w(&g, &ctx(true, &[15, 30], Some(570))).as_deref(), Some("g15-ac"));
+            assert_eq!(w(&g, &ctx(false, &[15, 30], Some(570))).as_deref(), Some("g15"));
+            assert_eq!(w(&g, &ctx(true, &[30], Some(570))).as_deref(), Some("g30"), "on AC too");
+            assert_eq!(w(&g, &ctx(true, &[15, 30], Some(10))), None, "another app");
+        }
+        // Declaration order is the last tie-break: `system.profiles.set` refuses two equal
+        // `when`s, so only a list built by hand reaches it.
+        let same = rules(json!([
+            {"id": "first", "when": {"power": "ac"}, "set": {"fan": "max"}},
+            {"id": "second", "when": {"power": "ac"}, "set": {"fan": "quiet"}}
+        ]));
+        assert_eq!(winner(&same, &ctx(true, &[], None)).map(|r| r.id.as_str()), Some("first"));
+    }
+
+    #[test]
+    fn min_perf_pct_only_in_ac_rules() {
+        let ok = rules(json!([
+            {"id": "ac", "when": {"power": "ac"}, "set": {"cpuLimits": {"minPerfPct": 30}}},
+            {"id": "game-ac-low", "when": {"app": 570, "power": "ac", "batteryBelow": 20},
+             "set": {"cpuLimits": {"minPerfPct": 10, "maxPerfPct": 80}}},
+            {"id": "cap", "when": {}, "set": {"cpuLimits": {"maxPerfPct": 60}}}
+        ]));
+        assert_eq!(check_ac_only(&ok), Ok(()));
+        assert_eq!(check_ac_only(&[]), Ok(()));
+        for when in [json!({}), json!({"power": "battery"}), json!({"app": 570}), json!({"batteryBelow": 20})] {
+            let mut list = ok.clone();
+            list.extend(rules(json!([{"id": "x", "when": when, "set": {"cpuLimits": {"minPerfPct": 20}}}])));
+            let e = check_ac_only(&list).unwrap_err();
+            assert!(e.starts_with("rules[3] (`x`)") && e.contains("minPerfPct"), "{e}");
+        }
     }
 
     #[test]
