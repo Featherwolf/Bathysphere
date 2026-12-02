@@ -614,11 +614,10 @@ impl App {
                                 if let Some(m) = self.plugin_settings.get_mut(&id) {
                                     m.insert(key.clone(), Value::String(v.clone()));
                                 }
-                                self.act(
+                                self.req(
                                     "plugin.settings.set",
                                     json!({ "id": id, "key": key, "value": v }),
-                                    "Saving the setting",
-                                    Refresh::None,
+                                    crate::app::Pending::SettingChange(id.clone(), "Saving the setting".into()),
                                 );
                             }
                         }

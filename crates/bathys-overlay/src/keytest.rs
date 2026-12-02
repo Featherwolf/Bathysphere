@@ -189,6 +189,7 @@ impl KeyTest {
         }
         let origin = *self.origin.get_or_insert(e.at);
         let t = e.at.saturating_duration_since(origin).as_secs_f64();
+        tracing::debug!("key test: {} {}", e.what(), e.name);
         self.log.push_front((t, e));
         self.log.truncate(LOG_MAX);
     }
@@ -336,34 +337,68 @@ fn spawn_x11_listener(
         .map_err(|e| e.to_string())?;
     std::thread::Builder::new()
         .name("bathys-keytest".into())
-        .spawn(move || loop {
-            let ev = match conn.wait_for_event() {
-                Ok(ev) => ev,
-                Err(e) => {
-                    tracing::info!("key test: X11 connection closed: {e}");
-                    return;
-                }
-            };
-            let out = match ev {
-                Event::KeyPress(e) => Some(KeyEvent::key(map.name(e.detail, e.state), true)),
-                Event::KeyRelease(e) => Some(KeyEvent::key(map.name(e.detail, e.state), false)),
-                // Pointer-only focus changes are not this window's.
-                Event::FocusIn(e) if e.detail != NotifyDetail::POINTER => Some(KeyEvent::focus(true)),
-                Event::FocusOut(e) if e.detail != NotifyDetail::POINTER => Some(KeyEvent::focus(false)),
-                Event::MappingNotify(_) => {
-                    // XTest clients may remap a spare keycode for each key they send.
-                    if let Ok(m) = KeyMap::load(&conn) {
-                        map = m;
+        .spawn(move || {
+            // Keycodes this window saw go down and not yet up.
+            let mut down = std::collections::HashSet::new();
+            // An event read ahead while looking at a KeyRelease.
+            let mut next: Option<Event> = None;
+            loop {
+                let ev = match next.take().map_or_else(|| conn.wait_for_event(), Ok) {
+                    Ok(ev) => ev,
+                    Err(e) => {
+                        tracing::info!("key test: X11 connection closed: {e}");
+                        return;
                     }
-                    None
+                };
+                let out = match ev {
+                    // A press of a key that is already down is an autorepeat, not a press.
+                    Event::KeyPress(e) => {
+                        down.insert(e.detail).then(|| KeyEvent::key(map.name(e.detail, e.state), true))
+                    }
+                    Event::KeyRelease(e) => {
+                        // A client without XKB's detectable autorepeat gets each repeat as a
+                        // KeyRelease and a KeyPress with the same time, and servers send such a
+                        // pair for some first presses too (Xvfb with XTest): that release is not
+                        // the key going up. The pair is sent together; a few ms cover a split read.
+                        next = (0..5).find_map(|i| {
+                            if i > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(2));
+                            }
+                            conn.poll_for_event().ok().flatten()
+                        });
+                        match &next {
+                            Some(Event::KeyPress(p)) if p.detail == e.detail && p.time == e.time => None,
+                            _ => {
+                                down.remove(&e.detail);
+                                Some(KeyEvent::key(map.name(e.detail, e.state), false))
+                            }
+                        }
+                    }
+                    // Pointer-only focus changes are not this window's. A key released while
+                    // another window had the focus never reaches this one: forget what is down.
+                    Event::FocusIn(e) if e.detail != NotifyDetail::POINTER => {
+                        down.clear();
+                        Some(KeyEvent::focus(true))
+                    }
+                    Event::FocusOut(e) if e.detail != NotifyDetail::POINTER => {
+                        down.clear();
+                        Some(KeyEvent::focus(false))
+                    }
+                    Event::MappingNotify(_) => {
+                        // XTest clients may remap a spare keycode for each key they send.
+                        if let Ok(m) = KeyMap::load(&conn) {
+                            map = m;
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(e) = out {
+                    if tx.send(e).is_err() {
+                        return;
+                    }
+                    wake();
                 }
-                _ => None,
-            };
-            if let Some(e) = out {
-                if tx.send(e).is_err() {
-                    return;
-                }
-                wake();
             }
         })
         .map_err(|e| e.to_string())?;
@@ -478,11 +513,14 @@ mod tests {
     }
 
     /// The X11 listener names each key of the window by its keysym, the shifted one with Shift,
-    /// and ignores other windows' keys.
+    /// and ignores other windows' keys. A KeyRelease and KeyPress pair with one time (an
+    /// autorepeat, or what Xvfb sends before an XTest key's first press) is not a release, and a
+    /// repeat is not a press; a focus change forgets which keys are down.
     #[test]
     fn the_x11_listener_lists_the_windows_keysyms() {
         use x11rb::protocol::xproto::{
-            CreateWindowAux, KeyPressEvent, WindowClass, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+            CreateWindowAux, FocusInEvent, KeyPressEvent, NotifyMode, WindowClass, FOCUS_IN_EVENT, FOCUS_OUT_EVENT,
+            KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
         };
         let Some(x) = Xvfb::start() else {
             eprintln!("SKIP: no Xvfb");
@@ -508,12 +546,14 @@ mod tests {
                 .map(|i| map.min + u8::try_from(i).unwrap())
         };
         let a = code_of(0x61).expect("the keymap has `a`");
-        let send = |w: u32, code: u8, press: bool, state: KeyButMask| {
+        let b = code_of(0x62).expect("the keymap has `b`");
+        // Queued; `flush` sends what is queued at once (a pair arrives together, as from X).
+        let send = |w: u32, code: u8, press: bool, state: KeyButMask, time: u32| {
             let ev = KeyPressEvent {
                 response_type: if press { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT },
                 detail: code,
                 sequence: 0,
-                time: 0,
+                time,
                 root,
                 event: w,
                 child: x11rb::NONE,
@@ -526,22 +566,66 @@ mod tests {
             };
             let mask = if press { EventMask::KEY_PRESS } else { EventMask::KEY_RELEASE };
             conn.send_event(false, w, mask, ev).unwrap();
-            conn.flush().unwrap();
         };
-        send(other, a, true, KeyButMask::default());
-        send(ours, a, true, KeyButMask::default());
-        send(ours, a, false, KeyButMask::default());
-        send(ours, a, true, KeyButMask::SHIFT);
-        let mut want = vec![("a", true), ("a", false), ("A", true)];
-        if let Some(f13) = code_of(0xffca) {
-            send(ours, f13, true, KeyButMask::default());
-            want.push(("F13", true));
+        let focus = |w: u32, gained: bool| {
+            let ev = FocusInEvent {
+                response_type: if gained { FOCUS_IN_EVENT } else { FOCUS_OUT_EVENT },
+                detail: NotifyDetail::NONLINEAR,
+                sequence: 0,
+                event: w,
+                mode: NotifyMode::NORMAL,
+            };
+            conn.send_event(false, w, EventMask::FOCUS_CHANGE, ev).unwrap();
+        };
+        let flush = || conn.flush().unwrap();
+        let none = KeyButMask::default();
+        send(other, a, true, none, 1);
+        flush();
+        send(ours, a, true, none, 10);
+        flush();
+        // Held: autorepeat pairs.
+        for t in [20, 30] {
+            send(ours, a, false, none, t);
+            send(ours, a, true, none, t);
+            flush();
         }
-        let got: Vec<(String, bool)> = (0..want.len())
+        send(ours, a, false, none, 40);
+        flush();
+        // A pair before the first press.
+        send(ours, b, false, none, 50);
+        send(ours, b, true, none, 50);
+        flush();
+        send(ours, b, false, none, 60);
+        flush();
+        send(ours, a, true, KeyButMask::SHIFT, 70);
+        flush();
+        // `A` is still down, but its release went elsewhere while this window lost the focus.
+        focus(ours, false);
+        flush();
+        focus(ours, true);
+        flush();
+        send(ours, a, true, none, 80);
+        flush();
+        let mut want = vec![
+            ("Key press", "a"),
+            ("Key release", "a"),
+            ("Key press", "b"),
+            ("Key release", "b"),
+            ("Key press", "A"),
+            ("Lost the keyboard focus", ""),
+            ("Got the keyboard focus", ""),
+            ("Key press", "a"),
+        ];
+        if let Some(f13) = code_of(0xffca) {
+            send(ours, f13, true, none, 90);
+            flush();
+            want.push(("Key press", "F13"));
+        }
+        let got: Vec<(&str, String)> = (0..want.len())
             .map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a key event"))
-            .map(|e| (e.name, e.pressed))
+            .map(|e| (e.what(), e.name))
             .collect();
-        let want: Vec<(String, bool)> = want.into_iter().map(|(n, p)| (n.to_owned(), p)).collect();
+        let want: Vec<(&str, String)> = want.into_iter().map(|(w, n)| (w, n.to_owned())).collect();
         assert_eq!(got, want);
         assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing from the other window");
     }
