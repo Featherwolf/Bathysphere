@@ -18,6 +18,8 @@
 #   The Chromium tests of hostd fail instead of skipping (BATHYS_TEST_REQUIRE_CHROMIUM=1).
 # - job "python": pytest over tools/ (compat-ci, device-probe).
 # - job "hw-conformance": tools/hw-conformance, its own Cargo workspace (MIT).
+# - job "plugin-validator": packages/plugin-cli/wasm, the manifest validator `bathys-plugin
+#   validate` runs as wasm; its own Cargo workspace (MIT), whose tests run natively.
 #
 # Third-party actions are pinned by commit. The token is read-only; nothing is pushed, published
 # or uploaded.
@@ -178,6 +180,29 @@ jobs:
     defaults:
       run:
         working-directory: tools/hw-conformance
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustc --version
+
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo test
+        run: cargo test --locked
+
+  plugin-validator:
+    name: packages/plugin-cli/wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/plugin-cli/wasm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

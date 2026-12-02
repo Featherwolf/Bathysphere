@@ -49,7 +49,8 @@ cargo test --workspace
 npm test --workspaces --if-present
 node examples/scripts/check.mjs
 python3 -m pytest tools
-(cd tools/hw-conformance && cargo test)              # its own Cargo workspace
+(cd tools/hw-conformance && cargo fmt --check && cargo test)       # its own Cargo workspace
+(cd packages/plugin-cli/wasm && cargo fmt --check && cargo test)  # its own Cargo workspace
 ```
 
 - runtime.wasm and media.wasm come before `cargo test`: the bathys-sandbox tests fail without
