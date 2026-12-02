@@ -15,11 +15,14 @@
 //!   surrogate, which it never writes) with U+FFFD;
 //! * log lines: [`push_log_line`] escapes the message itself and truncates it to fit the line cap.
 //!
-//! Neither ever produces a line over [`MAX_LINE_BYTES`] or bytes that are not UTF-8.
+//! Neither ever produces a line over [`MAX_LINE_BYTES`], a line that nests more than
+//! [`MAX_JSON_DEPTH`] arrays and objects, or bytes that are not UTF-8.
 
 use std::borrow::Cow;
 
-use bathys_proto::rpc::MAX_LINE_BYTES;
+use bathys_proto::rpc::{json_nesting_depth, MAX_JSON_DEPTH, MAX_LINE_BYTES};
+
+use crate::alloc::{try_extend, try_vec, OutOfMemory};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -65,8 +68,8 @@ pub struct Incoming<'a> {
     /// `init` (v1.1): Steam client language name.
     #[serde(borrow, default, rename = "steamLanguage")]
     pub steam_language: Option<Cow<'a, str>>,
-    /// `init` (runtime extension, see [`crate::DEFAULT_SANDBOX_MEMORY_MB`]): the sandbox's
-    /// linear memory cap in MiB.
+    /// `init` (v1.1, absent means [`crate::DEFAULT_MEMORY_LIMIT_MB`]): the sandbox's linear
+    /// memory cap in MiB.
     #[serde(default, rename = "memoryLimitMb")]
     pub memory_limit_mb: Option<u32>,
 }
@@ -136,19 +139,16 @@ fn wtf8_surrogate_at(b: &[u8], i: usize) -> bool {
 }
 
 /// Append `wtf8` to `out` as UTF-8: each lone surrogate (and, defensively, each other invalid
-/// sequence) becomes one U+FFFD.
-pub fn push_utf8_lossy(out: &mut Vec<u8>, wtf8: &[u8]) {
+/// sequence) becomes one U+FFFD. `out` grows fallibly; on `Err` it holds a prefix of the result.
+pub fn try_push_utf8_lossy(out: &mut Vec<u8>, wtf8: &[u8]) -> Result<(), OutOfMemory> {
     let mut rest = wtf8;
     loop {
         match std::str::from_utf8(rest) {
-            Ok(s) => {
-                out.extend_from_slice(s.as_bytes());
-                return;
-            }
+            Ok(s) => return try_extend(out, s.as_bytes()),
             Err(e) => {
                 let good = e.valid_up_to();
-                out.extend_from_slice(&rest[..good]);
-                out.extend_from_slice(REPLACEMENT);
+                try_extend(out, &rest[..good])?;
+                try_extend(out, REPLACEMENT)?;
                 let skip = if wtf8_surrogate_at(rest, good) { 3 } else { e.error_len().unwrap_or(rest.len() - good) };
                 rest = &rest[good + skip..];
             }
@@ -156,12 +156,21 @@ pub fn push_utf8_lossy(out: &mut Vec<u8>, wtf8: &[u8]) {
     }
 }
 
-/// [`push_utf8_lossy`] into a new `String`.
+/// [`try_push_utf8_lossy`] into a new `String` (a lone surrogate takes 3 bytes in WTF-8 and in
+/// U+FFFD, so the reservation is exact for QuickJS's strings).
+pub fn try_utf8_lossy(wtf8: &[u8]) -> Result<String, OutOfMemory> {
+    let mut out = try_vec(wtf8.len())?;
+    try_push_utf8_lossy(&mut out, wtf8)?;
+    // try_push_utf8_lossy only appends valid UTF-8.
+    Ok(String::from_utf8(out).unwrap_or_default())
+}
+
+/// [`try_utf8_lossy`] for text the runtime handles infallibly anyway (log messages, which go
+/// into the output buffer): an allocation failure aborts, as any infallible allocation does.
 pub fn utf8_lossy(wtf8: &[u8]) -> String {
-    let mut out = Vec::with_capacity(wtf8.len());
-    push_utf8_lossy(&mut out, wtf8);
-    // push_utf8_lossy only appends valid UTF-8.
-    String::from_utf8(out).unwrap_or_default()
+    try_utf8_lossy(wtf8).unwrap_or_else(|OutOfMemory(n)| {
+        std::alloc::handle_alloc_error(std::alloc::Layout::array::<u8>(n).unwrap_or(std::alloc::Layout::new::<u8>()))
+    })
 }
 
 #[inline]
@@ -183,11 +192,15 @@ pub enum LineRefused {
     /// (it escapes them), so this only happens when the prelude's string building was subverted;
     /// written as is, a raw `\n` would end the line early and turn one write into two messages.
     Control,
+    /// The line nests this many arrays and objects (envelope included), over [`MAX_JSON_DEPTH`]:
+    /// hostd would treat it as a protocol violation (§5.2).
+    TooDeep(usize),
 }
 
 /// Append one JSON line produced by `JSON.stringify` (WTF-8 bytes from QuickJS), replacing lone
 /// surrogates with U+FFFD. Returns `Err` without writing anything if the result would exceed
-/// [`MAX_LINE_BYTES`] or holds a raw control character. No `\n` is appended.
+/// [`MAX_LINE_BYTES`], nest more than [`MAX_JSON_DEPTH`] arrays and objects or hold a raw control
+/// character. No `\n` is appended.
 ///
 /// `JSON.stringify` escapes a lone surrogate as `\udXXX` and keeps paired surrogates as raw
 /// characters, so every escape of a code unit in D800–DFFF in its output is a lone one; it is
@@ -197,6 +210,12 @@ pub fn push_json_line(out: &mut Vec<u8>, json: &[u8]) -> Result<(), LineRefused>
     // Replacements keep the byte length (3 → 3 raw, 6 → 6 escaped), so the check is exact.
     if json.len() > MAX_LINE_BYTES {
         return Err(LineRefused::TooLong(json.len()));
+    }
+    // Brackets and quotes are ASCII, so counting on the WTF-8 bytes is exact; the replacements
+    // below never add or remove one.
+    let depth = json_nesting_depth(json);
+    if depth > MAX_JSON_DEPTH {
+        return Err(LineRefused::TooDeep(depth));
     }
     let start = out.len();
     out.reserve(json.len());
@@ -495,12 +514,37 @@ mod tests {
     }
 
     #[test]
+    fn json_line_depth_limit_matches_bathys_proto() {
+        // A line of exactly MAX_JSON_DEPTH levels (envelope included) goes out and decodes in hostd;
+        // one level more is refused and nothing is written.
+        let line = |v_depth: usize| {
+            format!("{{\"t\":\"reply\",\"id\":1,\"ok\":true,\"v\":{}{}}}", "[".repeat(v_depth), "]".repeat(v_depth))
+        };
+        let ok = line(MAX_JSON_DEPTH - 1);
+        let out = json_line(ok.as_bytes()).unwrap();
+        assert!(matches!(decode_line::<RuntimeToHost>(out.as_bytes()), Ok(RuntimeToHost::Reply { .. })));
+        let mut out = b"kept".to_vec();
+        assert_eq!(
+            push_json_line(&mut out, line(MAX_JSON_DEPTH).as_bytes()),
+            Err(LineRefused::TooDeep(MAX_JSON_DEPTH + 1))
+        );
+        assert_eq!(out, b"kept", "nothing written");
+        assert!(decode_line::<RuntimeToHost>(line(MAX_JSON_DEPTH).as_bytes()).is_err(), "hostd refuses it too");
+        // Brackets inside strings do not count.
+        let s = format!("{{\"t\":\"log\",\"level\":\"info\",\"msg\":\"{}\"}}", "[{".repeat(500));
+        assert!(json_line(s.as_bytes()).is_ok());
+    }
+
+    #[test]
     fn lossy_conversion_counts_one_replacement_per_lone_surrogate() {
         assert_eq!(utf8_lossy(b"a\xED\xA0\x80b"), "a\u{FFFD}b");
         assert_eq!(utf8_lossy(b"\xED\xBF\xBF\xED\xA0\x80"), "\u{FFFD}\u{FFFD}");
         assert_eq!(utf8_lossy("ok😀".as_bytes()), "ok😀");
         assert_eq!(utf8_lossy(b"\xC3"), "\u{FFFD}");
         assert_eq!(utf8_lossy(b"\xF0\x9F\x98"), "\u{FFFD}");
+        assert_eq!(try_utf8_lossy(b"a\xED\xA0\x80b").unwrap(), "a\u{FFFD}b");
+        let s = try_utf8_lossy("é\u{1F600}".as_bytes()).unwrap();
+        assert_eq!((s.as_str(), s.capacity()), ("é\u{1F600}", 6));
     }
 
     #[test]

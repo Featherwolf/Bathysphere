@@ -137,6 +137,31 @@ fn media_failures_become_error_results_and_the_worker_goes_on() {
     }
 }
 
+/// D-MEDIA-BUDGET: an image gets 2 s of CPU time on the wasm thread, not 2 s of wall time. A
+/// worker its scope's CPU quota keeps off the CPU most of the time (a SIGSTOP/SIGCONT duty cycle,
+/// 40 ms running out of every 200 ms) finishes a decode that takes 3 s of wall time but well
+/// under 1 s of CPU time, instead of answering with the placeholder.
+#[test]
+fn a_throttled_media_worker_gets_two_seconds_of_cpu_time_per_image() {
+    let mode = modes()[0];
+    let mut w = Worker::start(mode, &options());
+    w.send(0, b"ok");
+    assert_eq!(w.result().0, 0);
+    let pid = sandbox_pid(w.process.id());
+    let t = Instant::now();
+    let throttle = Throttle::start(pid, Duration::from_millis(40), Duration::from_millis(160));
+    w.send(0, b"busy:3000");
+    let r = w.result();
+    drop(throttle);
+    let took = t.elapsed();
+    assert_eq!(r, (0, 1, 1, 1, b"busy".to_vec()), "{}", w.stderr());
+    assert!(took >= Duration::from_secs(3), "{took:?}");
+    let (exit, err) = w.finish();
+    assert_eq!(exit, SandboxExit::Clean, "{err}");
+    assert!(!err.contains("BATHYS-ERROR media"), "{err}");
+    eprintln!("{mode:?}: a 3 s decode at 20% CPU was answered after {took:?}");
+}
+
 #[test]
 fn malformed_frames_end_the_worker() {
     let mode = modes()[0];

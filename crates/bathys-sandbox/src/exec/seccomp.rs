@@ -269,7 +269,12 @@ pub fn allowlist() -> Vec<Allowed> {
         allow!(clock_nanosleep, any, "measured: the watchdog's 10 ms tick"),
         allow!(exit, any, "measured: thread exit"),
         allow!(exit_group, any, "measured: process exit"),
-        allow!(clock_gettime, any, "fallback: WASI clocks when the vDSO cannot serve the clocksource"),
+        allow!(
+            clock_gettime,
+            any,
+            "the watchdog reads the wasm thread's CPU-time clock (the vDSO does not serve it); fallback for \
+             WASI clocks when the vDSO cannot serve the clocksource"
+        ),
         allow!(clock_getres, any, "fallback: WASI clock_res_get when the vDSO cannot serve it"),
         allow!(gettimeofday, any, "fallback: realtime clock without the vDSO"),
         allow!(restart_syscall, any, "fallback: a sleep restarted after SIGSTOP/SIGCONT"),

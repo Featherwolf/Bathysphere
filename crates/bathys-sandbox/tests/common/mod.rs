@@ -536,3 +536,50 @@ pub fn median(v: &mut [Duration]) -> Duration {
     v.sort();
     v[v.len() / 2]
 }
+
+/// A stand-in for a CPU quota: keeps `pid` off the CPU for `stopped` out of every `run + stopped`
+/// (SIGSTOP, then SIGCONT) until dropped, as the CFS bandwidth controller keeps a throttled
+/// cgroup off the CPU for part of every period. Wall time goes on; the process's CPU time does not.
+pub struct Throttle {
+    pid: libc::pid_t,
+    done: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Throttle {
+    /// Start throttling `pid`.
+    pub fn start(pid: u32, run: Duration, stopped: Duration) -> Throttle {
+        let pid = pid as libc::pid_t;
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d = Arc::clone(&done);
+        let thread = std::thread::spawn(move || {
+            while !d.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(run);
+                // SAFETY: plain signals to the sandbox process this test started.
+                unsafe { libc::kill(pid, libc::SIGSTOP) };
+                std::thread::sleep(stopped);
+                unsafe { libc::kill(pid, libc::SIGCONT) };
+            }
+        });
+        Throttle { pid, done, thread: Some(thread) }
+    }
+
+    /// Stop `pid` once for `d`, then let it run again.
+    pub fn pause(pid: u32, d: Duration) {
+        // SAFETY: plain signals to the sandbox process this test started.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) };
+        std::thread::sleep(d);
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGCONT) };
+    }
+}
+
+impl Drop for Throttle {
+    fn drop(&mut self) {
+        self.done.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        // SAFETY: as above; the process runs again whatever happened.
+        unsafe { libc::kill(self.pid, libc::SIGCONT) };
+    }
+}

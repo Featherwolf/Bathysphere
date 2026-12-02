@@ -44,7 +44,8 @@ use bathys_proto::rpc::{
     decode_runtime_line, encode_line, ErrorCode, HostToRuntime, Invoke, LineSplitter, LogLevel, Outcome, RpcError,
     RuntimeToHost, MAX_ACTIVE_TIMERS,
 };
-use bathys_sandbox::{parse_stderr_line, SandboxExit, StderrLine};
+use bathys_sandbox::cpu::{tree_cpu_time, CpuShareGuard};
+use bathys_sandbox::{parse_stderr_line, CgroupLimits, SandboxExit, StderrLine};
 
 use super::lifecycle::Core;
 use crate::launcher::{LaunchError, LaunchSpec, RuntimeChild, RuntimeProcess};
@@ -360,8 +361,8 @@ pub struct LaunchArgs {
     pub plugin: Arc<PluginCtx>,
     /// `init` locale.
     pub locale: Locale,
-    /// `init` message as JSON (with `memoryLimitMb`).
-    pub init: Value,
+    /// The `init` message (with `memoryLimitMb`).
+    pub init: HostToRuntime,
     /// Wasm memory cap.
     pub memory_limit_mb: u32,
     /// `ready` must arrive within this.
@@ -385,6 +386,11 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
     if let Some(r) = &process.isolation {
         core.note_isolation(r);
     }
+    // D-NO-CGROUP-CPU: without a scope nothing else bounds the sandbox's total CPU time.
+    let cpu_guard = process.isolation.as_ref().filter(|r| !r.cgroup).map(|_| {
+        let percent = CgroupLimits::for_memory_limit(args.memory_limit_mb).cpu_quota_percent;
+        CpuShareGuard::new(core.config.timing.cpu_window, percent)
+    });
     let RuntimeProcess { stdin, stdout, stderr, child, isolation: _ } = process;
     let stdin = tokio::process::ChildStdin::from_std(stdin);
     let stdout = tokio::process::ChildStdout::from_std(stdout);
@@ -420,7 +426,7 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
     let writer = tokio::spawn(writer(stdin, out_rx, queued));
     let stderr_task = tokio::spawn(stderr_reader(core.clone(), shared.clone(), stderr));
     let mut ready = shared.ready.subscribe();
-    tokio::spawn(actor(core.clone(), shared.clone(), stdout, child, kill_rx, writer, stderr_task));
+    tokio::spawn(actor(core.clone(), shared.clone(), stdout, child, kill_rx, writer, stderr_task, cpu_guard));
 
     let init_ok = encode_line(&args.init).map(|l| shared.send_line(l)).unwrap_or(false);
     if !init_ok {
@@ -620,12 +626,15 @@ async fn actor(
     mut kill_rx: mpsc::UnboundedReceiver<String>,
     writer: tokio::task::JoinHandle<()>,
     stderr_task: tokio::task::JoinHandle<()>,
+    mut cpu_guard: Option<CpuShareGuard>,
 ) {
     let mut splitter = LineSplitter::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut timers = Timers::default();
     let mut idle = tokio::time::interval(core.config.timing.idle_check);
     idle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut cpu_tick = tokio::time::interval(core.config.timing.cpu_check);
+    cpu_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut eof = false;
     let reason: String = 'run: loop {
         let next_timer = timers.next();
@@ -659,6 +668,11 @@ async fn actor(
             }
             _ = idle.tick() => {
                 core.idle_tick(&run).await;
+            }
+            _ = cpu_tick.tick(), if cpu_guard.is_some() => {
+                if let Some(why) = cpu_guard.as_mut().and_then(|g| over_cpu_share(g, child.id())) {
+                    break 'run why;
+                }
             }
         }
     };
@@ -727,6 +741,14 @@ async fn actor(
     });
 }
 
+/// Sample the CPU time of the sandbox `pid` (and its descendants) into `guard`; the end reason
+/// once it used more than its share (§5.1, D-NO-CGROUP-CPU). An unreadable sample (the process
+/// is exiting) is skipped: its end shows on stdout.
+fn over_cpu_share(guard: &mut CpuShareGuard, pid: u32) -> Option<String> {
+    let cpu = tree_cpu_time(pid).ok()?;
+    guard.sample(std::time::Instant::now(), cpu).map(|o| format!("the sandbox {o}"))
+}
+
 async fn sleep_until_opt(t: Option<Instant>) {
     match t {
         Some(t) => tokio::time::sleep_until(t).await,
@@ -740,7 +762,9 @@ fn describe_end(why: &str, exit: Option<SandboxExit>, diag: Option<&str>, expect
         Some(SandboxExit::Clean) => "exit 0".to_owned(),
         Some(SandboxExit::Trap) => "trapped".to_owned(),
         Some(SandboxExit::Runtime(c)) => format!("runtime exit {c}{}", runtime_exit_meaning(c)),
-        Some(SandboxExit::Signal(31)) => "killed by seccomp (SIGSYS)".to_owned(),
+        // The seccomp filter kills with SIGSYS, and abort() in the exec ends the same way (tgkill
+        // is not allowed, so SIGABRT cannot be raised): the signal alone does not tell them apart.
+        Some(SandboxExit::Signal(31)) => "SIGSYS (seccomp violation or abort)".to_owned(),
         Some(SandboxExit::Signal(9)) if !expected && why == "the runtime closed its output" => {
             "killed (SIGKILL; out of memory?)".to_owned()
         }
@@ -876,7 +900,7 @@ mod tests {
         );
         assert_eq!(
             describe_end("stopped", Some(SandboxExit::Signal(31)), None, false),
-            "stopped (killed by seccomp (SIGSYS))"
+            "stopped (SIGSYS (seccomp violation or abort))"
         );
     }
 }

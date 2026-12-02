@@ -26,6 +26,7 @@ static PEAK: AtomicUsize = AtomicUsize::new(0);
 static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static OOM: AtomicBool = AtomicBool::new(false);
 static OOM_REQUEST: AtomicUsize = AtomicUsize::new(0);
+static OOM_NATIVE: AtomicBool = AtomicBool::new(false);
 
 /// Bytes counted per allocation beyond its usable size: rquickjs's size header (8) plus the
 /// system allocator's chunk header and rounding (8 for dlmalloc on wasm32, 8–16 for glibc).
@@ -56,6 +57,12 @@ pub fn oom_request() -> usize {
     OOM_REQUEST.load(Ordering::Relaxed)
 }
 
+/// Was the first refused request a native's buffer outside the QuickJS heap
+/// ([`LimitedAllocator::refuse_native`])?
+pub fn oom_native() -> bool {
+    OOM_NATIVE.load(Ordering::Relaxed)
+}
+
 /// QuickJS allocator with a byte limit.
 pub struct LimitedAllocator;
 
@@ -82,6 +89,9 @@ impl LimitedAllocator {
     /// failed: the runtime then ends with the out-of-memory crash line, as for QuickJS's own.
     #[cold]
     pub fn refuse_native(size: usize) {
+        if !OOM.load(Ordering::Relaxed) {
+            OOM_NATIVE.store(true, Ordering::Relaxed);
+        }
         Self::refuse(size);
     }
 
@@ -170,5 +180,83 @@ unsafe impl Allocator for LimitedAllocator {
     unsafe fn usable_size(ptr: *mut u8) -> usize {
         // SAFETY: forwarded contract.
         unsafe { RustAllocator::usable_size(ptr) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fallible buffers for the natives
+// ---------------------------------------------------------------------------------------------
+
+/// A buffer a native needed could not be allocated (`.0` bytes were asked for).
+///
+/// The natives behind `atob`, `btoa`, `TextDecoder`, `TextEncoder` and `URL` build their buffers
+/// with Rust's allocator, outside the QuickJS heap limit but inside the same linear memory. An
+/// infallible allocation that fails there aborts the instance (a trap that ends the sandbox), so
+/// they reserve with `try_reserve_exact` and report this instead; [`crate::natives`] turns it into
+/// the runtime's out-of-memory exit through [`LimitedAllocator::refuse_native`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutOfMemory(pub usize);
+
+/// An empty `Vec` with room for exactly `n` elements.
+pub fn try_vec<T>(n: usize) -> Result<Vec<T>, OutOfMemory> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| OutOfMemory(n.saturating_mul(std::mem::size_of::<T>())))?;
+    Ok(v)
+}
+
+/// An empty `String` with room for exactly `n` bytes.
+pub fn try_string(n: usize) -> Result<String, OutOfMemory> {
+    let mut s = String::new();
+    s.try_reserve_exact(n).map_err(|_| OutOfMemory(n))?;
+    Ok(s)
+}
+
+/// Append `s` to `out`, growing it fallibly.
+pub fn try_push_str(out: &mut String, s: &str) -> Result<(), OutOfMemory> {
+    out.try_reserve(s.len()).map_err(|_| OutOfMemory(out.len().saturating_add(s.len())))?;
+    out.push_str(s);
+    Ok(())
+}
+
+/// Append `b` to `out`, growing it fallibly.
+pub fn try_extend(out: &mut Vec<u8>, b: &[u8]) -> Result<(), OutOfMemory> {
+    out.try_reserve(b.len()).map_err(|_| OutOfMemory(out.len().saturating_add(b.len())))?;
+    out.extend_from_slice(b);
+    Ok(())
+}
+
+/// Check that a block of `n` bytes can be allocated now, and free it again.
+///
+/// For code that allocates infallibly and that the runtime does not control (the `url` crate's
+/// parser): the caller asks for a multiple of what that code can need, so an input too big for
+/// the memory left ends in the out-of-memory exit before the parser starts, not in an abort
+/// halfway through it. Linear memory never shrinks and the runtime is single-threaded, so the
+/// freed block stays available to the allocations that follow. It is a bound on the common
+/// worst case, not a proof: an allocation the multiple did not foresee can still abort (a trap,
+/// which hostd counts as a crash all the same).
+pub fn ensure_headroom(n: usize) -> Result<(), OutOfMemory> {
+    try_vec::<u8>(n).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallible_buffers_report_the_request() {
+        assert_eq!(try_vec::<u8>(16).unwrap().capacity(), 16);
+        assert_eq!(try_string(16).unwrap().capacity(), 16);
+        // More than any address space: refused, reported with the size, nothing aborts.
+        assert_eq!(try_vec::<u8>(usize::MAX).unwrap_err(), OutOfMemory(usize::MAX));
+        assert_eq!(try_vec::<u32>(usize::MAX / 2).unwrap_err(), OutOfMemory(usize::MAX));
+        assert_eq!(try_string(usize::MAX).unwrap_err(), OutOfMemory(usize::MAX));
+        assert_eq!(ensure_headroom(usize::MAX), Err(OutOfMemory(usize::MAX)));
+        ensure_headroom(1 << 20).unwrap();
+        let mut s = String::from("ab");
+        try_push_str(&mut s, "cd").unwrap();
+        assert_eq!(s, "abcd");
+        let mut v = b"ab".to_vec();
+        try_extend(&mut v, b"cd").unwrap();
+        assert_eq!(v, b"abcd");
     }
 }
