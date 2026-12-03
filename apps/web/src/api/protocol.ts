@@ -344,5 +344,6 @@ export const PUSHES = [
   "modal.closed",
   "doctor.progress",
   "hardware.changed",
+  "consent.resolved",
 ] as const;
 export type PushName = (typeof PUSHES)[number];

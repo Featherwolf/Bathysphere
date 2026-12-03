@@ -34,6 +34,7 @@ export const OP_ACCESS: Readonly<Record<string, Access>> = {
   "ui.event": "any",
   "ui.setting": "any",
   "link.open": "any",
+  "copy.done": "any",
   "dialog.answer": "any",
   "command.run": "any",
   "menu.run": "any",
