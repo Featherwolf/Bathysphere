@@ -211,12 +211,12 @@ pub fn no_pack_reason(bundler: Bundler, clstamp: &str) -> String {
 pub const POINT_ORDER: [L3Point; 5] =
     [L3Point::Resolver, L3Point::GamePage, L3Point::QuickAccessTab, L3Point::ContextMenu, L3Point::Media];
 
-/// The mount point of a surface kind (panels are L1 only).
+/// The mount point of a surface kind (panels are L1 only; routes have no L3 point yet, §7.3).
 pub fn mount_point(kind: SurfaceKind) -> Option<MountPoint> {
     match kind {
         SurfaceKind::QuickAccessTab => Some(MountPoint::QuickAccessTab),
         SurfaceKind::GamePageSection => Some(MountPoint::GamePage),
-        SurfaceKind::Panel => None,
+        SurfaceKind::Panel | SurfaceKind::Route => None,
     }
 }
 
@@ -454,6 +454,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plugin_mounts(&m, &HashSet::new()).len(), 3);
+        assert_eq!(mount_point(SurfaceKind::Route), None, "shim-l3 has no route point yet");
         let mut points = HashMap::new();
         assert_eq!(points_state(&points), None);
         points.insert(

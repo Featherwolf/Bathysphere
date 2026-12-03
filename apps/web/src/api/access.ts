@@ -57,6 +57,8 @@ export const OP_ACCESS: Readonly<Record<string, Access>> = {
   "hardware.takeControl": "trusted",
   "hardware.lease.move": "trusted",
   "hardware.confirm.reset": "trusted",
+  "actions.list": "trusted",
+  "actions.forget": "trusted",
 };
 
 /** Host settings only trusted clients may change (§4; `HostSettings::key_requires_trusted`). */

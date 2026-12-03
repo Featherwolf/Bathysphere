@@ -161,6 +161,7 @@ where
             domain: None,
             knob: None,
             confirm: None,
+            prompt: None,
         };
         match i.ctx.svc().dialogs.show(conn, dialog).await {
             Ok(Some(true)) => {}

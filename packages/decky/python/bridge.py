@@ -29,10 +29,12 @@ import os
 import subprocess
 import sys
 import threading
+import unicodedata
 
 INLINE = 768 << 10  # §5.2's inline rule in encoded bytes, also the longest part line
 REPLY_MAX = 16 << 20  # §5.5: the longest decky.call reply, sent in parts
 NEST = 128  # §5.2: the arrays and objects a line nests at most, its envelope included
+CONTROL = {"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"}  # SPEC Conventions: the control characters
 
 IDS, WAITING, TASKS, LOCK = itertools.count(), {}, set(), threading.Lock()
 ACTIONS = {}  # a declared action's command line, also with its program's basename (§5.5 Root) -> its id
@@ -94,6 +96,8 @@ def depth(value):
 
 
 def emit(event, args):
+    if not isinstance(event, str) or not 1 <= len(event) <= 256 or any(unicodedata.category(c) in CONTROL for c in event):
+        raise HostError("EINVAL", "an event name is 1 to 256 characters without control characters")
     data = line(b'{"t":"emit","event":%s,"args":' % encode(event), list(args))
     if depth(args) > NEST - 2:  # the invoke hostd delivers them in adds its envelope and p
         raise HostError("EINVAL", f"the args nest {depth(args)} arrays and objects, over the {NEST - 2} an event carries")

@@ -972,7 +972,10 @@ impl App {
                 }
             }
             n::DIALOG_OPEN => {
-                if let Ok(d) = serde_json::from_value::<DialogOpenPush>(p.p) {
+                // The action dialog (§12, Home's approval prompt) is not drawn yet: like a push
+                // this renderer cannot read, it is not shown.
+                let d = serde_json::from_value::<DialogOpenPush>(p.p).ok();
+                if let Some(d) = d.filter(|d| d.kind != bathys_proto::api::DialogKind::Action) {
                     self.dialogs.retain(|x| x.d.dialog_id != d.dialog_id);
                     self.dialogs.push(DialogState { d, opened: self.now });
                 }
