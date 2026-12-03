@@ -20,7 +20,8 @@ every line you submit: understand it, test it, and sign off on it.
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.
-- Security-relevant changes (sandbox, broker, store client, auth) get a second reviewer.
+- Reviews follow [RULES.md](RULES.md): one reviewer per change, plus an adversarial review for the
+  sandbox, broker, consent, egress, store signatures and hardware guards.
 
 ## Conduct
 
