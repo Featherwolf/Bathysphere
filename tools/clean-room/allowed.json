@@ -1,0 +1,4 @@
+{
+  "tools/compat-ci/tests/fixtures/dfl/src/globals/steam-client/index.ts": "synthetic typings that import Steam's SteamClient namespaces (Valve's names) in the layout the parser reads",
+  "crates/bathys-steam/src/cdp/target.rs": "the titles and URLs Steam serves its shared JS context under (facts about Steam)"
+}
