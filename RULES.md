@@ -6,8 +6,9 @@ needs disagree with them, these win. They change only by an edit to this file.
 ## What Bathysphere is for
 
 1. Plugin logic runs in the host's sandbox (SPEC §5), never inside Steam and never as root. Root
-   work is a declared action that a small privileged helper runs after the user approves it, with
-   the exact command shown, on first use; hardware goes through a Hw1 provider (§11).
+   work is a declared action of a reviewed type (§12) that a small privileged helper runs after an
+   administrator approves it in Home, which describes it in plain words; hardware goes through a
+   Hw1 provider (§11).
 2. Plugins describe UI as declarative trees (§6) and the host draws them. No plugin code, React or
    DOM goes into Steam's UI.
 3. Each feature uses the most stable layer that can deliver it: L0, then L1, L2, L3 (§0). In-Steam
