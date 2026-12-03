@@ -234,6 +234,12 @@ async fn pump(
                 r = afd.readable() => {
                     let Ok(mut ready) = r else { break };
                     match read_guard.read() {
+                        // The Rust backend reports an empty socket as WouldBlock, but libwayland
+                        // (the system backend, which a workspace build selects through another
+                        // crate's features) reports it as a successful read of nothing. Clear
+                        // the readiness only once the socket is really empty, so no data is left
+                        // unread and an empty socket does not spin this loop.
+                        Ok(_) if !socket_has_data(afd.get_ref()) => ready.clear_ready(),
                         Ok(_) => {}
                         Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => ready.clear_ready(),
                         Err(_) => break,
@@ -246,6 +252,29 @@ async fn pump(
     alive.store(false, Ordering::SeqCst);
     // Dropping the senders ends every binding's stream.
     lock(&state.senders).clear();
+}
+
+/// Whether `fd` (a connected socket) has unread data or a pending end of stream; `false` only
+/// when a non-blocking peek finds it empty (`EAGAIN`). Other errors count as data, so the next
+/// read reports them.
+fn socket_has_data(fd: &std::os::fd::OwnedFd) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut byte = 0u8;
+    // SAFETY: `fd` is an open socket for the duration of the call, and the buffer is one valid,
+    // writable byte.
+    let n = unsafe {
+        libc::recv(
+            fd.as_raw_fd(),
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    if n >= 0 {
+        return true;
+    }
+    let e = std::io::Error::last_os_error().raw_os_error();
+    !(e == Some(libc::EAGAIN) || e == Some(libc::EWOULDBLOCK))
 }
 
 impl ActionBindingClient {
@@ -461,5 +490,32 @@ impl Drop for ActionBinding {
         lock(&self.inner.senders).remove(&self.proxy.id());
         self.proxy.destroy();
         self.inner.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::socket_has_data;
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn socket_has_data_peeks_without_consuming() {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        b.set_nonblocking(true).unwrap();
+        let fd: OwnedFd = b.try_clone().unwrap().into();
+        assert!(!socket_has_data(&fd), "empty socket");
+        a.write_all(b"x").unwrap();
+        assert!(socket_has_data(&fd));
+        assert!(socket_has_data(&fd), "a peek leaves the byte in place");
+        drop(a);
+        assert!(socket_has_data(&fd), "unread data before the end of stream");
+        let mut buf = [0u8; 1];
+        assert_eq!(std::io::Read::read(&mut &b, &mut buf).unwrap(), 1);
+        assert!(
+            socket_has_data(&fd),
+            "end of stream counts, so the next read reports it"
+        );
     }
 }
