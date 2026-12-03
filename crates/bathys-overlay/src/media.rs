@@ -173,6 +173,18 @@ impl Media {
         self.slots.retain(|_, s| !matches!(s.entry, Entry::Failed | Entry::Pending));
     }
 
+    /// Forget `plugin`'s failed remote images: one of its settings changed, and a `when` toggle
+    /// that was off may have refused them (§3.2, §6.4).
+    pub fn retry_failed_of(&mut self, plugin: &PluginId) {
+        let prefix = format!("/media/{}?", plugin.as_str());
+        self.slots.retain(|k, s| !(matches!(s.entry, Entry::Failed) && k.starts_with(&prefix)));
+    }
+
+    /// Is the image at this hostd path known to have failed (tests)?
+    pub fn failed(&self, path: &str) -> bool {
+        self.slots.get(path).is_some_and(|s| matches!(s.entry, Entry::Failed))
+    }
+
     /// Bytes of decoded images held.
     pub fn bytes(&self) -> usize {
         self.bytes
@@ -199,6 +211,21 @@ mod tests {
         assert!(d.size[0] <= MAX_SIDE as usize);
         assert!(decode(b"not an image").is_err());
         assert!(decode(&png(4, 4)[..20]).is_err(), "truncated");
+    }
+
+    #[test]
+    fn only_a_plugins_failed_remote_images_are_retried() {
+        let ctx = egui::Context::default();
+        let mut m = Media::new(None);
+        let (a, b) = (PluginId::new("io.example.a").unwrap(), PluginId::new("io.example.b").unwrap());
+        let remote = |p: &PluginId| hostd_path(p, &ImageSrc::Remote("https://hasheous.org/x.png".into())).unwrap();
+        let asset = hostd_path(&a, &ImageSrc::Asset("assets/missing.png".into())).unwrap();
+        for k in [remote(&a), remote(&b), asset.clone()] {
+            m.on_image(&ctx, k, Err("404".into()));
+        }
+        m.retry_failed_of(&a);
+        assert!(!m.failed(&remote(&a)), "fetched again on the next draw");
+        assert!(m.failed(&remote(&b)) && m.failed(&asset), "other plugins and assets stay failed");
     }
 
     #[test]

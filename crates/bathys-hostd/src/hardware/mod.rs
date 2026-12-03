@@ -25,7 +25,7 @@
 //! - hardware confirms (first non-default fan mode, first charge behaviour other than `auto`,
 //!   first charge limit below 80) through [`crate::broker::Dialogs::show`] on a Home or overlay
 //!   connection ([`crate::supervisor::DialogTarget::HomeOrOverlay`]), remembered per plugin
-//!   version in `StateExt::hardware_confirms`; no such surface → `EBUSY` ("confirm in
+//!   version in `StateFile::hardware_confirms`; no such surface → `EBUSY` ("confirm in
 //!   Bathysphere Home"); withdrawn on `hardware.confirm.reset` and on a provider safety revert
 //!   (`reverted-temperature`, `reverted-sensor`) while that plugin held the knob ([`confirm`]);
 //! - `system.profiles` rules (§11.8) in `state/hardware.json`, applied on app started and

@@ -68,6 +68,24 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/**
+ * A host Copy button was pressed (a `code` node or a Run-this-yourself step, §6.2; D-COPY-PATH):
+ * write `text` into this browser's clipboard, then report the copy with `copy.done {plugin}`, which
+ * starts hostd's 60 s `clipboard.write` lockout (§5.3) so no plugin can replace the copied text
+ * right away. It is reported even when the browser refused the write: the user then copies the text
+ * by hand. hostd only starts the lockout and the plugin is not told, so a refused `copy.done`
+ * (`ERATE` after more than 4 in a second, a plugin uninstalled meanwhile) is not shown.
+ */
+export async function hostCopy(app: App, pluginId: string, text: string): Promise<void> {
+  const ok = await copyText(text);
+  if (!ok) app.toast({ title: "Copy did not work in this browser", body: "Select the text and copy it yourself.", tone: "bad" });
+  try {
+    await app.client.call("copy.done", { plugin: pluginId });
+  } catch (e) {
+    console.info("copy.done was not accepted", e);
+  }
+}
+
 function isHttpsUrl(u: string | undefined): u is string {
   if (!u) return false;
   try {
@@ -190,6 +208,9 @@ export class SurfaceHost {
       input: { keyboard: this.frame, gamepad: true, pointer: true },
       pluginName: p.name,
       media: mediaResolver(p.id),
+      // §8.1: assets and media need the token; the renderer draws them from blob: URLs it revokes
+      // when it is destroyed.
+      mediaFetch: this.app.mediaFetch,
       canPlayVideo,
       linksEnabled: p.granted.includes("ui.openUrl"),
       settings: (key) => this.hooks.settings(key),
@@ -229,9 +250,7 @@ export class SurfaceHost {
         void this.send("link.open", { ...this.head(e.modalId), href: e.href });
         return;
       case "copy":
-        void copyText(e.text).then((ok) => {
-          if (!ok) this.app.toast({ title: "Copy did not work in this browser", body: "Select the text and copy it yourself.", tone: "bad" });
-        });
+        void hostCopy(this.app, this.spec.plugin.id, e.text);
         return;
       case "dialog.answer": {
         const d = this.dialogs.get(e.dialogId);

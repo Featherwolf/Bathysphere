@@ -5,7 +5,7 @@
  *
  *   bathys-plugin create <dir> [--template panel|game-page|hardware] [--id ..] [--name ..] [--author ..] [--description ..] [--source <https url>] [--deps auto|registry|checkout]
  *   bathys-plugin validate [dir] [--no-review] [--json] [--verbose]
- *   bathys-plugin build [dir] [--review] [--json] [--verbose]
+ *   bathys-plugin build [dir] [--decky] [--review] [--json] [--verbose]
  *   bathys-plugin pack [dir] [--out file.bpk] [--no-build] [--no-review] [--json] [--verbose]
  *   bathys-plugin dev [dir] [--port N] [--mode auto|native|vm] [--fixtures f.json] [--locale tag] [--renderer auto|builtin]
  *   bathys-plugin test [dir] [--mode auto|native|vm] [-- node --test options]
@@ -37,6 +37,7 @@ commands:
   validate [dir]   check the manifest (bathys-proto's own rules, compiled to wasm, and the JSON
                    schema), the package files, the bundle and permissions vs host.* calls
   build [dir]      validate, then write the package directory (dist/) with the bundled main module
+                   --decky: a Decky fork's frontend (src/index.tsx) with @bathysphere/decky
   pack [dir]       build, then write <id>-<version>.bpk (deterministic; read back and checked)
                    --out <file>, --no-build (pack dist/ as it is)
   dev [dir]        watch, rebuild and run the plugin in @bathysphere/fake-host with a browser
@@ -146,9 +147,9 @@ export async function main(argv: string[]): Promise<number> {
       return hasErrors(a.diagnostics) ? 1 : 0;
     }
     case "build": {
-      const { values, positionals } = parse(rest, {}, 1);
+      const { values, positionals } = parse(rest, { decky: { type: "boolean", default: false } }, 1);
       if (values.help) return print(USAGE), 0;
-      const project = loadProject(positionals[0] ?? ".");
+      const project = loadProject(positionals[0] ?? ".", { decky: values.decky as boolean });
       const r = await buildProject(project, { review: reviewFlag(values, false), verbose: values.verbose as boolean });
       if (values.json) {
         print(JSON.stringify({ ok: r.written, outDir: relative(project.root, project.outDir), sourceMap: r.sourceMap ?? null, size: r.size ?? null, diagnostics: r.diagnostics }, null, 2));

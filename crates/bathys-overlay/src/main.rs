@@ -98,9 +98,11 @@ fn main() -> ExitCode {
                 move || wake_ctx.request_repaint(),
             );
             let (ptx, prx) = mpsc::channel();
-            let pad_ctx = ctx.clone();
-            let _ = bathys_overlay::input::spawn_gamepad_thread(ptx, move || pad_ctx.request_repaint());
             let mut app = App::new(cfg, Some(client), Some(rx), Some(prx));
+            let pad_ctx = ctx.clone();
+            let _ = bathys_overlay::input::spawn_gamepad_thread(ptx, app.key_test_sender(), move || {
+                pad_ctx.request_repaint()
+            });
             app.set_root_size(root);
             app.setup(&ctx);
             Ok(Box::new(app))

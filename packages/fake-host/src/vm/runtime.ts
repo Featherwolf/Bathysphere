@@ -18,6 +18,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { jsonNestingDepth, MAX_JSON_DEPTH } from "../json-depth.js";
 import { PROTO_TABLES } from "../tables.js";
 
 interface Hooks {
@@ -95,10 +96,12 @@ function logLine(level: string, msg: string): string {
 }
 
 const native = {
+  /** 0 when written; else nothing is written: the size over the cap, or -2 nested too deeply. */
   write(line: string): number {
     const text = replaceLoneSurrogateEscapes(line).toWellFormed();
     const n = Buffer.byteLength(text, "utf8");
     if (n > MAX_LINE) return n;
+    if (jsonNestingDepth(text) > MAX_JSON_DEPTH) return -2;
     post(text);
     return 0;
   },
@@ -177,7 +180,27 @@ function scheduleIdle(): void {
   });
 }
 
+/** Safe integer id of a host message, if it has one. */
+function idOf(msg: { id?: unknown }): number | undefined {
+  return typeof msg.id === "number" && Number.isSafeInteger(msg.id) && msg.id >= 0 ? msg.id : undefined;
+}
+
 function dispatch(line: string, msg: { t?: unknown; id?: unknown }): void {
+  // §5.2: a line nests at most 128 arrays and objects, envelope included. As in bathys-runtime,
+  // a deeper host line settles its call with EINVAL, gets an EINVAL reply, or is logged and ignored.
+  const depth = jsonNestingDepth(line);
+  if (depth > MAX_JSON_DEPTH) {
+    const why = `the host line nests ${depth} arrays and objects; at most ${MAX_JSON_DEPTH} are allowed`;
+    const id = idOf(msg);
+    if (msg.t === "result" && id !== undefined) {
+      hooks!.deliver(JSON.stringify({ t: "result", id, ok: false, e: { code: "EINVAL", message: why } }));
+    } else if (msg.t === "invoke" && id !== undefined) {
+      post(JSON.stringify({ t: "reply", id, ok: false, e: { code: "EINVAL", message: why } }));
+    } else {
+      hooks!.emitLog("error", `runtime: ignoring a ${JSON.stringify(msg.t)} message: ${why}`);
+    }
+    return;
+  }
   if (msg.t === "result" || msg.t === "timer") {
     hooks!.deliver(line);
   } else if (msg.t === "invoke") {
@@ -225,6 +248,10 @@ function onLine(line: string): void {
 }
 
 function start(line: string): void {
+  const depth = jsonNestingDepth(line);
+  if (depth > MAX_JSON_DEPTH) {
+    crash("protocol", `the init line nests ${depth} arrays and objects; at most ${MAX_JSON_DEPTH} are allowed`, 3);
+  }
   let init: Record<string, unknown>;
   try {
     init = JSON.parse(line) as Record<string, unknown>;
@@ -267,6 +294,7 @@ function start(line: string): void {
   ) => Hooks;
   const boot = {
     maxLineBytes: MAX_LINE,
+    maxLineDepth: MAX_JSON_DEPTH,
     maxId: Number.MAX_SAFE_INTEGER,
     maxActiveTimers: 1000,
     errorCodes: data.errorCodes,

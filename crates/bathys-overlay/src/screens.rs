@@ -15,7 +15,7 @@ use crate::app::{
 };
 use crate::focus::{layer, FocusKey, Legend};
 use crate::theme::{self, color, size};
-use crate::tree::{Env, SelectTarget, SettingsView, TreeAction};
+use crate::tree::{Env, TreeAction};
 use crate::widgets::{self, TextOutcome, Variant};
 
 fn k(s: impl Into<String>) -> FocusKey {
@@ -40,6 +40,18 @@ fn kv(ui: &mut Ui, key: &str, value: &str) {
         widgets::label(ui, key, theme::body(), color::MUTED);
         widgets::label(ui, value, theme::strong(), color::TEXT);
     });
+}
+
+/// The path hostd serves a plugin's re-encoded manifest icon at (`plugins.list` `icon`), if it is
+/// a plain `/plugin-assets/` path (package paths use only `[A-Za-z0-9._-]` segments).
+pub(crate) fn plugin_icon(p: &PluginEntry) -> Option<&str> {
+    p.icon.as_deref().filter(|i| {
+        i.strip_prefix("/plugin-assets/").is_some_and(|rest| {
+            !rest.is_empty()
+                && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+                && !rest.split('/').any(|s| s.is_empty() || s == "." || s == "..")
+        })
+    })
 }
 
 fn state_label(s: PluginState) -> (&'static str, Color32) {
@@ -109,6 +121,7 @@ impl App {
                         Screen::Section(Section::Tester) => self.tester_screen(ui),
                         Screen::Plugin(id) => self.plugin_screen(ui, &id),
                         Screen::StoreEntry(id) => self.store_entry_screen(ui, &id),
+                        Screen::KeyTest => self.key_test_screen(ui),
                     }
                     ui.add_space(40.0);
                 });
@@ -138,6 +151,7 @@ impl App {
             let title = match self.screen() {
                 Screen::Plugin(id) => self.plugin_name(id),
                 Screen::StoreEntry(_) => "Store".to_owned(),
+                Screen::KeyTest => "Key test".to_owned(),
                 Screen::Section(s) => s.label().to_owned(),
             };
             widgets::label(ui, "Bathysphere", theme::strong(), color::ACCENT);
@@ -295,12 +309,11 @@ impl App {
             if p.enabled { state } else { "Disabled" },
             if p.source == bathys_proto::api::PackageSource::File { " · Local package" } else { "" }
         );
-        let icon = self.manifests.get(&p.id).and_then(|m| m.as_ref()).and_then(|m| m.icon.clone());
+        let icon = plugin_icon(p);
         let resp = egui::Frame::new().show(ui, |ui| {
             ui.horizontal(|ui| {
-                if let Some(icon) = icon {
-                    let path = format!("/plugin-assets/{}/{}", p.id, crate::client::percent_encode_path(&icon));
-                    let img = self.media.path(&path);
+                if let Some(path) = icon {
+                    let img = self.media.path(path);
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), egui::Sense::hover());
                     crate::tree::paint_image(ui.painter(), r, &img, "", bathys_proto::ui::ImageFit::Contain);
                 }
@@ -322,6 +335,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(8.0);
                 widgets::robustness_pill(ui, p.robustness);
+                if p.shim_calls_suspended {
+                    widgets::pill(ui, "Steam functions paused", color::WARN, color::SURFACE);
+                }
                 for s in &p.surfaces {
                     widgets::pill(
                         ui,
@@ -344,7 +360,6 @@ impl App {
 
     fn plugin_tabs(&self, p: &PluginEntry) -> Vec<PluginTab> {
         let c = &p.contributes;
-        let m = self.manifests.get(&p.id).and_then(|m| m.as_ref());
         let mut tabs = Vec::new();
         if !c.panels.is_empty() {
             tabs.push(PluginTab::Panels);
@@ -358,7 +373,7 @@ impl App {
         if !c.commands.is_empty() {
             tabs.push(PluginTab::Commands);
         }
-        if m.is_some_and(|m| !m.settings.is_empty()) || self.plugin_settings.get(&p.id).is_some_and(|s| !s.is_empty()) {
+        if !p.settings.is_empty() {
             tabs.push(PluginTab::Settings);
         }
         if !c.instructions.is_empty() {
@@ -383,6 +398,9 @@ impl App {
         });
         if !p.enabled {
             widgets::banner(ui, "This plugin is disabled. Turn it on in About.", color::WARN);
+        }
+        if p.shim_calls_suspended {
+            self.steam_functions_paused(ui, &p);
         }
         let tabs = self.plugin_tabs(&p);
         let gk = format!("ptabs:{id}");
@@ -468,6 +486,30 @@ impl App {
             PluginTab::About => self.about_tab(ui, &p),
         }
         self.focus.end_group();
+    }
+
+    /// The crash breaker paused this plugin's `steam.call` and `steam.store.get` (§4): say so,
+    /// and offer "Re-enable Steam functions", which sends `plugin.enable` for the enabled plugin.
+    fn steam_functions_paused(&mut self, ui: &mut Ui, p: &PluginEntry) {
+        widgets::banner(
+            ui,
+            "Steam stopped while this plugin was using one of Steam's functions, so Bathysphere paused its Steam functions. Its other features keep working.",
+            color::WARN,
+        );
+        let hit = widgets::button(
+            ui,
+            &mut self.focus,
+            &k(format!("shimresume:{}", p.id)),
+            "Re-enable Steam functions",
+            Some("refresh"),
+            Variant::Secondary,
+            p.enabled,
+            Legend::a("Re-enable"),
+            false,
+        );
+        if hit.activated && p.enabled {
+            self.act("plugin.enable", json!({ "id": p.id }), "Re-enabling Steam functions", Refresh::Plugins);
+        }
     }
 
     fn surface_picker(
@@ -566,7 +608,6 @@ impl App {
     /// Draw a plugin surface instance (opening it if needed).
     pub(crate) fn draw_surface(&mut self, ui: &mut Ui, sid: &SurfaceId) {
         self.want_surface(sid);
-        let settings = self.settings_view(&sid.plugin);
         let instructions = self.plugin(&sid.plugin).map(|p| p.contributes.instructions.clone()).unwrap_or_default();
         let links = self.plugin(&sid.plugin).is_some_and(|p| p.granted.contains(&bathys_proto::Permission::UiOpenUrl));
         let viewport = ui.ctx().screen_rect().size();
@@ -632,7 +673,7 @@ impl App {
                 media: &mut self.media,
                 local: &mut s.local,
                 editing: &mut self.editing,
-                settings: Some(&settings),
+                settings: Some(&s.settings),
                 instructions: &instructions,
                 links,
                 out: &mut out,
@@ -650,27 +691,16 @@ impl App {
         self.tree_actions.extend(out.into_iter().map(|a| (sref.clone(), a)));
     }
 
-    pub(crate) fn settings_view(&self, id: &PluginId) -> SettingsView {
-        SettingsView {
-            defs: self.manifests.get(id).and_then(|m| m.as_ref()).map(|m| m.settings.clone()).unwrap_or_default(),
-            values: self.plugin_settings.get(id).cloned().unwrap_or_default(),
-        }
-    }
-
+    /// The settings form, generated from `plugins.list` `settings` with the values of
+    /// `plugin.settings.get` (§8.3).
     fn plugin_settings_form(&mut self, ui: &mut Ui, p: &PluginEntry) {
-        let view = self.settings_view(&p.id);
-        if view.defs.is_empty() {
-            muted(ui, "The installed manifest could not be read, so only the stored values are shown.");
-            for (key, v) in &view.values {
-                kv(ui, &format!("{key}:"), &v.to_string());
-            }
-            return;
-        }
+        let values = self.plugin_settings.get(&p.id).cloned().unwrap_or_default();
+        let form = crate::tree::settings_form(&p.settings, &values);
         // Drawn as a host tree of `setting` nodes so the controls are the same as in plugin trees.
         let mut out = Vec::new();
         let scope = format!("settings:{}", p.id);
         let mut local = std::mem::take(&mut self.settings_local);
-        for (i, d) in view.defs.iter().enumerate() {
+        for (i, d) in p.settings.iter().enumerate() {
             let node = bathys_proto::ui::Node {
                 key: None,
                 kind: bathys_proto::ui::NodeKind::Setting { key: d.key().to_owned() },
@@ -683,7 +713,7 @@ impl App {
                 media: &mut self.media,
                 local: &mut local,
                 editing: &mut self.editing,
-                settings: Some(&view),
+                settings: Some(&form),
                 instructions: &[],
                 links: false,
                 out: &mut out,
@@ -692,13 +722,8 @@ impl App {
             };
             crate::tree::render_tree(ui, &node, &mut env);
             if let SettingDef::Toggle { key, .. } = d {
-                if let Some(when) = self
-                    .manifests
-                    .get(&p.id)
-                    .and_then(|m| m.as_ref())
-                    .and_then(|m| m.network.iter().find(|n| n.when.as_deref() == Some(key.as_str())))
-                {
-                    muted(ui, &format!("While this is off, the plugin cannot contact {}.", when.host));
+                for line in self.when_notes(&p.id, key) {
+                    muted(ui, &line);
                 }
             }
         }
@@ -709,11 +734,10 @@ impl App {
                     if let Some(m) = self.plugin_settings.get_mut(&p.id) {
                         m.insert(key.clone(), value.clone());
                     }
-                    self.act(
+                    self.req(
                         "plugin.settings.set",
                         json!({ "id": p.id, "key": key, "value": value }),
-                        "Saving the setting",
-                        Refresh::None,
+                        Pending::SettingChange(p.id.clone(), "Saving the setting".into()),
                     );
                 }
                 TreeAction::Select { key, label, options, value, target } => {
@@ -723,7 +747,29 @@ impl App {
                 _ => {}
             }
         }
-        let _ = SelectTarget::Setting(String::new());
+    }
+
+    /// What the `when` toggle `key` gates, from the installed manifest's `network` and `media`
+    /// (§3.2): `net.fetch` to the host, and its images when it is also a `media.images` host.
+    fn when_notes(&self, id: &PluginId, key: &str) -> Vec<String> {
+        let Some(m) = self.manifests.get(id).and_then(|m| m.as_ref()) else { return Vec::new() };
+        m.network
+            .iter()
+            .filter(|n| n.when.as_deref() == Some(key))
+            .map(|n| {
+                let images = m.media.images.iter().any(
+                    |s| matches!(s, bathys_proto::manifest::MediaSource::Host(h) if h.eq_ignore_ascii_case(&n.host)),
+                );
+                if images {
+                    format!(
+                        "While this is off, the plugin cannot contact {} and Bathysphere does not load its images.",
+                        n.host
+                    )
+                } else {
+                    format!("While this is off, the plugin cannot contact {}.", n.host)
+                }
+            })
+            .collect()
     }
 
     fn about_tab(&mut self, ui: &mut Ui, p: &PluginEntry) {
@@ -1526,6 +1572,9 @@ impl App {
             muted(ui, "Loading…");
             return;
         };
+        if let Some(h) = &self.health {
+            hardware_warnings(ui, &h.hardware.warnings);
+        }
         h2(ui, "Provider");
         match &hw.provider {
             None => muted(ui, "No hardware provider is installed. Knobs that need one show “not available”."),
@@ -1814,8 +1863,29 @@ impl App {
                 ),
             );
         }
+        h2(ui, "Images");
+        match &h.media {
+            Some(m) => {
+                let state = match m.state {
+                    bathys_proto::api::MediaState::Idle => "idle (starts with the next image)".to_owned(),
+                    bathys_proto::api::MediaState::Running => "running".to_owned(),
+                    bathys_proto::api::MediaState::Unavailable => format!(
+                        "not available{} — images show a placeholder",
+                        m.reason.as_ref().map(|r| format!(" ({})", widgets::untrusted(r))).unwrap_or_default()
+                    ),
+                };
+                kv(ui, "Image worker:", &state);
+                kv(
+                    ui,
+                    "Since Bathysphere started:",
+                    &format!("{} images, {} refused or failed, {} too slow", m.images, m.errors, m.timeouts),
+                );
+            }
+            None => kv(ui, "Image worker:", "not reported"),
+        }
         h2(ui, "Hardware");
         let hw = &h.hardware;
+        hardware_warnings(ui, &hw.warnings);
         kv(ui, "SteamOS Manager:", &widgets::plain(&hw.steamos_manager));
         for i in &hw.interfaces {
             kv(
@@ -1867,7 +1937,10 @@ impl App {
         muted(ui, "This runs Bathysphere's device checks and asks you a few questions. Nothing is sent anywhere; you send the report yourself.");
         self.not_connected(ui);
         h2(ui, "Buttons");
-        muted(ui, "Press A, B, X, Y, the D-pad and both bumpers. Each press is listed here.");
+        muted(
+            ui,
+            "Press A, B, X, Y, the D-pad and both bumpers. Each press is listed here. The Key test screen lists every key and button, releases too.",
+        );
         let log = self.input.log.iter().rev().take(12).cloned().collect::<Vec<_>>().join("  ");
         kv(ui, &format!("{} presses:", self.input.presses), if log.is_empty() { "—" } else { &log });
         ui.horizontal_wrapped(|ui| {
@@ -1884,6 +1957,20 @@ impl App {
             );
             if hit.activated {
                 self.tester.taps += 1;
+            }
+            let hit = widgets::button(
+                ui,
+                &mut self.focus,
+                &k("tester:keytest"),
+                "Key test",
+                Some("gamepad"),
+                Variant::Secondary,
+                true,
+                Legend::a("Open"),
+                false,
+            );
+            if hit.activated {
+                self.open_key_test();
             }
         });
         let typed = self.tester.typed.clone();
@@ -1990,6 +2077,127 @@ impl App {
                 });
             }
         }
+    }
+
+    pub(crate) fn open_key_test(&mut self) {
+        self.key_test.opened();
+        self.push(Screen::KeyTest);
+    }
+
+    /// The Key test screen (§8.3, §10.1): the key to bind for the chord checks, counters, and
+    /// every key and button press and release this window received while it was shown, newest
+    /// first. B leaves it, as everywhere.
+    fn key_test_screen(&mut self, ui: &mut Ui) {
+        h1(ui, "Key test");
+        muted(
+            ui,
+            "Every key and gamepad button this window receives while it has the focus is listed here, newest first, with the time since the list started. B leaves this screen.",
+        );
+        h2(ui, "Key to bind for the chord checks");
+        let chord = self.chord();
+        ui.horizontal_wrapped(|ui| {
+            for (i, cap) in crate::keytest::chord_caps(&chord).iter().enumerate() {
+                if i > 0 {
+                    widgets::label(ui, "+", theme::heading(), color::MUTED);
+                }
+                key_cap(ui, cap);
+            }
+        });
+        muted(
+            ui,
+            if self.settings.get("overlay.chord").and_then(Value::as_str).is_some() {
+                "This is the overlay chord from Settings."
+            } else {
+                "No overlay chord is set in Settings, so this is the one Bathysphere suggests."
+            },
+        );
+        muted(ui, "In Steam, set a back button of this shortcut's controller layout to these keys (Edit Layout > Back Buttons).");
+        let kt = &self.key_test;
+        let counts = [
+            ("Presses of the chord key:", kt.chord_presses),
+            ("Key presses:", kt.key_presses),
+            ("Key releases:", kt.key_releases),
+            ("Button presses:", kt.button_presses),
+            ("Button releases:", kt.button_releases),
+        ];
+        egui::Frame::new()
+            .fill(color::SURFACE)
+            .corner_radius(egui::CornerRadius::same(size::RADIUS))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 28.0;
+                    for (label, n) in counts {
+                        ui.vertical(|ui| {
+                            widgets::label(ui, label, theme::small(), color::MUTED);
+                            widgets::label(ui, &n.to_string(), theme::title(), color::TEXT);
+                        });
+                    }
+                });
+            });
+        let source = match &kt.listener {
+            crate::keytest::Listener::Running => "Keys are read from X11 with their keysyms.".to_owned(),
+            crate::keytest::Listener::Failed(e) => {
+                format!("X11 key events are not available ({}), so only named keys are listed.", widgets::untrusted(e))
+            }
+            crate::keytest::Listener::NotStarted => "Only named keys are listed.".to_owned(),
+        };
+        muted(ui, &source);
+        let hit = widgets::button(
+            ui,
+            &mut self.focus,
+            &k("keytest:clear"),
+            "Clear the list",
+            Some("trash"),
+            Variant::Secondary,
+            true,
+            Legend::a("Clear"),
+            false,
+        );
+        if hit.activated {
+            self.key_test.clear();
+        }
+        h2(ui, "Received");
+        if self.key_test.log.is_empty() {
+            muted(ui, "Nothing yet. Press a key or a button.");
+        }
+        for (t, e) in self.key_test.log.iter().take(40) {
+            let c = match e.kind {
+                crate::keytest::Kind::Focus => color::WARN,
+                _ if e.pressed => color::TEXT,
+                _ => color::MUTED,
+            };
+            widgets::label(
+                ui,
+                &format!("{t:>9.3} s   {:<23} {}", e.what(), widgets::untrusted(&e.name)),
+                theme::mono(),
+                c,
+            );
+        }
+    }
+}
+
+/// A keyboard key drawn as a key cap.
+fn key_cap(ui: &mut Ui, text: &str) {
+    egui::Frame::new()
+        .fill(color::SURFACE_HI)
+        .stroke(egui::Stroke::new(2.0_f32, color::MUTED))
+        .corner_radius(egui::CornerRadius::same(size::RADIUS))
+        .inner_margin(egui::Margin::symmetric(18, 10))
+        .show(ui, |ui| {
+            widgets::label(ui, text, theme::heading(), color::TEXT);
+        });
+}
+
+/// `health.hardware.warnings` (§8.2): what the hardware probes found wrong, one banner each.
+fn hardware_warnings(ui: &mut Ui, warnings: &[String]) {
+    if warnings.is_empty() {
+        return;
+    }
+    h2(ui, "Problems found");
+    for w in warnings.iter().take(bathys_proto::api::MAX_HARDWARE_WARNINGS) {
+        widgets::banner(ui, &widgets::untrusted(w), color::WARN);
     }
 }
 

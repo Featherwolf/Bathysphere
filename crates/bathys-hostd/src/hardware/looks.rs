@@ -170,25 +170,30 @@ pub fn prepare(
     Ok(path)
 }
 
+/// Where hostd looks for the gamescope session (§2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionPaths {
+    /// `XDG_RUNTIME_DIR` (relative Wayland socket names resolve against it).
+    pub runtime_dir: Option<PathBuf>,
+    /// The session's environment file: bathys-proto's `Paths::gamescope_environment_file`, the
+    /// file hostd's gamescope environment is read from.
+    pub environment_file: Option<PathBuf>,
+}
+
 /// Where looks go.
 #[derive(Clone)]
 pub enum LookBackend {
     /// A fixed implementation (the in-memory fake).
     Fixed(Arc<dyn LookControl>),
     /// The gamescope session found from hostd's gamescope environment (§2) each time.
-    Gamescope {
-        /// `XDG_RUNTIME_DIR` (relative Wayland socket names resolve against it).
-        runtime_dir: Option<PathBuf>,
-    },
+    Gamescope(SessionPaths),
 }
 
 impl std::fmt::Debug for LookBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LookBackend::Fixed(_) => f.write_str("LookBackend::Fixed"),
-            LookBackend::Gamescope { runtime_dir } => {
-                f.debug_struct("LookBackend::Gamescope").field("runtime_dir", runtime_dir).finish()
-            }
+            LookBackend::Gamescope(p) => f.debug_tuple("LookBackend::Gamescope").field(p).finish(),
         }
     }
 }
@@ -198,13 +203,13 @@ impl LookBackend {
     pub fn control(&self, gamescope_env: &[(&'static str, String)]) -> RpcResult<Arc<dyn LookControl>> {
         match self {
             LookBackend::Fixed(c) => Ok(c.clone()),
-            LookBackend::Gamescope { runtime_dir } => {
+            LookBackend::Gamescope(paths) => {
                 let mut env: HashMap<String, String> =
                     gamescope_env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
-                if let Some(d) = runtime_dir.as_ref().and_then(|d| d.to_str()) {
+                if let Some(d) = paths.runtime_dir.as_ref().and_then(|d| d.to_str()) {
                     env.insert("XDG_RUNTIME_DIR".into(), d.to_owned());
                 }
-                let session = GamescopeSession::detect_with(&env)
+                let session = GamescopeSession::detect_with(&env, paths.environment_file.as_deref())
                     .ok_or_else(|| rpc_err(ErrorCode::Enotsup, "looks need a gamescope session (Game Mode)"))?;
                 Ok(Arc::new(GamescopeLooks::new(session)))
             }

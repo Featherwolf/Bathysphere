@@ -11,6 +11,7 @@
 //! | [`layers`] | modals, host dialogs, consent prompts, popups, viewer, toasts |
 //! | [`tree`], [`richtext`] | drawing delivered UI trees (§6) |
 //! | [`focus`], [`input`] | §6.6 navigation: spatial focus, buttons, repeat, legends |
+//! | [`keytest`] | the tester's Key test screen: every key and button press and release |
 //! | [`media`] | images through hostd only, decoded with bounds, LRU textures |
 //! | [`window`] | overlay window atoms and root size (X11 through x11rb) |
 //! | [`home`] | Home's shortcut appid, the running game, the on-screen keyboard |
@@ -26,6 +27,7 @@ pub mod client;
 pub mod focus;
 pub mod home;
 pub mod input;
+pub mod keytest;
 pub mod layers;
 pub mod media;
 pub mod richtext;

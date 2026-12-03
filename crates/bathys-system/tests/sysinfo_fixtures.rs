@@ -67,7 +67,8 @@ fn steam_deck_on_steamos() {
         info.battery,
         Some(BatteryInfo {
             percent: 87,
-            charging: true
+            charging: true,
+            ac: true
         })
     );
     assert!(info.steamos);
@@ -81,7 +82,7 @@ fn steam_deck_on_steamos() {
             "product": "Galileo",
             "os": {"id": "steamos", "name": "SteamOS", "version": "3.9.2"},
             "kernel": "7.2.0-valve3-1-neptune-72",
-            "battery": {"percent": 87, "charging": true},
+            "battery": {"percent": 87, "charging": true, "ac": true},
             "steamos": true
         })
     );
@@ -137,8 +138,10 @@ fn rog_ally_on_bazzite() {
         info.battery,
         Some(BatteryInfo {
             percent: 80,
-            charging: false
-        })
+            charging: false,
+            ac: true
+        }),
+        "no adapter entry: a battery held at its limit is on AC"
     );
     assert_eq!(
         sys.distro(),
@@ -274,7 +277,8 @@ fn hostile_trees_are_handled() {
         info.battery,
         Some(BatteryInfo {
             percent: 100,
-            charging: true
+            charging: true,
+            ac: true
         })
     );
 
@@ -293,7 +297,52 @@ fn hostile_trees_are_handled() {
         SysInfo::with_root(dir2.path()).battery(),
         Some(BatteryInfo {
             percent: 42,
-            charging: false
+            charging: false,
+            ac: false
         })
     );
+}
+
+/// `ac`: an adapter entry decides (a peripheral's charger does not count); without one, the
+/// battery's status does.
+#[test]
+fn ac_follows_the_adapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    steam_deck(root);
+    let battery = || SysInfo::with_root(root).battery().unwrap();
+    assert!(battery().ac);
+    // Unplugged at a charge limit: `Not charging`, but the adapter says offline.
+    write(root, "sys/class/power_supply/ACAD/online", "0\n");
+    write(root, "sys/class/power_supply/BAT1/status", "Not charging\n");
+    assert_eq!(
+        battery(),
+        BatteryInfo {
+            percent: 87,
+            charging: false,
+            ac: false
+        }
+    );
+    // A controller's USB charge port (scope=Device) is not external power for the device.
+    write(root, "sys/class/power_supply/pad-usb/type", "USB\n");
+    write(root, "sys/class/power_supply/pad-usb/scope", "Device\n");
+    write(root, "sys/class/power_supply/pad-usb/online", "1\n");
+    assert!(!battery().ac);
+    // A USB-C supply online is.
+    write(root, "sys/class/power_supply/ucsi-source/type", "USB\n");
+    write(root, "sys/class/power_supply/ucsi-source/online", "1\n");
+    assert!(battery().ac);
+
+    // No adapter entry: the battery's status decides.
+    let bare = tempfile::tempdir().unwrap();
+    write(bare.path(), "sys/class/power_supply/BAT0/type", "Battery\n");
+    write(bare.path(), "sys/class/power_supply/BAT0/capacity", "50\n");
+    write(
+        bare.path(),
+        "sys/class/power_supply/BAT0/status",
+        "Discharging\n",
+    );
+    assert!(!SysInfo::with_root(bare.path()).battery().unwrap().ac);
+    write(bare.path(), "sys/class/power_supply/BAT0/status", "Full\n");
+    assert!(SysInfo::with_root(bare.path()).battery().unwrap().ac);
 }

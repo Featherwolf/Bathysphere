@@ -33,8 +33,14 @@ use crate::ui::HandlerId;
 pub const WS_PATH: &str = "/api/ws";
 /// Query parameter carrying the token on the first page load (§8.1).
 pub const TOKEN_QUERY_PARAM: &str = "token";
-/// Session cookie set on `/` after a valid token (HttpOnly, SameSite=Strict, Path=/).
-pub const SESSION_COOKIE: &str = "bathys_s";
+/// The WebSocket subprotocol of the hostd API (§8.1). A TCP client that offers
+/// [`WS_TOKEN_PROTOCOL_PREFIX`]`<token>` must offer this one too: hostd selects it, so the token
+/// is never echoed in the 101 response. There is no session cookie (browsers send a 127.0.0.1
+/// cookie to every port), so the upgrade carries the token this way.
+pub const WS_PROTOCOL: &str = "bathysphere.v1";
+/// The WebSocket subprotocol that carries a TCP client's token: `bathysphere.token.<token>`,
+/// offered next to [`WS_PROTOCOL`] (browsers cannot set headers on an upgrade, §8.1).
+pub const WS_TOKEN_PROTOCOL_PREFIX: &str = "bathysphere.token.";
 /// The `Origin` hostd's TCP listeners always reject (Steam's page, §7.1).
 pub const STEAM_PAGE_ORIGIN: &str = "https://steamloopback.host";
 /// Lifetime of a remote pairing code (§8.5: 2 minutes).
@@ -368,7 +374,7 @@ impl ClientKind {
 pub enum ClientClass {
     /// Unix socket, peer uid = hostd uid, kind cli/overlay/home.
     Trusted,
-    /// TCP on 127.0.0.1 with the token or session cookie (the web UI on the device).
+    /// TCP on 127.0.0.1 with the token (the web UI on the device; no cookie, §8.1).
     Local,
     /// A paired remote device on the LAN port (device token).
     Remote,

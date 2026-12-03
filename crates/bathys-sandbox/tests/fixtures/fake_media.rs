@@ -6,6 +6,7 @@
 //!   "big"       write a 7 MiB result       "bad"    write a malformed result
 //!   "exit3"     exit with status 3         "count"  report how often main ran in this instance
 //!   "grow:<n>"  allocate <n> MiB, then succeed
+//!   "busy:<ms>" busy-wait <ms> milliseconds of wall time, then succeed ("busy", 1 x 1)
 //!   anything else: echo (status 0, format from the request, 1 x len, the bytes reversed)
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -38,6 +39,14 @@ fn main() {
         b"bad" => vec![0, 1, 1, 0, 1, 0, 99, 0, 0, 0, 1, 2, 3],
         b"exit3" => std::process::exit(3),
         b"count" => result(0, 1, 1, 1, &runs.to_le_bytes()),
+        _ if body.starts_with(b"busy:") => {
+            let ms: u64 = std::str::from_utf8(&body[5..]).unwrap().parse().unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < end {
+                std::hint::spin_loop();
+            }
+            result(0, 1, 1, 1, b"busy")
+        }
         _ if body.starts_with(b"grow:") => {
             let mb: usize = std::str::from_utf8(&body[5..]).unwrap().parse().unwrap();
             let hog: Vec<Vec<u8>> = (0..mb).map(|i| vec![i as u8; 1 << 20]).collect();

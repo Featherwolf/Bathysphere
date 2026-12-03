@@ -760,6 +760,7 @@ def bazzite_ally():
           {"tuned-ppd.service": ("loaded", "active", "running", "enabled"),
            "steamos-manager.service": ("loaded", "active", "running", "enabled")},
           hhd="hhd@allyuser.service loaded active running Handheld Daemon\n")
+    fx.file("/usr/lib/sysimage/rpm/rpmdb.sqlite", "")
     fx.stub("rpm", "*' gamescope'", "3.16.4-104.bazzite")
     fx.stub("rpm", "*' hhd'", "3.18.2-1.fc43")
     fx.stub("rpm", "*' tuned-ppd'", "2.26.0-1.fc43")

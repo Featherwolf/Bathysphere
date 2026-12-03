@@ -4,8 +4,8 @@ name = "bathys-sandbox"
 description = "Bathysphere plugin sandbox (SPEC §5.1): lib to launch one sandbox per plugin (bwrap + Landlock + seccomp), bin `bathys-sandbox` (wasmtime host for runtime.wasm)"
 version.workspace = true
 edition.workspace = true
-# wasmtime 51 needs rustc 1.97; the lib alone (default-features = false) builds with the workspace MSRV.
-rust-version = "1.97"
+# wasmtime 51 needs rustc 1.97, the workspace rust-version.
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

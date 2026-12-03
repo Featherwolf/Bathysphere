@@ -6,8 +6,9 @@
  *   relative URLs, wrong types or own `__proto__` keys; pushes that fail the schema, are not JSON,
  *   or are huge; an openUrl dialog with a javascript: URL; consent pushes the web UI must ignore;
  * - after every screen of every mode: nothing executed, no dangerous element or attribute, every
- *   image a same-origin path, every link a `#/` route, no request off the origin, no CSP violation,
- *   and the token in no URL but the first page load;
+ *   image a `blob:` URL of this page (hostd images are fetched with the token), every link a `#/`
+ *   route, no request off the origin, no CSP violation, and the token in no URL but the first page
+ *   load;
  * - an openUrl "Open" opens a tab that has no opener and no referrer, and reads nothing back;
  * - a page on another origin cannot read the token from the web UI's tab.
  */
@@ -89,7 +90,8 @@ async function audit(page: Page, where: string): Promise<string[]> {
       }
       if (tag === "IMG") {
         const src = el.getAttribute("src");
-        if (src !== null && !(src.startsWith("/") && !src.startsWith("//") && !src.includes("\\"))) out.push(`${where}: img src ${src.slice(0, 60)}`);
+        // Hostd images are fetched with the token and drawn from this page's own blob: URLs (§8.1).
+        if (src !== null && !src.startsWith(`blob:${location.origin}/`)) out.push(`${where}: img src ${src.slice(0, 60)}`);
       }
       if (tag === "VIDEO") {
         const src = el.getAttribute("src");
@@ -342,7 +344,8 @@ describe("a hostile page", () => {
         }
       });
       assert.ok(openerSeen === "none" || openerSeen.startsWith("blocked"), openerSeen);
-      // A cross-origin fetch to hostd with the browser's cookie gets nothing readable.
+      // A cross-origin fetch to hostd with whatever credentials the browser holds gets nothing
+      // readable (there are no cookies, and hostd sends no CORS headers).
       const fetched = await evil.evaluate(async (u) => {
         try {
           const r = await fetch(u, { credentials: "include" });

@@ -109,7 +109,8 @@ pub struct State {
     pub envelope: BTreeMap<Permission, Vec<String>>,
     /// Availability per knob (for `available` / `unavailable`).
     pub availability: BTreeMap<Knob, bool>,
-    /// power-profiles-daemon refused a hold (polkit).
+    /// power-profiles-daemon refused a hold ([`bathys_system::Error::NotAuthorized`], polkit)
+    /// since the last hold that worked.
     pub ppd_unauthorized: bool,
     /// The conflict table as last detected.
     pub conflicts: Vec<PowerConflict>,
@@ -1001,8 +1002,11 @@ impl Component for HostHardware {
     /// rules when hostd starts in Game Mode.
     async fn start(&self) -> Result<(), crate::StartError> {
         let c = &self.core;
-        let runtime_dir = c.ctx.paths().runtime_dir.parent().map(PathBuf::from);
-        let be = Backends::connect(&c.cfg, &c.revocations, runtime_dir).await;
+        let gamescope = super::looks::SessionPaths {
+            runtime_dir: c.ctx.paths().runtime_dir.parent().map(PathBuf::from),
+            environment_file: Some(c.ctx.gamescope_env_file().to_path_buf()),
+        };
+        let be = Backends::connect(&c.cfg, &c.revocations, gamescope).await;
         *c.be.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(be);
         let (file, how) = store::load(&c.ctx.paths().hardware_file(), c.ctx.now_ms());
         if let store::Loaded::Corrupt { .. } = how {

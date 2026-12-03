@@ -412,7 +412,7 @@ impl Core {
             Knob::CpuBoost => json!({"enabled": be.som.cpu_boost().await.rpc()?.enabled}),
             Knob::Governor => json!({"governor": be.som.governor().await.rpc()?.governor}),
             Knob::Energy => {
-                let app = plugin.map(PluginId::as_str).unwrap_or("io.github.featherwolf.bathysphere");
+                let app = plugin.map(PluginId::as_str).unwrap_or(bathys_proto::api::HOST_PLUGIN_ID);
                 let e = be.energy.energy(app).await.rpc()?;
                 json!({"profile": e.profile, "held": e.held})
             }
@@ -447,8 +447,11 @@ impl Core {
     // --- validation ------------------------------------------------------------------------------
 
     /// Check `w` against the backend's current range, hostd's table and the hard limits
-    /// (`EINVAL`, nothing written). Returns what a confirm would be about. `for_rule`: the
-    /// AC-only `minPerfPct` is checked when the rule applies, not when it is stored.
+    /// (`EINVAL`, nothing written). Returns what a confirm would be about. `for_rule`: a rule
+    /// being stored, whose `minPerfPct` [`super::rules::check_ac_only`] already confined to
+    /// `power: "ac"` rules, so the power source now does not matter. Every write (a plugin's set,
+    /// a rule applied) needs AC now for `minPerfPct` (`EBUSY`); for a rule this is defence in
+    /// depth: a `power: "ac"` rule still wins during the 2 s debounce after an unplug.
     pub async fn validate(
         &self,
         w: &Write,
@@ -778,9 +781,9 @@ impl Core {
             if e.code() == "EBUSY" && e.to_string().contains("not applied") {
                 return Err(self.mismatch(k, backend));
             }
-            // bathys-system maps polkit's refusal of a hold to `Unsupported` ("… did not
-            // authorize hostd"); health reports it as `ppd: "unauthorized"` (§8.2).
-            if matches!(route, Route::Energy(_)) && e.is_unsupported() && e.to_string().contains("did not authorize") {
+            // polkit refused the hold (`ENOTSUP` to the plugin); health reports it as
+            // `ppd: "unauthorized"` (§8.2) until a hold works again.
+            if matches!(route, Route::Energy(_)) && matches!(e, bathys_system::Error::NotAuthorized(_)) {
                 self.st().ppd_unauthorized = true;
                 self.ctx.emit(crate::events::Event::HealthChanged);
             }
@@ -900,6 +903,7 @@ impl Core {
 
     async fn profiles_set(&self, plugin: &Arc<PluginCtx>, p: ProfilesSetParams) -> RpcResult<()> {
         self.no_writes_in_safe_mode()?;
+        super::rules::check_ac_only(&p.rules).map_err(|e| rpc_err(ErrorCode::Einval, e))?;
         let mut knobs = BTreeSet::new();
         for r in &p.rules {
             for k in r.set.knobs() {
