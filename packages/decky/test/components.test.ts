@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT
+// The component map of SPEC §5.6: the §6 node each Decky component becomes, every tree checked against
+// schemas/ui-tree.schema.json; React keys as §6 keys; only the instances a commit changed are drawn again.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement as h, Fragment, useState } from "react";
+import * as ui from "../src/index.js";
+import { mount, type Node } from "../src/renderer.js";
+import { turn, valid } from "./helpers.js";
+
+/** What the elements draw: the children of their panel. */
+const draw = (...elements: unknown[]): Node[] => valid(mount(h(Fragment, null, ...elements), () => {}).tree).children;
+const H = /^h:\d+$/;
+const noop = () => {};
+
+test("PanelSection is a section; PanelSectionRow draws its children", () => {
+  assert.deepEqual(draw(h(ui.PanelSection, { title: "Main" }, h(ui.PanelSectionRow, null, "Hello"))), [{ type: "section", title: "Main", children: [{ type: "text", text: "Hello" }] }]);
+});
+
+test("Focusable is a row with flow-children horizontal, else a column; with handlers around no controls, a card", () => {
+  const [row, column, card] = draw(
+    h(ui.Focusable, { "flow-children": "horizontal" }, h(ui.DialogButton, { onClick: noop }, "A")),
+    h(ui.Focusable, null, "Text"),
+    h(ui.Focusable, { onActivate: noop, onOKActionDescription: "Open", onSecondaryButton: noop, onSecondaryActionDescription: "Delete", onOptionsButton: noop, onMenuButton: noop }, "Item"),
+  );
+  assert.equal(row!.type, "row");
+  assert.equal(row!.children![0]!.type, "button");
+  assert.deepEqual(column, { type: "column", children: [{ type: "text", text: "Text" }] });
+  assert.equal(card!.type, "card");
+  assert.match(card!.onClick, H);
+  assert.equal(card!.actionLabel, "Open");
+  assert.deepEqual(Object.keys(card!.actions), ["secondary", "options"]);
+  assert.equal(card!.actions.secondary.label, "Delete");
+  assert.equal(card!.actions.options.label, "Options");
+  assert.match(card!.actions.secondary.handler, H);
+  assert.deepEqual(card!.children, [{ type: "text", text: "Item" }]);
+});
+
+test("ButtonItem and DialogButton are buttons, with label and description as text beside them", () => {
+  const [label, button, description, primary, secondary] = draw(
+    h(ui.ButtonItem, { label: "Network", description: "Reconnects", disabled: true, onClick: noop }, "Reconnect"),
+    h(ui.DialogButtonPrimary, { onClick: noop }, "Save"),
+    h(ui.DialogButtonSecondary, { onClick: noop, onOKActionDescription: "Discard it" }, "Discard"),
+  );
+  assert.deepEqual(label, { type: "text", text: "Network" });
+  assert.equal(button!.type, "button");
+  assert.equal(button!.label, "Reconnect");
+  assert.equal(button!.disabled, true);
+  assert.match(button!.onClick, H);
+  assert.deepEqual(description, { type: "text", text: "Reconnects" });
+  assert.equal(primary!.variant, "primary");
+  assert.equal(secondary!.variant, "secondary");
+  assert.equal(secondary!.actionLabel, "Discard it");
+  assert.equal(draw(h(ui.DialogButton, { onClick: noop }, h("svg", null)))[0]!.label, "", "an icon is not drawn");
+});
+
+test("ToggleField, Toggle and DialogCheckbox are toggles", () => {
+  const [field, toggle, box] = draw(
+    h(ui.ToggleField, { label: "Wi-Fi", description: "Radio", checked: true, onChange: noop }),
+    h(ui.Toggle, { value: true, disabled: true, onChange: noop }),
+    h(ui.DialogCheckbox, { label: "Agree", checked: false, onChange: noop }),
+  );
+  assert.deepEqual({ ...field, onChange: 0 }, { type: "toggle", label: "Wi-Fi", description: "Radio", value: true, onChange: 0 });
+  assert.deepEqual({ ...toggle, onChange: 0 }, { type: "toggle", label: "", value: true, disabled: true, onChange: 0 });
+  assert.equal(box!.value, false);
+});
+
+test("SliderField is a slider: notchLabels as notches, showValue as valueLabel, description beside it", () => {
+  const notchLabels = [{ notchIndex: 0, label: "Low" }, { notchIndex: 1, label: "Mid" }, { notchIndex: 2, label: "High" }];
+  const [slider, description] = draw(h(ui.SliderField, { label: "Level", value: 1, min: 0, max: 2, step: 1, notchCount: 3, notchLabels, showValue: true, valueSuffix: "x", description: "How much", onChange: noop }));
+  assert.deepEqual({ ...slider, onChange: 0 }, {
+    type: "slider", label: "Level", min: 0, max: 2, step: 1, value: 1, valueLabel: "1x",
+    notches: [{ value: 0, label: "Low" }, { value: 1, label: "Mid" }, { value: 2, label: "High" }], onChange: 0,
+  });
+  assert.deepEqual(description, { type: "text", text: "How much" });
+  const [clamped] = draw(h(ui.SliderField, { label: "Out", value: 50, min: 0, max: 10, onChange: noop }));
+  assert.equal(clamped!.value, 10, "a value outside the range is drawn at its end, so the tree stays valid");
+});
+
+test("DropdownItem and Dropdown are selects with options by index, and a placeholder when none is selected", () => {
+  const rgOptions = [{ data: "a", label: "Auto" }, { data: { mode: 2 }, label: h("span", null, "Manual") }];
+  const [item, description, dropdown] = draw(
+    h(ui.DropdownItem, { label: "Mode", rgOptions, selectedOption: "a", description: "How", onChange: noop }),
+    h(ui.Dropdown, { rgOptions, selectedOption: "none", strDefaultLabel: "Pick one", onChange: noop }),
+  );
+  assert.deepEqual({ ...item, onChange: 0 }, { type: "select", label: "Mode", options: [{ value: "0", label: "Auto" }, { value: "1", label: "Manual" }], value: "0", onChange: 0 });
+  assert.deepEqual(description, { type: "text", text: "How" });
+  assert.deepEqual(dropdown!.options[0], { value: "", label: "Pick one" });
+  assert.equal(dropdown!.value, "");
+});
+
+test("TextField is a textField; bIsPassword is secret", () => {
+  const [field, description] = draw(h(ui.TextField, { label: "Key", value: "abc", bIsPassword: true, description: "Your key", onChange: noop }));
+  assert.deepEqual({ ...field, onChange: 0 }, { type: "textField", label: "Key", value: "abc", secret: true, onChange: 0 });
+  assert.deepEqual(description, { type: "text", text: "Your key" });
+  assert.equal(draw(h(ui.TextField, { label: "Name", defaultValue: "x" }))[0]!.value, "x");
+});
+
+test("Field is a field, or a listItem when it has onClick or onActivate", () => {
+  const [field, description, item, button] = draw(
+    h(ui.Field, { label: "Address", description: "IPv4" }, "10.0.0.2"),
+    h(ui.Field, { label: "Guide", description: "Open it", onActivate: noop, onSecondaryButton: noop }, h(ui.DialogButton, { onClick: noop }, "Go")),
+  );
+  assert.deepEqual(field, { type: "field", label: "Address", value: "10.0.0.2" });
+  assert.deepEqual(description, { type: "text", text: "IPv4" });
+  assert.equal(item!.type, "listItem");
+  assert.equal(item!.label, "Guide");
+  assert.equal(item!.description, "Open it");
+  assert.match(item!.onClick, H);
+  assert.equal(item!.actions.secondary.label, "More");
+  assert.equal(button!.type, "button", "controls inside a Field are drawn after it");
+  assert.deepEqual(draw(h(ui.Field, null, "Only text")), [{ type: "text", text: "Only text" }]);
+});
+
+test("Spinner and SteamSpinner are busy progress, ProgressBar* progress, Marquee text that does not wrap", () => {
+  assert.deepEqual(
+    draw(
+      h(ui.Spinner),
+      h(ui.SteamSpinner),
+      h(ui.ProgressBar, { nProgress: 40 }),
+      h(ui.ProgressBarWithInfo, { nProgress: 150, sOperationText: "Copying" }),
+      h(ui.ProgressBarItem, { indeterminate: true, label: "Waiting" }),
+      h(ui.Marquee, null, "Now playing"),
+    ),
+    [
+      { type: "progress", value: null },
+      { type: "progress", value: null },
+      { type: "progress", value: 0.4 },
+      { type: "progress", value: 1, label: "Copying" },
+      { type: "progress", value: null, label: "Waiting" },
+      { type: "text", text: "Now playing", wrap: false },
+    ],
+  );
+});
+
+test("text elements are one text per block; a div holding controls is a column; img is an image", () => {
+  assert.deepEqual(
+    draw(
+      h("div", null, "Hello ", h("strong", null, "world"), h("br"), "again"),
+      h("div", null, h("p", null, "One"), h("h2", null, "Two"), h("ul", null, h("li", null, "Three"))),
+      h("div", null, h("span", null, "Label"), h(ui.Toggle, { value: false, onChange: noop })),
+      h("img", { src: "asset:assets/logo.png", alt: "Logo" }),
+      h("img", { src: "" }),
+    ).map((n) => (n.type === "column" ? { ...n, children: n.children!.map((c) => c.type) } : n)),
+    [
+      { type: "text", text: "Hello world\nagain" },
+      { type: "text", text: "One" },
+      { type: "text", text: "Two" },
+      { type: "text", text: "Three" },
+      { type: "column", children: ["text", "toggle"] },
+      { type: "image", src: "asset:assets/logo.png", alt: "Logo" },
+    ],
+  );
+});
+
+test("svg, canvas, audio and style are not drawn; any other component draws its children", () => {
+  assert.deepEqual(
+    draw(h("svg", null, h("path")), h("canvas"), h("audio"), h("style", null, ".x{}"), h(ui.DialogBody, null, h(ui.Menu, null, "Inside"))),
+    [{ type: "text", text: "Inside" }],
+  );
+});
+
+test("video is a video with a key", () => {
+  const [video] = draw(h("video", { poster: "https://cdn.example.com/p.jpg", loop: true }, h("source", { src: "https://cdn.example.com/v.webm", type: "video/webm" }), h("source", { src: "" })));
+  assert.deepEqual({ ...video, key: 0 }, { type: "video", key: 0, poster: "https://cdn.example.com/p.jpg", sources: [{ url: "https://cdn.example.com/v.webm", type: "video/webm" }], autoplay: "off", loop: true });
+});
+
+test("ConfirmModal is a section with its description, its children and OK and Cancel", () => {
+  const [section] = draw(h(ui.ConfirmModal, { strTitle: "Delete?", strDescription: "It goes for good.", strOKButtonText: "Delete", bDestructiveWarning: true, onOK: noop }, "Really"));
+  assert.equal(section!.title, "Delete?");
+  assert.deepEqual(section!.children!.slice(0, 2), [{ type: "text", text: "It goes for good." }, { type: "text", text: "Really" }]);
+  const [ok, cancel] = section!.children![2]!.children!;
+  assert.deepEqual([ok!.label, ok!.variant, cancel!.label], ["Delete", "danger", "Cancel"]);
+  assert.equal(draw(h(ui.ConfirmModal, { bAlertDialog: true }))[0]!.children![0]!.children!.length, 1, "an alert has OK only");
+});
+
+test("React keys become §6 keys, unique in the tree", () => {
+  const list = (title: string) => h(ui.PanelSection, { title }, ...["a", "b"].map((k) => h(ui.PanelSectionRow, { key: k }, h(ui.ToggleField, { label: k, checked: false, onChange: noop }))));
+  const keys = draw(list("One"), list("Two")).flatMap((s) => s.children!.map((c) => c.key));
+  assert.equal(keys.length, 4);
+  assert.equal(new Set(keys).size, 4);
+  assert.ok(keys.every((k) => /\/[ab]$/.test(k!)), JSON.stringify(keys));
+});
+
+test("after a commit only the instances that changed are drawn again", async () => {
+  let set: (n: number) => void = noop;
+  function Counter() {
+    const [n, setN] = useState(0);
+    set = setN;
+    return h(Fragment, null, h(ui.PanelSection, { title: "Still" }, h(ui.Field, { label: "Fixed" }, "1")), h(ui.PanelSection, { title: "Moving" }, h(ui.Field, { label: "Count" }, `${n}`)));
+  }
+  const root = mount(h(Counter), () => {});
+  const [still, moving] = root.tree!.children!;
+  set(1);
+  await turn();
+  assert.equal(root.tree!.children![0], still, "the unchanged section keeps its node");
+  assert.notEqual(root.tree!.children![1], moving);
+  assert.equal(root.tree!.children![1]!.children![0]!.value, "1");
+});

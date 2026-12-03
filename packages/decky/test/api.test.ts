@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// The Decky APIs as SPEC §5.6 maps them, against a stub broker.
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import * as decky from "../src/index.js";
+import { host } from "./helpers.js";
+
+beforeEach(() => host.reset());
+const enotsup = { code: "ENOTSUP" };
+
+test("call, callable and callPluginMethod are backend.call", async () => {
+  host.answers["backend.call"] = (p) => (p.method === "fails" ? Promise.reject(Object.assign(new Error("ValueError: no"), { code: "EPLUGIN" })) : { sum: 3 });
+  assert.deepEqual(await decky.call("add", 1, 2), { sum: 3 });
+  assert.deepEqual(await decky.callable("add")(1, 2), { sum: 3 });
+  assert.deepEqual(await decky.serverAPI.callPluginMethod("add", { a: 1 }), { success: true, result: { sum: 3 } });
+  assert.deepEqual(await decky.serverAPI.callPluginMethod("fails", {}), { success: false, result: "ValueError: no" });
+  await assert.rejects(decky.call("fails"), { code: "EPLUGIN" });
+  assert.deepEqual(host.calls.map((c) => c.params), [
+    { method: "add", args: [1, 2] },
+    { method: "add", args: [1, 2] },
+    { method: "add", kwargs: { a: 1 } },
+    { method: "fails", kwargs: {} },
+    { method: "fails", args: [] },
+  ]);
+});
+
+test("toaster.toast is toasts.show", async () => {
+  host.answers["toasts.show"] = () => ({});
+  decky.toaster.toast({ title: "Saved", body: "All done", duration: 20_000 });
+  decky.toaster.toast({ body: "x".repeat(400) });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(host.calls, [
+    { method: "toasts.show", params: { title: "Saved", body: "All done", durationMs: 10_000 } },
+    { method: "toasts.show", params: { title: "Decky Test", body: "x".repeat(300) } },
+  ]);
+});
+
+test("fetchNoCors is net.fetch with a Response; ServerAPI's answers {success, result}", async () => {
+  host.answers["net.fetch"] = (p) => ({ status: 200, headers: { "content-type": "application/json" }, body: p.method === "POST" ? btoa('{"ok":1}') : '{"ok":2}', bodyEncoding: p.method === "POST" ? "base64" : "utf8" });
+  const r = await decky.fetchNoCors("https://api.example.com/x", { method: "POST", headers: { "X-A": "1" }, body: "q" });
+  assert.deepEqual(host.calls[0]!.params, { url: "https://api.example.com/x", method: "POST", headers: { "X-A": "1" }, body: "q" });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("Content-Type"), "application/json");
+  assert.deepEqual(await r.json(), { ok: 1 });
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), new TextEncoder().encode('{"ok":1}'));
+  assert.deepEqual(await decky.serverAPI.fetchNoCors("https://api.example.com/y"), { success: true, result: { status: 200, body: '{"ok":2}' } });
+});
+
+test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate asks the host for the target, the rest do nothing", async () => {
+  host.answers["ui.openUrl"] = () => ({ opened: true });
+  host.answers["ui.navigate"] = () => ({});
+  const [Navigation, Router]: any[] = [decky.Navigation, decky.Router];
+  Navigation.NavigateToExternalWeb("https://example.com/");
+  Navigation.Navigate("/library/app/570");
+  Navigation.CloseSideMenus();
+  Router.Navigate("/decky-test/page");
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(host.calls, [
+    { method: "ui.openUrl", params: { url: "https://example.com/" } },
+    { method: "ui.navigate", params: { path: "/library/app/570" } },
+    { method: "ui.navigate", params: { path: "/decky-test/page" } },
+  ]);
+});
+
+test("SteamClient is steam.call; the host's EPERM for a name off the plugin-callable list reaches the plugin", async () => {
+  host.answers["steam.call"] = (p) => (p.method === "Apps.GetName" ? "Dota 2" : Promise.reject(Object.assign(new Error("not on the list"), { code: "EPERM" })));
+  const SteamClient: any = decky.SteamClient;
+  assert.equal(await SteamClient.Apps.GetName(570), "Dota 2");
+  await assert.rejects(SteamClient.System.RebootToDesktop(), { code: "EPERM" });
+  assert.deepEqual(host.calls[0], { method: "steam.call", params: { method: "Apps.GetName", args: [570] } });
+});
+
+test("routerHook: addRoute and removeRoute keep the route; the game page's patch is accepted; other patches throw ENOTSUP", () => {
+  const Page = () => null;
+  decky.routerHook.addRoute("/decky-test/page", Page);
+  assert.equal(decky.routes.get("/decky-test/page"), Page);
+  decky.routerHook.removeRoute("/decky-test/page");
+  assert.equal(decky.routes.size, 0);
+  const patch = () => {};
+  assert.equal(decky.routerHook.addPatch("/library/app/:appid", patch), patch);
+  assert.throws(() => decky.routerHook.addPatch("/library/home", patch), enotsup);
+  assert.throws(() => decky.routerHook.addGlobalComponent("x", Page), enotsup);
+});
+
+test("helpers work as their names say; exports not provided yet throw ENOTSUP", async () => {
+  assert.equal(decky.definePlugin(decky.joinClassNames), decky.joinClassNames);
+  assert.equal(decky.joinClassNames("a", false, undefined, "b"), "a b");
+  const t0 = Date.now();
+  await decky.sleep(20);
+  assert.ok(Date.now() - t0 >= 15);
+  for (const f of [decky.openFilePicker, decky.createPortal, decky.showContextMenu, decky.findModuleChild, decky.afterPatch, decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
+  assert.equal((decky.staticClasses as any).Title, undefined, "reading a class map draws nothing and does not throw");
+  assert.equal(decky.Tabs, "Tabs", "a component the map does not know is a host type of its own name");
+});

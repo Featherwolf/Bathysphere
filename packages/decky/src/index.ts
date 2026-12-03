@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+/**
+ * What `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve to in a
+ * `bathys-plugin build --decky` bundle (SPEC §5.6): every name the plugins of Decky's database import.
+ * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code
+ * (RULES.md rule 9).
+ */
+import { cloneElement, isValidElement, useSyncExternalStore } from "react";
+import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update } from "./renderer.js";
+
+const noop = () => {};
+
+/** Components: host types of their own name. The renderer draws those §5.6 maps; any other draws its children. */
+export const {
+  AppAchievements, AppDetails, AppLifetimeNotification, AppOverview, Button, ButtonItem, ButtonItemProps,
+  ButtonProps, ColorPickerModal, ConfirmModal, ConfirmModalProps, ControlsList, DialogBody, DialogBodyText,
+  DialogButton, DialogButtonPrimary, DialogButtonProps, DialogButtonSecondary, DialogCheckbox, DialogCheckboxProps,
+  DialogControlsSection, DialogControlsSectionHeader, DialogFooter, DialogHeader, DialogLabel, DialogSubHeader,
+  Dropdown, DropdownItem, DropdownItemProps, DropdownOption, DropdownProps, EHIDKeyboardKey, ELibraryAssetType,
+  EResult, ESuspendResumeProgressState, EThirdPartyControllerConfiguration, EUIMode, Export, Field, FieldProps,
+  FilePickerRes, FileSelectionType, Focusable, FocusableProps, FooterLegendProps, GamepadButton, GamepadEvent,
+  GamepadEventDetail, IconsModule, ItemProps, LifetimeNotification, Marquee, Menu, MenuGroup, MenuGroupProps,
+  MenuItem, MenuItemProps, ModalPosition, ModalRoot, ModalRootProps, Module, MultiDropdownOption,
+  NavEntryPositionPreferences, NotchLabel, Panel, PanelSection, PanelSectionProps, PanelSectionRow, Patch,
+  PatchOptions, ProgressBar, ProgressBarItem, ProgressBarWithInfo, QuickAccessTab, ReactRouter, ReorderableEntry,
+  ReorderableList, RoutePatch, Screenshot, ScreenshotNotification, ScrollPanel, ScrollPanelGroup, ServerAPI,
+  ServerResponse, ShowModalResult, SideMenu, SidebarNavigation, SidebarNavigationPage, SimpleModal,
+  SingleDropdownOption, SliderField, SliderFieldProps, Spinner, SteamAppOverview, SteamSpinner, SuspendProgress,
+  SuspensefulImage, SystemInfo, Tab, Tabs, TabsProps, TextField, TextFieldProps, ToastData, ToastNotification,
+  Toaster, Toggle, ToggleField, ToggleFieldProps, ToggleProps, Unregisterable, WindowRouter,
+} = new Proxy({}, { get: (_, name) => name }) as Record<string, string>;
+
+/** Not provided yet (§5.6): calling one throws ENOTSUP. */
+export const {
+  achievementClasses, afterPatch, appDetailsClasses, appDetailsHeaderClasses, basicAppDetailsSectionStylerClasses,
+  beforePatch, callOriginal, classMap, createModuleMapping, createPortal, createReactTreePatcher,
+  fakeRenderComponent, findClass, findClassModule, findInReactTree, findInTree, findModule, findModuleByExport,
+  findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, gamepadContextMenuClasses,
+  gamepadDialogClasses, gamepadSliderClasses, gamepadTabbedPageClasses, getFocusNavController,
+  getGamepadNavigationTrees, getReactRoot, libraryAssetImageClasses, mainMenuAppRunningClasses, openFilePicker,
+  playSectionClasses, quickAccessControlsClasses, quickAccessMenuClasses, removeHookStubs, replacePatch,
+  scrollPanelClasses, showContextMenu, staticClasses, useParams, wrapReactType,
+} = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
+
+type Modal = { id?: string; closed?: boolean; close(): Promise<unknown> };
+/** Set by the loader: the surface instance the user last used (a modal's parent), the modal, the Quick Access tab. */
+export const state = {
+  active: undefined as { surface: string; id: string; inst: number } | undefined,
+  modal: undefined as Modal | undefined,
+  quickAccess: false,
+  watchers: new Set<() => void>(),
+};
+
+export const definePlugin = <T>(fn: T) => fn;
+export const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+export const joinClassNames = (...names: unknown[]) => names.filter(Boolean).join(" ");
+
+/** `callable(name)(...args)` and `call(name, ...args)`: the backend's method, through `backend.call` (§5.5). */
+export const call = (method: string, ...args: unknown[]) => broker("backend.call", { method, args });
+export const callable = (method: string) => (...args: unknown[]) => call(method, ...args);
+
+/** Listeners of the backend's events (`backend.event`), by event name. */
+export const listeners = new Map<string, Set<(...args: any[]) => unknown>>();
+export function addEventListener(event: string, listener: (...args: any[]) => unknown) {
+  (listeners.get(event) ?? listeners.set(event, new Set()).get(event)!).add(listener);
+  return listener;
+}
+export const removeEventListener = (event: string, listener: (...args: any[]) => unknown) => void listeners.get(event)?.delete(listener);
+
+export const toaster = {
+  toast: (t: Record<string, any>) =>
+    bg(
+      broker("toasts.show", {
+        title: (text(t.title) || bridge().manifest.name).slice(0, 64),
+        ...opt("body", text(t.body).slice(0, 300)),
+        ...opt("durationMs", t.duration && Math.min(10_000, Math.max(1_000, t.duration))),
+      }),
+    ),
+};
+
+/** `fetchNoCors`, and the global `fetch`: `net.fetch` (§5.4) with a minimal Response. */
+export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) {
+  const r = await broker("net.fetch", { url: `${url}`, ...opt("method", init.method), ...opt("headers", init.headers), ...opt("body", init.body !== undefined && `${init.body}`) });
+  const bytes = () => (r.bodyEncoding === "base64" ? Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(r.body));
+  const body = async (): Promise<string> => (r.bodyEncoding === "base64" ? new TextDecoder().decode(bytes()) : r.body);
+  return {
+    ok: r.status >= 200 && r.status < 300,
+    status: r.status as number,
+    url: `${url}`,
+    headers: { get: (name: string): string | null => r.headers[name.toLowerCase()] ?? null },
+    text: body,
+    json: async () => JSON.parse(await body()),
+    arrayBuffer: async () => bytes().buffer,
+  };
+}
+
+/** `Navigate` asks the host for a declared route or a reviewed Steam page; any other method does nothing (§5.6). */
+export const Navigation = new Proxy(
+  {
+    Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
+    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: `${url}` })),
+  } as Record<string, (...args: any[]) => void>,
+  { get: (t, name: string) => t[name] ?? noop },
+);
+/** decky-frontend-lib's older name for it. */
+export const Router = Navigation;
+
+/** Components added with `routerHook.addRoute`, by path: the `contributes.routes` entry with that path (§5.6). */
+export const routes = new Map<string, unknown>();
+export const routerHook = {
+  addRoute: (path: string, component: unknown) => void routes.set(path, component),
+  removeRoute: (path: string) => void routes.delete(path),
+  /** The game page's patch is accepted and not run yet (§5.6: built and measured with the game-page section). */
+  addPatch(path: string, patch: unknown) {
+    if (path !== "/library/app/:appid") unsupported(`routerHook.addPatch("${path}")`)();
+    return patch;
+  },
+  removePatch: noop,
+  addGlobalComponent: unsupported("routerHook.addGlobalComponent"),
+  removeGlobalComponent: unsupported("routerHook.removeGlobalComponent"),
+};
+
+async function settled(run: () => Promise<unknown>) {
+  try {
+    return { success: true, result: await run() };
+  } catch (e) {
+    return { success: false, result: (e as Error).message };
+  }
+}
+
+/** The ServerAPI a decky-frontend-lib plugin's definePlugin callback gets. */
+export const serverAPI = {
+  callPluginMethod: (method: string, kwargs: unknown) => settled(() => broker("backend.call", { method, kwargs })),
+  fetchNoCors: (url: unknown, init?: Record<string, any>) =>
+    settled(async () => {
+      const r = await fetchNoCors(url, init);
+      return { status: r.status, body: await r.text() };
+    }),
+  toaster,
+  routerHook,
+  openFilePicker,
+  executeInTab: unsupported("executeInTab"),
+  injectCssIntoTab: unsupported("injectCssIntoTab"),
+  removeCssFromTab: unsupported("removeCssFromTab"),
+};
+
+/** Whether the plugin's Quick Access tab is open. */
+export const useQuickAccessVisible = (): boolean =>
+  useSyncExternalStore(
+    (watch: () => void) => (state.watchers.add(watch), () => state.watchers.delete(watch)),
+    () => state.quickAccess,
+  );
+
+/** SteamClient (§7.2): `steam.call`; the host answers EPERM for every method not on the plugin-callable list. */
+export const SteamClient = new Proxy({}, { get: (_, ns) => new Proxy({}, { get: (__, m) => (...args: unknown[]) => broker("steam.call", { method: `${String(ns)}.${String(m)}`, args }) }) }) as Record<
+  string,
+  Record<string, (...args: unknown[]) => Promise<any>>
+>;
+
+/**
+ * `showModal`: the element (with `closeModal`) in a second React root, opened with `ui.modal.open` on the
+ * surface the user last used and updated with modal trees. A plugin has one modal (§5.3), so it closes the first.
+ */
+export function showModal(element: unknown) {
+  const parent = state.active;
+  const after = state.modal?.close() ?? Promise.resolve();
+  const modal: Modal = { close };
+  const withClose = (e: unknown) => (isValidElement(e) ? cloneElement(e, { closeModal: close }) : e);
+  const root = mount(withClose(element), (r) => {
+    if (modal.id && !modal.closed && r.error === undefined) bridge().pushTree("modal", modal.id, r.tree);
+  }, close);
+  const opened: Promise<string | undefined> = after.then(async () => {
+    if (modal.closed) return undefined;
+    const tree = root.tree;
+    modal.id = (await broker("ui.modal.open", { ...parent, tree })).modalId as string;
+    if (root.tree !== tree) bridge().pushTree("modal", modal.id, root.tree);
+    return modal.id;
+  });
+  opened.catch((e) => {
+    console.error(e);
+    void close();
+  });
+  function close(): Promise<unknown> {
+    if (!modal.closed) {
+      modal.closed = true;
+      if (state.modal === modal) state.modal = undefined;
+      unmount(root);
+    }
+    return opened.then((id) => id && broker("ui.modal.close", { modalId: id })).catch(noop);
+  }
+  state.modal = modal;
+  return { Close: () => void close(), Update: (e: unknown) => update(root, withClose(e)) };
+}
