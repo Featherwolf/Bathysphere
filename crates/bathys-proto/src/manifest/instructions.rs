@@ -913,9 +913,7 @@ mod tests {
         } else {
             ("when a word is", ", or is `systemctl`")
         };
-        let listed: Vec<String> = spec_words(&bullet, from, end).into_iter().filter(|w| !crate::awaiting_spec(w)).collect();
-        let ours: Vec<&str> = ADMIN_WORDS.iter().copied().filter(|w| !crate::awaiting_spec(w)).collect();
-        assert_eq!(listed, ours);
+        assert_eq!(spec_words(&bullet, from, end), ADMIN_WORDS);
         let mut shells = PIPE_SHELLS.to_vec();
         shells.push("python*");
         assert_eq!(spec_words(&bullet, "contains `|` followed by", ", or contains `eval`"), shells);

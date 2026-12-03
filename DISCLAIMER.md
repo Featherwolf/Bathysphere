@@ -25,16 +25,18 @@ implementing Decky's plugin interfaces independently; no Decky code is included.
 - **Hardware controls** (TDP, GPU clocks, fan, charge limits) stay within the ranges your device's
   backends allow, and are applied only through SteamOS Manager, power-profiles-daemon or a hardware
   provider you install. Changing them can still affect stability, battery life and temperature.
-- **Root actions.** With Bathysphere's optional helper installed, a plugin can ask to run the commands
-  it declared as administrator. Each runs only after you approve that exact command with your password;
-  read it before you approve.
+- **Admin actions.** With Bathysphere's optional helper installed, a plugin can ask to run actions from
+  Bathysphere's reviewed list (such as restarting a system service) as administrator. An action runs only
+  after you approve it with an administrator password at the device; after that, the plugin, or any program
+  running as you, can run that same action again without asking, until you remove the approval in Home.
+  Read it before you approve.
 - **Plugins are written by third parties.** Each one runs in its own sandbox with only the
   permissions you approve, and catalog submissions are reviewed before they are published.
   Neither the sandbox nor the review can guarantee that a plugin is safe, correct or fit for
   your purpose. The plugin's author is responsible for the plugin.
 - **Keep backups** of anything you care about. Bathysphere never edits Steam files it did not
   create, with the exceptions `docs/spec/SPEC.md` documents (artwork and a non-Steam shortcut,
-  on request).
+  on request). An admin action you approve can change system files.
 
 ## No telemetry
 

@@ -24,11 +24,12 @@ describe their UI as data, and Bathysphere draws it wherever it is healthy on yo
 store shows how robust each plugin is: "Runs outside Steam", "Uses Steam's stable API" or
 "May pause after Steam updates".
 
-Decky plugins run with their full features as forks: their React frontends and Python backends run
-sandboxed like every plugin, with Decky's APIs provided by Bathysphere.
+Planned (SPEC Phase D): Decky plugins run as forks, their React frontends in the plugin sandbox and their
+Python backends as native CPython inside bubblewrap, Landlock and seccomp, with Decky's APIs provided by
+Bathysphere. Each fork's porting report lists what does not work yet.
 
-Bathysphere runs as your user, and plugins never run as root. An optional small helper runs only the
-commands you approved, each shown in full the first time.
+Bathysphere runs as your user, and plugins never run as root. A planned optional helper runs only
+administrator actions of reviewed kinds that an administrator approved, each shown in full the first time.
 
 ## Repository
 
