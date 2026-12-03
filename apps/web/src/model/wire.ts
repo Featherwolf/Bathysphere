@@ -9,7 +9,6 @@
  */
 import type { PluginEntry } from "../api/protocol.js";
 import { PLUGIN_STATE, ROBUSTNESS, SURFACE_KIND, SURFACE_STATUS } from "./labels.js";
-import { isSettingDef } from "./settingsForm.js";
 
 type Obj = Record<string, unknown>;
 
@@ -66,7 +65,9 @@ export function pluginEntryProblem(v: unknown): string | null {
     if (!isStr(s["status"]) || !own(SURFACE_STATUS, s["status"])) return "unknown surface status";
   }
   if (typeof v["lateReplies"] !== "number" || !Number.isFinite(v["lateReplies"])) return "`lateReplies` is not a number";
-  if (own(v, "settings") && v["settings"] !== undefined && !(Array.isArray(v["settings"]) && v["settings"].every(isSettingDef))) {
+  // Each definition names its key, type and label; one the form cannot draw (an unknown type, no
+  // default of its type) is left out of the form (settingsForm.ts), not the whole plugin.
+  if (own(v, "settings") && v["settings"] !== undefined && !(Array.isArray(v["settings"]) && v["settings"].every((d) => isObj(d) && isStr(d["key"]) && isStr(d["type"]) && isStr(d["label"])))) {
     return "`settings` has the wrong shape";
   }
   if (!optStr(v, "icon")) return "`icon` is not text";

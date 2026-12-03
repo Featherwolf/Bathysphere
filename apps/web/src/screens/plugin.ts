@@ -76,7 +76,8 @@ export function pluginScreen(app: App, route: Route): Screen {
   let lastEntry: PluginEntry | undefined;
   /**
    * `health.focusAppid` (§5.2: the game page Steam shows, else the running game), read when a
-   * game-page section is shown without an app id in the route, and again on `health.changed`.
+   * game-page section is shown and again on `health.changed`. Without an app id in the route the
+   * section opens for it; with one, the picker offers it.
    */
   let focusAppid: number | null = null;
   let focus: "unknown" | "loading" | "known" = "unknown";
@@ -259,8 +260,8 @@ export function pluginScreen(app: App, route: Route): Screen {
         : null;
     if (t.surface.kind === "gamePageSection") {
       // An app id in the route wins; without one the section follows the game in focus on the
-      // handheld (health.focusAppid), and the picker offers another.
-      if (routeAppid === null && focus === "unknown") void loadFocus();
+      // handheld (health.focusAppid), and the picker offers another (or the focused one).
+      if (focus === "unknown") void loadFocus();
       const appid = routeAppid ?? focusAppid;
       const picker = gamePicker(p, t, appid, routeAppid === null && appid !== null);
       if (appid === null) {
@@ -295,12 +296,12 @@ export function pluginScreen(app: App, route: Route): Screen {
     }
     const changed = next !== focusAppid;
     focusAppid = next;
-    if (changed && routeAppid === null && currentTab()?.surface?.kind === "gamePageSection") renderBody();
+    if (changed && currentTab()?.surface?.kind === "gamePageSection") renderBody();
     if (focusAgain) void loadFocus();
   }
 
   const unsubHealth = app.client.on("health.changed", () => {
-    if (routeAppid === null && currentTab()?.surface?.kind === "gamePageSection") void loadFocus();
+    if (currentTab()?.surface?.kind === "gamePageSection") void loadFocus();
     else focus = "unknown";
   });
 
@@ -359,7 +360,7 @@ export function pluginScreen(app: App, route: Route): Screen {
         ? h(
             "p",
             { class: "small muted" },
-            "This section belongs on a game's page. No game is in focus on your handheld right now (a game's page in Steam, or a running game), so enter the game's Steam app id (it is in the game's store address).",
+            "This section belongs on a game's page. No game is in focus on your handheld right now (a game's page in Steam, or a running game), so type its Steam app id; it is in the game's store address.",
           )
         : followsFocus
           ? h("p", { class: "small muted" }, "The game whose page Steam shows on your handheld, or else the game that is running. It follows the handheld; enter an app id to pick another game.")

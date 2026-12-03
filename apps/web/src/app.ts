@@ -203,6 +203,16 @@ export class App {
     return err;
   }
 
+  /**
+   * Drop this phone's device token and the images fetched with it (their `blob:` URLs are
+   * revoked), then reconnect unpaired (§8.5).
+   */
+  forgetDevice(): void {
+    this.tokens.clearDevice();
+    this.images.clear();
+    this.client.restart();
+  }
+
   plugin(id: string): PluginEntry | undefined {
     return this.state.get().plugins?.find((p) => p.id === id);
   }
@@ -349,9 +359,8 @@ export class App {
       if (this.route.name !== "pair") this.navigate("#/pair");
     } else if (s.kind === "unauthorized" && this.lan && this.tokens.device()) {
       // hostd no longer accepts this phone's token (revoked, expired): pair again.
-      this.tokens.clearDevice();
       this.toast({ title: "This phone needs to be paired again", body: "Its pairing was removed or has expired.", tone: "bad" });
-      this.client.restart();
+      this.forgetDevice();
     }
     if (prev.kind !== s.kind) this.shell.classList.toggle("app-pair", s.kind === "pairing" || this.route.name === "pair");
   }
