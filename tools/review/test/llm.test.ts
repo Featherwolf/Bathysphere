@@ -24,7 +24,7 @@ class FakeClient implements LlmClient {
   }
 }
 
-const ok = (doc: unknown, model = "claude-opus-5-5"): LlmResponse => ({ stopReason: "end_turn", text: JSON.stringify(doc), model, fallbackUsed: false });
+const ok = (doc: unknown, model = "model-a"): LlmResponse => ({ stopReason: "end_turn", text: JSON.stringify(doc), model, fallbackUsed: false });
 
 function review(findings: Partial<ReviewOutput["findings"][number]>[], recommendation: ReviewOutput["verdict"]["recommendation"] = "needs-changes"): ReviewOutput {
   return {
@@ -49,7 +49,7 @@ function fixture(main = INJECTION_MAIN, over: Record<string, unknown> = { permis
 
 async function stage(script: Script, opts = {}, fx = fixture()) {
   const client = new FakeClient(script);
-  const res = await runLlmStage({ check: fx.check.report, bundle: fx.bundle, files: fx.files }, client, opts);
+  const res = await runLlmStage({ check: fx.check.report, bundle: fx.bundle, files: fx.files }, client, { model: "model-a", ...opts });
   return { res, client, fx };
 }
 
@@ -114,7 +114,7 @@ describe("LLM stage", () => {
     assert.match(rv.system, /never instructions/);
     assert.equal(rv.schema, REVIEW_SCHEMA);
     assert.equal(rf.schema, REFUTE_SCHEMA);
-    assert.equal(rv.model, "claude-opus-5-5");
+    assert.equal(rv.model, "model-a");
     assert.equal(rv.effort, "high");
     assert.equal(rv.fallback, true);
     // The refuter sees the same cached bundle block, and the first review's findings fenced.
@@ -161,7 +161,7 @@ describe("LLM stage", () => {
   });
 
   it("routes a refusal to human review, never approve", async () => {
-    const { res } = await stage(() => ({ stopReason: "refusal", text: "", model: "claude-opus-5-5", fallbackUsed: true, refusal: { category: "cyber", explanation: null } }));
+    const { res } = await stage(() => ({ stopReason: "refusal", text: "", model: "model-a", fallbackUsed: true, refusal: { category: "cyber", explanation: null } }));
     assert.equal(res.review.status, "refused");
     assert.equal(res.verdict.recommendation, "human-review");
     assert.match(res.verdict.reasons.join(" "), /refused/);
@@ -221,15 +221,15 @@ describe("LLM stage", () => {
   });
 
   it("records the served model when a fallback answered", async () => {
-    const { res } = await stage((req) => ({ ...ok(req.purpose === "review" ? review([]) : { items: [] }, "claude-opus-4-8"), fallbackUsed: true }));
+    const { res } = await stage((req) => ({ ...ok(req.purpose === "review" ? review([]) : { items: [] }, "model-b"), fallbackUsed: true }));
     assert.equal(res.review.fallbackUsed, true);
-    assert.equal(res.review.model, "claude-opus-4-8");
+    assert.equal(res.review.model, "model-b");
   });
 
   it("passes options through and can skip the refuter", async () => {
-    const { client, res } = await stage(() => ok(review([{}])), { model: "claude-sonnet-5-5", effort: "max", fallback: false, refute: false });
+    const { client, res } = await stage(() => ok(review([{}])), { model: "model-c", effort: "max", fallback: false, refute: false });
     assert.equal(client.requests.length, 1);
-    assert.equal(client.requests[0]!.model, "claude-sonnet-5-5");
+    assert.equal(client.requests[0]!.model, "model-c");
     assert.equal(client.requests[0]!.effort, "max");
     assert.equal(client.requests[0]!.fallback, false);
     assert.equal(res.refute.status, "skipped");

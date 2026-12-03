@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { AnthropicLlmClient } from "./anthropic-client.js";
 import { buildBundle, type Bundle } from "./bundle.js";
 import { runCheck } from "./check.js";
-import { DEFAULT_MODEL, type Effort, type LlmClient, type LlmResult, runLlmStage } from "./llm.js";
+import { type Effort, type LlmClient, type LlmResult, runLlmStage } from "./llm.js";
 import { RecordingLlmClient, ReplayLlmClient } from "./recorded-client.js";
 import { renderReport } from "./report.js";
 import { SEV_RANK, isSeverity, type Severity } from "./types.js";
@@ -47,7 +47,7 @@ options:
   --format json|text       bundle: output format (default json)
   --max-chars <n>          bundle: size budget in characters (default 600000)
   --no-deterministic       bundle/llm: do not include deterministic findings as leads
-  --model <id>             llm/run: Claude model (default ${DEFAULT_MODEL}; env BATHYS_REVIEW_MODEL)
+  --model <id>             llm/run: the model to review with (required without --replay; env BATHYS_REVIEW_MODEL)
   --effort <level>         llm/run: low|medium|high|xhigh|max (default high)
   --max-tokens <n>         llm/run: output budget per pass (default 64000)
   --no-fallback            llm/run: do not let the API retry a refusal on its fallback model
@@ -109,7 +109,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     const write = (file: string | undefined, content: string) => { if (file) fs.writeFileSync(file, content); else io.stdout(content); };
     const failCode = () => (failOn && check.report.findings.some((f) => SEV_RANK[f.severity] >= SEV_RANK[failOn as Severity]) ? 4 : 0);
     const bundleOpts = { maxChars, includeDeterministic: !v["no-deterministic"] };
-    const llmOpts = { model: v.model ?? io.env.BATHYS_REVIEW_MODEL ?? DEFAULT_MODEL, effort, maxTokens, fallback: !v["no-fallback"], refute: !v["no-refute"] };
+    const llmOpts = { model: v.model ?? io.env.BATHYS_REVIEW_MODEL ?? "", effort, maxTokens, fallback: !v["no-fallback"], refute: !v["no-refute"] };
 
     if (cmd === "check") {
       write(v.out, JSON.stringify(check.report, null, 2) + "\n");
@@ -128,6 +128,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       return b;
     };
     const makeClient = (): LlmClient | null => {
+      if (!v.replay && !llmOpts.model) throw new UsageError("no model: pass --model or set BATHYS_REVIEW_MODEL");
       let client: LlmClient | null;
       if (v.replay) client = ReplayLlmClient.fromFile(v.replay);
       else if (io.clientFactory) client = io.clientFactory(io.env.ANTHROPIC_API_KEY);
