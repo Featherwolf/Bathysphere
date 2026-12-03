@@ -148,7 +148,15 @@ async fn sandboxed_plugin_main_flow() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(h.ctx().svc().supervisor.status(&id).state, PluginState::Stopped, "idle stop");
-    let l = logs(&h, &id).await;
+    // The state reads Stopped as soon as the stop begins; `deactivate` is answered after that.
+    let mut l = logs(&h, &id).await;
+    for _ in 0..200 {
+        if l.iter().any(|m| m == "deactivate") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        l = logs(&h, &id).await;
+    }
     assert!(l.iter().any(|m| m == &format!("closed {inst}")), "{l:?}");
     assert!(l.iter().any(|m| m == "deactivate"), "{l:?}");
     assert!(!l.iter().any(|m| m.starts_with("crash ")), "{l:?}");
