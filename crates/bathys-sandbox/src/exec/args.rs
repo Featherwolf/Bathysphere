@@ -5,6 +5,8 @@
 //! bathys-sandbox [--bwrap] [--require-landlock] [--memory-mb <n>] [--wasm <file>]
 //!                [--cwasm <file> --cwasm-sha256 <hex>] [--plugin-dir <dir>]
 //!                [--selftest escape|alloc=<n>|spin=<s> --token-fd <fd> | --media]
+//! bathys-sandbox --native [--programs] [--fsize <bytes>] [--read <path>]… [--write <path>]…
+//!                [--exec <path>]… [--selftest escape --token-fd <fd>] -- <program> [<arg>…]
 //! bathys-sandbox --precompile --wasm <file> --cache <dir> [--force]
 //! bathys-sandbox --version | --help
 //! ```
@@ -13,7 +15,7 @@
 
 use std::ffi::OsString;
 use std::os::fd::RawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::launch::{APP_WASM, MEMORY_LIMIT_RANGE, PLUGIN_MOUNT};
 
@@ -96,11 +98,33 @@ impl RunConfig {
     }
 }
 
+/// Native mode (§5.1): isolate, then `execve` `argv` with an empty environment. Always under bwrap
+/// and Landlock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeConfig {
+    /// Declared programs: process creation is allowed.
+    pub programs: bool,
+    /// `RLIMIT_FSIZE`.
+    pub fsize: Option<u64>,
+    /// Landlock: readable paths.
+    pub read: Vec<PathBuf>,
+    /// Landlock: writable paths.
+    pub write: Vec<PathBuf>,
+    /// Landlock: executable files.
+    pub exec: Vec<PathBuf>,
+    /// `--selftest escape`: the fd its token arrives on.
+    pub selftest: Option<RawFd>,
+    /// What to run, an absolute path first.
+    pub argv: Vec<OsString>,
+}
+
 /// What to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     /// Run a module in the sandbox.
     Run(RunConfig),
+    /// `--native`.
+    Native(NativeConfig),
     /// Precompile `wasm` into `cache` (outside any sandbox).
     Precompile {
         /// Module.
@@ -121,13 +145,17 @@ pub const USAGE: &str = "usage:
   bathys-sandbox [--bwrap] [--require-landlock] [--memory-mb <n>] [--wasm <file>]
                  [--cwasm <file> --cwasm-sha256 <hex>] [--plugin-dir <dir>]
                  [--selftest escape|alloc=<n>|spin=<s> --token-fd <fd> | --media]
+  bathys-sandbox --native [--programs] [--fsize <bytes>] [--read <path>]... [--write <path>]...
+                 [--exec <path>]... [--selftest escape --token-fd <fd>] -- <program> [<arg>...]
   bathys-sandbox --precompile --wasm <file> --cache <dir> [--force]
   bathys-sandbox --version | --help
 
 Runs a WebAssembly module (default /app/runtime.wasm) under wasmtime with WASI preview1,
 the package dir preopened read-only as /plugin, after applying no_new_privs, Landlock and a
 seccomp allowlist. --media runs the module (media.wasm) once per image frame read from stdin.
-Started by bathys-hostd (bathys_sandbox::spawn); not meant to be run by hand.";
+--native (under bwrap only) applies the same layers with Landlock's rules from --read, --write
+and --exec and the native allowlist, then executes <program> with an empty environment.
+Started by bathys-hostd (bathys_sandbox::spawn, spawn_backend); not meant to be run by hand.";
 
 fn abs(flag: &str, v: OsString) -> Result<PathBuf, String> {
     let p = PathBuf::from(v);
@@ -154,11 +182,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Mode, String> {
     let mut cache: Option<PathBuf> = None;
     let mut force = false;
     let mut media = false;
+    let mut native = false;
+    let mut programs = false;
+    let mut fsize: Option<u64> = None;
+    let (mut read, mut write, mut exec) = (Vec::new(), Vec::new(), Vec::new());
+    let mut argv: Vec<OsString> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
     while let Some(a) = it.next() {
         let a = a.into_string().map_err(|a| format!("unknown argument {a:?}"))?;
-        if a.starts_with("--") && seen.contains(&a) {
+        if a == "--" {
+            argv = it.by_ref().collect();
+            break;
+        }
+        if a.starts_with("--") && !matches!(a.as_str(), "--read" | "--write" | "--exec") && seen.contains(&a) {
             return Err(format!("{a} given twice"));
         }
         seen.push(a.clone());
@@ -171,6 +208,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Mode, String> {
             "--precompile" => precompile = true,
             "--media" => media = true,
             "--force" => force = true,
+            "--native" => native = true,
+            "--programs" => programs = true,
+            "--fsize" => {
+                let v = val("--fsize")?;
+                fsize = Some(v.to_str().and_then(|s| s.parse().ok()).ok_or("--fsize needs a byte count")?);
+            }
+            "--read" => read.push(abs("--read", val("--read")?)?),
+            "--write" => write.push(abs("--write", val("--write")?)?),
+            "--exec" => exec.push(abs("--exec", val("--exec")?)?),
             "--memory-mb" => {
                 let v = val("--memory-mb")?;
                 memory_mb = v
@@ -210,6 +256,28 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Mode, String> {
         }
     }
 
+    if native {
+        let only = ["--native", "--programs", "--fsize", "--read", "--write", "--exec", "--selftest", "--token-fd"];
+        if let Some(bad) = seen.iter().find(|a| a.starts_with("--") && !only.contains(&a.as_str())) {
+            return Err(format!("{bad} cannot be used with --native"));
+        }
+        if !argv.first().is_some_and(|p| Path::new(p).is_absolute()) {
+            return Err("--native needs `-- <program>` with an absolute path".into());
+        }
+        let selftest = match (selftest, token_fd) {
+            (Some(SelftestMode::Escape), Some(fd)) => Some(fd),
+            (None, None) => None,
+            (Some(SelftestMode::Escape), None) => {
+                return Err("--selftest is accepted only with a token (--token-fd)".into())
+            }
+            (None, Some(_)) => return Err("--token-fd is only valid with --selftest".into()),
+            (Some(_), _) => return Err("--native runs only the escape selftest".into()),
+        };
+        return Ok(Mode::Native(NativeConfig { programs, fsize, read, write, exec, selftest, argv }));
+    }
+    if programs || fsize.is_some() || !(read.is_empty() && write.is_empty() && exec.is_empty() && argv.is_empty()) {
+        return Err("--programs, --fsize, --read, --write, --exec and -- are only valid with --native".into());
+    }
     if precompile {
         let only = ["--precompile", "--wasm", "--cache", "--force"];
         if let Some(bad) = seen.iter().find(|a| a.starts_with("--") && !only.contains(&a.as_str())) {
@@ -325,6 +393,59 @@ mod tests {
         assert!(c.media);
         assert!(p(&["--cache", "/c"]).is_err());
         assert!(p(&["--wasm"]).unwrap_err().contains("needs a value"));
+    }
+
+    #[test]
+    fn native_mode() {
+        let Mode::Native(c) = p(&[
+            "--native",
+            "--programs",
+            "--fsize",
+            "52428800",
+            "--read",
+            "/app",
+            "--read",
+            "/dev",
+            "--write",
+            "/tmp",
+            "--exec",
+            "/usr/bin/python3.12",
+            "--",
+            "/usr/bin/python3.12",
+            "-I",
+            "--read",
+        ])
+        .unwrap() else {
+            panic!()
+        };
+        assert!(c.programs && c.selftest.is_none());
+        assert_eq!(c.fsize, Some(50 << 20));
+        assert_eq!(c.read, [PathBuf::from("/app"), PathBuf::from("/dev")]);
+        assert_eq!((c.write.len(), c.exec.len()), (1, 1));
+        assert_eq!(
+            c.argv,
+            ["/usr/bin/python3.12", "-I", "--read"].map(OsString::from),
+            "everything after -- is the program's"
+        );
+        let Mode::Native(c) =
+            p(&["--native", "--selftest", "escape", "--token-fd", "5", "--", "/usr/bin/python3"]).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(c.selftest, Some(5));
+        assert!(p(&["--native"]).unwrap_err().contains("absolute path"));
+        assert!(p(&["--native", "--", "python3"]).unwrap_err().contains("absolute path"));
+        assert!(p(&["--native", "--wasm", "/r.wasm", "--", "/p"]).unwrap_err().contains("--wasm cannot"));
+        assert!(p(&["--native", "--bwrap", "--", "/p"]).unwrap_err().contains("--bwrap cannot"));
+        assert!(p(&["--native", "--selftest", "alloc=1", "--token-fd", "3", "--", "/p"])
+            .unwrap_err()
+            .contains("escape"));
+        assert!(p(&["--native", "--selftest", "escape", "--", "/p"]).unwrap_err().contains("token"));
+        assert!(p(&["--native", "--fsize", "-1", "--", "/p"]).is_err());
+        assert!(p(&["--native", "--read", "rel", "--", "/p"]).is_err());
+        assert!(p(&["--read", "/app"]).unwrap_err().contains("only valid with --native"));
+        assert!(p(&["--", "/p"]).unwrap_err().contains("only valid with --native"));
+        assert!(p(&["--native", "--programs", "--programs", "--", "/p"]).unwrap_err().contains("twice"));
     }
 
     #[test]

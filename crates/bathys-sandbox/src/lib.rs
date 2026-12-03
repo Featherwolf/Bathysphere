@@ -36,6 +36,7 @@ pub mod cache;
 pub mod cpu;
 pub mod elf;
 pub mod launch;
+pub mod native;
 pub mod probe;
 pub mod report;
 pub mod selftest;
@@ -54,6 +55,7 @@ pub use launch::{
     SandboxKind, SandboxProcess, SandboxSpec, ScopeRunner, SpawnError, SpawnOptions, SystemdRun, CGROUP_HEADROOM_MB,
     DEFAULT_MEMORY_LIMIT_MB, MEDIA_MEMORY_LIMIT_MB, MEMORY_LIMIT_RANGE,
 };
+pub use native::{run_backend_selftest, spawn_backend, BackendSpec};
 pub use probe::{check_bwrap, HostProbe};
 pub use report::{
     parse_stderr_line, IsolationLine, IsolationReport, SandboxExit, StderrLine, TrapKind, EXIT_INTERNAL,

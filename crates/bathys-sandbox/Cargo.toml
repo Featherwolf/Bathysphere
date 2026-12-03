@@ -46,5 +46,7 @@ wat = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# The native tests decode a backend's lines as hostd does (tests/support/native.rs).
+bathys-proto = { path = "../bathys-proto" }
 # Assembles the hostile probe modules of tests/hostile_wasi.rs.
 wat = "1"

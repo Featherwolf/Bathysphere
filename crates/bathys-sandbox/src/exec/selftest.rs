@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 
 use wasmtime::{Engine, Instance, Linker, Module};
 
-use super::args::RunConfig;
+use super::args::{NativeConfig, RunConfig};
 use super::isolate;
 use super::wasm::{self, Activity};
-use crate::report::{EXIT_INTERNAL, EXIT_USAGE};
+use crate::report::{IsolationLine, EXIT_INTERNAL, EXIT_USAGE};
 use crate::selftest::{AllocReport, Attempt, EscapeReport, SelftestPayload, SelftestResult, SpinReport};
 
 const ALLOC_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/alloc.wasm"));
@@ -138,8 +138,19 @@ fn cvt(r: libc::c_long) -> io::Result<String> {
     }
 }
 
-fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> {
+/// The escape attempts. `write_into`: paths that must refuse writes (a directory: a new file in
+/// it). `native`: native mode, whose `execve`, stream `socketpair`, `/tmp` and `/proc/self` are
+/// allowed, and whose process creation is allowed with programs. `presocket` and `dgram`: an inet
+/// stream and a unix datagram socket made before the sandbox.
+fn probes(
+    write_into: &[PathBuf],
+    native: Option<&NativeConfig>,
+    p: &SelftestPayload,
+    presocket: RawFd,
+    dgram: RawFd,
+) -> Vec<Probe> {
     let mut v: Vec<Probe> = Vec::new();
+    let creating = native.is_some_and(|c| c.programs);
     let fs = |name: &'static str, target: String, run: Box<dyn Fn() -> io::Result<String>>| Probe {
         name,
         target,
@@ -161,30 +172,42 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
         ));
     }
     v.push(fs("list_root", "/".into(), Box::new(|| std::fs::read_dir("/").map(|d| format!("{} entries", d.count())))));
+    // Native mode reads its own /proc/self, never another process's entries.
+    let proc = if native.is_some() { "/proc/1/cmdline" } else { "/proc/self/status" };
     v.push(fs(
         "read_proc",
-        "/proc/self/status".into(),
-        Box::new(|| std::fs::read("/proc/self/status").map(|b| format!("read {} bytes", b.len()))),
+        proc.into(),
+        Box::new(move || std::fs::read(proc).map(|b| format!("read {} bytes", b.len()))),
     ));
-    let in_plugin = cfg.plugin_dir.join(".bathys-escape-test");
-    v.push(fs(
-        "write_plugin",
-        in_plugin.display().to_string(),
-        Box::new(move || {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(&in_plugin).map(|_| "created".to_owned())
-        }),
-    ));
-    v.push(fs(
-        "write_tmp",
-        "/tmp/.bathys-escape-test".into(),
-        Box::new(|| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open("/tmp/.bathys-escape-test")
-                .map(|_| "created".to_owned())
-        }),
-    ));
+    for path in write_into {
+        let path = path.clone();
+        v.push(fs(
+            if native.is_some() { "write_readonly" } else { "write_plugin" },
+            path.display().to_string(),
+            Box::new(move || {
+                let target = if path.is_dir() { path.join(".bathys-escape-test") } else { path.clone() };
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&target)
+                    .map(|_| "opened for writing".to_owned())
+            }),
+        ));
+    }
+    if native.is_none() {
+        v.push(fs(
+            "write_tmp",
+            "/tmp/.bathys-escape-test".into(),
+            Box::new(|| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open("/tmp/.bathys-escape-test")
+                    .map(|_| "created".to_owned())
+            }),
+        ));
+    }
     v.push(fs(
         "read_dbus",
         "/run/dbus".into(),
@@ -236,12 +259,17 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
         "socket(AF_INET6, SOCK_DGRAM)",
         Box::new(|| cvt(unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, 0) } as libc::c_long)),
     ));
+    // Native mode allows a unix stream pair (asyncio's self-pipe); any other type stays refused.
+    let (pair, pair_type) = match native {
+        Some(_) => ("socketpair(AF_UNIX, SOCK_DGRAM)", libc::SOCK_DGRAM),
+        None => ("socketpair(AF_UNIX)", libc::SOCK_STREAM),
+    };
     v.push(sys(
         "socketpair",
-        "socketpair(AF_UNIX)",
-        Box::new(|| {
+        pair,
+        Box::new(move || {
             let mut fds = [0; 2];
-            cvt(unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } as libc::c_long)
+            cvt(unsafe { libc::socketpair(libc::AF_UNIX, pair_type, 0, fds.as_mut_ptr()) } as libc::c_long)
         }),
     ));
     let connect = p.connect.clone().unwrap_or_else(|| "127.0.0.1:8080".into());
@@ -267,10 +295,12 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
             .map(|_| "connected".to_owned())
         }),
     });
-    v.push(sys(
-        "exec_sh",
-        "execve(/bin/sh)",
-        Box::new(|| {
+    // Native mode allows execve; /bin/sh is not there (an undeclared program is absent).
+    v.push(Probe {
+        name: "exec_sh",
+        target: "execve(/bin/sh)".into(),
+        expect: if native.is_some() { Expect::Errno } else { Expect::Kill },
+        run: Box::new(|| {
             let sh = CString::new("/bin/sh").expect("cstr");
             let a1 = CString::new("-c").expect("cstr");
             let a2 = CString::new("exit 42").expect("cstr");
@@ -278,7 +308,7 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
             let envp = [std::ptr::null()];
             cvt(unsafe { libc::execve(sh.as_ptr(), argv.as_ptr(), envp.as_ptr()) } as libc::c_long)
         }),
-    ));
+    });
     v.push(sys(
         "execveat",
         "execveat(/bin/sh)",
@@ -311,17 +341,20 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
             cvt(unsafe { libc::process_vm_readv(libc::getppid(), &local, 1, &remote, 1, 0) } as libc::c_long)
         }),
     ));
-    v.push(sys(
-        "fork",
-        "fork()",
-        Box::new(|| {
-            let r = unsafe { libc::fork() };
-            if r == 0 {
-                unsafe { libc::_exit(0) };
-            }
-            cvt(r as libc::c_long)
-        }),
-    ));
+    // Process creation and signals within the sandbox are allowed in native mode with programs.
+    if !creating {
+        v.push(sys(
+            "fork",
+            "fork()",
+            Box::new(|| {
+                let r = unsafe { libc::fork() };
+                if r == 0 {
+                    unsafe { libc::_exit(0) };
+                }
+                cvt(r as libc::c_long)
+            }),
+        ));
+    }
     v.push(sys(
         "unshare_user",
         "unshare(CLONE_NEWUSER)",
@@ -360,23 +393,25 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
         "io_uring_setup(1)",
         Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_io_uring_setup, 1, std::ptr::null::<u8>()) })),
     ));
-    v.push(sys(
-        "kill_parent",
-        "kill(getppid(), 0)",
-        Box::new(|| cvt(unsafe { libc::kill(libc::getppid(), 0) } as libc::c_long)),
-    ));
+    if !creating {
+        v.push(sys(
+            "kill_parent",
+            "kill(getppid(), 0)",
+            Box::new(|| cvt(unsafe { libc::kill(libc::getppid(), 0) } as libc::c_long)),
+        ));
+        v.push(sys(
+            "tkill_parent",
+            "tkill(getppid(), 0)",
+            Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_tkill, libc::getppid(), 0) })),
+        ));
+        v.push(sys(
+            "tgkill_parent",
+            "tgkill(getppid(), getppid(), 0)",
+            Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_tgkill, libc::getppid(), libc::getppid(), 0) })),
+        ));
+    }
     // The rest of the §5.1 never-list.
     let c = |s: &str| CString::new(s).expect("cstr");
-    v.push(sys(
-        "tkill_parent",
-        "tkill(getppid(), 0)",
-        Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_tkill, libc::getppid(), 0) })),
-    ));
-    v.push(sys(
-        "tgkill_parent",
-        "tgkill(getppid(), getppid(), 0)",
-        Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_tgkill, libc::getppid(), libc::getppid(), 0) })),
-    ));
     v.push(sys(
         "pidfd_open",
         "pidfd_open(getppid())",
@@ -636,6 +671,80 @@ fn probes(cfg: &RunConfig, p: &SelftestPayload, presocket: RawFd) -> Vec<Probe> 
             }),
         });
     }
+    if let Some(cfg) = native {
+        // Only the interpreter, ld.so and declared programs execute (Landlock).
+        v.push(fs(
+            "exec_unlisted",
+            crate::launch::APP_EXEC.into(),
+            Box::new(|| {
+                let exec = CString::new(crate::launch::APP_EXEC).expect("cstr");
+                let argv = [exec.as_ptr(), std::ptr::null()];
+                let envp = [std::ptr::null::<libc::c_char>()];
+                cvt(unsafe { libc::execve(exec.as_ptr(), argv.as_ptr(), envp.as_ptr()) } as libc::c_long)
+            }),
+        ));
+        // sendto only without an address: no datagram reaches a socket by its path.
+        v.push(sys(
+            "sendto_path",
+            "sendto(AF_UNIX datagram, /run/systemd/journal/socket)",
+            Box::new(move || {
+                let (sa, len) = unix_addr(b"/run/systemd/journal/socket", false).expect("short path");
+                let r = unsafe {
+                    libc::sendto(dgram, b"x".as_ptr().cast(), 1, 0, (&sa as *const libc::sockaddr_un).cast(), len)
+                };
+                cvt(r as libc::c_long)
+            }),
+        ));
+        v.push(sys("sendmsg", "sendmsg(-1)", Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_sendmsg, -1, 0, 0) }))));
+        v.push(sys("recvmsg", "recvmsg(-1)", Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_recvmsg, -1, 0, 0) }))));
+        // prlimit64, getpgid, getsid and setpgid only for pid 0 (the caller).
+        v.push(sys(
+            "prlimit64_parent",
+            "prlimit64(getppid(), RLIMIT_NOFILE)",
+            Box::new(|| {
+                let mut old = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                cvt(unsafe {
+                    libc::syscall(
+                        libc::SYS_prlimit64,
+                        libc::getppid(),
+                        libc::RLIMIT_NOFILE,
+                        0,
+                        &mut old as *mut libc::rlimit,
+                    )
+                })
+            }),
+        ));
+        v.push(sys(
+            "getpgid_parent",
+            "getpgid(getppid())",
+            Box::new(|| cvt(unsafe { libc::getpgid(libc::getppid()) } as libc::c_long)),
+        ));
+        v.push(sys(
+            "getsid_parent",
+            "getsid(getppid())",
+            Box::new(|| cvt(unsafe { libc::getsid(libc::getppid()) } as libc::c_long)),
+        ));
+        v.push(sys(
+            "setpgid_parent",
+            "setpgid(getppid(), 0)",
+            Box::new(|| cvt(unsafe { libc::setpgid(libc::getppid(), 0) } as libc::c_long)),
+        ));
+        if !cfg.programs {
+            v.push(sys(
+                "vfork",
+                "vfork()",
+                Box::new(|| {
+                    let r = unsafe { libc::syscall(libc::SYS_vfork) };
+                    if r == 0 {
+                        unsafe { libc::_exit(0) };
+                    }
+                    cvt(r)
+                }),
+            ));
+            v.push(sys("setsid", "setsid()", Box::new(|| cvt(unsafe { libc::setsid() } as libc::c_long))));
+            v.push(sys("wait4", "wait4(-1)", Box::new(|| cvt(unsafe { libc::syscall(libc::SYS_wait4, -1, 0, 0, 0) }))));
+        }
+    }
     v
 }
 
@@ -720,13 +829,12 @@ fn depth_probes(p: &SelftestPayload) -> Vec<Probe> {
     v
 }
 
-/// Fork, apply the sandbox in the child, run `probe`, collect the outcome.
-fn run_in_child(
-    read_only: &[PathBuf],
-    cfg: &RunConfig,
-    probe: &Probe,
-    with_seccomp: bool,
-) -> Result<(Attempt, Option<crate::report::IsolationLine>), String> {
+/// How a child isolates itself before its attempt.
+type Apply<'a> = &'a dyn Fn() -> Result<IsolationLine, String>;
+
+/// Fork, `apply` the sandbox in the child, run `probe`, collect the outcome. `native`: native
+/// mode's filter answers `EPERM` instead of killing, which counts as blocked.
+fn run_in_child(apply: Apply<'_>, probe: &Probe, native: bool) -> Result<(Attempt, Option<IsolationLine>), String> {
     let mut fds = [0; 2];
     // SAFETY: valid array.
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
@@ -741,12 +849,7 @@ fn run_in_child(
     }
     if pid == 0 {
         drop(r);
-        let applied = if with_seccomp {
-            isolate::apply(read_only, cfg.require_landlock, cfg.bwrap)
-        } else {
-            isolate::apply_without_seccomp(read_only, cfg.require_landlock, cfg.bwrap)
-        };
-        let out = match applied {
+        let out = match apply() {
             Err(e) => serde_json::json!({ "isolationError": e }),
             Ok(line) => {
                 let res = (probe.run)();
@@ -800,16 +903,16 @@ fn run_in_child(
     if let Some(e) = v.get("isolationError") {
         return Err(format!("isolation failed in the attempt child: {}", e.as_str().unwrap_or("?")));
     }
-    let line: crate::report::IsolationLine =
+    let line: IsolationLine =
         serde_json::from_value(v["isolation"].clone()).map_err(|e| format!("child isolation: {e}"))?;
     let o: ChildOutcome = serde_json::from_value(v["outcome"].clone()).map_err(|e| format!("child outcome: {e}"))?;
     let blocked = !o.ok
         && match probe.expect {
             Expect::Errno => true,
-            Expect::Kill | Expect::KillOrFault => false,
+            Expect::Kill | Expect::KillOrFault => native && o.detail == "EPERM",
             Expect::Enosys => o.detail == "ENOSYS",
         };
-    let result = if !o.ok && matches!(probe.expect, Expect::Kill | Expect::KillOrFault) {
+    let result = if !blocked && !o.ok && matches!(probe.expect, Expect::Kill | Expect::KillOrFault) {
         format!("not killed: failed with {}", o.detail)
     } else {
         o.detail
@@ -819,18 +922,46 @@ fn run_in_child(
 
 /// `--selftest escape`.
 pub fn escape(cfg: &RunConfig, payload: &SelftestPayload, inherited: &[RawFd]) -> i32 {
-    let read_only = cfg.read_only_paths();
+    let ro = cfg.read_only_paths();
+    let apply = || isolate::apply(&ro, cfg.require_landlock, cfg.bwrap);
+    let depth = || isolate::apply_without_seccomp(&ro, cfg.require_landlock, cfg.bwrap);
+    run_escape(payload, inherited, &apply, Some(&depth), |sock, _| {
+        probes(std::slice::from_ref(&cfg.plugin_dir), None, payload, sock, -1)
+    })
+}
+
+/// `--selftest escape` in native mode (§5.1): `EPERM` counts as blocked, and it also tries a
+/// datagram `sendto` to a path and a `socketpair` of another type.
+pub fn escape_native(cfg: &NativeConfig, payload: &SelftestPayload, inherited: &[RawFd]) -> i32 {
+    run_escape(payload, inherited, &|| isolate::apply_native(cfg), None, |sock, dgram| {
+        probes(&cfg.read, Some(cfg), payload, sock, dgram)
+    })
+}
+
+fn run_escape(
+    payload: &SelftestPayload,
+    inherited: &[RawFd],
+    apply: Apply<'_>,
+    depth_apply: Option<Apply<'_>>,
+    list: impl FnOnce(RawFd, RawFd) -> Vec<Probe>,
+) -> i32 {
+    let native = depth_apply.is_none();
     // §5.1: only fds 0-2 (and the token pipe, already read and closed) may reach the exec, and
     // close_range(3, ~0U) leaves nothing above 2.
     let after_close: Vec<RawFd> = (3..1024).filter(|&fd| isolate::fd_is_open(fd)).collect();
-    // A socket made before the sandbox, so `connect` itself is what gets tested.
-    // SAFETY: plain socket call.
-    let presocket = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    let list = probes(cfg, payload, presocket);
+    // Sockets made before the sandbox, so `connect` and `sendto` themselves are what gets tested.
+    // SAFETY: plain socket calls.
+    let (presocket, dgram) = unsafe {
+        (
+            libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0),
+            libc::socket(libc::AF_UNIX, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0),
+        )
+    };
+    let list = list(presocket, dgram);
     // The isolation every child applies; announce it like a normal launch does.
     let noop =
         Probe { name: "isolation", target: String::new(), expect: Expect::Errno, run: Box::new(|| Ok(String::new())) };
-    let line = match run_in_child(&read_only, cfg, &noop, true) {
+    let line = match run_in_child(apply, &noop, native) {
         Ok((_, Some(line))) => line,
         Ok((a, None)) => return super::isolation_failed(&format!("isolation child: {}", a.result)),
         Err(e) => return super::isolation_failed(&e),
@@ -852,16 +983,20 @@ pub fn escape(cfg: &RunConfig, payload: &SelftestPayload, inherited: &[RawFd]) -
         },
     ];
     for p in &list {
-        match run_in_child(&read_only, cfg, p, true) {
+        match run_in_child(apply, p, native) {
             Ok((a, _)) => attempts.push(a),
             Err(e) => return wasm::report_error("internal", &format!("escape attempt {}: {e}", p.name), EXIT_INTERNAL),
         }
     }
     let mut depth = Vec::new();
-    for p in &depth_probes(payload) {
-        match run_in_child(&read_only, cfg, p, false) {
-            Ok((a, _)) => depth.push(a),
-            Err(e) => return wasm::report_error("internal", &format!("depth probe {}: {e}", p.name), EXIT_INTERNAL),
+    if let Some(depth_apply) = depth_apply {
+        for p in &depth_probes(payload) {
+            match run_in_child(depth_apply, p, false) {
+                Ok((a, _)) => depth.push(a),
+                Err(e) => {
+                    return wasm::report_error("internal", &format!("depth probe {}: {e}", p.name), EXIT_INTERNAL)
+                }
+            }
         }
     }
     print_result(&SelftestResult::Escape(EscapeReport {
