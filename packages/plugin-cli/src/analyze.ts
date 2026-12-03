@@ -195,7 +195,7 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   if (!project.entry) {
     diags.push({ severity: "error", code: "build.no-entry", message: 'no entry module: create src/main.tsx (or src/main.ts, main.jsx, main.js) or set "bathysphere": {"entry": "…"} in package.json' });
   } else if (opts.bundle !== false) {
-    bundled = await bundle({ entry: project.entry, root: project.root, main, mapDir: project.workDir });
+    bundled = await bundle({ entry: project.entry, root: project.root, main, mapDir: project.workDir, ...(project.decky ? { decky: true } : {}) });
     out.bundle = bundled;
     diags.push(...bundled.diagnostics);
     if (bundled.code) files.set(main, bundled.code);
