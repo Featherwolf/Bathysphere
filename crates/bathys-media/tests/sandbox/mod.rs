@@ -58,6 +58,12 @@ pub fn cache_dir() -> PathBuf {
     d
 }
 
+/// `BATHYS_TEST_REQUIRE_SANDBOX=1` (CI sets it): an isolation mode this machine cannot run fails
+/// the test instead of being skipped, so CI cannot pass without running both.
+pub fn sandbox_required() -> bool {
+    std::env::var_os("BATHYS_TEST_REQUIRE_SANDBOX").is_some_and(|v| v == "1")
+}
+
 /// The isolation modes this machine supports (Full needs bwrap and user namespaces; NoBwrap
 /// needs Landlock).
 pub fn modes() -> Vec<Isolation> {
@@ -66,11 +72,18 @@ pub fn modes() -> Vec<Isolation> {
         let mut v = Vec::new();
         match probe::find_in_path("bwrap").map(|b| probe::check_bwrap(&b, &exec())) {
             Some(Ok(())) => v.push(Isolation::Full),
-            other => eprintln!("skipping Full isolation: {other:?}"),
+            other => {
+                assert!(
+                    !sandbox_required(),
+                    "Full isolation cannot run here ({other:?}) and BATHYS_TEST_REQUIRE_SANDBOX=1"
+                );
+                eprintln!("skipping Full isolation: {other:?}");
+            }
         }
         if probe::probe().landlock_abi.is_some() {
             v.push(Isolation::NoBwrap);
         } else {
+            assert!(!sandbox_required(), "no Landlock (NoBwrap cannot run) and BATHYS_TEST_REQUIRE_SANDBOX=1");
             eprintln!("skipping NoBwrap: no Landlock");
         }
         assert!(!v.is_empty(), "neither bwrap nor Landlock works here");

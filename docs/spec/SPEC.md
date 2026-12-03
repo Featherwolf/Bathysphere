@@ -2229,7 +2229,8 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   --workspace --all-targets -D warnings`, `cargo test --workspace`, `npm test --workspaces`, `node
   examples/scripts/check.mjs`, `python3 -m pytest tools`, and the tests of the two separate Cargo workspaces
   (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium tests fail instead of skipping
-  (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
+  (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and so do the sandbox tests when bwrap, Landlock or strace cannot run
+  (`BATHYS_TEST_REQUIRE_SANDBOX=1`); the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
   libxkbcommon-x11.
 - End-to-end (`tests/e2e/`): build runtime.wasm, start hostd with `BATHYS_HOME=tmp`, create a local TUF catalog with
   `bathys-catalog`, install an example plugin from it and one as a developer-mode local package, open its panel over the API,

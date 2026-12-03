@@ -203,7 +203,8 @@ BATHYS_SANDBOX_EXEC=$PWD/target/x86_64-unknown-linux-musl/release/bathys-sandbox
 ```
 
 `BATHYS_SANDBOX_EXEC` and `BATHYS_MEDIA_WASM` override the exec and module paths. The worker tests
-need bwrap (Full) and/or Landlock (NoBwrap) and run every case in each available mode. They use no
+need bwrap (Full) and/or Landlock (NoBwrap) and run every case in each available mode; with
+`BATHYS_TEST_REQUIRE_SANDBOX=1`, as in CI, a mode that cannot run fails them. They use no
 cgroup scope (`NoScope`), because CI containers have no user systemd.
 
 | Suite | What it covers |

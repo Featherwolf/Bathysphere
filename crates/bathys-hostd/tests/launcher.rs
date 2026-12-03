@@ -85,6 +85,10 @@ async fn sandboxed_runtime_handshake() {
         Ok(p) => p,
         // Fail closed is the right answer on a machine without bwrap or Landlock; say so.
         Err(bathys_hostd::launcher::LaunchError::Unavailable(why)) => {
+            assert!(
+                !harness::sandbox_required(),
+                "no sandbox isolation here ({why}) and BATHYS_TEST_REQUIRE_SANDBOX=1"
+            );
             eprintln!("SKIP: no sandbox isolation on this machine: {why}");
             return;
         }

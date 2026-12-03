@@ -89,6 +89,11 @@ async fn warm_up(h: &Harness, id: &PluginId) -> bool {
     match r {
         Ok(()) => true,
         Err(e) if e.code == ErrorCode::Enotsup => {
+            assert!(
+                !harness::sandbox_required(),
+                "no sandbox isolation here ({}) and BATHYS_TEST_REQUIRE_SANDBOX=1",
+                e.message
+            );
             eprintln!("SKIP: no sandbox isolation on this machine: {}", e.message);
             false
         }
@@ -101,6 +106,11 @@ async fn open(c: &mut Client, id: &PluginId) -> Option<(u64, Value)> {
     match c.request("surface.open", json!({"plugin": id, "surface": "panel", "id": "main", "ctx": {}})).await {
         Ok(v) => Some((v["inst"].as_u64().unwrap(), v["tree"].clone())),
         Err(e) if e.code == ErrorCode::Enotsup => {
+            assert!(
+                !harness::sandbox_required(),
+                "no sandbox isolation here ({}) and BATHYS_TEST_REQUIRE_SANDBOX=1",
+                e.message
+            );
             eprintln!("SKIP: no sandbox isolation on this machine: {}", e.message);
             None
         }

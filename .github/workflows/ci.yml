@@ -15,7 +15,9 @@
 #        and the media, doctor and hostd media tests load media.wasm from target/
 #     4. cargo fmt --check, cargo clippy -D warnings, cargo test --workspace
 #     5. npm test --workspaces, node examples/scripts/check.mjs
-#   The Chromium tests of hostd fail instead of skipping (BATHYS_TEST_REQUIRE_CHROMIUM=1).
+#   The Chromium tests of hostd fail instead of skipping (BATHYS_TEST_REQUIRE_CHROMIUM=1), and so
+#   do the sandbox, media worker and hostd sandbox tests when bwrap (Full isolation), Landlock
+#   (NoBwrap) or strace cannot run (BATHYS_TEST_REQUIRE_SANDBOX=1).
 # - job "python": pytest over tools/ (compat-ci, device-probe).
 # - job "hw-conformance": tools/hw-conformance, its own Cargo workspace (MIT).
 # - job "plugin-validator": packages/plugin-cli/wasm, the manifest validator `bathys-plugin
@@ -55,6 +57,7 @@ jobs:
     timeout-minutes: 180
     env:
       BATHYS_TEST_REQUIRE_CHROMIUM: "1"
+      BATHYS_TEST_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -74,13 +77,13 @@ jobs:
           # pkg-config, libudev-dev: bathys-overlay (gilrs). clang, llvm (llvm-ar-18), lld
           # (wasm-ld), wasi-libc, libclang-rt-18-dev-wasm32: QuickJS and libwebp in the wasm
           # modules (.cargo/config.toml). musl-tools: ring and AWS-LC in the static musl builds.
-          # bubblewrap: the sandbox's Full isolation. dbus: the tests' private buses. xvfb,
-          # xdotool, x11-apps (xwd), x11-utils (xprop), imagemagick (convert) and Mesa:
-          # bathys-overlay's Xvfb tests.
+          # bubblewrap: the sandbox's Full isolation. strace: the sandbox's launch-order test.
+          # dbus: the tests' private buses. xvfb, xdotool, x11-apps (xwd), x11-utils (xprop),
+          # imagemagick (convert) and Mesa: bathys-overlay's Xvfb tests.
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             pkg-config libudev-dev clang llvm lld wasi-libc libclang-rt-18-dev-wasm32 musl-tools \
-            bubblewrap dbus xvfb xdotool x11-apps x11-utils imagemagick \
+            bubblewrap strace dbus xvfb xdotool x11-apps x11-utils imagemagick \
             libgl1-mesa-dri libglx-mesa0 libegl1 libxkbcommon-x11-0
           # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, which bwrap needs for
           # the sandbox (SteamOS allows them).
