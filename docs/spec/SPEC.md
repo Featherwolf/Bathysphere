@@ -726,10 +726,10 @@ what Bathysphere still prevents. Each line has a "What does this mean?" link to 
 and the web UI show the entry's text, and the CLI prints its anchor. `docs/consent-faq.md`, one section per entry
 with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
 stale), ships with the docs and goes on the website when it is live. Until host API 1.2.0, §4's v1.1 wording
-stays. **Open (owner)**: whether the run-time confirms (§5.3 openUrl sheet, §4 hardware confirms and debug-port
-notice) move to the catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then
-“{plugin} can:” and one line per permission, each starting with a verb; an approval (§12) and the import
-offer (§5.5) show their own lines. Draft lines (`{…}` are the values):
+stays. The run-time confirms (§5.3 openUrl sheet, §4 hardware confirms, the debug-port notice) come from the
+catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then
+“{plugin} can:” and one line per permission, each starting with a verb; an approval (§12), the import
+offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…}` are the values):
 
 | id | Line |
 |---|---|
@@ -805,6 +805,9 @@ offer (§5.5) show their own lines. Draft lines (`{…}` are the values):
 | `approval.password` | Enter an admin password to allow it |
 | `approval.no-password` | Set a password first (passwd in Desktop Mode) |
 | `import.decky` | Import your settings from the Decky plugin {name} |
+| `confirm.openUrl` | Open this web page? {url} |
+| `confirm.hardware` | Allow this change now? {change} |
+| `notice.debugPort` | Lets programs on this device control Steam |
 
 ## 5. Sandbox, runtime and broker
 
@@ -893,8 +896,7 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
   `no_new_privs`, every capability dropped, Landlock, then seccomp) and `execve`s the pinned interpreter with an
   empty environment; no wasm runs. A backend starts only with Full isolation, Landlock and its scope; otherwise
   hostd does not start it, and health and Home say what is missing ("Python backends need bubblewrap", "… need
-  Landlock", "no cgroup limits: Python backends off"). **Open (owner)**: allowing Full without Landlock, with the
-  narrow binds and the bridge's filter as the only limits on what runs. Everything above holds except:
+  Landlock", "no cgroup limits: Python backends off"). Everything above holds except:
   - Binds: read-only the interpreter, its stdlib and the library closure of the interpreter and of each declared
     program, `/app/decky` (the bridge), the package at Decky's path, the declared `homeRead` and `systemRead`
     files at their real places, a made-up `/etc` (the `passwd` line `<user>:x:<uid>:<gid>::/home/<user>:/bin/sh`,
@@ -1565,8 +1567,9 @@ sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event
     `backend.call` (§5.5); `addEventListener` and `removeEventListener` → its events;
   - `toaster.toast` → `toasts.show`; `fetchNoCors` → `net.fetch`; `Navigation.NavigateToExternalWeb` →
     `ui.openUrl`; `Navigation.Navigate` to a declared route → that route (§7.3), only within 2 s of a user
-    activation of the plugin (§5.3); other `Navigation` targets do nothing (**Open (owner)**: game pages could use
-    `steam://nav/…` at L0);
+    activation of the plugin (§5.3); `Navigation.Navigate` to a Steam page on the reviewed list (a game's page, its
+    store page, the library, the store, the settings pages) opens it at L0 (`steam://nav/…`) without more consent;
+    other targets do nothing;
     `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
   - `definePlugin`'s `content` is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
@@ -1576,7 +1579,7 @@ sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event
     context-menu patch → a `contributes.libraryContextMenu` entry, which the porting report asks for;
   - `SteamClient` and the §7 stores → `steam.call` and `steam.store.get`, only for entries of the
     plugin-callable list (§7.2), reviewed `Register*` callbacks included; any other name throws `EPERM`.
-    **Open (owner)**: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
+    Decided by phase 3's measurements on the corpus: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
     them (10 calls/s, 2 in flight): a blocking `steam.call` in the runtime, or snapshots the stand-in keeps fresh
     (to be measured on the corpus);
   - genuine incompatibilities (RULES.md rules 2 and 10), named by the porting report: other route patches,
@@ -2659,8 +2662,8 @@ pinned CPython (§5.5), inside the §5.1 sandboxes with the device's scope limit
 panels of the corpus below: `tests/budgets/panels.json`, pinned with the corpus commit, names the 8 running plugins
 with the largest first panel trees (by node count) and 8 more drawn with a fixed seed from the other running
 plugins. A budget takes 50 samples after 5 warm-ups (cold start 10 after 2; events at least 200 ms apart),
-and its test fails when a value is over the limit. A Phase D device kit runs the same set on the device
-(**Open (owner)**: kit v2 or a new kit).
+and its test fails when a value is over the limit. A Phase D device kit runs the same set on an ONEXPLAYER 3
+(CachyOS) and a Steam Deck (SteamOS).
 
 | Budget | From → to | Limit |
 |---|---|---|
@@ -2670,8 +2673,8 @@ and its test fails when a value is over the limit. A Phase D device kit runs the
 | Re-render | hostd receives a `ui.event` whose handler changes state → delivers the next tree | p95 ≤ 50 ms |
 | Idle memory | summed PSS of the plugin's processes (sandboxes, bwrap, interpreter), 3 s after its first tree with one surface open | ≤ 40 MiB |
 
-Panel open and cold start hold for every sample. **Open (owner)**: whether panel open includes the renderer
-drawing the tree. Budgets for `steam.call` and the L3 points are measured first, then set with the owner.
+Panel open and cold start hold for every sample. In CI, panel open ends when hostd sends the first tree; on the
+device kit, when the renderer has drawn it. Budgets for `steam.call` and the L3 points are measured first, then set with the owner.
 
 Compatibility (RULES.md rule 12): `tools/decky-compat` takes every plugin of Decky's plugin database at a pinned
 commit, makes a fork of it that adds only the generated manifest (§9.3), runs it in the sandbox and smoke-tests
@@ -2957,7 +2960,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   password cannot approve: the prompt shows `approval.no-password`. "Don't allow" answers `actions.run` with
   `EPERM`, and so do later runs of that action, without a prompt, until the user approves it on the plugin's page
   in Home. An approval covers that action at any time, also when another program running as the user asks for it
-  (§4 says so at consent). **Open (owner)**: whether an approval expires.
+  (§4 says so at consent). An approval does not expire: Home lists approvals with a one-press revoke,
+  and uninstalling a plugin removes them.
 - **Stored**: `/var/lib/bathysphere-helper/approvals.json` (root, 0600), written only by the helper, atomically:
   `{<plugin id>: {<action id>: {sha256, type, params, approvedAt}}}`. Nothing a same-uid process writes
   (`state.json`, a package, hostd's messages) can create an approval or change what an approved action touches.
