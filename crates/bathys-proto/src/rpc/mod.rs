@@ -12,8 +12,9 @@
 //! * [`ErrorCode`]: the §5.2 error codes, serialized as the exact strings (`"EPERM"` …).
 //! * [`Invoke`] / [`HostEvent`]: typed views of `invoke` methods and `event` payloads.
 //! * [`codec`]: line framing with the 1 MiB limit. [`broker`]: typed params/results of every
-//!   broker method of §5.3.
+//!   broker method of §5.3. [`backend`]: the native backend's lines (Phase D, §5.5).
 
+pub mod backend;
 pub mod broker;
 pub mod codec;
 
@@ -26,7 +27,7 @@ use serde_json::{Map, Value};
 
 use crate::layers::LayerFlags;
 use crate::manifest::{Manifest, Surface, SurfaceKind};
-use crate::strict::MAX_SAFE_INTEGER;
+use crate::strict::{NullRule, MAX_SAFE_INTEGER};
 use crate::ui::HandlerId;
 
 pub use codec::{decode_line, encode_line, json_nesting_depth, CodecError, LineReader, LineSplitter, MAX_JSON_DEPTH, MAX_LINE_BYTES};
@@ -333,6 +334,16 @@ impl<'a> Env<'a> {
     pub(crate) fn params(&self) -> Value {
         self.m.get("p").cloned().unwrap_or_else(empty_object)
     }
+
+    /// A `part` line's `{id, data}` (Phase D, §5.5): `data` at most 768 KiB.
+    pub(crate) fn part(&self) -> Result<(u64, String), String> {
+        self.only(&["t", "id", "data"])?;
+        let data = self.string("data")?;
+        if data.len() > MAX_INLINE_PAYLOAD_BYTES {
+            return Err("`part` message: `data` is over 768 KiB".into());
+        }
+        Ok((self.id("id")?, data))
+    }
 }
 
 fn empty_object() -> Value {
@@ -391,6 +402,8 @@ pub const MEMORY_LIMIT_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=4096;
 /// The part of the sandbox memory the runtime keeps outside the QuickJS heap: the heap is capped
 /// at `memoryLimitMb` minus this (§5.2).
 pub const RUNTIME_RESERVED_MB: u32 = 8;
+/// The accepted `init.utcOffsetMin` range (Phase D, §5.6): UTC−12:00 to UTC+14:00.
+pub const UTC_OFFSET_MIN_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
 
 /// The `init` message: first line the host writes (§5.2).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -414,6 +427,10 @@ pub struct InitMsg {
     /// means [`DEFAULT_MEMORY_LIMIT_MB`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_limit_mb: Option<u32>,
+    /// The device's current UTC offset in minutes, in [`UTC_OFFSET_MIN_RANGE`] (Phase D), for the
+    /// runtime's local `Date` methods (the sandbox has no time zone); absent means UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utc_offset_min: Option<i32>,
 }
 
 impl InitMsg {
@@ -426,7 +443,7 @@ impl InitMsg {
 /// Host → runtime messages (§5.2), tagged by `"t"`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostToRuntime {
-    /// `{"t":"init","manifest":{…},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{…},"settings":{…},"memoryLimitMb":64}`
+    /// `{"t":"init","manifest":{…},"api":"1.2.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{…},"settings":{…},"memoryLimitMb":64,"utcOffsetMin":-180}`
     Init(Box<InitMsg>),
     /// `{"t":"result","id":7,"ok":true,"v":…}`: reply to a runtime `call`.
     Result {
@@ -451,6 +468,15 @@ pub enum HostToRuntime {
     },
     /// `{"t":"shutdown"}`.
     Shutdown,
+    /// `{"t":"part","id":7,"data":"…"}` (Phase D, §5.5): a piece of a `backend.call` result over
+    /// the inline payload rule. The pieces of one id, joined, are the result's compact JSON; the
+    /// `result` with `"v":null` that follows completes it.
+    Part {
+        /// The `call` id.
+        id: u64,
+        /// At most 768 KiB of the JSON text.
+        data: String,
+    },
 }
 
 impl HostToRuntime {
@@ -464,6 +490,7 @@ impl HostToRuntime {
             layers,
             settings,
             memory_limit_mb: None,
+            utc_offset_min: None,
         }))
     }
 
@@ -510,6 +537,11 @@ impl HostToRuntime {
                 m.insert("id".into(), (*id).into());
             }
             HostToRuntime::Shutdown => t(&mut m, "shutdown"),
+            HostToRuntime::Part { id, data } => {
+                t(&mut m, "part");
+                m.insert("id".into(), (*id).into());
+                m.insert("data".into(), Value::String(data.clone()));
+            }
         }
         m
     }
@@ -518,7 +550,7 @@ impl HostToRuntime {
         let (e, kind) = Env::new(v, "t")?;
         Ok(match kind {
             "init" => {
-                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "memoryLimitMb"])?;
+                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "memoryLimitMb", "utcOffsetMin"])?;
                 let manifest: Manifest = e.typed("manifest")?;
                 let locale = e.string("locale")?;
                 if !is_bcp47(&locale) {
@@ -546,6 +578,13 @@ impl HostToRuntime {
                         }
                     },
                 };
+                let utc_offset_min = match v.get("utcOffsetMin") {
+                    None => None,
+                    Some(n) => match n.as_i64().and_then(|n| i32::try_from(n).ok()) {
+                        Some(m) if UTC_OFFSET_MIN_RANGE.contains(&m) => Some(m),
+                        _ => return Err("`init` message: `utcOffsetMin` must be an integer from -720 to 840".into()),
+                    },
+                };
                 HostToRuntime::Init(Box::new(InitMsg {
                     manifest,
                     api: e.string("api")?,
@@ -554,6 +593,7 @@ impl HostToRuntime {
                     layers: e.typed("layers")?,
                     settings,
                     memory_limit_mb,
+                    utc_offset_min,
                 }))
             }
             "result" => {
@@ -571,6 +611,10 @@ impl HostToRuntime {
             "shutdown" => {
                 e.only(&["t"])?;
                 HostToRuntime::Shutdown
+            }
+            "part" => {
+                let (id, data) = e.part()?;
+                HostToRuntime::Part { id, data }
             }
             other => return Err(format!("unknown message type `{other}`")),
         })
@@ -592,6 +636,7 @@ fn serialize_envelope<S: Serializer>(m: Map<String, Value>, s: S) -> Result<S::O
         "layers",
         "settings",
         "memoryLimitMb",
+        "utcOffsetMin",
         "ok",
         "v",
         "e",
@@ -826,8 +871,13 @@ pub mod invoke_methods {
     pub const MENU: &str = "menu";
     /// `settings.changed {key, value, settings}`
     pub const SETTINGS_CHANGED: &str = "settings.changed";
+    /// `backend.event {event, args}` (Phase D, §5.5)
+    pub const BACKEND_EVENT: &str = "backend.event";
+    /// `steam.callback {method, handle, args}` (Phase D, §7.2)
+    pub const STEAM_CALLBACK: &str = "steam.callback";
     /// All invoke methods in §5.2 order.
-    pub const ALL: &[&str] = &[ACTIVATE, DEACTIVATE, RENDER, UI_EVENT, SURFACE_CLOSED, EVENT, COMMAND, MENU, SETTINGS_CHANGED];
+    pub const ALL: &[&str] =
+        &[ACTIVATE, DEACTIVATE, RENDER, UI_EVENT, SURFACE_CLOSED, EVENT, COMMAND, MENU, SETTINGS_CHANGED, BACKEND_EVENT, STEAM_CALLBACK];
 }
 
 /// How long the host waits for the reply to an invoke (§5.2): `render` and `activate` 5 s,
@@ -1072,6 +1122,29 @@ pub struct SettingsChangedParams {
     pub settings: Map<String, Value>,
 }
 
+/// `backend.event` params (Phase D, §5.5): an event the backend emitted with `decky.emit`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendEventParams {
+    /// The event name.
+    pub event: String,
+    /// Its arguments.
+    pub args: Vec<Value>,
+}
+
+/// `steam.callback` params (Phase D, §7.2): a callback of a reviewed `Register*` method.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamCallbackParams {
+    /// The `Register*` method (`Namespace.Method`).
+    pub method: String,
+    /// The handle hostd returned for the registration.
+    #[serde(deserialize_with = "crate::strict::safe_int")]
+    pub handle: u64,
+    /// The callback's arguments, serialised as `steam.store.get` results.
+    pub args: Vec<Value>,
+}
+
 /// A typed `invoke`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Invoke {
@@ -1093,6 +1166,10 @@ pub enum Invoke {
     Menu(MenuParams),
     /// `settings.changed`
     SettingsChanged(SettingsChangedParams),
+    /// `backend.event` (Phase D)
+    BackendEvent(BackendEventParams),
+    /// `steam.callback` (Phase D)
+    SteamCallback(SteamCallbackParams),
 }
 
 /// Why an `invoke` could not be decoded (answer with `EINVAL`).
@@ -1121,8 +1198,10 @@ impl InvokeError {
 fn decode_params<T: DeserializeOwned>(method: &'static str, p: Value) -> Result<T, InvokeError> {
     let bad = |reason: String| InvokeError::BadParams { method, reason };
     crate::strict::params_object(&p).map_err(|r| bad(r.into()))?;
-    // No invoke param is ever null (plugin settings values never are).
-    crate::strict::check_nulls(&p, &[]).map_err(bad)?;
+    // Only the arguments a backend or Steam passes may hold null (plugin settings values never do).
+    let nulls: &[NullRule] =
+        if matches!(method, invoke_methods::BACKEND_EVENT | invoke_methods::STEAM_CALLBACK) { &[NullRule::Below("/args")] } else { &[] };
+    crate::strict::check_nulls(&p, nulls).map_err(bad)?;
     serde_json::from_value(p).map_err(|e| bad(e.to_string()))
 }
 
@@ -1145,6 +1224,8 @@ impl Invoke {
             Invoke::Command(_) => n::COMMAND,
             Invoke::Menu(_) => n::MENU,
             Invoke::SettingsChanged(_) => n::SETTINGS_CHANGED,
+            Invoke::BackendEvent(_) => n::BACKEND_EVENT,
+            Invoke::SteamCallback(_) => n::STEAM_CALLBACK,
         }
     }
 
@@ -1160,6 +1241,8 @@ impl Invoke {
             Invoke::Command(p) => to_value(p),
             Invoke::Menu(p) => to_value(p),
             Invoke::SettingsChanged(p) => to_value(p),
+            Invoke::BackendEvent(p) => to_value(p),
+            Invoke::SteamCallback(p) => to_value(p),
         }
     }
 
@@ -1184,6 +1267,14 @@ impl Invoke {
             n::COMMAND => Invoke::Command(decode_params(n::COMMAND, p)?),
             n::MENU => Invoke::Menu(decode_params(n::MENU, p)?),
             n::SETTINGS_CHANGED => Invoke::SettingsChanged(decode_params(n::SETTINGS_CHANGED, p)?),
+            n::BACKEND_EVENT => Invoke::BackendEvent(decode_params(n::BACKEND_EVENT, p)?),
+            n::STEAM_CALLBACK => {
+                let c: SteamCallbackParams = decode_params(n::STEAM_CALLBACK, p)?;
+                if !broker::is_steam_method_name(&c.method) {
+                    return Err(InvokeError::BadParams { method: n::STEAM_CALLBACK, reason: "`method` must be `Namespace.Method`".into() });
+                }
+                Invoke::SteamCallback(c)
+            }
             other => return Err(InvokeError::UnknownMethod(other.to_owned())),
         })
     }

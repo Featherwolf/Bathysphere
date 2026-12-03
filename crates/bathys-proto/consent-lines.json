@@ -493,7 +493,7 @@
     },
     {
       "id": "approval.no-password",
-      "line": "Set a password first (passwd in Desktop Mode)",
+      "line": "No password yet? Set one first (passwd in Desktop Mode)",
       "allows": "Lets you approve admin actions once your account has a password: open Konsole in Desktop Mode and run passwd.",
       "why": "For example, a Steam Deck's account has no password until you set one.",
       "prevents": "Bathysphere never accepts an empty password, so nothing can approve admin actions on an account without one."

@@ -796,6 +796,28 @@
       "p": {
         "url": "https://store.steampowered.com/app/570/"
       }
+    },
+    {
+      "m": "ui.navigate",
+      "p": {
+        "path": "/library/app/570"
+      }
+    },
+    {
+      "m": "backend.call",
+      "p": {
+        "method": "get_notes",
+        "args": [
+          570,
+          null
+        ]
+      }
+    },
+    {
+      "m": "actions.run",
+      "p": {
+        "id": "ntp-on"
+      }
     }
   ]
 }

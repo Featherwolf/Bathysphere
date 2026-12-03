@@ -75,7 +75,546 @@
     "envRead",
     "userUnits",
     "systemRead",
-    "instructions"
+    "instructions",
+    "backend",
+    "programs",
+    "actions",
+    "steamWrites",
+    "routes"
+  ],
+  "consentLines": [
+    {
+      "allows": "Lets you install a plugin from a file; the catalog has not built or reviewed it. The fingerprint identifies the exact file.",
+      "id": "source.local",
+      "line": "From a file, not from the catalog. Fingerprint: {sha256}",
+      "prevents": "It runs with the same limits as any plugin and gets only what you allow here.",
+      "why": "For example, a plugin you made yourself, or one that is not in the catalog yet."
+    },
+    {
+      "allows": "Lets this copy replace the plugin you have, which came from another source: the catalog or a file.",
+      "id": "source.replaces",
+      "line": "Replaces the copy you installed from {source}",
+      "prevents": "It starts fresh, without the old copy's data, approvals or hardware rules, unless you choose to keep them.",
+      "why": "For example, to try the author's test version in place of the catalog's, or to switch back."
+    },
+    {
+      "allows": "Lets you see which Decky plugin this one was adapted from, so its original authors keep their credit.",
+      "id": "fork.catalog",
+      "line": "Based on the Decky plugin {repo}",
+      "prevents": "It was built by the catalog from public source and reviewed, and it gets only what you allow here.",
+      "why": "For example, a Decky plugin adapted to run on Bathysphere with as few changes as possible."
+    },
+    {
+      "allows": "Lets you see which Decky plugin a file says it was adapted from. Nobody has checked that claim.",
+      "id": "fork.local",
+      "line": "Says it is based on {repo} (not checked)",
+      "prevents": "It still gets only what you allow here, whatever plugin it claims to be.",
+      "why": "For example, a test build of a Decky plugin adapted to Bathysphere."
+    },
+    {
+      "allows": "Lets the plugin start by itself when the listed things happen, even if you haven't opened it.",
+      "id": "starts.events",
+      "line": "Start by itself when: {events}",
+      "prevents": "It gets no extra access this way: the same limits apply as when you open it.",
+      "why": "For example, to apply a game's settings when that game starts."
+    },
+    {
+      "allows": "Lets the plugin start with Game Mode and keep running, even when you don't open it.",
+      "id": "background",
+      "line": "Run in the background whenever Game Mode starts",
+      "prevents": "It runs with the same limits as when you open it, including a cap on memory and processor use.",
+      "why": "For example, to keep a schedule or watch for something while you play."
+    },
+    {
+      "allows": "Lets the plugin run a program of its own behind its screens, as Decky plugins do. It starts and stops with the plugin.",
+      "id": "backend",
+      "line": "Run a background program on this device",
+      "prevents": "It runs walled off: it sees only its own folders and files you allow, never runs as admin, and reaches only servers you allow.",
+      "why": "For example, Decky plugins often do their main work in such a program."
+    },
+    {
+      "allows": "Lets the plugin's program start the programs listed, either already on your device or included in the plugin.",
+      "id": "programs",
+      "line": "Start these programs, with no more access than itself: {programs}",
+      "prevents": "It can start no other programs, and these run with its own limits, as you, never as admin.",
+      "why": "For example, to convert a video or audio file with a tool made for that."
+    },
+    {
+      "allows": "Lets the plugin save a small amount of its own data on this device.",
+      "id": "storage",
+      "line": "Save its own settings and data",
+      "prevents": "It can't see other plugins' data, and it can keep at most 1 MB.",
+      "why": "For example, to remember your choices or notes between sessions."
+    },
+    {
+      "allows": "Lets the plugin keep passwords or sign-in keys, stored encrypted on this device.",
+      "id": "secrets",
+      "line": "Save passwords and keys, encrypted on this device",
+      "prevents": "Bathysphere keeps them from other plugins and never writes them to its logs.",
+      "why": "For example, to sign in to an online service for you."
+    },
+    {
+      "allows": "Lets the plugin keep files in a folder of its own.",
+      "id": "files.plugin",
+      "line": "Read and write files in its own folder",
+      "prevents": "It can't see any other folder, and it can store at most 50 MB.",
+      "why": "For example, to save downloads, pictures or backups it makes."
+    },
+    {
+      "allows": "Lets the plugin send data to and get data from the servers listed.",
+      "id": "network",
+      "line": "Connect to these servers: {hosts}",
+      "prevents": "It can reach only servers you allow, only over secure connections, and never devices on your home network.",
+      "why": "For example, to look up game information or sync with an online account."
+    },
+    {
+      "allows": "Lets the plugin reach these servers, but only while you have the named setting turned on.",
+      "id": "network.when",
+      "line": "Connect only while “{setting}” is on: {hosts}",
+      "prevents": "Bathysphere blocks all contact with these servers, pictures included, while the setting is off.",
+      "why": "For example, an online sync that you can switch off in its settings."
+    },
+    {
+      "allows": "Lets the plugin show pictures from the servers listed, and exchange other data with them too.",
+      "id": "media",
+      "line": "Show pictures and videos from: {hosts}",
+      "prevents": "Bathysphere downloads each picture itself and redraws it, removing hidden data, before anything shows it.",
+      "why": "For example, to show cover art or screenshots from a game database."
+    },
+    {
+      "allows": "Lets the plugin show pictures and videos from a group of servers Bathysphere maintains, such as Steam's.",
+      "id": "media.group",
+      "line": "Show pictures and videos from {group}: {hosts}",
+      "prevents": "It can't fetch other data from these servers, and only Bathysphere updates can change the group.",
+      "why": "For example, to show game artwork and trailers from Steam's servers."
+    },
+    {
+      "allows": "Lets the plugin show pictures from these servers, but only while you have the named setting on.",
+      "id": "media.when",
+      "line": "Load pictures only while “{setting}” is on: {hosts}",
+      "prevents": "Bathysphere loads no pictures from them while the setting is off, not even ones it saved earlier.",
+      "why": "For example, cover art from an online service that you can switch off."
+    },
+    {
+      "allows": "Lets the plugin show short pop-up messages.",
+      "id": "notifications",
+      "line": "Show notifications",
+      "prevents": "Bathysphere shows the plugin's name and icon on each one and allows at most 10 a minute.",
+      "why": "For example, to tell you a download has finished."
+    },
+    {
+      "allows": "Lets the plugin copy text to the clipboard right after you press one of its buttons.",
+      "id": "clipboard.write",
+      "line": "Copy text when you press its buttons",
+      "prevents": "It can't copy without your press, and it can't see what the clipboard holds.",
+      "why": "For example, a Copy button for a code or a web address."
+    },
+    {
+      "allows": "Lets the plugin offer to open a web page after you press one of its buttons.",
+      "id": "ui.openUrl",
+      "line": "Offer to open web pages, which you confirm",
+      "prevents": "Bathysphere shows you the full address first, and nothing opens until you press the button to open it.",
+      "why": "For example, a link to its help page or to a sign-in page."
+    },
+    {
+      "allows": "Lets the plugin tint the whole screen with color filters it comes with.",
+      "id": "display.looks",
+      "line": "Apply its own color filters to the screen",
+      "prevents": "Bathysphere removes the filter while its own screens and prompts show, when you turn the plugin off, and at restart.",
+      "why": "For example, warmer colors at night or a mode for color blindness."
+    },
+    {
+      "allows": "Lets the plugin see your Steam games, which are installed, your play time, and the game running now.",
+      "id": "steam.apps.read",
+      "line": "See your Steam library and the game you play",
+      "prevents": "It can't change your library, and it sees non-Steam games only if you allow that separately.",
+      "why": "For example, to show tips or settings for the game you are playing."
+    },
+    {
+      "allows": "Lets the plugin start a Steam game right after you press one of its buttons.",
+      "id": "steam.apps.launch",
+      "line": "Start games when you press its buttons",
+      "prevents": "It can't start games on its own or start non-Steam games, and it starts at most one every 30 seconds.",
+      "why": "For example, a launcher that sorts your games into your own lists."
+    },
+    {
+      "allows": "Lets the plugin see your Steam profile name and your account ID.",
+      "id": "steam.user.read",
+      "line": "See your Steam account name and ID",
+      "prevents": "It can't see your sign-in name or password.",
+      "why": "For example, to show your public Steam profile or greet you by name."
+    },
+    {
+      "allows": "Lets the plugin replace the cover, banner, logo or icon of games in your library.",
+      "id": "steam.artwork",
+      "line": "Change artwork in your Steam library",
+      "prevents": "Bathysphere saves the original first, so it can be restored, and redraws every picture before using it.",
+      "why": "For example, custom artwork in a style you like."
+    },
+    {
+      "allows": "Lets the plugin get information from Steam, through Steam functions Bathysphere has reviewed one by one.",
+      "id": "steam.shim",
+      "line": "Use some of Steam's own functions",
+      "prevents": "It can't change anything in Steam without a separate permission, and it never sees sign-in details, messages or payments.",
+      "why": "For example, to read details that Steam shows on a game's page."
+    },
+    {
+      "allows": "Lets the plugin read the launch options of every Steam game, where some people keep passwords or addresses.",
+      "id": "steam.apps.launchOptions",
+      "line": "Read all your games' launch options (may hold passwords)",
+      "prevents": "It can change only the launch options it lists, never for non-Steam games or while that game is running.",
+      "why": "For example, to see a game's current options before changing its own."
+    },
+    {
+      "allows": "Lets the plugin set the listed launch options for your Steam games, to values that fit the patterns shown.",
+      "id": "launch.vars",
+      "line": "Set these launch options: {vars}",
+      "prevents": "Bathysphere allows only options on its reviewed list, with short plain values it checks.",
+      "why": "For example, to turn on a graphics option a game supports, such as upscaling."
+    },
+    {
+      "allows": "Lets the plugin add or remove the listed options in how your Steam games start.",
+      "id": "launch.args",
+      "line": "Add these launch options: {args}",
+      "prevents": "It can use only these exact options, never for non-Steam games or while that game is running.",
+      "why": "For example, to make a game start with DirectX 12."
+    },
+    {
+      "allows": "Lets the plugin read files in your games' folders and in the folders Proton keeps for them.",
+      "id": "steam.gamefiles.read",
+      "line": "Read the files of your installed games",
+      "prevents": "It can't change any file, or read the Windows user folders and settings in Proton's folders.",
+      "why": "For example, to check a game's version or whether a mod is installed."
+    },
+    {
+      "allows": "Lets the plugin see your non-Steam games, each with its program, folder and launch options.",
+      "id": "steam.shortcuts.read",
+      "line": "See the programs and options of your non-Steam games",
+      "prevents": "It can only look: it can't add, change or start your non-Steam games.",
+      "why": "For example, to manage emulators or other launchers you added to Steam."
+    },
+    {
+      "allows": "Lets the plugin make the listed changes in Steam, each one reviewed by Bathysphere.",
+      "id": "steam.writes",
+      "line": "Make these changes in Steam: {changes}",
+      "prevents": "It can make them only while you have it open or press its buttons, and nothing about your account or sign-in.",
+      "why": "For example, to change a Steam setting from the plugin's own screen."
+    },
+    {
+      "allows": "Lets the plugin make the listed changes in Steam at any time, even when you aren't using it.",
+      "id": "steam.writes.background",
+      "line": "Make these changes in Steam while its panel is closed: {changes}",
+      "prevents": "It can make only these reviewed changes, and nothing about your account or sign-in.",
+      "why": "For example, to undo a Steam setting it changed once a game ends."
+    },
+    {
+      "allows": "Lets the plugin add full pages of its own inside Steam.",
+      "id": "routes",
+      "line": "Add these pages to Steam: {pages}",
+      "prevents": "It can't hide the bar with its name that Bathysphere puts on each page, or change Steam's own pages.",
+      "why": "For example, a page with more room than its Quick Access panel."
+    },
+    {
+      "allows": "Lets the plugin see your device model, system version, battery and charger state, and power controls.",
+      "id": "system.info",
+      "line": "See your device model, system and battery level",
+      "prevents": "It never sees serial numbers or an ID that stays the same when the device restarts.",
+      "why": "For example, to offer settings that suit your device."
+    },
+    {
+      "allows": "Lets the plugin read temperatures, fan speed, graphics load and the battery's power use.",
+      "id": "system.sensors",
+      "line": "Read temperatures, fan speed and power use",
+      "prevents": "It reads only values any program on the device may read, and it can't change anything.",
+      "why": "For example, to show how hot and busy the device runs during a game."
+    },
+    {
+      "allows": "Lets the plugin read the listed files in your home folder.",
+      "id": "fs.home.read",
+      "line": "Read these files in your home folder: {paths}",
+      "prevents": "It can't change them or read other files, and Bathysphere refuses places that usually hold passwords or browser data.",
+      "why": "For example, to check the settings file of another app it works with."
+    },
+    {
+      "allows": "Lets the plugin read the listed system files.",
+      "id": "fs.system.read",
+      "line": "Read these system files: {paths}",
+      "prevents": "It reads only these files, only if every user may read them, and it can't change them.",
+      "why": "For example, to check whether a driver or tool is set up."
+    },
+    {
+      "allows": "Lets the plugin read the listed system variables, values your session and Steam give to programs.",
+      "id": "session.env.read",
+      "line": "Read these system variables: {names}",
+      "prevents": "It reads only these names, and Bathysphere refuses names that usually hold passwords or keys.",
+      "why": "For example, to check which graphics driver option is turned on."
+    },
+    {
+      "allows": "Lets the plugin check whether the listed services of your account are installed and running.",
+      "id": "systemd.user.read",
+      "line": "See whether these services run: {units}",
+      "prevents": "It can only look at these services: it can't start, stop or change them.",
+      "why": "For example, to check that a tool it works with is running."
+    },
+    {
+      "allows": "Lets the plugin change how much power your device may use and how fast it runs, within the limits shown.",
+      "id": "system.performance",
+      "line": "Change power and speed settings",
+      "prevents": "It can't go beyond your device's limits, and changes settings only while its screen is open or by rules you allow.",
+      "why": "For example, to save battery in light games or speed up demanding ones."
+    },
+    {
+      "allows": "Lets the plugin fine-tune the processor and graphics chip, such as their speed limits and power balance.",
+      "id": "system.power.advanced",
+      "line": "Change advanced CPU and GPU power settings",
+      "prevents": "It works only with a hardware support package you installed, and stays within your device's limits.",
+      "why": "For example, to make a game run cooler or quieter."
+    },
+    {
+      "allows": "Lets the plugin set where charging stops, or pause charging while the device is on.",
+      "id": "system.battery",
+      "line": "Change how the battery charges",
+      "prevents": "Bathysphere asks you before the first limit below 80% or the first pause, and the plugin can't force the battery to drain.",
+      "why": "For example, to keep the battery healthy when you mostly play plugged in."
+    },
+    {
+      "allows": "Lets the plugin switch the fan between the modes your device offers, such as quiet or full speed.",
+      "id": "system.fan",
+      "line": "Change the fan mode",
+      "prevents": "Bathysphere asks you before the first change, and the plugin can never switch the fan off.",
+      "why": "For example, a quieter fan while you watch videos."
+    },
+    {
+      "allows": "Lets the plugin set rules that change power settings by themselves, such as when a game starts or you unplug.",
+      "id": "system.profiles",
+      "line": "Switch power settings by itself (games, charger, battery)",
+      "prevents": "Its rules can use only settings you allow here, within the same limits, and never Steam's own power settings.",
+      "why": "For example, a battery-saving setup that turns on whenever you unplug."
+    },
+    {
+      "allows": "Lets the plugin set your device's power limit anywhere in the range shown.",
+      "id": "hw.tdp",
+      "line": "Set the power limit: {min} to {max} W",
+      "prevents": "It can't go outside this range, and it changes the limit only while its screen is open.",
+      "why": "For example, a lower limit to make the battery last longer."
+    },
+    {
+      "allows": "Lets the plugin choose how the graphics chip (GPU) picks its speed, from the levels shown.",
+      "id": "hw.gpu.level",
+      "line": "Set the GPU level: {levels}",
+      "prevents": "It can pick only these levels, and only while its screen is open.",
+      "why": "For example, a fixed level for steadier frame rates."
+    },
+    {
+      "allows": "Lets the plugin fix the graphics chip's speed anywhere in the range shown.",
+      "id": "hw.gpu.clock",
+      "line": "Set the GPU speed: {min} to {max} MHz",
+      "prevents": "It can't go outside this range, and it changes the speed only while its screen is open.",
+      "why": "For example, a lower speed to save battery in simple games."
+    },
+    {
+      "allows": "Lets the plugin switch the graphics chip between the power profiles your device offers.",
+      "id": "hw.gpu.profile",
+      "line": "Set the GPU power profile",
+      "prevents": "It can pick only profiles your device offers, and only while its screen is open.",
+      "why": "For example, a power-saving profile for light games."
+    },
+    {
+      "allows": "Lets the plugin switch your device between the performance profiles shown.",
+      "id": "hw.profile",
+      "line": "Set the performance profile: {profiles}",
+      "prevents": "It can pick only these profiles, and only while its screen is open.",
+      "why": "For example, a quiet profile when you play light games."
+    },
+    {
+      "allows": "Lets the plugin turn the processor's (CPU's) short bursts of extra speed on or off.",
+      "id": "hw.cpuBoost",
+      "line": "Turn CPU boost on or off",
+      "prevents": "It can only switch boost on or off, and only while its screen is open.",
+      "why": "For example, turning boost off to save battery and keep the device cooler."
+    },
+    {
+      "allows": "Lets the plugin choose how the processor picks its speed, from the choices your device offers.",
+      "id": "hw.governor",
+      "line": "Change how the CPU picks its speed",
+      "prevents": "It can't take this over from another plugin, and the earlier setting returns when it is done or turned off.",
+      "why": "For example, a choice that favors battery life over speed."
+    },
+    {
+      "allows": "Lets the plugin put your system in power-saver or performance mode until it is done with it.",
+      "id": "hw.energy",
+      "line": "Use power-saver or performance mode while it runs",
+      "prevents": "It only borrows the mode: your usual one returns when it is done, is turned off or Bathysphere stops.",
+      "why": "For example, performance mode for a demanding game."
+    },
+    {
+      "allows": "Lets the plugin raise your device's short-term power limit, up to the value shown.",
+      "id": "hw.boost",
+      "line": "Boost power up to {max} W",
+      "prevents": "It can't go above this value, and the default returns when it is done or turned off.",
+      "why": "For example, extra speed for the busiest moments of a demanding game."
+    },
+    {
+      "allows": "Lets the plugin tell the processor whether to favor speed or saving energy.",
+      "id": "hw.epp",
+      "line": "Set the CPU energy preference",
+      "prevents": "It can pick only values your device offers, and the default returns when it is done or turned off.",
+      "why": "For example, favoring battery life in light games."
+    },
+    {
+      "allows": "Lets the plugin cap the processor's top speed, and set a lowest speed while plugged in.",
+      "id": "hw.cpuLimits",
+      "line": "Limit CPU speed ({min} % to {max} % when plugged in)",
+      "prevents": "It stays within the range shown, and the default returns when it is done or turned off.",
+      "why": "For example, a cap that keeps the device cooler and quieter."
+    },
+    {
+      "allows": "Lets the plugin shift power between the processor and the graphics chip, within the range shown.",
+      "id": "hw.socBalance",
+      "line": "Set the CPU and GPU power balance: {min} to {max}",
+      "prevents": "It stays within this range, and the default returns when it is done or turned off.",
+      "why": "For example, more power for graphics in games that need it."
+    },
+    {
+      "allows": "Lets the plugin set the lowest and highest speeds the graphics chip uses, within the range shown.",
+      "id": "hw.gpuRange",
+      "line": "Set the GPU speed range: {min} to {max} MHz",
+      "prevents": "It stays within this range, and the default returns when it is done or turned off.",
+      "why": "For example, a lower top speed to save battery."
+    },
+    {
+      "allows": "Lets the plugin read how much power the processor uses, as an average over a second or more.",
+      "id": "hw.packageW",
+      "line": "Read the CPU's power use",
+      "prevents": "It gets only a rounded average, and it can't change anything.",
+      "why": "For example, to show power use next to temperatures."
+    },
+    {
+      "allows": "Lets the plugin choose the battery level where charging stops, within the range shown.",
+      "id": "hw.chargeLimit",
+      "line": "Stop charging at {min} % to {max} %",
+      "prevents": "Bathysphere asks you before the first limit below 80%, and the plugin can't go outside this range.",
+      "why": "For example, stopping at 80% to reduce battery wear."
+    },
+    {
+      "allows": "Lets the plugin stop the battery from charging while the device is on, even on the charger.",
+      "id": "hw.chargeBehaviour",
+      "line": "Pause charging while the device is on",
+      "prevents": "Bathysphere asks you first, and normal charging returns when the plugin is done or turned off.",
+      "why": "For example, to spare the battery during long plugged-in sessions."
+    },
+    {
+      "allows": "Lets the plugin choose whether SteamOS or the device's own controller runs the fan.",
+      "id": "hw.fan.control",
+      "line": "Switch the fan between SteamOS and the device",
+      "prevents": "Bathysphere asks you before the first switch, and either way the fan stays under automatic control.",
+      "why": "For example, when the device's own fan control is quieter."
+    },
+    {
+      "allows": "Lets the plugin set the fan to the modes shown, such as quiet or full speed.",
+      "id": "hw.fan",
+      "line": "Set the fan mode: {modes} (back to auto {when})",
+      "prevents": "Bathysphere asks you first, the fan returns to automatic in the cases shown, and the plugin can never switch it off.",
+      "why": "For example, full speed to keep the device cool in a demanding game."
+    },
+    {
+      "allows": "Lets you know this device has no such control, so the plugin can't use it here.",
+      "id": "hw.none",
+      "line": "Not available on this device",
+      "prevents": "It can't make this change on this device, even if you allow it.",
+      "why": "For example, the plugin supports several devices, and this one lacks this control."
+    },
+    {
+      "allows": "Lets the plugin show you steps to follow yourself, such as a command to type in Desktop Mode.",
+      "id": "instructions",
+      "line": "Show steps you run yourself: {titles}",
+      "prevents": "Bathysphere never runs these steps for you, and the plugin can't change them without asking you again.",
+      "why": "For example, a one-time setup that needs a tool installed."
+    },
+    {
+      "allows": "Lets the plugin show you steps that need admin rights, for you to run yourself.",
+      "id": "instructions.admin",
+      "line": "Show admin steps you run yourself: {titles}",
+      "prevents": "Bathysphere never runs these steps for you, and marks each one in red as an admin step.",
+      "why": "For example, installing a system package the plugin works with."
+    },
+    {
+      "allows": "Lets the plugin show you steps that download or run scripts or programs, for you to run yourself.",
+      "id": "instructions.code",
+      "line": "Show steps that download or run code: {titles}",
+      "prevents": "Bathysphere never runs these steps for you, and marks each one in red so you can check it first.",
+      "why": "For example, a setup script from a tool's official website."
+    },
+    {
+      "allows": "Lets the plugin ask to make the listed system changes as admin, each only after an admin approves it.",
+      "id": "actions",
+      "line": "Ask to run these admin actions: {actions}",
+      "prevents": "Bathysphere never runs the plugin's own code as admin, only reviewed actions, exactly as listed here.",
+      "why": "For example, turning on automatic clock setting, which only an admin can change."
+    },
+    {
+      "allows": "Lets an action you approved run again at any time without asking, also when another program you run requests it.",
+      "id": "actions.repeat",
+      "line": "Run approved admin actions again without asking",
+      "prevents": "Bathysphere runs only the exact action you approved, asks again after any change, and lets you revoke it in Home.",
+      "why": "For example, switching automatic clock setting on and off from the plugin."
+    },
+    {
+      "allows": "Lets this one action run with full admin rights, now and each time the plugin asks again.",
+      "id": "approval.admin",
+      "line": "Runs as admin on this device: {action}",
+      "prevents": "Bathysphere runs only this reviewed action, exactly as shown: never the plugin's own code, and nothing outside system files.",
+      "why": "For example, turning on automatic clock setting, which only an admin can do."
+    },
+    {
+      "allows": "Lets you approve the action with your account's password, which works only if your account is an admin.",
+      "id": "approval.password",
+      "line": "Enter an admin password to allow it",
+      "prevents": "Bathysphere never keeps the password, and after 5 wrong tries it refuses approvals for 15 minutes or until the device restarts.",
+      "why": "For example, the password you set with passwd in Desktop Mode."
+    },
+    {
+      "allows": "Lets you approve admin actions once your account has a password: open Konsole in Desktop Mode and run passwd.",
+      "id": "approval.no-password",
+      "line": "No password yet? Set one first (passwd in Desktop Mode)",
+      "prevents": "Bathysphere never accepts an empty password, so nothing can approve admin actions on an account without one.",
+      "why": "For example, a Steam Deck's account has no password until you set one."
+    },
+    {
+      "allows": "Lets your approval cover every user account on this device, not only yours. Shown only when there are several.",
+      "id": "approval.everyone",
+      "line": "Also allow it for everyone else on this device",
+      "prevents": "It covers only this action with these exact values, and any user of the device can revoke it in Home.",
+      "why": "For example, a family device where each person has their own account."
+    },
+    {
+      "allows": "Lets Bathysphere copy this plugin's settings and saved data from your Decky install.",
+      "id": "import.decky",
+      "line": "Import your settings from the Decky plugin {name}",
+      "prevents": "Bathysphere copies only that plugin's two Decky folders, within its space limit, and changes nothing in Decky.",
+      "why": "For example, to keep your setup when you move from Decky to Bathysphere."
+    },
+    {
+      "allows": "Lets this web page open in a browser once you press the button to open it.",
+      "id": "confirm.openUrl",
+      "line": "Open this web page? {url}",
+      "prevents": "Bathysphere opens nothing until you press that button, and shows the site's name in bold so you can check it.",
+      "why": "For example, a help page or a sign-in page for an online service."
+    },
+    {
+      "allows": "Lets the plugin make this hardware change now; the message says how it is undone.",
+      "id": "confirm.hardware",
+      "line": "Allow this change now? {change}",
+      "prevents": "It can't word or answer this question itself, and a new version of the plugin must ask again.",
+      "why": "For example, the first time it sets a quiet fan or a charge limit below 80%."
+    },
+    {
+      "allows": "Lets Bathysphere show plugin features inside Steam, using a Steam developer setting that other programs can use too.",
+      "id": "notice.debugPort",
+      "line": "Lets programs on this device control Steam",
+      "prevents": "Bathysphere never gives plugins this control: they reach Steam only through functions it has reviewed.",
+      "why": "For example, to show plugin tabs in the Quick Access menu or sections on game pages."
+    }
   ],
   "contributionKinds": [
     "panels",
@@ -84,7 +623,8 @@
     "libraryContextMenu",
     "commands",
     "looks",
-    "instructions"
+    "instructions",
+    "routes"
   ],
   "doctor": {
     "checklistSchema": "bathys-tester-checklist/1",
@@ -208,7 +748,7 @@
     "system.fan",
     "system.profiles"
   ],
-  "hostApiVersion": "1.1.0",
+  "hostApiVersion": "1.2.0",
   "hostInternalEvents": [
     "gamePage.closed",
     "steam.suspend",
@@ -293,7 +833,9 @@
     "event",
     "command",
     "menu",
-    "settings.changed"
+    "settings.changed",
+    "backend.event",
+    "steam.callback"
   ],
   "knobs": [
     {
@@ -803,6 +1345,18 @@
     {
       "name": "ui.openUrl",
       "permission": "ui.openUrl"
+    },
+    {
+      "name": "ui.navigate",
+      "permission": null
+    },
+    {
+      "name": "backend.call",
+      "permission": null
+    },
+    {
+      "name": "actions.run",
+      "permission": null
     }
   ],
   "nodes": [
@@ -1971,6 +2525,14 @@
     {
       "access": "trusted",
       "name": "hardware.confirm.reset"
+    },
+    {
+      "access": "trusted",
+      "name": "actions.list"
+    },
+    {
+      "access": "trusted",
+      "name": "actions.forget"
     }
   ],
   "permissions": [
@@ -2211,6 +2773,7 @@
     "version": 1
   },
   "runtime": {
+    "maxInlineBytes": 786432,
     "maxJsonDepth": 128,
     "maxLineBytes": 1048576,
     "memoryLimitMb": {
@@ -2265,12 +2828,14 @@
   "surfaceKinds": [
     "panel",
     "gamePageSection",
-    "quickAccessTab"
+    "quickAccessTab",
+    "route"
   ],
   "surfaces": [
     "panel",
     "gamePageSection",
     "quickAccessTab",
+    "route",
     "modal"
   ],
   "ui": {

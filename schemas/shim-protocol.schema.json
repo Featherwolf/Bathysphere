@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: MIT",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/shim-protocol.schema.json",
-  "title": "Bathysphere shim CDP messages (host API 1.1)",
+  "title": "Bathysphere shim CDP messages (host API 1.2)",
   "description": "SPEC.md \u00a77.1: `$defs/message` is one `Runtime.bindingCalled` payload (shim \u2192 hostd), `$defs/push` a host push carried by `Runtime.callFunctionOn` (pushes shared with \u00a78.2 follow hostd-api.schema.json `$defs/push`).",
   "x-rust-only": [
     "acceptance against the latest l3.mounts and the current injection's instances; media.get URL classes; payloads at most 1 MiB"

@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: MIT",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/hostd-api.schema.json",
-  "title": "Bathysphere hostd WebSocket API (host API 1.1)",
+  "title": "Bathysphere hostd WebSocket API (host API 1.2)",
   "description": "Messages on hostd's WebSocket (`/api/ws`), SPEC.md \u00a78.2: `$defs/request` (client \u2192 hostd), `$defs/response` and `$defs/push` (hostd \u2192 client).",
   "x-rust-only": [
     "access per client class (trusted, local, remote, unpaired) and connection-bound ops",
@@ -63,7 +63,9 @@
             "hardware.release",
             "hardware.takeControl",
             "hardware.lease.move",
-            "hardware.confirm.reset"
+            "hardware.confirm.reset",
+            "actions.list",
+            "actions.forget"
           ]
         },
         "p": {}
@@ -1069,9 +1071,29 @@
                         }
                       },
                       "value": {
-                        "type": [
-                          "boolean",
-                          "null"
+                        "anyOf": [
+                          {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "password": {
+                                "type": "string"
+                              },
+                              "everyone": {
+                                "type": "boolean"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "password",
+                              "everyone"
+                            ]
+                          }
                         ]
                       }
                     },
@@ -1869,6 +1891,80 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "actions.list"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "actions.forget"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "action": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "plugin"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -2066,8 +2162,7 @@
                 "required": [
                   "plugin",
                   "pluginName",
-                  "title",
-                  "durationMs"
+                  "title"
                 ]
               }
             }
@@ -2185,7 +2280,8 @@
                       "confirm",
                       "details",
                       "openUrl",
-                      "hardware"
+                      "hardware",
+                      "action"
                     ]
                   },
                   "over": {
@@ -2257,6 +2353,11 @@
                       "chargeBehaviour",
                       "packagePower"
                     ]
+                  },
+                  "prompt": {
+                    "not": {
+                      "type": "null"
+                    }
                   }
                 },
                 "additionalProperties": false,
@@ -2988,9 +3089,29 @@
               }
             },
             "value": {
-              "type": [
-                "boolean",
-                "null"
+              "anyOf": [
+                {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "password": {
+                      "type": "string"
+                    },
+                    "everyone": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "password",
+                    "everyone"
+                  ]
+                }
               ]
             }
           },
@@ -3310,6 +3431,36 @@
                 "fan",
                 "chargeBehaviour"
               ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plugin"
+          ]
+        },
+        "actions.list": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "actions.forget": {
+          "type": "object",
+          "properties": {
+            "plugin": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "action": {
+              "not": {
+                "type": "null"
+              }
             }
           },
           "additionalProperties": false,

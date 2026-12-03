@@ -110,8 +110,9 @@ function fieldsOf(v: Record<string, unknown>, fields: Record<string, Field>, at:
 
 /**
  * Where `null` may appear in params (SPEC Conventions): anywhere below `storage.set` `value`, as
- * a value of `steam.apps.launchOptions.set` `vars`, and inside a `ui.modal.open` tree (where the
- * tree rules allow only `progress.value`). Anywhere else it is `EINVAL`.
+ * a value of `steam.apps.launchOptions.set` `vars`, inside a `ui.modal.open` tree (where the
+ * tree rules allow only `progress.value`), and inside `backend.call` `args` and `kwargs`. Anywhere
+ * else it is `EINVAL`.
  */
 function checkNulls(method: string, v: unknown, path: string[]): void {
   if (v === null) {
@@ -119,7 +120,8 @@ function checkNulls(method: string, v: unknown, path: string[]): void {
     const ok =
       (method === "storage.set" && path[0] === "value") ||
       (method === "steam.apps.launchOptions.set" && path.length === 2 && path[0] === "vars") ||
-      (method === "ui.modal.open" && path[0] === "tree" && path.length > 1);
+      (method === "ui.modal.open" && path[0] === "tree" && path.length > 1) ||
+      (method === "backend.call" && (path[0] === "args" || path[0] === "kwargs") && path.length > 1);
     if (!ok) fail(`\`${at || "(root)"}\` must not be null`);
     return;
   }
@@ -503,6 +505,14 @@ const SPECS: Record<string, MethodParams> = {
     if (!isModalId(p.modalId as string)) fail("`modalId` must be `m:<n>`");
   }),
   "ui.openUrl": M({ url: str }, (p) => webUrlHost(p.url as string, "no port other than 443")),
+  "ui.navigate": M({ path: str }),
+  "backend.call": M({ method: str, args: opt(arrayOf(any)), kwargs: opt(mapOf(any)) }, (p) => {
+    if (p.args !== undefined && p.kwargs !== undefined) fail("`args` and `kwargs` exclude each other");
+    if (jsonBytes(p) > MAX_INLINE_BYTES) quota("the params are over the 768 KiB inline limit");
+  }),
+  "actions.run": M({ id: str }, (p) => {
+    if (!isRuleId(p.id as string)) fail("`id` must be an action id (^[a-z0-9][a-z0-9-]{0,47}$)");
+  }),
 };
 
 function gpuRangeSetFields(): Record<string, Field> {

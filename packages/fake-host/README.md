@@ -1,6 +1,6 @@
 # @bathysphere/fake-host
 
-A host emulator for Bathysphere plugins (host API 1.1, [SPEC](../../docs/spec/SPEC.md) §3, §5.2,
+A host emulator for Bathysphere plugins (host API 1.2, [SPEC](../../docs/spec/SPEC.md) §3, §5.2,
 §5.3, §6). It runs a plugin bundle the way hostd does, answers every §5.3 broker method with
 in-memory fakes under hostd's rules, and drives the plugin like a user and a device would. Use it
 for plugin tests (`node:test`, or any runner) and for the dev loop (`bathys-fake-host`, a local

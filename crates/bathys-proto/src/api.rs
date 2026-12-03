@@ -18,10 +18,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::consent::ConsentLine;
 use crate::layers::{LayerState, Robustness, SurfaceStatus};
 use crate::manifest::{
     CommandDef, ConsentChange, ConsentField, Contributes, GamePageSectionDef, Instruction, LookDef, Manifest, MediaGroups, MenuEntryDef,
-    PanelDef, Permission, PluginId, QuickAccessTabDef, SettingDef, Surface, SurfaceKind,
+    PanelDef, Permission, PluginId, QuickAccessTabDef, RouteDef, SettingDef, Surface, SurfaceKind,
 };
 use crate::rpc::broker::{Empty, Opened};
 use crate::rpc::{AppId, ErrorCode, FocusCtx, LogLevel, Outcome, RpcError};
@@ -490,6 +491,10 @@ pub mod op_names {
     pub const HARDWARE_LEASE_MOVE: &str = "hardware.lease.move";
     /// `hardware.confirm.reset` (Phase H, trusted)
     pub const HARDWARE_CONFIRM_RESET: &str = "hardware.confirm.reset";
+    /// `actions.list` (Phase D, trusted)
+    pub const ACTIONS_LIST: &str = "actions.list";
+    /// `actions.forget` (Phase D, trusted)
+    pub const ACTIONS_FORGET: &str = "actions.forget";
 
     /// The ops listed in §8.2, in order.
     pub const SPEC_OPS: &[&str] = &[
@@ -538,6 +543,8 @@ pub mod op_names {
         HARDWARE_TAKE_CONTROL,
         HARDWARE_LEASE_MOVE,
         HARDWARE_CONFIRM_RESET,
+        ACTIONS_LIST,
+        ACTIONS_FORGET,
     ];
 }
 
@@ -613,7 +620,9 @@ pub fn op_access(op: &str) -> Option<Access> {
         | HARDWARE_RELEASE
         | HARDWARE_TAKE_CONTROL
         | HARDWARE_LEASE_MOVE
-        | HARDWARE_CONFIRM_RESET => Access::Trusted,
+        | HARDWARE_CONFIRM_RESET
+        | ACTIONS_LIST
+        | ACTIONS_FORGET => Access::Trusted,
         PLUGIN_ROLLBACK => Access::TrustedNotRemote,
         REMOTE_DEVICES | INSTALL_START | PLUGIN_UNINSTALL | PLUGIN_ENABLE | UPDATE_APPLY | SETTINGS_SET => Access::NotRemote,
         REMOTE_PAIR_COMPLETE => Access::Pairing,
@@ -1367,6 +1376,9 @@ pub struct ContributesView {
     /// Instructions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instructions: Vec<InstructionView>,
+    /// Routes (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteDef>,
 }
 
 impl From<&Contributes> for ContributesView {
@@ -1380,6 +1392,7 @@ impl From<&Contributes> for ContributesView {
             background: c.background,
             looks: c.looks.clone(),
             instructions: c.instructions.iter().map(InstructionView::from).collect(),
+            routes: c.routes.clone(),
         }
     }
 }
@@ -1622,6 +1635,54 @@ pub struct ConsentUpdate {
     pub changed: Vec<ConsentField>,
 }
 
+/// A root action as the prompt shows it (Phase D, §12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentAction {
+    /// Action id.
+    pub id: String,
+    /// Title.
+    pub title: String,
+    /// Action type.
+    pub r#type: String,
+    /// The type's description with its values, host-written.
+    pub description: String,
+}
+
+/// A plugin-callable write as the prompt shows it (Phase D, §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentSteamWrite {
+    /// `Namespace.Method`.
+    pub method: String,
+    /// The reviewed `reason` of its plugin-callable entry.
+    pub reason: String,
+    /// It may run without a user action or open surface.
+    pub background: bool,
+}
+
+/// A route as the prompt shows it (Phase D, §7.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentRoute {
+    /// Contribution id.
+    pub id: String,
+    /// Title.
+    pub title: String,
+}
+
+/// `upstream` as the prompt shows it (Phase D, §9.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentUpstream {
+    /// Repository URL.
+    pub repo: String,
+    /// The forked commit.
+    pub commit: String,
+    /// True for a catalog package, which the catalog built from that fork.
+    pub checked: bool,
+}
+
 /// A pending consent (§8.2): `install.start`, `update.apply` and `plugin.rollback` result,
 /// `consent.pending` entry and `consent.request` push.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1662,6 +1723,21 @@ pub struct ConsentRequest {
     pub hardware: Vec<ConsentHardware>,
     /// Instructions.
     pub instructions: Vec<ConsentInstruction>,
+    /// The plugin runs a Python backend (Phase D).
+    pub backend: bool,
+    /// The programs its backend may run (Phase D).
+    pub programs: Vec<String>,
+    /// Root actions (Phase D).
+    pub actions: Vec<ConsentAction>,
+    /// Plugin-callable writes (Phase D).
+    pub steam_writes: Vec<ConsentSteamWrite>,
+    /// Routes (Phase D).
+    pub routes: Vec<ConsentRoute>,
+    /// The Decky plugin it is a fork of (Phase D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<ConsentUpstream>,
+    /// The prompt's lines in order (§4.1).
+    pub lines: Vec<ConsentLine>,
     /// Set for an update or rollback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<ConsentUpdate>,
@@ -1710,6 +1786,12 @@ pub struct ConsentContext {
     /// This device's envelope lines per hardware permission (from hostd's bounds table); a
     /// requested permission without lines gets [`HARDWARE_NOT_AVAILABLE`].
     pub hardware_lines: BTreeMap<Permission, Vec<String>>,
+    /// Each action's description with its values, by action id (§12).
+    pub action_descriptions: BTreeMap<String, String>,
+    /// Each write's reviewed `reason`, by method (§7.2).
+    pub steam_write_reasons: BTreeMap<String, String>,
+    /// The prompt's lines (§4.1).
+    pub lines: Vec<ConsentLine>,
 }
 
 impl ConsentRequest {
@@ -1766,6 +1848,30 @@ impl ConsentRequest {
                 .iter()
                 .map(|i| ConsentInstruction { id: i.id.clone(), title: i.title.clone(), admin: i.admin, runs_code: i.any_runs_code() })
                 .collect(),
+            backend: m.backend.is_some(),
+            programs: m.programs.clone(),
+            actions: m
+                .actions
+                .iter()
+                .map(|a| ConsentAction {
+                    id: a.id.clone(),
+                    title: a.title.clone(),
+                    r#type: a.r#type.clone(),
+                    description: ctx.action_descriptions.get(&a.id).cloned().unwrap_or_default(),
+                })
+                .collect(),
+            steam_writes: m
+                .steam_writes
+                .iter()
+                .map(|w| ConsentSteamWrite {
+                    method: w.method.clone(),
+                    reason: ctx.steam_write_reasons.get(&w.method).cloned().unwrap_or_default(),
+                    background: w.background,
+                })
+                .collect(),
+            routes: m.contributes.routes.iter().map(|r| ConsentRoute { id: r.id.clone(), title: r.title.clone() }).collect(),
+            upstream: m.upstream.as_ref().map(|u| ConsentUpstream { repo: u.repo.clone(), commit: u.commit.clone(), checked: !ctx.local }),
+            lines: ctx.lines,
             update: ctx.update.map(|(from, c)| ConsentUpdate { from, added_permissions: c.added_permissions, changed: c.changed }),
             replaces_source: ctx.replaces_source,
         }
@@ -2028,9 +2134,39 @@ pub fn is_dialog_id(s: &str) -> bool {
 pub struct DialogAnswerParams {
     /// Dialog id.
     pub dialog_id: String,
-    /// `true` = OK or Open, `false` = cancel, `null` for details (required).
+    /// `true` = OK, Open or Allow, `false` = cancel, an [`Approval`] to allow an `action` dialog,
+    /// `null` for details and to decline an `action` dialog (required).
     #[serde(deserialize_with = "crate::strict::nullable")]
-    pub value: Option<bool>,
+    pub value: Option<DialogValue>,
+}
+
+/// A `dialog.answer` value other than `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DialogValue {
+    /// OK, Open or Allow (`true`), or cancel (`false`).
+    Bool(bool),
+    /// Allow of an `action` dialog (Phase D, §12).
+    Approval(Approval),
+}
+
+/// Allow of an `action` dialog (§12): the administrator password, which hostd never logs or keeps,
+/// and whether the approval covers everyone on this device.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct Approval {
+    /// The password.
+    pub password: String,
+    /// Approve for every user of this device.
+    pub everyone: bool,
+}
+
+crate::strict::object_only!(Approval);
+
+impl std::fmt::Debug for Approval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Approval").field("everyone", &self.everyone).finish_non_exhaustive()
+    }
 }
 
 impl Check for DialogAnswerParams {
@@ -2323,6 +2459,8 @@ pub enum DialogKind {
     OpenUrl,
     /// A §4 hardware confirm (host-written text and `knob`; Home and overlay connections only).
     Hardware,
+    /// A root-action approval (Phase D, §12; `prompt`; Home connections only).
+    Action,
 }
 
 /// `dialog.open` push.
@@ -2369,6 +2507,9 @@ pub struct DialogOpenPush {
     /// `openUrl`: whether the sheet is a confirm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<bool>,
+    /// `action`: the approval's §4.1 lines in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Vec<ConsentLine>>,
 }
 
 /// `dialog.closed` push.
@@ -2486,6 +2627,8 @@ pub fn check_push(p: &Push) -> Result<(), String> {
                     Err("an `openUrl` dialog has `url`, `domain` and `confirm`".into())
                 }
                 DialogKind::Hardware if d.knob.is_none() => Err("a `hardware` dialog has `knob`".into()),
+                DialogKind::Action if d.prompt.is_none() => Err("an `action` dialog has `prompt`".into()),
+                k if k != DialogKind::Action && d.prompt.is_some() => Err("`prompt` is for `action` only".into()),
                 k if k != DialogKind::OpenUrl && open_url => Err("`url`, `domain` and `confirm` are for `openUrl` only".into()),
                 k if k != DialogKind::Hardware && d.knob.is_some() => Err("`knob` is for `hardware` only".into()),
                 _ => Ok(()),
@@ -2819,6 +2962,98 @@ macro_rules! ops {
     };
 }
 
+/// `actions.list` params (Phase D, §12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionsListParams {
+    /// Only this plugin's approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginId>,
+}
+
+impl Check for ActionsListParams {}
+
+/// `actions.forget` params (Phase D, §12): one action's approvals, or all of the plugin's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionsForgetParams {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Action id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+}
+
+impl Check for ActionsForgetParams {
+    fn check(&self) -> Result<(), RpcError> {
+        if self.action.as_deref().is_some_and(|a| !crate::rules::is_contribution_id(a)) {
+            return Err(RpcError::invalid("`action` must be an action id"));
+        }
+        Ok(())
+    }
+}
+
+/// How a run of an approved action ended (§12 Logged).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActionOutcome {
+    /// Approved with its own request.
+    Approved,
+    /// Refused.
+    Refused,
+    /// Ran.
+    Ran,
+    /// Failed.
+    Failed,
+}
+
+/// One run of an approved action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRun {
+    /// Unix ms.
+    pub at: u64,
+    /// Outcome.
+    pub outcome: ActionOutcome,
+    /// Exit code, when it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub code: Option<i32>,
+}
+
+/// At most this many runs per `actions.list` entry.
+pub const MAX_LISTED_RUNS: usize = 20;
+
+/// One `actions.list` entry: an approval with its last runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActionApproval {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Action id.
+    pub action: String,
+    /// The action's title.
+    pub title: String,
+    /// Action type.
+    pub r#type: String,
+    /// The type's description with its values.
+    pub description: String,
+    /// The approval covers everyone on this device.
+    pub everyone: bool,
+    /// Unix ms.
+    pub approved_at: u64,
+    /// The last runs, at most [`MAX_LISTED_RUNS`].
+    #[serde(deserialize_with = "de_runs")]
+    pub runs: Vec<ActionRun>,
+}
+
+fn de_runs<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ActionRun>, D::Error> {
+    let runs = Vec::<ActionRun>::deserialize(d)?;
+    if runs.len() > MAX_LISTED_RUNS {
+        return Err(serde::de::Error::custom("at most 20 runs"));
+    }
+    Ok(runs)
+}
+
 /// Marker types for every op.
 pub mod ops {
     use super::op_names as n;
@@ -2916,6 +3151,10 @@ pub mod ops {
         HardwareLeaseMove = n::HARDWARE_LEASE_MOVE: LeaseMoveParams => Empty;
         /// `hardware.confirm.reset {plugin, knob?}`
         HardwareConfirmReset = n::HARDWARE_CONFIRM_RESET: ConfirmResetParams => Empty;
+        /// `actions.list {plugin?} -> [..]`
+        ActionsList = n::ACTIONS_LIST: ActionsListParams => Vec<ActionApproval>;
+        /// `actions.forget {plugin, action?}`
+        ActionsForget = n::ACTIONS_FORGET: ActionsForgetParams => Empty;
     }
 }
 

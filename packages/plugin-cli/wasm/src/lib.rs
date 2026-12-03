@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(r["summary"]["layers"], json!(["l1"]));
         assert_eq!(r["summary"]["robustness"], "outsideSteam");
         assert_eq!(r["summary"]["main"], "main.js");
-        assert_eq!(r["hostApiVersion"], "1.1.0");
+        assert_eq!(r["hostApiVersion"], "1.2.0");
     }
 
     #[test]

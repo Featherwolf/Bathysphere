@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: MIT",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/ui-tree.schema.json",
-  "title": "Bathysphere UI tree (host API 1.1)",
+  "title": "Bathysphere UI tree (host API 1.2)",
   "description": "A plugin UI tree, SPEC.md \u00a76. The root of a surface or modal tree is a `panel`.",
   "x-rust-only": [
     "at most 2000 nodes, depth 32, 500 handlers; strings at most 4096 bytes; tree at most 524288 bytes (more with richText)",

@@ -431,6 +431,114 @@ fn layers_and_consent() {
 }
 
 #[test]
+fn phase_d_fields() {
+    let d = |patch: Value| {
+        let mut v = with(patch);
+        v["api"] = json!("^1.2");
+        v
+    };
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let m = passes(d(json!({
+        "backend": "main.py",
+        "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
+        "actions": [{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {"n": 1, "s": "x"}}],
+        "permissions": ["steam.shim"],
+        "steamWrites": [{"method": "Apps.SetAppHidden", "background": true}, {"method": "Apps.SetAppFavorite"}],
+        "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": commit},
+        "contributes": {"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}]}
+    })));
+    let paths: Vec<&str> = m.package_paths().into_iter().map(|(_, p)| p).collect();
+    assert_eq!(paths, ["main.js", "main.py", "bin/hrir-convert"], "the backend and package programs must exist");
+    assert!(m.has_surface(SurfaceKind::Route, "big") && m.declared_layers().contains(Layer::L3));
+    assert!(!m.steam_writes[1].background);
+    assert_eq!(passes(serde_json::to_value(&m).unwrap()), m, "the canonical form round-trips");
+    // Every Phase D field needs an `api` range without host API 1.1.0.
+    for (patch, at) in [
+        (json!({"backend": "main.py"}), "/backend"),
+        (json!({"backend": "main.py", "programs": ["bin/x"]}), "/programs"),
+        (json!({"actions": []}), "/actions"),
+        (json!({"permissions": ["steam.shim"], "steamWrites": []}), "/steamWrites"),
+        (json!({"upstream": {"repo": "https://github.com/a/b", "commit": commit}}), "/upstream"),
+        (json!({"contributes": {"routes": []}}), "/contributes/routes"),
+    ] {
+        let e = fails_at(with(patch.clone()), at);
+        assert!(e.has(at, IssueKind::Dependency), "{patch}: {e}");
+        passes(d(patch));
+    }
+    let many = |n: usize, f: &dyn Fn(usize) -> Value| Value::Array((0..n).map(f).collect());
+    let action = |i: usize| json!({"id": format!("a{i}"), "title": "T", "type": "time.ntp-on", "params": {}});
+    let write = |i: usize| json!({"method": format!("Apps.Set{i}")});
+    let route = |i: usize| json!({"id": format!("r{i}"), "title": "R", "path": format!("/r{i}")});
+    passes(d(json!({"backend": "m.py", "programs": many(16, &|i: usize| json!(format!("bin/p{i}"))), "actions": many(16, &action),
+                    "permissions": ["steam.shim"], "steamWrites": many(32, &write), "contributes": {"routes": many(8, &route)}})));
+    for (patch, at, kind) in [
+        (json!({"backend": "main.js"}), "/backend", IssueKind::Pattern),
+        (json!({"backend": "../main.py"}), "/backend", IssueKind::Pattern),
+        (json!({"programs": ["/usr/bin/ffprobe"]}), "/programs", IssueKind::Dependency),
+        (json!({"backend": "m.py", "programs": ["/usr/lib/x"]}), "/programs/0", IssueKind::Pattern),
+        (json!({"backend": "m.py", "programs": ["/bin/sh"]}), "/programs/0", IssueKind::Pattern),
+        (json!({"backend": "m.py", "programs": ["tools/x"]}), "/programs/0", IssueKind::Pattern),
+        (json!({"backend": "m.py", "programs": ["bin/../x"]}), "/programs/0", IssueKind::Pattern),
+        (json!({"backend": "m.py", "programs": ["bin/x", "bin/x"]}), "/programs/1", IssueKind::Duplicate),
+        (json!({"backend": "m.py", "programs": many(17, &|i: usize| json!(format!("bin/p{i}")))}), "/programs", IssueKind::TooMany),
+        (json!({"actions": [{"id": "Up", "title": "T", "type": "time.ntp-on", "params": {}}]}), "/actions/0/id", IssueKind::Pattern),
+        (json!({"actions": [{"id": "up", "title": " ", "type": "time.ntp-on", "params": {}}]}), "/actions/0/title", IssueKind::Pattern),
+        (json!({"actions": [{"id": "up", "title": "T", "type": "time", "params": {}}]}), "/actions/0/type", IssueKind::Pattern),
+        (json!({"actions": [{"id": "up", "title": "T", "type": "Time.ntp", "params": {}}]}), "/actions/0/type", IssueKind::Pattern),
+        (
+            json!({"actions": [{"id": "up", "title": "T", "type": "time.ntp-on", "params": {"x": true}}]}),
+            "/actions/0/params/x",
+            IssueKind::Type,
+        ),
+        (json!({"actions": [{"id": "up", "title": "T", "type": "time.ntp-on", "params": []}]}), "/actions/0/params", IssueKind::Type),
+        (json!({"actions": [{"id": "up", "title": "T", "type": "time.ntp-on"}]}), "/actions/0/params", IssueKind::Required),
+        (
+            json!({"actions": [{"id": "up", "title": "T", "type": "time.ntp-on", "params": {}, "argv": []}]}),
+            "/actions/0/argv",
+            IssueKind::UnknownField,
+        ),
+        (json!({"actions": [action(1), action(1)]}), "/actions/1/id", IssueKind::Duplicate),
+        (json!({"actions": many(17, &action)}), "/actions", IssueKind::TooMany),
+        (json!({"steamWrites": [{"method": "Apps.SetX"}]}), "/steamWrites", IssueKind::Dependency),
+        (json!({"permissions": ["steam.shim"], "steamWrites": [{"method": "SetX"}]}), "/steamWrites/0/method", IssueKind::Pattern),
+        (json!({"permissions": ["steam.shim"], "steamWrites": [write(1), write(1)]}), "/steamWrites/1/method", IssueKind::Duplicate),
+        (
+            json!({"permissions": ["steam.shim"], "steamWrites": [{"method": "Apps.SetX", "background": 1}]}),
+            "/steamWrites/0/background",
+            IssueKind::Type,
+        ),
+        (json!({"permissions": ["steam.shim"], "steamWrites": many(33, &write)}), "/steamWrites", IssueKind::TooMany),
+        (json!({"upstream": {"repo": "http://github.com/a/b", "commit": commit}}), "/upstream/repo", IssueKind::Pattern),
+        (json!({"upstream": {"repo": "https://github.com/a/b", "commit": commit.to_uppercase()}}), "/upstream/commit", IssueKind::Pattern),
+        (json!({"upstream": {"repo": "https://github.com/a/b"}}), "/upstream/commit", IssueKind::Required),
+        (
+            json!({"contributes": {"routes": [{"id": "r", "title": "R", "path": "notes"}]}}),
+            "/contributes/routes/0/path",
+            IssueKind::Pattern,
+        ),
+        (json!({"contributes": {"routes": [{"id": "r", "title": "R", "path": "/a b"}]}}), "/contributes/routes/0/path", IssueKind::Pattern),
+        (json!({"contributes": {"routes": many(9, &route)}}), "/contributes/routes", IssueKind::TooMany),
+    ] {
+        let e = fails_at(d(patch.clone()), at);
+        assert!(e.has(at, kind), "{patch}: {e}");
+    }
+    // Each is a consent field (§3.2), and `upstream` is not.
+    let base = passes(d(json!({"backend": "main.py", "permissions": ["steam.shim"]})));
+    for (patch, field) in [
+        (json!({"backend": "other.py"}), Some(ConsentField::Backend)),
+        (json!({"programs": ["bin/x"]}), Some(ConsentField::Programs)),
+        (json!({"actions": [action(1)]}), Some(ConsentField::Actions)),
+        (json!({"steamWrites": [write(1)]}), Some(ConsentField::SteamWrites)),
+        (json!({"contributes": {"routes": [route(1)]}}), Some(ConsentField::Routes)),
+        (json!({"upstream": {"repo": "https://github.com/a/b", "commit": commit}}), None),
+    ] {
+        let mut v = serde_json::to_value(&base).unwrap();
+        v.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        assert_eq!(passes(v).consent_change(&base).changed, Vec::from_iter(field), "{patch}");
+    }
+}
+
+#[test]
 fn host_plugin_id_is_reserved() {
     for id in ["io.github.featherwolf.bathysphere", "io.github.featherwolf.bathysphere.home", "io.github.featherwolf.bathysphere.x.y"] {
         let e = fails_at(with(json!({"id": id})), "/id");

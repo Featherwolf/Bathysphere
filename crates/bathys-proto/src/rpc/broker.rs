@@ -130,6 +130,8 @@ pub mod limits {
     pub const CALLS_PER_SECOND: u32 = 50;
     /// Broker rate limit: bucket size.
     pub const CALL_BURST: u32 = 200;
+    /// `actions.run`: stdout and stderr are each cut at 64 KiB (`truncated`).
+    pub const ACTION_OUTPUT_MAX_BYTES: usize = 64 * 1024;
 }
 
 /// A broker method: its name and param/result types. Implemented by the marker types in
@@ -175,6 +177,7 @@ pub fn param_null_rules(method: &str) -> &'static [NullRule] {
     match method {
         "storage.set" => &[NullRule::Below("/value")],
         "steam.apps.launchOptions.set" => &[NullRule::Children("/vars")],
+        "backend.call" => &[NullRule::Below("/args"), NullRule::Below("/kwargs")],
         // The tree is checked by the UI validator (`progress.value` may be null).
         "ui.modal.open" => &[NullRule::Tree("/tree")],
         _ => &[],
@@ -184,7 +187,7 @@ pub fn param_null_rules(method: &str) -> &'static [NullRule] {
 /// Where `null` is allowed in results.
 pub fn result_null_rules(method: &str) -> &'static [NullRule] {
     match method {
-        "storage.get" | "steam.call" | "steam.store.get" => &[NullRule::Anywhere],
+        "storage.get" | "steam.call" | "steam.store.get" | "backend.call" => &[NullRule::Anywhere],
         "secrets.get" | "steam.apps.current" | "steam.user.current" | "steam.gamefiles.fileVersion" => &[NullRule::Root],
         "system.info" => &[NullRule::Below("/battery")],
         "system.hardware.get" => &[NullRule::Field("provider")],
@@ -1696,6 +1699,84 @@ pub struct Opened {
     pub opened: bool,
 }
 
+/// `ui.navigate` params (Phase D, §5.6): a declared route's path or a reviewed Steam page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NavigateParams {
+    /// The path the frontend navigates to.
+    pub path: String,
+}
+
+impl Validate for NavigateParams {}
+
+/// `backend.call` params (Phase D, §5.5), also the backend's `decky.call` invoke:
+/// `{method, args?}` (`callable`) or `{method, kwargs}` (`callPluginMethod`), within the inline
+/// payload rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendCallParams {
+    /// The backend's method.
+    pub method: String,
+    /// Positional arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub args: Option<Vec<Value>>,
+    /// Keyword arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub kwargs: Option<Map<String, Value>>,
+}
+
+impl Validate for BackendCallParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        if self.args.is_some() && self.kwargs.is_some() {
+            return Err(RpcError::invalid("`args` and `kwargs` exclude each other"));
+        }
+        if serde_json::to_vec(self).map_or(usize::MAX, |b| b.len()) > MAX_INLINE_PAYLOAD_BYTES {
+            return Err(RpcError::new(ErrorCode::Equota, "the params are over the 768 KiB inline limit"));
+        }
+        Ok(())
+    }
+}
+
+/// `actions.run` params (Phase D, §12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRunParams {
+    /// A declared action's id.
+    pub id: String,
+}
+
+impl Validate for ActionRunParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        if !rules::is_contribution_id(&self.id) {
+            return Err(RpcError::invalid("`id` must be an action id (^[a-z0-9][a-z0-9-]{0,47}$)"));
+        }
+        Ok(())
+    }
+}
+
+/// `actions.run` result: the action's exit code and output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRunResult {
+    /// Exit code.
+    pub code: i32,
+    /// stdout, at most 64 KiB.
+    pub stdout: String,
+    /// stderr, at most 64 KiB.
+    pub stderr: String,
+    /// stdout or stderr was cut.
+    pub truncated: bool,
+}
+
+impl Validate for ActionRunResult {
+    fn validate(&self) -> Result<(), RpcError> {
+        if self.stdout.len().max(self.stderr.len()) > limits::ACTION_OUTPUT_MAX_BYTES {
+            return Err(RpcError::invalid("`stdout` and `stderr` are at most 64 KiB each"));
+        }
+        Ok(())
+    }
+}
+
 macro_rules! methods {
     ($( $(#[$doc:meta])* $marker:ident = $name:literal : $params:ty => $result:ty ;)*) => {
         $(
@@ -1955,6 +2036,12 @@ pub mod methods {
     UiModalClose = "ui.modal.close": ModalId => Empty;
     /// `ui.openUrl {url} -> {opened}`
     UiOpenUrl = "ui.openUrl": OpenUrlParams => Opened;
+    /// `ui.navigate {path} -> {}` (Phase D)
+    UiNavigate = "ui.navigate": NavigateParams => Empty;
+    /// `backend.call {method, args?} | {method, kwargs} -> any` (Phase D)
+    BackendCall = "backend.call": BackendCallParams => Value;
+    /// `actions.run {id} -> {code, stdout, stderr, truncated}` (Phase D)
+    ActionsRun = "actions.run": ActionRunParams => ActionRunResult;
     }
 }
 

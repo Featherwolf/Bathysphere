@@ -2,13 +2,14 @@
   "$comment": "SPDX-License-Identifier: MIT",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/runtime-protocol.schema.json",
-  "title": "Bathysphere runtime protocol (host API 1.1)",
-  "description": "One line of the sandbox stdio protocol, SPEC.md \u00a75.2. `$defs/hostToRuntime` and `$defs/runtimeToHost` are the two directions; `$defs/params/properties/<method>` is the params shape of one broker method (\u00a75.3).",
+  "title": "Bathysphere runtime protocol (host API 1.2)",
+  "description": "One line of the sandbox stdio protocol, SPEC.md \u00a75.2. `$defs/hostToRuntime` and `$defs/runtimeToHost` are the two directions; `$defs/hostToBackend` and `$defs/backendToHost` those of a native backend (\u00a75.5); `$defs/params/properties/<method>` is the params shape of one broker method (\u00a75.3).",
   "x-rust-only": [
     "a `call` whose `p` is not an object, or holds invalid params, is answered EINVAL (not a protocol violation)",
     "param value rules (ranges, paths, URLs, lengths, null rules) and result shapes are bathys-proto's (`rpc::broker`)",
     "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates",
-    "a line nests at most 128 arrays and objects, the envelope included (deeper is a protocol violation)"
+    "a line nests at most 128 arrays and objects, the envelope included (deeper is a protocol violation)",
+    "part `data` at most 768 KiB in UTF-8 bytes; emit args within the inline payload rule and nesting at most 126 levels; backend `env` only HOME, USER and DECKY_* names but DECKY_VERSION; action ids"
   ],
   "$defs": {
     "host.init": {
@@ -21,7 +22,7 @@
           "$ref": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/manifest.schema.json"
         },
         "api": {
-          "const": "1.1.0"
+          "const": "1.2.0"
         },
         "locale": {
           "type": "string",
@@ -62,6 +63,11 @@
           "type": "integer",
           "minimum": 16,
           "maximum": 4096
+        },
+        "utcOffsetMin": {
+          "type": "integer",
+          "minimum": -720,
+          "maximum": 840
         }
       },
       "additionalProperties": false,
@@ -174,7 +180,9 @@
             "event",
             "command",
             "menu",
-            "settings.changed"
+            "settings.changed",
+            "backend.event",
+            "steam.callback"
           ]
         },
         "p": {
@@ -216,6 +224,29 @@
       "additionalProperties": false,
       "required": [
         "t"
+      ]
+    },
+    "host.part": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "part"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 786432
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id",
+        "data"
       ]
     },
     "runtime.ready": {
@@ -328,7 +359,10 @@
             "ui.details",
             "ui.modal.open",
             "ui.modal.close",
-            "ui.openUrl"
+            "ui.openUrl",
+            "ui.navigate",
+            "backend.call",
+            "actions.run"
           ]
         },
         "p": {}
@@ -3508,6 +3542,135 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.navigate"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "backend.call"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string"
+                          },
+                          "args": {
+                            "type": "array"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "method"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string"
+                          },
+                          "kwargs": {
+                            "type": "object"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "method",
+                          "kwargs"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "actions.run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -3602,7 +3765,8 @@
               "enum": [
                 "panel",
                 "gamePageSection",
-                "quickAccessTab"
+                "quickAccessTab",
+                "route"
               ]
             },
             "id": {
@@ -3720,6 +3884,159 @@
         "msg"
       ]
     },
+    "toBackend.init": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "init"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "api_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backend": {
+          "type": "string"
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "env",
+        "backend",
+        "programs",
+        "actions"
+      ]
+    },
+    "toBackend.result": {
+      "$ref": "#/$defs/host.result"
+    },
+    "toBackend.invoke": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "invoke"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "m": {
+          "const": "decky.call"
+        },
+        "p": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "method"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "kwargs": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "method",
+                "kwargs"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "id",
+        "m",
+        "p"
+      ]
+    },
+    "toBackend.shutdown": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "shutdown"
+        },
+        "uninstall": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t"
+      ]
+    },
+    "fromBackend.ready": {
+      "$ref": "#/$defs/runtime.ready"
+    },
+    "fromBackend.call": {
+      "$ref": "#/$defs/runtime.call"
+    },
+    "fromBackend.reply": {
+      "$ref": "#/$defs/runtime.reply"
+    },
+    "fromBackend.part": {
+      "$ref": "#/$defs/host.part"
+    },
+    "fromBackend.emit": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "emit"
+        },
+        "event": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "event",
+        "args"
+      ]
+    },
     "hostToRuntime": {
       "oneOf": [
         {
@@ -3736,6 +4053,9 @@
         },
         {
           "$ref": "#/$defs/host.shutdown"
+        },
+        {
+          "$ref": "#/$defs/host.part"
         }
       ]
     },
@@ -3761,6 +4081,41 @@
         },
         {
           "$ref": "#/$defs/runtime.log"
+        }
+      ]
+    },
+    "hostToBackend": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/toBackend.init"
+        },
+        {
+          "$ref": "#/$defs/toBackend.result"
+        },
+        {
+          "$ref": "#/$defs/toBackend.invoke"
+        },
+        {
+          "$ref": "#/$defs/toBackend.shutdown"
+        }
+      ]
+    },
+    "backendToHost": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/fromBackend.ready"
+        },
+        {
+          "$ref": "#/$defs/fromBackend.call"
+        },
+        {
+          "$ref": "#/$defs/fromBackend.reply"
+        },
+        {
+          "$ref": "#/$defs/fromBackend.part"
+        },
+        {
+          "$ref": "#/$defs/fromBackend.emit"
         }
       ]
     },
@@ -5043,6 +5398,69 @@
           "required": [
             "url"
           ]
+        },
+        "ui.navigate": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        "backend.call": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "method"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "kwargs": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "method",
+                "kwargs"
+              ]
+            }
+          ]
+        },
+        "actions.run": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
         }
       }
     }
@@ -5053,6 +5471,12 @@
     },
     {
       "$ref": "#/$defs/runtimeToHost"
+    },
+    {
+      "$ref": "#/$defs/hostToBackend"
+    },
+    {
+      "$ref": "#/$defs/backendToHost"
     }
   ]
 }

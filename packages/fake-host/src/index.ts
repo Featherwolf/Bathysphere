@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * @bathysphere/fake-host: a host emulator for Bathysphere plugins (host API 1.1.0).
+ * @bathysphere/fake-host: a host emulator for Bathysphere plugins (host API 1.2.0).
  *
  * `FakeHost.start({ pluginDir | bundle | entry, manifest, fixtures })` runs a plugin through the
  * native `bathys-runtime` over the §5.2 protocol (mode `native`) or in a `node:vm` sandbox with a
