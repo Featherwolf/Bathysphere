@@ -73,6 +73,8 @@ export function pluginScreen(app: App, route: Route): Screen {
   let valuesLoading: Promise<void> | null = null;
   /** The screen's first session started: surfaces may open. */
   let sessionSeen = false;
+  /** The screen was left: a late reply (values, the focused game) draws and opens nothing. */
+  let destroyed = false;
   let lastEntry: PluginEntry | undefined;
   /**
    * `health.focusAppid` (§5.2: the game page Steam shows, else the running game), read when a
@@ -279,7 +281,7 @@ export function pluginScreen(app: App, route: Route): Screen {
 
   let focusAgain = false;
   async function loadFocus(): Promise<void> {
-    if (!sessionSeen || app.client.current.kind !== "open") return;
+    if (destroyed || !sessionSeen || app.client.current.kind !== "open") return;
     if (focus === "loading") {
       focusAgain = true;
       return;
@@ -574,6 +576,7 @@ export function pluginScreen(app: App, route: Route): Screen {
   }
 
   function renderBody(): void {
+    if (destroyed) return;
     const p = app.plugin(pluginId);
     const plugins = app.state.get().plugins;
     if (!p) {
@@ -642,6 +645,7 @@ export function pluginScreen(app: App, route: Route): Screen {
       renderBody();
     },
     destroy: () => {
+      destroyed = true;
       unsubHealth();
       dropSurface();
       dropInstructions();

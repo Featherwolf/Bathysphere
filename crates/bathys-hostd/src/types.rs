@@ -146,7 +146,7 @@ pub enum Endpoint {
         /// Peer pid, when the kernel reported one.
         pid: Option<i32>,
     },
-    /// TCP `127.0.0.1:33771` with the token or session cookie (the web UI on the device).
+    /// TCP `127.0.0.1:33771` with the token (the web UI on the device; no cookie, §8.1).
     Loopback,
     /// The LAN port `0.0.0.0:33772` (HTTPS, §8.5).
     Lan {
