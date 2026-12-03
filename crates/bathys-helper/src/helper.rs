@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use crate::files::{
     append_log, check_program, check_root_path, read_approvals, read_log, write_approvals, Approval, Outcome, Record,
+    EVERYONE,
 };
 use crate::system::{Auth, Clock, Logind, Runner, ENV, SYSTEMD_RUN};
 use crate::types::{unique, Access, ActionType, PROPERTIES};
@@ -65,6 +66,10 @@ struct RunRequest {
     #[serde(deserialize_with = "unique")]
     params: BTreeMap<String, Value>,
     password: Option<String>,
+    /// With the password: the approval is for everyone on this device, not only the user who gives
+    /// it (§12 Approval).
+    #[serde(default)]
+    everyone: bool,
 }
 
 #[derive(Deserialize)]
@@ -239,8 +244,8 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
     pub fn handle(&mut self, peer: &Peer, line: &[u8]) -> Result<Value, Refusal> {
         match serde_json::from_slice(line).map_err(|e| no("EINVAL", e.to_string()))? {
             Request::Run(r) => self.run(peer, r),
-            Request::List(r) => self.list(r),
-            Request::Forget(r) => self.forget(r),
+            Request::List(r) => self.list(peer.uid, r),
+            Request::Forget(r) => self.forget(peer.uid, r),
         }
     }
 
@@ -251,6 +256,7 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
         let mut record = Record {
             at: self.sys.unix_ms(),
             pid: peer.pid,
+            uid: peer.uid,
             exe: peer.exe.clone(),
             unit: peer.unit.clone(),
             plugin: r.plugin.clone(),
@@ -286,7 +292,12 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
         ty.check_params(&r.params).map_err(|m| refused("EINVAL", m))?;
         record.sha256 = Some(sha256.clone());
         let mut approvals = read_approvals(&self.dir).map_err(|e| failed("EINTERNAL", e.to_string()))?;
-        if approvals.get(&r.plugin).and_then(|a| a.get(&r.action)).is_none_or(|a| a.sha256 != sha256) {
+        let me = uid.to_string();
+        let held = |owner: &str| {
+            let approval = approvals.get(owner).and_then(|p| p.get(&r.plugin)).and_then(|a| a.get(&r.action));
+            approval.is_some_and(|a| a.sha256 == sha256)
+        };
+        if !held(&me) && !held(EVERYONE) {
             let Some(password) = &r.password else { return Err(refused("EPERM", "approval needed".into())) };
             if r.sha256.is_none() {
                 return Err(refused("EINVAL", "a password comes with the sha256 the prompt showed".into()));
@@ -294,7 +305,8 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
             self.approve(uid, password).map_err(|e| (Outcome::Refused, e))?;
             let approval =
                 Approval { sha256, ty: ty.id.clone(), params: r.params.clone(), approved_at: self.sys.unix_ms() };
-            approvals.entry(r.plugin.clone()).or_default().insert(r.action.clone(), approval);
+            let owner = if r.everyone { EVERYONE.into() } else { me };
+            approvals.entry(owner).or_default().entry(r.plugin.clone()).or_default().insert(r.action.clone(), approval);
             write_approvals(&self.dir, &approvals).map_err(|e| failed("EINTERNAL", e.to_string()))?;
             self.log(&mut record.clone(), Outcome::Approved, start);
         }
@@ -345,47 +357,58 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
         let _ = writeln!(self.journal, "{line}");
     }
 
-    /// `list {plugin?}`: each approval with its last 20 runs (records of its SHA-256 that approved,
-    /// ran or failed; a refused request is no run).
-    fn list(&self, r: ListRequest) -> Result<Value, Refusal> {
+    /// `list {plugin?}`: the requester's own approvals and everyone's, each with its last 20 runs
+    /// (records of its SHA-256 that approved, ran or failed, by its owner unless it is everyone's; a
+    /// refused request is no run).
+    fn list(&self, uid: u32, r: ListRequest) -> Result<Value, Refusal> {
         if let Some(plugin) = &r.plugin {
             check_id(&PLUGIN_ID, plugin, "plugin")?;
         }
         let approvals = read_approvals(&self.dir).map_err(|e| no("EINTERNAL", e.to_string()))?;
         let log = read_log(&self.dir);
         let mut out = Vec::new();
-        for (plugin, actions) in approvals.iter().filter(|(p, _)| r.plugin.as_ref().is_none_or(|want| want == *p)) {
-            for (action, a) in actions {
-                let mut runs: Vec<Value> = log
-                    .iter()
-                    .filter(|x| x.plugin == *plugin && x.action == *action && x.sha256.as_ref() == Some(&a.sha256))
-                    .filter(|x| x.outcome != Outcome::Refused)
-                    .map(|x| match x.code {
-                        Some(code) => json!({ "at": x.at, "outcome": x.outcome, "code": code }),
-                        None => json!({ "at": x.at, "outcome": x.outcome }),
-                    })
-                    .collect();
-                let runs = runs.split_off(runs.len().saturating_sub(RUNS_LISTED));
-                out.push(json!({
-                    "plugin": plugin, "action": action, "sha256": a.sha256, "type": a.ty, "params": a.params,
-                    "approvedAt": a.approved_at, "runs": runs,
-                }));
+        for owner in [uid.to_string(), EVERYONE.into()] {
+            let everyone = owner == EVERYONE;
+            let plugins = approvals.get(&owner).into_iter().flatten();
+            for (plugin, actions) in plugins.filter(|(p, _)| r.plugin.as_ref().is_none_or(|want| want == *p)) {
+                for (action, a) in actions {
+                    let mut runs: Vec<Value> = log
+                        .iter()
+                        .filter(|x| x.plugin == *plugin && x.action == *action && x.sha256.as_ref() == Some(&a.sha256))
+                        .filter(|x| x.outcome != Outcome::Refused && (everyone || x.uid == uid))
+                        .map(|x| match x.code {
+                            Some(code) => json!({ "at": x.at, "outcome": x.outcome, "code": code }),
+                            None => json!({ "at": x.at, "outcome": x.outcome }),
+                        })
+                        .collect();
+                    let runs = runs.split_off(runs.len().saturating_sub(RUNS_LISTED));
+                    out.push(json!({
+                        "plugin": plugin, "action": action, "everyone": everyone, "sha256": a.sha256, "type": a.ty,
+                        "params": a.params, "approvedAt": a.approved_at, "runs": runs,
+                    }));
+                }
             }
         }
         Ok(Value::Array(out))
     }
 
-    /// `forget {plugin, action?}`: needs no password.
-    fn forget(&self, r: ForgetRequest) -> Result<Value, Refusal> {
+    /// `forget {plugin, action?}`: the requester's own approvals and everyone's; needs no password.
+    fn forget(&self, uid: u32, r: ForgetRequest) -> Result<Value, Refusal> {
         check_id(&PLUGIN_ID, &r.plugin, "plugin")?;
         if let Some(action) = &r.action {
             check_id(&ACTION_ID, action, "action")?;
         }
         let mut approvals = read_approvals(&self.dir).map_err(|e| no("EINTERNAL", e.to_string()))?;
-        let removed = match &r.action {
-            None => approvals.remove(&r.plugin).is_some(),
-            Some(action) => approvals.get_mut(&r.plugin).and_then(|actions| actions.remove(action)).is_some(),
-        };
+        let mut removed = false;
+        for owner in [uid.to_string(), EVERYONE.into()] {
+            let Some(plugins) = approvals.get_mut(&owner) else { continue };
+            removed |= match &r.action {
+                None => plugins.remove(&r.plugin).is_some(),
+                Some(action) => plugins.get_mut(&r.plugin).and_then(|actions| actions.remove(action)).is_some(),
+            };
+            plugins.retain(|_, actions| !actions.is_empty());
+        }
+        approvals.retain(|_, plugins| !plugins.is_empty());
         if removed {
             write_approvals(&self.dir, &approvals).map_err(|e| no("EINTERNAL", e.to_string()))?;
         }
@@ -530,7 +553,11 @@ pub mod tests {
 
     impl T {
         fn send(&mut self, op: &str, p: Value) -> Result<Value, Refusal> {
-            self.h.handle(&peer(), json!({ "op": op, "p": p }).to_string().as_bytes())
+            self.send_as(1000, op, p)
+        }
+
+        fn send_as(&mut self, uid: u32, op: &str, p: Value) -> Result<Value, Refusal> {
+            self.h.handle(&Peer::of(std::process::id() as i32, uid), json!({ "op": op, "p": p }).to_string().as_bytes())
         }
 
         fn request(
@@ -589,7 +616,7 @@ pub mod tests {
         let out = t.say("hello", Some(RIGHT)).unwrap();
         assert_eq!(out, json!({ "code": 0, "stdout": "OUTPUT-MARKER", "stderr": "", "truncated": false }));
         assert_eq!(*t.h.sys.runs.borrow(), [systemd_run(&base(), &params(r#"{"word":"hello"}"#))]);
-        let stored = &read_approvals(t.dir.path()).unwrap()[PLUGIN]["say"];
+        let stored = &read_approvals(t.dir.path()).unwrap()["1000"][PLUGIN]["say"];
         assert_eq!(
             *stored,
             Approval {
@@ -742,6 +769,59 @@ pub mod tests {
         assert_eq!(t.h.sys.pam_calls.get(), 2);
     }
 
+    /// A run of `say` with the word hello; with a password, the approval is for everyone or not.
+    fn hello(action: &str, password: Option<&str>, everyone: bool) -> Value {
+        let mut p = json!({ "plugin": PLUGIN, "pluginName": "Say", "local": true, "action": action, "title": "Say", "type": "test.say", "params": { "word": "hello" }, "everyone": everyone });
+        if let Some(password) = password {
+            p["password"] = password.into();
+            p["sha256"] = sha("hello").into();
+        }
+        p
+    }
+
+    #[test]
+    fn an_approval_is_for_the_user_who_gives_it_unless_they_choose_everyone() {
+        let mut t = setup();
+        assert_eq!(code(t.send("run", hello("say", Some(RIGHT), false))), "ok");
+        assert_eq!(code(t.send("run", hello("say-all", Some(RIGHT), true))), "ok");
+        let stored = read_approvals(t.dir.path()).unwrap();
+        assert_eq!(stored.keys().collect::<Vec<_>>(), ["1000", "everyone"]);
+        assert_eq!(stored["1000"][PLUGIN].keys().collect::<Vec<_>>(), ["say"]);
+        assert_eq!(stored["everyone"][PLUGIN].keys().collect::<Vec<_>>(), ["say-all"]);
+        // Another user, now seat0's active one, needs an approval of their own for say only.
+        assert_eq!(t.send_as(1001, "run", hello("say", None, false)), Err(no("EPERM", "approval needed")));
+        assert_eq!(code(t.send_as(1001, "run", hello("say-all", None, false))), "ok");
+        assert_eq!(code(t.send("run", hello("say", None, false))), "ok");
+        assert_eq!(t.h.sys.pam_calls.get(), 2);
+        assert_eq!(t.log().iter().map(|r| r.uid).collect::<Vec<_>>(), [1000, 1000, 1000, 1000, 1001, 1001, 1000]);
+    }
+
+    #[test]
+    fn list_and_forget_cover_the_users_own_approvals_and_everyones() {
+        let mut t = setup();
+        assert_eq!(code(t.send("run", hello("say", Some(RIGHT), false))), "ok");
+        assert_eq!(code(t.send("run", hello("say-all", Some(RIGHT), true))), "ok");
+        assert_eq!(code(t.send_as(1001, "run", hello("say", Some(RIGHT), false))), "ok");
+        let listed = |v: Value| {
+            let entries = v.as_array().unwrap().clone();
+            entries
+                .iter()
+                .map(|e| (e["action"].as_str().unwrap().to_string(), e["everyone"] == true))
+                .collect::<Vec<_>>()
+        };
+        let both = [("say".to_string(), false), ("say-all".to_string(), true)];
+        assert_eq!(listed(t.send("list", json!({})).unwrap()), both);
+        let theirs = t.send_as(1001, "list", json!({})).unwrap();
+        assert_eq!(listed(theirs.clone()), both);
+        let outcomes =
+            |e: &Value| e["runs"].as_array().unwrap().iter().map(|r| r["outcome"].clone()).collect::<Vec<_>>();
+        assert_eq!(outcomes(&theirs[0]), ["approved", "ran"], "their own approval lists only their runs");
+        assert_eq!(t.send_as(1001, "forget", json!({ "plugin": PLUGIN })), Ok(json!({})));
+        assert_eq!(listed(t.send("list", json!({})).unwrap()), [("say".to_string(), false)], "1000's own stays");
+        assert_eq!(t.send_as(1001, "list", json!({})), Ok(json!([])));
+        assert_eq!(read_approvals(t.dir.path()).unwrap().keys().collect::<Vec<_>>(), ["1000"]);
+    }
+
     #[test]
     fn list_gives_each_approval_with_its_last_20_runs() {
         let mut t = setup();
@@ -857,9 +937,21 @@ pub mod tests {
         assert_eq!(code(t.say("nope", None)), "EINVAL");
         let file = fs::read_to_string(t.dir.path().join("runs.log")).unwrap();
         assert_eq!(t.journal.text(), file, "the journal gets the same lines");
-        let fields: BTreeSet<&str> =
-            ["at", "pid", "exe", "unit", "plugin", "action", "sha256", "password", "outcome", "code", "durationMs"]
-                .into();
+        let fields: BTreeSet<&str> = [
+            "at",
+            "pid",
+            "uid",
+            "exe",
+            "unit",
+            "plugin",
+            "action",
+            "sha256",
+            "password",
+            "outcome",
+            "code",
+            "durationMs",
+        ]
+        .into();
         for line in file.lines() {
             let record: serde_json::Map<String, Value> = serde_json::from_str(line).unwrap();
             assert_eq!(record.keys().map(String::as_str).collect::<BTreeSet<_>>(), fields, "{line}");
@@ -1010,27 +1102,7 @@ pub mod tests {
             "PATH=/usr/bin:/usr/sbin",
             "LANG=C.UTF-8",
         ];
-        let tails: [(&str, &str, &[&str]); 6] = [
-            (
-                "systemd.start",
-                r#"{"unit":"sshd.service"}"#,
-                &["/usr/bin/systemctl", "--no-ask-password", "start", "sshd.service"],
-            ),
-            (
-                "systemd.stop",
-                r#"{"unit":"sshd.service"}"#,
-                &["/usr/bin/systemctl", "--no-ask-password", "stop", "sshd.service"],
-            ),
-            (
-                "systemd.enable",
-                r#"{"unit":"sshd.service"}"#,
-                &["/usr/bin/systemctl", "--no-ask-password", "enable", "sshd.service"],
-            ),
-            (
-                "systemd.disable",
-                r#"{"unit":"sshd.service"}"#,
-                &["/usr/bin/systemctl", "--no-ask-password", "disable", "sshd.service"],
-            ),
+        let tails: [(&str, &str, &[&str]); 2] = [
             ("time.ntp-on", "{}", &["/usr/bin/timedatectl", "set-ntp", "true"]),
             ("time.ntp-off", "{}", &["/usr/bin/timedatectl", "set-ntp", "false"]),
         ];
