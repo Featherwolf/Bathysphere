@@ -155,12 +155,25 @@ describe("host-side §5.2 enforcement (scripted runtime)", () => {
     }
   });
 
-  test("a tree pushed right after the render reply and read with it in one chunk replaces the reply's tree", async () => {
-    // One write, so the host reads both lines at once; inst 1 is the first render's instance.
-    const pushed = '{"type":"panel","children":[{"type":"text","text":"pushed"}]}';
-    const host = await scripted({ invoke: { render: [`${render[0]}\n{"t":"tree","surface":"panel","id":"main","inst":1,"tree":${pushed}}`] } }, { activate: false });
+  test("a tree pushed right after a render reply and read with it in one chunk replaces the reply's tree, also on ui.refresh", async () => {
+    // One write, so the host reads both lines at once; inst 1 is the first render's instance, and
+    // $ID the render's invoke: 1 first, then 3 for the render ui.refresh asks for (after go's 2).
+    const pushed = '{"type":"panel","children":[{"type":"text","text":"pushed $ID"}]}';
+    const host = await scripted(
+      {
+        invoke: {
+          render: [`${render[0]}\n{"t":"tree","surface":"panel","id":"main","inst":1,"tree":${pushed}}`],
+          go: ['{"t":"call","id":1,"m":"ui.refresh","p":{"surface":"panel","id":"main","inst":1}}', '{"t":"reply","id":$ID,"ok":true,"v":{}}'],
+        },
+      },
+      { activate: false },
+    );
     try {
-      assert.deepEqual((await host.render("panel", "main")).tree, JSON.parse(pushed));
+      const s = await host.render("panel", "main");
+      assert.deepEqual(s.tree, JSON.parse(pushed.replace("$ID", "1")));
+      await host.invoke("go");
+      await host.waitFor(() => host.callsTo("ui.refresh")[0]?.ok !== undefined);
+      assert.deepEqual(s.tree, JSON.parse(pushed.replace("$ID", "3")));
     } finally {
       await host.stop();
     }
