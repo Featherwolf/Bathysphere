@@ -1300,9 +1300,9 @@ export class FakeHost {
       refreshInstance: async (surface, id, inst) => {
         const i = [...this.instances.values()].find((x) => x.open && x.surface === surface && x.id === id && x.inst === inst);
         if (!i) throw new BrokerError("EINVAL", "the surface instance is not open");
-        const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx });
-        if (o.ok) this.deliver(i, o.v);
-        else i.errorCard = { code: o.e.code, pointer: "", message: o.e.message };
+        // As in _render: the reply's tree is delivered as its line is read, before a tree pushed after it.
+        const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx }, (r) => r.ok && this.deliver(i, r.v));
+        if (!o.ok) i.errorCard = { code: o.e.code, pointer: "", message: o.e.message };
       },
       openModal: (surface, id, inst, tree) => {
         const parent = [...this.instances.values()].find((x) => x.open && x.surface === surface && x.id === id && x.inst === inst);
