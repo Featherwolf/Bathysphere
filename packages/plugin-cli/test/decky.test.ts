@@ -15,6 +15,7 @@ const API_PLUGIN = `// SPDX-License-Identifier: MIT
 import { callable, definePlugin } from "@decky/api";
 import { ButtonItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import logo from "../assets/logo.png";
 import font from "./font.ttf";
 
@@ -31,6 +32,7 @@ function Content() {
       <PanelSectionRow><div>Status: {text}{font}</div></PanelSectionRow>
       <img src={logo} alt="Logo" />
       <PanelSectionRow><ButtonItem onClick={() => import("./lazy").then((m) => setText(m.word))}>Load</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => createPortal(null, null)}>Portal</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 }
@@ -40,6 +42,7 @@ export default definePlugin(() => ({ name: "API Fixture", titleView: <div>API Fi
 
 const DFL_PLUGIN = `// SPDX-License-Identifier: MIT
 import { definePlugin, PanelSection, PanelSectionRow, ServerAPI, SliderField, staticClasses } from "decky-frontend-lib";
+import { Spinner } from "decky-frontend-lib/dist/deck-components/Spinner";
 import { useState, VFC } from "react";
 
 const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
@@ -55,6 +58,7 @@ const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
         }} />
       </PanelSectionRow>
       <div className={staticClasses.Text}>{saved}</div>
+      {saved === "not saved" && <Spinner />}
     </PanelSection>
   );
 };
@@ -106,6 +110,7 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, localSto
 
     await host.click("Load");
     assert.equal(find(tab.tree, { type: "text" })!.text, "Status: lazy");
+    await assert.rejects(host.click("Portal"), { code: "ENOTSUP" }, "react-dom is the stand-in, and createPortal is not provided yet");
     assert.deepEqual(host.problems, []);
   } finally {
     await host.stop();
@@ -122,6 +127,7 @@ test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, 
   try {
     const tab = await host.render("quickAccessTab", "main");
     assert.deepEqual({ ...find(tab.tree, { type: "slider" }), onChange: 0 }, { type: "slider", label: "Level", min: 0, max: 10, step: 1, value: 3, valueLabel: "3", onChange: 0 });
+    assert.deepEqual(find(tab.tree, { type: "progress" }), { type: "progress", value: null }, "a deep import resolves to the stand-in");
     await host.change({ type: "slider" }, 7);
     assert.equal(find(tab.tree, { type: "slider" })!.value, 7);
     assert.match(find(tab.tree, (n) => n.type === "text" && /saved/.test(String(n.text)))!.text as string, /^not saved: /);

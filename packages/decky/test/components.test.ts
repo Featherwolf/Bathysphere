@@ -3,7 +3,7 @@
 // schemas/ui-tree.schema.json; React keys as §6 keys; only the instances a commit changed are drawn again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement as h, Fragment, useState } from "react";
+import { createElement as h, Fragment, Suspense, useState } from "react";
 import * as ui from "../src/index.js";
 import { mount, type Node } from "../src/renderer.js";
 import { turn, valid } from "./helpers.js";
@@ -180,6 +180,32 @@ test("React keys become §6 keys, unique in the tree", () => {
   assert.equal(keys.length, 4);
   assert.equal(new Set(keys).size, 4);
   assert.ok(keys.every((k) => /\/[ab]$/.test(k!)), JSON.stringify(keys));
+});
+
+test("content a Suspense boundary hides is not drawn; its fallback is", async () => {
+  let ready = false;
+  let wake = noop;
+  const waiting = new Promise<void>((done) => (wake = done));
+  function Slow() {
+    if (!ready) throw waiting;
+    return h(ui.Field, { label: "Loaded" }, "yes");
+  }
+  let set: (v: boolean) => void = noop;
+  function Page() {
+    const [slow, setSlow] = useState(false);
+    set = setSlow;
+    return h(Suspense, { fallback: h(ui.Spinner) }, h(ui.Field, { label: "Shown" }, "1"), slow && h(Slow));
+  }
+  const root = mount(h(Page), () => {});
+  assert.deepEqual(valid(root.tree).children.map((n: Node) => n.type), ["field"]);
+  set(true);
+  await turn();
+  assert.deepEqual(valid(root.tree).children, [{ type: "progress", value: null }], "the suspended content is hidden");
+  ready = true;
+  wake();
+  await turn();
+  await turn();
+  assert.deepEqual(valid(root.tree).children.map((n: Node) => n.label), ["Shown", "Loaded"]);
 });
 
 test("after a commit only the instances that changed are drawn again", async () => {

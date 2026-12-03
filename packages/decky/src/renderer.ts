@@ -113,8 +113,8 @@ function pad(i: Inst) {
   for (const [name, on, label, dflt] of [
     ["secondary", "onSecondaryButton", "onSecondaryActionDescription", "More"],
     ["options", "onOptionsButton", "onOptionsActionDescription", "Options"],
-  ]) {
-    if (p[on!]) actions[name!] = { label: (text(p[label!]) || dflt!).slice(0, 32), handler: h(i, on!, () => p[on!](ev("click"))) };
+  ] as const) {
+    if (p[on]) actions[name] = { label: (text(p[label]) || dflt).slice(0, 32), handler: h(i, on, () => p[on](ev("click"))) };
   }
   return { ...opt("actionLabel", text(p.onOKActionDescription).slice(0, 32)), ...opt("actions", Object.keys(actions).length && actions) };
 }
@@ -209,8 +209,10 @@ function convert(i: Inst): Item[] {
     case "ProgressBarWithInfo":
     case "ProgressBarItem":
       return [{ type: "progress", value: p.indeterminate ? null : Math.min(1, Math.max(0, (+p.nProgress || 0) / 100)), ...opt("label", text(p.sOperationText ?? p.label)) }];
-    case "Marquee":
-      return some(t(hostText(i).trim()) && { ...t(hostText(i).trim()), wrap: false });
+    case "Marquee": {
+      const s = hostText(i).trim();
+      return s ? [{ type: "text", text: s, wrap: false }] : [];
+    }
     case "ConfirmModal": {
       const button = (slot: string, label: string, run: (() => unknown) | undefined, more: object) => ({
         type: "button",

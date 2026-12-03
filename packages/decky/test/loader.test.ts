@@ -117,6 +117,15 @@ test("showModal opens a second root on the surface last used; OK runs onOK and c
   );
   await invoke("surface.closed", { surface: "modal", id: "m:3" });
   assert.equal(decky.state.modal, undefined, "B on the modal unmounts it");
+
+  host.reset();
+  const shown = decky.showModal(h(decky.ConfirmModal, { strTitle: "First" }));
+  await turn();
+  shown.Update(h(decky.ConfirmModal, { strTitle: "Second" }));
+  assert.equal(valid(host.pushes.at(-1)!.tree).children[0].title, "Second", "Update renders the new element in the modal");
+  shown.Close();
+  await turn();
+  assert.deepEqual(host.calls.at(-1), { method: "ui.modal.close", params: { modalId: "m:4" } });
 });
 
 test("a route draws the component routerHook.addRoute gave its path; useQuickAccessVisible follows the tab", async () => {
@@ -144,11 +153,15 @@ test("an error React does not catch fails the render with EPLUGIN, or drops the 
   await assert.rejects(invoke("render", { ...route, ctx: {} }), { code: "EPLUGIN" });
 });
 
-test("backend.event reaches addEventListener's listeners", async () => {
+test("backend.event reaches the listeners of addEventListener until removeEventListener", async () => {
   got.length = 0;
+  const listener = (...args: unknown[]) => void got.push(["second", ...args]);
+  decky.addEventListener("progress", listener);
   await invoke("backend.event", { event: "progress", args: [50, "copying"] });
   await invoke("backend.event", { event: "other", args: [] });
-  assert.deepEqual(got, [[50, "copying"]]);
+  decky.removeEventListener("progress", listener);
+  await invoke("backend.event", { event: "progress", args: [100] });
+  assert.deepEqual(got, [[50, "copying"], ["second", 50, "copying"], [100]]);
 });
 
 test("deactivate unmounts everything and calls onDismount; an unknown invoke is EINVAL", async () => {
