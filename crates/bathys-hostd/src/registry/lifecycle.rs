@@ -154,16 +154,18 @@ impl RegistryCore {
         target: Option<Version>,
         opts: RequestOptions,
     ) -> RpcResult<ConsentRequest> {
-        let id = match ConsentStore::new_id() {
-            Ok(id) => id,
+        let request = match ConsentStore::new_id()
+            .map_err(|e| internal(format!("no random source for a consent id: {e}")))
+            .and_then(|id| consent::build_request(&self.ctx, &self.groups, id, &manifest, opts))
+        {
+            Ok(r) => r,
             Err(e) => {
                 if let Some(s) = &staged {
                     self.store.discard(s).await;
                 }
-                return Err(internal(format!("no random source for a consent id: {e}")));
+                return Err(e);
             }
         };
-        let request = consent::build_request(&self.ctx, &self.groups, id, &manifest, opts);
         let pending = PendingConsent {
             request: request.clone(),
             action,
@@ -192,6 +194,7 @@ impl RegistryCore {
                 format!("{} {} was revoked: {reason}", rec.ctx.name(), rec.ctx.version()),
             ));
         }
+        consent::refuse_phase_d(&rec.ctx.manifest)?;
         self.ctx.state().update(|d| {
             if !d.file.consented.contains_key(id) {
                 return Err(rpc_err(ErrorCode::Eperm, format!("`{id}` has no recorded consent")));
@@ -399,6 +402,7 @@ impl RegistryCore {
     /// running version, write grants and the enabled set, move `current`, keep only the current
     /// and the previous version, reload. `prune` removes versions older than the previous one.
     pub(super) async fn switch_to(&self, m: &Arc<Manifest>, sw: Switch, prune: bool) -> RpcResult<()> {
+        consent::refuse_phase_d(m)?;
         let id = &m.id;
         let existing = self.get(id);
         if existing.is_some() {

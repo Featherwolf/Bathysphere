@@ -236,7 +236,7 @@ impl App {
             DialogKind::Confirm if dd.destructive == Some(true) => "cancel",
             DialogKind::Confirm => "ok",
             DialogKind::Details => "cancel",
-            DialogKind::OpenUrl | DialogKind::Hardware => "cancel",
+            DialogKind::OpenUrl | DialogKind::Hardware | DialogKind::Action => "cancel",
         };
         self.focus.prefer(k(format!("dlg:{id}:{prefer}")));
         let mut answer: Option<Value> = None;
@@ -1044,6 +1044,12 @@ pub fn field_words(f: bathys_proto::manifest::ConsentField) -> &'static str {
         F::UserUnits => "user services",
         F::SystemRead => "system files",
         F::Instructions => "steps to run yourself",
+        // Phase D, in the words of their §4.1 lines.
+        F::Backend => "a background program",
+        F::Programs => "programs it starts",
+        F::Actions => "admin actions",
+        F::SteamWrites => "changes in Steam",
+        F::Routes => "pages in Steam",
     }
 }
 
@@ -1263,6 +1269,7 @@ mod tests {
             "homeRead": [".config/x.conf"], "envRead": ["VK_DRIVER_FILES"], "userUnits": ["x.service"], "systemRead": ["/proc/cmdline"],
             "hardware": [{"permission": "system.profiles", "lines": ["Not available on this device"]}],
             "instructions": [{"id": "i", "title": "Fix it", "admin": true, "runsCode": true}],
+            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
             "replacesSource": false
         });
         let r: ConsentRequest = serde_json::from_value(v).unwrap();
@@ -1294,7 +1301,8 @@ mod tests {
             "plugin": {"id": "io.example.demo", "name": "Demo", "version": "1.0.0", "description": "d", "authors": ["a"]},
             "source": "catalog", "robustness": "outsideSteam", "permissions": ["network"], "network": [],
             "media": {"images": [], "video": [], "groups": {}}, "events": [], "background": false, "launchOptions": null,
-            "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [], "replacesSource": false
+            "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [],
+            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [], "replacesSource": false
         });
         if let (Value::Object(m), Value::Object(e)) = (&mut v, extra) {
             m.extend(e);

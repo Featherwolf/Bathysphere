@@ -435,7 +435,8 @@ fn consent_request_from_manifest() {
         &m,
         ConsentContext { consent_id: "c1".into(), ..ConsentContext::default() },
         &crate::manifest::MediaGroups::builtin(),
-    );
+    )
+    .unwrap();
     let v = serde_json::to_value(&c).unwrap();
     assert_eq!(v["network"][1], json!({"host": "cdn.example.com", "reason": "Pictures", "when": "pics"}));
     assert_eq!(v["network"][0], json!({"host": "api.example.com"}));
@@ -449,6 +450,117 @@ fn consent_request_from_manifest() {
     let mut no_lo = v.clone();
     no_lo["launchOptions"] = Value::Null;
     assert!(check_push(&Push { ev: "consent.request".into(), p: no_lo }).is_ok(), "launchOptions may be null");
+}
+
+#[test]
+fn consent_request_phase_d_fields() {
+    let m = crate::manifest::Manifest::parse(
+        &json!({
+            "manifestVersion": 1, "id": NOTES, "name": "Notes", "version": "1.0.0", "description": "Keep notes.", "api": "^1.2",
+            "backend": "main.py", "programs": ["/usr/bin/ffprobe"], "permissions": ["steam.shim"],
+            "actions": [{"id": "ntp-on", "title": "Set the clock", "type": "time.ntp-on", "params": {}}],
+            "steamWrites": [{"method": "Apps.SetAppHidden"}],
+            "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"},
+            "contributes": {"routes": [{"id": "big", "title": "Big view", "path": "/notes"}]}
+        })
+        .to_string(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut ctx = ConsentContext { consent_id: "c1".into(), local: true, ..ConsentContext::default() };
+    ctx.action_descriptions.insert("ntp-on".into(), "Set the clock automatically from the internet".into());
+    ctx.steam_write_reasons.insert("Apps.SetAppHidden".into(), "Hide a game from the library".into());
+    ctx.lines = vec![ConsentLine { id: "backend".into(), values: BTreeMap::new() }];
+    let groups = crate::manifest::MediaGroups::builtin();
+    // A write the plugin-callable list does not hold, or an action hostd cannot describe, never
+    // reaches the prompt with an empty line: the package is refused.
+    for (field, key) in [("steam_write_reasons", "Apps.SetAppHidden"), ("action_descriptions", "ntp-on")] {
+        for empty in [None, Some(" ")] {
+            let mut c = ctx.clone();
+            let map = if field == "steam_write_reasons" { &mut c.steam_write_reasons } else { &mut c.action_descriptions };
+            match empty {
+                None => map.remove(key),
+                Some(t) => map.insert(key.into(), t.into()),
+            };
+            let e = ConsentRequest::new(&m, c, &groups).unwrap_err();
+            assert!(e.contains(key), "{field} {empty:?}: {e}");
+        }
+    }
+    let v = serde_json::to_value(ConsentRequest::new(&m, ctx, &groups).unwrap()).unwrap();
+    assert_eq!((&v["backend"], &v["programs"]), (&json!(true), &json!(["/usr/bin/ffprobe"])));
+    assert_eq!(
+        v["actions"],
+        json!([{"id": "ntp-on", "title": "Set the clock", "type": "time.ntp-on", "description": "Set the clock automatically from the internet"}])
+    );
+    assert_eq!(v["steamWrites"], json!([{"method": "Apps.SetAppHidden", "reason": "Hide a game from the library", "background": false}]));
+    assert_eq!(v["routes"], json!([{"id": "big", "title": "Big view"}]));
+    assert_eq!(v["upstream"]["checked"], json!(false), "a local package's fork claim is not checked");
+    assert_eq!(v["lines"], json!([{"id": "backend", "values": {}}]));
+    assert!(check_push(&Push { ev: "consent.request".into(), p: v.clone() }).is_ok(), "{v}");
+    for field in ["lines", "backend", "programs", "actions", "steamWrites", "routes"] {
+        let mut without = v.clone();
+        without.as_object_mut().unwrap().remove(field);
+        assert!(check_push(&Push { ev: "consent.request".into(), p: without }).is_err(), "{field} is required");
+    }
+    let mut bad_line = v;
+    bad_line["lines"] = json!([{"id": "backend", "values": {"x": "y"}}]);
+    assert!(check_push(&Push { ev: "consent.request".into(), p: bad_line }).is_err());
+}
+
+#[test]
+fn root_action_ops_and_dialog() {
+    assert_eq!(op_access("actions.list"), Some(Access::Trusted));
+    assert_eq!(op_access("actions.forget"), Some(Access::Trusted));
+    for ok in [json!({}), json!({"plugin": NOTES})] {
+        assert!(normalize_params("actions.list", &ok).is_ok(), "{ok}");
+    }
+    assert!(normalize_params("actions.forget", &json!({"plugin": NOTES, "action": "ntp-on"})).is_ok());
+    assert!(normalize_params("actions.forget", &json!({"plugin": NOTES})).is_ok());
+    for bad in [json!({}), json!({"plugin": NOTES, "action": "Ntp"}), json!({"plugin": NOTES, "action": null})] {
+        assert!(normalize_params("actions.forget", &bad).is_err(), "{bad}");
+    }
+    let list = |runs: Value| {
+        json!([{"plugin": NOTES, "action": "ntp-on", "title": "Set the clock", "type": "time.ntp-on",
+                "description": "Set the clock automatically from the internet", "everyone": false, "approvedAt": 1_800_000_000_000u64, "runs": runs}])
+    };
+    assert!(
+        normalize_result("actions.list", &list(json!([{"at": 1, "outcome": "approved"}, {"at": 2, "outcome": "ran", "code": 0}]))).is_ok()
+    );
+    assert!(normalize_result("actions.list", &list(json!(vec![json!({"at": 1, "outcome": "ran", "code": 0}); 20]))).is_ok());
+    assert!(
+        normalize_result("actions.list", &list(json!(vec![json!({"at": 1, "outcome": "ran", "code": 0}); 21]))).is_err(),
+        "at most 20 runs"
+    );
+    assert!(normalize_result("actions.list", &list(json!([{"at": 1, "outcome": "skipped"}]))).is_err());
+    // An action dialog is answered {password, everyone} to allow, or null to decline.
+    let dialog = "0123456789abcdef0123456789abcdef";
+    let answer = |v: Value| normalize_params("dialog.answer", &json!({"dialogId": dialog, "value": v}));
+    assert!(answer(json!({"password": "hunter2", "everyone": true})).is_ok());
+    for bad in [
+        json!({"password": "x"}),
+        json!({"password": "x", "everyone": true, "x": 1}),
+        json!({"password": null, "everyone": false}),
+        json!(["x", true]),
+        json!(1),
+    ] {
+        assert!(answer(bad.clone()).is_err(), "{bad}");
+    }
+    let a: DialogAnswerParams =
+        serde_json::from_value(json!({"dialogId": dialog, "value": {"password": "hunter2", "everyone": false}})).unwrap();
+    assert!(!format!("{a:?}").contains("hunter2"), "the password never reaches a log");
+    // Its push carries the approval's catalogue lines as `prompt`, which no other kind has.
+    let push = |p: Value| check_push(&Push { ev: "dialog.open".into(), p });
+    let action = json!({"dialogId": dialog, "plugin": NOTES, "pluginName": "Notes", "kind": "action", "title": "Set the clock",
+                        "prompt": [{"id": "approval.admin", "values": {"action": "Set the clock automatically"}}, {"id": "approval.password", "values": {}}]});
+    assert!(push(action.clone()).is_ok());
+    let mut no_prompt = action.clone();
+    no_prompt.as_object_mut().unwrap().remove("prompt");
+    assert!(push(no_prompt).is_err());
+    let mut confirm = action.clone();
+    confirm["kind"] = json!("confirm");
+    assert!(push(confirm).is_err(), "`prompt` is for `action` only");
+    let mut unknown = action;
+    unknown["prompt"] = json!([{"id": "nope", "values": {}}]);
+    assert!(push(unknown).is_err());
 }
 
 #[test]

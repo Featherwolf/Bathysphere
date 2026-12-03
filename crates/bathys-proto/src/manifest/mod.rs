@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! `manifest.json` (`manifestVersion` 1, with the v1.1 fields, §3.2): types, validation and
-//! helpers.
+//! `manifest.json` (`manifestVersion` 1, with the v1.1 and Phase D fields, §3.2): types, validation
+//! and helpers.
 //!
 //! [`Manifest::parse`] is the only way to get a [`Manifest`] from untrusted JSON: it runs every rule
 //! of §3.2 and reports *all* violations with their field path (see [`ManifestError`]). The
@@ -86,6 +86,12 @@ pub const MAX_ENV_READ: usize = 16;
 pub const MAX_USER_UNITS: usize = 16;
 /// Maximum number of `settings`.
 pub const MAX_SETTINGS: usize = 32;
+/// Maximum number of `programs` (Phase D).
+pub const MAX_PROGRAMS: usize = 16;
+/// Maximum number of `actions` (Phase D).
+pub const MAX_ACTIONS: usize = 16;
+/// Maximum number of `steamWrites` (Phase D).
+pub const MAX_STEAM_WRITES: usize = 32;
 /// Maximum length of titles and labels (contributions, settings, select options).
 pub const MAX_TITLE_CHARS: usize = 64;
 /// Maximum number of `authors`.
@@ -288,6 +294,21 @@ pub struct Manifest {
     /// Absolute system paths `fs.system.read` may read (Phase H).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub system_read: Vec<String>,
+    /// The Python backend's entry file (Phase D, §5.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Programs the backend may run in its sandbox (Phase D): `/usr/bin/…` or `bin/…`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    /// Root actions (Phase D, §12).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ActionDecl>,
+    /// The plugin-callable writes the plugin calls (Phase D, §7.2).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steam_writes: Vec<SteamWrite>,
+    /// The Decky plugin this package is a fork of (Phase D, §9.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
     /// User-facing settings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingDef>,
@@ -353,8 +374,8 @@ impl Manifest {
     /// Layers this manifest declares (§3.3): the base layer of each requested permission
     /// ([`Permission::layer`]) ∪ the layers its contributions imply (`panels`, `commands`,
     /// `settings`, `instructions` → L1; `looks` → L0; `quickAccessTabs`, `gamePageSections`,
-    /// `libraryContextMenu` → L3), plus L2 when `events` lists `gamePage.opened` and whenever L3
-    /// is declared (shim-l3 needs the shim).
+    /// `libraryContextMenu`, `routes` → L3), plus L2 when `events` lists `gamePage.opened` and
+    /// whenever L3 is declared (shim-l3 needs the shim).
     ///
     /// hostd refuses any call or contribution whose layer is not in this set.
     pub fn declared_layers(&self) -> LayerSet {
@@ -410,7 +431,7 @@ impl Manifest {
         crate::layers::robustness(self)
     }
 
-    /// The surfaces (panels, game-page sections, quick access tabs) the plugin can render.
+    /// The surfaces (panels, game-page sections, quick access tabs, routes) the plugin can render.
     pub fn surfaces(&self) -> Vec<SurfaceDecl<'_>> {
         let c = &self.contributes;
         let mut out = Vec::new();
@@ -427,6 +448,7 @@ impl Manifest {
             title: &p.title,
             icon: p.icon.as_deref(),
         }));
+        out.extend(c.routes.iter().map(|r| SurfaceDecl { kind: SurfaceKind::Route, id: &r.id, title: &r.title, icon: None }));
         out
     }
 
@@ -475,9 +497,9 @@ impl Manifest {
         }
     }
 
-    /// Package-relative paths the manifest references (`main`, icons, look `lut`) with the field
-    /// they come from. §3.2: they must exist in the package (checked at pack/install with
-    /// [`Manifest::check_package_paths`]).
+    /// Package-relative paths the manifest references (`main`, icons, look `lut`, `backend`, `bin/`
+    /// programs) with the field they come from. §3.2: they must exist in the package (checked at
+    /// pack/install with [`Manifest::check_package_paths`]).
     pub fn package_paths(&self) -> Vec<(FieldPath, &str)> {
         let mut out = vec![(FieldPath::root().key("main"), self.main.as_str())];
         if let Some(icon) = &self.icon {
@@ -496,6 +518,12 @@ impl Manifest {
         }
         for (i, l) in self.contributes.looks.iter().enumerate() {
             out.push((c.key("looks").index(i).key("lut"), &l.lut));
+        }
+        if let Some(b) = &self.backend {
+            out.push((FieldPath::root().key("backend"), b));
+        }
+        for (i, p) in self.programs.iter().enumerate().filter(|(_, p)| !p.starts_with('/')) {
+            out.push((FieldPath::root().key("programs").index(i), p));
         }
         out
     }
@@ -524,7 +552,7 @@ impl Manifest {
         let mut changed = Vec::new();
         let c = &self.contributes;
         let g = &granted.contributes;
-        let checks: [(ConsentField, bool); 10] = [
+        let checks: [(ConsentField, bool); 15] = [
             (ConsentField::Network, self.network != granted.network),
             (ConsentField::Media, self.media != granted.media),
             (ConsentField::Events, self.events != granted.events),
@@ -535,6 +563,11 @@ impl Manifest {
             (ConsentField::UserUnits, self.user_units != granted.user_units),
             (ConsentField::SystemRead, self.system_read != granted.system_read),
             (ConsentField::Instructions, c.instructions != g.instructions),
+            (ConsentField::Backend, self.backend != granted.backend),
+            (ConsentField::Programs, self.programs != granted.programs),
+            (ConsentField::Actions, self.actions != granted.actions),
+            (ConsentField::SteamWrites, self.steam_writes != granted.steam_writes),
+            (ConsentField::Routes, c.routes != g.routes),
         ];
         for (field, differs) in checks {
             if differs {
@@ -587,11 +620,21 @@ pub enum ConsentField {
     SystemRead,
     /// `contributes.instructions`
     Instructions,
+    /// `backend` (Phase D)
+    Backend,
+    /// `programs` (Phase D)
+    Programs,
+    /// `actions` (Phase D)
+    Actions,
+    /// `steamWrites` (Phase D)
+    SteamWrites,
+    /// `contributes.routes` (Phase D)
+    Routes,
 }
 
 impl ConsentField {
     /// All consent fields in §8.2 `changed` order.
-    pub const ALL: [ConsentField; 10] = [
+    pub const ALL: [ConsentField; 15] = [
         ConsentField::Network,
         ConsentField::Media,
         ConsentField::Events,
@@ -602,6 +645,11 @@ impl ConsentField {
         ConsentField::UserUnits,
         ConsentField::SystemRead,
         ConsentField::Instructions,
+        ConsentField::Backend,
+        ConsentField::Programs,
+        ConsentField::Actions,
+        ConsentField::SteamWrites,
+        ConsentField::Routes,
     ];
 
     /// Wire name.
@@ -617,6 +665,11 @@ impl ConsentField {
             ConsentField::UserUnits => "userUnits",
             ConsentField::SystemRead => "systemRead",
             ConsentField::Instructions => "instructions",
+            ConsentField::Backend => "backend",
+            ConsentField::Programs => "programs",
+            ConsentField::Actions => "actions",
+            ConsentField::SteamWrites => "steamWrites",
+            ConsentField::Routes => "routes",
         }
     }
 }
@@ -879,6 +932,42 @@ impl LaunchOptionsDecl {
     }
 }
 
+/// A root action (`actions[]`, Phase D, §12). bathys-proto checks only this shape; hostd and
+/// tools/review check `type` and `params` against `action-types.json`. Deserializing (catalog
+/// metadata, §9.1) checks nothing: the client compares it with the validated manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionDecl {
+    /// Action id.
+    pub id: String,
+    /// Title, shown at consent and approval.
+    pub title: String,
+    /// An action type id.
+    pub r#type: String,
+    /// The type's parameters (strings and numbers).
+    pub params: Map<String, Value>,
+}
+
+/// A plugin-callable write the plugin calls (`steamWrites[]`, Phase D, §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SteamWrite {
+    /// `Namespace.Method`.
+    pub method: String,
+    /// The write may run without a user action or an open surface.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
+}
+
+/// `upstream` (Phase D, §9.3): the Decky plugin this package is a fork of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Upstream {
+    /// `https://` URL of its repository.
+    pub repo: String,
+    /// The forked commit, 40 lowercase hex.
+    pub commit: String,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Contributions
 // ---------------------------------------------------------------------------------------------
@@ -911,6 +1000,9 @@ pub struct Contributes {
     /// "Run this yourself" instructions (L1, a consent field).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub instructions: Vec<Instruction>,
+    /// Full pages in Steam (Phase D, L3, a consent field).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteDef>,
 }
 
 impl Contributes {
@@ -934,6 +1026,7 @@ impl Contributes {
             ContributionKind::Commands => Box::new(self.commands.iter().map(|x| x.id.as_str())),
             ContributionKind::Looks => Box::new(self.looks.iter().map(|x| x.id.as_str())),
             ContributionKind::Instructions => Box::new(self.instructions.iter().map(|x| x.id.as_str())),
+            ContributionKind::Routes => Box::new(self.routes.iter().map(|x| x.id.as_str())),
         }
     }
 }
@@ -1006,6 +1099,18 @@ pub struct LookDef {
     pub lut: String,
 }
 
+/// `contributes.routes[]` (Phase D, §7.3): a full page in Steam.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteDef {
+    /// Contribution id.
+    pub id: String,
+    /// Title.
+    pub title: String,
+    /// The route the frontend registers (`routerHook.addRoute`).
+    pub path: String,
+}
+
 /// `contributes.instructions[]`: a "Run this yourself" card (§3.2, §8.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Instruction {
@@ -1072,11 +1177,13 @@ pub enum ContributionKind {
     Looks,
     /// `instructions`
     Instructions,
+    /// `routes` (Phase D)
+    Routes,
 }
 
 impl ContributionKind {
     /// All list kinds in manifest order.
-    pub const ALL: [ContributionKind; 7] = [
+    pub const ALL: [ContributionKind; 8] = [
         ContributionKind::Panels,
         ContributionKind::GamePageSections,
         ContributionKind::QuickAccessTabs,
@@ -1084,6 +1191,7 @@ impl ContributionKind {
         ContributionKind::Commands,
         ContributionKind::Looks,
         ContributionKind::Instructions,
+        ContributionKind::Routes,
     ];
 
     /// The key under `contributes`.
@@ -1096,6 +1204,7 @@ impl ContributionKind {
             ContributionKind::Commands => "commands",
             ContributionKind::Looks => "looks",
             ContributionKind::Instructions => "instructions",
+            ContributionKind::Routes => "routes",
         }
     }
 
@@ -1109,7 +1218,10 @@ impl ContributionKind {
         match self {
             ContributionKind::Panels | ContributionKind::Commands | ContributionKind::Instructions => Layer::L1,
             ContributionKind::Looks => Layer::L0,
-            ContributionKind::QuickAccessTabs | ContributionKind::GamePageSections | ContributionKind::LibraryContextMenu => Layer::L3,
+            ContributionKind::QuickAccessTabs
+            | ContributionKind::GamePageSections
+            | ContributionKind::LibraryContextMenu
+            | ContributionKind::Routes => Layer::L3,
         }
     }
 
@@ -1123,7 +1235,7 @@ impl ContributionKind {
 }
 
 /// A surface a plugin declares and draws a UI tree on (`panel`, `gamePageSection`,
-/// `quickAccessTab`). [`Surface`] adds `modal`.
+/// `quickAccessTab`, `route`). [`Surface`] adds `modal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SurfaceKind {
@@ -1133,11 +1245,13 @@ pub enum SurfaceKind {
     GamePageSection,
     /// `quickAccessTab`: a Quick Access tab.
     QuickAccessTab,
+    /// `route` (Phase D): a full page in Steam (§7.3).
+    Route,
 }
 
 impl SurfaceKind {
     /// All declared surface kinds.
-    pub const ALL: [SurfaceKind; 3] = [SurfaceKind::Panel, SurfaceKind::GamePageSection, SurfaceKind::QuickAccessTab];
+    pub const ALL: [SurfaceKind; 4] = [SurfaceKind::Panel, SurfaceKind::GamePageSection, SurfaceKind::QuickAccessTab, SurfaceKind::Route];
 
     /// Wire name.
     pub const fn as_str(self) -> &'static str {
@@ -1145,6 +1259,7 @@ impl SurfaceKind {
             SurfaceKind::Panel => "panel",
             SurfaceKind::GamePageSection => "gamePageSection",
             SurfaceKind::QuickAccessTab => "quickAccessTab",
+            SurfaceKind::Route => "route",
         }
     }
 
@@ -1159,6 +1274,7 @@ impl SurfaceKind {
             SurfaceKind::Panel => ContributionKind::Panels,
             SurfaceKind::GamePageSection => ContributionKind::GamePageSections,
             SurfaceKind::QuickAccessTab => ContributionKind::QuickAccessTabs,
+            SurfaceKind::Route => ContributionKind::Routes,
         }
     }
 
@@ -1192,13 +1308,15 @@ pub enum Surface {
     GamePageSection,
     /// `quickAccessTab`
     QuickAccessTab,
+    /// `route` (Phase D)
+    Route,
     /// `modal`
     Modal,
 }
 
 impl Surface {
     /// All surfaces in §5.2 order.
-    pub const ALL: [Surface; 4] = [Surface::Panel, Surface::GamePageSection, Surface::QuickAccessTab, Surface::Modal];
+    pub const ALL: [Surface; 5] = [Surface::Panel, Surface::GamePageSection, Surface::QuickAccessTab, Surface::Route, Surface::Modal];
 
     /// Wire name.
     pub const fn as_str(self) -> &'static str {
@@ -1206,6 +1324,7 @@ impl Surface {
             Surface::Panel => "panel",
             Surface::GamePageSection => "gamePageSection",
             Surface::QuickAccessTab => "quickAccessTab",
+            Surface::Route => "route",
             Surface::Modal => "modal",
         }
     }
@@ -1221,6 +1340,7 @@ impl Surface {
             Surface::Panel => Some(SurfaceKind::Panel),
             Surface::GamePageSection => Some(SurfaceKind::GamePageSection),
             Surface::QuickAccessTab => Some(SurfaceKind::QuickAccessTab),
+            Surface::Route => Some(SurfaceKind::Route),
             Surface::Modal => None,
         }
     }
@@ -1237,6 +1357,7 @@ impl From<SurfaceKind> for Surface {
             SurfaceKind::Panel => Surface::Panel,
             SurfaceKind::GamePageSection => Surface::GamePageSection,
             SurfaceKind::QuickAccessTab => Surface::QuickAccessTab,
+            SurfaceKind::Route => Surface::Route,
         }
     }
 }

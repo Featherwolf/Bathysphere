@@ -239,6 +239,7 @@ describe("every broker method of SPEC §5.3", () => {
     ["steam.store.get", () => host.steam.store.get("appStore", "allApps.length"), "steam.store.get", { store: "appStore", path: "allApps.length" }, 5, 5],
     ["ui.refresh", () => host.ui.refresh("panel", "main", 3), "ui.refresh", { surface: "panel", id: "main", inst: 3 }, {}, undefined],
     ["ui.refresh ref", () => host.ui.refresh({ surface: "quickAccessTab", id: "qam", inst: 0 }), "ui.refresh", { surface: "quickAccessTab", id: "qam", inst: 0 }, {}, undefined],
+    ["ui.refresh route", () => host.ui.refresh("route", "big", 2), "ui.refresh", { surface: "route", id: "big", inst: 2 }, {}, undefined],
     ["ui.confirm", () => host.ui.confirm({ title: "Delete?", body: "All notes go.", ok: "Delete", destructive: true }), "ui.confirm", { title: "Delete?", body: "All notes go.", ok: "Delete", destructive: true }, true, true],
     [
       "ui.confirm full",
@@ -251,6 +252,9 @@ describe("every broker method of SPEC §5.3", () => {
     ["ui.details", () => host.ui.details({ title: "About", body: "Version 1", lines: ["x"] }), "ui.details", { title: "About", body: "Version 1", lines: ["x"] }, {}, undefined],
     ["ui.modal.close", () => host.ui.modal.close("m:1"), "ui.modal.close", { modalId: "m:1" }, {}, undefined],
     ["ui.openUrl", () => host.ui.openUrl("https://store.steampowered.com/app/570"), "ui.openUrl", { url: "https://store.steampowered.com/app/570" }, { opened: true }, true],
+    ["ui.navigate", () => host.ui.navigate("/notes/570"), "ui.navigate", { path: "/notes/570" }, {}, undefined],
+    ["backend.call", () => host.backend.call("get", 1, null), "backend.call", { method: "get", args: [1, null] }, { a: null }, { a: null }],
+    ["actions.run", () => host.actions.run("ntp-on"), "actions.run", { id: "ntp-on" }, { code: 0, stdout: "", stderr: "", truncated: false }, { code: 0, stdout: "", stderr: "", truncated: false }],
     ["events.subscribe", () => host.events.subscribe(["app.started"]), "events.subscribe", { names: ["app.started"] }, {}, undefined],
     ["raw call", () => call("future.method", { x: 1 }), "future.method", { x: 1 }, { y: 2 }, { y: 2 }],
     ["host.call", () => host.call("plugin.info"), "plugin.info", {}, { id: "z" }, { id: "z" }],

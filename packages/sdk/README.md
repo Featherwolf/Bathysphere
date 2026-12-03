@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # @bathysphere/sdk
 
-The SDK for writing [Bathysphere](../../docs/spec/SPEC.md) plugins, for host API **1.1.0** (SPEC
-v1.1). A plugin runs in the host's sandbox (a QuickJS runtime, never inside Steam) and describes its
+The SDK for writing [Bathysphere](../../docs/spec/SPEC.md) plugins, for host API **1.2.0** (SPEC
+v1.2). A plugin runs in the host's sandbox (a QuickJS runtime, never inside Steam) and describes its
 UI as declarative trees. The host draws them in Bathysphere Home, the overlay, the phone UI and,
 where healthy, inside Steam.
 
@@ -10,12 +10,13 @@ The SDK provides:
 
 - `definePlugin`: registers render functions, commands, menu actions and lifecycle hooks, and
   answers the host's invokes for you (surface instances, modals, handler ids, re-rendering).
-- `host.*`: a typed promise API for every broker method of SPEC §5.3 (host API 1.1.0, Phases A, B
-  and H): storage, secrets, files, home-folder and system-file reads, toasts, network, Steam
+- `host.*`: a typed promise API for every broker method of SPEC §5.3 (host API 1.2.0, Phases A, B,
+  D and H): storage, secrets, files, home-folder and system-file reads, toasts, network, Steam
   (library, launch options, game files, artwork, the L2 allowlist), system (info, sensors, TDP, GPU,
   CPU boost, power conflicts, charge limit), hardware (governor, energy holds, boost, EPP, CPU
   limits, SoC balance, GPU range, fan, charge behaviour, profile rules, leases), display looks,
-  session environment, user units, clipboard, and host dialogs, modals and the open-URL sheet.
+  session environment, user units, clipboard, host dialogs, modals and the open-URL sheet, and
+  navigation, Python backend calls and root actions.
 - `ui.*` builders, capitalised components and a JSX runtime for every node of SPEC §6 (v1, Phase A
   and Phase B), all producing the same nodes, checked with the host's own rules before sending.
 
@@ -331,6 +332,7 @@ for more).
 | `host.systemd.user.units()` (the manifest's `userUnits`) | `systemd.user.read` |
 | `host.clipboard.write(text)` (within 2 s of a press) | `clipboard.write` |
 | `host.ui.openUrl(url)` (within 2 s of a press; the user confirms) | `ui.openUrl` |
+| `host.ui.navigate(path)`, `host.backend.call(method, ...args)` (manifest `backend`), `host.actions.run(id)` (a declared action the user approved) | none |
 
 ```ts
 import { host, isHostError } from "@bathysphere/sdk";

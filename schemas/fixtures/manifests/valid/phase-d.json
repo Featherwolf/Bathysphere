@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.alice.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Keep notes per game.",
+  "api": "^1.2",
+  "backend": "main.py",
+  "programs": [
+    "/usr/bin/ffprobe",
+    "bin/hrir-convert"
+  ],
+  "actions": [
+    {
+      "id": "ntp-on",
+      "title": "Set the clock automatically",
+      "type": "time.ntp-on",
+      "params": {}
+    }
+  ],
+  "permissions": [
+    "steam.shim"
+  ],
+  "steamWrites": [
+    {
+      "method": "Apps.SetAppHidden",
+      "background": true
+    }
+  ],
+  "upstream": {
+    "repo": "https://github.com/alice/notes-decky",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "contributes": {
+    "routes": [
+      {
+        "id": "big",
+        "title": "Big view",
+        "path": "/notes/:appid"
+      }
+    ]
+  }
+}

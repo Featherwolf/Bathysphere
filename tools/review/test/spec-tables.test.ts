@@ -86,10 +86,13 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
     assert.deepEqual(HARDWARE_CONSENT_PERMISSIONS, tables().hardwareConsentPermissions);
   });
 
-  it("broker methods: all 86 in §5.3 order with their permission", () => {
+  it("broker methods: all 89 in §5.3 order with their permission", () => {
     assert.deepEqual(ALL_METHODS.map((m) => [m, METHOD_PERMISSION.get(m) || null]), tables().methods.map((m) => [m.name, m.permission]));
     // The always-allowed row of §3.3; ui.openUrl needs its own permission.
-    assert.deepEqual(ALWAYS_ALLOWED_METHODS, ["plugin.info", "plugin.asset.read", "settings.get", "events.subscribe", "system.hardware.release", "ui.refresh", "ui.confirm", "ui.details", "ui.modal.open", "ui.modal.close"]);
+    assert.deepEqual(ALWAYS_ALLOWED_METHODS, [
+      "plugin.info", "plugin.asset.read", "settings.get", "events.subscribe", "system.hardware.release", "ui.refresh", "ui.confirm", "ui.details", "ui.modal.open",
+      "ui.modal.close", "ui.navigate", "backend.call", "actions.run",
+    ]);
     assert.ok(!ALWAYS_ALLOWED_METHODS.includes("ui.openUrl"));
     assert.deepEqual(PERMISSION_METHODS["steam.shortcuts.read"], []);
     for (const [perm, ms] of Object.entries(PERMISSION_METHODS)) for (const m of ms) assert.equal(METHOD_PERMISSION.get(m), perm);

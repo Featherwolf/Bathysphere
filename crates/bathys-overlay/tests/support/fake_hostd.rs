@@ -301,6 +301,7 @@ pub fn consent_request(id: &str) -> Value {
         "systemRead": [],
         "hardware": [{"permission": "system.performance", "lines": ["Change the TDP between 3 W and 15 W"]}],
         "instructions": [{"id": "fix", "title": "Install the helper", "admin": true, "runsCode": false}],
+        "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
         "replacesSource": false
     })
 }
@@ -326,6 +327,7 @@ pub fn consent_request_hostile(id: &str) -> Value {
         "systemRead": ["/proc/cmdline", "/var/lib/oxp3-tool/status.json"],
         "hardware": [{"permission": "system.profiles", "lines": ["Change boost between the sustained limit and 30 W when a game starts", "Pause charging below 80 % only while the charger is plugged in"]}],
         "instructions": [{"id": "fix", "title": "Battery report \u{2014} no administrator rights needed", "admin": true, "runsCode": true}],
+        "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
         "replacesSource": true
     })
 }

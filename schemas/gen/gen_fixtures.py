@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Generate the fixtures under schemas/fixtures/ (host API 1.1):
+"""Generate the fixtures under schemas/fixtures/ (host API 1.2):
 
 - manifests/{valid,invalid}/*.json and manifests/expectations.json (pointer + issue kind),
 - ui-trees/{valid,invalid}/*.json and ui-trees/expectations.json (pointer + error code),
@@ -120,7 +120,14 @@ VALID_MANIFESTS = {
     # An author is reserved by the word `Valve`, not by a surname that contains it, and each word of
     # an author keeps to one script.
     "authors-surnames-and-scripts": m(authors=["Carlos Valverde", "Naveen Valvekar", "\u0418\u0432\u0430\u043d Petrov"]),
+    "phase-d": m(api="^1.2", backend="main.py", programs=["/usr/bin/ffprobe", "bin/hrir-convert"],
+                 actions=[{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
+                 permissions=["steam.shim"], steamWrites=[{"method": "Apps.SetAppHidden", "background": True}],
+                 upstream={"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"},
+                 contributes={"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}]}),
 }
+
+D = {"api": "^1.2"}
 
 INVALID_MANIFESTS = []
 
@@ -193,6 +200,16 @@ bad("select-default-not-an-option", m(settings=[{"key": "m", "type": "select", "
 bad("tier-native", m(tier="native"), "/tier", "enum")
 bad("main-not-js", m(main="main.ts"), "/main", "pattern")
 bad("icon-outside-assets", m(icon="icon.png"), "/icon", "pattern")
+bad("phase-d-api-includes-1-1", m(backend="main.py"), "/backend", "dependency", "the schema cannot evaluate semver ranges")
+bad("backend-not-python", m(**D, backend="main.js"), "/backend", "pattern")
+bad("programs-without-backend", m(**D, programs=["bin/x"]), "/programs", "dependency")
+bad("program-outside-bin", m(**D, backend="main.py", programs=["/usr/lib/x"]), "/programs/0", "pattern")
+bad("action-type-bad", m(**D, actions=[{"id": "x", "title": "X", "type": "ntp", "params": {}}]), "/actions/0/type", "pattern")
+bad("action-param-not-scalar", m(**D, actions=[{"id": "x", "title": "X", "type": "time.ntp-on", "params": {"x": True}}]), "/actions/0/params/x", "type")
+bad("steam-writes-without-shim", m(**D, steamWrites=[{"method": "Apps.SetX"}]), "/steamWrites", "dependency")
+bad("steam-write-not-a-method", m(**D, permissions=["steam.shim"], steamWrites=[{"method": "SetX"}]), "/steamWrites/0/method", "pattern")
+bad("upstream-commit-short", m(**D, upstream={"repo": "https://github.com/a/b", "commit": "abc"}), "/upstream/commit", "pattern")
+bad("route-path-relative", m(**D, contributes={"routes": [{"id": "r", "title": "R", "path": "notes"}]}), "/contributes/routes/0/path", "pattern")
 
 # ------------------------------------------------------------------------------------------------
 # UI trees

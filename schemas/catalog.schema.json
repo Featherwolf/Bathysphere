@@ -175,6 +175,58 @@
             }
           },
           "additionalProperties": false
+        },
+        "backend": {
+          "type": "boolean"
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "type",
+              "params"
+            ]
+          }
+        },
+        "upstream": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "repo",
+            "commit"
+          ]
         }
       },
       "additionalProperties": false,
@@ -322,6 +374,58 @@
         },
         "layers": {
           "type": "array"
+        },
+        "backend": {
+          "type": "boolean"
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "type",
+              "params"
+            ]
+          }
+        },
+        "upstream": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "repo",
+            "commit"
+          ]
         },
         "sourceCommit": {
           "type": "string",

@@ -294,6 +294,34 @@ fn ui_methods() {
 }
 
 #[test]
+fn phase_d_methods() {
+    ok("ui.navigate", json!({"path": "/bathysphere/io.github.alice.notes/big"}));
+    ok("ui.navigate", json!({"path": "anything"}));
+    bad("ui.navigate", json!({}));
+    ok("backend.call", json!({"method": "get"}));
+    ok("backend.call", json!({"method": "get", "args": [1, null, {"a": null}]}));
+    ok("backend.call", json!({"method": "set", "kwargs": {"key": "x", "value": null}}));
+    bad("backend.call", json!({"method": "set", "args": [], "kwargs": {}}));
+    bad("backend.call", json!({"args": []}));
+    bad("backend.call", json!({"method": "set", "kwargs": [1]}));
+    bad("backend.call", json!({"method": null}));
+    bad("backend.call", json!({"method": "get", "args": null}));
+    bad("backend.call", json!({"method": "set", "kwargs": null}));
+    let big = |n: usize| json!({"method": "save", "args": ["a".repeat(n)]});
+    ok("backend.call", big(MAX_INLINE_PAYLOAD_BYTES - 64));
+    assert_eq!(n("backend.call", big(MAX_INLINE_PAYLOAD_BYTES)).unwrap_err().code, ErrorCode::Equota);
+    ok("actions.run", json!({"id": "ntp-on"}));
+    bad("actions.run", json!({"id": "Ntp"}));
+    bad("actions.run", json!({"id": "a".repeat(49)}));
+    res_ok("backend.call", json!([1, null, {"a": null}]));
+    res_ok("backend.call", json!(null));
+    res_ok("actions.run", json!({"code": 0, "stdout": "x".repeat(64 * 1024), "stderr": "", "truncated": true}));
+    res_bad("actions.run", json!({"code": 0, "stdout": "", "stderr": "x".repeat(64 * 1024 + 1), "truncated": true}));
+    res_bad("actions.run", json!({"code": 0, "stdout": "", "stderr": ""}));
+    res_ok("ui.navigate", json!({}));
+}
+
+#[test]
 fn results() {
     res_ok(
         "plugin.info",

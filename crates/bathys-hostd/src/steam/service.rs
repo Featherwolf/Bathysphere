@@ -50,7 +50,7 @@ use crate::steam::{
 };
 use crate::types::{
     internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission, PluginCtx,
-    PluginId, RpcResult, RpcResultExt, Surface, SurfaceKind,
+    PluginId, RpcResult, RpcResultExt, SurfaceKind,
 };
 use crate::Component;
 use bathys_proto::manifest::MediaGroups;
@@ -157,14 +157,6 @@ fn load_media_groups(paths: &bathys_proto::paths::Paths) -> MediaGroups {
             MediaGroups::builtin()
         }
         None => MediaGroups::builtin(),
-    }
-}
-
-fn surface_of(kind: SurfaceKind) -> Surface {
-    match kind {
-        SurfaceKind::Panel => Surface::Panel,
-        SurfaceKind::GamePageSection => Surface::GamePageSection,
-        SurfaceKind::QuickAccessTab => Surface::QuickAccessTab,
     }
 }
 
@@ -969,7 +961,7 @@ impl Svc {
         };
         let sup = self.ctx.svc().supervisor.clone();
         for (plugin, kind, id, inst) in close {
-            let p = SurfaceCloseParams { plugin, surface: surface_of(kind), id, inst: Some(inst) };
+            let p = SurfaceCloseParams { plugin, surface: kind.into(), id, inst: Some(inst) };
             let _ = sup.close_surface(inj.conn, &p).await;
         }
         if changed {

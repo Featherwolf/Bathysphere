@@ -30,12 +30,12 @@ use semver::Version;
 use tokio::time::Instant;
 
 use bathys_proto::api::{ConsentContext, ConsentRequest};
-use bathys_proto::manifest::{ConsentChange, MediaGroups};
+use bathys_proto::manifest::{ConsentChange, ConsentField, MediaGroups};
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
 use crate::registry::StagedPackage;
-use crate::types::{Manifest, PluginId};
+use crate::types::{rpc_err, ErrorCode, Manifest, PluginId, RpcResult};
 use crate::util::random;
 
 /// §4: prompts ignore input for the first second.
@@ -215,14 +215,35 @@ pub struct RequestOptions {
     pub replaces_source: bool,
 }
 
-/// Build the `ConsentRequest` the prompt shows for `m` (§4, §8.2).
+/// Refuse a manifest that uses a Phase D field (§3.2), which this hostd cannot serve yet (`ENOTSUP`).
+/// The registry calls it wherever a package is admitted, updated, enabled or run, so no backend,
+/// program, root action, Steam write or route exists and no prompt shows one (fail closed).
+pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
+    let used = [
+        ("backend", m.backend.is_some()),
+        ("programs", !m.programs.is_empty()),
+        ("actions", !m.actions.is_empty()),
+        ("steamWrites", !m.steam_writes.is_empty()),
+        ("upstream", m.upstream.is_some()),
+        ("contributes.routes", !m.contributes.routes.is_empty()),
+    ];
+    match used.into_iter().find(|(_, u)| *u) {
+        Some((field, _)) => {
+            Err(rpc_err(ErrorCode::Enotsup, format!("{} uses `{field}`, which this Bathysphere can't run yet", m.name)))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Build the `ConsentRequest` the prompt shows for `m` (§4, §8.2); [`refuse_phase_d`] first.
 pub fn build_request(
     ctx: &HostCtx,
     groups: &MediaGroups,
     consent_id: String,
     m: &Manifest,
     o: RequestOptions,
-) -> ConsentRequest {
+) -> RpcResult<ConsentRequest> {
+    refuse_phase_d(m)?;
     let hardware_lines = ctx
         .svc()
         .hardware
@@ -232,16 +253,24 @@ pub fn build_request(
         .map(|h| (h.permission, h.lines))
         .collect();
     let icon = icon_path(m, &consent_id);
+    let mut update = o.update;
+    // Phase D is refused above, so `changed` names only the ten fields before it, even when every
+    // field counts as changed because the consented version is gone (§8.2).
+    if let Some((_, change)) = &mut update {
+        change.changed.retain(|f| ConsentField::ALL[..10].contains(f));
+    }
     let c = ConsentContext {
         consent_id,
         local: o.local,
         sha256: if o.local { o.sha256 } else { None },
         icon,
-        update: o.update,
+        update,
         replaces_source: o.replaces_source,
         hardware_lines,
+        // No `lines` yet (§4.1), and no action or write to describe: Phase D is refused above.
+        ..ConsentContext::default()
     };
-    ConsentRequest::new(m, c, groups)
+    ConsentRequest::new(m, c, groups).map_err(|e| rpc_err(ErrorCode::Einval, e))
 }
 
 #[cfg(test)]
@@ -259,7 +288,8 @@ mod tests {
     fn pending(id: &str, m: &Manifest, at: Instant) -> PendingConsent {
         let d = tempfile::tempdir().unwrap();
         let ctx = crate::testing::ctx(d.path());
-        let request = build_request(&ctx, &MediaGroups::builtin(), id.to_owned(), m, RequestOptions::default());
+        let request =
+            build_request(&ctx, &MediaGroups::builtin(), id.to_owned(), m, RequestOptions::default()).unwrap();
         PendingConsent {
             request,
             action: ConsentAction::Install,
@@ -275,6 +305,37 @@ mod tests {
             created_ms: 1,
             created_at: at,
         }
+    }
+
+    /// Until hostd serves Phase D, a package that uses one of its fields gets no prompt:
+    /// `ENOTSUP` naming the field. A `^1.2` package without them is asked for as before.
+    #[tokio::test]
+    async fn phase_d_fields_get_no_prompt() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let base = r#"{"manifestVersion":1,"id":"io.example.consent.d","name":"D","version":"1.0.0","description":"d","api":"^1.2""#;
+        let build =
+            |m: &Manifest| build_request(&ctx, &MediaGroups::builtin(), "0".repeat(32), m, RequestOptions::default());
+        assert!(build(&Manifest::parse(&format!("{base}}}")).unwrap()).is_ok());
+        for (field, extra) in [
+            ("backend", r#""backend":"main.py""#),
+            ("actions", r#""actions":[{"id":"ntp-on","title":"Clock","type":"time.ntp-on","params":{}}]"#),
+            ("steamWrites", r#""permissions":["steam.shim"],"steamWrites":[{"method":"Apps.SetAppHidden"}]"#),
+            (
+                "upstream",
+                r#""upstream":{"repo":"https://github.com/a/b","commit":"0123456789abcdef0123456789abcdef01234567"}"#,
+            ),
+            ("contributes.routes", r#""contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}"#),
+        ] {
+            let m = Manifest::parse(&format!("{base},{extra}}}")).unwrap();
+            let e = build(&m).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Enotsup, "{field}");
+            assert!(e.message.contains(&format!("`{field}`, which this Bathysphere can't run yet")), "{e:?}");
+        }
+        // `programs` needs `backend`, so only a manifest built in code has it alone.
+        let mut m = Manifest::parse(&format!("{base}}}")).unwrap();
+        m.programs = vec!["/usr/bin/ffprobe".into()];
+        assert!(refuse_phase_d(&m).unwrap_err().message.contains("`programs`"));
     }
 
     #[test]

@@ -680,7 +680,8 @@ fn consent_ignores_input_for_a_second_and_allow_needs_focus_first() {
         "plugin": {"id": "io.example.demo", "name": "Demo", "version": "1.0.0", "description": "d", "authors": ["a"]},
         "source": "catalog", "robustness": "outsideSteam", "permissions": ["storage"], "network": [],
         "media": {"images": [], "video": [], "groups": {}}, "events": [], "background": false, "launchOptions": null,
-        "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [], "replacesSource": false
+        "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [],
+        "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [], "replacesSource": false
     }))
     .unwrap();
     frame(&mut a, &ctx, &[]);
@@ -736,6 +737,29 @@ fn hostd_dialogs_answer_and_b_cancels() {
     frame(&mut a, &ctx, &[]);
     frame(&mut a, &ctx, &[Button::B]);
     assert!(!a.sent.iter().any(|(op, p)| op == "dialog.answer" && p["dialogId"] == json!("c".repeat(32))));
+}
+
+/// Before Phase D is served: an action dialog (Home's approval prompt, §12) is not shown, a route
+/// is listed as a page in Steam (§7.3), and an update names the Phase D consent fields.
+#[test]
+fn phase_d_action_dialogs_routes_and_consent_fields() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut list = plugins_json();
+    list[0]["surfaces"] = json!([{"surface": "route", "id": "big", "title": "Big", "status": "paused"}]);
+    a.on_response(Pending::PluginsList, Ok(list));
+    let p = json!({"dialogId": "d".repeat(32), "plugin": "io.example.demo", "pluginName": "Demo", "kind": "action",
+                   "title": "Allow?", "prompt": [{"id": "approval.password", "values": {}}]});
+    a.on_push(bathys_proto::api::Push { ev: "dialog.open".into(), p });
+    assert!(a.dialogs.is_empty(), "not shown");
+    let mut req = serde_json::to_value(consent("c1")).unwrap();
+    req["update"] = json!({"from": "0.9.0", "addedPermissions": [], "changed": ["backend", "programs", "actions", "steamWrites", "routes"]});
+    a.add_consent(serde_json::from_value(req).unwrap());
+    frame(&mut a, &ctx, &[]);
+    let text = frame_text(&mut a, &ctx);
+    assert!(text.contains("Page in Steam “Big”: "), "{text}");
+    let words = "a background program, programs it starts, admin actions, changes in Steam, pages in Steam.";
+    assert!(text.contains(&format!("Changed: {words}")), "{text}");
 }
 
 #[test]
@@ -801,7 +825,8 @@ fn consent(id: &str) -> bathys_proto::api::ConsentRequest {
         "plugin": {"id": "io.example.demo", "name": "Demo", "version": "1.0.0", "description": "d", "authors": ["a"]},
         "source": "catalog", "robustness": "outsideSteam", "permissions": ["storage"], "network": [],
         "media": {"images": [], "video": [], "groups": {}}, "events": [], "background": false, "launchOptions": null,
-        "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [], "replacesSource": false
+        "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [],
+        "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [], "replacesSource": false
     }))
     .unwrap()
 }

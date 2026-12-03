@@ -183,6 +183,26 @@ def test_emit(bridge):
         {"t": "emit", "event": "progress", "args": [1, "two", {"three": 3}]}, {"t": "emit", "event": "done", "args": []}]
 
 
+def test_an_event_name_is_1_to_256_characters_without_control_characters(bridge):
+    b = bridge()
+    b.ready()
+    # Empty, too long, then one of each control category (Cc, Cf, Zl, Zp, Co, Cs, Cn), and not a string.
+    bad = r'["", "e" * 257, "e\n", "a\u200bb", "\u2028", "\u2029", "\ue000", "\ud800", "\u0378", 5]'
+    assert b.run(f"""
+        import decky
+        async def test(p):
+            refused = []
+            for name in {bad}:
+                try:
+                    await decky.emit(name)
+                except Exception as e:
+                    refused.append(str(e))
+            await decky.emit("é" * 256)
+            return refused
+        """) == ["EINVAL: an event name is 1 to 256 characters without control characters"] * 10
+    assert [m["event"] for m in b.msgs if m["t"] == "emit"] == ["é" * 256]
+
+
 def test_print_goes_to_the_plugin_log_not_the_protocol(bridge):
     b = bridge(programs=["/bin/sh"])
     b.ready()

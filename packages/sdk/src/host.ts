@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * `host.*`: typed wrappers for every broker method (SPEC §5.3, host API 1.1.0, Phases A, B and H).
+ * `host.*`: typed wrappers for every broker method (SPEC §5.3, host API 1.2.0, Phases A, B, D and H).
  * Every method returns
  * a promise that rejects with a {@link HostError} (`code` from §5.2) on failure. Which permission
  * each needs is listed in §3.3; calls without it reject with `EPERM`.
@@ -12,13 +12,14 @@
 import { getBridge } from "./bridge.js";
 import { decodeBase64, encodeBase64, isBinary, toBytes } from "./encoding.js";
 import { HostError, toHostError } from "./errors.js";
-import { LEASED_KNOBS } from "./types.js";
+import { LEASED_KNOBS, SURFACE_KINDS } from "./types.js";
 import { on, once, subscribe } from "./events.js";
 import { buildFetchParams, FetchResponse, type FetchInit } from "./fetch.js";
 import { charLength, inlineBytes, isRecord, jsonProblem, MAX_INLINE_BYTES, utf8Length } from "./internal/json.js";
 import { openModal, type ModalHandle, type ModalRender, type SurfaceRef } from "./plugin.js";
 import type { Element } from "./ui/nodes.js";
 import type {
+  ActionResult,
   AppDetails,
   AppSummary,
   ArtworkKind,
@@ -601,7 +602,7 @@ async function details(options: DialogText): Promise<void> {
 
 function surfaceRefParams(m: string, ref: SurfaceRef): Record<string, unknown> {
   if (!isRecord(ref)) throw einval(m, "expected the surface ({surface, id, inst}, e.g. the render ctx)");
-  const surface = requireOneOf(m, "surface", ref.surface, ["panel", "gamePageSection", "quickAccessTab"] as const);
+  const surface = requireOneOf(m, "surface", ref.surface, SURFACE_KINDS);
   return { surface, id: requireString(m, "id", ref.id), inst: requireInteger(m, "inst", ref.inst, 0) };
 }
 
@@ -1054,6 +1055,28 @@ export const host = {
      * of this plugin within 2 s. Resolves `true` when the user opened it.
      */
     openUrl,
+    /**
+     * `ui.navigate` (Phase D, §5.6): a declared route's `path` opens that route (needs a user action
+     * of this plugin within 2 s); a Steam page on the host's reviewed list opens; any other path does
+     * nothing.
+     */
+    navigate: async (path: string): Promise<void> => callVoid("ui.navigate", { path: requireString("ui.navigate", "path", path) }),
+  },
+
+  /** Needs manifest `backend` (Phase D, §5.5; else `EPERM`). */
+  backend: {
+    /** `backend.call`: calls `method` of the plugin's Python backend with `args`; resolves its result. */
+    call: async <T = unknown>(method: string, ...args: Json[]): Promise<T> =>
+      call<T>("backend.call", { method: requireString("backend.call", "method", method), args }),
+  },
+
+  /** Root actions (Phase D, §12). */
+  actions: {
+    /**
+     * `actions.run`: runs a manifest action once the user approved it in Home (else `EPERM`); at
+     * most once per 10 s per action (`ERATE`) and one at a time (`EBUSY`).
+     */
+    run: async (id: string): Promise<ActionResult> => call<ActionResult>("actions.run", { id: requireString("actions.run", "id", id) }),
   },
 } as const;
 

@@ -75,7 +75,7 @@ fn spec_examples(header: &str) -> Vec<Value> {
 #[test]
 fn host_to_runtime_spec_examples() {
     let ex = spec_examples("Host → runtime:");
-    assert_eq!(ex.len(), 6);
+    assert_eq!(ex.len(), 7);
     for v in &ex {
         let m = host(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}"));
         if let HostToRuntime::Init(init) = &m {
@@ -83,6 +83,7 @@ fn host_to_runtime_spec_examples() {
             assert_eq!(init.locale, "pt-BR");
             assert_eq!(init.steam_language.as_deref(), Some("brazilian"));
             assert_eq!(init.layers, LayerFlags { l0: true, l1: true, l2: false, l3: false });
+            assert_eq!(init.utc_offset_min, Some(-180));
         }
     }
     let init = HostToRuntime::init(
@@ -93,8 +94,8 @@ fn host_to_runtime_spec_examples() {
     );
     let v = serde_json::to_value(&init).unwrap();
     assert!(v.get("steamLanguage").is_none(), "left out when unknown");
-    assert!(v.get("memoryLimitMb").is_none(), "left out when unset");
-    assert_eq!(v["api"], json!("1.1.0"));
+    assert!(v.get("memoryLimitMb").is_none() && v.get("utcOffsetMin").is_none(), "left out when unset");
+    assert_eq!(v["api"], json!(crate::HOST_API_VERSION_STR));
     // memoryLimitMb: the sandbox's memory cap (16..=4096, absent means 64), last in the line.
     let mut with_mb = init.clone();
     if let HostToRuntime::Init(m) = &mut with_mb {
@@ -120,8 +121,26 @@ fn host_to_runtime_spec_examples() {
         v["memoryLimitMb"] = mb.clone();
         assert_eq!(host(v).is_ok(), ok, "memoryLimitMb {mb}");
     }
+    for (min, ok) in
+        [(json!(-720), true), (json!(840), true), (json!(0), true), (json!(-721), false), (json!(841), false), (json!(60.5), false)]
+    {
+        let mut v = base.clone();
+        v["utcOffsetMin"] = min.clone();
+        assert_eq!(host(v).is_ok(), ok, "utcOffsetMin {min}");
+    }
     round_trip_host(json!({"t": "timer", "id": 12}));
     round_trip_host(json!({"t": "shutdown"}));
+    // Phase D: a large backend.call result arrives in parts of at most 768 KiB.
+    round_trip_host(json!({"t": "part", "id": 7, "data": "{\"a\":"}));
+    round_trip_host(json!({"t": "part", "id": 7, "data": "a".repeat(MAX_INLINE_PAYLOAD_BYTES)}));
+    for bad in [
+        json!({"t": "part", "id": 7, "data": "a".repeat(MAX_INLINE_PAYLOAD_BYTES + 1)}),
+        json!({"t": "part", "id": 7}),
+        json!({"t": "part", "id": 7, "data": 1}),
+        json!({"t": "part", "data": "a"}),
+    ] {
+        assert!(host(bad.clone()).is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -201,9 +220,9 @@ fn invoke_methods_match_spec() {
     let para = &para[..para.find("`surface` is one of").unwrap()];
     let names: Vec<&str> = para.split('`').skip(1).step_by(2).map(|c| c.split_whitespace().next().unwrap()).collect();
     assert_eq!(names, invoke_methods::ALL);
-    assert!(s.contains("`panel | gamePageSection | quickAccessTab | modal`"));
+    assert!(s.contains("`panel | gamePageSection | quickAccessTab | route | modal`"));
     let ours: Vec<&str> = Surface::ALL.iter().map(|s| s.as_str()).collect();
-    assert_eq!(ours, ["panel", "gamePageSection", "quickAccessTab", "modal"]);
+    assert_eq!(ours, ["panel", "gamePageSection", "quickAccessTab", "route", "modal"]);
 }
 
 #[test]
@@ -215,14 +234,28 @@ fn typed_invokes() {
     assert_eq!(r.params(), json!({"surface": "gamePageSection", "id": "notes", "inst": 4, "ctx": app}));
     ok("render", json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {}}));
     ok("render", json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {"appid": 570}}));
+    ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
     for bad in [
         json!({"surface": "modal", "id": "m:1", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "inst": 1, "ctx": app}),
         json!({"surface": "gamePageSection", "id": "notes", "inst": 1, "ctx": {"appid": 570}}),
         json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {"appid": null}}),
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": app}),
     ] {
         assert!(Invoke::from_parts("render", bad.clone()).is_err(), "{bad}");
+    }
+    // Phase D: the backend's events and Steam's callbacks; only their `args` may hold null.
+    ok("backend.event", json!({"event": "progress", "args": [50, null, {"x": null}]}));
+    ok("steam.callback", json!({"method": "Apps.RegisterForAppDetails", "handle": 3, "args": [{"strName": null}]}));
+    for (m, bad) in [
+        ("backend.event", json!({"event": "progress"})),
+        ("backend.event", json!({"event": null, "args": []})),
+        ("steam.callback", json!({"method": "RegisterForAppDetails", "handle": 3, "args": []})),
+        ("steam.callback", json!({"method": "Apps.RegisterForAppDetails", "handle": -1, "args": []})),
+        ("steam.callback", json!({"method": "Apps.RegisterForAppDetails", "handle": 3, "args": [], "x": 1})),
+    ] {
+        assert!(Invoke::from_parts(m, bad.clone()).is_err(), "{m} {bad}");
     }
     ok("ui.event", json!({"surface": "modal", "id": "m:2", "handler": "h:1", "value": true}));
     ok("ui.event", json!({"surface": "panel", "id": "main", "inst": 1, "handler": "h:1"}));

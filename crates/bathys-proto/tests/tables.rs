@@ -3,7 +3,8 @@
 //! (names, enums, limits, the UI prop table). The generator reads the file instead of copying the
 //! lists, so the schemas cannot drift from the Rust tables: this test fails when the committed file
 //! differs from the tables. Regenerate with
-//! `BATHYS_WRITE_TABLES=1 cargo test -p bathys-proto --test tables`, then run the generators.
+//! `BATHYS_WRITE_TABLES=1 cargo test -p bathys-proto --test tables`, then run the generators. The
+//! same run writes `docs/consent-faq.md` from the consent catalogue (§4.1).
 
 use bathys_proto::api::{op_access, op_names, push_names, Access, HostSettings, HARDWARE_CONSENT_PERMISSIONS};
 use bathys_proto::callable::{CORE_STORES, NEVER_WORDS, READ_PREFIXES};
@@ -69,6 +70,7 @@ fn tables() -> Value {
             },
             "maxJsonDepth": bathys_proto::rpc::codec::MAX_JSON_DEPTH,
             "maxLineBytes": bathys_proto::rpc::codec::MAX_LINE_BYTES,
+            "maxInlineBytes": bathys_proto::rpc::MAX_INLINE_PAYLOAD_BYTES,
         },
         "invokeMethods": invoke_methods::ALL,
         "errorCodes": ErrorCode::ALL.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
@@ -140,7 +142,27 @@ fn tables() -> Value {
         "protocol": bathys_proto::api::WS_PROTOCOL,
         "tokenProtocolPrefix": bathys_proto::api::WS_TOKEN_PROTOCOL_PREFIX,
     });
+    t["consentLines"] = json!(bathys_proto::consent::catalogue());
     t
+}
+
+/// `docs/consent-faq.md` (§4.1): one section per catalogue entry, its id as the anchor, its line as
+/// the heading and the three answers.
+fn consent_faq() -> String {
+    let mut s = String::from(
+        "<!-- SPDX-License-Identifier: GPL-2.0-or-later -->\n\
+         <!-- Generated from crates/bathys-proto/consent-lines.json by crates/bathys-proto/tests/tables.rs; do not edit. -->\n\
+         # What Bathysphere asks you to allow\n\n\
+         Every line Bathysphere shows when it asks you to allow something, and what it means. A word in braces, such as\n\
+         `{hosts}`, stands for what the line names: servers, files, programs or titles.\n",
+    );
+    for e in bathys_proto::consent::catalogue() {
+        s += &format!(
+            "\n<a id=\"{}\"></a>\n\n## {}\n\n**What it allows:** {}\n\n**Why a plugin might need it:** {}\n\n**What Bathysphere still prevents:** {}\n",
+            e.id, e.line, e.allows, e.why, e.prevents
+        );
+    }
+    s
 }
 
 /// The plugin-callable allowlist hostd compiles in (`crates/bathys-steam/plugin-callable.json`,
@@ -184,6 +206,19 @@ fn committed_tables_are_current() {
     assert!(
         committed == text,
         "schemas/gen/proto-tables.json is stale: run `BATHYS_WRITE_TABLES=1 cargo test -p bathys-proto --test tables` and the generators"
+    );
+}
+
+#[test]
+fn consent_faq_is_current() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/consent-faq.md");
+    if std::env::var_os("BATHYS_WRITE_TABLES").is_some() {
+        std::fs::write(&path, consent_faq()).unwrap();
+        return;
+    }
+    assert!(
+        std::fs::read_to_string(&path).unwrap_or_default() == consent_faq(),
+        "docs/consent-faq.md is stale: run `BATHYS_WRITE_TABLES=1 cargo test -p bathys-proto --test tables`"
     );
 }
 

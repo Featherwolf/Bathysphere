@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * Shared data types: manifest (SPEC §3.2), permissions (§3.3), layers, surfaces and ctx (§5.2),
- * events (§5.2), broker results (§5.3) and the hardware surface (§11, Phase H), for host API 1.1.0.
+ * events (§5.2), broker results (§5.3) and the hardware surface (§11, Phase H), for host API 1.2.0.
  */
 
 /** Any JSON value. */
@@ -127,6 +127,14 @@ export interface InstructionContribution {
   steps: InstructionStep[];
 }
 
+/** A full page in Steam (Phase D, §7.3) that `host.ui.navigate(path)` opens. */
+export interface RouteContribution {
+  id: string;
+  title: string;
+  /** `^/[A-Za-z0-9/:._-]{1,127}$` */
+  path: string;
+}
+
 export interface Contributes {
   panels?: PanelContribution[];
   gamePageSections?: GamePageSectionContribution[];
@@ -138,6 +146,8 @@ export interface Contributes {
   looks?: LookContribution[];
   /** At most 24. */
   instructions?: InstructionContribution[];
+  /** Phase D: at most 8. */
+  routes?: RouteContribution[];
   /** Reserved: a manifest with `themes` is refused in v1.1. */
   themes?: never;
 }
@@ -229,7 +239,7 @@ export interface Manifest {
   license?: string;
   /** Source repository `https://` URL. */
   source?: string;
-  /** Semver range of the host API that includes 1.1.0, e.g. `"^1.1"`. */
+  /** Semver range of the host API that includes 1.2.0, e.g. `"^1.2"`. */
   api: string;
   /** Default `main.js`. */
   main?: string;
@@ -270,9 +280,9 @@ export interface Layers {
 }
 
 /** Surfaces a plugin contributes and renders into (§5.2). */
-export type SurfaceKind = "panel" | "gamePageSection" | "quickAccessTab";
+export type SurfaceKind = "panel" | "gamePageSection" | "quickAccessTab" | "route";
 
-export const SURFACE_KINDS: readonly SurfaceKind[] = ["panel", "gamePageSection", "quickAccessTab"];
+export const SURFACE_KINDS: readonly SurfaceKind[] = ["panel", "gamePageSection", "quickAccessTab", "route"];
 
 /** `surface` of invokes and tree pushes: a contributed surface or a modal (§5.2). */
 export type InvokeSurface = SurfaceKind | "modal";
@@ -791,6 +801,17 @@ export interface UserUnit {
   active: string;
   /** UnitFileState, `""` when none. */
   file: string;
+}
+
+/** `actions.run` (Phase D, §12): the action's exit code and output. */
+export interface ActionResult {
+  code: number;
+  /** At most 64 KiB. */
+  stdout: string;
+  /** At most 64 KiB. */
+  stderr: string;
+  /** stdout or stderr was cut. */
+  truncated: boolean;
 }
 
 export type FsEncoding = "utf8" | "base64";
