@@ -365,6 +365,7 @@ describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWr
     [{ contributes: { routes: [route("/bathysphere/x"), route("/:id", "s"), route("/a/../b", "t"), route("/ok", "u"), route("/ok", "v")] } },
       [0, 1, 2, 4].map((i) => `manifest.route-path@/contributes/routes/${i}/path`)],
     [{ api: "^1.1", backend: "main.py", contributes: { routes: [route("/ok")] } }, ["manifest.phase-d-api@/backend", "manifest.phase-d-api@/contributes/routes"]],
+    [{ api: "~1.1", backend: "main.py", contributes: { routes: [route("/ok")] } }, ["manifest.api-unsatisfied@/api"]],
   ];
   const f = files(["main.py", "bin/x"]);
   const at = (over: Record<string, unknown>, wasm: string | null = null) =>

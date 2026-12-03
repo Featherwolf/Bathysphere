@@ -17,6 +17,7 @@ use bathys_hostd::api::overlay::{FakeOverlay, PASSED_VARS};
 use bathys_hostd::types::{ClientKind, ErrorCode, PluginId};
 use bathys_hostd::ShutdownReason;
 use bathys_proto::api::{op_names, ConsentRequest};
+use bathys_proto::manifest::ConsentField;
 use harness::{assert_code, manifest, Client, Harness, HarnessBuilder};
 
 const PUSH_WAIT: Duration = Duration::from_secs(3);
@@ -113,7 +114,8 @@ fn not_yet(r: Result<Value, bathys_hostd::types::RpcError>) {
 /// Until hostd serves Phase D, a package that uses `backend`, `programs`, `actions`,
 /// `steamWrites`, `upstream` or `contributes.routes` is refused on every path that admits it (a
 /// local file, the catalog, an update, a rollback) or would enable or run it, so no prompt
-/// shows one and none of it runs. The approvals of root actions are not served either.
+/// shows one, none of it runs, and no surface of it is listed as working; the catalog does not
+/// offer it where its target shows it. The approvals of root actions are not served either.
 #[tokio::test]
 async fn phase_d_packages_are_refused_on_every_path() {
     let h = Harness::start().await;
@@ -142,25 +144,46 @@ async fn phase_d_packages_are_refused_on_every_path() {
         not_yet(home.request("install.start", json!({"source": "file", "path": dir})).await);
     }
 
-    // The catalog: an install, and an update of a plugin installed without Phase D fields.
+    // The catalog does not offer a version whose target shows a Phase D field, so an install
+    // takes the newest version this hostd runs and no update is offered. A target does not show
+    // routes: that version is offered, and refused when it installs or updates.
     let id = "io.example.api.phased";
     let plain = h.store.add_catalog_package(&pkg("cat-1", &mk(id, "1.0.0", json!({})))).unwrap();
     let phased = h.store.add_catalog_package(&pkg("cat-2", &mk(id, "2.0.0", json!({"backend": "main.py"})))).unwrap();
-    h.store.set_catalog(snapshot(&[&phased], json!({"revoked": []}), 1));
+    let routed = h.store.add_catalog_package(&pkg("cat-3", &mk(id, "3.0.0", json!({"contributes": route})))).unwrap();
+    h.store.set_catalog(snapshot(&[&routed], json!({"revoked": []}), 1));
     not_yet(home.request("install.start", json!({"source": "catalog", "id": id})).await);
     h.store.set_catalog(snapshot(&[&plain, &phased], json!({"revoked": []}), 2));
-    let v = home.request("install.start", json!({"source": "catalog", "id": id, "version": "1.0.0"})).await.unwrap();
+    let v = home.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
+    assert_eq!(v["plugin"]["version"], "1.0.0");
     home.request("consent.answer", json!({"consentId": v["consentId"], "accept": true})).await.unwrap();
+    assert_eq!(home.request("update.check", json!({})).await.unwrap(), json!([]));
+    h.store.set_catalog(snapshot(&[&plain, &phased, &routed], json!({"revoked": []}), 3));
     not_yet(home.request("update.apply", json!({"id": id})).await);
     let pid = PluginId::new(id).unwrap();
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.version().to_string(), "1.0.0");
     assert!(home.request("consent.pending", json!({})).await.unwrap().as_array().unwrap().is_empty());
 
+    // Nor does a prompt name a Phase D field, even when the consent record is lost and every field
+    // counts as changed: only the ten before Phase D.
+    h.ctx().state().update(|d| Ok(d.file.consented.remove(&pid))).unwrap();
+    let dir = pkg("file-2", &mk(id, "1.1.0", json!({})));
+    let v = home.request("install.start", json!({"source": "file", "path": dir})).await.unwrap();
+    assert_eq!(v["update"]["changed"], json!(ConsentField::ALL[..10]));
+
     // Versions put on disk past consent (by a later hostd): never run, enabled, or switched to,
-    // even where no prompt would be needed (both versions use the same fields).
-    let later = |v: &str| mk("io.example.api.later", v, json!({"backend": "main.py", "contributes": route}));
+    // even where no prompt would be needed (both versions use the same fields), and no surface
+    // of theirs is listed as working.
+    let contributes = json!({"panels": [{"id": "main", "title": "Main"}], "routes": route["routes"]});
+    let later = |v: &str| mk("io.example.api.later", v, json!({"backend": "main.py", "contributes": contributes}));
     h.install_dir_with(&pkg("later-1", &later("1.0.0")), None, true).await;
     let lid = h.install_dir_with(&pkg("later-2", &later("2.0.0")), None, true).await;
+    let entry = listed(&home.request("plugins.list", json!({})).await.unwrap(), lid.as_str()).unwrap();
+    assert_eq!(
+        entry["surfaces"],
+        json!([{"surface": "panel", "id": "main", "title": "Main", "status": "unavailable"},
+               {"surface": "route", "id": "big", "title": "Big", "status": "unavailable"}])
+    );
     assert_eq!(h.ctx().svc().registry.runnable(&lid).unwrap_err().code, ErrorCode::Enotsup);
     not_yet(home.request("plugin.enable", json!({"id": lid})).await);
     not_yet(home.request("surface.open", json!({"plugin": lid, "surface": "route", "id": "big", "ctx": {}})).await);

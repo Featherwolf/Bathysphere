@@ -2447,7 +2447,7 @@ Result shapes:
   pushes go only to the target renderer connection (§5.3); `consent.request` and `doctor.progress` only to trusted
   clients.
 
-Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, pluginName, title, body?, durationMs}`
+Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, pluginName, title, body?, durationMs?}`
 (drawn with the plugin's name and icon; `durationMs` the plugin's `toasts.show` value, else 4,000; hostd always
 sends it, and a push without it means 4,000),
 `plugins.changed {}`, `health.changed {}`, `consent.request {ConsentRequest}`,

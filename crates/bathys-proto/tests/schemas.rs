@@ -261,6 +261,8 @@ fn hostd_api_same_verdict() {
         json!({"ev": "modal.closed", "p": {"plugin": plugin, "modalId": "m:1"}}),
         json!({"ev": "doctor.progress", "p": {"runId": "r1", "id": "K1", "status": "warn"}}),
         json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved", "durationMs": 4000}}),
+        // A push without durationMs (§8.2: it means 4,000).
+        json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved"}}),
         json!({"ev": "consent.resolved", "p": {"consentId": "0123456789abcdef0123456789abcdef", "accepted": true}}),
         json!({"ev": "dialog.open", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "plugin": plugin, "pluginName": "Notes", "kind": "action",
                                           "title": "Set the clock", "prompt": [{"id": "approval.password", "values": {}}]}}),
@@ -274,11 +276,6 @@ fn hostd_api_same_verdict() {
     let bad_push = json!({"ev": "hardware.changed", "p": {"knob": "rgb"}});
     assert!(api::check_push(&api::Push { ev: "hardware.changed".into(), p: bad_push["p"].clone() }).is_err());
     assert!(!push.is_valid(&bad_push));
-    // hostd always sends a toast's durationMs (§8.2), so the schema requires it; a client still takes
-    // a push without one, from an older hostd, as 4,000.
-    let old_toast = json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved"}});
-    assert!(api::check_push(&api::Push { ev: "toast".into(), p: old_toast["p"].clone() }).is_ok());
-    assert!(!push.is_valid(&old_toast));
 }
 
 #[test]

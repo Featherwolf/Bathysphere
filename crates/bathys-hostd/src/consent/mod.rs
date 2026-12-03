@@ -30,7 +30,7 @@ use semver::Version;
 use tokio::time::Instant;
 
 use bathys_proto::api::{ConsentContext, ConsentRequest};
-use bathys_proto::manifest::{ConsentChange, MediaGroups};
+use bathys_proto::manifest::{ConsentChange, ConsentField, MediaGroups};
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
@@ -253,12 +253,18 @@ pub fn build_request(
         .map(|h| (h.permission, h.lines))
         .collect();
     let icon = icon_path(m, &consent_id);
+    let mut update = o.update;
+    // Phase D is refused above, so `changed` names only the ten fields before it, even when every
+    // field counts as changed because the consented version is gone (§8.2).
+    if let Some((_, change)) = &mut update {
+        change.changed.retain(|f| ConsentField::ALL[..10].contains(f));
+    }
     let c = ConsentContext {
         consent_id,
         local: o.local,
         sha256: if o.local { o.sha256 } else { None },
         icon,
-        update: o.update,
+        update,
         replaces_source: o.replaces_source,
         hardware_lines,
         // No `lines` yet (§4.1), and no action or write to describe: Phase D is refused above.

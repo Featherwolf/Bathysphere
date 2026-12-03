@@ -2,9 +2,9 @@
 //! Catalog installs, updates, the store view and revocations (§4, §8.2, §9).
 //!
 //! - Offered versions: compatible with the host API, not revoked (semver precedence,
-//!   pre-releases included: `Revocations::find`), with TUF target metadata, and in this
-//!   install's rollout (`TargetCustom::offered` with the seed from `rollout.installSeed`; a
-//!   missing or broken seed offers only 100 % rollouts: fail closed).
+//!   pre-releases included: `Revocations::find`), with TUF target metadata that shows no Phase D
+//!   field (not served yet), and in this install's rollout (`TargetCustom::offered` with the seed
+//!   from `rollout.installSeed`; a missing or broken seed offers only 100 % rollouts: fail closed).
 //! - `install.start {source: "catalog"}` stages the TUF-verified package (bathys-store checks
 //!   the target metadata against the manifest, §9.2) and asks for consent; `{source: "file"}`
 //!   needs `developerMode` and always shows the full prompt with the package's SHA-256.
@@ -61,6 +61,9 @@ impl RegistryCore {
         }
         match snap.target(id, &v.version) {
             Some(t) if t.api != v.api => false,
+            // Until Phase D is served (`consent::refuse_phase_d`), a version whose target shows one of its
+            // fields is not offered (the target does not list routes or steamWrites).
+            Some(t) if t.backend || !t.programs.is_empty() || !t.actions.is_empty() || t.upstream.is_some() => false,
             Some(t) => match seed {
                 Some(seed) => t.offered(seed),
                 None => t.rollout.percent >= 100,
