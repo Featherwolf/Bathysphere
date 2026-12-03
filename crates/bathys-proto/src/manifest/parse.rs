@@ -494,9 +494,38 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "envRead",
     "userUnits",
     "systemRead",
+    "backend",
+    "programs",
+    "actions",
+    "steamWrites",
+    "upstream",
     "settings",
     "tier",
 ];
+
+/// The Phase D top-level fields (§3.2); with `contributes.routes` they need `api` `^1.2`.
+const PHASE_D_FIELDS: &[&str] = &["backend", "programs", "actions", "steamWrites", "upstream"];
+
+/// An action type id (§12): `^[a-z0-9]+(\.[a-z0-9-]+)+$`.
+fn is_action_type(s: &str) -> bool {
+    let (first, rest) = s.split_once('.').unwrap_or((s, ""));
+    let part =
+        |p: &str, dash: bool| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || (dash && b == b'-'));
+    part(first, false) && rest.split('.').all(|p| part(p, true))
+}
+
+/// A `contributes.routes` path: `^/[A-Za-z0-9/:._-]{1,127}$`.
+fn is_route_path(s: &str) -> bool {
+    s.strip_prefix('/')
+        .is_some_and(|r| (1..=127).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b)))
+}
+
+/// A `programs` entry: `/usr/bin/` or the package's `bin/` followed by package-path segments, at
+/// most 256 characters.
+fn is_program(s: &str) -> bool {
+    let rel = s.strip_prefix("/usr/").unwrap_or(s);
+    s.len() <= rules::MAX_REL_PATH_LEN && rel.starts_with("bin/") && rules::check_rel_path(rel).is_ok()
+}
 
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -616,33 +645,21 @@ impl Ctx {
         }
     }
 
-    /// A package-relative path; when `assets_exts` is set it must be under `assets/` and end in
-    /// one of those extensions, else (`main`) it must end in `.js`.
-    fn package_path(&mut self, path: &FieldPath, v: &Value, assets_exts: Option<&[&str]>) -> Option<String> {
+    /// A package-relative path ending in one of `exts`, under `assets/` when `assets` is set.
+    fn package_path(&mut self, path: &FieldPath, v: &Value, assets: bool, exts: &[&str]) -> Option<String> {
         let s = self.string(path, v)?;
         if let Err(reason) = rules::check_rel_path(s) {
             let kind = if s.is_empty() || s.len() > rules::MAX_REL_PATH_LEN { IssueKind::Length } else { IssueKind::Pattern };
             self.push(path, kind, reason);
             return None;
         }
-        match assets_exts {
-            None => {
-                if !s.ends_with(".js") {
-                    self.push(path, IssueKind::Pattern, "must be a `.js` module");
-                    return None;
-                }
-            }
-            Some(exts) => {
-                if !s.starts_with("assets/") {
-                    self.push(path, IssueKind::Pattern, "must be a file under `assets/`");
-                    return None;
-                }
-                let ok = s.rsplit_once('.').is_some_and(|(_, ext)| exts.contains(&ext));
-                if !ok {
-                    self.push(path, IssueKind::Pattern, format!("must end in .{}", exts.join(", .")));
-                    return None;
-                }
-            }
+        if assets && !s.starts_with("assets/") {
+            self.push(path, IssueKind::Pattern, "must be a file under `assets/`");
+            return None;
+        }
+        if !s.rsplit_once('.').is_some_and(|(_, ext)| exts.contains(&ext)) {
+            self.push(path, IssueKind::Pattern, format!("must end in .{}", exts.join(", .")));
+            return None;
         }
         Some(s.to_owned())
     }
@@ -650,7 +667,21 @@ impl Ctx {
     fn opt_package_path(&mut self, path: &FieldPath, obj: &Map<String, Value>, key: &str, exts: &[&str]) -> Opt<String> {
         match obj.get(key) {
             None => Ok(None),
-            Some(v) => self.package_path(&path.key(key), v, Some(exts)).map(Some).ok_or(()),
+            Some(v) => self.package_path(&path.key(key), v, true, exts).map(Some).ok_or(()),
+        }
+    }
+
+    /// An `https://` URL of at most 512 characters (`source`, `upstream.repo`).
+    fn https_url(&mut self, path: &FieldPath, v: &Value) -> Option<String> {
+        let s = self.string(path, v)?;
+        if s.len() > rules::MAX_URL_LEN {
+            self.push(path, IssueKind::Length, format!("at most {} characters", rules::MAX_URL_LEN));
+            None
+        } else if rules::is_https_url(s) {
+            Some(s.to_owned())
+        } else {
+            self.push(path, IssueKind::Pattern, "must be an https:// URL");
+            None
         }
     }
 
@@ -849,20 +880,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         }
     });
 
-    // source
-    let source = obj.get("source").and_then(|v| {
-        let p = root.key("source");
-        let s = c.string(&p, v)?;
-        if s.len() > rules::MAX_URL_LEN {
-            c.push(&p, IssueKind::Length, format!("at most {} characters", rules::MAX_URL_LEN));
-            None
-        } else if rules::is_https_url(s) {
-            Some(s.to_owned())
-        } else {
-            c.push(&p, IssueKind::Pattern, "must be an https:// URL");
-            None
-        }
-    });
+    let source = obj.get("source").and_then(|v| c.https_url(&root.key("source"), v));
 
     // api
     let api = c.required(&root, obj, "api").and_then(|v| {
@@ -888,7 +906,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
     // main
     let main = match obj.get("main") {
         None => Some(DEFAULT_MAIN.to_owned()),
-        Some(v) => c.package_path(&root.key("main"), v, None),
+        Some(v) => c.package_path(&root.key("main"), v, false, &["js"]),
     };
 
     let icon = c.opt_package_path(&root, obj, "icon", IMAGE_EXTS);
@@ -1165,6 +1183,109 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         }
     }
 
+    // Phase D: backend, programs, actions, steamWrites, upstream
+    let backend = obj.get("backend").and_then(|v| c.package_path(&root.key("backend"), v, false, &["py"]));
+    let programs = match obj.get("programs") {
+        None => Vec::new(),
+        Some(v) => c.unique_strings(&root.key("programs"), v, super::MAX_PROGRAMS, "program", |c, ip, s| {
+            let ok = is_program(s);
+            if !ok {
+                c.push(ip, IssueKind::Pattern, "must be a program under `/usr/bin/` or the package's `bin/`");
+            }
+            ok
+        }),
+    };
+    if obj.get("programs").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) && !obj.contains_key("backend") {
+        c.push(&root.key("programs"), IssueKind::Dependency, "`programs` requires `backend`");
+    }
+    let actions = match obj.get("actions") {
+        None => Vec::new(),
+        Some(v) => {
+            contribution_list(&mut c, &root.key("actions"), v, super::MAX_ACTIONS, &["id", "title", "type", "params"], |c, p, o, id| {
+                let title = c.req_text(p, o, "title", 1, MAX_TITLE_CHARS);
+                let ty = c.required(p, o, "type").and_then(|t| {
+                    let tp = p.key("type");
+                    let s = c.string(&tp, t)?;
+                    if !is_action_type(s) {
+                        c.push(&tp, IssueKind::Pattern, "must be an action type id like `time.ntp-on` (^[a-z0-9]+(\\.[a-z0-9-]+)+$)");
+                        return None;
+                    }
+                    Some(s.to_owned())
+                });
+                let params = c.required(p, o, "params").and_then(|x| {
+                    let pp = p.key("params");
+                    let m = c.object(&pp, x)?;
+                    let before = c.issues.len();
+                    for (k, val) in m.iter().filter(|(_, val)| !val.is_string() && !val.is_number()) {
+                        c.type_error(&pp.key(k), "a string or a number", val);
+                    }
+                    (c.issues.len() == before).then(|| m.clone())
+                });
+                Some(ActionDecl { id: id?, title: title?, r#type: ty?, params: params? })
+            })
+        }
+    };
+    let mut steam_writes = Vec::new();
+    if let Some(v) = obj.get("steamWrites") {
+        let p = root.key("steamWrites");
+        if let Some(items) = c.array(&p, v, Some(super::MAX_STEAM_WRITES)) {
+            let mut seen = HashSet::new();
+            for (i, item) in items.iter().enumerate() {
+                let ip = p.index(i);
+                let Some(o) = c.object(&ip, item) else { continue };
+                c.unknown_fields(&ip, o, &["method", "background"]);
+                let method = c.required(&ip, o, "method").and_then(|m| {
+                    let mp = ip.key("method");
+                    let s = c.string(&mp, m)?;
+                    if !crate::rpc::broker::is_steam_method_name(s) {
+                        c.push(&mp, IssueKind::Pattern, "must be a `Namespace.Method` name");
+                        None
+                    } else if !seen.insert(s.to_owned()) {
+                        c.push(&mp, IssueKind::Duplicate, format!("method `{s}` listed twice"));
+                        None
+                    } else {
+                        Some(s.to_owned())
+                    }
+                });
+                let background = match o.get("background") {
+                    None => Some(false),
+                    Some(b) => c.boolean(&ip.key("background"), b),
+                };
+                if let (Some(method), Some(background)) = (method, background) {
+                    steam_writes.push(SteamWrite { method, background });
+                }
+            }
+            if !items.is_empty() && !has_perm(Permission::SteamShim) {
+                c.push(&p, IssueKind::Dependency, "`steamWrites` requires the `steam.shim` permission");
+            }
+        }
+    }
+    let upstream = obj.get("upstream").and_then(|v| {
+        let p = root.key("upstream");
+        let o = c.object(&p, v)?;
+        c.unknown_fields(&p, o, &["repo", "commit"]);
+        let repo = c.required(&p, o, "repo").and_then(|r| c.https_url(&p.key("repo"), r));
+        let commit = c.required(&p, o, "commit").and_then(|x| {
+            let xp = p.key("commit");
+            let s = c.string(&xp, x)?;
+            if !rules::is_lower_hex(s, 40) {
+                c.push(&xp, IssueKind::Pattern, "must be 40 lowercase hex characters");
+                return None;
+            }
+            Some(s.to_owned())
+        });
+        Some(Upstream { repo: repo?, commit: commit? })
+    });
+    // Phase D fields need `api` `^1.2`: a range that includes host API 1.1.0 would let a 1.1 host
+    // offer the plugin, which it then refuses.
+    if api.as_ref().is_some_and(|r| r.matches(&semver::Version::new(1, 1, 0))) {
+        let routes = obj.get("contributes").and_then(Value::as_object).is_some_and(|o| o.contains_key("routes"));
+        let fields: Vec<FieldPath> = PHASE_D_FIELDS.iter().filter(|f| obj.contains_key(**f)).map(|f| root.key(f)).collect();
+        for p in fields.into_iter().chain(routes.then(|| root.key("contributes").key("routes"))) {
+            c.push(&p, IssueKind::Dependency, "Phase D fields need an `api` range without host API 1.1.0, such as `^1.2`");
+        }
+    }
+
     // settings
     let mut settings = Vec::new();
     if let Some(v) = obj.get("settings") {
@@ -1230,6 +1351,11 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         env_read,
         user_units,
         system_read,
+        backend,
+        programs,
+        actions,
+        steam_writes,
+        upstream,
         settings,
         tier,
     })
@@ -1405,13 +1531,28 @@ fn parse_contributes(c: &mut Ctx, path: &FieldPath, v: &Value) -> Option<Contrib
     if let Some(v) = obj.get("looks") {
         out.looks = contribution_list(c, &path.key("looks"), v, max, &["id", "title", "lut"], |c, p, o, id| {
             let title = c.req_text(p, o, "title", 1, t);
-            let lut = c.required(p, o, "lut").and_then(|v| c.package_path(&p.key("lut"), v, Some(&["cube"])));
+            let lut = c.required(p, o, "lut").and_then(|v| c.package_path(&p.key("lut"), v, true, &["cube"]));
             Some(LookDef { id: id?, title: title?, lut: lut? })
         });
     }
     if let Some(v) = obj.get("instructions") {
         out.instructions =
             contribution_list(c, &path.key("instructions"), v, MAX_INSTRUCTIONS, &["id", "title", "admin", "steps"], parse_instruction);
+    }
+    if let Some(v) = obj.get("routes") {
+        out.routes = contribution_list(c, &path.key("routes"), v, max, &["id", "title", "path"], |c, p, o, id| {
+            let title = c.req_text(p, o, "title", 1, t);
+            let route = c.required(p, o, "path").and_then(|x| {
+                let rp = p.key("path");
+                let s = c.string(&rp, x)?;
+                if !is_route_path(s) {
+                    c.push(&rp, IssueKind::Pattern, "must match ^/[A-Za-z0-9/:._-]{1,127}$");
+                    return None;
+                }
+                Some(s.to_owned())
+            });
+            Some(RouteDef { id: id?, title: title?, path: route? })
+        });
     }
     (c.issues.len() == before).then_some(out)
 }

@@ -406,6 +406,19 @@
     "ui.modal.close": {},
     "ui.openUrl": {
       "opened": false
+    },
+    "ui.navigate": {},
+    "backend.call": {
+      "notes": [
+        "a",
+        null
+      ]
+    },
+    "actions.run": {
+      "code": 0,
+      "stdout": "",
+      "stderr": "",
+      "truncated": false
     }
   }
 }

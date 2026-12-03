@@ -129,6 +129,9 @@ pub const METHODS: &[MethodSpec] = &[
     m("ui.modal.open", None),
     m("ui.modal.close", None),
     m("ui.openUrl", Some(P::UiOpenUrl)),
+    m("ui.navigate", None),
+    m("backend.call", None),
+    m("actions.run", None),
 ];
 
 /// Runtime → host protocol messages (§5.2) that need no permission and are not broker calls:

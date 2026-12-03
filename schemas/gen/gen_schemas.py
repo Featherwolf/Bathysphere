@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Generate schemas/*.schema.json for host API 1.1.0 (docs/spec/SPEC.md v1.1).
+"""Generate schemas/*.schema.json for host API 1.2.0 (docs/spec/SPEC.md v1.2).
 
 The schemas mirror the validators in crates/bathys-proto. Lists and limits come from
 schemas/gen/proto-tables.json, which `cargo test -p bathys-proto --test tables` keeps equal to the Rust
@@ -45,6 +45,8 @@ CONTRIB_ID = r"^[a-z0-9][a-z0-9-]{0,47}$"
 SETTING_KEY = r"^[a-zA-Z][a-zA-Z0-9_]{0,31}$"
 CATEGORY = r"^[a-z0-9][a-z0-9-]{0,31}$"
 HTTPS_URL = r"^https://[\x21-\x7E]+$"
+SOURCE_URL = r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[\x21-\x7E]*)?$"
+STEAM_METHOD = r"^[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_]{0,127}$"
 HANDLER = r"^h:(0|[1-9][0-9]{0,15})$"
 MODAL_ID = r"^m:(0|[1-9][0-9]*)$"
 HEX64 = r"^[0-9a-f]{64}$"
@@ -259,10 +261,13 @@ def manifest_schema():
             "looks": arr(contribution({"lut": asset(["cube"])}, ["lut"]), 0, 8),
             "instructions": arr(instruction, 0, 24),
             "background": BOOL,
+            "routes": arr(contribution({"path": {"type": "string", "pattern": r"^/[A-Za-z0-9/:._-]{1,127}$"}}, ["path"]), 0, 8),
         }
     )
+    action = obj({"id": {"type": "string", "pattern": CONTRIB_ID}, "title": text(1, 64), "type": {"type": "string", "pattern": r"^[a-z0-9]+(\.[a-z0-9-]+)+$"},
+                  "params": {"type": "object", "additionalProperties": {"type": ["string", "number"]}}}, ["id", "title", "type", "params"])
     requires = [("network", "network"), ("launchOptions", "steam.apps.launchOptions"), ("homeRead", "fs.home.read"),
-                ("envRead", "session.env.read"), ("userUnits", "systemd.user.read"), ("systemRead", "fs.system.read")]
+                ("envRead", "session.env.read"), ("userUnits", "systemd.user.read"), ("systemRead", "fs.system.read"), ("steamWrites", "steam.shim")]
     body = obj(
         {
             "$schema": STR,
@@ -273,7 +278,7 @@ def manifest_schema():
             "description": text(1, 300),
             "authors": arr(text(1, 64), 0, 16),
             "license": {"type": "string", "pattern": r"^[A-Za-z0-9.+:() -]{1,64}$"},
-            "source": {"type": "string", "maxLength": 512, "pattern": HTTPS_URL},
+            "source": {"type": "string", "maxLength": 512, "pattern": SOURCE_URL},
             "api": {"type": "string", "minLength": 1, "maxLength": 64},
             "main": {"type": "string", "maxLength": 256, "allOf": [{"pattern": REL_PATH}, {"pattern": r"\.js$"}]},
             "icon": asset(image),
@@ -289,6 +294,11 @@ def manifest_schema():
             "envRead": arr({"type": "string", "pattern": r"^[A-Z_][A-Z0-9_]{0,63}$"}, 0, 16, unique=True),
             "userUnits": arr({"type": "string", "pattern": r"^[A-Za-z0-9:_.@-]{1,240}\.(service|socket|timer|path|target|mount)$"}, 0, 16, unique=True),
             "systemRead": arr({"type": "string", "maxLength": 256, "pattern": rf"^(?:/proc/cmdline|/(?:etc|usr/share|var/lib|run)/{SEG}(?:/{SEG})*)$"}, 0, 8, unique=True),
+            "backend": {"type": "string", "maxLength": 256, "allOf": [{"pattern": REL_PATH}, {"pattern": r"\.py$"}]},
+            "programs": arr({"type": "string", "maxLength": 256, "pattern": rf"^(?:/usr/bin|bin)/{SEG}(?:/{SEG})*$"}, 0, 16, unique=True),
+            "actions": arr(action, 0, 16),
+            "steamWrites": arr(obj({"method": {"type": "string", "pattern": STEAM_METHOD}, "background": BOOL}, ["method"]), 0, 32),
+            "upstream": obj({"repo": {"type": "string", "maxLength": 512, "pattern": SOURCE_URL}, "commit": {"type": "string", "pattern": r"^[0-9a-f]{40}$"}}, ["repo", "commit"]),
             "settings": arr(settings, 0, 32),
             "tier": {"const": "sandboxed"},
         },
@@ -298,17 +308,17 @@ def manifest_schema():
         {"if": {"required": [field], "properties": {field: {"minItems": 1}} if field != "launchOptions" else {}},
          "then": {"required": ["permissions"], "properties": {"permissions": {"contains": {"const": perm}}}}}
         for field, perm in requires
-    ]
+    ] + [{"if": {"required": ["programs"], "properties": {"programs": {"minItems": 1}}}, "then": {"required": ["backend"]}}]
     return schema(
         "manifest.schema.json",
-        "Bathysphere plugin manifest (manifestVersion 1, host API 1.1)",
+        "Bathysphere plugin manifest (manifestVersion 1, host API 1.2)",
         "manifest.json of a .bpk package, SPEC.md §3.2.",
         body,
         rust_only=[
-            "api range includes host API 1.1.0 (else `incompatible`)",
+            "api range includes host API 1.2.0 (else `incompatible`); with Phase D fields it excludes 1.1.0 (else `dependency`)",
             "name and each author, after NFKC and case folding and as UTS #39 skeletons (look-alikes), contain neither `bathysphere` nor `valve` and are not `steam`; neither mixes scripts outside UTS #39's Highly Restrictive profile",
             "no member name appears twice in one object; the id is not io.github.featherwolf.bathysphere or below it",
-            "contribution ids unique per kind; setting keys, select values, network hosts, launch var names and args unique",
+            "contribution and action ids unique per kind; setting keys, select values, network hosts, launch var names and args, steamWrites methods unique",
             "network entries plus distinct non-group media hosts number at most 16; a media hostname needs `network`; `video` only `@steam-media`",
             "`when` names a toggle setting, and its host is in no media group the manifest uses; every `events` name's permission is requested; scoped permissions require their fields",
             "launchOptions `values` compile as Rust regex under a 1 MiB size limit; homeRead/systemRead denylists and secret segments; envRead name rules",
@@ -390,7 +400,7 @@ def ui_tree_schema():
     ui = T["ui"]
     return schema(
         "ui-tree.schema.json",
-        "Bathysphere UI tree (host API 1.1)",
+        "Bathysphere UI tree (host API 1.2)",
         "A plugin UI tree, SPEC.md §6. The root of a surface or modal tree is a `panel`.",
         {"$defs": defs, "allOf": [ref("node"), {"properties": {"type": {"const": "panel"}}}]},
         rust_only=[
@@ -468,18 +478,23 @@ def runtime_protocol_schema():
     params = {n: shape_schema(p) for n, (p, _r) in methods.items()}
     params["storage.set"]["properties"]["value"] = ANY
     params["steam.apps.launchOptions.set"]["properties"]["vars"] = {"type": "object", "additionalProperties": {"type": ["string", "null"]}}
+    backend_call = {"oneOf": [obj({"method": STR, "args": {"type": "array"}}, ["method"]), obj({"method": STR, "kwargs": {"type": "object"}}, ["method", "kwargs"])]}
+    params["backend.call"] = backend_call
     sid = SAFE_INT
     tree = {"$ref": BASE + "ui-tree.schema.json"}
+    part = obj({"t": {"const": "part"}, "id": sid, "data": {"type": "string", "maxLength": T["runtime"]["maxInlineBytes"]}}, ["t", "id", "data"])
     host_msgs = {
         "init": obj({"t": {"const": "init"}, "manifest": {"$ref": BASE + "manifest.schema.json"}, "api": {"const": T["hostApiVersion"]},
                      "locale": {"type": "string", "minLength": 1}, "steamLanguage": {"type": "string", "pattern": r"^[a-z]+$"},
                      "layers": obj({k: BOOL for k in ["l0", "l1", "l2", "l3"]}, ["l0", "l1", "l2", "l3"]), "settings": {"type": "object"},
-                     "memoryLimitMb": {"type": "integer", "minimum": T["runtime"]["memoryLimitMb"]["min"], "maximum": T["runtime"]["memoryLimitMb"]["max"]}},
+                     "memoryLimitMb": {"type": "integer", "minimum": T["runtime"]["memoryLimitMb"]["min"], "maximum": T["runtime"]["memoryLimitMb"]["max"]},
+                     "utcOffsetMin": {"type": "integer", "minimum": -720, "maximum": 840}},
                     ["t", "manifest", "api", "locale", "layers", "settings"]),
         "result": outcome({"t": {"const": "result"}, "id": sid}, ["t", "id"]),
         "invoke": obj({"t": {"const": "invoke"}, "id": sid, "m": enum(*T["invokeMethods"]), "p": {"type": "object"}}, ["t", "id", "m"]),
         "timer": obj({"t": {"const": "timer"}, "id": sid}, ["t", "id"]),
         "shutdown": obj({"t": {"const": "shutdown"}}, ["t"]),
+        "part": part,
     }
     runtime_msgs = {
         "ready": obj({"t": {"const": "ready"}}, ["t"]),
@@ -494,22 +509,45 @@ def runtime_protocol_schema():
         "timer.clear": obj({"t": {"const": "timer.clear"}, "id": sid}, ["t", "id"]),
         "log": obj({"t": {"const": "log"}, "level": enum("debug", "info", "warn", "error"), "msg": STR}, ["t", "level", "msg"]),
     }
+    # The native backend's lines (Phase D, §5.5).
+    to_backend = {
+        "init": obj({"t": {"const": "init"}, "env": {"type": "object", "additionalProperties": STR}, "api_version": {"type": "integer", "minimum": 0},
+                     "backend": STR, "programs": arr(STR), "actions": {"type": "object", "additionalProperties": arr(STR, 1)}},
+                    ["t", "env", "backend", "programs", "actions"]),
+        "result": ref("host.result"),
+        "invoke": obj({"t": {"const": "invoke"}, "id": sid, "m": {"const": "decky.call"}, "p": backend_call}, ["t", "id", "m", "p"]),
+        "shutdown": obj({"t": {"const": "shutdown"}, "uninstall": BOOL}, ["t"]),
+    }
+    from_backend = {
+        "ready": ref("runtime.ready"),
+        "call": ref("runtime.call"),
+        "reply": ref("runtime.reply"),
+        "part": ref("host.part"),
+        "emit": obj({"t": {"const": "emit"}, "event": STR, "args": {"type": "array"}}, ["t", "event", "args"]),
+    }
     defs = {f"host.{k}": v for k, v in host_msgs.items()}
     defs.update({f"runtime.{k}": v for k, v in runtime_msgs.items()})
+    defs.update({f"toBackend.{k}": v for k, v in to_backend.items()})
+    defs.update({f"fromBackend.{k}": v for k, v in from_backend.items()})
     defs["hostToRuntime"] = {"oneOf": [ref(f"host.{k}") for k in host_msgs]}
     defs["runtimeToHost"] = {"oneOf": [ref(f"runtime.{k}") for k in runtime_msgs]}
+    defs["hostToBackend"] = {"oneOf": [ref(f"toBackend.{k}") for k in to_backend]}
+    defs["backendToHost"] = {"oneOf": [ref(f"fromBackend.{k}") for k in from_backend]}
     defs["params"] = {"type": "object", "properties": params}
     return schema(
         "runtime-protocol.schema.json",
-        "Bathysphere runtime protocol (host API 1.1)",
+        "Bathysphere runtime protocol (host API 1.2)",
         "One line of the sandbox stdio protocol, SPEC.md §5.2. `$defs/hostToRuntime` and `$defs/runtimeToHost` are the two directions; "
+        "`$defs/hostToBackend` and `$defs/backendToHost` those of a native backend (§5.5); "
         "`$defs/params/properties/<method>` is the params shape of one broker method (§5.3).",
-        {"$defs": defs, "anyOf": [ref("hostToRuntime"), ref("runtimeToHost")]},
+        {"$defs": defs, "anyOf": [ref("hostToRuntime"), ref("runtimeToHost"), ref("hostToBackend"), ref("backendToHost")]},
         rust_only=[
             "a `call` whose `p` is not an object, or holds invalid params, is answered EINVAL (not a protocol violation)",
             "param value rules (ranges, paths, URLs, lengths, null rules) and result shapes are bathys-proto's (`rpc::broker`)",
             "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates",
             f"a line nests at most {T['runtime']['maxJsonDepth']} arrays and objects, the envelope included (deeper is a protocol violation)",
+            "part `data` at most 768 KiB in UTF-8 bytes; emit args within the inline payload rule and nesting at most 126 levels; "
+            "backend `env` only HOME, USER and DECKY_* names but DECKY_VERSION; action ids",
         ],
     )
 
@@ -535,7 +573,7 @@ def hostd_api_schema():
     for n in ["surface.close", "ui.event", "ui.setting", "link.open"]:
         params[n]["required"] = [r for r in params[n]["required"] if r != "inst"]
     params["ui.event"]["properties"]["value"] = {"type": ["boolean", "number", "string"]}
-    params["dialog.answer"]["properties"]["value"] = {"type": ["boolean", "null"]}
+    params["dialog.answer"]["properties"]["value"] = {"anyOf": [{"type": ["boolean", "null"]}, obj({"password": STR, "everyone": BOOL}, ["password", "everyone"])]}
     params["settings.set"]["properties"]["value"] = {"type": ["boolean", "number", "string", "null"]}
     params["plugin.settings.set"]["properties"]["value"] = ANY
     leased = [k["name"] for k in T["knobs"] if k["leased"]]
@@ -562,7 +600,7 @@ def hostd_api_schema():
                 allOf=[{"if": {"properties": {"ev": {"const": n}}}, "then": {"properties": {"p": s}}} for n, s in pushes.items()])
     return schema(
         "hostd-api.schema.json",
-        "Bathysphere hostd WebSocket API (host API 1.1)",
+        "Bathysphere hostd WebSocket API (host API 1.2)",
         "Messages on hostd's WebSocket (`/api/ws`), SPEC.md §8.2: `$defs/request` (client → hostd), `$defs/response` and `$defs/push` (hostd → client).",
         {"$defs": {"request": request, "response": response, "push": push, "params": {"type": "object", "properties": params}},
          "anyOf": [ref("request"), ref("response"), ref("push")]},
@@ -683,7 +721,7 @@ def shim_schema():
                 allOf=[{"if": {"properties": {"ev": {"const": p}}}, "then": {"properties": {"p": s}}} for p, s in push_params.items()])
     return schema(
         "shim-protocol.schema.json",
-        "Bathysphere shim CDP messages (host API 1.1)",
+        "Bathysphere shim CDP messages (host API 1.2)",
         "SPEC.md §7.1: `$defs/message` is one `Runtime.bindingCalled` payload (shim → hostd), `$defs/push` a host push carried by `Runtime.callFunctionOn` "
         "(pushes shared with §8.2 follow hostd-api.schema.json `$defs/push`).",
         {"$defs": {"message": message, "push": push}, "anyOf": [ref("message"), ref("push")]},

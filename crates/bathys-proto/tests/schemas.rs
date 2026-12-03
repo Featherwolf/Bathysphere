@@ -9,6 +9,7 @@ use bathys_proto::api;
 use bathys_proto::callable::PluginCallable;
 use bathys_proto::doctor::{Checklist, DoctorReport};
 use bathys_proto::manifest::{LaunchVarAllowlist, Manifest, MediaGroups};
+use bathys_proto::rpc::backend::{BackendToHost, HostToBackend};
 use bathys_proto::rpc::{broker, decode_line, HostToRuntime, RuntimeToHost};
 use bathys_proto::shim;
 use bathys_proto::ui::{richtext, validate_tree};
@@ -111,6 +112,8 @@ fn runtime_protocol_same_verdict() {
         json!({"t": "reply", "id": 3, "ok": false, "e": {"code": "EPLUGIN", "message": "x"}}),
         json!({"t": "tree", "surface": "panel", "id": "main", "inst": 4, "tree": tree}),
         json!({"t": "tree", "surface": "modal", "id": "m:1", "tree": tree}),
+        json!({"t": "tree", "surface": "route", "id": "big", "inst": 5, "tree": tree}),
+        json!({"t": "call", "id": 10, "m": "backend.call", "p": {"method": "get", "args": [1, null]}}),
         json!({"t": "timer.set", "id": 12, "ms": 250}),
         json!({"t": "log", "level": "warn", "msg": "x"}),
     ];
@@ -130,17 +133,61 @@ fn runtime_protocol_same_verdict() {
         assert!(decode_line::<RuntimeToHost>(m.to_string().as_bytes()).is_err(), "Rust: {m}");
         assert!(!runtime.is_valid(&m), "schema: {m}");
     }
-    let init = json!({"t": "init", "manifest": minimal_manifest(), "api": "1.1.0", "locale": "pt-BR", "steamLanguage": "brazilian",
-                      "layers": {"l0": true, "l1": true, "l2": false, "l3": false}, "settings": {}});
-    for m in
-        [init.clone(), json!({"t": "invoke", "id": 3, "m": "render", "p": {}}), json!({"t": "timer", "id": 1}), json!({"t": "shutdown"})]
-    {
+    let init = json!({"t": "init", "manifest": minimal_manifest(), "api": bathys_proto::HOST_API_VERSION_STR, "locale": "pt-BR",
+                      "steamLanguage": "brazilian", "layers": {"l0": true, "l1": true, "l2": false, "l3": false}, "settings": {}, "utcOffsetMin": -180});
+    for m in [
+        init.clone(),
+        json!({"t": "invoke", "id": 3, "m": "render", "p": {}}),
+        json!({"t": "invoke", "id": 4, "m": "backend.event", "p": {"event": "e", "args": []}}),
+        json!({"t": "timer", "id": 1}),
+        json!({"t": "shutdown"}),
+        json!({"t": "part", "id": 10, "data": "[1,"}),
+    ] {
         assert!(decode_line::<HostToRuntime>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
         assert!(host.is_valid(&m), "schema: {m}: {}", schema_errors(&host, &m));
     }
     let mut old = init.clone();
     old["api"] = json!("1.0.0");
     assert!(!host.is_valid(&old));
+    for (k, v) in [("utcOffsetMin", json!(841)), ("utcOffsetMin", json!(1.5))] {
+        let mut bad = init.clone();
+        bad[k] = v;
+        assert!(decode_line::<HostToRuntime>(bad.to_string().as_bytes()).is_err() && !host.is_valid(&bad), "{bad}");
+    }
+    // The native backend's lines (§5.5).
+    let to_backend = validator(&reg, "runtime-protocol.schema.json#/$defs/hostToBackend");
+    let from_backend = validator(&reg, "runtime-protocol.schema.json#/$defs/backendToHost");
+    let backend_init = json!({"t": "init", "env": {"HOME": "/home/deck"}, "api_version": 1, "backend": "main.py", "programs": [],
+                              "actions": {"ntp-on": ["/usr/bin/timedatectl", "set-ntp", "true"]}});
+    for m in [
+        backend_init.clone(),
+        json!({"t": "result", "id": 1, "ok": true, "v": {}}),
+        json!({"t": "invoke", "id": 2, "m": "decky.call", "p": {"method": "set", "kwargs": {"a": null}}}),
+        json!({"t": "shutdown", "uninstall": true}),
+    ] {
+        assert!(decode_line::<HostToBackend>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
+        assert!(to_backend.is_valid(&m), "schema: {m}: {}", schema_errors(&to_backend, &m));
+    }
+    for m in [
+        json!({"t": "invoke", "id": 2, "m": "render", "p": {}}),
+        json!({"t": "invoke", "id": 2, "m": "decky.call", "p": {"method": "set", "args": [], "kwargs": {}}}),
+        json!({"t": "shutdown", "uninstall": "yes"}),
+    ] {
+        assert!(decode_line::<HostToBackend>(m.to_string().as_bytes()).is_err() && !to_backend.is_valid(&m), "{m}");
+    }
+    for m in [
+        json!({"t": "ready"}),
+        json!({"t": "call", "id": 3, "m": "net.fetch", "p": {"url": "https://api.example.com/"}}),
+        json!({"t": "reply", "id": 2, "ok": true, "v": null}),
+        json!({"t": "part", "id": 2, "data": "{"}),
+        json!({"t": "emit", "event": "progress", "args": [1, null]}),
+    ] {
+        assert!(decode_line::<BackendToHost>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
+        assert!(from_backend.is_valid(&m), "schema: {m}: {}", schema_errors(&from_backend, &m));
+    }
+    for m in [json!({"t": "emit", "event": "progress"}), json!({"t": "tree", "surface": "panel", "id": "main", "inst": 1, "tree": tree})] {
+        assert!(decode_line::<BackendToHost>(m.to_string().as_bytes()).is_err() && !from_backend.is_valid(&m), "{m}");
+    }
     // Params: every SDK call and the spec's shapes. A call whose params Rust refuses for an unknown
     // field is refused by the schema too.
     let params = |m: &str| validator(&reg, &format!("runtime-protocol.schema.json#/$defs/params/properties/{m}"));
@@ -176,6 +223,10 @@ fn hostd_api_same_verdict() {
         json!({"id": 8, "op": "hardware.lease.move", "p": {"knob": "fan", "plugin": plugin}}),
         json!({"id": 9, "op": "settings.set", "p": {"key": "overlay.chord", "value": null}}),
         json!({"id": 10, "op": "copy.done", "p": {"plugin": plugin}}),
+        json!({"id": 11, "op": "actions.list", "p": {}}),
+        json!({"id": 12, "op": "actions.forget", "p": {"plugin": plugin, "action": "ntp-on"}}),
+        json!({"id": 13, "op": "dialog.answer", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "value": {"password": "pw", "everyone": false}}}),
+        json!({"id": 14, "op": "surface.open", "p": {"plugin": plugin, "surface": "route", "id": "big", "ctx": {}}}),
     ];
     for r in good {
         let op = r["op"].as_str().unwrap();
@@ -189,6 +240,8 @@ fn hostd_api_same_verdict() {
         json!({"id": 1, "op": "install.start", "p": {"source": "web"}}),
         json!({"id": 1, "op": "hardware.release", "p": {"knob": "rgb"}}),
         json!({"id": 1, "op": "copy.done", "p": {"plugin": plugin, "text": "x"}}),
+        json!({"id": 1, "op": "actions.forget", "p": {"action": "ntp-on"}}),
+        json!({"id": 1, "op": "dialog.answer", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "value": {"password": "pw"}}}),
     ];
     for r in bad {
         let op = r["op"].as_str().unwrap();
@@ -202,6 +255,8 @@ fn hostd_api_same_verdict() {
         json!({"ev": "doctor.progress", "p": {"runId": "r1", "id": "K1", "status": "warn"}}),
         json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved", "durationMs": 4000}}),
         json!({"ev": "consent.resolved", "p": {"consentId": "0123456789abcdef0123456789abcdef", "accepted": true}}),
+        json!({"ev": "dialog.open", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "plugin": plugin, "pluginName": "Notes", "kind": "action",
+                                          "title": "Set the clock", "prompt": [{"id": "approval.password", "values": {}}]}}),
         json!({"ev": "surface.tree", "p": {"plugin": plugin, "surface": "panel", "id": "main", "inst": 1,
                                            "tree": {"type": "panel", "children": [{"type": "progress", "value": null}]}}}),
     ];

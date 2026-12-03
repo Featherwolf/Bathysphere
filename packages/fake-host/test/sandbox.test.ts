@@ -125,7 +125,7 @@ for (const mode of MODES) {
       assert.deepEqual(g.bridge, ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "steamLanguage", "version"]);
       assert.equal(g.frozen, true);
       assert.equal(g.version, 1);
-      assert.equal(g.api, "1.1.0");
+      assert.equal(g.api, "1.2.0");
       assert.equal(g.locale, "pt-BR");
       assert.equal(g.steamLanguage, "brazilian");
       // Panels → L1; a Quick Access tab → L3, and L3 brings L2 (shim-l3 needs the shim, §3.3).

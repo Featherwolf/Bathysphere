@@ -1,8 +1,8 @@
-# Bathysphere build specification v1.1
+# Bathysphere build specification v1.2
 
 This is the contract every component is built against. If code and this file disagree, fix one of
-them in the same change. Section numbers are stable; other docs link to them. v1.1 keeps every v1
-number and adds subsections. "Changes in v1.1" and "Changes in v1.2 (Phase D)" at the end list every change.
+them in the same change. Section numbers are stable; other docs link to them. v1.1 and v1.2 keep every
+v1 number and add subsections. "Changes in v1.1" and "Changes in v1.2 (Phase D)" at the end list every change.
 
 Conventions:
 - Sizes are bytes: KiB = 1,024, MiB = 1,048,576 (v1's "KB" and "MB" meant these). A limit written in
@@ -17,8 +17,10 @@ Conventions:
   only where a shape in this spec writes `null` or `|null`. In UI trees that is only `progress.value`,
   wherever a tree travels: the runtime `tree` line, `ui.modal.open` params, the `surface.open` result and the
   `surface.tree` and `modal.open` pushes. In params: `steam.apps.launchOptions.set` `vars` values,
-  `storage.set` `value` (any JSON), `settings.set` `value` for `catalogUrl` and `overlay.chord`, and
-  `dialog.answer` `value`. In results: wherever the result shape says `null` or `|null`.
+  `storage.set` `value` (any JSON), `settings.set` `value` for `catalogUrl` and `overlay.chord`,
+  `dialog.answer` `value`, and the values in the `args` and `kwargs` of `backend.call` and `decky.call` and
+  in the `args` of `backend.event` and `steam.callback` (any JSON). In results: wherever the result shape
+  says `null` or `|null`, and `backend.call` (any JSON).
 - An object never repeats a member name. `manifest.json`, `catalog.json`, `revocations.json` and catalog
   submissions that do, at any depth, are refused (for a manifest the issue is `duplicate` at the repeated
   member; `bathys-plugin validate` reports `manifest.duplicate-key`, tools/review a high finding).
@@ -37,9 +39,9 @@ Conventions:
   instruction card. All three phases are part of host API `1.1.0`.
 - "Phase D" marks Decky compatibility (RULES.md rules 8–12): Decky plugins run as forks, their React frontends
   (§5.6) and Python backends (§5.5) unchanged in the sandbox, with Decky's APIs provided by host stand-ins
-  written only from Decky's public definitions (RULES.md rule 9). It is host API `1.2.0`, specified ahead of its
-  code: bathys-proto, the schemas and the lists and tables its tests
-  read (§1) gain Phase D's names when that code lands, and this file's version strings move to `1.2.0` then.
+  written only from Decky's public definitions (RULES.md rule 9). It is host API `1.2.0`: bathys-proto, the
+  schemas and the lists and tables its tests read (§1) carry Phase D's names; hostd, the runtime, the native
+  sandbox, Home and the installer serve them as phase 3 lands.
 
 ## 0. What Bathysphere is
 
@@ -292,7 +294,7 @@ wasm build, with a high `manifest.proto-unavailable` finding):
 - `manifestVersion`: the number 1. `id`: reverse-DNS, `^[a-z0-9]+(\.[a-z0-9-]+){2,}$`, max 128 chars;
   `io.github.featherwolf.bathysphere` and every id below it are reserved for Bathysphere's own dialogs.
   `version`: semver 2.0, ≤ 64 chars. `api`: semver range ≤ 64 chars that must include the host API version
-  `1.1.0`; a range that does not is reported as `incompatible` and the package is refused.
+  `1.2.0`; a range that does not is reported as `incompatible` and the package is refused.
 - `name` 1–64 chars, `description` 1–300 chars. These, `authors`, every title, label, `reason` and
   instruction step `text` hold no control characters (Conventions) and are not blank. A `name` that, after
   NFKC and case folding, contains `bathysphere` or `valve` or is exactly `steam` is refused. So is a look-alike:
@@ -451,17 +453,20 @@ wasm build, with a high `manifest.proto-unavailable` finding):
   `label` 1–64 chars; every setting has a `default` of its type. select: 1–64 options with unique string
   `value`s and labels 1–64 chars, `default` one of the values. slider: `step` > 0, `min` < `max`, `default`
   in [`min`, `max`]. text: `default` ≤ 1,024 chars.
-- Phase D fields (they need `api` `^1.2`):
+- Phase D fields (they need `api` `^1.2`: with a range that includes host API `1.1.0`, each is a
+  `dependency` issue):
   - `backend`: package path of the Python backend's entry file, ending `.py` (a Decky fork's `main.py`, §5.5).
   - `programs` (requires `backend`): at most 16 unique programs the backend may run as the user inside its
-    sandbox (§5.5): absolute paths under `/usr/bin`, or package paths under `bin/` (built by the catalog,
-    §9.3).
+    sandbox (§5.5): `/usr/bin/` or `bin/` (package programs, built by the catalog, §9.3) followed by
+    package-path segments, ≤ 256 chars. `backend` and the `bin/` programs must exist in the package.
   - `actions`: at most 16 root actions `{"id", "title", "type", "params"}` (§12): `id` unique,
-    `^[a-z0-9][a-z0-9-]{0,47}$`; `type` an action type of `action-types.json`, `params` exactly that type's
-    parameters, each matching its rule. That file is GPL (§12), so bathys-proto checks only this shape; hostd and
-    tools/review check `type` and `params` against it.
+    `^[a-z0-9][a-z0-9-]{0,47}$`; `title` as a title; `type` an action type of `action-types.json`, `params`
+    exactly that type's parameters, each matching its rule. That file is GPL (§12), so bathys-proto checks only
+    this shape (`type` matches `^[a-z0-9]+(\.[a-z0-9-]+)+$`, `params` is an object of strings and numbers);
+    hostd and tools/review check `type` and `params` against it.
   - `steamWrites` (requires `steam.shim`): at most 32 `{"method", "background"?}`, the plugin-callable writes
-    (§7.2) the plugin calls; `background: true` lets that write run without a user action or open surface.
+    (§7.2) the plugin calls, `method` a unique `Namespace.Method` name; `background: true` lets that write run
+    without a user action or open surface.
   - `upstream`: `{"repo", "commit"}`, the Decky plugin this package is a fork of: `repo` an `https://` URL
     ≤ 512 chars, `commit` 40 lowercase hex (§9.3).
   - `contributes.routes`: at most 8 `{"id", "title", "path"}`, full pages in Steam (§7.3); `path` is the route
@@ -487,7 +492,7 @@ Phase H, §11) and extends `system.info`, `system.performance` and `system.batte
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
 |---|---|---|---|
-| (none needed) | `log`, `timers`, `plugin.info`, `plugin.asset.read`, `settings.get`, `events.subscribe`, `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open`, `ui.modal.close`, `system.hardware.release` | – | always allowed; each event still needs its own permission (§5.2); `system.hardware.release` releases only the plugin's own leases |
+| (none needed) | `log`, `timers`, `plugin.info`, `plugin.asset.read`, `settings.get`, `events.subscribe`, `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open`, `ui.modal.close`, `system.hardware.release`, `ui.navigate`, `backend.call`, `actions.run` | – | always allowed; each event still needs its own permission (§5.2); `system.hardware.release` releases only the plugin's own leases; (Phase D) `backend.call` needs manifest `backend` and `actions.run` a declared action (else `EPERM`) |
 | `storage` | `storage.get/set/delete/keys` | L1 | JSON values, one value ≤ 512 KiB, 1 MiB quota per plugin |
 | `secrets` | `secrets.get/set/delete` | L1 | encrypted at rest (XChaCha20-Poly1305, key file `state/secrets.key` 0600); values never logged |
 | `files.plugin` | `fs.read/write/list/delete/stat` | L1 | under the plugin's files dir only; 50 MiB quota, net.fetch saveTo files included |
@@ -720,9 +725,10 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
 Every line of a consent prompt (§4), an admin-action approval (§12) and the Decky import offer (§5.5) comes from
 one catalogue, `crates/bathys-proto/consent-lines.json` (`bathysphere.consent-lines/1`), compiled into bathys-proto
 and exported as `consentLines` in `schemas/gen/proto-tables.json`. hostd sends a prompt as an ordered list of
-`{id, values}`, and hostd, Home, the overlay, the web UI and the CLI show each entry's line with its values and
-nothing else. A value is shown verbatim and escaped (as §4's CLI rule); the only plugin-supplied text in a line is
-the plugin's name and the values it names (hosts, paths, names, programs, action and page titles). Each entry has
+`{id, values}`, `values` holding a string or a list of strings for each placeholder of the line and nothing else,
+and hostd, Home, the overlay, the web UI and the CLI show each entry's line with its values and nothing else. A
+value is shown verbatim and escaped (as §4's CLI rule); the only plugin-supplied text in a line is the plugin's name
+and the values it names (hosts, paths, names, programs, action and page titles). Each entry has
 a stable id, one plain-language line of at most 60 characters besides its values, with no jargon ("admin", never
 root; no sandbox, CDP, native code or syscall), and FAQ text: what it allows, why a plugin might need it, and
 what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home, the overlay
@@ -964,7 +970,7 @@ trap (stderr `BATHYS-TRAP <kind> <message>`); 71 isolation could not be applied 
 
 Protocol violations: a line that is not exactly one JSON object; a line over 1 MiB; a lone surrogate; an
 unknown `t`; a missing, mistyped or unknown envelope field (`t`, `id`, `ok`, `v`, `e` with its `code` and
-`message`, `m`, `p`, `surface`, `inst`, `tree`, `ms`, `level`, `msg`); a `reply` with both or neither of `v`
+`message`, `m`, `p`, `surface`, `inst`, `tree`, `ms`, `level`, `msg`, `data`); a `reply` with both or neither of `v`
 and `e`; more than 1,000 active timers. hostd kills the sandbox and logs `protocol error`; it counts as a crash
 (§4). Not violations: a `call` whose `p` is present but not an object, and every problem inside `p`, get an
 `EINVAL` result; a `tree` for a surface instance or modal that is not open is dropped; a `reply` whose id is not
@@ -977,12 +983,13 @@ nothing sent).
 
 Host → runtime:
 ```
-{"t":"init","manifest":{...},"api":"1.1.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{"l0":true,"l1":true,"l2":false,"l3":false},"settings":{...},"memoryLimitMb":64}
+{"t":"init","manifest":{...},"api":"1.2.0","locale":"pt-BR","steamLanguage":"brazilian","layers":{"l0":true,"l1":true,"l2":false,"l3":false},"settings":{...},"memoryLimitMb":64,"utcOffsetMin":-180}
 {"t":"result","id":7,"ok":true,"v":<any>}                       reply to a runtime call
 {"t":"result","id":7,"ok":false,"e":{"code":"EPERM","message":"..."}}
 {"t":"invoke","id":3,"m":"<method>","p":{...}}                   host asks the plugin something; runtime answers with "reply"
 {"t":"timer","id":12}                                            a timer the runtime set has fired
 {"t":"shutdown"}
+{"t":"part","id":7,"data":"..."}                                 (Phase D) a piece of a large backend.call result (§5.5)
 ```
 Runtime → host:
 ```
@@ -996,7 +1003,8 @@ Runtime → host:
 `locale` is a BCP 47 tag: Steam's client language mapped to BCP 47 when known, else from `LANG`, else `en`.
 `steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it
 is left out when unknown. `memoryLimitMb` (16–4096; hostd always sends it, absent means 64) is the sandbox's
-linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. Buffers the runtime builds
+linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. `utcOffsetMin` (Phase D, §5.6;
+−720 to 840, absent means UTC) is the device's current UTC offset in minutes. Buffers the runtime builds
 outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, including
 the URL parser's own) count against the sandbox's linear memory. When one cannot be allocated, the runtime
 ends with its out-of-memory exit (5, `BATHYS-CRASH oom`), not a trap. Message ids are integers 0..2^53−1,
@@ -1027,23 +1035,24 @@ Error codes: `EPERM` (permission not granted / layer not declared), `EINVAL`, `E
 
 Invoke methods (host → plugin): `activate {settings}`, `deactivate {}`, `render {surface, id, inst, ctx}` → UI tree,
 `ui.event {surface, id, inst, handler, value}`, `surface.closed {surface, id, inst}`, `event {name, payload}`,
-`command {id, ctx}`, `menu {id, ctx}`, `settings.changed {key, value, settings}`.
-`surface` is one of `panel | gamePageSection | quickAccessTab | modal`; `render` is never sent for `modal`
+`command {id, ctx}`, `menu {id, ctx}`, `settings.changed {key, value, settings}`, (Phase D) `backend.event {event,
+args}` (§5.5), `steam.callback {method, handle, args}` (§7.2).
+`surface` is one of `panel | gamePageSection | quickAccessTab | route | modal`; `render` is never sent for `modal`
 (a modal's tree comes with `ui.modal.open` and later `tree` messages), and `surface.closed {surface:
-"modal", id: <modalId>}` tells the plugin a modal closed. Phase D adds `route` (§7.3), whose instance `id` is its
+"modal", id: <modalId>}` tells the plugin a modal closed. A `route` (Phase D, §7.3) instance's `id` is its
 `contributes.routes` id.
-Surface instances: hostd keeps one instance per (plugin, surface, id) for panels and quick access tabs, and one
+Surface instances: hostd keeps one instance per (plugin, surface, id) for panels, quick access tabs and routes, and one
 per (plugin, surface, id, ctx.appid) for game-page sections. Each has `inst`, an integer unique per sandbox run.
 hostd sends `render` when the first renderer connection opens an instance, pushes each of its trees to every
 connection that has it open, and sends `surface.closed` only after the last connection has closed it or gone
 away. `inst` is carried in `render`, `ui.event`, `surface.closed`, `tree`, `ui.refresh` and `ui.modal.open`, and
 in the §8.2 `surface.open` result, `surface.close`, `surface.tree`, `ui.event`, `ui.setting` and `link.open`.
 For `surface: "modal"` it is left out: the modal id names the instance.
-`ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus. For panels, quick access tabs
-and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while Steam's route is still
+`ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus. For panels, quick access tabs,
+routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while Steam's route is still
 that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while Home has focus,
-the running game is the one that ran before Home, if it still runs. When the `{appid?}` ctx of an open panel or
-quick access tab instance changes, hostd sends `render` again with the new ctx (debounced 250 ms) and pushes
+the running game is the one that ran before Home, if it still runs. When the `{appid?}` ctx of an open panel,
+quick access tab or route instance changes, hostd sends `render` again with the new ctx (debounced 250 ms) and pushes
 the result.
 Replies: `render` replies with the tree; every other invoke replies `{}`. A handler that throws or rejects
 is answered `e: {code, message}` with `code` the error's `code` when it is one of the codes above, else
@@ -1160,6 +1169,9 @@ ui.confirm {title, body, lines?, ok, cancel?, destructive?} -> bool
 ui.details {title, body, lines?} -> {}
 ui.modal.open {surface, id, inst, tree} -> {modalId} ; ui.modal.close {modalId} -> {}
 ui.openUrl {url} -> {opened}
+ui.navigate {path} -> {}                                     (Phase D, §5.6)
+backend.call {method, args?} | {method, kwargs} -> any        (Phase D, §5.5)
+actions.run {id} -> {code, stdout, stderr, truncated}         (Phase D, §12)
 ```
 Steam reads come from Steam's on-disk files (L0), except the running app (L2 game-session notifications when the
 shim is healthy) and launch options (L2 when healthy, §7.2 host-internal list). Results have the same shape either
@@ -1440,6 +1452,10 @@ Per method:
   remembered for that plugin and host in `state.json` until uninstall; one accepted on the web UI, a remote
   device or shim-l3 approves only that call. Resolves `{opened: true}` when the user pressed the open button,
   else `{opened: false}`.
+- `ui.navigate` (Phase D): §5.6; `path` any string.
+- `backend.call` (Phase D): §5.5; `args` and `kwargs` exclude each other, and the params keep to the inline
+  payload rule (`EQUOTA`).
+- `actions.run` (Phase D): §12; `id` is an action id (`EINVAL`), `stdout` and `stderr` are at most 64 KiB each.
 
 ### 5.4 Network egress (`net.fetch`)
 
@@ -2103,8 +2119,9 @@ decided separately (§7.2).
   of that release; on a Steam build whose contract lacks it the call is `ENOTSUP`, and compat-ci reports the build.
 - Registrations (Phase D): the shim registers a reviewed `Register*` method once per injection and arguments,
   shared with a host-internal registration of it, and sends each callback's arguments, serialised as
-  `steam.store.get` results (§5.3), as the invoke `steam.callback {method, handle, args}` only to the plugins that
-  registered with those arguments, at most 10 per second per plugin (more are dropped). The handle's `unregister()`
+  `steam.store.get` results (§5.3), as the invoke `steam.callback {method, handle, args}` (`handle` an integer
+  that names the registration) only to the plugins that registered with those arguments, at most 10 per second
+  per plugin (more are dropped). The handle's `unregister()`
   ends one plugin's delivery; stopping its sandbox ends all of them.
 - The never-list stays in Phase D, except that these may be reviewed out one function at a time, each shown in
   consent through `steamWrites` (§4): writes in `Downloads.*` and `InstallFolder.*`, System suspend, and writes in
@@ -2262,7 +2279,7 @@ an op (or setting) the client may not use → `EPERM`. `hello` comes first: any 
 
 Ops:
 ```
-hello {client:"cli"|"overlay"|"home"|"web", version, homeAppid?} -> {hostVersion, api:"1.1.0", trusted:bool}
+hello {client:"cli"|"overlay"|"home"|"web", version, homeAppid?} -> {hostVersion, api:"1.2.0", trusted:bool}
 health {} -> {layers, isolation, kernel, steam, gamescope, hardware, debugFlag, cdp, restartTracker, web, l3, safeMode, focusAppid?, media?}
 plugins.list {} -> [{id, name, version, enabled, state, robustness, source, contributes, permissions, granted, surfaces, lateReplies, settings?, icon?, shimCallsSuspended?}]
 plugin.enable {id} -> {} ; plugin.disable {id} -> {} ; plugin.uninstall {id, purge?} -> {} ; plugin.rollback {id} -> {consent?}
@@ -2286,12 +2303,14 @@ steam.restart {} -> {}
 remote.pair.start {} -> {code, expiresAt, fingerprint} ; remote.pair.complete {code, deviceName} -> {deviceId, token} ; remote.devices {} -> [{deviceId, name, pairedAt, lastSeen?}] ; remote.revoke {deviceId} -> {}
 doctor.run {ids?, consent} -> {runId} ; doctor.status {runId} -> {state, results, step?} ; doctor.answer {runId, step, answer, note?} -> {}
 hardware.state {} -> {provider, knobs:[{knob, backend, owner, lease?, overridden, coWriters:[string], lastReadBack?}]} ; hardware.release {knob} -> {} ; hardware.takeControl {knob} -> {} ; hardware.lease.move {knob, plugin} -> {} ; hardware.confirm.reset {plugin, knob?} -> {}
+actions.list {plugin?} -> [{plugin, action, title, type, description, everyone, approvedAt, runs}] ; actions.forget {plugin, action?} -> {}
 ```
 Access: trusted clients only: `consent.answer`, `consent.pending`, `steam.restart`, `safemode.set`,
 `remote.pair.start`, `remote.revoke`, `doctor.*`, `install.start {source: "file"}`, `plugin.rollback`,
-`hardware.release`, `hardware.takeControl`, `hardware.lease.move`, `hardware.confirm.reset`, and
-`settings.set` of the trusted keys (§4). Not for remote devices (`EPERM`): `remote.devices`, `install.start`,
-`plugin.uninstall`, `plugin.rollback`, `plugin.enable`, `update.apply`, `settings.set`. Unauthenticated, LAN
+`hardware.release`, `hardware.takeControl`, `hardware.lease.move`, `hardware.confirm.reset`, (Phase D)
+`actions.list`, `actions.forget`, and `settings.set` of the trusted keys (§4). Not for remote devices (`EPERM`):
+`remote.devices`, `install.start`, `plugin.uninstall`, `plugin.rollback`, `plugin.enable`, `update.apply`,
+`settings.set`. Unauthenticated, LAN
 port only, 10 attempts per minute: `remote.pair.complete` (after 5 wrong codes the pairing code is spent). Any
 authenticated client: the rest. `ui.event`, `ui.setting`, `link.open` and `surface.close` are accepted only from a
 connection that has that surface instance (or modal) open, and `dialog.answer` only from the connection that
@@ -2386,8 +2405,9 @@ Result shapes:
 - `plugin.logs`: `lines` default 200, at most 2,000; entries `ts` Unix ms, `level`, `msg`. `remote.*` times
   are Unix ms. Every op with no result
   returns `{}`.
-- `dialog.answer`: `value` is a bool for confirm, openUrl and hardware dialogs (`true` = OK, Open or Allow) and
-  `null` for details.
+- `dialog.answer`: `value` is a bool for confirm, openUrl and hardware dialogs (`true` = OK, Open or Allow),
+  `null` for details, and for an action dialog `{password, everyone}` to allow or `null` to decline (§12).
+- `actions.list` and `actions.forget` (Phase D): §12.
 - Hardware ops (Phase H): `knob` is a §11.2 knob id (else `EINVAL`); `hardware.state` has the shapes of the
   health `hardware` `provider` and `knobs`. `hardware.release` ends the knob's lease, whoever holds it (§4).
   `hardware.takeControl` clears the knob's override and asks its backend to apply the held value once (the
@@ -2402,10 +2422,11 @@ Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, plugin
 sends it, and a push without it means 4,000),
 `plugins.changed {}`, `health.changed {}`, `consent.request {ConsentRequest}`,
 `overlay.visibility {shown}`, `dialog.open {dialogId, plugin, pluginName, kind:
-"confirm"|"details"|"openUrl"|"hardware", over?, title, body?, lines?, ok?, cancel?, destructive?, url?, domain?,
-confirm?, knob?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable domain,
+"confirm"|"details"|"openUrl"|"hardware"|"action", over?, title, body?, lines?, ok?, cancel?, destructive?, url?, domain?,
+confirm?, knob?, prompt?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable domain,
 `confirm` whether it is a confirm, §5.3; `hardware` is a §4 hardware confirm with host-written text and `knob`,
-sent only to Home and overlay connections; a host dialog of no plugin, such as the Steam restart confirm,
+sent only to Home and overlay connections; `action` (Phase D) is a §12 root-action approval with its §4.1 lines as
+`prompt`, sent only to Home connections; a host dialog of no plugin, such as the Steam restart confirm,
 carries `plugin` `io.github.featherwolf.bathysphere` and `pluginName` `Bathysphere`, §3.2),
 `dialog.closed {dialogId}`, `modal.open {plugin, pluginName, modalId, surface, id, inst, tree}`,
 `modal.closed {plugin, modalId}`,
@@ -3097,8 +3118,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   action?}` removes the requester's own approvals and everyone's, and needs no password.
 - **hostd API** (joins §8.2 with its code): trusted ops `actions.list {plugin?} -> [{plugin, action, title, type,
   description, everyone, approvedAt, runs: [{at, outcome, code?}]}]` (at most 20 runs) and `actions.forget {plugin,
-  action?} -> {}`; the `dialog.open` kind `action`, sent only to Home connections and answered with
-  `dialog.answer` `value` `{password, everyone}`, or `null` to decline.
+  action?} -> {}`; the `dialog.open` kind `action`, whose `prompt` holds the approval's §4.1 lines, sent only to Home
+  connections and answered with `dialog.answer` `value` `{password, everyone}`, or `null` to decline.
 
 ## Changes in v1.1
 Host API 1.1.0. What plugin authors and API clients see (the sections hold the rest):
@@ -3175,7 +3196,7 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
   alone, and a never-offered list.
 
 ## Changes in v1.2 (Phase D)
-Host API 1.2.0, specified ahead of its code (Conventions): the consent catalogue and its FAQ (§4.1); manifest `backend`, `programs`, `actions`, `steamWrites`,
+Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
 reviewed Steam writes and registrations (§7.2), routes and one Bathysphere Quick Access tab (§7.3); budgets and the
 compatibility metric (§10.2); root actions of reviewed types (§12, `bathys-helper`). Written from phase 3's first

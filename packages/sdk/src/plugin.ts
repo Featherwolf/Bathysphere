@@ -55,6 +55,11 @@ export interface QuickAccessTabContext extends SurfaceContext, Readonly<AppCtx> 
   readonly surface: "quickAccessTab";
 }
 
+/** A route (Phase D): a full page in Steam; `appid` as for panels. */
+export interface RouteContext extends SurfaceContext, Readonly<AppCtx> {
+  readonly surface: "route";
+}
+
 /** A game-page section: one instance per game, with the game's `{appid, name, isShortcut, installed}`. */
 export interface GamePageSectionContext extends SurfaceContext, Readonly<GameCtx> {
   readonly surface: "gamePageSection";
@@ -122,6 +127,8 @@ export interface PluginDefinition {
   gamePageSections?: Record<string, RenderFunction<GamePageSectionContext>>;
   /** `contributes.quickAccessTabs` render functions, by id. */
   quickAccessTabs?: Record<string, RenderFunction<QuickAccessTabContext>>;
+  /** `contributes.routes` render functions, by id (Phase D). */
+  routes?: Record<string, RenderFunction<RouteContext>>;
   /** `contributes.commands` handlers, by id. */
   commands?: Record<string, (ctx: CommandContext) => MaybePromise<void>>;
   /** `contributes.libraryContextMenu` handlers, by id. */
@@ -157,10 +164,11 @@ export interface PluginHandle {
   dispatch(method: string, params: unknown): Promise<unknown>;
 }
 
-const DEF_KEY: Readonly<Record<SurfaceKind, "panels" | "gamePageSections" | "quickAccessTabs">> = {
+const DEF_KEY: Readonly<Record<SurfaceKind, "panels" | "gamePageSections" | "quickAccessTabs" | "routes">> = {
   panel: "panels",
   gamePageSection: "gamePageSections",
   quickAccessTab: "quickAccessTabs",
+  route: "routes",
 };
 
 const MAX_ERROR_MESSAGE = 4096;
@@ -229,7 +237,7 @@ function validateDefinition(def: PluginDefinition): void {
       throw new TypeError(`definePlugin(): "${name}" must be a function`);
     }
   }
-  for (const group of ["panels", "gamePageSections", "quickAccessTabs", "commands", "menus"] as const) {
+  for (const group of ["panels", "gamePageSections", "quickAccessTabs", "routes", "commands", "menus"] as const) {
     const map = def[group];
     if (map === undefined) continue;
     if (!isRecord(map)) throw new TypeError(`definePlugin(): "${group}" must be an object of functions by id`);
@@ -252,6 +260,7 @@ function checkAgainstManifest(def: PluginDefinition, manifest: Manifest | undefi
     ["panels", "panels"],
     ["gamePageSections", "gamePageSections"],
     ["quickAccessTabs", "quickAccessTabs"],
+    ["routes", "routes"],
     ["commands", "commands"],
     ["libraryContextMenu", "menus"],
   ];

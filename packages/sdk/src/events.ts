@@ -64,7 +64,7 @@ export function eventProblem(name: string): string | undefined {
     return `event "${name}" needs permission "${perm}", which the manifest does not request`;
   }
   if (name === "gamePage.opened" && !declaredLayers(manifest).l2) {
-    return `event "gamePage.opened" needs L2 declared (a gamePageSections, quickAccessTabs or libraryContextMenu contribution, an L2 permission, or "gamePage.opened" in manifest events)`;
+    return `event "gamePage.opened" needs L2 declared (a gamePageSections, quickAccessTabs, libraryContextMenu or routes contribution, an L2 permission, or "gamePage.opened" in manifest events)`;
   }
   return undefined;
 }

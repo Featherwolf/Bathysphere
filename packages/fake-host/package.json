@@ -1,7 +1,7 @@
 {
   "name": "@bathysphere/fake-host",
   "version": "0.1.0",
-  "description": "Host emulator for Bathysphere plugins (host API 1.1): runs a plugin through the native bathys-runtime over the SPEC §5.2 protocol or in a node:vm sandbox, with in-memory fakes of every §5.3 broker method, for plugin tests and the dev loop",
+  "description": "Host emulator for Bathysphere plugins (host API 1.2): runs a plugin through the native bathys-runtime over the SPEC §5.2 protocol or in a node:vm sandbox, with in-memory fakes of every §5.3 broker method, for plugin tests and the dev loop",
   "license": "MIT",
   "author": "Featherwolf",
   "type": "module",

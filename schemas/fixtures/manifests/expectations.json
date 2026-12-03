@@ -274,6 +274,47 @@
     "icon-outside-assets.json": {
       "pointer": "/icon",
       "kind": "pattern"
+    },
+    "phase-d-api-includes-1-1.json": {
+      "pointer": "/backend",
+      "kind": "dependency",
+      "schemaSkip": "the schema cannot evaluate semver ranges"
+    },
+    "backend-not-python.json": {
+      "pointer": "/backend",
+      "kind": "pattern"
+    },
+    "programs-without-backend.json": {
+      "pointer": "/programs",
+      "kind": "dependency"
+    },
+    "program-outside-bin.json": {
+      "pointer": "/programs/0",
+      "kind": "pattern"
+    },
+    "action-type-bad.json": {
+      "pointer": "/actions/0/type",
+      "kind": "pattern"
+    },
+    "action-param-not-scalar.json": {
+      "pointer": "/actions/0/params/x",
+      "kind": "type"
+    },
+    "steam-writes-without-shim.json": {
+      "pointer": "/steamWrites",
+      "kind": "dependency"
+    },
+    "steam-write-not-a-method.json": {
+      "pointer": "/steamWrites/0/method",
+      "kind": "pattern"
+    },
+    "upstream-commit-short.json": {
+      "pointer": "/upstream/commit",
+      "kind": "pattern"
+    },
+    "route-path-relative.json": {
+      "pointer": "/contributes/routes/0/path",
+      "kind": "pattern"
     }
   }
 }

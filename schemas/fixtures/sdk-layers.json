@@ -118,6 +118,15 @@
       },
       "robustness": "outsideSteam"
     },
+    "phase-d.json": {
+      "layers": {
+        "l0": false,
+        "l1": false,
+        "l2": true,
+        "l3": true
+      },
+      "robustness": "mayPause"
+    },
     "prerelease-version.json": {
       "layers": {
         "l0": false,

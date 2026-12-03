@@ -665,6 +665,9 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   const modal = await host.ui.modal.open(parent, profileModal);
   await host.ui.modal.close(modal.id);
   await host.ui.openUrl("https://store.steampowered.com/app/570/");
+  await host.ui.navigate("/library/app/570");
+  await host.backend.call("get_notes", 570, null);
+  await host.actions.run("ntp-on");
 }
 
 /** The modal's tree as `ui.modal.open` sent it (for the `modal` fixture). */

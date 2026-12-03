@@ -2,7 +2,7 @@
 // `build --decky` end to end (SPEC §5.6): two small synthetic Decky plugins, one on @decky/api with
 // automatic JSX and one on decky-frontend-lib with classic JSX, built into one main.js each and driven
 // in @bathysphere/fake-host (init, activate, render, ui.event and the re-render), whose trees pass the
-// host's §6 checks. fake-host has no backend yet, so `backend.call` is answered EINVAL: the calls are
+// host's §6 checks. fake-host runs no backend, so `backend.call` is answered EPERM: the calls are
 // checked as they reach the host, and the plugins show the failure.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -109,7 +109,7 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, 
     assert.equal(find(tab.tree, { type: "section" })!.title, "API Fixture 2.0.1");
     assert.deepEqual(findAll(tab.tree, { type: "image" }).map((n) => n.src), ["asset:assets/logo.png", "asset:assets/src/img/badge.png"]);
     assert.ok(host.pluginLogs().some((l) => l.msg === "[API Fixture] loaded"), "@decky/ui/dist/logger's Logger logs");
-    assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EINVAL");
+    assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EPERM");
     assert.deepEqual(host.callsTo("backend.call").map((c) => c.params), [{ method: "get_status", args: [] }]);
 
     const timers = clock.pending;
