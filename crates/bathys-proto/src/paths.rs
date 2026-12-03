@@ -611,7 +611,7 @@ mod tests {
             "/media/<id>/",
             "shim.js",
             "shim-l3.js",
-            "l3/steamui-webpack.json",
+            "`steamui-webpack.json` and `steamui-vite.json`",
             "`storage.json`, `secrets.bin`, `files/`",
         ] {
             assert!(s2.contains(f), "{f}");

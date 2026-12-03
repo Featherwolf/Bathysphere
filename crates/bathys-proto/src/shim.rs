@@ -633,7 +633,7 @@ mod tests {
         let spec = include_str!("../../../docs/spec/SPEC.md");
         let s = &spec[spec.find("### 7.1 Shim transport").unwrap()..spec.find("### 7.2").unwrap()];
         let ops = &s[s.find("- Shim ops:").unwrap()..s.find("- Acceptance:").unwrap()];
-        for op in op_names::ALL.iter().filter(|o| !crate::awaiting_spec(o)) {
+        for op in op_names::ALL {
             assert!(ops.contains(&format!("`{op}")), "{op}");
         }
         let pushes = &s[s.find("- Host pushes:").unwrap()..s.find("- Steam build:").unwrap()];
@@ -643,7 +643,7 @@ mod tests {
         for m in CDP_METHODS {
             assert!(s.contains(&format!("`{}`", m.trim_start_matches("Runtime."))) || s.contains(m), "{m}");
         }
-        for e in SHIM_EVENT_NAMES.iter().filter(|e| !crate::awaiting_spec(e)) {
+        for e in SHIM_EVENT_NAMES {
             assert!(s.contains(&format!("`{e}`")), "{e}");
         }
     }
