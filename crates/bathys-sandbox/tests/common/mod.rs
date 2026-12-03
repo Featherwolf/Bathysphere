@@ -72,6 +72,13 @@ pub fn precompiled() -> Precompiled {
     P.get_or_init(|| bathys_sandbox::precompile(&exec(), &runtime_wasm(), &cache_dir()).expect("precompile")).clone()
 }
 
+/// `BATHYS_TEST_REQUIRE_SANDBOX=1` (CI sets it): a check this machine cannot run (Full isolation
+/// without a usable bwrap, NoBwrap without Landlock, the launch trace without strace) fails the test
+/// instead of being skipped, so CI cannot pass without running them.
+pub fn sandbox_required() -> bool {
+    std::env::var_os("BATHYS_TEST_REQUIRE_SANDBOX").is_some_and(|v| v == "1")
+}
+
 /// Can Full isolation run here? (bwrap present and user namespaces allowed.)
 pub fn bwrap_usable() -> bool {
     static OK: OnceLock<Result<(), String>> = OnceLock::new();
@@ -80,6 +87,7 @@ pub fn bwrap_usable() -> bool {
         Some(b) => probe::check_bwrap(&b, &exec()),
     });
     if let Err(e) = r {
+        assert!(!sandbox_required(), "Full isolation cannot run here ({e}) and BATHYS_TEST_REQUIRE_SANDBOX=1");
         eprintln!("skipping Full-isolation checks: {e}");
     }
     r.is_ok()
@@ -89,6 +97,7 @@ pub fn bwrap_usable() -> bool {
 pub fn landlock_usable() -> bool {
     let ok = probe::probe().landlock_abi.is_some();
     if !ok {
+        assert!(!sandbox_required(), "Landlock is unavailable (NoBwrap cannot run) and BATHYS_TEST_REQUIRE_SANDBOX=1");
         eprintln!("skipping NoBwrap checks: Landlock unavailable");
     }
     ok

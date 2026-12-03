@@ -246,7 +246,9 @@ BATHYS_SANDBOX_EXEC=$PWD/target/x86_64-unknown-linux-musl/release/bathys-sandbox
 ```
 
 - The integration tests start real sandboxes in both modes (Full is skipped with a message where
-  bwrap cannot run) with the real runtime.wasm and a small plugin (`tests/common/plugin.js`).
+  bwrap cannot run, NoBwrap where Landlock is missing) with the real runtime.wasm and a small plugin
+  (`tests/common/plugin.js`). `tests/inspect.rs`'s launch-order test needs strace. With
+  `BATHYS_TEST_REQUIRE_SANDBOX=1`, as in CI, a mode or strace that cannot run fails the tests instead.
 - They fail, rather than skip, when runtime.wasm is missing.
 - The media tests build a stand-in media.wasm (`tests/fixtures/fake_media.rs`) with
   `rustc --target wasm32-wasip1`.
