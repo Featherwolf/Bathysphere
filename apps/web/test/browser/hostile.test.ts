@@ -85,8 +85,10 @@ async function audit(page: Page, where: string): Promise<string[]> {
         if (n === "style" && /url\(|expression\(|@import/i.test(a.value)) out.push(`${where}: style ${a.value.slice(0, 60)}`);
       }
       if (tag === "A") {
+        // Routes of the page, and the consent lines' sections of the FAQ (§4.1).
         const href = el.getAttribute("href");
-        if (href !== null && !href.startsWith("#/")) out.push(`${where}: <a href=${href.slice(0, 60)}>`);
+        const faq = /^https:\/\/github\.com\/Featherwolf\/bathysphere\/blob\/main\/docs\/consent-faq\.md#[a-z][a-zA-Z0-9.-]*$/;
+        if (href !== null && !href.startsWith("#/") && !faq.test(href)) out.push(`${where}: <a href=${href.slice(0, 60)}>`);
       }
       if (tag === "IMG") {
         const src = el.getAttribute("src");

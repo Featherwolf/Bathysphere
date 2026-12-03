@@ -14,34 +14,25 @@ import type { App, PendingConsent } from "../app.js";
 import type { ConsentRequest } from "../api/protocol.js";
 import { ROBUSTNESS } from "../model/labels.js";
 import { button, h, notice } from "../ui/dom.js";
-import { permissionList, robustnessBadge } from "./common.js";
+import { robustnessBadge } from "./common.js";
 
-function section(title: string, items: (string | HTMLElement)[]): HTMLElement | null {
-  if (items.length === 0) return null;
-  return h("div", { class: "consent-part" }, h("h3", null, title), h("ul", { class: "list-plain" }, items.map((i) => h("li", null, i))));
+/** The §4.1 consent catalogue's lines by id: bathys-proto's consent-lines.json, put in at build time. */
+declare const __CONSENT_LINES__: Record<string, string>;
+
+/** Where each line's FAQ section is (§4.1): docs/consent-faq.md, on GitHub until the website is live. */
+export const FAQ = "https://github.com/Featherwolf/bathysphere/blob/main/docs/consent-faq.md";
+
+/** One prompt line: the catalogue's words, each `{name}` replaced by its value (a list joined with ", ") as text. */
+function line(l: ConsentRequest["lines"][number]): (string | HTMLElement)[] {
+  return __CONSENT_LINES__[l.id]!.split(/\{([a-z][a-z0-9]*)\}/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const v = l.values[part];
+    return h("span", { class: "mono" }, Array.isArray(v) ? v.join(", ") : (v ?? ""));
+  });
 }
 
-/** What the handheld's prompt lists (§4), as read-only text. */
+/** What the handheld's prompt shows (§4, §4.1), read-only: who asks, then hostd's lines, each linked to its FAQ section. */
 export function consentSummary(c: ConsentRequest): HTMLElement {
-  const servers: (string | HTMLElement)[] = [
-    ...c.network.map((n) =>
-      h(
-        "span",
-        null,
-        h("span", { class: "mono" }, n.host),
-        n.reason ? ` — ${n.reason}` : "",
-        n.when ? h("span", { class: "muted small" }, ` (only while the "${n.when}" setting is on)`) : null,
-      ),
-    ),
-    ...[...c.media.images, ...c.media.video]
-      .filter((x, i, a) => !x.startsWith("@") && a.indexOf(x) === i)
-      .map((x) => h("span", { class: "mono" }, x)),
-  ];
-  const groups = Object.entries(c.media.groups).map(([g, hosts]) =>
-    h("span", null, h("span", { class: "mono" }, g), `: ${hosts.length} host${hosts.length === 1 ? "" : "s"} (${hosts.join(", ")})`),
-  );
-  const lo = c.launchOptions;
-  const launch = lo ? [...lo.vars.map((v) => h("span", { class: "mono" }, `${v.name}=${v.values}`)), ...lo.args.map((a) => h("span", { class: "mono" }, a))] : [];
   return h(
     "div",
     { class: "consent-summary", attrs: { "data-testid": "consent-summary" } },
@@ -54,7 +45,6 @@ export function consentSummary(c: ConsentRequest): HTMLElement {
       robustnessBadge(c.robustness),
     ),
     h("p", { class: "small muted" }, ROBUSTNESS[c.robustness]?.hint ?? ""),
-    c.source === "file" ? h("p", null, "Local package, not from the catalog", c.sha256 ? h("span", { class: "mono" }, ` SHA-256 ${c.sha256}`) : null) : null,
     c.update
       ? h(
           "p",
@@ -64,25 +54,21 @@ export function consentSummary(c: ConsentRequest): HTMLElement {
           c.update.changed.length ? ` Changes: ${c.update.changed.join(", ")}.` : "",
         )
       : null,
-    h("h3", null, "It asks to"),
-    permissionList(c.permissions),
-    section("Can contact these servers", servers),
-    section("Media groups", groups),
-    c.background ? section("Background", ["Runs in the background whenever Game Mode starts"]) : null,
-    section("Starts for these events", c.events.map((e) => h("span", { class: "mono" }, e))),
-    section("Launch options it may set", launch),
-    section("Files in your home folder it reads", c.homeRead.map((x) => h("span", { class: "mono" }, `~/${x}`))),
-    section("Environment variables it reads", c.envRead.map((x) => h("span", { class: "mono" }, x))),
-    section("User services it watches", c.userUnits.map((x) => h("span", { class: "mono" }, x))),
-    section("System files it reads", c.systemRead.map((x) => h("span", { class: "mono" }, x))),
-    section("Hardware", c.hardware.flatMap((hw) => hw.lines)),
-    section(
-      "Steps it may ask you to run yourself",
-      c.instructions.map((i) =>
-        h("span", null, i.title, i.admin ? h("strong", null, " · Administrator command") : null, i.runsCode ? h("strong", null, " · Downloads or runs code") : null),
-      ),
+    h(
+      "ul",
+      { class: "list-plain" },
+      c.lines
+        .filter((l) => Object.hasOwn(__CONSENT_LINES__, l.id))
+        .map((l) =>
+          h(
+            "li",
+            null,
+            line(l),
+            " ",
+            h("a", { class: "small", attrs: { href: `${FAQ}#${encodeURIComponent(l.id)}`, target: "_blank", rel: "noopener noreferrer" } }, "What does this mean?"),
+          ),
+        ),
     ),
-    c.replacesSource ? h("p", { class: "small" }, "It replaces a plugin installed from another source; the prompt asks whether to keep its data.") : null,
   );
 }
 

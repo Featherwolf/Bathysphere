@@ -18,6 +18,11 @@ const require = createRequire(join(root, "package.json"));
 const rendererDir = dirname(require.resolve("@bathysphere/renderer/package.json"));
 const repo = join(root, "..", "..");
 
+// The consent catalogue's lines by id (SPEC §4.1), which the page shows hostd's prompt lines with.
+const consentLines = Object.fromEntries(
+  JSON.parse(readFileSync(join(repo, "crates/bathys-proto/consent-lines.json"), "utf8")).lines.map((e) => [e.id, e.line]),
+);
+
 const tmp = mkdtempSync(join(root, ".dist-tmp-"));
 try {
   mkdirSync(join(tmp, "app"));
@@ -34,7 +39,7 @@ try {
     banner: {
       js: "// SPDX-License-Identifier: GPL-2.0-or-later\n// Bathysphere web UI. Contains @bathysphere/renderer (MIT) and code adapted from EnhancedGV (BSD-3-Clause); see /app/NOTICE.txt.",
     },
-    define: { __BATHYS_WEB_VERSION__: JSON.stringify(pkg.version) },
+    define: { __BATHYS_WEB_VERSION__: JSON.stringify(pkg.version), __CONSENT_LINES__: JSON.stringify(consentLines) },
     metafile: true,
     logLevel: "warning",
   });

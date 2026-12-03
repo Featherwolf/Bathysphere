@@ -67,6 +67,7 @@ pub mod sysfs;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,7 +75,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use bathys_proto::api::{ConsentHardware, HardwareHealth, HardwareStateResult};
+use bathys_proto::api::{HardwareHealth, HardwareStateResult};
+use bathys_proto::consent::ConsentLine;
 use bathys_proto::hardware::Knob;
 use bathys_proto::paths::Paths;
 use bathys_system::gamescope::looks::FakeLooks;
@@ -83,7 +85,7 @@ use bathys_system::power_profiles::FakePowerProfiles;
 use bathys_system::steamos_manager::FakeHardware;
 
 use crate::ctx::HostCtx;
-use crate::types::{CallCtx, DeactivateReason, Manifest, PluginId, RpcResult};
+use crate::types::{CallCtx, DeactivateReason, Permission, PluginId, RpcResult};
 use crate::Component;
 
 pub use backends::FakeSleep;
@@ -238,9 +240,9 @@ pub trait Hardware: Component {
     /// `health.hardware`.
     async fn health(&self) -> HardwareHealth;
 
-    /// `ConsentRequest.hardware` lines for a manifest (§4, §8.2): one entry per requested
-    /// hardware permission with this device's envelope, or "Not available on this device".
-    fn consent_lines(&self, manifest: &Manifest) -> Vec<ConsentHardware>;
+    /// This device's consent envelope (§4.1): the `hw.*` lines of each hardware permission it
+    /// serves, none for `system.profiles`; a permission it cannot serve has no entry (`hw.none`).
+    fn consent_envelope(&self) -> BTreeMap<Permission, Vec<ConsentLine>>;
 
     /// The catalog's `revocations.json` `providers` entries (§9.1, §4 "Revocation"), as
     /// `(ProviderName, ProviderVersion range)`. They are added to hostd's shipped known-bad

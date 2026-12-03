@@ -178,7 +178,7 @@ the broker component. Full method docs (inputs, outputs, errors, SPEC sections) 
 | `broker::Media` (M2) | `plugin_image(plugin, reference)`, `reencode(bytes, want)` | M4 `/plugin-assets/`, `/media/`; M3 `media.get`, artwork |
 | `steam::SteamService` (M3) | `call`, `focus_ctx`, `app_ctx`, `running_apps`, `locale`, `note_home_appid`, `restart_steam`, `health`, `open_steam_url` | M2 (routed methods, the `ui.openUrl` sheet's `steam://openurl/`), M1 (ctx, init locale, running apps), M4 (`hello`, `steam.restart`, health) |
 | `steam::shim::ShimLink` (M3-internal) | `connected`, `contract`, `request`, `push`, `cdp_health` | M3 only |
-| `hardware::Hardware` (M5) | `call`, `state`, `release`, `take_control`, `move_lease`, `reset_confirm`, `plugin_deactivated`, `health`, `consent_lines`, `set_provider_revocations` | M2 (routed methods), M4 ops/consent/health, M4 and M1 on deactivation, M4 after each catalog refresh (§9.1 `providers`) |
+| `hardware::Hardware` (M5) | `call`, `state`, `release`, `take_control`, `move_lease`, `reset_confirm`, `plugin_deactivated`, `health`, `consent_envelope`, `set_provider_revocations` | M2 (routed methods), M4 ops/consent/health, M4 and M1 on deactivation, M4 after each catalog refresh (§9.1 `providers`) |
 | `api::ApiServer` (M4) | `socket_path`, `tcp_bound`, `loopback_addr`, `lan_addr` | `lib.rs`, health, tests |
 
 Broker routing (`broker::route`): `steam.*`, `fs.home.*`, `fs.system.*`, `session.env.read`,
@@ -252,7 +252,7 @@ dialogs). A sink that refuses (closed or full) is unregistered, which emits `Con
   lease check → confirm needed? → `dialog_target(HomeOrOverlay)` → `dialogs.show(kind:
   hardware)` → backend write → read-back within 1 s → result; `HardwareStateChanged`.
 - **Install (local):** trusted client `install.start {source: "file"}` (developer mode) → M4 →
-  `store.open_file` → `ConsentRequest::new` (+ `hardware.consent_lines`) → `consent.request`
+  `store.open_file` → `ConsentRequest::new` (+ `hardware.consent_envelope`, `consent::prompt`) → `consent.request`
   push → trusted `consent.answer` → `store.install` → grants and enabled set via `ctx.state()`
   → `store.set_current` → `registry.reload` → `PluginsChanged`.
 - **Event delivery:** M3/M5 `emit(Event::Plugin(..))` → M1 filters by effective set and
