@@ -11,8 +11,9 @@
 //!   a crash (§4);
 //! - `call`: a task per call runs [`crate::broker::Broker::call`] and writes the `result`, so
 //!   calls are answered in order of completion; an id that is still pending gets `EINVAL`;
-//! - `reply`: resolves the pending invoke; a reply whose invoke is no longer pending (it timed
-//!   out or was never sent) is dropped and counted (`lateReplies`);
+//! - `reply`: resolves the pending invoke, with a tree seq taken as its line is read (a `tree`
+//!   read after a `render` reply is newer than the reply's tree); a reply whose invoke is no
+//!   longer pending (it timed out or was never sent) is dropped and counted (`lateReplies`);
 //! - `tree`: handed to the supervisor ([`super::lifecycle::Core::on_tree`]), which drops trees for
 //!   instances and modals that are not open;
 //! - `timer.set` / `timer.clear`: host-side one-shot timers (≤ 1,000 active, else a violation),
@@ -126,7 +127,7 @@ pub struct RunShared {
     out: mpsc::UnboundedSender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     kill: mpsc::UnboundedSender<String>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Outcome>>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<(Outcome, u64)>>>,
     next_invoke: AtomicU64,
     pending_calls: Mutex<HashSet<u64>>,
     subscriptions: Mutex<Vec<String>>,
@@ -151,7 +152,7 @@ pub struct PendingInvoke {
     run: Arc<RunShared>,
     id: u64,
     method: &'static str,
-    rx: oneshot::Receiver<Outcome>,
+    rx: oneshot::Receiver<(Outcome, u64)>,
 }
 
 impl Drop for PendingInvoke {
@@ -161,16 +162,17 @@ impl Drop for PendingInvoke {
 }
 
 impl PendingInvoke {
-    /// Wait for the reply, at most `timeout` (counted only while `paused` says no, when given).
-    pub async fn wait(mut self, timeout: Duration, paused: Option<PauseCheck>) -> Result<Value, InvokeFail> {
+    /// Wait for the reply, at most `timeout` (counted only while `paused` says no, when given):
+    /// its value and the tree seq taken as its line was read (a `tree` read after it is newer).
+    pub async fn wait(mut self, timeout: Duration, paused: Option<PauseCheck>) -> Result<(Value, u64), InvokeFail> {
         let mut left = timeout;
         loop {
             let paused_now = paused.as_ref().is_some_and(|p| p());
             let step = if paused.is_some() { left.min(PAUSE_POLL) } else { left };
             let t0 = Instant::now();
             match tokio::time::timeout(step, &mut self.rx).await {
-                Ok(Ok(Outcome::Ok(v))) => return Ok(v),
-                Ok(Ok(Outcome::Err(e))) => return Err(InvokeFail::Rpc(e)),
+                Ok(Ok((Outcome::Ok(v), seq))) => return Ok((v, seq)),
+                Ok(Ok((Outcome::Err(e), _))) => return Err(InvokeFail::Rpc(e)),
                 Ok(Err(_)) => return Err(InvokeFail::Gone { expected: self.run.expected_end.load(Ordering::Acquire) }),
                 Err(_) => {
                     if !paused_now {
@@ -296,7 +298,7 @@ impl RunShared {
         inv: &Invoke,
         timeout: Duration,
         paused: Option<PauseCheck>,
-    ) -> Result<Value, InvokeFail> {
+    ) -> Result<(Value, u64), InvokeFail> {
         self.send_invoke(inv)?.wait(timeout, paused).await
     }
 
@@ -811,7 +813,7 @@ fn handle_line(core: &Arc<Core>, run: &Arc<RunShared>, timers: &mut Timers, line
             let tx = run.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
             match tx {
                 Some(tx) => {
-                    let _ = tx.send(outcome);
+                    let _ = tx.send((outcome, core.next_tree_seq()));
                 }
                 None => core.late_reply(&run.plugin.id),
             }
