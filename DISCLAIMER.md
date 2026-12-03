@@ -11,6 +11,9 @@ Corporation. Steam, the Steam logo, Steam Deck and SteamOS are trademarks and/or
 trademarks of Valve Corporation in the U.S. and/or other countries. Other names may be trademarks
 of their owners. Bathysphere uses these names only to say what it works with.
 
+Bathysphere is not affiliated with Steam Deck Homebrew or Decky Loader. It runs Decky plugins by
+implementing Decky's plugin interfaces independently; no Decky code is included.
+
 ## You use it at your own risk
 
 - **Steam can change at any time.** Features that run inside Steam (layers L2 and L3) may stop
