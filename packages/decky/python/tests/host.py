@@ -21,13 +21,6 @@ class Refused(Exception):
     """An error answer, Refused(code, message): the bridge's to a call, or a stub broker's."""
 
 
-class Parts:
-    """A stub broker's answer, sent as part lines of `size` characters before the result."""
-
-    def __init__(self, value, size):
-        self.value, self.size = value, size
-
-
 def response(status=200, body=b"", headers=None):
     """A net.fetch result."""
     return {"status": status, "headers": headers or {}, "body": base64.b64encode(body).decode(), "bodyEncoding": "base64"}
@@ -87,11 +80,6 @@ class Bridge:
             v = self.broker(msg["m"], msg["p"])
         except Refused as e:
             return self.send({"t": "result", "id": msg["id"], "ok": False, "e": {"code": e.args[0], "message": e.args[1]}})
-        if isinstance(v, Parts):
-            text = json.dumps(v.value)
-            for i in range(0, len(text), v.size):
-                self.send({"t": "part", "id": msg["id"], "data": text[i:i + v.size]})
-            v = None
         self.send({"t": "result", "id": msg["id"], "ok": True, "v": v})
 
     def expect(self, pred, timeout=10):

@@ -108,9 +108,8 @@ class _RequestContext:
 
 
 class ClientSession:
-    def __init__(self, base_url=None, *, headers=None, timeout=None, raise_for_status=False, auth=None, **_):
-        self._base_url, self._headers, self._timeout = base_url, headers or {}, timeout
-        self._raise_for_status, self._auth, self.closed = raise_for_status, auth, False
+    def __init__(self, *, headers=None, timeout=None, auth=None, **_):
+        self._headers, self._timeout, self._auth, self.closed = headers or {}, timeout, auth, False
 
     async def close(self):
         self.closed = True
@@ -132,8 +131,8 @@ class ClientSession:
     head = functools.partialmethod(request, "HEAD")
 
     async def _request(self, method, url, *, params=None, data=None, json=None, headers=None, timeout=None,
-                       allow_redirects=True, max_redirects=10, auth=None, raise_for_status=None, **_):
-        url = urljoin(str(self._base_url or ""), str(url))
+                       allow_redirects=True, auth=None, raise_for_status=False, **_):
+        url = str(url)
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
         headers = {**self._headers, **(headers or {})}
@@ -142,7 +141,7 @@ class ClientSession:
         if json is not None:
             data, headers["Content-Type"] = json_.dumps(json), "application/json"
         total = getattr(timeout or self._timeout, "total", None)
-        for _ in range(max_redirects + 1):
+        for _ in range(11):  # aiohttp follows at most 10 redirects
             try:
                 resp = ClientResponse(method, url, *bridge.fetched(await asyncio.wrap_future(
                     bridge.call("net.fetch", bridge.fetch_params(url, method, headers.items(), data, total)))))
@@ -154,6 +153,6 @@ class ClientSession:
             url = urljoin(url, location)
             if resp.status == 303 or resp.status in (301, 302) and method == "POST":
                 method, data = "GET", None
-        if self._raise_for_status if raise_for_status is None else raise_for_status:
+        if raise_for_status:
             resp.raise_for_status()
         return resp

@@ -11,12 +11,13 @@ environment. The bridge speaks the §5.2 envelope on stdin and stdout, starting 
 `api_version` is plugin.json's (absent for none); `backend` and `programs` are the manifest's; `actions`
 maps each declared action to its command line. `{"t":"shutdown","uninstall":true}` also runs
 `_uninstall`. A `decky.call` reply over the inline rule goes as `{"t":"part","id","data"}` lines whose
-data joins to the value's JSON text, then the reply with `"v":null`; a `result` takes parts the same way.
+data joins to the value's JSON text, then the reply with `"v":null`.
 """
 import asyncio
 import base64
 import codecs
 import concurrent.futures
+import copy
 import importlib.machinery
 import importlib.util
 import inspect
@@ -31,8 +32,9 @@ import threading
 
 INLINE = 768 << 10  # §5.2's inline rule in encoded bytes, also the longest part line
 REPLY_MAX = 16 << 20  # §5.5: the longest decky.call reply, sent in parts
+NEST = 128  # §5.2: the arrays and objects a line nests at most, its envelope included
 
-IDS, WAITING, PARTS, TASKS, LOCK = itertools.count(), {}, {}, set(), threading.Lock()
+IDS, WAITING, TASKS, LOCK = itertools.count(), {}, set(), threading.Lock()
 ACTIONS = {}  # a declared action's command line, also with its program's basename (§5.5 Root) -> its id
 READY, STOPPING, PLUGIN, LEGACY, LOOP, EXEC = asyncio.Event(), None, None, False, None, asyncio.create_subprocess_exec
 
@@ -77,12 +79,25 @@ def call(method, params):
     id = next(IDS)
     data = line(b'{"t":"call","id":%d,"m":%s,"p":' % (id, encode(method)), params)
     WAITING[id] = result = concurrent.futures.Future()
+    result.set_running_or_notify_cancel()  # so a cancelled await cannot cancel it before the reader sets it
     write([data])
     return result
 
 
+def depth(value):
+    """How deeply value nests arrays and objects."""
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return 0
+    return 1 + max((depth(v) for v in value if isinstance(v, (dict, list, tuple))), default=0)
+
+
 def emit(event, args):
-    write([line(b'{"t":"emit","event":%s,"args":' % encode(event), list(args))])
+    data = line(b'{"t":"emit","event":%s,"args":' % encode(event), list(args))
+    if depth(args) > NEST - 2:  # the invoke hostd delivers them in adds its envelope and p
+        raise HostError("EINVAL", f"the args nest {depth(args)} arrays and objects, over the {NEST - 2} an event carries")
+    write([data])
 
 
 def error(id, code, message):
@@ -118,11 +133,7 @@ def read():
     """Reader thread: a result reaches its call at once, even while plugin code blocks the loop."""
     for raw in IN:
         msg = json.loads(raw)
-        if msg["t"] == "part":
-            PARTS.setdefault(msg["id"], []).append(msg["data"])
-        elif msg["t"] == "result":
-            if msg["id"] in PARTS:
-                msg["v"] = json.loads("".join(PARTS.pop(msg["id"])))
+        if msg["t"] == "result":
             WAITING.pop(msg["id"]).set_result(msg)
         else:
             LOOP.call_soon_threadsafe(handle, msg)
@@ -154,7 +165,9 @@ async def invoke(msg):
         if not callable(fn):
             return error(msg["id"], "ENOENT", f"the plugin has no method {p['method']}")
         res = fn(*([PLUGIN] if LEGACY else []), *p.get("args", []), **p.get("kwargs", {}))
-        data = encode(await res if inspect.isawaitable(res) else res)
+        data = encode(res := await res if inspect.isawaitable(res) else res)
+        if depth(res) >= NEST:  # the reply's envelope adds one
+            raise ValueError(f"the value nests {depth(res)} arrays and objects, over the {NEST - 1} a reply carries")
     except (Exception, asyncio.CancelledError) as e:
         return error(msg["id"], "EPLUGIN", f"{type(e).__name__}: {e}")
     reply(msg["id"], data)
@@ -353,6 +366,7 @@ class Patcher:
         patch = self.PATCHES.get(name)
         spec = patch and importlib.machinery.PathFinder.find_spec(name, path)
         if spec:
+            spec.loader = copy.copy(spec.loader)  # a zip's importer also loads the zip's other modules
             load = spec.loader.exec_module
             spec.loader.exec_module = lambda module: (load(module), patch(module))
         return spec

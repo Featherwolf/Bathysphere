@@ -2,6 +2,7 @@
 """urllib.request, requests and the aiohttp stand-in over a stub net.fetch (SPEC §5.4, §5.5 Network)."""
 import base64
 import os
+import shutil
 
 from host import Refused, bridge, response  # noqa: F401 (bridge is a fixture)
 
@@ -10,6 +11,7 @@ ROUTES = {
     "https://api.example.com/data?q=1": response(200, b'{"ok": true}', JSON),
     "https://api.example.com/text": response(200, b"plain \xc3\xa9", {"content-type": "text/plain"}),
     "https://api.example.com/old": response(302, headers={"location": "/new"}),
+    "https://api.example.com/other": response(303, headers={"location": "/new"}),
     "https://api.example.com/new": response(200, b"moved"),
     "https://api.example.com/missing": response(404, b"nope"),
     "https://blocked.example.com/": Refused("EPERM", "blocked.example.com is not a declared host"),
@@ -63,7 +65,7 @@ def test_urllib(bridge):
     assert fetches(b)[1]["timeoutMs"] == 5000
 
 
-def test_requests(bridge):
+def test_requests(bridge, tmp_path):
     import certifi
     import charset_normalizer
     import idna
@@ -71,14 +73,17 @@ def test_requests(bridge):
     import urllib3
 
     site = {os.path.dirname(os.path.dirname(m.__file__)) for m in (requests, urllib3, idna, charset_normalizer, certifi)}
-    b = bridge(broker=web, env={"FIXTURE_SITE": os.pathsep.join(site)})
+    # requests from a zip, whose one importer loads all its modules: only requests.adapters is patched
+    zipped = shutil.make_archive(str(tmp_path / "requests"), "zip", os.path.dirname(requests.__path__[0]), "requests")
+    b = bridge(broker=web, env={"FIXTURE_SITE": os.pathsep.join([zipped, *site])})
     b.ready()
     got = b.run("""
-        import os, sys
+        import os, sys, zipimport
         def test(p):
             before = "requests" in sys.modules
             sys.path += os.environ["FIXTURE_SITE"].split(os.pathsep)
             import requests
+            assert isinstance(requests.adapters.__loader__, zipimport.zipimporter)
             r = requests.post("https://api.example.com/data?q=1", json={"a": 1}, timeout=(3, 7), verify=False)
             moved = requests.get("https://api.example.com/old")
             errors = []
@@ -114,8 +119,10 @@ def test_aiohttp(bridge):
                                 await r.text(), (await r.read()).decode()])
                 r = await s.post("https://api.example.com/data?q=1", json={"a": 1}, auth=aiohttp.BasicAuth("me", "pw"))
                 out.append(await r.json())
-                r = await s.get("https://api.example.com/old")
+                r = await s.post("https://api.example.com/old", data="form")  # 302 to a POST: on with a GET
                 out.append([r.status, r.url, await r.text()])
+                r = await s.put("https://api.example.com/other", data="form")  # 303: on with a GET
+                out.append([r.status, r.url])
                 async with s.get("https://api.example.com/text") as r:
                     out.append([(await r.content.read(3)).decode(), (await r.content.readany()).decode(), await r.text()])
                     try:
@@ -142,10 +149,13 @@ def test_aiohttp(bridge):
         """)
     assert got == [
         [200, "OK", "application/json; charset=utf-8", "application/json", {"ok": True}, '{"ok": true}', '{"ok": true}'],
-        {"ok": True}, [200, "https://api.example.com/new", "moved"], ["pla", "in \u00e9", "plain \u00e9"], "not json",
+        {"ok": True}, [200, "https://api.example.com/new", "moved"], [200, "https://api.example.com/new"],
+        ["pla", "in \u00e9", "plain \u00e9"], "not json",
         [404, "Not Found"], "EPERM: blocked.example.com is not a declared host", "timeout", True, "no servers"]
     get, post = fetches(b)[:2]
     assert get["headers"] == {"user-agent": "fixture"} and get["timeoutMs"] == 5000 and "body" not in get
     assert post["headers"]["authorization"] == "Basic bWU6cHc=" and post["headers"]["content-type"] == "application/json"
     assert base64.b64decode(post["body"]) == b'{"a": 1}'
-    assert [f["url"] for f in fetches(b)[2:4]] == ["https://api.example.com/old", "https://api.example.com/new"]
+    assert [(f["method"], f["url"], "body" in f) for f in fetches(b)[2:6]] == [
+        ("POST", "https://api.example.com/old", True), ("GET", "https://api.example.com/new", False),
+        ("PUT", "https://api.example.com/other", True), ("GET", "https://api.example.com/new", False)]
