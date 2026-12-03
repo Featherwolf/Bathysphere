@@ -804,6 +804,7 @@ offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…
 | `approval.admin` | Runs as admin on this device: {action} |
 | `approval.password` | Enter an admin password to allow it |
 | `approval.no-password` | Set a password first (passwd in Desktop Mode) |
+| `approval.everyone` | Also allow it for everyone else on this device |
 | `import.decky` | Import your settings from the Decky plugin {name} |
 | `confirm.openUrl` | Open this web page? {url} |
 | `confirm.hardware` | Allow this change now? {change} |
