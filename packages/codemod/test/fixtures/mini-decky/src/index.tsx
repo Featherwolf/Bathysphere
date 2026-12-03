@@ -22,13 +22,13 @@ import { useEffect, useState, FC } from "react";
 import { FaShip } from "react-icons/fa";
 import pad from "left-pad-not-installed";
 import logo from "../assets/icon.png";
-import { add, getSetting, NEWS_API, restart, setTdp } from "./api";
+import { getSetting, NEWS_API, restart, scale, setTdp } from "./api";
 import { Counter, Extras, Theme, Themed } from "./components/Extras";
 
 const host = "a local variable named host";
 
 const Content: FC = () => {
-  const [sum, setSum] = useState<number | null>(null);
+  const [product, setProduct] = useState<number | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [level, setLevel] = useState(5);
   const [mode, setMode] = useState<number>(2);
@@ -39,10 +39,10 @@ const Content: FC = () => {
   }, []);
   return (
     <>
-      <PanelSection title="Main" spinner={sum === null}>
+      <PanelSection title="Main" spinner={product === null}>
         <PanelSectionRow>
-          <ButtonItem layout="below" onClick={async () => setSum(await add(1, 2).catch(() => -1))}>
-            {sum === null ? "Add" : `Sum ${sum}`}
+          <ButtonItem layout="below" onClick={async () => setProduct(await scale(1, 2).catch(() => -1))}>
+            {product === null ? "Scale" : `Product ${product}`}
           </ButtonItem>
         </PanelSectionRow>
         <PanelSectionRow>

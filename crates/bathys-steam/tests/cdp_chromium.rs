@@ -133,8 +133,8 @@ async fn client_against_headless_chromium() {
     assert_eq!(target.target_type, "page");
     let targets = list_targets(&endpoint, Duration::from_secs(3)).await.unwrap();
     assert!(
-        TargetMatcher::decky().find(&targets).is_none(),
-        "Decky's rule requires a steamloopback.host URL, which the fake page does not have"
+        TargetMatcher::shared_context().find(&targets).is_none(),
+        "the shared-context rule requires a steamloopback.host URL, which the fake page does not have"
     );
 
     // --- CDP client ---------------------------------------------------------------------
