@@ -301,7 +301,7 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         Layer::L3 => health.l3.state,
     };
     // Read now, not at the registry's last reload: the crash breaker suspends without one.
-    let shim_suspended = ctx.state().read(|d| d.ext.shim_calls_suspended.clone());
+    let shim_suspended = ctx.state().read(|d| d.file.shim_calls_suspended.clone());
     svc.registry
         .list()
         .into_iter()

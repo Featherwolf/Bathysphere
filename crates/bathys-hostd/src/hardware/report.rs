@@ -3,19 +3,21 @@
 //! plugin ids), `system.hardware.get` (§5.3, a plugin's view: owner `self`/`other`, the holder's
 //! name), and the consent lines (§4: each hardware permission with this device's envelope).
 //!
-//! Bounds warnings (a provider range wider than hostd's table) and a failed seat0 check degrade
-//! L0's health with the reason, since the proto health shape has no warnings list.
+//! What the hardware probes found wrong (a source that did not answer, the provider's problems,
+//! bounds warnings where a provider range is wider than hostd's table, a failed seat0 check) is
+//! `health.hardware.warnings`: the first 8, each cut to 300 characters
+//! ([`bathys_proto::api::hardware_warnings`]); Home lists them. They no longer degrade
+//! `layers.l0` (which stood in for the missing list): L0 is the whole layer, Steam's files and
+//! gamescope included, and a hardware problem shows on the knobs and in this list instead.
 
 use std::collections::BTreeMap;
 
-use bathys_proto::api::LayerHealth;
 use bathys_proto::api::{
-    Backend as IfaceBackend, ConsentHardware, DaemonHealth, Grants, HardwareHealth, HardwareInterface,
-    HardwareStateResult, HostKnob, PpdPresence, Presence, ProviderHealth, HARDWARE_CONSENT_PERMISSIONS,
-    HARDWARE_NOT_AVAILABLE,
+    hardware_warnings, Backend as IfaceBackend, ConsentHardware, DaemonHealth, Grants, HardwareHealth,
+    HardwareInterface, HardwareStateResult, HostKnob, PpdPresence, Presence, ProviderHealth,
+    HARDWARE_CONSENT_PERMISSIONS, HARDWARE_NOT_AVAILABLE,
 };
 use bathys_proto::hardware::{Knob, Ownership};
-use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::{HardwareState, KnobOwner, KnobStatus, ProviderInfo, ProviderState as PState};
 use bathys_system::health::{hardware_health, HealthSources};
 use bathys_system::hw1::ProviderState;
@@ -23,7 +25,7 @@ use bathys_system::hw1::ProviderState;
 use super::confirm::fan_words;
 use super::knobs::{charge_bounds, tdp_bounds, Route, Snapshot};
 use super::service::Core;
-use crate::types::{Layer, Manifest, Permission, PluginCtx};
+use crate::types::{Manifest, Permission, PluginCtx};
 
 fn pstate(s: ProviderState) -> PState {
     match s {
@@ -201,11 +203,6 @@ pub async fn health(core: &Core) -> HardwareHealth {
     .await;
     let snap = core.snapshot().await;
     let ppd_unauthorized = core.st().ppd_unauthorized;
-    let l0 = match sys.warnings.first() {
-        Some(w) => LayerHealth { state: LayerState::Degraded, reason: Some(w.chars().take(300).collect()) },
-        None => LayerHealth { state: LayerState::Ok, reason: None },
-    };
-    core.ctx.set_layer_health(Layer::L0, l0);
     HardwareHealth {
         steamos_manager: if sys.steamos_manager == "present" { Presence::Present } else { Presence::Absent },
         interfaces: sys
@@ -231,7 +228,7 @@ pub async fn health(core: &Core) -> HardwareHealth {
             .map(|d| DaemonHealth { name: d.name.clone(), present: d.present, authenticated: d.authenticated })
             .collect(),
         knobs: host_knobs(core, &snap).await,
-        warnings: Vec::new(),
+        warnings: hardware_warnings(&sys.warnings),
     }
 }
 

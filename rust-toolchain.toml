@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The toolchain releases are built and CI runs with. Its version is the workspace rust-version
+# (Cargo.toml; wasmtime 51 needs 1.97). The targets are the two a release builds for besides the
+# host: wasm32-wasip1 (runtime.wasm, media.wasm) and x86_64-unknown-linux-musl (bathys,
+# bathys-hostd, bathys-sandbox). rustup installs all of it on first use; RUSTUP_TOOLCHAIN overrides
+# this file.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-wasip1", "x86_64-unknown-linux-musl"]

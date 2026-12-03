@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /** Pieces several screens draw: avatars, labels, permission lists, the screen header. */
+import type { HostImages } from "../api/assets.js";
 import type { PluginEntry, Robustness } from "../api/protocol.js";
 import { PLUGIN_STATE, ROBUSTNESS, SURFACE_KIND, SURFACE_STATUS, permissionWords } from "../model/labels.js";
 import { badge, h, icon, type Child } from "../ui/dom.js";
 
-export function avatar(name: string, iconUrl: string | null, large = false): HTMLElement {
+/**
+ * A plugin's icon (`plugins.list` `icon`, fetched with the token and drawn from a `blob:` URL), or
+ * the first letter of its name while it loads and when there is none.
+ */
+export function avatar(images: HostImages, name: string, iconUrl: string | null, large = false): HTMLElement {
   const letter = [...name.trim()][0]?.toUpperCase() ?? "?";
-  const el = h("span", { class: ["avatar", large && "avatar-lg"], attrs: { "aria-hidden": "true" } });
+  const el = h("span", { class: ["avatar", large && "avatar-lg"], attrs: { "aria-hidden": "true" } }, letter);
   if (iconUrl) {
-    const img = h("img", { attrs: { src: iconUrl, alt: "", loading: "lazy", decoding: "async" } });
-    img.addEventListener("error", () => el.replaceChildren(letter));
-    el.appendChild(img);
-  } else {
-    el.textContent = letter;
+    const img = h("img", { attrs: { alt: "", decoding: "async" } });
+    images.load(img, iconUrl, () => el.replaceChildren(letter));
+    img.addEventListener("load", () => el.replaceChildren(img), { once: true });
   }
   return el;
+}
+
+/** A catalog entry's icon: v1.1 serves no catalog icons, so a generic one (§8.2 `CatalogEntry`). */
+export function genericAvatar(large = false): HTMLElement {
+  return h("span", { class: ["avatar", "avatar-generic", large && "avatar-lg"], attrs: { "aria-hidden": "true", "data-testid": "generic-icon" } }, icon("gamepad"));
 }
 
 export function robustnessBadge(r: Robustness): HTMLElement {
@@ -22,6 +30,14 @@ export function robustnessBadge(r: Robustness): HTMLElement {
   const b = badge(info.label, info.tone, "robustness");
   b.title = info.hint;
   b.dataset["testid"] = "robustness";
+  return b;
+}
+
+/** `plugins.list` `shimCallsSuspended` (§4 crash breaker): the plugin's Steam functions are paused. */
+export function shimPausedBadge(p: PluginEntry): HTMLElement | null {
+  if (p.shimCallsSuspended !== true) return null;
+  const b = badge("Steam functions paused", "warn", "shim-paused");
+  b.dataset["testid"] = "shim-paused";
   return b;
 }
 

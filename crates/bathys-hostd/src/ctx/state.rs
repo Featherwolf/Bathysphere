@@ -4,10 +4,7 @@
 //! setting values.
 //!
 //! The file is exactly [`bathys_proto::api::StateFile`], which the CLI shares, so every key
-//! round-trips through either program. In memory hostd keeps the four plugin-facing fields
-//! (`pluginSettings`, `hardwareConfirms`, `suspended`, `shimCallsSuspended`) in
-//! [`StateExt`] while their `StateFile` copies stay empty; [`StateDoc::from_json`] moves them
-//! there and [`StateDoc::to_json`] puts them back. Writes are atomic
+//! round-trips through either program; hostd holds it in memory as it is. Writes are atomic
 //! ([`crate::util::fs::write_atomic`], mode 0600) and transactional: [`StateStore::update`]
 //! applies a closure to a copy, writes it, and only then makes it current, so a failed write
 //! leaves memory and disk unchanged.
@@ -16,11 +13,8 @@
 //! file that cannot be parsed is moved aside to `state.json.corrupt-<ms>` and hostd starts with
 //! defaults, which grant nothing and enable nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-
-use serde_json::{Map, Value};
 
 pub use bathys_proto::api::HardwareConfirms;
 use bathys_proto::api::StateFile;
@@ -31,58 +25,29 @@ use crate::util::{fs as ufs, random};
 /// Largest `state.json` hostd reads (a hostile or corrupt file cannot exhaust memory).
 pub const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The in-memory home of four [`StateFile`] fields (each written only when non-empty, as
-/// `StateFile` does). Transitional: once every module reads and writes
-/// `StateDoc::file.<field>` directly this struct goes away.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct StateExt {
-    /// Plugin setting values the user changed (§3.2 `settings`; defaults are not stored).
-    pub plugin_settings: BTreeMap<PluginId, Map<String, Value>>,
-    /// Remembered hardware confirms (§4).
-    pub hardware_confirms: BTreeMap<PluginId, HardwareConfirms>,
-    /// Plugins suspended after 5 crashes in 10 minutes (§4), until the user enables them again.
-    pub suspended: BTreeSet<PluginId>,
-    /// Plugins whose `steam.call`/`steam.store.get` the crash breaker suspended (§4), until
-    /// `plugin.enable` on the enabled plugin lifts it.
-    pub shim_calls_suspended: BTreeSet<PluginId>,
-}
-
 /// The whole `state.json` document.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StateDoc {
-    /// The file (settings, enabled, granted, consented, openUrl approvals, Home appid); its
-    /// four [`StateExt`] fields are empty in memory.
+    /// The file: settings, enabled, granted, consented, openUrl approvals, Home appid, plugin
+    /// settings, hardware confirms and crash suspensions.
     pub file: StateFile,
-    /// Where those four fields live while loaded.
-    pub ext: StateExt,
 }
 
 impl StateDoc {
     /// Parse a document: a strict [`StateFile`] (unknown keys are errors).
     pub fn from_json(bytes: &[u8]) -> Result<StateDoc, String> {
-        let mut file: StateFile = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        let ext = StateExt {
-            plugin_settings: std::mem::take(&mut file.plugin_settings),
-            hardware_confirms: std::mem::take(&mut file.hardware_confirms),
-            suspended: std::mem::take(&mut file.suspended),
-            shim_calls_suspended: std::mem::take(&mut file.shim_calls_suspended),
-        };
-        Ok(StateDoc { file, ext })
+        let file: StateFile = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        Ok(StateDoc { file })
     }
 
     /// The document as the [`StateFile`] that is written.
     pub fn to_file(&self) -> StateFile {
-        let mut f = self.file.clone();
-        f.plugin_settings.extend(self.ext.plugin_settings.clone());
-        f.hardware_confirms.extend(self.ext.hardware_confirms.clone());
-        f.suspended.extend(self.ext.suspended.iter().cloned());
-        f.shim_calls_suspended.extend(self.ext.shim_calls_suspended.iter().cloned());
-        f
+        self.file.clone()
     }
 
     /// Serialize (pretty, stable key order).
     pub fn to_json(&self) -> Result<Vec<u8>, String> {
-        let mut out = serde_json::to_vec_pretty(&self.to_file()).map_err(|e| e.to_string())?;
+        let mut out = serde_json::to_vec_pretty(&self.file).map_err(|e| e.to_string())?;
         out.push(b'\n');
         Ok(out)
     }
@@ -136,10 +101,10 @@ impl StateDoc {
         self.file.granted.remove(id);
         self.file.consented.remove(id);
         self.file.open_url_approvals.remove(id);
-        self.ext.plugin_settings.remove(id);
-        self.ext.hardware_confirms.remove(id);
-        self.ext.suspended.remove(id);
-        self.ext.shim_calls_suspended.remove(id);
+        self.file.plugin_settings.remove(id);
+        self.file.hardware_confirms.remove(id);
+        self.file.suspended.remove(id);
+        self.file.shim_calls_suspended.remove(id);
     }
 
     /// Home's shortcut appid (§8.3).
@@ -251,6 +216,7 @@ mod tests {
     use super::*;
     use bathys_proto::api::HostSettings;
     use bathys_proto::hardware::Knob;
+    use serde_json::Value;
 
     fn id(s: &str) -> PluginId {
         PluginId::new(s).unwrap()
@@ -288,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn update_round_trips_ext_fields() {
+    fn update_round_trips_plugin_fields() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("state.json");
         let (s, _) = StateStore::load(&p, 1).unwrap();
@@ -297,11 +263,11 @@ mod tests {
             d.set_enabled(&a, true);
             d.set_consent(&a, &semver::Version::new(1, 2, 0), vec![Permission::Storage, Permission::Storage]);
             d.approve_url(&a, "Example.COM");
-            d.ext.suspended.insert(a.clone());
-            d.ext
+            d.file.suspended.insert(a.clone());
+            d.file
                 .hardware_confirms
                 .insert(a.clone(), HardwareConfirms { version: "1.2.0".into(), knobs: [Knob::Fan].into() });
-            d.ext.plugin_settings.entry(a.clone()).or_default().insert("k".into(), Value::Bool(true));
+            d.file.plugin_settings.entry(a.clone()).or_default().insert("k".into(), Value::Bool(true));
             Ok(())
         })
         .unwrap();
@@ -310,19 +276,20 @@ mod tests {
         assert!(doc.is_enabled(&a));
         assert_eq!(doc.granted(&a), vec![Permission::Storage]);
         assert!(doc.url_approved(&a, "example.com"));
-        assert!(doc.ext.suspended.contains(&a));
-        assert_eq!(doc.ext.hardware_confirms[&a].knobs.len(), 1);
+        assert!(doc.file.suspended.contains(&a));
+        assert_eq!(doc.file.hardware_confirms[&a].knobs.len(), 1);
         // On disk they are StateFile's own keys (what the CLI reads and writes back).
         let plain: StateFile = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         assert!(plain.suspended.contains(&a) && plain.plugin_settings.contains_key(&a));
         assert_eq!(plain.hardware_confirms[&a].version, "1.2.0");
-        assert_eq!(doc.file.suspended.len() + doc.file.plugin_settings.len(), 0, "kept in ext while loaded");
         s2.update(|d| {
             d.forget_plugin(&a);
             Ok(())
         })
         .unwrap();
-        assert_eq!(s2.snapshot().ext, StateExt::default());
+        let f = s2.snapshot().file;
+        assert!(f.plugin_settings.is_empty() && f.hardware_confirms.is_empty());
+        assert!(f.suspended.is_empty() && f.shim_calls_suspended.is_empty());
     }
 
     /// HOSTD-STATEFILE-EXT: a file written by another `StateFile` user (the CLI) with all four
@@ -345,7 +312,7 @@ mod tests {
         let (s, o) = StateStore::load(&p, 1).unwrap();
         assert_eq!(o, LoadOutcome::Loaded);
         let doc = s.snapshot();
-        assert!(doc.ext.shim_calls_suspended.contains(&a) && doc.ext.suspended.contains(&a));
+        assert!(doc.file.shim_calls_suspended.contains(&a) && doc.file.suspended.contains(&a));
         assert_eq!(doc.to_file(), f);
         s.update(|_| Ok(())).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), bytes, "written back byte for byte");
@@ -355,8 +322,7 @@ mod tests {
     }
 
     /// An upgrade keeps a `state.json` the previous hostd wrote: the `StateFile` object it then
-    /// had (without the four plugin-facing keys) with `StateExt`'s camelCase keys added beside
-    /// it. It loads with every value and is written back unchanged.
+    /// had (without the four plugin-facing keys) with those keys added beside it in camelCase. It loads with every value and is written back unchanged.
     #[test]
     fn a_state_file_from_the_previous_hostd_loads_unchanged() {
         let d = tempfile::tempdir().unwrap();
@@ -383,9 +349,9 @@ mod tests {
         assert_eq!(o, LoadOutcome::Loaded, "not moved aside as corrupt");
         let doc = s.snapshot();
         assert!(doc.is_enabled(&a) && doc.url_approved(&a, "example.com"));
-        assert_eq!(doc.ext.plugin_settings[&a]["n"], Value::from(3));
-        assert_eq!(doc.ext.hardware_confirms[&a].knobs.len(), 2);
-        assert!(doc.ext.suspended.contains(&a) && doc.ext.shim_calls_suspended.contains(&a));
+        assert_eq!(doc.file.plugin_settings[&a]["n"], Value::from(3));
+        assert_eq!(doc.file.hardware_confirms[&a].knobs.len(), 2);
+        assert!(doc.file.suspended.contains(&a) && doc.file.shim_calls_suspended.contains(&a));
         s.update(|_| Ok(())).unwrap();
         let back: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         assert_eq!(back, old);

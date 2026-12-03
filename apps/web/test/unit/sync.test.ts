@@ -5,6 +5,7 @@
  *   op list in SPEC.md, and the trusted-only setting keys with `HostSettings::key_requires_trusted`;
  * - the permission words with `bathys_proto::manifest::Permission` (the §4 consent wording);
  * - the push names with `push_names::ALL`;
+ * - the WebSocket path and subprotocol names with bathys-proto's export in proto-tables.json;
  * - every tree the fake hostd delivers passes the renderer's delivered-tree gate (the same rules as
  *   `bathys_proto::ui::validate_delivered`);
  * - static rules for the sources and the built page: no HTML sinks, no eval, no inline styles or
@@ -16,7 +17,7 @@ import { join, relative } from "node:path";
 import { describe, test } from "node:test";
 import { checkDeliveredTree } from "@bathysphere/renderer/headless";
 import { HOST_SETTING_KEYS, OP_ACCESS, settingRequiresTrusted } from "../../src/api/access.js";
-import { PUSHES } from "../../src/api/protocol.js";
+import { PUSHES, WS_PATH, WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX } from "../../src/api/protocol.js";
 import { PERMISSION_WORDS } from "../../src/model/labels.js";
 import { DIST, RENDERER, REPO, WEB } from "../paths.js";
 import { mediaTree, NEWS_DOC } from "../fake-hostd/fixtures.js";
@@ -71,6 +72,11 @@ describe("access table matches bathys-proto", () => {
   test("push names", () => {
     const block = API_RS.slice(API_RS.indexOf("pub mod push_names"), API_RS.indexOf("pub const ALL", API_RS.indexOf("pub mod push_names")));
     assert.deepEqual([...PUSHES], [...block.matchAll(/pub const [A-Z_]+: &str = "([^"]+)";/g)].map((m) => m[1]!));
+  });
+
+  test("the WebSocket path and subprotocol names are bathys-proto's (proto-tables.json `webSocket`)", () => {
+    const tables = JSON.parse(readFileSync(join(REPO, "schemas/gen/proto-tables.json"), "utf8")) as { webSocket: Record<string, string> };
+    assert.deepEqual({ path: WS_PATH, protocol: WS_PROTOCOL, tokenProtocolPrefix: WS_TOKEN_PROTOCOL_PREFIX }, tables.webSocket);
   });
 });
 

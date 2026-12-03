@@ -866,22 +866,26 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
   + seccomp) is allowed: `Full` with `landlock_abi: None` is legal and health shows "reduced isolation (no
   Landlock)". If neither bwrap nor Landlock works, hostd refuses to start sandboxes (fail closed). No setting
   overrides this.
-- Each sandbox runs in its own `systemd-run --user --scope` with `MemoryMax` = `memory_limit_mb` + 64M (plugins
-  128M, media worker 256M), `MemorySwapMax=0`, `CPUQuota=50%`, `CPUWeight=20` and `IOWeight=20`. If the user
-  manager refuses, the sandbox still starts, `cgroup` is false and health shows "no cgroup limits"; hostd then
-  measures the sandbox's CPU time itself (`/proc/<pid>/stat`) and stops one that used more than 5 s of CPU in
-  the last 10 s, the quota's share (a crash). Hitting
-  `MemoryMax` kills the sandbox, which counts as a crash. Kit v1 checks these limits on each device (§10.1).
+- Each sandbox runs in its own `systemd-run --user --scope` with `MemoryMax` = `memory_limit_mb` + 64M
+  (plugins 128M, media worker 256M), `MemorySwapMax=0`, `CPUQuota=50%`, `CPUWeight=20` and `IOWeight=20`. If
+  the user manager refuses, the sandbox still starts, `cgroup` is false and health shows "no cgroup limits";
+  hostd then bounds a plugin sandbox's CPU use itself: every second it reads the CPU time of the sandbox's
+  processes (`/proc/<pid>/stat`, the launched process and its descendants) and ends one that used more than
+  the quota's share (50% of one core) over the last 30 s, a crash (§4) whose end reason says so. The media
+  worker has no such guard yet. Hitting `MemoryMax` kills the sandbox, which counts as a crash. Kit v1 checks
+  these limits on each device (§10.1).
 - The exec's first stderr line is `BATHYS-ISOLATION {"bwrap":..,"landlock_abi":..,"seccomp":..}`; hostd adds
   `cgroup` and `reason` and shows the `IsolationReport` in health.
-- **Media worker**: hostd decodes and re-encodes every plugin-supplied raster image (§6.4: remote, `asset:` and
-  `data:` sources, icons, artwork) in a sandbox of the same kind running `media.wasm`. Input: bytes hostd fetched
-  or read (≤ 10 MiB), type sniffed from the bytes (PNG, JPEG, WebP, AVIF, GIF; anything else is refused). Output: PNG
-  when the source has alpha or hostd asked for PNG, else WebP (lossy, quality 90); first frame only; at most
-  4096×4096 (larger sources are refused); all metadata stripped (EXIF, XMP, ICC after conversion to sRGB, text
-  chunks). Each image is decoded in a fresh wasm instance (new Store and linear memory from the precompiled
-  module); no state survives between images. Each image gets at most 2 s of CPU time on the wasm thread (and
-  10 s wall); a trap or timeout means the renderer draws the placeholder.
+- **Media worker**: hostd decodes and re-encodes every plugin-supplied raster image (§6.4: remote, `asset:`
+  and `data:` sources, icons, artwork) in a sandbox of the same kind running `media.wasm`. Input: bytes hostd
+  fetched or read (≤ 10 MiB), type sniffed from the bytes (PNG, JPEG, WebP, AVIF, GIF; anything else is
+  refused). Output: PNG when the source has alpha or hostd asked for PNG, else WebP (lossy, quality 90); first
+  frame only; at most 4096×4096 (larger sources are refused); all metadata stripped (EXIF, XMP, ICC after
+  conversion to sRGB, text chunks). Each image is decoded in a fresh wasm instance (new Store and linear
+  memory from the precompiled module); no state survives between images. Each image gets at most 2 s of CPU
+  time on the wasm thread and at most 10 s of wall time, counted from the end of its frame; a trap or timeout
+  means the renderer draws the placeholder. hostd waits up to 15 s from sending a frame before it treats the
+  worker as wedged (killed, counted as a crash).
 - Media framing (not the §5.2 protocol): hostd writes frames to the worker's stdin. A frame is a u8 request
   (0 = PNG if alpha else WebP, 1 = PNG), a u32 LE length, then that many bytes (one image, ≤ 10 MiB).
   bathys-sandbox in media mode runs each frame in a fresh instance of media.wasm, which writes one result: u8
@@ -934,17 +938,22 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     package carries, inside the same sandbox, which is the boundary.
 
 `bathys-sandbox` (bin) runs `/app/runtime.wasm` in wasmtime with WASI preview1: stdin/stdout/stderr inherited
-(pipes to hostd), preopened dir `/plugin` read-only, no env, no args except `--plugin-dir /plugin`, no sockets, no
-clocks beyond monotonic/realtime, linear memory capped (`StoreLimits`), stack/epoch limits: a watchdog increments
-the epoch every 10 ms and the store traps if wasm runs more than 2 s of CPU time on its thread (or 10 s wall)
-without blocking on stdin (runaway loop). Optional `--cache <dir>` for precompiled modules (outside the sandbox
-only; inside, no cache).
+(pipes to hostd), preopened dir `/plugin` read-only, no env, no args except `--plugin-dir /plugin`, no
+sockets, no clocks beyond monotonic/realtime, linear memory capped (`StoreLimits`), stack/epoch limits: a
+watchdog increments the epoch every 10 ms while wasm runs. A busy period starts when the module is handed the
+end of a host line (or end of input). The store traps (runaway loop) once the period has used 2 s of CPU time
+on the thread that runs wasm (its `pthread_getcpuclockid` clock), or has lasted 10 s of wall time whatever CPU
+time it used (time blocked writing stdout/stderr does not count). Time the sandbox spends throttled by its
+scope's `CPUQuota` or preempted does not count against the 2 s. If that clock cannot be read, the 2 s count
+wall time instead (stricter). Optional `--cache <dir>` for precompiled modules (outside the sandbox only;
+inside, no cache).
 
 Exit status and stderr: 0 after `shutdown` or end of input; 64 usage, or a selftest without a valid token; 70 a
 trap (stderr `BATHYS-TRAP <kind> <message>`); 71 isolation could not be applied (first line
 `BATHYS-ISOLATION-FAILED <reason>`); 72 the module could not be loaded; 73 another sandbox failure (`BATHYS-ERROR
 <kind> <message>`); any other code is the runtime's (§5.2). Under bwrap, an exit code n of 129–192 is signal n −
-128. `SIGSYS` is a seccomp kill or an `abort()`, `SIGKILL` a kill or the scope's OOM killer.
+128. `SIGSYS` is a seccomp kill or an `abort()` (hostd shows "SIGSYS (seccomp violation or abort)"), `SIGKILL`
+     a kill or the scope's OOM killer.
 
 ### 5.2 Runtime protocol (stdio, newline-delimited JSON, UTF-8, one object per line, max 1 MiB per line)
 
@@ -980,28 +989,33 @@ Runtime → host:
 {"t":"log","level":"debug|info|warn|error","msg":"..."}
 ```
 `locale` is a BCP 47 tag: Steam's client language mapped to BCP 47 when known, else from `LANG`, else `en`.
-`steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it is
-left out when unknown. `memoryLimitMb` (16–4096; hostd always sends it, absent means 64) is the sandbox's
-linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. Message ids are integers
-0..2^53−1, unique per direction while pending. A line nests at most 128 arrays and objects, envelope included;
-deeper is a protocol violation either way. The runtime refuses to send one: a `call` rejects with `EINVAL`, a
-`reply` becomes `EPLUGIN` and a `tree` is dropped with a log line (`JSON.parse` inside a plugin may still nest
-1,000). `timer.set` `ms` is 0–2^31−1, with at most 1,000 active timers per plugin; a 1,001st throws a `RangeError`
-with code `EQUOTA` and sends no `timer.set`. `log`: hostd keeps at most 50 lines per second per
+`steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it
+is left out when unknown. `memoryLimitMb` (16–4096; hostd always sends it, absent means 64) is the sandbox's
+linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. Buffers the runtime builds
+outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, including
+the URL parser's own) count against the sandbox's linear memory. When one cannot be allocated, the runtime
+ends with its out-of-memory exit (5, `BATHYS-CRASH oom`), not a trap. Message ids are integers 0..2^53−1,
+unique per direction while pending. A line nests at most 128 arrays and objects, envelope included; deeper is
+a protocol violation either way. The runtime refuses to send one: a `call` rejects with `EINVAL` and nothing
+is sent, a `reply` becomes an `EPLUGIN` error reply, and a `tree` is dropped with a log line (`pushTree`
+throws a `RangeError` with `code` `EINVAL`, as for a line over 1 MiB). A host line deeper than 128 levels
+settles the call it answers with `EINVAL`, is answered with `EINVAL` when it is an invoke, ends the runtime
+when it is `init` (exit 3), and is otherwise logged and ignored. `JSON.parse` inside a plugin may still nest
+1,000. `timer.set` `ms` is 0–2^31−1, with at most 1,000 active timers per plugin; a 1,001st throws a
+`RangeError` with code `EQUOTA` and sends no `timer.set`. `log`: hostd keeps at most 50 lines per second per
 plugin (`console.*` included), drops the rest and records one "n lines dropped" line once that second is over;
-`msg` is cut to 4 KiB; each
-plugin's log file is capped at 1 MiB with one rotation (≤ 2 MiB per plugin). `tree`: hostd forwards at most 10
-trees/s per surface instance to Home, the overlay and web clients, and at most 4/s to shim-l3; a newer tree
-replaces one still queued (latest wins), and dropped pushes are not errors.
-Before `ready` (sent once `main.js` has evaluated, top-level `await` included) the runtime handles `result` and
-`timer` lines and keeps up to 64 invokes (4 MiB) in order, answering any more with `EINTERNAL`; calls it makes
-meanwhile go out at once, so hostd answers calls from the first line on. `layers` is fixed for the run: a layer is
-true when the plugin declares it, it is switched on and its health is ok or degraded at start. `timer.set` arms
-a host-side one-shot timer (re-arms an armed id) that hostd answers with `timer`; `setInterval` re-arms after
-each callback. The runtime exits 0 after `shutdown` or end of input, else 2 usage, 3 bad `init`, 4 `main.js`
-failed to load (missing, a syntax error, an `import`, or it threw while evaluating), 5 out of memory, 6 internal
-error; before a non-zero exit it writes a final `error` `log` line and the stderr line `BATHYS-CRASH <kind>
-<message>` (`protocol`, `load`, `oom` or `internal`).
+`msg` is cut to 4 KiB; each plugin's log file is capped at 1 MiB with one rotation (≤ 2 MiB per plugin).
+`tree`: hostd forwards at most 10 trees/s per surface instance to Home, the overlay and web clients, and at
+most 4/s to shim-l3; a newer tree replaces one still queued (latest wins), and dropped pushes are not errors.
+Before `ready` (sent once `main.js` has evaluated, top-level `await` included) the runtime handles `result`
+and `timer` lines and keeps up to 64 invokes (4 MiB) in order, answering any more with `EINTERNAL`; calls it
+makes meanwhile go out at once, so hostd answers calls from the first line on. `layers` is fixed for the run:
+a layer is true when the plugin declares it, it is switched on and its health is ok or degraded at start.
+`timer.set` arms a host-side one-shot timer (re-arms an armed id) that hostd answers with `timer`;
+`setInterval` re-arms after each callback. The runtime exits 0 after `shutdown` or end of input, else 2 usage,
+3 bad `init`, 4 `main.js` failed to load (missing, a syntax error, an `import`, or it threw while evaluating),
+5 out of memory, 6 internal error; before a non-zero exit it writes a final `error` `log` line and the stderr
+line `BATHYS-CRASH <kind> <message>` (`protocol`, `load`, `oom` or `internal`).
 
 Error codes: `EPERM` (permission not granted / layer not declared), `EINVAL`, `ENOTSUP` (not available on this device),
 `ERATE`, `EQUOTA`, `ENET`, `ETIMEDOUT`, `EINTERNAL`, `EPLUGIN` (plugin threw), `ENOENT` (not found), `EBUSY` (busy or refused for now).
@@ -1202,8 +1216,8 @@ Per method:
   over 512 KiB → `EQUOTA`; returns the first min(size, `maxBytes`) bytes (`maxBytes` 1..524,288, default the
   whole file). `stat` also works on a declared directory.
 - `toasts.show`: `title` 1–64 chars, `body` ≤ 300 chars, `durationMs` 1,000–10,000 (default 4,000). Renderers
-  draw every toast with the plugin's name and icon for `durationMs`, which hostd passes in the toast push and
-  renderers clamp to 1,000–10,000.
+  draw every toast with the plugin's name and icon for `durationMs`, which hostd passes in the toast push; a
+  renderer clamps a value outside 1,000–10,000 instead of dropping the toast.
 - `net.fetch`: §5.4. `headers` in the result: lowercase names → string values, repeated headers joined with
   `", "`, `set-cookie` removed. `bodyEncoding`: `utf8` when the body is valid UTF-8, else `base64`. `saved`:
   `{path, size}` when `saveTo` was given (then `body` is `""`).
@@ -1271,8 +1285,10 @@ Per method:
   `os` from os-release (`id` = ID, `name` = NAME, `version` = VERSION_ID or BUILD_ID, `""` if neither);
   `kernel` is the release string; `bootId` the first 32 hex of HMAC-SHA256(key = the boot UUID, message = the
   plugin id), so it changes every boot and differs between plugins; `battery` `null` when there is none, else
-  `percent` integer 0–100, `charging` (status Charging), `ac` (external power online); `steamos` is true when
-  os-release ID is `steamos`.
+  `percent` integer 0–100, `charging` (status Charging), `ac` (true when a `Mains` or `USB*` power_supply
+  entry whose `scope` is not `Device` reports `online` 1; with no such entry, when the system battery's
+  `status` is not `Discharging`; with neither an adapter entry nor a battery, the device is on mains);
+  `steamos` is true when os-release ID is `steamos`.
 - `system.sensors.read`: `cpuTempC` number (CPU package); `gpu` `{busyPct?, curMhz?, actMhz?, reasons?:
   [string]}`; `throttle` `{cpuMs?}` (cumulative package throttle time, the sum of
   `thermal_throttle/package_throttle_total_time_ms` over CPUs); `fanRpm` integer; `battery` `{drawW?,
@@ -1325,14 +1341,15 @@ Per method:
   after a provider revert.
 - `system.profiles.set`: `rules` has 0–64 entries `{id, when:{app?, power?, batteryBelow?}, set}`; `id`
   `^[a-z0-9][a-z0-9-]{0,47}$`, unique; `app` an appid; `power` `"ac"` or `"battery"`; `batteryBelow` 5..50; no
-  two rules share a `when`; `set` has at least one of `boost`, `energy`, `epp`, `cpuLimits`, `socBalance`,
-  `gpuRange`, `fan`, `chargeBehaviour` (`boost`, `cpuLimits`, `socBalance` and `gpuRange` shaped as the params
-  of their set methods, `epp` as the `byType` map, `energy`, `fan` and `chargeBehaviour` as the bare value
-  string), each needing its knob's permission (`EPERM`). Values are validated (`EINVAL`) and leases taken
-  (`EBUSY`) at set time; confirms needed by a rule's values are asked then. Rules are applied by §11.8; refusals
-  at apply time are listed in `active.failed`, never clamped. `get` returns the stored
-  `rules` and `active.rule`, the id of the rule that won last. `clear` removes the rules and releases every knob
-  they held. At most 64 KiB as compact JSON (`EQUOTA`).
+  two rules share a `when`; a rule whose `set.cpuLimits` has `minPerfPct` must have `when.power` `"ac"` (else
+  `EINVAL`, whatever the power source is now); `set` has at least one of `boost`, `energy`, `epp`,
+  `cpuLimits`, `socBalance`, `gpuRange`, `fan`, `chargeBehaviour` (`boost`, `cpuLimits`, `socBalance` and
+  `gpuRange` shaped as the params of their set methods, `epp` as the `byType` map, `energy`, `fan` and
+  `chargeBehaviour` as the bare value string), each needing its knob's permission (`EPERM`). Values are
+  validated (`EINVAL`) and leases taken (`EBUSY`) at set time; confirms needed by a rule's values are asked
+  then. Rules are applied by §11.8; refusals at apply time are listed in `active.failed`, never clamped. `get`
+  returns the stored `rules` and `active.rule`, the id of the rule that won last. `clear` removes the rules
+  and releases every knob they held. At most 64 KiB as compact JSON (`EQUOTA`).
 - `system.hardware.get`: `knob` ∈ `tdp`, `gpu`, `gpuPowerProfile`, `profile`, `cpuBoost`, `chargeLimit`,
   `governor`, `energy`, `boost`, `epp`, `cpuLimits`, `socBalance`, `gpuRange`, `fan`, `chargeBehaviour`,
   `packagePower`; `backend` ∈ `steamos-manager`, `steamos-manager-remote:<bus name>`, `ppd`, `tuned-ppd`,
@@ -1368,7 +1385,8 @@ Per method:
   (ActiveState), `file` (UnitFileState, `""` when none), as systemd reports them over the session bus.
 - `clipboard.write`: text ≤ 64 KiB into the session clipboard. Allowed only within 2 s of a user activation of
   this plugin, one write per activation (else `EPERM`). It is refused (`EPERM`) for 60 s after a host Copy
-  button (instructions card or `code`) was used.
+  button (instructions card or `code`) was used, which renderers report with `copy.done {plugin}` (§8.2; the
+  shim op of the same name on L3, §7.1).
 - `steam.call`: `method` must be on the plugin-callable allowlist and the plugin must hold the entry's
   `permission` (else `EPERM`), and it must be in the contract of the running build (else `ENOTSUP`); `args` ≤ 16
   JSON values (default `[]`), count checked against the contract arity (`EINVAL`); 5 s timeout (`ETIMEDOUT`);
@@ -1781,10 +1799,11 @@ Fetching:
   `blob:` URL revoked on unmount.
 - hostd serves a media URL only while it appears in a tree (or a richText document) of that plugin that is
   currently delivered to some renderer, and only if its host is on the plugin's `media.images` list (directly
-  or as a group member) and, for a hostname that is also a `when` network entry, only while that toggle is true
-  (a toggle with no stored value has its default); a `data-sha256:` reference only while that data URL is in
-  such a tree. Otherwise it answers 404 and the renderer draws the placeholder. The rule is checked again for
-  every redirect hop and before a cached image is served, so turning the toggle off stops cached images too.
+  or as a group member) and, for a hostname that is also a `when` network entry, only while that toggle is
+  true (a toggle with no stored value has its default); a `data-sha256:` reference only while that data URL is
+  in such a tree. Otherwise it answers 404 and the renderer draws the placeholder. The rule is checked again
+  for every redirect hop and before a cached image is served, so turning the toggle off stops cached images
+  too. Renderers fetch a plugin's refused images again after one of its settings changes.
 - A remote URL whose host is not allowed does not invalidate the tree: the renderer draws the placeholder (a
   neutral box with the `alt` text) and nothing is fetched. A failed fetch or decode draws the same placeholder.
 
@@ -2244,24 +2263,26 @@ Result shapes:
   `{landlockAbi: int|null, lsm: [string], userns: bool}`; `steam` `{running, build?, uptimeS?}` (`build` the
   CLSTAMP string); `gamescope` `{present, actionBinding}`; `hardware` `{steamosManager: "present"|"absent",
   interfaces: [{name, backend: "local"|"remote", owner?}], ppd: "present"|"absent"|"unauthorized", provider:
-  {busName, name, version, api, device, state, grants: "ok"|"partial"|"missing"}|null, daemons: [{name, present,
-  authenticated}], knobs: [{knob, backend, owner, lease?, coWriters: [string], overridden, lastReadBack?:
-  "ok"|"mismatch"}], warnings?: [string]}` (`warnings` at most 8 of at most 300 chars, absent when none, Home
-  lists them; `busName` the provider's unique bus name; `owner` in `interfaces` the relaying remote's bus name,
-  `steamos-manager-remote:unknown.remote` for an unnamed remote; provider `state` and the knob
-  fields as `system.hardware.get`, §5.3, with `owner` the owning bus name and `lease` the holder's plugin id);
-  `debugFlag` `{present, owner: "bathysphere"|"decky"|"user"|"none"}`; `cdp` `{bind:
-  "loopback"|"any"|"foreign"|"closed"|"unknown", originCheck: bool|null, otherClients: [string], dropped: int}`
-  (`otherClients` from a host table of known CDP users detected by unit or process, e.g. `decky`);
-  `restartTracker` `{lines: int}`; `web` `{bound}`; `l3` `{dataPack: string|null, packSource?:
+  {busName, name, version, api, device, state, grants: "ok"|"partial"|"missing"}|null, daemons: [{name,
+  present, authenticated}], knobs: [{knob, backend, owner, lease?, coWriters: [string], overridden,
+  lastReadBack?: "ok"|"mismatch"}], warnings?: [string]}` (`warnings` the hardware probes' findings, such as a
+  backend that did not answer, the provider's identity problems, provider ranges wider than hostd's device
+  table, or seat0's active session not being this user's; at most 8 of at most 300 chars, absent when none,
+  Home lists them, and they do not change `layers.l0`; `busName` the provider's unique bus name; `owner` in
+  `interfaces` the relaying remote's bus name, `steamos-manager-remote:unknown.remote` for an unnamed remote;
+  provider `state` and the knob fields as `system.hardware.get`, §5.3, with `owner` the owning bus name and
+  `lease` the holder's plugin id); `debugFlag` `{present, owner: "bathysphere"|"decky"|"user"|"none"}`; `cdp`
+  `{bind: "loopback"|"any"|"foreign"|"closed"|"unknown", originCheck: bool|null, otherClients: [string],
+  dropped: int}` (`otherClients` from a host table of known CDP users detected by unit or process, e.g.
+  `decky`); `restartTracker` `{lines: int}`; `web` `{bound}`; `l3` `{dataPack: string|null, packSource?:
   "release"|"developer", bundler?, points: [{point, ok, reason?}]}` (`dataPack` `<id>@<version>` of the anchor
-  pack shim-l3 took, §7.1); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent when
-  there is none; `media` `{state: "idle"|"running"|"unavailable", reason?, images, errors, timeouts}`: `idle`
-  before the first image and after the worker's idle stop, `running` while the media worker runs,
-  `unavailable` with `reason` when no worker is configured, it cannot be set up, or it is paused after repeated
-  crashes; `images` re-encoded images, `errors` refused or failed re-encodings (an input over 10 MiB included),
-  `timeouts` re-encodings that ran out of time, all since hostd started (cache hits are not counted). A change
-  of `focusAppid` or of `media.state` sends `health.changed`.
+  pack shim-l3 took, §7.1); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent
+  when there is none; `media` `{state: "idle"|"running"|"unavailable", reason?, images, errors, timeouts}`:
+  `idle` before the first image and after the worker's idle stop, `running` while the media worker runs,
+  `unavailable` with `reason` when no worker is configured, it cannot be set up, or it is paused after
+  repeated crashes; `images` re-encoded images, `errors` refused or failed re-encodings (an input over 10 MiB
+  included), `timeouts` re-encodings that ran out of time, all since hostd started (cache hits are not
+  counted). A change of `focusAppid` or of `media.state` sends `health.changed`.
 - `plugins.list` entry: `state` `"running"|"stopped"|"crashed"|"suspended"|"revoked"`; `robustness`
   `"outsideSteam"|"stableApi"|"mayPause"`; `source` `"catalog"|"file"`; `contributes` the manifest's
   (instructions included, each step with hostd's `runsCode` flag); `permissions` and `granted` name lists;
@@ -2383,15 +2404,18 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   depend on it.
 - Screens: plugin list (robustness label and live status), plugin page (its panels; game-page sections for the
   ctx appid, else a game picker; quick access tabs; commands; settings form generated from `settings`; its
-  Run-this-yourself cards; re-enabling `steam.call` after a crash-breaker trip), store (only when `catalogUrl` is
-  set), updates, host settings (layers with the debug-port notice and its warnings; web UI; remote pairing with
-  the certificate fingerprint; developer mode; Restart Steam under the §4 rule; "Restart Bathysphere in safe
-  mode"), Hardware (Phase H: the §4 knob table with Release, Take control, Move lease and Reset confirm, the
-  provider's state and removal card), health, consent prompts, host dialogs (hardware confirms included) and
-  modals, and the tester screens (`--tester`, §10.1: the device checks, and a Key test screen that lists every
-  key and button press and release Home receives while it is the focused app and shows the key to bind for the
-  chord checks). Draws UI
-  trees with the §6 rules; media in reduced form (§6.5).
+  Run-this-yourself cards; "Re-enable Steam functions" after a crash-breaker trip, §4), store (only when
+  `catalogUrl` is set), updates, host settings (layers with the debug-port notice and its warnings; web UI;
+  remote pairing with the certificate fingerprint; developer mode; Restart Steam under the §4 rule; "Restart
+  Bathysphere in safe mode"), Hardware (Phase H: the §4 knob table with Release, Take control, Move lease and
+  Reset confirm, the provider's state and removal card), health (with `health.hardware.warnings` and
+  `health.media`), consent prompts, host dialogs (hardware confirms included) and modals, and the tester
+  screens (`--tester`, §10.1: the device checks, and a Key test screen for the kits' key-echo checks: it lists
+  every key press and release Home receives while it is the focused app (by X keysym; a held key's autorepeat
+  is not listed as presses) and every gamepad button press and release read from the pad (also while the
+  overlay is shown), with counters and a count of presses of the chord's key, and shows the key to bind
+  (`overlay.chord`, else the §8.4 first-run binding Ctrl+Shift+XF86Launch9); B leaves it). Draws UI trees with
+  the §6 rules; media in reduced form (§6.5).
 - Run-this-yourself card: the instruction title; a red "Administrator command" banner when `admin`; each shown
   step's text, its command in a code block with a Copy button (and a second red "Downloads or runs code" banner
   when hostd flagged it, §3.2), its URL with a QR code, and its sha256; the fixed footer "Bathysphere never runs
@@ -2516,38 +2540,42 @@ Phase D (RULES.md rules 7 and 8):
   and parameters it uses and why it needs root (§12).
 
 ### 9.4 Goal-1 distribution
-Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets `developerMode`,
-then `bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere ships as a GitHub
-pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's install-helper.sh and
-uninstall-helper.sh, bin/, share/, LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as
-GPL-2.0-or-later requires) and `SHA256SUMS`. Testers compare the checksum with a value sent over a separate
-channel. The root helper (§12) is optional and installed apart, once, with root: `sudo bash install-helper.sh` from
-the release folder writes the §2 helper paths and enables its socket, and `sudo bash uninstall-helper.sh` removes
-them with every approval (`uninstall.sh` says so while the helper is installed); without it root actions answer
-`ENOTSUP`. `install.sh` never uses sudo, writes only under `$HOME` and `$XDG_RUNTIME_DIR`, and records every path
-in the install manifest (§2) before creating it; when the release folder holds `SOURCE-NOTE` (a test build from a
-dirty tree), it shows its first line, without control characters, before it installs anything. hostd appends to the
-install manifest every path it creates outside its data, state, cache and run dirs (the debug flag while
-`debugFlag.owner` is `bathysphere`), and the Home shortcut entry (`{shortcut: <appid>}`) when Home reports its
-appid in `hello`. `bathys home add` and `bathys home remove` record, before they write, what the write creates in a
-Steam folder that no entry records yet: a missing `userdata/`, `userdata/<account>/` or `config/` as `{dir}`; a
-missing `shortcuts.vdf` as `{file, removeIf: "empty-steam-shortcuts"}`; and the §8.3 backup as `{file, removeIf:
-"unchanged", sha256}` (dropped again when the write made none). `bathys home add` also records `{shortcut:
-<appid>}`, and `bathys home remove` removes it. Paths are recorded as `install.sh` writes them (the Steam root
-through `$HOME` as given); a path recorded in another spelling counts as recorded. `install.sh` records
-`shortcuts.vdf` and a missing `config/` of each account in advance, while hostd is still stopped, then starts hostd
-and runs `bathys home add`. Only the temporary files of an interrupted write (`.shortcuts.vdf.bathys-tmp-*`) cannot
-be named in advance: uninstall removes them, and verify-clean reports them. `uninstall.sh` removes recorded files
-(one with `removeIf` only while its rule holds), then recorded directories only if they are empty (`rmdir`); it
-never follows symlinks, never recurses into a directory it did not create, and refuses entries outside `$HOME` and
-`$XDG_RUNTIME_DIR`, except the debug flag in a Steam root that a home Steam path leads to (for example
-`~/.local/share/Steam` linked to an SD card, where hostd records the flag at the resolved path; `bathys doctor`'s
-install check accepts that entry too). It also removes `$XDG_DATA_HOME/bathysphere`, `$XDG_STATE_HOME/bathysphere`
-and `$XDG_CACHE_HOME/bathysphere` (recursively, without following symlinks; kept with `--keep-data`), the debug
-flag when Bathysphere created it, and the Home shortcut while Steam is stopped; if Steam is running it prints how
-to remove the shortcut and exits 2. It never removes `~/bathysphere-reports/`. `bathys-verify-clean` checks the
-same list, the debug flag included, and reports kept data separately. The TUF catalog (§9.1–§9.3) is still built
-and tested in CI but is not required for goal 1.
+Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets
+`developerMode`, then `bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere
+ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's
+install-helper.sh and uninstall-helper.sh, bin/, share/, LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact
+source, as GPL-2.0-or-later requires) and `SHA256SUMS`. Testers compare the checksum with a value sent over a
+separate channel. The musl binaries (`bathys`, `bathys-hostd`, `bathys-sandbox`) are linked without symbol
+tables; runtime.wasm and media.wasm keep their wasm name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`,
+so a clean build downloads nothing. The root helper (§12) is optional and installed apart, once, with root:
+`sudo bash install-helper.sh` from the release folder writes the §2 helper paths and enables its socket, and
+`sudo bash uninstall-helper.sh` removes them with every approval (`uninstall.sh` says so while the helper is
+installed); without it root actions answer `ENOTSUP`. `install.sh` never uses sudo, writes only under `$HOME`
+and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating it; when the
+release folder holds `SOURCE-NOTE` (a test build from a dirty tree), it shows its first line, without control
+characters, before it installs anything. hostd appends to the install manifest every path it creates outside
+its data, state, cache and run dirs (the debug flag while `debugFlag.owner` is `bathysphere`), and the Home
+shortcut entry (`{shortcut: <appid>}`) when Home reports its appid in `hello`. `bathys home add` and `bathys
+home remove` record, before they write, what the write creates in a Steam folder that no entry records yet: a
+missing `userdata/`, `userdata/<account>/` or `config/` as `{dir}`; a missing `shortcuts.vdf` as `{file,
+removeIf: "empty-steam-shortcuts"}`; and the §8.3 backup as `{file, removeIf: "unchanged", sha256}` (dropped
+again when the write made none). `bathys home add` also records `{shortcut: <appid>}`, and `bathys home
+remove` removes it. Paths are recorded as `install.sh` writes them (the Steam root through `$HOME` as given);
+a path recorded in another spelling counts as recorded. `install.sh` records `shortcuts.vdf` and a missing
+`config/` of each account in advance, while hostd is still stopped, then starts hostd and runs `bathys home
+add`. Only the temporary files of an interrupted write (`.shortcuts.vdf.bathys-tmp-*`) cannot be named in
+advance: uninstall removes them, and verify-clean reports them. `uninstall.sh` removes recorded files (one
+with `removeIf` only while its rule holds), then recorded directories only if they are empty (`rmdir`); it
+never follows symlinks, never recurses into a directory it did not create, and refuses entries outside `$HOME`
+and `$XDG_RUNTIME_DIR`, except the debug flag in a Steam root that a home Steam path leads to (for example
+`~/.local/share/Steam` linked to an SD card, where hostd records the flag at the resolved path; `bathys
+doctor`'s install check accepts that entry too). It also removes `$XDG_DATA_HOME/bathysphere`,
+`$XDG_STATE_HOME/bathysphere` and `$XDG_CACHE_HOME/bathysphere` (recursively, without following symlinks; kept
+with `--keep-data`), the debug flag when Bathysphere created it, and the Home shortcut while Steam is stopped;
+if Steam is running it prints how to remove the shortcut and exits 2. It never removes
+`~/bathysphere-reports/`. `bathys-verify-clean` checks the same list, the debug flag included, and reports
+kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested in CI but is not required for goal
+1.
 
 ## 10. Testing
 - Rust: `cargo test --workspace`, after building runtime.wasm and media.wasm (the bathys-sandbox tests fail
@@ -2563,7 +2591,14 @@ and tested in CI but is not required for goal 1.
   including the y/N and `--steps` prompts of `bathys doctor` on a pseudo-terminal. The CLI's Steam detection
   reads a fake proc tree in tests (`BATHYS_TEST_PROC_ROOT`), so no test starts a process other programs could
   take for Steam. `installer/test/run.sh` runs every installer case under bash and dash.
-- Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools`.
+- Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools`. `.github/workflows/ci.yml`
+  runs on every pull request: npm ci and build, the two wasm modules, `cargo fmt --check`, `cargo clippy
+  --workspace --all-targets -D warnings`, `cargo test --workspace`, `npm test --workspaces`, `node
+  examples/scripts/check.mjs`, `python3 -m pytest tools`, and the tests of the two separate Cargo workspaces
+  (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium tests fail instead of skipping
+  (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and so do the sandbox tests when bwrap, Landlock or strace cannot run
+  (`BATHYS_TEST_REQUIRE_SANDBOX=1`); the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
+  libxkbcommon-x11.
 - End-to-end (`tests/e2e/`): build runtime.wasm, start hostd with `BATHYS_HOME=tmp`, create a local TUF catalog with
   `bathys-catalog`, install an example plugin from it and one as a developer-mode local package, open its panel over the API,
   click, see the tree change; run the web UI in headless Chromium; run Home and the overlay under Xvfb and screenshot; inject
@@ -2591,9 +2626,10 @@ and tested in CI but is not required for goal 1.
   an idle and a busy plugin against `MemoryMax`; media.wasm framing tests in `crates/bathys-media`.
 - Steam restart rule test against a fake tracker file, a fake `steam-launcher.service`, a fake Steam uptime and a fake
   running game; crash-breaker and safe-mode tests against a fake target that reloads after injection.
-- richText: the sanitiser and every renderer against `schemas/fixtures/richtext/` (`doc` shapes validated with
-  `schemas/richtext-doc.schema.json`); media.wasm fuzzed with malformed images (no trap escapes the sandbox, 2 s bound
-  holds, no state crosses images).
+- richText and delivered trees: the sanitiser and every renderer against `schemas/fixtures/richtext/` (`doc`
+  shapes validated with `schemas/richtext-doc.schema.json`), and `validate_delivered` and every renderer
+  against `schemas/fixtures/ui-trees/delivered/` and `delivered-invalid/` (§6.4); media.wasm fuzzed with
+  malformed images (no trap escapes the sandbox, 2 s bound holds, no state crosses images).
 - Device tests: the checklist (`schemas/tester-checklist.schema.json`, `bathys-tester-checklist/1`) is the source of truth. CI
   validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake.
 
@@ -2723,12 +2759,13 @@ hostd re-resolves backends at start, on every `NameOwnerChanged` of a backend na
 introspects and never caches values. An absent backend → `ENOTSUP` with a health reason ("provider not installed",
 "power-profiles-daemon owns EPP", "kernel 7.4 needed", "unrecognised provider"). A knob steamos-manager serves locally is
 never routed to a provider. hostd's calls:
-- steamos-manager, session bus, `/com/steampowered/SteamOSManager1`: get and set `TdpLimit1.TdpLimit` (`TdpLimitMin` and
-  `TdpLimitMax` read), `GpuPerformanceLevel1.GpuPerformanceLevel` then `ManualGpuClock`, `GpuPowerProfile1.GpuPowerProfile`,
-  `PerformanceProfile1.PerformanceProfile`, `BatteryChargeLimit1.MaxChargeLevel` (−1 only on a Steam Deck),
-  `CpuBoost1.CpuBoostState`, `CpuScaling1.CpuScalingGovernor`, `FanControl1.FanControlState`; read only
-  `RemoteInterface1.RemoteInterfaces` and `Manager2.DeviceModel`. Its setters return before they write, so hostd polls
-  the property for up to 1 s and never retries in a loop.
+- steamos-manager, session bus, `/com/steampowered/SteamOSManager1`: get and set `TdpLimit1.TdpLimit`
+  (`TdpLimitMin` and `TdpLimitMax` read), `GpuPerformanceLevel1.GpuPerformanceLevel` then `ManualGpuClock`,
+  `GpuPowerProfile1.GpuPowerProfile`, `PerformanceProfile1.PerformanceProfile`,
+  `BatteryChargeLimit1.MaxChargeLevel` (−1 only on a Steam Deck), `CpuBoost1.CpuBoostState`,
+  `CpuScaling1.CpuScalingGovernor`, `FanControl1.FanControlState` (whose default mode is `os`); read only
+  `RemoteInterface1.RemoteInterfaces` and `Manager2.DeviceModel`. Its setters return before they write, so
+  hostd polls the property for up to 1 s and never retries in a loop.
 - power-profiles-daemon or tuned-ppd, system bus, `org.freedesktop.UPower.PowerProfiles`: read `ActiveProfile`,
   `Profiles`, `PerformanceDegraded` and `ActiveProfileHolds`; `HoldProfile(s profile, s reason, s application_id) → u`
   and `ReleaseProfile(u)`. Holds end when hostd's bus name vanishes. hostd never sets `ActiveProfile` for a plugin.
@@ -2736,10 +2773,13 @@ never routed to a provider. hostd's calls:
 - the Hw1 provider: §11.5.
 
 hostd calls no other hardware or privileged interface: never steamos-manager's system-bus API, `Storage1`,
-`FactoryReset1`, `UpdateBios1`, `UpdateDock1`, `SessionManagement1` or `Wifi*`, never PowerStation, hhd, asusd, LACT,
-scx_loader, intel_lpmd, PackageKit or the systemd system manager; it never writes sysfs and never proxies D-Bus or
-sysfs generically. Co-writers come from the §5.3 conflict table; health reports PowerStation and hhd as daemons that
-accept unauthenticated writes.
+`FactoryReset1`, `UpdateBios1`, `UpdateDock1`, `SessionManagement1` or `Wifi*`, never PowerStation, hhd,
+asusd, LACT, scx_loader, intel_lpmd, PackageKit or the systemd system manager; it never writes sysfs and never
+proxies D-Bus or sysfs generically. Co-writers come from the §5.3 conflict table; health reports PowerStation
+and hhd as daemons that accept unauthenticated writes. A co-writer of a knob removes that knob (it is
+unavailable with the co-writer named) and makes the provider release the knob's remote name. A knob a
+steamos-manager remote serves has the backend `steamos-manager-remote:<bus name>`, or
+`steamos-manager-remote:unknown.remote` when steamos-manager does not name the remote.
 
 ### 11.3 Bounds
 - Hard limits, compiled per knob kind in the provider and in hostd: RAPL 3,000–60,000 mW and at least one power
@@ -2866,8 +2906,8 @@ A provider hostd recognises:
 - persists only a charge threshold at or above its minimum; everything else is volatile or lease-bound;
 - writes one journal line per write (uid, knob, old value, new value, read-back);
 - restores every leased knob on SIGTERM and on the kill switch;
-- has no network, exec, home access, fetched data or self-update; honours `/etc/<provider>/disabled` (setters return
-  `Disabled`; it restores safe state and exits);
+- has no network, exec, home access, fetched data or self-update; honours `/etc/<provider>/disabled` (setters
+  return `Disabled`; it restores safe state and exits); SIGTERM and the kill switch restore every leased knob;
 - publishes `ProviderName`, `ProviderVersion` and `ApiVersion`; passes `tools/hw-conformance` (§10).
 
 Kernel grants. Device-class files are granted by a udev rule that matches the exact DMI board vendor and name on
@@ -2895,17 +2935,21 @@ missing grant (timing, or files re-created by an `intel_pstate` mode switch) mak
 the knob unavailable with reason `grants`; a provider restart re-applies the tmpfiles grants.
 
 ### 11.8 hostd rules
-Leases, confirms and the indicator as §4. Rules (§5.3 `system.profiles`, stored in `state/hardware.json`) are applied
-on app started and stopped (the most recent running app), `power.ac` (2 s debounce), a `batteryBelow` crossing (2-point
-hysteresis), resume (+3 s), hostd start in Game Mode, and rule, lease or Take control changes; the sandbox need not
-run. Precedence: app and batteryBelow, app and power, app, batteryBelow, power, the rule with an empty `when`; within
-a class the lowest `batteryBelow` wins, then a rule that names `power`, then declaration order. `batteryBelow` matches
-on AC too, and `cpuLimits.minPerfPct` is allowed only in a rule with `power: "ac"` (else `EINVAL`). Hardware
-state is a function of (rules, context): knobs the winning rule leaves out return to their defaults; knobs a backend
-marks overridden are skipped until Take control. Rules may set only `boost`, `energy`, `epp`, `cpuLimits`,
-`socBalance`, `gpuRange`, `fan` and `chargeBehaviour`. hostd never re-asserts a value itself and never writes a
-Steam-owned knob automatically. Provider leases are tied to hostd's bus name, so a hostd restart briefly returns
-them to their defaults (the safe direction) and hostd re-applies the rules at start.
+Leases, confirms and the indicator as §4. Rules (§5.3 `system.profiles`, stored in `state/hardware.json`) are
+applied on app started and stopped (the most recent running app), `power.ac` (2 s debounce), a `batteryBelow`
+crossing (2-point hysteresis), resume (+3 s), hostd start in Game Mode, and rule, lease or Take control
+changes; the sandbox need not run. Precedence: app and batteryBelow, app and power, app, batteryBelow, power,
+the rule with an empty `when`; within a class the lowest `batteryBelow` wins, then a rule that names `power`,
+then declaration order. `batteryBelow` matches on AC too, and `cpuLimits.minPerfPct` is allowed only in a rule
+with `power: "ac"` (else `EINVAL`), so it can win only on AC; while the power source reads battery (the 2 s
+debounce after an unplug) its write is refused (`EBUSY`, listed in `active.failed`). A plugin whose stored
+rules no longer pass `system.profiles.set` validation (the `minPerfPct` rule included) loses all of them at
+load. Hardware state is a function of (rules, context): knobs the winning rule leaves out return to their
+defaults; knobs a backend marks overridden are skipped until Take control. Rules may set only `boost`,
+`energy`, `epp`, `cpuLimits`, `socBalance`, `gpuRange`, `fan` and `chargeBehaviour`. hostd never re-asserts a
+value itself and never writes a Steam-owned knob automatically. Provider leases are tied to hostd's bus name,
+so a hostd restart briefly returns them to their defaults (the safe direction) and hostd re-applies the rules
+at start.
 
 ### 11.9 Never offered
 From any backend or plugin: undervolt or curve optimiser, thermal-limit changes, PL4 and time windows, raw EC, port,
@@ -3014,14 +3058,17 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
   debug-port notice and hardware confirms; crash card and crash breaker; Steam restart rule; `developerMode`
   relaxes no isolation; CLI `bathys consent list|answer|decline`, `bathys steam restart`, `bathys plugins
   settings`, `bathys l3 add`.
-- §5.1: the seccomp never-list, Landlock and scope limits a plugin runs under; every plugin image re-encoded by
-  the media worker (GIF included).
+- §5.1: the seccomp never-list, Landlock and scope limits a plugin runs under; the 2 s runaway budget counted
+  in CPU time on the wasm thread with a 10 s wall backstop, for plugins and the media worker; hostd's own CPU
+  bound without a scope; the exec's exit codes and stderr lines; every plugin image re-encoded by the media
+  worker (GIF included).
 - §5.2: protocol violations listed; inline payload rule (768 KiB encoded); timer, log and tree limits;
   `steamLanguage`, BCP 47 `locale`, `init.memoryLimitMb`; `ENOENT` and `EBUSY`; the `modal` surface; surface
-  instances and `inst`; ctx shapes and re-render on ctx change; invoke replies, error mapping and timeouts; the
-  events table (`battery.changed.ac`, `power.ac`, `steam.apps.running`, `hardware.changed`); `events.subscribe`
-  replaces the set; `URL` and `URLSearchParams`, no `Intl`; 128-level nesting; `__bathys.api`; the 1,001st
-  timer's `EQUOTA`; invokes queued before `ready`; runtime exit codes.
+  instances and `inst`; ctx shapes and re-render on ctx change; invoke replies, error mapping and timeouts;
+  the events table (`battery.changed.ac`, `power.ac`, `steam.apps.running`, `hardware.changed`);
+  `events.subscribe` replaces the set; `URL` and `URLSearchParams`, no `Intl`; 128-level nesting; native
+  buffers inside the memory limit (out-of-memory exit 5); `__bathys.api`; the 1,001st timer's `EQUOTA`;
+  invokes queued before `ready`; runtime exit codes.
 - §5.3: every result shape and error; new methods `plugin.asset.read`, `fs.home.*`, `fs.system.*`,
   `steam.apps.launchOptions.*`, `steam.gamefiles.*`, `system.sensors.read`, `system.cpuBoost.*`,
   `system.power.conflicts`, the Phase H hardware methods, `session.env.read`, `systemd.user.units`, `ui.confirm`,
@@ -3054,8 +3101,10 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
 - §9: `catalog.json` and strict `revocations.json` (Phase H `providers`); the full target-metadata check; no
   build-time secrets; review repeats hostd's instruction checks with bathys-proto built for wasm; the LLM verdict
   blocks unless `allow_findings`; goal-1 distribution (§9.4).
-- §11 (Phase H): hardware through steamos-manager, power-profiles-daemon and Hw1 providers (`schemas/hw1.xml`),
-  with bound tiers, leases, confirms, `system.profiles` rules and a never-offered list.
+- §11 (Phase H): hardware through steamos-manager, power-profiles-daemon and Hw1 providers
+  (`schemas/hw1.xml`), with bound tiers, leases, confirms, `system.profiles` rules (`minPerfPct` only in a
+  `power: "ac"` rule, the within-class order), probe findings in `health.hardware.warnings` that leave L0
+  alone, and a never-offered list.
 
 ## Changes in v1.2 (Phase D)
 Host API 1.2.0, specified ahead of its code (Conventions): the consent catalogue and its FAQ (§4.1); manifest `backend`, `programs`, `actions`, `steamWrites`,

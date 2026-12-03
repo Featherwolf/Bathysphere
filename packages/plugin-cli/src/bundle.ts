@@ -9,8 +9,9 @@
  * job can rebuild a submission and compare hashes (§9.3). The source map is returned separately and
  * never goes into the package.
  */
+import { readFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
 import { build, type BuildFailure, type Message, type Metafile, type Plugin } from "esbuild";
 import type { Diagnostic } from "./diagnostics.js";
@@ -26,6 +27,8 @@ export interface BundleOptions {
   mapDir: string;
   /** Extra esbuild `define`s (e.g. for tests). */
   define?: Record<string, string>;
+  /** A Decky fork's frontend, bundled with @bathysphere/decky (see {@link decky}). */
+  decky?: boolean;
 }
 
 export interface BundleInput {
@@ -41,6 +44,8 @@ export interface BundleResult {
   /** The inputs that contribute bytes to the output, largest first. */
   inputs: BundleInput[];
   metafile?: Metafile;
+  /** `--decky`: images imported from outside assets/, by the package path they are copied to. */
+  images?: Map<string, string>;
 }
 
 const SDK_RE = /^@bathysphere\/sdk(\/.*)?$/;
@@ -64,13 +69,13 @@ function messageDiag(m: Message, severity: "error" | "warning", root: string, co
 }
 
 /** The esbuild plugin that enforces the sandbox's module rules and finds the SDK. */
-function sandboxPlugin(diags: Diagnostic[]): Plugin {
+function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
   return {
     name: "bathysphere-sandbox",
     setup(b) {
       b.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData?.bathysSkip) return undefined;
-        if (args.kind === "dynamic-import") {
+        if (args.kind === "dynamic-import" && !dynamicImports) {
           return { errors: [{ text: `dynamic import() of "${args.path}" is not available in the Bathysphere runtime (SPEC §5.2: no module loader); use a static import` }] };
         }
         if (args.kind === "entry-point") return undefined;
@@ -106,6 +111,54 @@ function sandboxPlugin(diags: Diagnostic[]): Plugin {
   };
 }
 
+/**
+ * `build --decky` (SPEC §5.6): a Decky fork's unchanged frontend with @bathysphere/decky. The bundle's
+ * entry starts the stand-in's loader with the fork's `definePlugin` callback; `@decky/ui`, `@decky/api`,
+ * `decky-frontend-lib` and `react-dom` resolve to the stand-in, `react` and `react/jsx-runtime` to its
+ * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
+ * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
+ * package holds only assets/, §3.1) and other imported files empty strings; JSX follows the fork's tsconfig;
+ * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
+ * bundled in.
+ */
+function decky(root: string, entry: string) {
+  const dir = dirname(createRequire(import.meta.url).resolve("@bathysphere/decky/package.json"));
+  const at = createRequire(join(dir, "package.json")).resolve;
+  const to: Record<string, string> = { react: at("react"), "react/jsx-runtime": at("react/jsx-runtime"), scheduler: join(dir, "src", "scheduler.ts") };
+  const json = (file: string): Record<string, unknown> => {
+    try {
+      return JSON.parse(readFileSync(join(root, file), "utf8")) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+  const images = new Map<string, string>();
+  const plugin: Plugin = {
+    name: "bathysphere-decky",
+    setup(b) {
+      b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
+      b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
+      b.onLoad({ filter: /\.[^./\\]+$/ }, (a) => {
+        if (/\.([cm]?[jt]sx?|json)$/.test(a.path)) return undefined;
+        if (!/\.(png|jpe?g|webp)$/.test(a.path)) return { contents: "", loader: "text" };
+        const rel = relative(root, a.path).split(sep).join("/");
+        const path = rel.startsWith("assets/") ? rel : `assets/${rel}`;
+        if (path !== rel) images.set(path, a.path);
+        return { contents: `asset:${path}`, loader: "text" };
+      });
+    },
+  };
+  return {
+    images,
+    stdin: { contents: `import { start } from ${JSON.stringify(join(dir, "src", "loader.ts"))};\nimport plugin from ${JSON.stringify(entry)};\nstart(plugin);\n`, resolveDir: root, sourcefile: "decky-entry.js" },
+    define: { __PLUGIN_NAME__: JSON.stringify(json("plugin.json").name ?? ""), __PLUGIN_VERSION__: JSON.stringify(json("package.json").version ?? ""), "process.env.NODE_ENV": '"production"' },
+    plugin,
+  };
+}
+
+/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use; its XMLHttpRequest and Intl throw ENOTSUP. */
+const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch"]);
+
 type AnyNode = Node & Record<string, unknown>;
 
 /** Globals the runtime does not provide (SPEC §5.2), reported when the bundle references them. */
@@ -138,7 +191,7 @@ const UNAVAILABLE = new Map<string, string>([
  * no leftover `require`, and which unavailable globals it references (warnings; a `typeof X`
  * check does not count).
  */
-export function checkBundle(code: string, file: string): Diagnostic[] {
+export function checkBundle(code: string, file: string, provided: ReadonlySet<string> = new Set()): Diagnostic[] {
   const diags: Diagnostic[] = [];
   let program: AnyNode;
   try {
@@ -215,7 +268,7 @@ export function checkBundle(code: string, file: string): Diagnostic[] {
   }
   const reported = new Set<string>();
   for (const r of refs) {
-    if (declared.has(r.name) || reported.has(r.name)) continue;
+    if (declared.has(r.name) || reported.has(r.name) || provided.has(r.name)) continue;
     const what = UNAVAILABLE.get(r.name);
     let message: string | undefined;
     if (what) message = `"${r.name}" (${what}) does not exist in the Bathysphere runtime; this code throws a ReferenceError when it runs`;
@@ -231,10 +284,11 @@ export function checkBundle(code: string, file: string): Diagnostic[] {
 export async function bundle(opts: BundleOptions): Promise<BundleResult> {
   const diags: Diagnostic[] = [];
   const outfile = join(opts.mapDir, opts.main);
+  const fork = opts.decky ? decky(opts.root, opts.entry) : undefined;
   let result;
   try {
     result = await build({
-      entryPoints: [opts.entry],
+      ...(fork ? { stdin: fork.stdin } : { entryPoints: [opts.entry], jsx: "automatic", jsxImportSource: "@bathysphere/sdk" }),
       absWorkingDir: opts.root,
       outfile,
       bundle: true,
@@ -245,8 +299,6 @@ export async function bundle(opts: BundleOptions): Promise<BundleResult> {
       mainFields: ["module", "main"],
       conditions: ["module"],
       resolveExtensions: [".tsx", ".ts", ".jsx", ".js", ".mjs", ".json"],
-      jsx: "automatic",
-      jsxImportSource: "@bathysphere/sdk",
       charset: "utf8",
       sourcemap: "external",
       sourcesContent: true,
@@ -255,8 +307,8 @@ export async function bundle(opts: BundleOptions): Promise<BundleResult> {
       minify: false,
       splitting: false,
       logLevel: "silent",
-      ...(opts.define ? { define: opts.define } : {}),
-      plugins: [sandboxPlugin(diags)],
+      define: { ...fork?.define, ...opts.define },
+      plugins: [sandboxPlugin(diags, !!fork), ...(fork ? [fork.plugin] : [])],
     });
   } catch (e) {
     const f = e as BuildFailure;
@@ -270,11 +322,11 @@ export async function bundle(opts: BundleOptions): Promise<BundleResult> {
   const map = result.outputFiles.find((f) => f.path === `${outfile}.map`);
   if (!js) return { ok: false, diagnostics: [...diags, { severity: "error", code: "build.esbuild", message: "esbuild produced no output" }], inputs: [] };
   const code = Buffer.from(js.contents);
-  diags.push(...checkBundle(js.text, opts.main));
+  diags.push(...checkBundle(js.text, opts.main, fork ? DECKY_GLOBALS : undefined));
   const outMeta = result.metafile.outputs[relative(opts.root, outfile).split("\\").join("/")];
   const inputs = Object.entries(outMeta?.inputs ?? {})
     .map(([path, v]) => ({ path, bytesInOutput: v.bytesInOutput }))
     .filter((i) => i.bytesInOutput > 0)
     .sort((a, b) => b.bytesInOutput - a.bytesInOutput || a.path.localeCompare(b.path));
-  return { ok: !diags.some((d) => d.severity === "error"), code, ...(map ? { map: map.text } : {}), diagnostics: diags, inputs, metafile: result.metafile };
+  return { ok: !diags.some((d) => d.severity === "error"), code, ...(map ? { map: map.text } : {}), diagnostics: diags, inputs, metafile: result.metafile, ...(fork?.images.size ? { images: fork.images } : {}) };
 }

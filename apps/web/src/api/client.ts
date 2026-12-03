@@ -3,16 +3,19 @@
  * The web UI's connection to hostd (SPEC §8.1, §8.2): one WebSocket at `/api/ws`, `hello {client:
  * "web"}`, requests matched to responses by id, pushes to listeners, and reconnects.
  *
- * Authentication is the `bathys_s` cookie hostd set on the first page load; browsers cannot put a
- * header on a WebSocket upgrade, and the token never goes into the WebSocket URL. When a socket
- * fails before it opened (hostd refuses an upgrade without a valid cookie), the client asks hostd
- * for a new cookie with `GET /` and `Authorization: Bearer <stored token>`. A 403 there means the
- * token is no longer valid (hostd restarted and drew a new one, or the device token was revoked or
- * expired): the client stops and reports `unauthorized`. Anything else (hostd down, network gone)
- * is retried with backoff.
+ * Authentication (§8.1, D-WEB-AUTH): there are no cookies. Browsers cannot put a header on a
+ * WebSocket upgrade, so the socket offers the token as the subprotocol `bathysphere.token.<token>`
+ * next to `bathysphere.v1` (which hostd selects); the token never goes into the WebSocket URL. When
+ * a socket fails before it opened, the client asks hostd whether it still accepts the token:
+ * `GET /` with `Authorization: Bearer <token>` (no credentials mode, so nothing else rides along).
+ * A 401/403 there means the token is no longer valid (hostd restarted and drew a new one, or the
+ * device token was revoked or expired): the client stops and reports `unauthorized`. Anything else
+ * (hostd down or starting, network gone) is retried with backoff. A loopback page with no token at
+ * all (opened without the link from Home) is `unauthorized` at once.
  */
 import { denial, type ClientClass } from "./access.js";
-import type { HelloResult, Push, Response } from "./protocol.js";
+import { WS_PATH, type HelloResult, type Push, type Response } from "./protocol.js";
+import { wsProtocols } from "./token.js";
 
 /** Codes the client produces itself (hostd's are the §5.2 set). */
 export const CLIENT_CODES = { disconnected: "EDISCONNECTED", timeout: "ETIMEDOUT", denied: "EPERM" } as const;
@@ -34,7 +37,8 @@ export type ConnState =
   | { kind: "open"; hello: HelloResult; session: number; cls: ClientClass }
   | { kind: "pairing" }
   | { kind: "waiting"; attempt: number; retryAt: number; reason: string }
-  | { kind: "unauthorized"; reason: string }
+  /** `noToken`: the page has no token at all (not a token hostd stopped accepting). */
+  | { kind: "unauthorized"; reason: string; noToken?: boolean }
   | { kind: "stopped" };
 
 /** The parts of the WebSocket API the client uses (a fake in unit tests). */
@@ -50,9 +54,13 @@ export interface SocketLike {
 
 export interface ClientDeps {
   wsUrl: string;
-  openSocket: (url: string) => SocketLike;
-  /** `GET /` with optional bearer token; resolves to the HTTP status, rejects on network errors. */
-  probeAuth: (bearer: string | null) => Promise<number>;
+  /** `new WebSocket(url, protocols)`. */
+  openSocket: (url: string, protocols: string[]) => SocketLike;
+  /**
+   * `GET /` with `Authorization: Bearer <token>`: resolves to the HTTP status (403 when hostd does
+   * not accept the token), rejects on network errors.
+   */
+  checkToken: (bearer: string) => Promise<number>;
   bearer: () => string | null;
   cls: () => ClientClass;
   version: string;
@@ -236,11 +244,17 @@ export class HostClient {
 
   private connect(): void {
     if (this.stopped) return;
+    const bearer = this.deps.bearer();
+    if (bearer === null && this.deps.cls() !== "unpaired") {
+      // Nothing to sign in with: hostd would refuse every upgrade, and retrying cannot help.
+      this.setState({ kind: "unauthorized", reason: "This page has no token", noToken: true });
+      return;
+    }
     this.attempt += 1;
     this.setState({ kind: "connecting", attempt: this.attempt });
     let ws: SocketLike;
     try {
-      ws = this.deps.openSocket(this.deps.wsUrl);
+      ws = this.deps.openSocket(this.deps.wsUrl, wsProtocols(bearer));
     } catch {
       this.scheduleRetry("could not open a connection");
       return;
@@ -306,11 +320,17 @@ export class HostClient {
     }
   }
 
-  /** The socket never opened: is our cookie (or token) still good? */
+  /** The socket never opened: does hostd still accept our token? */
   private async checkAuthThenRetry(): Promise<void> {
+    const bearer = this.deps.bearer();
+    if (bearer === null) {
+      // An unpaired phone has nothing to check: hostd is not reachable (or busy) for now.
+      this.scheduleRetry("Bathysphere is not reachable");
+      return;
+    }
     let status: number;
     try {
-      status = await this.deps.probeAuth(this.deps.bearer());
+      status = await this.deps.checkToken(bearer);
     } catch {
       this.scheduleRetry("Bathysphere is not reachable");
       return;
@@ -320,8 +340,9 @@ export class HostClient {
       this.setState({ kind: "unauthorized", reason: "Bathysphere did not accept this page's token" });
       return;
     }
-    // 200: hostd set a fresh cookie; anything else: hostd is starting or unhealthy. Either way the
-    // next attempt follows the backoff, so a socket that keeps failing never spins.
+    // 200: the token is good and the upgrade failed for another reason (hostd starting, a full
+    // listener); anything else: hostd is unhealthy. Either way the next attempt follows the
+    // backoff, so a socket that keeps failing never spins.
     this.scheduleRetry(status === 200 ? "reconnecting" : `Bathysphere answered ${status}`);
   }
 
@@ -386,14 +407,18 @@ export class HostClient {
 /** The browser wiring of {@link ClientDeps}. */
 export function browserDeps(opts: { bearer: () => string | null; cls: () => ClientClass; version: string }): ClientDeps {
   const loc = window.location;
-  const wsUrl = `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/api/ws`;
+  const wsUrl = `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${WS_PATH}`;
   return {
     wsUrl,
-    openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
-    probeAuth: async (bearer) => {
-      const headers: Record<string, string> = {};
-      if (bearer) headers["Authorization"] = `Bearer ${bearer}`;
-      const res = await fetch("/", { headers, cache: "no-store", credentials: "same-origin", redirect: "error" });
+    openSocket: (url, protocols) => new WebSocket(url, protocols) as unknown as SocketLike,
+    checkToken: async (bearer) => {
+      const res = await fetch("/", {
+        headers: { Authorization: `Bearer ${bearer}` },
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
       try {
         await res.body?.cancel();
       } catch {

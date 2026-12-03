@@ -204,8 +204,12 @@ mod tests {
         assert_eq!(read_small(&d.path().join("loop"), SMALL), None);
         assert_eq!(safe_token("stable"), Some("stable".into()));
         assert_eq!(safe_token("a b"), None);
-        let p = perm(&f, 12345).unwrap();
-        assert_eq!(p.owner, "root");
+        // The file is the test's own: "root" when the tests run as root, else "you" for our uid
+        // and "other" for any other.
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        assert_eq!(perm(&f, 12345).unwrap().owner, if me == 0 { "root" } else { "other" });
+        assert_eq!(perm(&f, me).unwrap().owner, if me == 0 { "root" } else { "you" });
         assert!(file_fact(&d.path().join("missing"), "/x", 0, true, None)["exists"] == false);
     }
 }

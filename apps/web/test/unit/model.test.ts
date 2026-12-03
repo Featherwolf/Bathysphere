@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/** Token handling, routes, media references and the settings form model. */
+/** Token handling, routes, media references, authenticated media fetches and the settings form model. */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { captureToken, isToken, LOCAL_TOKEN_KEY, onLanPort, TokenStore, type TokenEnv } from "../../src/api/token.js";
-import { buildFields, coerce, descriptor, humanize } from "../../src/model/settingsForm.js";
+import { HostImages, mediaFetcher, type FetchLike } from "../../src/api/assets.js";
+import { captureToken, isToken, LOCAL_TOKEN_KEY, onLanPort, TokenStore, wsProtocols, type TokenEnv } from "../../src/api/token.js";
+import { buildFields, coerce, descriptor, isSettingDef } from "../../src/model/settingsForm.js";
 import { assetUrl, canPlayVideo, hostPath, mediaResolver, pluginIcon, STEAM_MEDIA_HOSTS } from "../../src/model/media.js";
+import { focusAppidOf } from "../../src/model/wire.js";
+import { pluginToastMs } from "../../src/ui/toasts.js";
 import { href, parseRoute } from "../../src/routes.js";
 import { NOTES_SETTINGS } from "../fake-hostd/fixtures.js";
 
@@ -110,6 +113,82 @@ describe("token", () => {
     assert.ok(!isToken(`${TOKEN}\n`));
     assert.ok(!isToken(42));
   });
+
+  test("WebSocket subprotocols: bathysphere.v1, and the token's only for a token", () => {
+    assert.deepEqual(wsProtocols(TOKEN), ["bathysphere.v1", `bathysphere.token.${TOKEN}`]);
+    assert.deepEqual(wsProtocols(null), ["bathysphere.v1"]);
+    assert.deepEqual(wsProtocols("not, a token"), ["bathysphere.v1"], "never a malformed subprotocol");
+  });
+});
+
+describe("authenticated media (§8.1: Bearer, credentials omit, blob: URLs)", () => {
+  function fakeFetch(status = 200, type = "image/png") {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fn: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      return { ok: status >= 200 && status < 300, status, headers: new Headers({ "content-type": type }), blob: async () => new Blob(["png"], { type }) };
+    };
+    return { fn, calls };
+  }
+
+  test("hostd media paths are fetched with the token and no credentials; nothing else is", async () => {
+    const { fn, calls } = fakeFetch();
+    const get = mediaFetcher(() => TOKEN, fn);
+    assert.ok(await get("/plugin-assets/a.b.c/assets/i.png"));
+    assert.ok(await get("/media/a.b.c?u=https%3A%2F%2Fx"));
+    assert.equal(await get("https://evil.example/x.png"), null);
+    assert.equal(await get("//evil.example/x.png"), null);
+    assert.equal(await get("/api/ws"), null);
+    assert.equal(calls.length, 2);
+    for (const c of calls) {
+      assert.deepEqual(c.init.headers, { Authorization: `Bearer ${TOKEN}` });
+      assert.equal(c.init.credentials, "omit");
+      assert.equal(c.init.mode, "same-origin");
+    }
+  });
+
+  test("no token, a refusal or something that is not an image draws the placeholder", async () => {
+    assert.equal(await mediaFetcher(() => null, fakeFetch().fn)("/plugin-assets/a.b.c/i.png"), null);
+    assert.equal(await mediaFetcher(() => TOKEN, fakeFetch(403).fn)("/plugin-assets/a.b.c/i.png"), null);
+    assert.equal(await mediaFetcher(() => TOKEN, fakeFetch(200, "text/html").fn)("/plugin-assets/a.b.c/i.png"), null);
+  });
+
+  test("host images: one blob: URL per path, failures not kept, the oldest revoked past the limit", async () => {
+    let n = 0;
+    const revoked: string[] = [];
+    const urls = { createObjectURL: () => `blob:test/${++n}`, revokeObjectURL: (u: string) => void revoked.push(u) };
+    let fail = true;
+    const images = new HostImages(async (u) => (fail && u.endsWith("bad") ? null : new Blob([u])), urls, 2);
+    assert.equal(await images.get("/plugin-assets/a/1"), "blob:test/1");
+    assert.equal(await images.get("/plugin-assets/a/1"), "blob:test/1", "cached");
+    assert.equal(await images.get("/plugin-assets/a/bad"), null);
+    fail = false;
+    assert.equal(await images.get("/plugin-assets/a/bad"), "blob:test/2", "a failure is fetched again");
+    assert.equal(await images.get("/plugin-assets/a/3"), "blob:test/3");
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(revoked, ["blob:test/1"], "the least recently used is revoked");
+    images.clear();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(revoked.sort(), ["blob:test/1", "blob:test/2", "blob:test/3"]);
+  });
+});
+
+describe("pushes and health", () => {
+  test("toast durationMs: clamped to 1,000–10,000 ms, 4,000 without one (§8.2)", () => {
+    assert.equal(pluginToastMs(undefined), 4000);
+    assert.equal(pluginToastMs(2500), 2500);
+    assert.equal(pluginToastMs(10), 1000);
+    assert.equal(pluginToastMs(60_000), 10_000);
+    assert.equal(pluginToastMs(Number.NaN), 4000);
+    assert.equal(pluginToastMs("5000"), 4000);
+  });
+
+  test("health.focusAppid: a Steam app id or nothing", () => {
+    assert.equal(focusAppidOf({ focusAppid: 1245620 }), 1245620);
+    assert.equal(focusAppidOf({}), null);
+    assert.equal(focusAppidOf(null), null);
+    for (const v of [0, -1, 1.5, 2 ** 32, "1245620", null]) assert.equal(focusAppidOf({ focusAppid: v }), null, String(v));
+  });
 });
 
 describe("routes", () => {
@@ -149,7 +228,12 @@ describe("media", () => {
     assert.equal(r("http://example.com/a.jpg", "image"), null);
     assert.equal(r("javascript:alert(1)", "image"), null);
     assert.equal(assetUrl("p.q.r", "assets/a b.png"), null);
-    assert.equal(pluginIcon("p.q.r", { panels: [{}, { icon: "assets/i.png" }] }), "/plugin-assets/p.q.r/assets/i.png");
+    // plugins.list `icon`: only a path under the plugin's own assets.
+    assert.equal(pluginIcon({ id: "p.q.r", icon: "/plugin-assets/p.q.r/assets/i.png" }), "/plugin-assets/p.q.r/assets/i.png");
+    assert.equal(pluginIcon({ id: "p.q.r" }), null);
+    for (const icon of ["/plugin-assets/x.y.z/assets/i.png", "//evil.example/i.png", "https://evil.example/i.png", "/media/p.q.r?u=x", "/plugin-assets/p.q.r/", "/plugin-assets/p.q.r/i.png?x", "assets/i.png"]) {
+      assert.equal(pluginIcon({ id: "p.q.r", icon }), null, icon);
+    }
     assert.equal(hostPath("/plugin-assets/x/assets/i.png"), "/plugin-assets/x/assets/i.png");
     assert.equal(hostPath("//evil.example/x.png"), null);
     assert.equal(hostPath("icons/x.png"), null);
@@ -178,32 +262,44 @@ describe("settings form", () => {
     assert.deepEqual(descriptor(slider), { type: "slider", label: "Font size", value: 18, min: 10, max: 24, step: 1 });
   });
 
-  test("from values alone (§8.2 sends no definitions)", () => {
-    const f = buildFields({ showPlaytime: true, fontSize: 14, mode: "a", weird: [1] });
+  test("a value the user never changed (missing, or one the definition refuses) shows the default", () => {
+    const f = buildFields({ fontSize: 99, mode: "zzz", name: 5, extra: true }, NOTES_SETTINGS);
     assert.deepEqual(
-      f.map((x) => [x.key, x.kind, x.label, x.inferred]),
+      f.map((x) => [x.key, x.value]),
       [
-        ["showPlaytime", "toggle", "Show playtime", true],
-        ["fontSize", "number", "Font size", true],
-        ["mode", "text", "Mode", true],
-        ["weird", "readonly", "Weird", true],
+        ["showPlaytime", true],
+        ["sync", false],
+        ["fontSize", 14],
+        ["mode", "a"],
+        ["name", ""],
       ],
+      "defaults; a value no definition names is not drawn",
     );
-    assert.deepEqual(coerce(f[1]!, "1e400"), { ok: false, error: "Enter a number" });
-    assert.deepEqual(coerce(f[1]!, " 7.5 "), { ok: true, value: 7.5 });
-    assert.equal(coerce(f[3]!, "x").ok, false);
-    assert.equal(descriptor(f[1]), undefined, "no slider without a range");
-    assert.deepEqual(descriptor(f[0]), { type: "toggle", label: "Show playtime", value: true });
+    assert.deepEqual(coerce(f[2]!, "1e400"), { ok: false, error: "Enter a number" });
+    assert.deepEqual(coerce(f[2]!, " 10.6 "), { ok: true, value: 11 }, "snapped to the step");
+    assert.deepEqual(descriptor(f[3]), { type: "select", label: "Mode", value: "a", options: NOTES_SETTINGS[3]!.type === "select" ? NOTES_SETTINGS[3]!.options : [] });
   });
 
-  test("malformed definitions fall back to the values", () => {
-    assert.equal(buildFields({ a: true }, [{ key: "a", type: "slider", label: "A", min: 0, max: 1, step: 0 }])[0]!.inferred, true);
-    assert.equal(buildFields({ a: true }, "nope")[0]!.inferred, true);
+  test("no definitions, no form: the values alone draw nothing", () => {
+    assert.deepEqual(buildFields({ a: true, b: "x" }, undefined), []);
+    assert.deepEqual(buildFields({ a: true }, []), []);
   });
 
-  test("humanize", () => {
-    assert.equal(humanize("showPlaytime"), "Show playtime");
-    assert.equal(humanize("font_size"), "Font size");
-    assert.equal(humanize("tdp"), "Tdp");
+  test("definitions this page cannot draw are left out; the others stay", () => {
+    const defs = [
+      { key: "a", type: "slider", label: "A", min: 0, max: 1, step: 0, default: 0 },
+      { key: "b", type: "slider", label: "B", min: 2, max: 1, step: 1, default: 1 },
+      { key: "c", type: "select", label: "C", options: [], default: "x" },
+      { key: "d", type: "toggle", label: "D" },
+      { key: "e", type: "colour", label: "E", default: "red" },
+      "nope",
+      { key: "ok", type: "toggle", label: "OK", default: false },
+      { key: "ok", type: "text", label: "Twice", default: "" },
+    ];
+    assert.deepEqual(
+      buildFields({}, defs).map((x) => [x.key, x.kind, x.label]),
+      [["ok", "toggle", "OK"]],
+    );
+    for (const d of defs.slice(0, 6)) assert.equal(isSettingDef(d), false, JSON.stringify(d));
   });
 });

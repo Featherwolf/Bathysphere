@@ -383,19 +383,16 @@ impl Core {
         }
     }
 
-    /// The `init` message for `plugin` (§5.2) plus `memoryLimitMb`.
-    fn init_message(&self, plugin: &PluginCtx, locale: &Locale) -> Value {
+    /// The `init` message for `plugin` (§5.2), with `memoryLimitMb`.
+    fn init_message(&self, plugin: &PluginCtx, locale: &Locale) -> HostToRuntime {
         let layers = self.ctx.layers_for(plugin.declared);
         let settings = self.ctx.plugin_settings(&plugin.manifest);
         let mut init = HostToRuntime::init((*plugin.manifest).clone(), locale.bcp47.clone(), layers, settings);
         if let HostToRuntime::Init(m) = &mut init {
             m.steam_language.clone_from(&locale.steam_language);
+            m.memory_limit_mb = Some(self.config.memory_limit_mb);
         }
-        let mut v = serde_json::to_value(&init).unwrap_or(Value::Null);
-        if let Some(o) = v.as_object_mut() {
-            o.insert("memoryLimitMb".into(), Value::from(self.config.memory_limit_mb));
-        }
-        v
+        init
     }
 
     fn init_locale(&self) -> Locale {
@@ -600,7 +597,7 @@ impl Core {
     /// 5 crashes in 10 minutes: suspend until the user enables the plugin again (§4).
     async fn suspend(self: &Arc<Self>, plugin: &PluginId) {
         let persisted = self.ctx.state().update(|d| {
-            d.ext.suspended.insert(plugin.clone());
+            d.file.suspended.insert(plugin.clone());
             Ok(())
         });
         if let Err(e) = persisted {
@@ -646,7 +643,7 @@ impl Core {
     /// `clear_suspension`: forget the crash history and the suspension.
     pub async fn clear_suspension(self: &Arc<Self>, plugin: &PluginId) {
         let r = self.ctx.state().update(|d| {
-            d.ext.suspended.remove(plugin);
+            d.file.suspended.remove(plugin);
             Ok(())
         });
         if let Err(e) = r {
@@ -1087,7 +1084,7 @@ impl Core {
     /// The `plugins.list` state.
     pub fn status(&self, plugin: &PluginId) -> crate::types::RuntimeStatus {
         use bathys_proto::api::PluginState;
-        let suspended = self.ctx.state().read(|d| d.ext.suspended.contains(plugin));
+        let suspended = self.ctx.state().read(|d| d.file.suspended.contains(plugin));
         let st = self.lock();
         let slot = st.slots.get(plugin);
         let late_replies = slot.map_or(0, |s| s.late_replies);

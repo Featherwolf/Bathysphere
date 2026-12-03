@@ -109,17 +109,18 @@ async fn power_profiles_holds() {
     })
     .await;
 
-    // polkit refusal is ENOTSUP for hostd (SPEC §5.3).
+    // polkit refusal is ENOTSUP for hostd (SPEC §5.3), as its own variant.
     let client = PowerProfiles::with_connection(bus.connect().await);
     ppd.lock().deny_holds = true;
-    assert_eq!(
-        client
-            .set_energy("io.example.a", "performance", "x")
-            .await
-            .unwrap_err()
-            .code(),
-        "ENOTSUP"
+    let err = client
+        .set_energy("io.example.a", "performance", "x")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, bathys_system::Error::NotAuthorized(_)),
+        "{err}"
     );
+    assert_eq!(err.code(), "ENOTSUP");
     ppd.lock().deny_holds = false;
     ppd.lock().degraded = "high-operating-temperature".into();
     assert_eq!(

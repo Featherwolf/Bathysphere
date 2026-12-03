@@ -36,6 +36,9 @@ describe("plugins.list entries", () => {
       ["surface kind", { ...base, surfaces: [{ surface: "modal", id: "m", title: "t", status: "works" }] }],
       ["lateReplies", { ...base, lateReplies: "0" }],
       ["settings", { ...base, settings: [{ key: 1 }] }],
+      ["settings object", { ...base, settings: { key: "a", type: "toggle", label: "A", default: true } }],
+      ["icon number", { ...base, icon: 7 }],
+      ["shimCallsSuspended string", { ...base, shimCallsSuspended: "true" }],
       ["proto state", JSON.parse(JSON.stringify(base).replace(/"state":"[a-z]+"/, '"__proto__":{"state":"running"}'))],
     ];
     for (const [label, v] of bad) assert.notEqual(pluginEntryProblem(v), null, label);
@@ -43,6 +46,12 @@ describe("plugins.list entries", () => {
     assert.equal(r.entries.length, 1, "the good entry once (a repeated id is dropped)");
     assert.equal(r.dropped, bad.length + 1);
     assert.deepEqual(readPluginEntries({ length: 1, 0: base }), { entries: [], dropped: 1 });
+  });
+
+  test("a setting definition the form cannot draw keeps the plugin (the form leaves it out)", () => {
+    const base = installedPlugins()[0]!;
+    const odd = { ...base, settings: [...(base.settings ?? []), { key: "hue", type: "colour", label: "Hue", default: "red" }] };
+    assert.equal(pluginEntryProblem(odd), null);
   });
 });
 

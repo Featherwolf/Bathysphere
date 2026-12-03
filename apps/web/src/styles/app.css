@@ -851,6 +851,15 @@ input[type="range"] {
   font-size: 28px;
 }
 
+.avatar-generic {
+  color: var(--w-muted);
+}
+
+.avatar-generic .icon {
+  width: 55%;
+  height: 55%;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -1248,7 +1257,14 @@ table.table {
 .check input {
   width: 22px;
   height: 22px;
+  flex: none;
   accent-color: var(--w-accent);
+}
+
+.check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .app-pair {

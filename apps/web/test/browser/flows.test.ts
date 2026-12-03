@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /**
  * The connection and the flows around it, in Chromium against the fake hostd:
- * - token handling (§8.1): `?token=` once, then sessionStorage; stripped from the URL; never in a
- *   later request or the WebSocket URL; the HttpOnly cookie; re-establishing the cookie with the
- *   stored token; a token hostd no longer accepts;
+ * - token handling (§8.1, D-WEB-AUTH): `?token=` once, then sessionStorage; stripped from the URL;
+ *   never in a later request or the WebSocket URL; no cookie anywhere; the upgrade offers the token
+ *   as the `bathysphere.token.` subprotocol next to `bathysphere.v1`, which hostd selects; assets
+ *   fetched with `Authorization: Bearer` and drawn from `blob:` URLs; `/` and `/app/*` without a
+ *   token; checking the token with Bearer on `GET /` after a refused upgrade; a token hostd no
+ *   longer accepts;
  * - reconnects: a dropped socket, hostd down for a while, re-opened surfaces with a new `inst`;
  * - consent (§4, §8.2): installs and updates start here and wait for the handheld; the page has no
  *   way to answer, never sends `consent.answer`/`consent.pending`, and hostd refuses them anyway;
- * - host settings, store search, pushes (toast, plugins.changed, health.changed, overlay).
+ *   `consent.resolved` ends the wait (allowed, or declined or withdrawn);
+ * - host settings, store search, pushes (toast with its `durationMs`, plugins.changed,
+ *   health.changed with `focusAppid`, `media` and hardware warnings, overlay).
  */
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -28,7 +33,7 @@ describe("token handling", () => {
     assert.deepEqual(f.violations, []);
   });
 
-  test("?token= is moved to sessionStorage, stripped from the URL and never sent again", async () => {
+  test("?token= is moved to sessionStorage, stripped from the URL and never sent again; no cookie", async () => {
     const o = await open(f.url + "#/plugins");
     try {
       await connected(o.page);
@@ -37,37 +42,62 @@ describe("token handling", () => {
         session: sessionStorage.getItem("bathys.token"),
         local: JSON.stringify({ ...localStorage }),
         cookie: document.cookie,
-        history: history.length,
       }));
       assert.equal(stored.session, f.token);
       assert.ok(!stored.local.includes(f.token), "never in localStorage");
-      assert.equal(stored.cookie, "", "the session cookie is HttpOnly");
-      const cookies = await o.ctx.cookies();
-      const c = cookies.find((x) => x.name === "bathys_s");
-      assert.ok(c && c.httpOnly && c.sameSite === "Strict", "hostd's cookie is HttpOnly, SameSite=Strict");
+      assert.equal(stored.cookie, "");
+      assert.deepEqual(await o.ctx.cookies(), [], "hostd sets no cookie");
       const withToken = o.urls.filter((u) => u.includes(f.token));
-      assert.deepEqual(withToken, [f.url + "#/plugins"].map((u) => u.replace("#/plugins", "")), "only the first page load carries the token");
+      assert.deepEqual(withToken, [f.url], "only the first page load carries the token");
       assert.ok(o.urls.some((u) => u === `ws://127.0.0.1:${f.port}/api/ws`), "the WebSocket URL has no token");
-      assert.deepEqual(f.violations, []);
+      // The upgrade offered the token as a subprotocol; hostd selected bathysphere.v1 (never the token's).
+      const up = f.http.filter((r) => r.method === "UPGRADE");
+      assert.deepEqual(up.map((r) => [r.status, r.auth, r.protocol]), [[101, "protocol", "bathysphere.v1"]]);
+      // The plugin icons came from /plugin-assets/ with Authorization: Bearer, drawn from blob: URLs.
+      const icon = o.page.locator(`li[data-plugin="${fx.NOTES}"] .avatar img`);
+      await icon.waitFor();
+      await waitFor(async () => /^blob:/.test((await icon.getAttribute("src")) ?? ""), "icon from a blob: URL");
+      const assets = f.http.filter((r) => r.url.startsWith("/plugin-assets/"));
+      assert.ok(assets.length > 0);
+      for (const r of assets) assert.deepEqual([r.auth, r.status], ["bearer", 200], r.url);
+      // The static page and code loaded without a credential.
+      assert.ok(f.http.some((r) => r.method === "GET" && r.url === "/app/main.js" && r.auth === "none" && r.status === 200));
+      assert.deepEqual(f.violations, [], "the page never sent a Cookie header");
 
-      // A reload (no token in the URL) works from the cookie.
+      // A reload (no token in the URL) signs in again from sessionStorage.
       await o.page.reload();
       await connected(o.page);
       await o.page.locator(`li[data-plugin="${fx.NOTES}"]`).waitFor();
       assert.equal(o.urls.filter((u) => u.includes(f.token)).length, 1);
+      assert.deepEqual(
+        f.http.filter((r) => r.method === "UPGRADE").map((r) => [r.status, r.auth, r.protocol]),
+        [
+          [101, "protocol", "bathysphere.v1"],
+          [101, "protocol", "bathysphere.v1"],
+        ],
+      );
     } finally {
       await o.close();
     }
   });
 
-  test("without a token hostd serves nothing, and a wrong token is refused", async () => {
+  test("without a token / and /app/* load but the page holds nothing; a wrong token is refused everywhere", async () => {
     const b = await browser();
     const ctx = await b.newContext({ viewport: DESKTOP });
     try {
       const page = await ctx.newPage();
-      assert.equal((await page.goto(`${f.origin}/`))?.status(), 403);
+      const before = f.http.length;
+      assert.equal((await page.goto(`${f.origin}/`))?.status(), 200);
+      await page.getByTestId("signed-out").waitFor();
+      assert.match(await page.getByTestId("signed-out").innerText(), /opened without its sign-in link/);
+      const later = f.http.slice(before);
+      assert.ok(!later.some((r) => r.method === "UPGRADE"), "no socket without a token");
+      assert.ok(!later.some((r) => r.url.startsWith("/plugin-assets/") || r.url.startsWith("/media/")));
+      assert.equal((await page.goto(`${f.origin}/app/main.js`))?.status(), 200);
+      assert.equal((await page.goto(`${f.origin}/plugin-assets/${fx.NOTES}/assets/icon.png`))?.status(), 403);
       assert.equal((await page.goto(`${f.origin}/?token=${"0".repeat(64)}`))?.status(), 403);
-      assert.equal((await page.goto(`${f.origin}/app/main.js`))?.status(), 403);
+      const bad = await page.evaluate(async (u) => (await fetch(u, { headers: { Authorization: `Bearer ${"0".repeat(64)}` }, credentials: "omit" })).status, "/app/main.js");
+      assert.equal(bad, 403, "a presented credential that is not valid is refused on every path");
     } finally {
       await ctx.close();
     }
@@ -84,26 +114,31 @@ describe("token handling", () => {
       assert.equal(hd["referrer-policy"], "no-referrer");
       assert.equal(hd["x-frame-options"], "DENY");
       assert.equal(hd["cross-origin-resource-policy"], "same-origin");
+      assert.equal(hd["set-cookie"], undefined);
     } finally {
       await ctx.close();
     }
   });
 
-  test("a lost cookie is re-established with the stored token (Authorization, not the URL)", async () => {
+  test("a refused upgrade: the page checks its token with Bearer on GET /, then retries with the subprotocol", async () => {
     const o = await open(f.url);
     try {
       await connected(o.page);
       const before = f.http.length;
-      await o.ctx.clearCookies();
-      // hostd restarts with the same token but forgets its sessions: the old cookie is gone too.
+      // hostd restarts with the same token and refuses upgrades while it starts.
+      f.refuseUpgrades = 503;
       await f.restart();
+      await waitFor(() => f.http.slice(before).some((r) => r.method === "GET" && r.url === "/" && r.auth === "bearer"), "token check");
+      f.refuseUpgrades = null;
       await waitFor(async () => (await o.page.locator('[data-testid="conn"][data-state="open"]').count()) === 1 && f.connections().length === 1, "reconnect");
       const later = f.http.slice(before);
-      assert.ok(later.some((r) => r.method === "UPGRADE" && r.status === 403), "the first upgrade had no valid cookie");
-      assert.ok(later.some((r) => r.method === "GET" && r.url === "/" && r.auth === "bearer" && r.status === 200), "the page asked for a new cookie with the bearer token");
-      assert.ok(later.some((r) => r.method === "UPGRADE" && r.status === 101 && r.auth === "cookie"), "then the upgrade carried the new cookie");
+      assert.ok(later.some((r) => r.method === "UPGRADE" && r.status === 503), "the first upgrade was refused");
+      assert.ok(later.some((r) => r.method === "GET" && r.url === "/" && r.auth === "bearer" && r.status === 200), "the token was checked with Authorization");
+      assert.ok(later.some((r) => r.method === "UPGRADE" && r.status === 101 && r.auth === "protocol" && r.protocol === "bathysphere.v1"), "then the upgrade carried it again");
       assert.ok(!later.some((r) => r.url.includes(f.token)), "the token was never in a URL");
+      assert.deepEqual(f.violations, []);
     } finally {
+      f.refuseUpgrades = null;
       await o.close();
     }
   });
@@ -220,7 +255,8 @@ describe("consent stays on the handheld", () => {
 
       // hostd refuses consent ops from a web connection even if something on the page sent them.
       const raw = await o.page.evaluate(async (consentId) => {
-        const ws = new WebSocket(`ws://${location.host}/api/ws`);
+        // The page's own token, offered the way the page does (§8.1): the connection is a web one.
+        const ws = new WebSocket(`ws://${location.host}/api/ws`, ["bathysphere.v1", `bathysphere.token.${sessionStorage.getItem("bathys.token")}`]);
         const replies: string[] = [];
         await new Promise<void>((resolve) => {
           ws.onopen = () => {
@@ -250,6 +286,33 @@ describe("consent stays on the handheld", () => {
       await o.page.evaluate(() => (location.hash = "#/plugins"));
       await o.page.locator(`li[data-plugin="${fx.WEATHER}"]`).waitFor();
       assert.deepEqual(o.errors, []);
+    } finally {
+      await o.close();
+    }
+  });
+
+  test("consent.resolved: a declined or withdrawn request ends the wait and says nothing changed", async () => {
+    const o = await open(f.url + `#/store/${fx.WEATHER}`, { viewport: PHONE, mobile: true });
+    try {
+      await connected(o.page);
+      await o.page.getByTestId("install").click();
+      await o.page.getByTestId("confirm-on-handheld").waitFor();
+      const [c] = f.pendingConsents();
+      // A push for another consent changes nothing.
+      f.push("consent.resolved", { consentId: "f".repeat(32), accepted: true });
+      await o.page.waitForTimeout(300);
+      await o.page.getByTestId("confirm-on-handheld").waitFor();
+      f.answerConsent(c!.consentId, false);
+      await o.page.getByTestId("consent-declined").waitFor();
+      assert.match(await o.page.getByTestId("consent-declined").innerText(), /Weather was not installed/);
+      await o.page.getByText("The request was declined on the handheld or withdrawn.").waitFor();
+      await shot(o.page, "consent-declined-phone");
+      assert.equal(f.plugins.some((p) => p.id === fx.WEATHER), false);
+      await o.page.getByTestId("dismiss-pending").click();
+      await o.page.getByTestId("install").waitFor();
+      assert.ok(!sentOps(o).some((op) => op.startsWith("consent.")));
+      assert.deepEqual(o.errors, []);
+      assert.deepEqual(f.violations, []);
     } finally {
       await o.close();
     }
@@ -341,18 +404,41 @@ describe("host settings, store, pushes", () => {
       await o.page.locator(`li[data-plugin="${fx.NOTES}"]`).waitFor();
       f.setPluginState(fx.NOTES, { state: "crashed" });
       await waitFor(async () => /Crashed, restarting/.test(await o.page.locator(`li[data-plugin="${fx.NOTES}"]`).innerText()), "live state");
-      f.push("toast", { plugin: fx.NOTES, pluginName: "Battery Notes", title: "Battery at 20%", body: "Plug in soon." });
+      f.push("toast", { plugin: fx.NOTES, pluginName: "Battery Notes", title: "Battery at 20%", body: "Plug in soon.", durationMs: 2500 });
       const t = o.page.getByTestId("toast").first();
       await t.waitFor();
       assert.match(await t.innerText(), /Battery Notes[\s\S]*Battery at 20%[\s\S]*Plug in soon\./i);
+      // The push's durationMs (§8.2), and the plugin's icon fetched with the token.
+      assert.equal(await t.getAttribute("data-ttl"), "2500");
+      await waitFor(async () => /^blob:/.test(await t.evaluate((el) => el.querySelector(".avatar img")?.getAttribute("src") ?? "")), "toast icon");
       await shot(o.page, "toast-desktop");
+      await t.waitFor({ state: "detached", timeout: 5000 });
+      // The longest a plugin may ask for (out-of-range values are clamped; unit-tested).
+      f.push("toast", { plugin: fx.NOTES, pluginName: "Battery Notes", title: "Long one", durationMs: 10_000 });
+      const long = o.page.getByTestId("toast").filter({ hasText: "Long one" }).first();
+      await long.waitFor();
+      assert.equal(await long.getAttribute("data-ttl"), "10000");
+
       await o.page.evaluate(() => (location.hash = "#/health"));
       await o.page.locator('[data-layer="l0"]').waitFor();
+      // health.hardware.warnings, health.media and the focused game.
+      assert.match(await o.page.getByTestId("hardware-warnings").innerText(), /hhd also writes the fan curve/);
+      const media = o.page.getByTestId("media-health");
+      assert.match(await media.innerText(), /Image worker\s*Running/);
+      assert.match(await media.innerText(), /Images re-encoded\s*42/);
+      assert.match(await media.innerText(), /Refused or failed\s*1/);
+      assert.match(await o.page.locator(".content").innerText(), /Game in focus\s*None/);
       const n = f.requests("health").length;
       f.healthValue.layers.l2 = { state: "degraded", reason: "Steam restarted; re-injecting" };
+      f.healthValue.focusAppid = 1245620;
+      f.healthValue.media = { state: "unavailable", reason: "paused after repeated crashes", images: 42, errors: 3, timeouts: 1 };
       f.push("health.changed", {});
       await o.page.getByText("Steam restarted; re-injecting").waitFor();
       assert.ok(f.requests("health").length > n);
+      assert.equal(await o.page.getByTestId("focus-appid").innerText(), "1245620");
+      await o.page.getByText("paused after repeated crashes").waitFor();
+      assert.match(await media.innerText(), /Not available/);
+      await shot(o.page, "health-pushed-desktop");
     } finally {
       await o.close();
     }

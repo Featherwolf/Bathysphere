@@ -601,7 +601,8 @@ pub(crate) fn pkg_dbs(env: &crate::env::Env) -> Vec<PathBuf> {
     out
 }
 
-/// Installed version of a package: pacman's database, else `rpm -q`, else `dpkg-query`.
+/// Installed version of a package: pacman's database, else `rpm -q` against a system rpm
+/// database, else `dpkg-query`.
 pub(crate) fn pkgver(c: &Ctx<'_>, name: &str) -> Option<String> {
     for db in &c.pkg_dbs {
         for entry in fsx::list_dir(db) {
@@ -624,8 +625,18 @@ pub(crate) fn pkgver(c: &Ctx<'_>, name: &str) -> Option<String> {
         }
     }
     let ok = |s: &str| !s.is_empty() && !s.contains(' ') && !s.contains('$') && !s.contains('\n');
-    if c.env.runner.have("rpm") {
-        if let Some(o) = c.env.runner.run(&["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", name], Duration::from_secs(5))
+    // Only a system rpm database, named with --dbpath: Debian's rpm defaults to ~/.rpmdb and
+    // creates it on the first query, and the doctor writes nothing outside its report.
+    let rpm_db = ["/usr/lib/sysimage/rpm", "/var/lib/rpm"]
+        .into_iter()
+        .map(|d| c.env.p(d))
+        .find(|d| ["rpmdb.sqlite", "Packages", "Packages.db"].iter().any(|f| d.join(f).is_file()));
+    if let (Some(db), true) = (rpm_db, c.env.runner.have("rpm")) {
+        let db = db.to_string_lossy();
+        if let Some(o) = c
+            .env
+            .runner
+            .run(&["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", name, "--dbpath", &db], Duration::from_secs(5))
         {
             if o.ok() && ok(o.stdout.trim()) {
                 return Some(o.stdout.trim().to_owned());

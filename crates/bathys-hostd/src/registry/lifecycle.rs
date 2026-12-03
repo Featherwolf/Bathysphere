@@ -198,7 +198,7 @@ impl RegistryCore {
             }
             d.set_enabled(id, true);
             // Re-enabling also lifts a crash-breaker suspension of steam.call (§4).
-            d.ext.shim_calls_suspended.remove(id);
+            d.file.shim_calls_suspended.remove(id);
             Ok(())
         })?;
         self.reload().await?;
@@ -244,11 +244,11 @@ impl RegistryCore {
             d.file.granted.remove(id);
             d.file.consented.remove(id);
             d.file.open_url_approvals.remove(id);
-            d.ext.hardware_confirms.remove(id);
-            d.ext.suspended.remove(id);
-            d.ext.shim_calls_suspended.remove(id);
+            d.file.hardware_confirms.remove(id);
+            d.file.suspended.remove(id);
+            d.file.shim_calls_suspended.remove(id);
             if purge {
-                d.ext.plugin_settings.remove(id);
+                d.file.plugin_settings.remove(id);
             }
             Ok(())
         });
@@ -428,7 +428,7 @@ impl RegistryCore {
             }
             if wipe {
                 d.file.open_url_approvals.remove(id);
-                d.ext.hardware_confirms.remove(id);
+                d.file.hardware_confirms.remove(id);
             }
             Ok(saved)
         })?;

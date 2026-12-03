@@ -32,7 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bathys_proto::manifest::Surface;
 use bathys_proto::rpc::{
-    encode_line, ErrorCode, RuntimeToHost, MAX_ACTIVE_TIMERS, MAX_LINE_BYTES, MAX_MESSAGE_ID, MAX_TIMER_MS,
+    encode_line, json_nesting_depth, ErrorCode, RuntimeToHost, MAX_ACTIVE_TIMERS, MAX_JSON_DEPTH, MAX_LINE_BYTES,
+    MAX_MESSAGE_ID, MAX_TIMER_MS,
 };
 use rquickjs::context::intrinsic;
 use rquickjs::promise::PromiseState;
@@ -46,10 +47,11 @@ use crate::{natives, stack, wire, Fatal};
 /// recursion is a catchable `RangeError` on both.
 pub const STACK_SIZE: usize = 512 * 1024;
 
-/// Deepest nesting of arrays and objects the runtime parses, in `JSON.parse` (prelude) and in host
-/// payloads. QuickJS's JSON parser recurses on the wasm stack, out of reach of the stack check, so
-/// this bound is what keeps a deep text from trapping the sandbox; real data stays far below it.
-pub const MAX_JSON_DEPTH: usize = 1000;
+/// Deepest nesting of arrays and objects a plugin's `JSON.parse` accepts (prelude). QuickJS's JSON
+/// parser recurses on the wasm stack, out of reach of the stack check, so this bound is what keeps a
+/// deep text from trapping the sandbox; real data stays far below it. Protocol lines in both
+/// directions have the lower bound [`MAX_JSON_DEPTH`] (§5.2: 128 levels, envelope included).
+pub const JSON_PARSE_MAX_DEPTH: usize = 1000;
 
 /// GC threshold at start: high enough that loading a bundled plugin does not run the cycle
 /// collector over and over, low next to the heap cap. Reference counting frees acyclic garbage
@@ -66,18 +68,9 @@ const MAX_EARLY_INVOKE_BYTES: usize = 4 * 1024 * 1024;
 /// Largest integer JavaScript numbers hold exactly (ids beyond it cannot round-trip).
 const MAX_SAFE_ID: u64 = (1 << 53) - 1;
 
-/// §5.2 v1.1 error codes that bathys-proto may not have yet; merged with `ErrorCode::ALL`.
-pub const V11_ERROR_CODES: [&str; 2] = ["ENOENT", "EBUSY"];
-
 /// Error codes a rejected invoke handler's `code` may carry through (anything else is EPLUGIN).
 pub fn error_codes() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
-    for c in V11_ERROR_CODES {
-        if !v.contains(&c) {
-            v.push(c);
-        }
-    }
-    v
+    ErrorCode::ALL.iter().map(|c| c.as_str()).collect()
 }
 
 /// Surfaces `pushTree` accepts (§5.2, `modal` included).
@@ -518,6 +511,8 @@ impl Engine {
     fn boot_object<'js>(ctx: &Ctx<'js>, info: &BootInfo<'_>) -> Result<Object<'js>, Fatal> {
         let boot = Object::new(ctx.clone()).map_err(internal)?;
         let parse = |what: &str, text: &str| -> Result<Value<'js>, Fatal> {
+            // run_inner already refused an init line deeper than MAX_JSON_DEPTH; checked again
+            // here because QuickJS's parser recurses on the wasm stack.
             if !wire::json_depth_ok(text.as_bytes(), MAX_JSON_DEPTH) {
                 return Err(Fatal::protocol(format!("init.{what} nests deeper than {MAX_JSON_DEPTH} levels")));
             }
@@ -541,7 +536,8 @@ impl Engine {
         set("maxTimerMs", num(MAX_TIMER_MS as f64))?;
         set("maxActiveTimers", num(MAX_ACTIVE_TIMERS as f64))?;
         set("maxMessageId", num(MAX_MESSAGE_ID as f64))?;
-        set("maxJsonDepth", num(MAX_JSON_DEPTH as f64))?;
+        set("maxJsonDepth", num(JSON_PARSE_MAX_DEPTH as f64))?;
+        set("maxLineDepth", num(MAX_JSON_DEPTH as f64))?;
         let list = |items: &[&str]| -> Result<Value<'js>, Fatal> {
             let arr = Array::new(ctx.clone()).map_err(internal)?;
             for (i, s) in items.iter().enumerate() {
@@ -729,6 +725,20 @@ impl Engine {
                 return Ok(Flow::Continue);
             }
         };
+        // §5.2: a line nests at most MAX_JSON_DEPTH arrays and objects, envelope included. The
+        // payloads stay raw until QuickJS parses them, so a deeper line from the host is answered
+        // here: the call it settles is rejected, the invoke gets an error reply, anything else is
+        // logged and ignored.
+        let depth = json_nesting_depth(line);
+        if depth > MAX_JSON_DEPTH {
+            let why = format!("the host line nests {depth} arrays and objects; at most {MAX_JSON_DEPTH} are allowed");
+            match (&*msg.t, msg.id) {
+                ("result", Some(id)) if id <= MAX_SAFE_ID => self.reject_call(id, "EINVAL", &why)?,
+                ("invoke", Some(id)) if id <= MAX_SAFE_ID => self.reply_error(id, ErrorCode::Einval, &why),
+                (t, _) => self.log("error", &format!("runtime: ignoring a {t:?} message: {why}")),
+            }
+            return Ok(Flow::Continue);
+        }
         match &*msg.t {
             "result" => self.on_result(&msg)?,
             "invoke" if !ready => {
@@ -778,6 +788,15 @@ impl Engine {
         }
     }
 
+    /// Settle the pending call `id` with the error `code` (no-op before the prelude is installed).
+    fn reject_call(&self, id: u64, code: &str, message: &str) -> Result<(), Fatal> {
+        let Some(h) = &self.hooks else { return Ok(()) };
+        self.ctx.with(|ctx| {
+            let undefined = Value::new_undefined(ctx.clone());
+            self.call_hook(&ctx, &h.result, (id as f64, false, undefined, code, message))
+        })
+    }
+
     fn on_result(&self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
         let Some(id) = msg.id else {
             self.log("error", "runtime: ignoring a result without id");
@@ -795,10 +814,6 @@ impl Engine {
                 Some(true) => {
                     let v = match msg.v {
                         None => null(),
-                        Some(raw) if !wire::json_depth_ok(raw.get().as_bytes(), MAX_JSON_DEPTH) => {
-                            let m = format!("the result value nests deeper than {MAX_JSON_DEPTH} levels");
-                            return self.call_hook(&ctx, &h.result, (id as f64, false, undefined, "EINVAL", m));
-                        }
                         Some(raw) => match ctx.json_parse(raw.get()) {
                             Ok(v) => v,
                             Err(_) => {
@@ -846,11 +861,6 @@ impl Engine {
         let Some(h) = &self.hooks else { return Ok(()) };
         self.ctx.with(|ctx| {
             let params = match msg.p {
-                Some(raw) if !wire::json_depth_ok(raw.get().as_bytes(), MAX_JSON_DEPTH) => {
-                    let m = format!("the invoke params nest deeper than {MAX_JSON_DEPTH} levels");
-                    self.reply_error(id, ErrorCode::Einval, &m);
-                    return Ok(());
-                }
                 Some(raw) if raw.get() != "null" => match ctx.json_parse(raw.get()) {
                     Ok(v) => v,
                     Err(_) => {

@@ -6,7 +6,8 @@
 //!
 //! Written atomically (0600). Loading fails closed: a file that cannot be parsed is moved aside
 //! to `hardware.json.corrupt-<ms>` and hostd starts with no rules; a plugin whose stored rules no
-//! longer pass `system.profiles.set` validation loses them.
+//! longer pass `system.profiles.set` validation (the params' shape and
+//! [`super::rules::check_ac_only`]) loses them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -90,7 +91,8 @@ pub fn load(path: &Path, now_ms: u64) -> (HardwareFile, Loaded) {
     match parse(&bytes) {
         Ok(mut f) => {
             f.rules.retain(|plugin, rules| {
-                let ok = ProfilesSetParams { rules: rules.clone() }.validate().is_ok();
+                let ok = ProfilesSetParams { rules: rules.clone() }.validate().is_ok()
+                    && super::rules::check_ac_only(rules).is_ok();
                 if !ok {
                     tracing::error!(%plugin, "stored hardware rules are invalid; dropped");
                 }
@@ -151,6 +153,17 @@ mod tests {
         )
         .unwrap();
         assert!(load(&p, 3).0.rules.is_empty());
+        // So are rules that set `minPerfPct` outside a `power: "ac"` rule (§11.8).
+        std::fs::write(
+            &p,
+            serde_json::to_vec(&json!({"schema": SCHEMA, "rules": {
+                "io.example.store.a": [{"id": "a", "when": {}, "set": {"cpuLimits": {"minPerfPct": 20}}}],
+                "io.example.store.b": [{"id": "a", "when": {"power": "ac"}, "set": {"cpuLimits": {"minPerfPct": 20}}}]}}))
+            .unwrap(),
+        )
+        .unwrap();
+        let kept: Vec<String> = load(&p, 3).0.rules.keys().map(|k| k.as_str().to_owned()).collect();
+        assert_eq!(kept, ["io.example.store.b"]);
 
         std::fs::write(&p, b"{not json").unwrap();
         let (f, how) = load(&p, 4);

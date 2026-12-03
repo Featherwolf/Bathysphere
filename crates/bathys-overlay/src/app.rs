@@ -29,13 +29,13 @@ use crate::client::{Client, NetEvent};
 use crate::focus::{layer, FocusEngine, FocusKey};
 use crate::input::{Action, Button, ButtonEvent, InputState};
 use crate::media::Media;
-use crate::tree::{LocalState, SelectTarget, TreeAction, ViewerItem};
+use crate::tree::{DeliveredSettings, LocalState, SelectTarget, TreeAction, ViewerItem};
 use crate::widgets::Editing;
 use crate::window::OverlayWindow;
 
 /// How long consent prompts and confirms ignore input after they appear (§4).
 pub const INPUT_DELAY: f64 = 1.0;
-/// How long a toast stays.
+/// How long the host's own toasts stay (plugin toasts stay for their `durationMs`).
 pub const TOAST_SECS: f64 = 5.0;
 
 /// Static configuration.
@@ -107,6 +107,8 @@ pub enum Screen {
     Plugin(PluginId),
     /// A catalog entry.
     StoreEntry(PluginId),
+    /// The tester's Key test screen (§10.1 key-echo checks).
+    KeyTest,
 }
 
 /// Tabs of a plugin page.
@@ -176,6 +178,8 @@ pub struct SurfaceInst {
     pub inst: Option<u64>,
     /// The current delivered tree (already validated; an error card if it was not valid).
     pub tree: Option<Node>,
+    /// The tree's expanded `setting` nodes.
+    pub settings: DeliveredSettings,
     /// Why it could not open.
     pub error: Option<String>,
     /// Renderer state.
@@ -195,6 +199,8 @@ pub struct ModalState {
     pub modal_id: String,
     /// Tree.
     pub tree: Node,
+    /// The tree's expanded `setting` nodes.
+    pub settings: DeliveredSettings,
     /// Renderer state.
     pub local: LocalState,
 }
@@ -345,9 +351,21 @@ pub struct Toast {
     pub body: Option<String>,
     /// When it appeared.
     pub at: f64,
+    /// How long it stays (seconds).
+    pub secs: f64,
     /// Red.
     pub error: bool,
 }
+
+/// How long a plugin toast stays: the push's `durationMs` clamped to 1,000–10,000 ms (§5.3).
+pub fn toast_secs(duration_ms: u32) -> f64 {
+    f64::from(duration_ms.clamp(TOAST_MIN_MS, TOAST_MAX_MS)) / 1000.0
+}
+
+/// Shortest plugin toast.
+pub const TOAST_MIN_MS: u32 = 1000;
+/// Longest plugin toast.
+pub const TOAST_MAX_MS: u32 = 10_000;
 
 /// What a request was for.
 #[derive(Debug, Clone)]
@@ -384,6 +402,12 @@ pub enum Pending {
     DoctorRun,
     /// `doctor.status`.
     DoctorStatus,
+    /// `copy.done`: hostd only starts the `clipboard.write` lockout, so an error is logged, not
+    /// shown (the text was copied either way).
+    CopyDone,
+    /// `ui.setting` or `plugin.settings.set` (what it was, for an error); once it is applied,
+    /// the plugin's images a `when` toggle refused are asked for again.
+    SettingChange(PluginId, String),
     /// Anything else: show errors with this description; refresh after.
     Action(String, Refresh),
 }
@@ -495,6 +519,7 @@ pub struct App {
     unmap_done: bool,
     pub(crate) root_size: Option<(u16, u16)>,
     pub(crate) tester: Tester,
+    pub(crate) key_test: crate::keytest::KeyTest,
     pub(crate) frames: u64,
     pub(crate) scale: f32,
     pub(crate) quit: bool,
@@ -518,6 +543,7 @@ impl App {
         pad: Option<mpsc::Receiver<ButtonEvent>>,
     ) -> App {
         let media = Media::new(client.clone());
+        let key_test = crate::keytest::KeyTest::new(cfg.args.tester);
         let section = if cfg.args.tester { Section::Tester } else { Section::Plugins };
         let shown = !(cfg.args.mode == Mode::Overlay && cfg.args.start_hidden);
         let mut tester = Tester::default();
@@ -582,6 +608,7 @@ impl App {
             unmap_done: false,
             root_size: None,
             tester,
+            key_test,
             frames: 0,
             scale: 1.0,
             quit: false,
@@ -617,6 +644,12 @@ impl App {
     /// Is the window shown (always in Home)?
     pub fn is_shown(&self) -> bool {
         self.shown
+    }
+
+    /// Where the gamepad thread sends every button by name for the Key test screen (`None`
+    /// without `--tester`).
+    pub fn key_test_sender(&self) -> Option<std::sync::mpsc::Sender<crate::keytest::KeyEvent>> {
+        self.key_test.sender()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -708,7 +741,7 @@ impl App {
                             s.error = Some(format!("{}: {}", e.code, e.message));
                         }
                     }
-                    Pending::Action(what, _) | Pending::MaybeConsent(what) => {
+                    Pending::Action(what, _) | Pending::MaybeConsent(what) | Pending::SettingChange(_, what) => {
                         self.toast_error(&format!("{what} failed"), &format!("{} ({})", e.message, e.code))
                     }
                     Pending::Search | Pending::Catalog => self.toast_error("The store could not be read", &e.message),
@@ -716,6 +749,7 @@ impl App {
                     Pending::DoctorRun | Pending::DoctorStatus => {
                         self.toast_error("The tester could not run", &e.message)
                     }
+                    Pending::CopyDone => tracing::info!("copy.done refused: {} {}", e.code, e.message),
                     _ => tracing::debug!("{p:?}: {} {}", e.code, e.message),
                 }
                 return;
@@ -726,7 +760,7 @@ impl App {
                 Ok(list) => {
                     for pl in &list {
                         if !self.manifests.contains_key(&pl.id) {
-                            let m = self.read_manifest(&pl.id);
+                            let m = self.read_manifest(&pl.id, &pl.version);
                             self.manifests.insert(pl.id.clone(), m);
                         }
                     }
@@ -785,8 +819,10 @@ impl App {
                     let name = self.plugin_name(&sid.plugin);
                     let now = self.now;
                     if let Some(s) = self.surfaces.get_mut(&sid) {
+                        let (tree, settings) = deliver_with_settings(&name, &r.tree);
                         s.inst = Some(r.inst);
-                        s.tree = Some(deliver(&name, &r.tree));
+                        s.tree = Some(tree);
+                        s.settings = settings;
                         s.error = None;
                         s.local.new_tree(now);
                     }
@@ -833,6 +869,8 @@ impl App {
                     self.tester.status = Some(s);
                 }
             }
+            Pending::CopyDone => {}
+            Pending::SettingChange(id, _) => self.media.retry_failed_of(&id),
             Pending::Action(_, refresh) => match refresh {
                 Refresh::None => {}
                 Refresh::Plugins => {
@@ -861,26 +899,21 @@ impl App {
     }
 
     /// Handle a push.
-    pub fn on_push(&mut self, p: Push) {
-        // Trees are validated by `deliver` (an invalid one becomes the error card); the rest
-        // of the push by bathys-proto. (`check_push` itself would also reject the one null a
-        // tree may hold, `progress.value`, so the tree is left out of that check.)
-        let checked = if p.ev == bathys_proto::api::push_names::SURFACE_TREE
-            || p.ev == bathys_proto::api::push_names::MODAL_OPEN
-        {
-            let mut rest = p.clone();
-            if rest.p.get("tree").is_some() {
-                rest.p["tree"] = json!({ "type": "panel" });
+    pub fn on_push(&mut self, mut p: Push) {
+        use bathys_proto::api::push_names as n;
+        // Renderers clamp a toast's `durationMs` to 1,000–10,000 (§5.3) rather than drop the
+        // toast for it.
+        if p.ev == n::TOAST {
+            if let Some(ms) = p.p.get("durationMs").and_then(Value::as_f64) {
+                p.p["durationMs"] = json!(ms.clamp(f64::from(TOAST_MIN_MS), f64::from(TOAST_MAX_MS)).round() as u32);
             }
-            bathys_proto::api::check_push(&rest)
-        } else {
-            bathys_proto::api::check_push(&p)
-        };
-        if let Err(e) = checked {
+        }
+        // bathys-proto checks the push, with the one null a tree may hold (`progress.value`);
+        // `deliver` validates the tree itself (an invalid one becomes the error card).
+        if let Err(e) = bathys_proto::api::check_push(&p) {
             tracing::warn!("ignoring invalid push {}: {e}", p.ev);
             return;
         }
-        use bathys_proto::api::push_names as n;
         match p.ev.as_str() {
             n::SURFACE_TREE => {
                 let Ok(t) = serde_json::from_value::<SurfaceTreePush>(p.p) else { return };
@@ -888,7 +921,7 @@ impl App {
                 let now = self.now;
                 if t.surface == Surface::Modal {
                     if let Some(m) = self.modals.iter_mut().find(|m| m.plugin == t.plugin && m.modal_id == t.id) {
-                        m.tree = deliver(&name, &t.tree);
+                        (m.tree, m.settings) = deliver_with_settings(&name, &t.tree);
                         m.local.new_tree(now);
                     }
                     return;
@@ -900,7 +933,9 @@ impl App {
                         && s.inst.is_some()
                         && s.inst == t.inst
                     {
-                        s.tree = Some(deliver(&name, &t.tree));
+                        let (tree, settings) = deliver_with_settings(&name, &t.tree);
+                        s.tree = Some(tree);
+                        s.settings = settings;
                         s.local.new_tree(now);
                     }
                 }
@@ -913,6 +948,7 @@ impl App {
                         title: t.title,
                         body: t.body,
                         at: self.now,
+                        secs: toast_secs(t.duration_ms),
                         error: false,
                     });
                 }
@@ -948,13 +984,14 @@ impl App {
             }
             n::MODAL_OPEN => {
                 if let Ok(m) = serde_json::from_value::<ModalOpenPush>(p.p) {
-                    let tree = deliver(&m.plugin_name, &m.tree);
+                    let (tree, settings) = deliver_with_settings(&m.plugin_name, &m.tree);
                     self.modals.retain(|x| !(x.plugin == m.plugin && x.modal_id == m.modal_id));
                     self.modals.push(ModalState {
                         plugin: m.plugin,
                         plugin_name: m.plugin_name,
                         modal_id: m.modal_id,
                         tree,
+                        settings,
                         local: LocalState::default(),
                     });
                 }
@@ -990,9 +1027,11 @@ impl App {
     // Plugins
     // -----------------------------------------------------------------------------------------
 
-    /// The installed manifest, read from `data/plugins/<id>/current/manifest.json` (settings
-    /// definitions and the icon are not in `plugins.list`).
-    fn read_manifest(&self, id: &PluginId) -> Option<Manifest> {
+    /// The installed manifest, read from `data/plugins/<id>/current/manifest.json`, for what
+    /// `plugins.list` does not carry: the About tab's description, authors, licence and source,
+    /// and the settings form's notes on `when` toggles. Settings definitions and the icon come
+    /// from `plugins.list` (§8.2). `None` unless it is the listed version.
+    fn read_manifest(&self, id: &PluginId, version: &str) -> Option<Manifest> {
         let path = self.cfg.paths.plugin_current_link(id).join("manifest.json");
         let meta = std::fs::metadata(&path).ok()?;
         if !meta.is_file() || meta.len() > 256 * 1024 {
@@ -1000,7 +1039,7 @@ impl App {
         }
         let text = std::fs::read_to_string(&path).ok()?;
         match Manifest::parse(&text) {
-            Ok(m) if &m.id == id => Some(m),
+            Ok(m) if &m.id == id && m.version.to_string() == version => Some(m),
             Ok(_) => None,
             Err(e) => {
                 tracing::warn!("installed manifest of {id} does not validate: {e}");
@@ -1091,11 +1130,10 @@ impl App {
                     if let Some(m) = self.plugin_settings.get_mut(&from.plugin) {
                         m.insert(key.clone(), value.clone());
                     }
-                    self.act(
+                    self.req(
                         "ui.setting",
                         head(json!({ "key": key, "value": value })),
-                        "Changing the setting",
-                        Refresh::None,
+                        Pending::SettingChange(from.plugin.clone(), "Changing the setting".into()),
                     );
                 }
                 TreeAction::Link(href) => {
@@ -1113,15 +1151,21 @@ impl App {
                     let gallery = gallery.map(|(k, h)| (from.clone(), k, h));
                     self.viewer = Some(Viewer { items, index, gallery });
                 }
-                TreeAction::Copy(text) => {
-                    ctx.copy_text(text);
-                    let name = self.plugin_name(&from.plugin);
-                    self.toast_info("Copied", &format!("Copied text from {name}. It is not a reviewed instruction."));
-                }
+                TreeAction::Copy(text) => self.host_copy(ctx, &from.plugin, text),
                 TreeAction::KeyboardWanted => self.keyboard_wanted(),
                 TreeAction::Note(s) => self.toast_info(&s, ""),
             }
         }
+    }
+
+    /// A host Copy button (a `code` node or a Run-this-yourself step) was pressed: copy the text
+    /// here and report it with `copy.done`, which starts hostd's 60 s `clipboard.write` lockout
+    /// (§5.3, §6.2; D-COPY-PATH).
+    pub(crate) fn host_copy(&mut self, ctx: &egui::Context, plugin: &PluginId, text: String) {
+        ctx.copy_text(text);
+        self.req("copy.done", json!({ "plugin": plugin }), Pending::CopyDone);
+        let name = self.plugin_name(plugin);
+        self.toast_info("Copied", &format!("Copied text from {name}. It is not a reviewed instruction."));
     }
 
     pub(crate) fn keyboard_wanted(&self) {
@@ -1141,6 +1185,7 @@ impl App {
             title: title.into(),
             body: (!body.is_empty()).then(|| body.into()),
             at: self.now,
+            secs: TOAST_SECS,
             error: false,
         });
     }
@@ -1152,8 +1197,15 @@ impl App {
             title: title.into(),
             body: (!body.is_empty()).then(|| body.into()),
             at: self.now,
+            secs: TOAST_SECS,
             error: true,
         });
+    }
+
+    /// Drop toasts whose time is up.
+    fn expire_toasts(&mut self) {
+        let now = self.now;
+        self.toasts.retain(|t| now - t.at < t.secs);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1313,6 +1365,24 @@ impl App {
 
     fn collect_keys(&mut self, ctx: &egui::Context) {
         let typing = self.editing.is_some() || ctx.wants_keyboard_input();
+        // The Key test screen lists egui's key events until its X11 listener runs.
+        if *self.screen() == Screen::KeyTest && !self.key_test.x11() {
+            let chord = self.chord_key();
+            let keys: Vec<crate::keytest::KeyEvent> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key, pressed, repeat: false, .. } => {
+                            Some(crate::keytest::KeyEvent::key(key.name(), *pressed))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for k in keys {
+                self.key_test.record(k, &chord);
+            }
+        }
         let mut events = Vec::new();
         ctx.input_mut(|i| {
             i.events.retain(|e| {
@@ -1346,6 +1416,21 @@ impl App {
                 self.input.push(e);
             }
         }
+    }
+
+    /// The overlay chord to bind (`overlay.chord`, else the §8.4 first-run binding).
+    pub(crate) fn chord(&self) -> String {
+        self.settings
+            .get("overlay.chord")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .unwrap_or(crate::keytest::DEFAULT_CHORD)
+            .to_owned()
+    }
+
+    /// The keysym name of the chord's key (the Key test screen counts its presses).
+    pub(crate) fn chord_key(&self) -> String {
+        crate::keytest::chord_key(&self.chord())
     }
 
     /// Overlay mode: give up on hostd ([`HOSTD_GONE_SECS`] after losing it, or
@@ -1384,6 +1469,8 @@ impl App {
             }
             self.events = Some(rx);
         }
+        let chord = self.chord_key();
+        self.key_test.drain(self.shown && *self.screen() == Screen::KeyTest, &chord);
         if self.mode() == Mode::Overlay && !self.shown {
             // Hidden (unmapped, STEAM_INPUT_FOCUS=0): keep the hostd session and its state, but
             // draw nothing (no animation keeps the CPU busy) and drop any pad input, which
@@ -1391,7 +1478,7 @@ impl App {
             if let Some(rx) = &self.pad {
                 while rx.try_recv().is_ok() {}
             }
-            self.toasts.retain(|t| self.now - t.at < TOAST_SECS);
+            self.expire_toasts();
             return;
         }
         self.media.begin_frame();
@@ -1436,7 +1523,7 @@ impl App {
             tracing::debug!("focus -> {}", self.focus.current().map(|k| k.0.as_str()).unwrap_or("-"));
         }
         self.close_unseen();
-        self.toasts.retain(|t| self.now - t.at < TOAST_SECS);
+        self.expire_toasts();
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -1569,15 +1656,21 @@ pub fn needs_delay(d: &DialogOpenPush) -> bool {
 
 /// Validate a delivered tree; an invalid one becomes the error card (§6.3).
 pub fn deliver(plugin_name: &str, tree: &Value) -> Node {
+    deliver_with_settings(plugin_name, tree).0
+}
+
+/// [`deliver`], with the tree's expanded `setting` nodes (none for an error card).
+pub fn deliver_with_settings(plugin_name: &str, tree: &Value) -> (Node, DeliveredSettings) {
     match Node::from_delivered(tree) {
-        Ok(n) => n,
+        Ok(n) => (n, crate::tree::delivered_settings(tree)),
         Err(e) => {
             tracing::warn!("{plugin_name}: invalid tree: {e}");
-            Node::from_value(&error_card(plugin_name, &e)).unwrap_or(Node {
+            let card = Node::from_value(&error_card(plugin_name, &e)).unwrap_or(Node {
                 key: None,
                 kind: bathys_proto::ui::NodeKind::Panel { title: Some(plugin_name.to_owned()) },
                 children: Vec::new(),
-            })
+            });
+            (card, DeliveredSettings::new())
         }
     }
 }
@@ -1629,6 +1722,12 @@ impl eframe::App for App {
             }
         }
         self.frame(ctx);
+        if self.key_test.wants_listener(*self.screen() == Screen::KeyTest) {
+            use raw_window_handle::HasWindowHandle as _;
+            let id = frame.window_handle().ok().and_then(|h| crate::window::x11_window_id(h.as_raw()));
+            let c = ctx.clone();
+            self.key_test.start_listener(id, move || c.request_repaint());
+        }
         self.apply_visibility(ctx);
         if self.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

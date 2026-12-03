@@ -516,6 +516,7 @@ name = "bathys-system"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bathys-proto",
  "bitflags 2.13.2",
  "futures-core",
  "futures-util",

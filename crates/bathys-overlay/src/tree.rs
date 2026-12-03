@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use bathys_proto::api::InstructionView;
 use bathys_proto::manifest::{PluginId, SelectOption, SettingDef};
 use bathys_proto::ui::{
-    Actions, Align as NAlign, ButtonVariant, Details, GalleryItem, HandlerId, ImageFit, ImageSize, ImageSrc, Node,
-    NodeKind, RichTextBody, SkeletonShape, TextVariant,
+    Actions, Align as NAlign, ButtonVariant, DeliveredSetting, Details, GalleryItem, HandlerId, ImageFit, ImageSize,
+    ImageSrc, Node, NodeKind, RichTextBody, SettingControl, SkeletonShape, TextVariant,
 };
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use serde_json::{Map, Value};
@@ -28,14 +28,21 @@ use crate::widgets::{self, Editing, Hit, TextOutcome, Variant};
 /// How long a value the user just set wins over the plugin's tree (unless the tree agrees).
 pub const OPTIMISTIC_HOLD: f64 = 0.8;
 
-/// A setting node's definition and current value (from the installed manifest and
-/// `plugin.settings.get`).
-#[derive(Debug, Clone, Default)]
-pub struct SettingsView {
-    /// Definitions.
-    pub defs: Vec<SettingDef>,
-    /// Current values.
-    pub values: Map<String, Value>,
+/// The expanded `setting` nodes of one delivered tree by key (§6.2): hostd delivers each with its
+/// label, control and current value. A key missing here is a bare `{type: "setting", key}` (an
+/// older hostd), which is drawn as a host line.
+pub type DeliveredSettings = HashMap<String, DeliveredSetting>;
+
+/// The expanded settings of a valid delivered tree.
+pub fn delivered_settings(tree: &Value) -> DeliveredSettings {
+    bathys_proto::ui::delivered_settings(tree).into_iter().map(|s| (s.key.clone(), s)).collect()
+}
+
+/// A plugin page's settings form as delivered settings: each definition from `plugins.list`
+/// `settings` with its value from `plugin.settings.get` (the default when there is none or it no
+/// longer fits). Home may change `when` toggles, so none is `homeOnly`.
+pub fn settings_form(defs: &[SettingDef], values: &Map<String, Value>) -> DeliveredSettings {
+    defs.iter().map(|d| (d.key().to_owned(), DeliveredSetting::from_def(d, values.get(d.key()), false))).collect()
 }
 
 /// Where a select popup's choice goes.
@@ -183,8 +190,8 @@ pub struct Env<'a> {
     pub local: &'a mut LocalState,
     /// The window-wide text edit.
     pub editing: &'a mut Option<Editing>,
-    /// Settings for `setting` nodes (`None`: unknown).
-    pub settings: Option<&'a SettingsView>,
+    /// The tree's expanded `setting` nodes (`None`: none were delivered).
+    pub settings: Option<&'a DeliveredSettings>,
     /// The plugin's instructions (with hostd's `runsCode`).
     pub instructions: &'a [InstructionView],
     /// The plugin holds `ui.openUrl` (rich-text links are activatable).
@@ -953,8 +960,13 @@ fn path_str(path: &[usize]) -> String {
     path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(".")
 }
 
+/// A number as JSON, integral values as JSON integers (as hostd writes setting values).
 fn number(v: f64) -> Value {
-    serde_json::Number::from_f64(v).map(Value::Number).unwrap_or(Value::Null)
+    if v.fract() == 0.0 && v.abs() < 9.007_199_254_740_992e15 {
+        Value::from(v as i64)
+    } else {
+        serde_json::Number::from_f64(v).map(Value::Number).unwrap_or(Value::Null)
+    }
 }
 
 /// Text for an icon prop: a §6.7 name, or (for `asset:` icons, which need an image) a dot.
@@ -1234,22 +1246,24 @@ fn code_block(ui: &mut Ui, n: &Node, path: &[usize], env: &mut Env<'_>, text: &s
 }
 
 fn setting(ui: &mut Ui, env: &mut Env<'_>, key: &FocusKey, skey: &str) {
-    let def = env.settings.and_then(|s| s.defs.iter().find(|d| d.key() == skey).cloned());
-    let cur = env.settings.and_then(|s| s.values.get(skey).cloned());
-    let Some(def) = def else {
+    // A bare node (no expanded form was delivered) is a host line (§6.2); the plugin's Settings
+    // tab has the control.
+    let Some(ds) = env.settings.and_then(|s| s.get(skey)).cloned() else {
         widgets::label(
             ui,
-            &format!("Setting “{skey}”: change it on the plugin's Settings tab."),
+            &format!("Setting “{}”: change it on the plugin's Settings tab.", widgets::untrusted(skey)),
             theme::small(),
             color::MUTED,
         );
         return;
     };
-    let cur = cur.unwrap_or_else(|| def.default_value());
-    let cur = env.local.get(&key.0, cur, env.now);
+    // `homeOnly` (a `when` toggle) restricts only shim-l3 inside Steam (§7.3): host windows
+    // change it like any other setting.
+    let cur = env.local.get(&key.0, ds.control.value(), env.now);
     let w = control_width(ui);
-    match &def {
-        SettingDef::Toggle { label, .. } => {
+    let label = &ds.label;
+    match &ds.control {
+        SettingControl::Toggle { .. } => {
             let on = cur.as_bool().unwrap_or(false);
             let hit = with_width(ui, w, |ui| {
                 widgets::toggle_row(
@@ -1268,7 +1282,7 @@ fn setting(ui: &mut Ui, env: &mut Env<'_>, key: &FocusKey, skey: &str) {
                 env.out.push(TreeAction::Setting { key: skey.to_owned(), value: Value::Bool(!on) });
             }
         }
-        SettingDef::Slider { label, min, max, step, .. } => {
+        SettingControl::Slider { min, max, step, .. } => {
             let v = cur.as_f64().unwrap_or(*min);
             let (_, new) = with_width(ui, w, |ui| {
                 slider(ui, env.focus, key, label, *min, *max, *step, v, None, &[], Legend::default())
@@ -1278,7 +1292,7 @@ fn setting(ui: &mut Ui, env: &mut Env<'_>, key: &FocusKey, skey: &str) {
                 env.out.push(TreeAction::Setting { key: skey.to_owned(), value: number(v) });
             }
         }
-        SettingDef::Select { label, options, .. } => {
+        SettingControl::Select { options, .. } => {
             let v = cur.as_str().unwrap_or_default().to_owned();
             let shown = options.iter().find(|o| o.value == v).map_or(v.clone(), |o| o.label.clone());
             let hit = with_width(ui, w, |ui| {
@@ -1304,7 +1318,7 @@ fn setting(ui: &mut Ui, env: &mut Env<'_>, key: &FocusKey, skey: &str) {
                 });
             }
         }
-        SettingDef::Text { label, .. } => {
+        SettingControl::Text { .. } => {
             let v = cur.as_str().unwrap_or_default().to_owned();
             let out = with_width(ui, w, |ui| {
                 widgets::text_field(ui, env.focus, env.editing, key, label, &v, None, false, env.now)
