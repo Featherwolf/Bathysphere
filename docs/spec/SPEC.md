@@ -727,7 +727,9 @@ and the web UI show the entry's text, and the CLI prints its anchor. `docs/conse
 with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
 stale), ships with the docs and goes on the website when it is live. Until host API 1.2.0, §4's v1.1 wording
 stays. **Open (owner)**: whether the run-time confirms (§5.3 openUrl sheet, §4 hardware confirms and debug-port
-notice) move to the catalogue too. Draft lines (`{…}` are the values):
+notice) move to the catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then
+“{plugin} can:” and one line per permission, each starting with a verb; an approval (§12) and the import
+offer (§5.5) show their own lines. Draft lines (`{…}` are the values):
 
 | id | Line |
 |---|---|
@@ -735,10 +737,10 @@ notice) move to the catalogue too. Draft lines (`{…}` are the values):
 | `source.replaces` | Replaces the copy you installed from {source} |
 | `fork.catalog` | Based on the Decky plugin {repo} |
 | `fork.local` | Says it is based on {repo} (not checked) |
-| `starts.events` | Starts by itself when: {events} |
-| `background` | Runs in the background whenever Game Mode starts |
-| `backend` | Runs a background program on this device |
-| `programs` | Starts these programs, with no more access than itself: {programs} |
+| `starts.events` | Start by itself when: {events} |
+| `background` | Run in the background whenever Game Mode starts |
+| `backend` | Run a background program on this device |
+| `programs` | Start these programs, with no more access than itself: {programs} |
 | `storage` | Save its own settings and data |
 | `secrets` | Save passwords and keys, encrypted on this device |
 | `files.plugin` | Read and write files in its own folder |
@@ -762,7 +764,7 @@ notice) move to the catalogue too. Draft lines (`{…}` are the values):
 | `steam.gamefiles.read` | Read the files of your installed games |
 | `steam.shortcuts.read` | See the programs and options of your non-Steam games |
 | `steam.writes` | Make these changes in Steam: {changes} |
-| `steam.writes.background` | Make these changes in Steam while closed: {changes} |
+| `steam.writes.background` | Make these changes in Steam while its panel is closed: {changes} |
 | `routes` | Add these pages to Steam: {pages} |
 | `system.info` | See your device model, system and battery level |
 | `system.sensors` | Read temperatures, fan speed and power use |
@@ -775,30 +777,30 @@ notice) move to the catalogue too. Draft lines (`{…}` are the values):
 | `system.battery` | Change how the battery charges |
 | `system.fan` | Change the fan mode |
 | `system.profiles` | Switch power settings by itself (games, charger, battery) |
-| `hw.tdp` | Power limit: {min} to {max} W |
-| `hw.gpu.level` | GPU level: {levels} |
-| `hw.gpu.clock` | GPU speed: {min} to {max} MHz |
-| `hw.gpu.profile` | GPU power profile |
-| `hw.profile` | Performance profile: {profiles} |
+| `hw.tdp` | Set the power limit: {min} to {max} W |
+| `hw.gpu.level` | Set the GPU level: {levels} |
+| `hw.gpu.clock` | Set the GPU speed: {min} to {max} MHz |
+| `hw.gpu.profile` | Set the GPU power profile |
+| `hw.profile` | Set the performance profile: {profiles} |
 | `hw.cpuBoost` | Turn CPU boost on or off |
-| `hw.governor` | How the CPU picks its speed |
-| `hw.energy` | Power-saver or performance mode while it runs |
+| `hw.governor` | Change how the CPU picks its speed |
+| `hw.energy` | Use power-saver or performance mode while it runs |
 | `hw.boost` | Boost power up to {max} W |
-| `hw.epp` | CPU energy preference |
+| `hw.epp` | Set the CPU energy preference |
 | `hw.cpuLimits` | Limit CPU speed ({min} % to {max} % when plugged in) |
-| `hw.socBalance` | CPU and GPU power balance: {min} to {max} |
-| `hw.gpuRange` | GPU speed range: {min} to {max} MHz |
+| `hw.socBalance` | Set the CPU and GPU power balance: {min} to {max} |
+| `hw.gpuRange` | Set the GPU speed range: {min} to {max} MHz |
 | `hw.packageW` | Read the CPU's power use |
 | `hw.chargeLimit` | Stop charging at {min} % to {max} % |
 | `hw.chargeBehaviour` | Pause charging while the device is on |
 | `hw.fan.control` | Switch the fan between SteamOS and the device |
-| `hw.fan` | Fan mode: {modes}. Auto again {when} |
+| `hw.fan` | Set the fan mode: {modes} (back to auto {when}) |
 | `hw.none` | Not available on this device |
-| `instructions` | Shows steps you run yourself: {titles} |
-| `instructions.admin` | Admin steps you run yourself: {titles} |
-| `instructions.code` | Steps that download or run code: {titles} |
-| `actions` | Can ask to run these admin actions: {actions} |
-| `actions.repeat` | Approved admin actions can run again without asking |
+| `instructions` | Show steps you run yourself: {titles} |
+| `instructions.admin` | Show admin steps you run yourself: {titles} |
+| `instructions.code` | Show steps that download or run code: {titles} |
+| `actions` | Ask to run these admin actions: {actions} |
+| `actions.repeat` | Run approved admin actions again without asking |
 | `approval.admin` | Runs as admin on this device: {action} |
 | `approval.password` | Enter an admin password to allow it |
 | `approval.no-password` | Set a password first (passwd in Desktop Mode) |
