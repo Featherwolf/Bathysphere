@@ -16,13 +16,10 @@ export const PHONE = { width: 390, height: 844 };
 export const DESKTOP = { width: 1280, height: 800 };
 
 let fakes = 0;
-/**
- * A fake hostd. Its transcript goes to .test-out/transcripts/ for scripts/proto-check.mjs, except
- * with `settingDefs` (a field bathys-proto does not have yet, so it would rightly fail there).
- */
+/** A fake hostd. Its transcript goes to .test-out/transcripts/ for scripts/proto-check.mjs. */
 export function fake(opts: Partial<FakeOptions> = {}): FakeHostd {
-  const transcriptFile = opts.settingDefs ? undefined : join(WEB, ".test-out", "transcripts", `${process.pid}-${++fakes}.jsonl`);
-  return new FakeHostd({ distDir: DIST, rendererDir: RENDERER, schemaPath: SCHEMA, ...(transcriptFile ? { transcriptFile } : {}), ...opts });
+  const transcriptFile = join(WEB, ".test-out", "transcripts", `${process.pid}-${++fakes}.jsonl`);
+  return new FakeHostd({ distDir: DIST, rendererDir: RENDERER, schemaPath: SCHEMA, transcriptFile, ...opts });
 }
 
 let browserP: Promise<Browser> | null = null;

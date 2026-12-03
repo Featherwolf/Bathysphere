@@ -17,14 +17,7 @@
 
 use http::{header, HeaderMap};
 
-use bathys_proto::api::{TOKEN_QUERY_PARAM, WS_PATH};
-
-/// The WebSocket subprotocol of the hostd API. A TCP client that offers
-/// [`WS_TOKEN_PROTOCOL_PREFIX`]`<token>` must offer this one too: hostd selects it, so the
-/// token is never echoed in the 101 response.
-pub const WS_PROTOCOL: &str = "bathysphere.v1";
-/// The WebSocket subprotocol that carries a TCP client's token (`bathysphere.token.<token>`).
-pub const WS_TOKEN_PROTOCOL_PREFIX: &str = "bathysphere.token.";
+use bathys_proto::api::{TOKEN_QUERY_PARAM, WS_PATH, WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX};
 
 /// May a unix-socket peer with uid `peer_uid` use hostd running as `host_uid` (§8.1)?
 pub fn peer_allowed(peer_uid: u32, host_uid: u32) -> bool {

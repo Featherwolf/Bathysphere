@@ -367,8 +367,8 @@ Commands: `cargo test -p bathys-hostd` (everything), `cargo test -p bathys-hostd
 - There is no session cookie (D-WEB-AUTH: browsers send a 127.0.0.1 cookie to every port and
   uid on it). TCP clients send the token as `Authorization: Bearer`, as `?token=` on `GET /`,
   or, on the WebSocket upgrade, as the subprotocol `bathysphere.token.<token>` next to
-  `bathysphere.v1`, which hostd selects (`api::auth::WS_PROTOCOL`; proto should own both
-  names). `/` and `/app/*` need no credential.
+  `bathysphere.v1`, which hostd selects (`bathys_proto::api::WS_PROTOCOL` and
+  `WS_TOKEN_PROTOCOL_PREFIX`). `/` and `/app/*` need no credential.
 - §8.5 paired devices live in `state/remote-devices.json`, which §2's state layout does not list.
 - Safe mode by holding the chord 5 s at startup is not detectable: gamescope's action binding
   reports presses, not holds, and safe mode is decided before services start.
