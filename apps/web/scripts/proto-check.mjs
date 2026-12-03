@@ -2,18 +2,20 @@
 // Runs the fake hostd's transcripts (.test-out/transcripts/*.jsonl, written by the browser tests)
 // through bathys-proto (test/proto-check/main.rs): every request the web UI sent, every result and
 // push the fake sent, every delivered tree. The checker is compiled with rustc against the
-// workspace's compiled bathys-proto (target/debug/deps), so no extra cargo build is needed; build
-// it with `cargo build -p bathys-proto` first if there is none.
+// workspace's compiled bathys-proto (target/debug/deps, or $CARGO_TARGET_DIR/debug/deps), so no
+// extra cargo build is needed; build it with `cargo build -p bathys-proto` first if there is none.
 // Exit 0: all valid. Exit 1: a message does not match bathys-proto. Exit 2: could not run (no
 // rustc or no compiled bathys-proto newer than its sources); this is reported, never a pass.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = join(root, "..", "..");
-const deps = join(repo, "target", "debug", "deps");
+// The same target directory cargo uses.
+const target = process.env.CARGO_TARGET_DIR ? resolve(repo, process.env.CARGO_TARGET_DIR) : join(repo, "target");
+const deps = join(target, "debug", "deps");
 const out = join(root, ".test-out");
 const transcripts = join(out, "transcripts");
 const bin = join(out, "proto-check");
@@ -29,7 +31,7 @@ function newestSource(dir) {
 }
 
 function build() {
-  if (!existsSync(deps)) return "no target/debug/deps (run cargo build -p bathys-proto)";
+  if (!existsSync(deps)) return `no ${deps} (run cargo build -p bathys-proto)`;
   try {
     execFileSync("rustc", ["--version"], { stdio: "ignore" });
   } catch {

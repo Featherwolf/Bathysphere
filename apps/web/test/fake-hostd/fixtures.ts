@@ -18,7 +18,7 @@ export const WEATHER = "io.github.frank.weather";
 export const GALLERY = "io.github.gina.screenshots";
 export const FPS = "io.github.hank.fps-limiter";
 
-/** The §3.2 example settings (also served when the fake runs with `settingDefs`). */
+/** The §3.2 example settings (`plugins.list` `settings` of Battery Notes). */
 export const NOTES_SETTINGS: SettingDef[] = [
   { key: "showPlaytime", type: "toggle", label: "Show playtime", default: true },
   { key: "sync", type: "toggle", label: "Sync notes", default: false },
@@ -27,8 +27,27 @@ export const NOTES_SETTINGS: SettingDef[] = [
   { key: "name", type: "text", label: "Name", default: "" },
 ];
 
-export function settingDefaults(defs: SettingDef[]): Record<string, unknown> {
-  return Object.fromEntries(defs.map((d) => [d.key, d.default]));
+export const PERF_SETTINGS: SettingDef[] = [
+  {
+    key: "profile",
+    type: "select",
+    label: "Profile",
+    options: [
+      { value: "quiet", label: "Quiet" },
+      { value: "balanced", label: "Balanced" },
+      { value: "max", label: "Max" },
+    ],
+    default: "balanced",
+  },
+  { key: "tdp", type: "slider", label: "TDP (W)", min: 3, max: 15, step: 1, default: 12 },
+  { key: "boost", type: "toggle", label: "CPU boost", default: true },
+];
+
+export const FLAKY_SETTINGS: SettingDef[] = [{ key: "server", type: "text", label: "Sync server", default: "sync.example.org" }];
+
+/** `plugins.list` `icon`: the hostd path of the re-encoded manifest icon. */
+export function iconPath(id: string): string {
+  return `/plugin-assets/${id}/assets/icon.png`;
 }
 
 export function installedPlugins(): PluginEntry[] {
@@ -77,6 +96,8 @@ export function installedPlugins(): PluginEntry[] {
         { surface: "quickAccessTab", id: "qam", title: "Battery", status: "paused" },
       ],
       lateReplies: 0,
+      settings: NOTES_SETTINGS,
+      icon: iconPath(NOTES),
     },
     {
       id: PERF,
@@ -91,6 +112,7 @@ export function installedPlugins(): PluginEntry[] {
       granted: ["system.info", "system.performance"],
       surfaces: [{ surface: "panel", id: "main", title: "Performance", status: "works" }],
       lateReplies: 0,
+      settings: PERF_SETTINGS,
     },
     {
       id: LAUNCH,
@@ -105,6 +127,9 @@ export function installedPlugins(): PluginEntry[] {
       granted: ["steam.apps.read", "steam.apps.launchOptions", "steam.shim"],
       surfaces: [{ surface: "panel", id: "main", title: "Launch options", status: "works" }],
       lateReplies: 2,
+      icon: iconPath(LAUNCH),
+      // The crash breaker paused its steam.call / steam.store.get (§4).
+      shimCallsSuspended: true,
     },
     {
       id: FLAKY,
@@ -119,6 +144,7 @@ export function installedPlugins(): PluginEntry[] {
       granted: ["network", "storage"],
       surfaces: [{ surface: "panel", id: "main", title: "Sync", status: "works" }],
       lateReplies: 0,
+      settings: FLAKY_SETTINGS,
     },
     {
       id: OLD,
@@ -137,12 +163,13 @@ export function installedPlugins(): PluginEntry[] {
   ];
 }
 
+/** Stored setting values (what the user changed); `plugin.settings.get` fills in the defaults. */
 export function pluginSettings(): Record<string, Record<string, unknown>> {
   return {
-    [NOTES]: settingDefaults(NOTES_SETTINGS),
-    [PERF]: { profile: "balanced", tdp: 12, boost: true },
+    [NOTES]: {},
+    [PERF]: { tdp: 10 },
     [LAUNCH]: {},
-    [FLAKY]: { server: "sync.example.org" },
+    [FLAKY]: {},
     [OLD]: {},
   };
 }
@@ -276,6 +303,7 @@ export function health(): Health {
         { knob: "tdp", backend: "steamos-manager", owner: "com.steampowered.SteamOSManager1", coWriters: [], overridden: false },
         { knob: "fan", backend: "provider", owner: "io.github.featherwolf.Bathysphere.Hw1", lease: PERF, coWriters: ["hhd"], overridden: true, lastReadBack: "ok" },
       ],
+      warnings: ["hhd also writes the fan curve; Bathysphere's fan setting may not stick."],
     },
     debugFlag: { present: true, owner: "bathysphere" },
     cdp: { bind: "loopback", originCheck: true, otherClients: [], dropped: 0 },
@@ -292,6 +320,7 @@ export function health(): Health {
       ],
     },
     safeMode: false,
+    media: { state: "running", images: 42, errors: 1, timeouts: 0 },
   };
 }
 

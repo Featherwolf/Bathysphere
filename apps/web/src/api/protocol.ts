@@ -21,6 +21,16 @@ export interface ErrorBody {
   message: string;
 }
 
+// --- transport (§8.1) ----------------------------------------------------------------------
+// A unit test compares these with bathys-proto's export (schemas/gen/proto-tables.json `webSocket`).
+
+/** The WebSocket endpoint. */
+export const WS_PATH = "/api/ws";
+/** The API's WebSocket subprotocol; hostd selects it, so the token subprotocol is never echoed. */
+export const WS_PROTOCOL = "bathysphere.v1";
+/** The subprotocol that carries the token on the upgrade (browsers cannot set its headers). */
+export const WS_TOKEN_PROTOCOL_PREFIX = "bathysphere.token.";
+
 // --- envelopes ------------------------------------------------------------------------------
 
 export interface Request {
@@ -130,11 +140,12 @@ export interface PluginEntry {
   granted: string[];
   surfaces: SurfaceEntry[];
   lateReplies: number;
-  /**
-   * Not in §8.2 v1.1 (bathys-proto's `PluginEntry` has no such field): the manifest's `settings`.
-   * The web UI uses it when a hostd sends it and otherwise builds the form from the values alone.
-   */
+  /** The installed manifest's `settings` (absent when it has none): the settings form's source. */
   settings?: SettingDef[];
+  /** `/plugin-assets/<id>/<path>`, the re-encoded manifest icon (absent without one). */
+  icon?: string;
+  /** The crash breaker suspended `steam.call` and `steam.store.get` (§4); absent means false. */
+  shimCallsSuspended?: boolean;
 }
 
 export interface LogEntry {
@@ -226,6 +237,14 @@ export interface ToastPush {
   pluginName: string;
   title: string;
   body?: string;
+  /** The plugin's `toasts.show` value (1,000–10,000 ms), else 4,000 (§8.2). */
+  durationMs?: number;
+}
+
+/** `consent.resolved`: a consent request this connection created was answered or withdrawn. */
+export interface ConsentResolvedPush {
+  consentId: string;
+  accepted: boolean;
 }
 
 export interface DialogOpenPush {
@@ -299,6 +318,8 @@ export interface Health {
     } | null;
     daemons: { name: string; present: boolean; authenticated: boolean }[];
     knobs: HostKnob[];
+    /** What the hardware probes found wrong (at most 8 of at most 300 chars); absent when none. */
+    warnings?: string[];
   };
   debugFlag: { present: boolean; owner: "bathysphere" | "decky" | "user" | "none" };
   cdp: { bind: "loopback" | "any" | "foreign" | "closed" | "unknown"; originCheck: boolean | null; otherClients: string[]; dropped: number };
@@ -311,6 +332,18 @@ export interface Health {
     points: { point: string; ok: boolean; reason?: string }[];
   };
   safeMode: boolean;
+  /** The app of the current focus ctx (§5.2): the game page Steam shows, else the running game. */
+  focusAppid?: number;
+  /** The media worker (absent from a host that does not report it). */
+  media?: MediaHealth;
+}
+
+export interface MediaHealth {
+  state: "idle" | "running" | "unavailable";
+  reason?: string;
+  images: number;
+  errors: number;
+  timeouts: number;
 }
 
 // --- remote ---------------------------------------------------------------------------------
