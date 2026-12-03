@@ -1,0 +1,35 @@
+{
+  "name": "@bathysphere/decky",
+  "version": "0.1.0",
+  "description": "Decky frontends in Bathysphere (SPEC §5.6): a React renderer to UI trees and stand-ins for @decky/ui, @decky/api and decky-frontend-lib, bundled by bathys-plugin build --decky",
+  "license": "MIT",
+  "author": "Featherwolf",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/*.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Featherwolf/bathysphere",
+    "directory": "packages/decky"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run typecheck && node scripts/build-tests.mjs && node --test --test-reporter=spec \".test-out/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-reconciler": "0.29.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  }
+}
