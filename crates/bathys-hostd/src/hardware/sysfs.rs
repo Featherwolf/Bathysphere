@@ -483,6 +483,8 @@ mod tests {
     fn put(root: &Path, rel: &str, text: &str, mode: u32) {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
+        // A file put earlier may be read-only, which only root could write through.
+        let _ = fs::remove_file(&p);
         fs::write(&p, text).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
     }
