@@ -5,6 +5,7 @@
   "type": "module",
   "workspaces": [
     "packages/sdk",
+    "packages/decky",
     "packages/renderer",
     "packages/fake-host",
     "packages/plugin-cli",

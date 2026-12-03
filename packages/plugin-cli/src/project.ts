@@ -19,6 +19,8 @@ import { join, relative, resolve, sep } from "node:path";
 import { CliError, type Diagnostic } from "./diagnostics.js";
 
 export const ENTRY_CANDIDATES = ["src/main.tsx", "src/main.ts", "src/main.jsx", "src/main.js"] as const;
+/** A Decky fork's frontend entry (`build --decky`, SPEC §5.6). */
+export const DECKY_ENTRY_CANDIDATES = ["src/index.tsx", "src/index.ts", "src/index.jsx", "src/index.js"] as const;
 export const DOC_FILES = ["README.md", "LICENSE", "CHANGELOG.md"] as const;
 /** §3.1 asset types. `jpeg` is accepted because §3.2 icons may end in `.jpeg`. */
 export const ASSET_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "json", "cube", "txt"]);
@@ -34,6 +36,8 @@ export interface ProjectOptions {
   entry?: string;
   /** Build output directory, relative to the project (default `dist`). */
   outDir?: string;
+  /** A Decky fork, bundled with @bathysphere/decky (`build --decky`, SPEC §5.6). */
+  decky?: boolean;
 }
 
 export interface Project {
@@ -46,6 +50,8 @@ export interface Project {
   /** Absolute directory for build byproducts (source map, test bundles). */
   workDir: string;
   packageJson: Record<string, unknown> | undefined;
+  /** A Decky fork (`build --decky`). */
+  decky?: boolean;
 }
 
 function readJsonObject(path: string): Record<string, unknown> | undefined {
@@ -78,7 +84,7 @@ export function loadProject(dir: string, opts: ProjectOptions = {}): Project {
     entry = resolve(root, entryRel);
     if (!existsSync(entry)) throw new CliError(`the entry ${entryRel} does not exist`);
   } else {
-    const found = ENTRY_CANDIDATES.find((c) => existsSync(join(root, c)));
+    const found = (opts.decky ? DECKY_ENTRY_CANDIDATES : ENTRY_CANDIDATES).find((c) => existsSync(join(root, c)));
     entry = found ? join(root, found) : undefined;
   }
   const outRel = opts.outDir ?? (typeof cfg.outDir === "string" ? cfg.outDir : "dist");
@@ -88,7 +94,7 @@ export function loadProject(dir: string, opts: ProjectOptions = {}): Project {
     if (isInside(join(root, reserved), outDir)) throw new CliError(`the output directory cannot be ${reserved}/ or inside it`);
   }
   if (entry && isInside(outDir, entry)) throw new CliError("the entry is inside the output directory");
-  return { root, manifestPath, entry, outDir, workDir: join(root, ".bathys"), packageJson };
+  return { root, manifestPath, entry, outDir, workDir: join(root, ".bathys"), packageJson, ...(opts.decky ? { decky: true } : {}) };
 }
 
 /** One file that goes into the package: its package path and where it comes from. */

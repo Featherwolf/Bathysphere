@@ -158,6 +158,17 @@ and the docs. The bundle (esbuild):
 The size report lists the main module (raw and gzipped), your code vs dependencies, the ten
 largest inputs, the assets against their 20 MiB and the package total.
 
+`--decky` builds a Decky fork's unchanged frontend instead (SPEC §5.6): the entry is
+`src/index.tsx` (or `.ts`, `.jsx`, `.js`), whose `definePlugin` callback `@bathysphere/decky`'s loader
+starts; `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve to `@bathysphere/decky`
+(their deep `dist/logger` to its `Logger`), `react` and `react/jsx-runtime` to its React 18.3.1 and
+`scheduler` to its microtask scheduler; JSX follows the fork's own tsconfig; `__PLUGIN_NAME__` and
+`__PLUGIN_VERSION__` come from `plugin.json` and `package.json`; dynamic `import()` is bundled in;
+imported images become `asset:<path>` references (an image from outside `assets/` is copied to
+`assets/<its path>`, since the package holds only `assets/`) and other imported files empty strings.
+`window`, `localStorage` and `fetch` are the stand-in's globals there, so they are not reported
+(`XMLHttpRequest` and `Intl` are, since they throw `ENOTSUP`).
+
 ### pack `[dir]` `[--out file.bpk]` `[--no-build]`
 
 Builds (or, with `--no-build`, takes `dist/` as it is after the same checks, refusing files
@@ -254,6 +265,7 @@ directories, mtimes, modes and runs, GNU tar, Python's `tarfile`, tools/review's
 and bathys-store (`bathys-catalog init`, `add-package`, `verify`) on packed `.bpk` files, every
 bundle rule, the permission scan and the wrapper table against the real SDK, every template
 variant end to end (create, validate, build, its own tests in vm and native mode, pack, `tsc`),
+`build --decky` end to end (two synthetic Decky plugins driven in `@bathysphere/fake-host`),
 `file:` links from a checkout and `--deps registry`, the bin launcher (same output and exit codes
 as `dist/cli.js`, and its first-run build of the missing packages in order),
 the dev server (hot reload, build errors, manifest changes, 127.0.0.1 only) and the dev page in
