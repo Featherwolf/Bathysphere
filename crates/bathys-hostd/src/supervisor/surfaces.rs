@@ -11,6 +11,8 @@
 //! - Trees are pushed at most 10 per second per instance to Home, the overlay and web clients and
 //!   4 per second to shim-l3; a newer tree replaces one still queued (latest wins). A tree is
 //!   converted for delivery only when it is about to be sent.
+//! - Trees keep the order of their lines: a `tree` read after a `render` reply is newer than the
+//!   reply's tree (after the first render it is the first tree instead), one read before is older.
 //! - One modal per plugin (`m:<n>`), shown on the parent's most recent connection; closing the
 //!   parent closes it.
 //! - `setting` nodes show the setting's current value (§6.2): when a setting of the plugin
@@ -59,7 +61,8 @@ pub const MAX_INSTANCES_PER_CONN: usize = 64;
 const MAX_MISSED_SETTINGS: usize = 16;
 
 /// How often the first tree of an instance or modal is converted again because a setting it
-/// shows changed meanwhile, before it is sent as it is (a re-delivery follows).
+/// shows changed meanwhile, or the plugin pushed a newer one, before it is sent as it is (a
+/// re-delivery follows).
 const FIRST_TREE_RECONVERTS: u32 = 2;
 
 /// What a tree belongs to.
@@ -236,9 +239,13 @@ pub struct Instance {
     pub ctx: RenderCtx,
     /// Who shows it.
     pub shown: Shown,
-    /// The first render is in progress: openers that join wait for this. Trees the plugin
-    /// pushes meanwhile are older than the render's reply and are dropped.
+    /// The first render is in progress: openers that join wait for this. The newest tree the
+    /// plugin pushes meanwhile waits in `shown.latest`: it is the first tree if it was read after
+    /// the render's reply, else it is dropped.
     pub opening: Option<watch::Sender<Option<RpcResult<()>>>>,
+    /// The seq of the newest tree the plugin pushed (0: none); a `render` reply read before it
+    /// is older.
+    pub pushed: u64,
 }
 
 /// The plugin's modal.
@@ -447,7 +454,8 @@ impl Core {
 
     /// Convert the first tree of a new instance or modal and make it the newest tree of the
     /// target and of `conn` (an instance stops `opening`). A tree that may show the old value of
-    /// a setting that changed while it was converted is converted again first.
+    /// a setting that changed while it was converted is converted again first, and a tree the
+    /// plugin pushed after an instance's `render` reply (`pending`) was read is sent instead.
     fn first_tree(
         self: &Arc<Self>,
         plugin: &PluginId,
@@ -470,7 +478,19 @@ impl Core {
                     Target::Modal(_) => gone(),
                 });
             };
+            let pushed = match target {
+                Target::Inst(n) => slot.instances.get(n).map_or(0, |i| i.pushed),
+                Target::Modal(_) => 0,
+            };
             let Some(sh) = shown_mut(slot, target) else { return Err(gone()) };
+            // A tree pushed after the reply was read waits in `latest` (see `opening`): newer. (A
+            // tree converted again gets its new seq under this lock, after this check.)
+            let newer = sh.latest.clone().filter(|l| l.seq == pushed && l.seq > pending.seq);
+            if let Some(l) = newer.clone().filter(|_| reconverts < FIRST_TREE_RECONVERTS) {
+                reconverts += 1;
+                pending = l;
+                continue;
+            }
             if reconverts < FIRST_TREE_RECONVERTS && sh.misses(&pending, &d) {
                 if let Some(again) = pending.again(self.next_tree_seq()) {
                     reconverts += 1;
@@ -484,6 +504,10 @@ impl Core {
                 if let Some(tx) = slot.instances.get_mut(n).and_then(|i| i.opening.take()) {
                     let _ = tx.send(Some(Ok(())));
                 }
+            }
+            // Newer trees kept coming: send this one, and the newest after it.
+            if let Some(l) = newer {
+                self.publish(slot, plugin, target.clone(), l, &mut pushes);
             }
             // Changes kept coming: send this one and deliver it again.
             self.settle_settings(slot, plugin, target, &mut pushes);
@@ -790,7 +814,7 @@ impl Core {
     }
 
     /// `render` an open instance again and publish the tree (`ui.refresh`, ctx changes, a
-    /// restart after a crash).
+    /// restart after a crash), unless the plugin pushed a tree after the reply.
     pub async fn rerender(self: &Arc<Self>, plugin: &PluginId, target: Target, after_restart: bool) {
         let Target::Inst(inst) = target else { return };
         let job = {
@@ -804,7 +828,7 @@ impl Core {
         let Some((run, kind, id, ctx)) = job else { return };
         let inv = Invoke::Render(RenderParams { surface: kind, id, inst, ctx });
         let pending = match run.invoke(&inv, self.config.timing.render_timeout, None).await {
-            Ok(tree) => Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()),
+            Ok((tree, seq)) => Pending::plugin(seq, tree, run.plugin.clone(), run.locale.bcp47.clone()),
             Err(e) => {
                 let e = e.into_rpc();
                 self.host_log(plugin, LogLevel::Warn, &format!("render failed: {}: {}", e.code, e.message));
@@ -821,7 +845,7 @@ impl Core {
         let mut pushes = Vec::new();
         let mut st = self.lock();
         if let Some(slot) = st.slots.get_mut(plugin) {
-            if slot.instances.contains_key(&inst) {
+            if slot.instances.get(&inst).is_some_and(|i| i.pushed < pending.seq) {
                 self.publish(slot, plugin, Target::Inst(inst), Arc::new(pending), &mut pushes);
             }
         }
@@ -856,13 +880,18 @@ impl Core {
                 _ => return,
             }
         };
-        if let Target::Inst(n) = &target {
-            if slot.instances.get(n).is_some_and(|i| i.opening.is_some()) {
-                return;
-            }
-        }
         let pending =
             Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
+        if let Target::Inst(n) = &target {
+            if let Some(i) = slot.instances.get_mut(n) {
+                i.pushed = pending.seq;
+                if i.opening.is_some() {
+                    // The first render decides whether it is newer than the reply's tree.
+                    i.shown.latest = Some(pending);
+                    return;
+                }
+            }
+        }
         self.publish(slot, plugin, target, pending, &mut pushes);
         drop(st);
         self.send_pushes(pushes);
@@ -932,6 +961,7 @@ impl Core {
                                 ctx: ctx.clone(),
                                 shown,
                                 opening: Some(tx),
+                                pushed: 0,
                             },
                         );
                         slot.by_key.insert(key.clone(), inst);
@@ -974,13 +1004,9 @@ impl Core {
                     let inv =
                         Invoke::Render(RenderParams { surface: p.surface, id: p.id.clone(), inst, ctx: ctx.clone() });
                     match run.invoke(&inv, self.config.timing.render_timeout, None).await {
-                        Ok(tree) => {
-                            let pending = Arc::new(Pending::plugin(
-                                self.next_tree_seq(),
-                                tree,
-                                run.plugin.clone(),
-                                run.locale.bcp47.clone(),
-                            ));
+                        Ok((tree, seq)) => {
+                            let pending =
+                                Arc::new(Pending::plugin(seq, tree, run.plugin.clone(), run.locale.bcp47.clone()));
                             let d = self.first_tree(&p.plugin, &Target::Inst(inst), conn, pending)?;
                             return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
                         }
@@ -1455,6 +1481,7 @@ mod tests {
                     ctx: RenderCtx::Focus(FocusCtx::default()),
                     shown,
                     opening: None,
+                    pushed: 0,
                 },
             );
         }
@@ -1612,6 +1639,7 @@ mod tests {
                     ctx: RenderCtx::Focus(FocusCtx::default()),
                     shown,
                     opening: Some(tx),
+                    pushed: 0,
                 },
             );
             rx
