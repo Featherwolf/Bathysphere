@@ -831,6 +831,37 @@ fn consent(id: &str) -> bathys_proto::api::ConsentRequest {
     .unwrap()
 }
 
+/// The prompt draws hostd's lines (§4.1) and none of its own words: every value escaped, and
+/// `keep.data` as the data toggle with its FAQ's words on leaving it off.
+#[test]
+fn consent_draws_the_lines() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut req = serde_json::to_value(consent("c3")).unwrap();
+    req["source"] = json!("file");
+    req["sha256"] = json!("ab".repeat(32));
+    req["replacesSource"] = json!(true);
+    req["lines"] = json!([
+        {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
+        {"id": "prompt.can", "values": {"plugin": "Demo"}},
+        {"id": "network.when", "values": {"hosts": ["sync.example.com"], "setting": "Sync\u{202e}"}},
+        {"id": "keep.data", "values": {}}
+    ]);
+    a.add_consent(serde_json::from_value(req).unwrap());
+    frame(&mut a, &ctx, &[]);
+    let text = frame_text(&mut a, &ctx);
+    for want in [
+        format!("From a file, not from the catalog. Fingerprint: {}", "ab".repeat(32)),
+        "Demo can:".into(),
+        "Connect only while “Sync\\u{202e}” is on: sync.example.com".into(),
+        "Keep this plugin's data, approvals and hardware rules\n".into(),
+        "Left off, the new copy starts fresh and can't read anything the old copy saved.".into(),
+    ] {
+        assert!(text.contains(&want), "missing {want:?} in {text}");
+    }
+    assert!(!text.contains("Local package") && !text.contains("It can"), "{text}");
+}
+
 /// Right and A in the same frame (two presses queued together) do not allow: focus has to be on
 /// "Allow" before the frame in which A arrives (§4).
 #[test]

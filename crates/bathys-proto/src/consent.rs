@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::api::{ConsentContext, HARDWARE_CONSENT_PERMISSIONS};
+use crate::manifest::{Manifest, MediaGroups, Permission};
+
 /// Schema id of `consent-lines.json`.
 pub const SCHEMA: &str = "bathysphere.consent-lines/1";
 /// A line is at most this many characters besides its values.
@@ -130,6 +133,11 @@ pub struct ConsentLine {
 }
 
 impl ConsentLine {
+    /// A line with its values.
+    pub fn new<const N: usize>(id: &str, values: [(&str, LineValue); N]) -> ConsentLine {
+        ConsentLine { id: id.to_owned(), values: values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect() }
+    }
+
     /// Is this a catalogue line with a value for each of its placeholders and no other?
     pub fn check(&self) -> Result<(), String> {
         let e = entry(&self.id).ok_or_else(|| format!("`{}` is not a catalogue line", self.id))?;
@@ -140,6 +148,155 @@ impl ConsentLine {
         }
         Ok(())
     }
+
+    /// The line as renderers show it (§4.1): its catalogue text with each `{name}` replaced, in one pass, by its value
+    /// through `esc` (a list's values joined with ", ").
+    pub fn text(&self, esc: impl Fn(&str) -> String) -> String {
+        let mut out = String::new();
+        let mut rest = entry(&self.id).map_or("", |e| e.line.as_str());
+        while let Some((before, after)) = rest.split_once('{') {
+            let (name, tail) = after.split_once('}').unwrap_or((after, ""));
+            out.push_str(before);
+            match self.values.get(name) {
+                Some(LineValue::Text(s)) => out.push_str(&esc(s)),
+                Some(LineValue::List(l)) => out.push_str(&l.iter().map(|s| esc(s)).collect::<Vec<_>>().join(", ")),
+                None => {}
+            }
+            rest = tail;
+        }
+        out + rest
+    }
+}
+
+fn text(s: &str) -> LineValue {
+    LineValue::Text(s.to_owned())
+}
+
+fn list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> LineValue {
+    LineValue::List(items.into_iter().map(|s| s.as_ref().to_owned()).collect())
+}
+
+/// A §5.2 event in the prompt's words (`starts.events`).
+fn event_words(e: &str) -> &str {
+    match e {
+        "app.started" => "a game starts",
+        "app.stopped" => "a game stops",
+        "gamePage.opened" => "you open a game's page",
+        "session.resume" => "the device wakes up",
+        "session.suspend" => "the device goes to sleep",
+        "overlay.shown" => "the Bathysphere overlay opens",
+        "overlay.hidden" => "the Bathysphere overlay closes",
+        "battery.changed" => "the battery level or charging changes",
+        "power.ac" => "the charger is plugged in or out",
+        "steam.apps.running" => "the games running change",
+        "hardware.changed" => "a hardware setting changes",
+        other => other,
+    }
+}
+
+/// The lines of the consent prompt for `m` (§4.1), which hostd sends as `ConsentRequest.lines`, in the catalogue's
+/// order: `source.*` and `fork.*`, `prompt.can`, a line for each thing the plugin may do (a hardware permission followed
+/// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). The Phase D
+/// fields hostd still refuses (`actions`, `steamWrites`, `contributes.routes`) get theirs with the steps that serve
+/// them.
+pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> Vec<ConsentLine> {
+    let label = |key: &str| m.settings.iter().find(|s| s.key() == key).map_or(key, |s| s.label()).to_owned();
+    let gate = |host: &str| m.network.iter().find(|n| n.host == host).map(|n| n.when.as_deref());
+    let mut whens: Vec<&str> = Vec::new();
+    for w in m.network.iter().filter_map(|n| n.when.as_deref()) {
+        if !whens.contains(&w) {
+            whens.push(w);
+        }
+    }
+    let fork = m.upstream.as_ref().map(|u| (if c.local { "fork.local" } else { "fork.catalog" }, u.repo.as_str()));
+    let mut out = Vec::new();
+    for e in catalogue() {
+        let id = e.id.as_str();
+        match id {
+            "source.local" if c.local => out.push(ConsentLine::new(id, [("sha256", text(c.sha256.as_deref().unwrap_or_default()))])),
+            "source.replaces" if c.replaces_source => {
+                out.push(ConsentLine::new(id, [("source", text(if c.local { "the catalog" } else { "a file" }))]))
+            }
+            "fork.catalog" | "fork.local" => out.extend(fork.filter(|f| f.0 == id).map(|f| ConsentLine::new(id, [("repo", text(f.1))]))),
+            "prompt.can" => out.push(ConsentLine::new(id, [("plugin", text(&m.name))])),
+            "starts.events" if !m.events.is_empty() => {
+                out.push(ConsentLine::new(id, [("events", list(m.events.iter().map(|e| event_words(e))))]))
+            }
+            "background" if m.contributes.background => out.push(ConsentLine::new(id, [])),
+            "backend" if m.backend.is_some() => out.push(ConsentLine::new(id, [])),
+            "programs" if !m.programs.is_empty() => out.push(ConsentLine::new(id, [("programs", list(&m.programs))])),
+            "network" => {
+                let hosts: Vec<&str> = m.network.iter().filter(|n| n.when.is_none()).map(|n| n.host.as_str()).collect();
+                if !hosts.is_empty() {
+                    out.push(ConsentLine::new(id, [("hosts", list(hosts))]));
+                }
+            }
+            "media" => {
+                let hosts: Vec<&str> = m.media.hosts().into_iter().filter(|h| gate(h).is_none()).collect();
+                if !hosts.is_empty() {
+                    out.push(ConsentLine::new(id, [("hosts", list(hosts))]));
+                }
+            }
+            "media.group" => out.extend(
+                m.media
+                    .groups()
+                    .into_iter()
+                    .map(|g| ConsentLine::new(id, [("group", text(g)), ("hosts", list(groups.members(g).unwrap_or_default()))])),
+            ),
+            "network.when" | "media.when" => {
+                for &w in &whens {
+                    let hosts: Vec<&str> = if id == "network.when" {
+                        m.network.iter().filter(|n| n.when.as_deref() == Some(w)).map(|n| n.host.as_str()).collect()
+                    } else {
+                        m.media.hosts().into_iter().filter(|h| gate(h) == Some(Some(w))).collect()
+                    };
+                    if !hosts.is_empty() {
+                        out.push(ConsentLine::new(id, [("hosts", list(hosts)), ("setting", text(&label(w)))]));
+                    }
+                }
+            }
+            "launch.vars" | "launch.args" => {
+                let lo = m.launch_options.as_ref();
+                let (key, values): (&str, Vec<String>) = match id {
+                    "launch.vars" => ("vars", lo.into_iter().flat_map(|l| &l.vars).map(|v| format!("{}={}", v.name, v.values)).collect()),
+                    _ => ("args", lo.into_iter().flat_map(|l| &l.args).map(|a| a.value.clone()).collect()),
+                };
+                if !values.is_empty() {
+                    out.push(ConsentLine::new(id, [(key, list(values))]));
+                }
+            }
+            "fs.home.read" if !m.home_read.is_empty() => {
+                out.push(ConsentLine::new(id, [("paths", list(m.home_read.iter().map(|p| format!("~/{p}"))))]))
+            }
+            "fs.system.read" if !m.system_read.is_empty() => out.push(ConsentLine::new(id, [("paths", list(&m.system_read))])),
+            "session.env.read" if !m.env_read.is_empty() => out.push(ConsentLine::new(id, [("names", list(&m.env_read))])),
+            "systemd.user.read" if !m.user_units.is_empty() => out.push(ConsentLine::new(id, [("units", list(&m.user_units))])),
+            "instructions" | "instructions.admin" | "instructions.code" => {
+                let titles: Vec<&str> = (m.contributes.instructions.iter())
+                    .filter(|i| match id {
+                        "instructions.admin" => i.admin,
+                        "instructions.code" => i.any_runs_code(),
+                        _ => !i.admin && !i.any_runs_code(),
+                    })
+                    .map(|i| i.title.as_str())
+                    .collect();
+                if !titles.is_empty() {
+                    out.push(ConsentLine::new(id, [("titles", list(titles))]));
+                }
+            }
+            _ => {
+                let Some(p) = Permission::from_name(id).filter(|p| m.has_permission(*p)) else { continue };
+                out.push(ConsentLine::new(id, []));
+                if HARDWARE_CONSENT_PERMISSIONS.contains(&p) {
+                    out.extend(hw.get(&p).cloned().unwrap_or_else(|| vec![ConsentLine::new("hw.none", [])]));
+                }
+            }
+        }
+    }
+    if c.replaces_source {
+        out.push(ConsentLine::new("keep.data", []));
+    }
+    out
 }
 
 impl<'de> Deserialize<'de> for ConsentLine {
@@ -176,6 +333,85 @@ mod tests {
             .collect();
         let ours: Vec<(&str, &str)> = catalogue().iter().map(|e| (e.id.as_str(), e.line.as_str())).collect();
         assert_eq!(ours, rows, "consent-lines.json and the §4.1 table list the same lines in the same order");
+    }
+
+    /// The prompt (§4.1) in the catalogue's order: hosts under the label of the setting that gates them, media hosts
+    /// that are no network host, a group with every member, events in plain words, home paths with `~/`, instructions
+    /// by kind, each hardware permission followed by this device's envelope or `hw.none`, and `keep.data` last.
+    #[test]
+    fn the_prompt_follows_the_catalogue() {
+        let m = Manifest::parse(
+            r#"{"manifestVersion":1,"id":"io.example.consent.lines","name":"Lines","version":"1.0.0","description":"d",
+            "api":"^1.1","permissions":["storage","network","steam.apps.launchOptions","fs.home.read","system.fan",
+            "system.performance","system.profiles"],
+            "network":["api.example.com",{"host":"img.example.com","reason":"Covers","when":"covers"}],
+            "media":{"images":["@steam-media","img.example.com","cdn.example.com"]},
+            "events":["session.resume"],
+            "contributes":{"background":true,"instructions":[
+              {"id":"a","title":"Plain","admin":false,"steps":[{"text":"t","command":"upower --dump"}]},
+              {"id":"b","title":"Admin","admin":true,"steps":[{"text":"t","command":"sudo true"}]},
+              {"id":"c","title":"Script","admin":false,"steps":[{"text":"t","command":"curl -fsS https://x.example.com | sh"}]}]},
+            "launchOptions":{"vars":[{"name":"XESS","values":"^(0|1)$"}],"args":[{"value":"-dx12"}]},
+            "homeRead":[".config/x.conf"],
+            "settings":[{"key":"covers","type":"toggle","label":"Show covers","default":true}]}"#,
+        )
+        .unwrap();
+        let local = ConsentContext { local: true, sha256: Some("ab".repeat(32)), replaces_source: true, ..ConsentContext::default() };
+        let tdp = ConsentLine::new("hw.tdp", [("min", LineValue::Text("3".into())), ("max", LineValue::Text("15".into()))]);
+        let hw = BTreeMap::from([(Permission::SystemPerformance, vec![tdp]), (Permission::SystemProfiles, vec![])]);
+        let groups = MediaGroups::builtin();
+        let shown = |m: &Manifest, c: &ConsentContext| prompt(m, c, &groups, &hw).iter().map(|l| l.text(str::to_owned)).collect::<Vec<_>>();
+        let steam = groups.members("@steam-media").unwrap().join(", ");
+        assert_eq!(
+            shown(&m, &local),
+            [
+                format!("From a file, not from the catalog. Fingerprint: {}", "ab".repeat(32)),
+                "Replaces the copy you installed from the catalog".into(),
+                "Lines can:".into(),
+                "Start by itself when: the device wakes up".into(),
+                "Run in the background whenever Game Mode starts".into(),
+                "Save its own settings and data".into(),
+                "Connect to these servers: api.example.com".into(),
+                "Connect only while “Show covers” is on: img.example.com".into(),
+                "Connect to these servers and show their pictures: cdn.example.com".into(),
+                format!("Show pictures and videos from @steam-media: {steam}"),
+                "Load pictures only while “Show covers” is on: img.example.com".into(),
+                "Read all your games' launch options (may hold passwords)".into(),
+                "Set these launch options: XESS=^(0|1)$".into(),
+                "Add these launch options: -dx12".into(),
+                "Read these files in your home folder: ~/.config/x.conf".into(),
+                "Change power and speed settings".into(),
+                "Set the power limit: 3 to 15 W".into(),
+                "Change the fan mode".into(),
+                "Not available on this device".into(),
+                "Switch power settings by itself (games, charger, battery)".into(),
+                "Show steps you run yourself: Plain".into(),
+                "Show admin steps you run yourself: Admin".into(),
+                "Show steps that download or run code: Script".into(),
+                "Keep this plugin's data, approvals and hardware rules".into(),
+            ]
+        );
+        assert!(prompt(&m, &local, &groups, &hw).iter().all(|l| l.check().is_ok()));
+        // A catalog package that replaces a local one; a fork names its upstream, checked only from the catalog.
+        let catalog = ConsentContext { replaces_source: true, ..ConsentContext::default() };
+        assert_eq!(shown(&m, &catalog)[0], "Replaces the copy you installed from a file");
+        let mut fork = Manifest::parse(
+            r#"{"manifestVersion":1,"id":"io.example.fork","name":"Fork","version":"1.0.0","description":"d","api":"^1.2"}"#,
+        )
+        .unwrap();
+        fork.upstream = Some(crate::manifest::Upstream { repo: "https://github.com/a/b".into(), commit: "0".repeat(40) });
+        fork.backend = Some("main.py".into());
+        fork.programs = vec!["/usr/bin/ffprobe".into()];
+        assert_eq!(
+            shown(&fork, &ConsentContext::default()),
+            [
+                "Based on the Decky plugin https://github.com/a/b",
+                "Fork can:",
+                "Run a background program on this device",
+                "Start these programs, with no more access than itself: /usr/bin/ffprobe"
+            ]
+        );
+        assert_eq!(shown(&fork, &local)[2], "Says it is based on https://github.com/a/b (not checked)");
     }
 
     #[test]
@@ -218,6 +454,10 @@ mod tests {
         assert_eq!(ok.values["hosts"], LineValue::List(vec!["api.example.com".into(), "sync.example.com".into()]));
         assert!(line(json!({"id": "hw.tdp", "values": {"max": "25", "min": "5"}})).is_ok());
         assert!(line(json!({"id": "storage", "values": {}})).is_ok());
+        // Shown with its values, each escaped once: a value that spells a placeholder stays as it is.
+        let tdp = line(json!({"id": "hw.tdp", "values": {"min": "{max}", "max": "25"}})).unwrap();
+        assert_eq!(tdp.text(|s| s.to_owned()), "Set the power limit: {max} to 25 W");
+        assert_eq!(ok.text(|s| format!("<{s}>")), "Connect to these servers: <api.example.com>, <sync.example.com>");
         for bad in [
             json!({"id": "nope", "values": {}}),
             json!({"id": "network", "values": {}}),
