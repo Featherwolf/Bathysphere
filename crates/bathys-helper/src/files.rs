@@ -125,6 +125,9 @@ pub struct Record {
     pub at: u64,
     pub pid: i32,
     pub uid: u32,
+    /// Whose approval allowed the request, or was given with it: an approvals.json owner; `null`
+    /// before one is found.
+    pub owner: Option<String>,
     /// `/proc/<pid>/exe`; `null` when unreadable.
     pub exe: Option<String>,
     /// The requester's systemd unit; `null` when unknown.
@@ -364,6 +367,7 @@ pub mod tests {
             at,
             pid: 1,
             uid: 1000,
+            owner: None,
             exe: None,
             unit: None,
             plugin: "p".into(),
