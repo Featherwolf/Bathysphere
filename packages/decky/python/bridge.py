@@ -15,6 +15,7 @@ data joins to the value's JSON text, then the reply with `"v":null`.
 """
 import asyncio
 import base64
+import bisect
 import codecs
 import concurrent.futures
 import copy
@@ -29,16 +30,23 @@ import os
 import subprocess
 import sys
 import threading
-import unicodedata
+
+DIR = os.path.dirname(os.path.abspath(__file__))  # /app/decky
+sys.path.append(DIR)  # the stand-ins, ahead of the plugin's own modules
+from bathys_unicode import CONTROL_RANGES  # noqa: E402
 
 INLINE = 768 << 10  # §5.2's inline rule in encoded bytes, also the longest part line
 REPLY_MAX = 16 << 20  # §5.5: the longest decky.call reply, sent in parts
 NEST = 128  # §5.2: the arrays and objects a line nests at most, its envelope included
-CONTROL = {"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"}  # SPEC Conventions: the control characters
+# SPEC Conventions' control characters by bathys-proto's tables, not the interpreter's Unicode version: a code point is
+# one when an odd number of these bounds are at or below it.
+CONTROL = [b for lo, hi in CONTROL_RANGES for b in (lo, hi + 1)]
+FILES = os.path.join(os.path.dirname(DIR), "files")  # /app/files: the plugin's files/, read only (§5.1)
 
 IDS, WAITING, TASKS, LOCK = itertools.count(), {}, set(), threading.Lock()
 ACTIONS = {}  # a declared action's command line, also with its program's basename (§5.5 Root) -> its id
 READY, STOPPING, PLUGIN, LEGACY, LOOP, EXEC = asyncio.Event(), None, None, False, None, asyncio.create_subprocess_exec
+SAVE = True  # until net.fetch refuses saveTo, as it does without files.plugin (§5.5 Network)
 
 # The protocol keeps the first stdin and stdout; plugin code, C extensions and programs get /dev/null
 # and stderr, so nothing they print reaches it.
@@ -96,7 +104,7 @@ def depth(value):
 
 
 def emit(event, args):
-    if not isinstance(event, str) or not 1 <= len(event) <= 256 or any(unicodedata.category(c) in CONTROL for c in event):
+    if not isinstance(event, str) or not 1 <= len(event) <= 256 or any(bisect.bisect_right(CONTROL, ord(c)) % 2 for c in event):
         raise HostError("EINVAL", "an event name is 1 to 256 characters without control characters")
     data = line(b'{"t":"emit","event":%s,"args":' % encode(event), list(args))
     if depth(args) > NEST - 2:  # the invoke hostd delivers them in adds its envelope and p
@@ -310,6 +318,26 @@ def fetched(msg):
     return v["status"], v["headers"], base64.b64decode(v["body"]) if v["bodyEncoding"] == "base64" else v["body"].encode()
 
 
+def fetch(params):
+    """A net.fetch for the HTTP shims (§5.5 Network), as fetched() gives it. The body comes through a file in files/
+    (saveTo), read at FILES and deleted, so one over the inline rule reaches the plugin too. Without files.plugin,
+    net.fetch refuses saveTo before it sends anything (EPERM), and the bodies come inline from then on."""
+    global SAVE
+    if SAVE:
+        path = f"fetched/{next(IDS)}"
+        msg = call("net.fetch", {**params, "saveTo": path}).result()
+        if msg["ok"]:
+            with open(os.path.join(FILES, path), "rb") as f:
+                body = f.read()
+            call("fs.delete", {"path": path})
+            return msg["v"]["status"], msg["v"]["headers"], body
+        if msg["e"]["code"] != "EPERM":
+            raise HostError(msg["e"]["code"], msg["e"]["message"])
+    msg = call("net.fetch", params).result()
+    SAVE = SAVE and not msg["ok"] and msg["e"]["code"] == "EPERM"  # else only saveTo was refused: no files.plugin
+    return fetched(msg)
+
+
 def message(headers):
     """Headers as http.client gives them, names matched case-insensitively."""
     import http.client
@@ -332,8 +360,7 @@ def patch_urllib(request):
 
     def open_(handler, req):
         try:
-            status, headers, body = fetched(call("net.fetch", fetch_params(
-                req.full_url, req.get_method(), req.header_items(), req.data, req.timeout)).result())
+            status, headers, body = fetch(fetch_params(req.full_url, req.get_method(), req.header_items(), req.data, req.timeout))
         except HostError as e:
             raise request.URLError(e) from None
         r = request.addinfourl(io.BytesIO(body), message(headers), req.full_url, status)
@@ -348,9 +375,8 @@ def patch_requests(adapters):
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         try:
-            status, headers, body = fetched(call("net.fetch", fetch_params(
-                request.url, request.method, request.headers.items(), request.body,
-                timeout[-1] if isinstance(timeout, tuple) else timeout)).result())
+            status, headers, body = fetch(fetch_params(request.url, request.method, request.headers.items(), request.body,
+                                                       timeout[-1] if isinstance(timeout, tuple) else timeout))
         except HostError as e:
             raise (adapters.ConnectTimeout if e.code == "ETIMEDOUT" else adapters.ConnectionError)(e, request=request) from None
         r = adapters.Response()
@@ -389,7 +415,7 @@ def main():
     plugin_dir = os.environ["DECKY_PLUGIN_DIR"]
     os.chdir(plugin_dir)
     # The stand-ins win over a vendored aiohttp, and nothing shadows the standard library.
-    sys.path += [os.path.dirname(os.path.abspath(__file__)), plugin_dir, os.path.join(plugin_dir, "py_modules")]
+    sys.path += [plugin_dir, os.path.join(plugin_dir, "py_modules")]
     sys.meta_path.insert(0, Patcher())
     subprocess.Popen = Popen
     asyncio.create_subprocess_exec = asyncio.subprocess.create_subprocess_exec = create_subprocess_exec

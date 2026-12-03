@@ -928,7 +928,8 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
   hostd does not start it, and health and Home say what is missing ("Python backends need bubblewrap", "… need
   Landlock", "no cgroup limits: Python backends off"). Everything above holds except:
   - Binds: read-only the interpreter, its stdlib and the library closure of the interpreter and of each declared
-    program, `/app/decky` (the bridge), the package at Decky's path, the declared `homeRead` and `systemRead`
+    program, `/app/decky` (the bridge), with `files.plugin` the plugin's `files/` dir at `/app/files` (where the
+    bridge reads what `saveTo` saved, §5.5), the package at Decky's path, the declared `homeRead` and `systemRead`
     files at their real places, a made-up `/etc` (the `passwd` line `<user>:x:<uid>:<gid>::/home/<user>:/bin/sh`,
     with an empty GECOS field, the user's `group` lines, `localtime`, `ld.so.cache`) and `/dev/null` over
     `/proc/sys/kernel/random/boot_id`; read-write the plugin's three Decky dirs (§5.5) and `/tmp` (a tmpfs, with
@@ -1501,9 +1502,9 @@ Per method:
   `EQUOTA`, nothing returned or saved); timeout ≤ 30 s (default 15 s) → `ETIMEDOUT`; DNS, connect or TLS failure
   → `ENET`; at most 8 fetches in flight per plugin (`ERATE`).
 - The body is returned inline only when its encoded form is ≤ 768 KiB (§5.2); a larger one → `EQUOTA` unless
-  `saveTo` is given. `saveTo` (needs `files.plugin`; else `EPERM`): a path under the plugin's `files/` dir; the
-  body (of any status) streams to a temp file that is renamed on success and counts against the 50 MiB quota;
-  the plugin reads it with `fs.read {path, offset, length}`.
+  `saveTo` is given. `saveTo` (needs `files.plugin`; else `EPERM`, and nothing is sent): a path under the
+  plugin's `files/` dir; the body (of any status) streams to a temp file that is renamed on success and counts
+  against the 50 MiB quota; the plugin reads it with `fs.read {path, offset, length}`.
 - `net.fetch` is a plugin's only network path, its backend's included (§5.5). WebSockets, other ports, plain
   HTTP, DNS and listening for connections are not offered.
 
@@ -1533,7 +1534,9 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
     `DECKY_PLUGIN_RUNTIME_DIR`, `DECKY_PLUGIN_LOG_DIR`): `data/plugin-data/<id>/decky/settings`, `runtime` and
     `logs`, read-write; the stand-in's `plugin.log` is capped at 1 MiB with one rotation;
   - `/tmp` (read-write) and the declared `homeRead` and `systemRead` paths (read only); nothing else of the home
-    folder.
+    folder;
+  - with `files.plugin`, `/app/files`: the plugin's `files/` dir (§5.3), read only, where the bridge reads the
+    responses `saveTo` saved (Network, below).
 
   `HOME` and `DECKY_USER_HOME` are `/home/<user>`, `DECKY_HOME` `~/homebrew`, `USER` and `DECKY_USER` the user's
   name. The three dirs share a quota of 50 MiB and 16,384 entries: the exec sets `RLIMIT_FSIZE` to the space left at
@@ -1571,18 +1574,24 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   larger reply fails with `EQUOTA`. A `part` whose id names no pending call or invoke is a protocol violation, and
   the joined text keeps §5.2's nesting rule for the line it completes (else that reply fails with `EINVAL`).
   `await decky.emit(event, *args)` sends `{"t":"emit","event":<name>,"args":[…]}`, `event` 1–256 characters without
-  control characters; hostd delivers it to the frontend as the invoke `backend.event {event, args}` while the
-  frontend runs (else it is dropped). The bridge sends no line §5.2 or this section forbids: emit args or
-  broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name outside its rule and emit args
-  that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply that would nest past them answers
-  `EPLUGIN`. The backend's own broker calls are checked as the frontend's; the bridge makes `net.fetch` and
-  `actions.run`.
+  control characters (bathys-proto's tables, which the bridge carries as `bathys_unicode.py`, generated with them,
+  whatever the interpreter's Unicode version); hostd delivers it to the frontend as the invoke `backend.event
+  {event, args}` while the frontend runs (else it is dropped). The bridge sends no line §5.2 or this section
+  forbids: emit args or broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name outside
+  its rule and emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply that would
+  nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's; the bridge makes
+  `net.fetch` and `actions.run`.
 - **Network**: no socket reaches anything (§5.1). HTTPS goes through `net.fetch` (§5.4): the bridge replaces
   `urllib.request`'s handlers and `requests`' adapter when the plugin imports them and provides a client-only
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
-  missing or longer timeout becomes 30 s. The shims send no `saveTo`, so a body over the inline rule fails with
-  `EQUOTA`. Raw sockets, servers, WebSockets, `http://`, LAN or localhost services and other ports are genuine
-  incompatibilities (RULES.md rule 4).
+  missing or longer timeout becomes 30 s. Each request asks for `saveTo` a new file under `files/fetched/`, which the
+  bridge reads at `/app/files`, deletes (`fs.delete`) and hands back to the plugin unchanged, so a body over the
+  inline rule works too, within §5.4's 5 MiB and the 50 MiB of `files/`; small bodies take the same way, since
+  `saveTo` always saves. Without `files.plugin`, `net.fetch` refuses `saveTo` before it sends anything (`EPERM`), the
+  bridge sends the request again without it, and from the first such request that is not refused as well, it
+  sends every request inline; no request is sent twice. Inline, a body over the inline rule fails with `EQUOTA`,
+  and the porting report says to add `files.plugin`. Raw sockets, servers, WebSockets, `http://`, LAN or localhost
+  services and other ports are genuine incompatibilities (RULES.md rule 4).
 - **Programs**: a backend runs only its `programs`, as the user, inside its sandbox and scope. A program that
   needs what the sandbox leaves out (the session bus, PipeWire, X11, other processes, sockets, Flatpak's own
   sandbox) does not work there, and the porting report says so.
@@ -3232,7 +3241,8 @@ Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); manifes
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions` and `upstream` in the catalog (§9.1); budgets and the
 compatibility metric (§10.2); root actions of reviewed types (§12, `bathys-helper`). Written from phase 3's first
-code: the backend's `init`, lifecycle, part lines and limits (§5.1, §5.5); `ui.navigate`, the `route` surface
+code: the backend's `init`, lifecycle, part lines and limits, and its responses over the inline rule through
+`files/` with `files.plugin` (§5.1, §5.4, §5.5); `ui.navigate`, the `route` surface
 and the frontend stand-ins' build, keys, errors, modals and limits (§5.2, §5.6); approvals per user or for everyone
 on the device (`approval.everyone`), the helper's requests, approval key, errors and logs, a lockout that ends at
 boot, `time.ntp-on` and `time.ntp-off` and no SSH type (§3.2, §4.1, §12); `bathys-helper` linked with glibc (§2).
