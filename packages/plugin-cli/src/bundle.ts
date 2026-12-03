@@ -11,7 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
 import { build, type BuildFailure, type Message, type Metafile, type Plugin } from "esbuild";
 import type { Diagnostic } from "./diagnostics.js";
@@ -44,6 +44,8 @@ export interface BundleResult {
   /** The inputs that contribute bytes to the output, largest first. */
   inputs: BundleInput[];
   metafile?: Metafile;
+  /** `--decky`: images imported from outside assets/, by the package path they are copied to. */
+  images?: Map<string, string>;
 }
 
 const SDK_RE = /^@bathysphere\/sdk(\/.*)?$/;
@@ -113,9 +115,11 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * `build --decky` (SPEC §5.6): a Decky fork's unchanged frontend with @bathysphere/decky. The bundle's
  * entry starts the stand-in's loader with the fork's `definePlugin` callback; `@decky/ui`, `@decky/api`,
  * `decky-frontend-lib` and `react-dom` resolve to the stand-in, `react` and `react/jsx-runtime` to its
- * React and `scheduler` to its microtask scheduler; imported images become `asset:` references and other
- * imported files empty strings; JSX follows the fork's tsconfig; `__PLUGIN_NAME__` and
- * `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is bundled in.
+ * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
+ * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
+ * package holds only assets/, §3.1) and other imported files empty strings; JSX follows the fork's tsconfig;
+ * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
+ * bundled in.
  */
 function decky(root: string, entry: string) {
   const dir = dirname(createRequire(import.meta.url).resolve("@bathysphere/decky/package.json"));
@@ -128,25 +132,32 @@ function decky(root: string, entry: string) {
       return {};
     }
   };
+  const images = new Map<string, string>();
   const plugin: Plugin = {
     name: "bathysphere-decky",
     setup(b) {
-      b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, () => ({ path: join(dir, "src", "index.ts") }));
+      b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
-      b.onLoad({ filter: /\.[^./\\]+$/ }, (a) =>
-        /\.([cm]?[jt]sx?|json)$/.test(a.path) ? undefined : { contents: /\.(png|jpe?g|webp)$/.test(a.path) ? `asset:${relative(root, a.path)}` : "", loader: "text" },
-      );
+      b.onLoad({ filter: /\.[^./\\]+$/ }, (a) => {
+        if (/\.([cm]?[jt]sx?|json)$/.test(a.path)) return undefined;
+        if (!/\.(png|jpe?g|webp)$/.test(a.path)) return { contents: "", loader: "text" };
+        const rel = relative(root, a.path).split(sep).join("/");
+        const path = rel.startsWith("assets/") ? rel : `assets/${rel}`;
+        if (path !== rel) images.set(path, a.path);
+        return { contents: `asset:${path}`, loader: "text" };
+      });
     },
   };
   return {
+    images,
     stdin: { contents: `import { start } from ${JSON.stringify(join(dir, "src", "loader.ts"))};\nimport plugin from ${JSON.stringify(entry)};\nstart(plugin);\n`, resolveDir: root, sourcefile: "decky-entry.js" },
     define: { __PLUGIN_NAME__: JSON.stringify(json("plugin.json").name ?? ""), __PLUGIN_VERSION__: JSON.stringify(json("package.json").version ?? ""), "process.env.NODE_ENV": '"production"' },
     plugin,
   };
 }
 
-/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use. */
-const DECKY_GLOBALS = new Set(["window", "localStorage", "XMLHttpRequest", "fetch", "Intl"]);
+/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use; its XMLHttpRequest and Intl throw ENOTSUP. */
+const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch"]);
 
 type AnyNode = Node & Record<string, unknown>;
 
@@ -317,5 +328,5 @@ export async function bundle(opts: BundleOptions): Promise<BundleResult> {
     .map(([path, v]) => ({ path, bytesInOutput: v.bytesInOutput }))
     .filter((i) => i.bytesInOutput > 0)
     .sort((a, b) => b.bytesInOutput - a.bytesInOutput || a.path.localeCompare(b.path));
-  return { ok: !diags.some((d) => d.severity === "error"), code, ...(map ? { map: map.text } : {}), diagnostics: diags, inputs, metafile: result.metafile };
+  return { ok: !diags.some((d) => d.severity === "error"), code, ...(map ? { map: map.text } : {}), diagnostics: diags, inputs, metafile: result.metafile, ...(fork?.images.size ? { images: fork.images } : {}) };
 }

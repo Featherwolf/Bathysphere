@@ -3,8 +3,9 @@
 
 Decky frontends in [Bathysphere](../../docs/spec/SPEC.md) (SPEC §5.6). `bathys-plugin build --decky`
 bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`, `decky-frontend-lib` and
-`react-dom` resolve to `src/index.ts`, `react` to React 18.3.1, `scheduler` to `src/scheduler.ts`, and the
-bundle's entry calls `start` (`src/loader.ts`) with the plugin's `definePlugin` callback.
+`react-dom` resolve to `src/index.ts` (`@decky/ui/dist/logger` to `src/logger.ts`), `react` to React 18.3.1,
+`scheduler` to `src/scheduler.ts`, and the bundle's entry calls `start` (`src/loader.ts`) with the plugin's
+`definePlugin` callback.
 
 - `src/renderer.ts`: the react-reconciler 0.29.2 host config. Decky components are host types of their own
   name; after each commit the instances that changed become §6 nodes again and the tree is pushed.
@@ -12,7 +13,7 @@ bundle's entry calls `start` (`src/loader.ts`) with the plugin's `definePlugin` 
   types, the APIs as §5.6 maps them (`backend.call`, `toasts.show`, `net.fetch`, `ui.openUrl`, `steam.call`,
   `ui.modal.open`), and ENOTSUP for what Bathysphere does not provide yet.
 - `src/globals.ts`: `window`, `SP_REACT`, `SP_REACTDOM`, `DFL`, `Event`, `EventTarget`, `CustomEvent`,
-  `localStorage` on `storage.*`, `fetch` on `net.fetch`.
+  `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`.
 - `src/loader.ts`: the invokes of §5.2: `activate`, `render`, `ui.event`, `surface.closed`, `backend.event`,
   `deactivate`.
 

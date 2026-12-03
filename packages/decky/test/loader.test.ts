@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The lifecycle of SPEC §5.6 through the invokes a host sends (§5.2): activate, render (the first tree
 // answers it, later commits are pushed), ui.event, the modal, routes, surface.closed, backend.event,
-// deactivate, and errors React does not catch. The tests run in order and share one plugin.
+// deactivate, errors React does not catch and trees the runtime refuses. The tests run in order and share
+// one plugin.
 import { host, timers, turn, valid } from "./helpers.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -40,13 +41,19 @@ function Content() {
 
 function Confirm({ closeModal }: { closeModal?: () => void }) {
   const [n, setN] = useState(0);
-  return h(decky.ConfirmModal, { strTitle: `Sure? ${n}`, closeModal, onOK: () => got.push("ok") }, h(decky.DialogButton, { onClick: () => setN(n + 1) }, "More"));
+  return h(decky.ConfirmModal, { strTitle: `Sure? ${n}`, closeModal, onOK: () => got.push("ok"), onCancel: () => got.push("cancel") }, h(decky.DialogButton, { onClick: () => setN(n + 1) }, "More"));
+}
+
+/** A log over 1 MiB, whose tree the runtime refuses (§5.2). */
+function Log() {
+  const [log, setLog] = useState("");
+  return h(decky.PanelSectionRow, null, h(decky.ButtonItem, { onClick: () => setLog("x".repeat(1_200_000)) }, "Log"), h("pre", null, log));
 }
 
 function Page() {
   const [boom, setBoom] = useState(false);
   if (boom || crash) throw new Error("boom");
-  return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"));
+  return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"), h(Log));
 }
 
 start((serverAPI) => {
@@ -57,7 +64,6 @@ start((serverAPI) => {
 });
 
 test("activate runs the definePlugin callback with a ServerAPI", async () => {
-  host.answers["storage.keys"] = () => [];
   host.answers["backend.call"] = async () => "ready";
   assert.deepEqual(await invoke("activate", { settings: {} }), {});
   assert.equal(typeof api.callPluginMethod, "function");
@@ -117,6 +123,7 @@ test("showModal opens a second root on the surface last used; OK runs onOK and c
   );
   await invoke("surface.closed", { surface: "modal", id: "m:3" });
   assert.equal(decky.state.modal, undefined, "B on the modal unmounts it");
+  assert.deepEqual(got, ["ok", "cancel"], "and runs its onCancel");
 
   host.reset();
   const shown = decky.showModal(h(decky.ConfirmModal, { strTitle: "First" }));
@@ -151,6 +158,46 @@ test("an error React does not catch fails the render with EPLUGIN, or drops the 
   assert.equal(host.pushes.length, 0, "the push is dropped");
   assert.deepEqual(host.calls, [{ method: "ui.refresh", params: route }]);
   await assert.rejects(invoke("render", { ...route, ctx: {} }), { code: "EPLUGIN" });
+});
+
+test("a tree the runtime refuses fails that root like an error React does not catch; other roots and modals go on", async () => {
+  const page = { ...route, inst: 5 };
+  const tab = { ...qam, inst: 6 };
+  const log = find(valid(await invoke("render", { ...page, ctx: {} })), (n) => n.label === "Log");
+  const toggle = find(valid(await invoke("render", { ...tab, ctx: {} })), (n) => n.type === "toggle");
+  await turn();
+  host.reset();
+  await invoke("ui.event", { ...page, handler: log.onClick });
+  await turn();
+  assert.deepEqual(host.calls, [{ method: "ui.refresh", params: page }], "the push is dropped and the host renders again");
+  await assert.rejects(invoke("render", { ...page, ctx: {} }), { code: "EPLUGIN", message: /over 1 MiB/ });
+  await invoke("ui.event", { ...tab, handler: toggle.onChange, value: true });
+  assert.equal(find(lastPush(6), (n) => n.type === "toggle").value, true, "another root still renders");
+
+  host.reset();
+  decky.showModal(h(Log));
+  await turn();
+  const open: any = host.calls.find((c) => c.method === "ui.modal.open")!.params; // host.calls' type was narrowed above
+  const id = decky.state.modal!.id;
+  await invoke("ui.event", { surface: "modal", id, handler: find(valid(open.tree), (n) => n.label === "Log").onClick });
+  await turn();
+  assert.equal(decky.state.modal, undefined, "a modal whose tree is refused closes");
+  assert.deepEqual(host.calls.at(-1), { method: "ui.modal.close", params: { modalId: id } });
+});
+
+test("B on a modal runs the Escape handler of its ModalRoot or ConfirmModal (onEscKeypress, else onCancel) before it unmounts", async () => {
+  const ran: string[] = [];
+  function Pin() {
+    useEffect(() => () => void ran.push("unmounted"), []);
+    return h(decky.ModalRoot, { onCancel: () => ran.push("cancel") }, h(decky.TextField, { label: "PIN" }));
+  }
+  for (const modal of [h(Pin), h(decky.ConfirmModal, { onEscKeypress: () => ran.push("escape"), onCancel: () => ran.push("cancel") })]) {
+    decky.showModal(modal);
+    await turn();
+    await invoke("surface.closed", { surface: "modal", id: decky.state.modal!.id });
+  }
+  assert.deepEqual(ran, ["cancel", "unmounted", "escape"]);
+  assert.equal(decky.state.modal, undefined);
 });
 
 test("backend.event reaches the listeners of addEventListener until removeEventListener", async () => {

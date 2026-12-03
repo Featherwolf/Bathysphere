@@ -32,6 +32,8 @@ export interface Inst {
   hidden?: boolean;
   /** What the user typed into an uncontrolled TextField. */
   typed?: string;
+  /** What a ref to it holds. */
+  element?: object;
 }
 
 export interface Root {
@@ -85,10 +87,23 @@ const ev = (type: string, value?: unknown) => {
   const target = { value };
   return { type, target, currentTarget: target, preventDefault() {}, stopPropagation() {} };
 };
-/** React keys become §6 keys, under the parent's id so that they are unique in the tree. */
-const key = (i: Inst) => (i.key === null ? undefined : `${i.parent!.id}/${i.key}`);
+/** A keyed element's §6 key is its instance's id: unique in the tree, and kept while React keeps the element. */
+const key = (i: Inst) => (i.key === null ? undefined : `${i.id}`);
 
-/** One text node per run of inline text. */
+const UTF8 = new TextEncoder();
+/** `s` in texts of at most 4 KiB of UTF-8 (§6.3), cut between characters; none for "". */
+function pieces(s: string): string[] {
+  if (s.length * 3 <= 4096) return s ? [s] : [];
+  const b = UTF8.encode(s);
+  const out: string[] = [];
+  for (let at = 0, end = 0; at < b.length; at = end) {
+    for (end = Math.min(at + 4096, b.length); (b[end]! & 0xc0) === 0x80; ) end--;
+    out.push(new TextDecoder().decode(b.subarray(at, end)));
+  }
+  return out;
+}
+
+/** One text node per run of inline text (more for a run over 4 KiB). */
 function nodes(xs: Item[]): Node[] {
   const out: Node[] = [];
   let run = "";
@@ -97,7 +112,7 @@ function nodes(xs: Item[]): Node[] {
       run += x;
       continue;
     }
-    if (run.trim()) out.push({ type: "text", text: run.trim() });
+    for (const text of pieces(run.trim())) out.push({ type: "text", text });
     run = "";
     if (x.type) out.push(x);
   }
@@ -142,7 +157,7 @@ function convert(i: Inst): Item[] {
       return IMAGE.test(p.src) ? [{ type: "image", src: p.src, alt: text(p.alt) }] : [];
     case "video": {
       const sources = (p.src ? [p] : i.children.map((c) => c.props)).filter((s) => /^https:\/\//.test(s.src)).map((s) => ({ url: s.src, ...opt("type", s.type) }));
-      return sources.length && IMAGE.test(p.poster) ? [{ type: "video", key: key(i) ?? `${i.id}`, poster: p.poster, sources, autoplay: p.autoPlay ? "muted" : "off", loop: !!p.loop }] : [];
+      return sources.length && IMAGE.test(p.poster) ? [{ type: "video", key: `${i.id}`, poster: p.poster, sources, autoplay: p.autoPlay ? "muted" : "off", loop: !!p.loop }] : [];
     }
     case "PanelSection":
       return [{ type: "section", ...opt("title", text(p.title)), children: nodes(kids(i)) }];
@@ -170,7 +185,7 @@ function convert(i: Inst): Item[] {
       const max = top > min ? top : min + step;
       const value = Math.min(max, Math.max(min, +p.value || 0));
       const count = p.notchCount ?? p.notchLabels?.length;
-      const notches = p.notchLabels?.map((n: Props) => ({ value: n.value ?? min + ((max - min) * n.notchIndex) / Math.max(1, count - 1), label: text(n.label) }));
+      const notches = p.notchLabels?.slice(0, 32).map((n: Props) => ({ value: n.value ?? min + ((max - min) * n.notchIndex) / Math.max(1, count - 1), label: text(n.label) }));
       const valueLabel = (p.showValue || p.editableValue) && `${value}${text(p.valueSuffix)}`;
       const onChange = h(i, "onChange", (v) => p.onChange?.(+v));
       return some({ type: "slider", label, min, max, step, value, ...opt("valueLabel", valueLabel), ...opt("notches", notches), onChange }, t(p.description));
@@ -181,6 +196,8 @@ function convert(i: Inst): Item[] {
       const at = rg.findIndex((o) => o.data === p.selectedOption);
       const options = rg.map((o, k) => ({ value: `${k}`, label: text(o.label) }));
       if (at < 0) options.unshift({ value: "", label: text(p.strDefaultLabel) });
+      // §6.2 allows 64 options: a longer list keeps its first 63 and the selected one (or the placeholder and 63).
+      if (options.length > 64) options.splice(63, Infinity, options[Math.max(63, at)]!);
       const onChange = h(i, "onChange", (v) => rg[v] && p.onChange?.(rg[v]));
       return some({ type: "select", label, options, value: at < 0 ? "" : `${at}`, onChange, ...pad(i) }, t(p.description));
     }
@@ -229,8 +246,8 @@ function convert(i: Inst): Item[] {
     }
   }
   if (DROP.test(i.type)) return [];
-  // Inline elements and every other component draw their children.
-  if (!BLOCK.test(i.type)) return kids(i);
+  // Other HTML elements are inline; every other component draws its children, its text a run of its own.
+  if (!BLOCK.test(i.type)) return /^[a-z]/.test(i.type) ? kids(i) : nodes(kids(i));
   const ns = nodes(kids(i));
   return i.type === "div" && ns.some((n) => n.type !== "text") ? [box(i, ns)] : ns;
 }
@@ -270,8 +287,6 @@ const show = (hidden: boolean) => (i: Inst) => {
 
 const reconciler = Reconciler({
   supportsMutation: true,
-  supportsPersistence: false,
-  supportsHydration: false,
   isPrimaryRenderer: true,
   supportsMicrotasks: true,
   scheduleMicrotask: queueMicrotask,
@@ -306,19 +321,24 @@ const reconciler = Reconciler({
   unhideTextInstance: show(false),
   detachDeletedInstance: (i: Inst) => Object.values(i.ids).forEach((id) => handlers.delete(id)),
   resetAfterCommit: (r: Root) => {
-    if (r.error === undefined) r.tree = { type: "panel", children: nodes(kids(r)) };
-    r.commit(r);
+    // Nothing may throw out of a commit: React would not restore its state, and no root would render again.
+    try {
+      if (r.error === undefined) r.tree = { type: "panel", children: nodes(kids(r)) };
+      r.commit(r);
+    } catch (e) {
+      // A tree the runtime refuses (pushTree throws) fails the root like an error React does not catch.
+      r.error = e;
+      r.commit(r);
+    }
   },
   finalizeInitialChildren: () => false,
   shouldSetTextContent: () => false,
   getRootHostContext: () => null,
   getChildHostContext: (c: unknown) => c,
-  getPublicInstance: (i: Inst) => i,
-  getInstanceFromNode: () => null,
+  /** A ref holds an element whose methods do nothing: the host owns focus, scrolling and layout (§6.6). */
+  getPublicInstance: (i: Inst) =>
+    (i.element ??= { focus() {}, blur() {}, scrollIntoView() {}, getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }), style: {} }),
   prepareForCommit: () => null,
-  preparePortalMount() {},
-  commitMount() {},
-  resetTextContent() {},
 });
 
 /** Catches what the plugin's own error boundaries do not: the root then fails (§5.6) instead of drawing nothing. */

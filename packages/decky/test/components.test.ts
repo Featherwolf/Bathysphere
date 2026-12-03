@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// The component map of SPEC §5.6: the §6 node each Decky component becomes, every tree checked against
-// schemas/ui-tree.schema.json; React keys as §6 keys; only the instances a commit changed are drawn again.
+// The component map of SPEC §5.6: the §6 node each Decky component becomes, every tree checked as hostd
+// checks it; React keys as §6 keys; only the instances a commit changed are drawn again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement as h, Fragment, Suspense, useState } from "react";
+import { createElement as h, Fragment, Suspense, useEffect, useRef, useState } from "react";
 import * as ui from "../src/index.js";
-import { mount, type Node } from "../src/renderer.js";
+import { mount, update, type Node } from "../src/renderer.js";
 import { turn, valid } from "./helpers.js";
 
 /** What the elements draw: the children of their panel. */
@@ -160,6 +160,49 @@ test("svg, canvas, audio and style are not drawn; any other component draws its 
   );
 });
 
+test("the text of sibling components is not joined: each draws its own", () => {
+  const [section] = draw(h(ui.PanelSection, { title: "Info" }, h(ui.PanelSectionRow, null, "Battery: 80%"), h(ui.PanelSectionRow, null, "Temp: ", h("span", null, "50C"))));
+  assert.deepEqual(section!.children, [{ type: "text", text: "Battery: 80%" }, { type: "text", text: "Temp: 50C" }]);
+});
+
+test("content past §6's limits is drawn within them: long text in pieces, 64 options, 32 notches", () => {
+  const long = "é".repeat(2500) + "x".repeat(4000);
+  const pieces = draw(h("div", null, long));
+  assert.equal(pieces.map((n) => n.text).join(""), long);
+  assert.ok(pieces.every((n) => new TextEncoder().encode(n.text).length <= 4096), "each text is at most 4 KiB of UTF-8");
+  const rgOptions = Array.from({ length: 100 }, (_, k) => ({ data: k, label: `Game ${k}` }));
+  const [none, picked, exact] = draw(
+    h(ui.DropdownItem, { label: "Game", rgOptions, strDefaultLabel: "Pick one", onChange: noop }),
+    h(ui.Dropdown, { rgOptions, selectedOption: 80, onChange: noop }),
+    h(ui.Dropdown, { rgOptions: rgOptions.slice(0, 64), onChange: noop }),
+  );
+  assert.deepEqual([none!.options.length, none!.options[0], none!.options.at(-1)], [64, { value: "", label: "Pick one" }, { value: "62", label: "Game 62" }]);
+  assert.deepEqual([picked!.options.length, picked!.value, picked!.options.at(-1)], [64, "80", { value: "80", label: "Game 80" }], "the selected option is kept");
+  assert.equal(exact!.options.length, 64);
+  const notchLabels = Array.from({ length: 40 }, (_, k) => ({ notchIndex: k, label: `${k}` }));
+  assert.equal(draw(h(ui.SliderField, { label: "Fine", value: 0, min: 0, max: 39, notchCount: 40, notchLabels, onChange: noop }))[0]!.notches.length, 32);
+});
+
+test("a ref holds an element whose focus, blur, scrollIntoView, getBoundingClientRect and style do nothing", () => {
+  const seen: unknown[] = [];
+  function Settings() {
+    const top: any = useRef(null);
+    useEffect(() => {
+      top.current?.focus();
+      top.current.blur();
+      top.current.scrollIntoView({ block: "start" });
+      top.current.style.opacity = "0.5";
+      seen.push(top.current.getBoundingClientRect().height, top.current);
+    });
+    return h("div", { ref: top, tabIndex: -1 }, h(ui.ToggleField, { label: "Badges", checked: true, onChange: noop }));
+  }
+  const root = mount(h(Settings), () => {});
+  update(root, h(Settings));
+  assert.equal(root.error, undefined);
+  assert.equal(seen[0], 0);
+  assert.equal(seen[3], seen[1], "the same element on every render");
+});
+
 test("video is a video with a key", () => {
   const [video] = draw(h("video", { poster: "https://cdn.example.com/p.jpg", loop: true }, h("source", { src: "https://cdn.example.com/v.webm", type: "video/webm" }), h("source", { src: "" })));
   assert.deepEqual({ ...video, key: 0 }, { type: "video", key: 0, poster: "https://cdn.example.com/p.jpg", sources: [{ url: "https://cdn.example.com/v.webm", type: "video/webm" }], autoplay: "off", loop: true });
@@ -174,12 +217,11 @@ test("ConfirmModal is a section with its description, its children and OK and Ca
   assert.equal(draw(h(ui.ConfirmModal, { bAlertDialog: true }))[0]!.children![0]!.children!.length, 1, "an alert has OK only");
 });
 
-test("React keys become §6 keys, unique in the tree", () => {
-  const list = (title: string) => h(ui.PanelSection, { title }, ...["a", "b"].map((k) => h(ui.PanelSectionRow, { key: k }, h(ui.ToggleField, { label: k, checked: false, onChange: noop }))));
-  const keys = draw(list("One"), list("Two")).flatMap((s) => s.children!.map((c) => c.key));
+test("React keys become §6 keys, unique in the tree, also for two keyed lists under one parent", () => {
+  const list = () => ["a", "b"].map((k) => h(ui.PanelSectionRow, { key: k }, h(ui.ToggleField, { label: k, checked: false, onChange: noop })));
+  const keys = draw(h(ui.PanelSection, { title: "Two lists" }, list(), list()))[0]!.children!.map((c) => c.key);
   assert.equal(keys.length, 4);
-  assert.equal(new Set(keys).size, 4);
-  assert.ok(keys.every((k) => /\/[ab]$/.test(k!)), JSON.stringify(keys));
+  assert.equal(new Set(keys).size, 4, JSON.stringify(keys));
 });
 
 test("content a Suspense boundary hides is not drawn; its fallback is", async () => {

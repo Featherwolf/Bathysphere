@@ -8,18 +8,22 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FakeHost, find, ManualClock } from "@bathysphere/fake-host";
+import { FakeHost, find, findAll, ManualClock } from "@bathysphere/fake-host";
 import { cli, manifest, PNG, project } from "./helpers.js";
 
 const API_PLUGIN = `// SPDX-License-Identifier: MIT
 import { callable, definePlugin } from "@decky/api";
 import { ButtonItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import Logger from "@decky/ui/dist/logger";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import logo from "../assets/logo.png";
+import badge from "./img/badge.png";
 import font from "./font.ttf";
 
 const status = callable<[], string>("get_status");
+const logger = new Logger("API Fixture");
+logger.log("loaded");
 
 function Content() {
   const [on, setOn] = useState(localStorage.getItem("on") === "true");
@@ -31,6 +35,7 @@ function Content() {
       <PanelSectionRow><ToggleField label="Enabled" checked={on} onChange={setOn} /></PanelSectionRow>
       <PanelSectionRow><div>Status: {text}{font}</div></PanelSectionRow>
       <img src={logo} alt="Logo" />
+      <img src={badge} alt="Badge" />
       <PanelSectionRow><ButtonItem onClick={() => import("./lazy").then((m) => setText(m.word))}>Load</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => createPortal(null, null)}>Portal</ButtonItem></PanelSectionRow>
     </PanelSection>
@@ -41,7 +46,7 @@ export default definePlugin(() => ({ name: "API Fixture", titleView: <div>API Fi
 `;
 
 const DFL_PLUGIN = `// SPDX-License-Identifier: MIT
-import { definePlugin, PanelSection, PanelSectionRow, ServerAPI, SliderField, staticClasses } from "decky-frontend-lib";
+import { ButtonItem, definePlugin, PanelSection, PanelSectionRow, ServerAPI, SliderField, staticClasses } from "decky-frontend-lib";
 import { Spinner } from "decky-frontend-lib/dist/deck-components/Spinner";
 import { useState, VFC } from "react";
 
@@ -59,6 +64,7 @@ const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
       </PanelSectionRow>
       <div className={staticClasses.Text}>{saved}</div>
       {saved === "not saved" && <Spinner />}
+      <PanelSectionRow><ButtonItem onClick={() => new XMLHttpRequest().open("GET", new Intl.Locale("en").baseName)}>Legacy</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 };
@@ -72,19 +78,21 @@ const fork = (id: string, name: string, files: Record<string, string | Uint8Arra
     manifest({ id: `io.github.tester.${id}`, name, contributes: { quickAccessTabs: [{ id: "main", title: name }] }, permissions }),
   );
 
-/** Builds with the CLI and starts the package in fake-host. */
-async function start(dir: string, opts: { clock?: ManualClock } = {}) {
+/** Builds with the CLI and starts the package in fake-host; `unavailable` are the globals the build reports. */
+async function start(dir: string, { unavailable = [], ...opts }: { clock?: ManualClock; unavailable?: string[] } = {}) {
   const r = cli(["build", "--decky", "--json"], dir);
   assert.equal(r.code, 0, r.stdout + r.stderr);
-  const diagnostics = JSON.parse(r.stdout).diagnostics as { severity: string; code: string }[];
-  assert.deepEqual(diagnostics.filter((d) => d.severity === "error" || d.code === "build.unavailable-global"), [], "window, localStorage and fetch are the stand-in's globals");
+  const diagnostics = JSON.parse(r.stdout).diagnostics as { severity: string; code: string; message: string }[];
+  assert.deepEqual(diagnostics.filter((d) => d.severity === "error"), []);
+  assert.deepEqual(diagnostics.filter((d) => d.code === "build.unavailable-global").map((d) => d.message.split('"')[1]), unavailable, "window, localStorage and fetch are the stand-in's globals");
   return FakeHost.start({ pluginDir: join(dir, "dist"), mode: "vm", ...opts });
 }
 
-test("an @decky/api plugin with automatic JSX: defines, imported files, localStorage, dynamic import(), events", async () => {
+test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, localStorage, dynamic import(), events", async () => {
   const p = fork("decky-api", "API Fixture", {
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", strict: true } }),
     "assets/logo.png": PNG,
+    "src/img/badge.png": PNG,
     "src/index.tsx": API_PLUGIN,
     "src/font.ttf": "not a font",
     "src/lazy.ts": 'export const word = "lazy";\n',
@@ -95,10 +103,12 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, localSto
     const main = readFileSync(join(p.dir, "dist", "main.js"), "utf8");
     assert.doesNotMatch(main, /^\s*import[\s({]/m, "one module: dynamic import() is bundled in");
     assert.ok(existsSync(join(p.dir, "dist", "assets", "logo.png")));
+    assert.ok(existsSync(join(p.dir, "dist", "assets", "src", "img", "badge.png")), "an image from outside assets/ is copied into the package");
     const tab = await host.render("quickAccessTab", "main");
     await host.settle();
     assert.equal(find(tab.tree, { type: "section" })!.title, "API Fixture 2.0.1");
-    assert.equal(find(tab.tree, { type: "image" })!.src, "asset:assets/logo.png");
+    assert.deepEqual(findAll(tab.tree, { type: "image" }).map((n) => n.src), ["asset:assets/logo.png", "asset:assets/src/img/badge.png"]);
+    assert.ok(host.pluginLogs().some((l) => l.msg === "[API Fixture] loaded"), "@decky/ui/dist/logger's Logger logs");
     assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EINVAL");
     assert.deepEqual(host.callsTo("backend.call").map((c) => c.params), [{ method: "get_status", args: [] }]);
 
@@ -118,12 +128,12 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, localSto
   }
 });
 
-test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, a slider's number", async () => {
+test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, a slider's number, XMLHttpRequest and Intl reported", async () => {
   const p = fork("decky-dfl", "Classic Fixture", {
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "window.SP_REACT.createElement", jsxFragmentFactory: "window.SP_REACT.Fragment" } }),
     "src/index.tsx": DFL_PLUGIN,
   }, []);
-  const host = await start(p.dir);
+  const host = await start(p.dir, { unavailable: ["XMLHttpRequest", "Intl"] });
   try {
     const tab = await host.render("quickAccessTab", "main");
     assert.deepEqual({ ...find(tab.tree, { type: "slider" }), onChange: 0 }, { type: "slider", label: "Level", min: 0, max: 10, step: 1, value: 3, valueLabel: "3", onChange: 0 });

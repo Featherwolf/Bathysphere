@@ -2,9 +2,9 @@
 /**
  * The browser globals Decky frontends expect (SPEC §5.6), set before the plugin's modules run: `window`
  * (`globalThis`, an EventTarget like a browser's), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event`,
- * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read at activate, written through),
- * `fetch` on `net.fetch`, `SteamClient` on `steam.call`, and `Intl`, `Audio` and `XMLHttpRequest`, which
- * throw ENOTSUP.
+ * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
+ * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, and `Intl`, `Audio` and
+ * `XMLHttpRequest`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
@@ -70,7 +70,7 @@ const localStorage = {
   },
 };
 
-/** Reads `localStorage` from `storage.*` (at activate, when the manifest asks for `storage`). */
+/** Reads `localStorage` from `storage.*` (when the manifest asks for `storage`). */
 export async function loadLocalStorage() {
   if (!bridge().manifest.permissions?.includes("storage")) return;
   for (const key of (await broker("storage.keys", {})) as string[]) items.set(key, `${await broker("storage.get", { key })}`);
@@ -96,3 +96,5 @@ Object.assign(g, {
   removeEventListener: win.removeEventListener.bind(win),
   dispatchEvent: win.dispatchEvent.bind(win),
 });
+// Before the plugin's modules run, which may read it at module scope (§5.2: calls go out before `ready`).
+await loadLocalStorage().catch((e) => console.error(e));
