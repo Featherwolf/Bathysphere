@@ -63,8 +63,10 @@ pub fn check_program(path: &str) -> Result<(), String> {
     }
 }
 
-/// `{<plugin id>: {<action id>: Approval}}`.
-pub type Approvals = BTreeMap<String, BTreeMap<String, Approval>>;
+/// `{<owner>: {<plugin id>: {<action id>: Approval}}}`, the owner being the approving user's uid in
+/// decimal, or [`EVERYONE`] when they chose everyone on this device (§12 Approval).
+pub type Approvals = BTreeMap<String, BTreeMap<String, BTreeMap<String, Approval>>>;
+pub const EVERYONE: &str = "everyone";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -122,6 +124,7 @@ pub struct Record {
     /// Unix ms.
     pub at: u64,
     pub pid: i32,
+    pub uid: u32,
     /// `/proc/<pid>/exe`; `null` when unreadable.
     pub exe: Option<String>,
     /// The requester's systemd unit; `null` when unknown.
@@ -274,13 +277,14 @@ pub mod tests {
     fn approvals_round_trip_and_none_is_empty() {
         let d = tempfile::tempdir().unwrap();
         assert!(read_approvals(d.path()).unwrap().is_empty());
-        let a = Approvals::from([("io.github.alice.ssh".into(), BTreeMap::from([("start".into(), approval("ab"))]))]);
+        let say = BTreeMap::from([("say".into(), approval("ab"))]);
+        let a = Approvals::from([("1000".into(), BTreeMap::from([("io.github.alice.say".into(), say)]))]);
         write_approvals(d.path(), &a).unwrap();
         assert_eq!(read_approvals(d.path()).unwrap(), a);
         let text = fs::read_to_string(d.path().join(APPROVALS)).unwrap();
         assert_eq!(
             text,
-            r#"{"io.github.alice.ssh":{"start":{"sha256":"ab","type":"test.say","params":{"word":"hello"},"approvedAt":1}}}"#
+            r#"{"1000":{"io.github.alice.say":{"say":{"sha256":"ab","type":"test.say","params":{"word":"hello"},"approvedAt":1}}}}"#
         );
     }
 
@@ -293,7 +297,7 @@ pub mod tests {
         // A leftover of an interrupted write, even a symlink, is replaced, not written through.
         fs::write(d.path().join("target"), "keep").unwrap();
         symlink(d.path().join("target"), d.path().join(".approvals.json.tmp")).unwrap();
-        write_approvals(d.path(), &Approvals::from([("io.github.alice.ssh".into(), BTreeMap::new())])).unwrap();
+        write_approvals(d.path(), &Approvals::from([("1000".into(), BTreeMap::new())])).unwrap();
         let meta = fs::metadata(&path).unwrap();
         assert_ne!(meta.ino(), before, "written to a new file and renamed into place");
         assert_eq!(meta.mode() & 0o777, 0o600);
@@ -313,7 +317,8 @@ pub mod tests {
         mode(&path, 0o600);
         fs::write(&path, "{not json").unwrap();
         assert!(read_approvals(d.path()).is_err(), "not valid");
-        fs::write(&path, r#"{"p":{"a":{"sha256":"ab","type":"t","params":{},"approvedAt":1,"extra":1}}}"#).unwrap();
+        let extra = r#"{"1000":{"p":{"a":{"sha256":"ab","type":"t","params":{},"approvedAt":1,"extra":1}}}}"#;
+        fs::write(&path, extra).unwrap();
         assert!(read_approvals(d.path()).is_err(), "an unknown field");
         fs::remove_file(&path).unwrap();
         fs::write(d.path().join("elsewhere"), "{}").unwrap();
@@ -358,6 +363,7 @@ pub mod tests {
         let record = |at| Record {
             at,
             pid: 1,
+            uid: 1000,
             exe: None,
             unit: None,
             plugin: "p".into(),
