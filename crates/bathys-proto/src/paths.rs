@@ -8,12 +8,14 @@
 //! |---|---|---|
 //! | prefix | `$BATHYS_PREFIX`, else `~/.local/lib/bathysphere` | same (falls back to `<dir>/prefix` without `HOME`) |
 //! | runtime module | `$BATHYS_RUNTIME_WASM`, else `$prefix/share/bathysphere/runtime.wasm` | same |
+//! | Python interpreter | `$BATHYS_PYTHON`, else `$prefix/share/bathysphere/python/bin/python3` | same |
 //! | data | `$XDG_DATA_HOME/bathysphere` (default `~/.local/share/bathysphere`) | `<dir>/data` |
 //! | state | `$XDG_STATE_HOME/bathysphere` (default `~/.local/state/bathysphere`) | `<dir>/state` |
 //! | runtime dir | `$XDG_RUNTIME_DIR/bathysphere` (fallback `/run/user/<uid>/bathysphere`) | `<dir>/run` |
 //!
 //! XDG variables that are empty or relative are ignored, as the XDG Base Directory spec says.
-//! `BATHYS_HOME`, `BATHYS_PREFIX` and `BATHYS_RUNTIME_WASM` must be absolute (fail closed).
+//! `BATHYS_HOME`, `BATHYS_PREFIX`, `BATHYS_RUNTIME_WASM` and `BATHYS_PYTHON` must be absolute
+//! (fail closed).
 //! Nothing here touches the file system except the `/run/user/<uid>` fallback lookup.
 
 use std::ffi::OsString;
@@ -28,6 +30,10 @@ pub const ENV_HOME: &str = "BATHYS_HOME";
 pub const ENV_PREFIX: &str = "BATHYS_PREFIX";
 /// Runtime module override.
 pub const ENV_RUNTIME_WASM: &str = "BATHYS_RUNTIME_WASM";
+/// Python interpreter override (tests and development, §5.5).
+pub const ENV_PYTHON: &str = "BATHYS_PYTHON";
+/// The pinned interpreter below the prefix (§2, §5.5).
+const PYTHON: &str = "share/bathysphere/python/bin/python3";
 
 /// Loopback HTTP + WebSocket port for the web UI and the shim.
 pub const TCP_PORT: u16 = 33771;
@@ -117,6 +123,8 @@ pub struct Paths {
     pub prefix: PathBuf,
     /// The runtime module (`runtime.wasm`).
     pub runtime_wasm: PathBuf,
+    /// The Python backends' interpreter (§5.5).
+    pub python: PathBuf,
     /// Bathysphere data directory (`…/bathysphere` or `$BATHYS_HOME/data`).
     pub data_dir: PathBuf,
     /// Bathysphere state directory.
@@ -188,6 +196,7 @@ impl Paths {
             (None, None, None) => return Err(PathsError::NoHome),
         };
         let runtime_wasm = override_path(&get, ENV_RUNTIME_WASM)?.unwrap_or_else(|| prefix.join("share/bathysphere/runtime.wasm"));
+        let python = override_path(&get, ENV_PYTHON)?.unwrap_or_else(|| prefix.join(PYTHON));
 
         let (data_dir, state_dir, runtime_dir, cache_dir, reports_dir) = match &iso {
             Some(i) => (i.join("data"), i.join("state"), i.join("run"), i.join("cache"), i.join("reports")),
@@ -207,7 +216,7 @@ impl Paths {
                 (data, state, run, cache, reports)
             }
         };
-        Ok(Paths { prefix, runtime_wasm, data_dir, state_dir, runtime_dir, cache_dir, reports_dir, home, isolated: iso.is_some() })
+        Ok(Paths { prefix, runtime_wasm, python, data_dir, state_dir, runtime_dir, cache_dir, reports_dir, home, isolated: iso.is_some() })
     }
 
     /// Everything under `root`, as with `BATHYS_HOME=root` and `BATHYS_PREFIX=root/prefix`.
@@ -215,6 +224,7 @@ impl Paths {
         let prefix = root.join("prefix");
         Paths {
             runtime_wasm: prefix.join("share/bathysphere/runtime.wasm"),
+            python: prefix.join(PYTHON),
             prefix,
             data_dir: root.join("data"),
             state_dir: root.join("state"),
@@ -505,6 +515,20 @@ mod tests {
         .unwrap();
         assert_eq!(p.runtime_wasm, Path::new("/build/runtime.wasm"));
         assert_eq!(p.web_dir(), Path::new("/opt/bathys/share/bathysphere/web"));
+    }
+
+    #[test]
+    fn python_override() {
+        let base = [("HOME", "/home/deck"), ("XDG_RUNTIME_DIR", "/r")];
+        let p = Paths::from_vars(vars(&base)).unwrap();
+        assert_eq!(p.python, Path::new("/home/deck/.local/lib/bathysphere/share/bathysphere/python/bin/python3"));
+        assert_eq!(Paths::under(Path::new("/t")).python, Path::new("/t/prefix/share/bathysphere/python/bin/python3"));
+        let p = Paths::from_vars(vars(&[base[0], base[1], ("BATHYS_PYTHON", "/usr/bin/python3.12")])).unwrap();
+        assert_eq!(p.python, Path::new("/usr/bin/python3.12"));
+        assert!(matches!(
+            Paths::from_vars(vars(&[base[0], base[1], ("BATHYS_PYTHON", "python3")])),
+            Err(PathsError::NotAbsolute { var: ENV_PYTHON, .. })
+        ));
     }
 
     #[test]

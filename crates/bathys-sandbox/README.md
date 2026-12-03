@@ -53,7 +53,7 @@ bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --
   --cwasm /app/runtime.cwasm --cwasm-sha256 <hex> --plugin-dir /plugin
 ```
 
-- `--disable-userns` is added when bwrap is 0.8 or newer.
+- `--disable-userns` is added when bwrap's `--help` lists it (0.8 or newer).
 - NoBwrap runs the exec directly with host paths, an empty environment and `setsid()`.
 - Every launch gets an empty environment, cwd `/`, and only fds 0–2: all fds from 3 up are marked
   close-on-exec in the child before exec, and the selftest token pipe is the only extra fd (fd 3).
@@ -184,6 +184,91 @@ is compiled in the sandbox, which takes about 1.5 s per start for runtime.wasm.
   (exit 73).
 - Halving oversized encodings is media.wasm's job. The sandbox only enforces the 6 MiB cap.
 
+## Python backends (`--native`, §5.1 native mode)
+
+`native::spawn_backend` starts a package's backend: bwrap around `bathys-sandbox --native`, which
+isolates itself and executes the interpreter on the bridge with an empty environment. Its stdin and
+stdout carry the §5.5 lines.
+
+```rust
+use bathys_sandbox::native::{self, BackendSpec};
+
+if let Some(why) = native::unavailable(&host, &bwrap) { /* health and Home show `why` */ }
+let spec = BackendSpec { exec, python: paths.python.clone(), bridge, package, name, decky_dir, user, home,
+                         programs, home_read, system_read };   // the manifest's last three
+let child = native::spawn_backend(&spec, &SpawnOptions::default())?;   // returns at the isolation line
+// child.report.reason: the Landlock rules this kernel lacks (`Landlock ABI <n> lacks rules for …`), then the probes
+// native::decky_usage(&dirs): the three Decky folders' bytes and entries, for hostd's later checks (§5.5)
+```
+
+- A launch fails closed without bwrap, Landlock or a scope (`SpawnError::FailClosed` with
+  `NEED_BWRAP`, `NEED_LANDLOCK` or `NO_CGROUP (<why>)`, health's words), and when the Decky folders
+  are over their quota (`SpawnError::OverQuota`). The isolation line must show bwrap, Landlock and
+  seccomp.
+- The scope is `CgroupLimits::backend()`: `MemoryMax=512M` (the 128 MiB `/tmp` included),
+  `TasksMax=64`, the rest as a plugin's.
+- `run_backend_selftest` runs `--selftest escape --native` in a sandbox launched exactly like the
+  backend.
+- `BackendSpec::python` is bathys-proto's `Paths::python` (`BATHYS_PYTHON`, else the pinned build).
+
+A launch (`[…]` where bwrap or the manifest has it):
+
+```
+systemd-run … -p MemoryMax=512M … -p TasksMax=64 --
+bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --cap-drop ALL [--disable-userns]
+  --ro-bind <exec> /app/bathys-sandbox [--ro-bind <lib> <lib> … of the exec, the programs and the interpreter]
+  [--ro-bind <program> <declared path> …] --ro-bind <bridge> /app/decky
+  --ro-bind <prefix>/bin/python3.N <same> --ro-bind <prefix>/lib/python3.N <same>
+  --ro-bind <package> /home/<user>/homebrew/plugins/<name>
+  --bind <decky>/settings /home/<user>/homebrew/settings/<name>   (and runtime -> data, logs -> logs)
+  --ro-bind-data <memfd> /etc/passwd --ro-bind-data <memfd> /etc/group
+  --ro-bind-try /etc/localtime /etc/localtime --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache
+  --proc /proc --ro-bind /dev/null /proc/sys/kernel/random/boot_id --dev /dev [--size 134217728] --tmpfs /tmp
+  [--ro-bind-fd <O_PATH fd> <declared read> …] --chdir / --
+  /app/bathys-sandbox --native [--programs] --fsize <quota left> --read <dest> … --write <dest> … --exec <path> …
+  -- <prefix>/bin/python3.N -I -S -B -X utf8 /app/decky/bridge.py
+```
+
+- The memfds and `O_PATH` descriptors are the only extra descriptors the launch passes on (bwrap
+  closes them once bound), with the selftest token's pipe, whose number `--token-fd` gives.
+- A program's library closure comes from the interpreter's loader `--list`, run in a sandbox of the
+  same kind with the system library dirs and the program, nothing of the user's (`program_libs`).
+  On Debian and Ubuntu a program whose libraries are reached through `/etc/alternatives` (ffprobe's
+  BLAS) has no listing there and is not bound; SteamOS and CachyOS have no alternatives.
+
+Inside, the exec does what it does in wasm mode up to seccomp (token, `close_range`, environment,
+new user namespace, `no_new_privs`, capabilities), then sets `RLIMIT_FSIZE`, applies Landlock (which
+it requires) and the native filters, prints the isolation line and executes what follows `--` with
+an empty environment (exit 72 with `BATHYS-ERROR load` when it cannot).
+
+- **Landlock** (`landlock_native`): `--read` paths get `ReadFile|ReadDir`; `--write` paths add
+  writing, making, removing, linking and renaming files, dirs and symlinks, and truncation; `--exec`
+  paths get `Execute|ReadFile`. Everything is handled, so nothing else of bwrap's (writable) root and
+  of `/proc` only `/proc/self` is reachable. TCP, abstract unix sockets and signals are scoped as in
+  wasm mode.
+- **seccomp** (`native_allowlist`): the wasm list without its `ioctl`, `fcntl`, `prctl` and `clone`
+  rules, plus what CPython, its stdlib and programs were measured to need (below). Anything else
+  fails with `EPERM`, and `clone3` still with `ENOSYS`. Argument rules: `ioctl` only `TCGETS`,
+  `TIOCGWINSZ`, `FIONBIO` and `FIOCLEX`; `fcntl` the wasm commands plus `F_GETLK` and `F_SETLK`
+  (SQLite); `prctl` only `PR_SET_NAME`, `PR_SET_NO_NEW_PRIVS` and `PR_SET_SECCOMP` (the bridge's own
+  filter); `clone` threads only, or with `--programs` any child without namespace flags;
+  `socketpair` only `AF_UNIX` with `SOCK_STREAM`; `sendto` only without an address; `prlimit64`,
+  `getpgid`, `getsid` and `setpgid` only with pid 0. With `--programs` also `vfork`, `wait4`,
+  `close_range`, `setsid`, `kill`, `tkill` and `tgkill`. Each entry says in `seccomp.rs` why it is
+  there.
+- **`--selftest escape --native`** runs every attempt under the native isolation and counts `EPERM`
+  as blocked (nothing is killed any more). It reads `/proc/1/cmdline`, tries to write in each
+  `--read` path, executes `/bin/sh` (absent) and `/app/bathys-sandbox` (bound, not executable), tries
+  `socketpair` as `SOCK_DGRAM`, a datagram `sendto` to a path, `sendmsg`, `recvmsg`, and
+  `prlimit64`, `getpgid`, `getsid` and `setpgid` on the parent, and without `--programs` `vfork`,
+  `setsid` and `wait4`.
+
+`tests/support/native.rs` is a test host for backends in real native sandboxes, for this crate's
+tests and hostd's (`#[path = "../../bathys-sandbox/tests/support/native.rs"] mod native;`): it
+finds the exec, an interpreter (`BATHYS_PYTHON`, else `python3`), the bridge and its fixture
+plugins, starts a backend under a stand-in for `systemd-run`, and speaks the §5.5 lines, decoding
+each with bathys-proto as hostd does.
+
 ## Selftests
 
 `run_selftest(spec, Selftest::Escape | Alloc{mb} | Spin{seconds}, params, opts, timeout)` launches
@@ -252,6 +337,10 @@ BATHYS_SANDBOX_EXEC=$PWD/target/x86_64-unknown-linux-musl/release/bathys-sandbox
 - They fail, rather than skip, when runtime.wasm is missing.
 - The media tests build a stand-in media.wasm (`tests/fixtures/fake_media.rs`) with
   `rustc --target wasm32-wasip1`.
+- `tests/native.rs` starts the bridge's fixture backends in native sandboxes with `BATHYS_PYTHON`,
+  else `python3` (any CPython 3.11 or newer; the pinned 3.14 build comes with packaging). It skips
+  with a message where bwrap or Landlock is missing, and fails instead under
+  `BATHYS_TEST_REQUIRE_SANDBOX=1`.
 - Run with `-- --nocapture` to see the measurements and the escape table.
 
 ## Measuring the seccomp allowlist
@@ -295,6 +384,67 @@ Allowed without being measured, each for a stated reason: `clock_gettime`, `cloc
 `gettimeofday` (the vDSO falls back to the syscall on some clocksources), `restart_syscall` (a sleep
 restarted after SIGSTOP/SIGCONT), and `poll`/`ppoll` (our stdin stream when a guest uses
 `poll_oneoff`). Every test in the suite runs under the enforcing filter with both builds.
+
+## Measuring the native allowlist
+
+Whenever the pinned interpreter, the bridge or the C library changes, and before a call is added:
+
+```sh
+cargo build -p bathys-sandbox --features seccomp-audit && cp target/debug/bathys-sandbox /tmp/audit-exec
+export BATHYS_SANDBOX_EXEC=/tmp/audit-exec BATHYS_PYTHON=<interpreter>
+R="strace -f -qq --decode-pids=pidns -o"
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$R /tmp/st/fixtures.strace" cargo test -p bathys-sandbox \
+  --test native -- --skip escape --skip the_native_filter --skip every_rule
+BATHYS_NATIVE_CORPUS=<Decky plugin database checkout>/plugins \
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$R /tmp/st/corpus.strace" \
+  cargo test -p bathys-sandbox --test native -- --ignored corpus --nocapture
+python3 crates/bathys-sandbox/tools/seccomp-measure.py --allowlist <names> /tmp/st/*.strace
+```
+
+- strace runs over the whole test binary (cargo's runner), so the listing sandboxes, the programs
+  and their children are traced too. With `--decode-pids=pidns` the script can follow threads and
+  children inside bwrap's pid namespace.
+- The skipped tests make refused or made-up calls on purpose.
+- `corpus`, ignored otherwise, starts each backend that has a `main.py` with its `plugin.json`'s
+  `api_version`, waits for `ready` and 2 s more (broker calls get `ENOTSUP`), shuts it down, and
+  names the backends that never got ready.
+- A call the audit run shows goes on the list only when refusing it changes what a backend or a
+  program does: the same runs with the enforcing exec (without `BATHYS_SANDBOX_EXEC`) must give the
+  same results. `every_rule_of_the_native_list_lets_its_call_through` calls each rule's syscall, and
+  the programs test the process calls, so a rule that stops letting its call through fails a test.
+
+The measurement behind the current list (this container: kernel 6.18, glibc 2.39, bwrap 0.9.0):
+
+- interpreters: CPython 3.11.18, 3.12.3 and 3.13.18 (Ubuntu 24.04's) and a BOLT-optimised 3.13.18
+  in `/usr/local`;
+- every backend with a `main.py` in Decky's plugin database at d2e3ba8 (2026-11-22), 122: 92 get
+  ready under the audit exec with each interpreter, and 91 under the enforcing one (checked with
+  3.11 and the `/usr/local` 3.13), XIVOmega being the one: its scapy opens a netlink socket as it is
+  imported, and raw sockets are a genuine incompatibility (§5.5). The other 30 fail under the audit
+  exec too, so not for a refused call: modules their released packages bundle (certifi, click,
+  psutil, …), `aiohttp.web`, `PATH` or `LD_LIBRARY_PATH` read from `os.environ`, system libraries
+  opened with `ctypes`, writes outside the Decky folders;
+- the phase 1 spike's replay of six of them with their frontends' calls (simple-timer,
+  steamstatus-decky, SDH-PlayTime, decky-virtual-surround-sound with `/usr/bin/ffprobe` as its
+  program, gameview-music-deck and decky-ludusavi): the same results under both execs (for this,
+  ffprobe's listing could reach Ubuntu's `/etc/alternatives`, which a launch does not bind: see
+  "Python backends");
+- `tests/native.rs`: the fixtures with and without programs (`/usr/bin/true`, `/usr/bin/ls`, a
+  package's `bin/true`).
+
+Measured and still refused:
+
+| call | made by | refused |
+|---|---|---|
+| `fchown` | SQLite, only as root | the journal keeps its owner |
+| `pidfd_open` (never-list) | asyncio 3.12+ | a thread waits for the child instead |
+| `socket`, `connect`, `bind`, `setsockopt`, `getpeername` | backends trying the network | §5.5 Network, `net.fetch` only (XIVOmega above) |
+| `statfs` | libselinux in `ls` and `ffprobe` | no SELinux |
+| `prctl(PR_CAPBSET_READ)`, `get_mempolicy`, `mlock` | `ffprobe`'s libraries | the same output |
+
+`close_range` is on the list (with programs) because refusing it did change something: Python
+3.13 with glibc 2.34 or newer starts programs with `posix_spawn`, whose child closes descriptors
+with `close_range` and otherwise needs its own `/proc/self/fd`, which Landlock does not grant it.
 
 ## Measurements
 
