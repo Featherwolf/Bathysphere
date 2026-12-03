@@ -1,0 +1,59 @@
+{
+  "schema": "bathysphere.action-types/1",
+  "types": [
+    {
+      "id": "systemd.start",
+      "description": "Start the system service {unit}",
+      "params": { "unit": { "enum": ["sshd.service"] } },
+      "argv": ["/usr/bin/systemctl", "--no-ask-password", "start", "{unit}"],
+      "paths": { "/usr/bin/systemctl": "exec", "/usr/lib/systemd/system": "read", "/etc/systemd/system": "read" },
+      "relaxes": {},
+      "unblocks": ["decky-ssh"]
+    },
+    {
+      "id": "systemd.stop",
+      "description": "Stop the system service {unit}",
+      "params": { "unit": { "enum": ["sshd.service"] } },
+      "argv": ["/usr/bin/systemctl", "--no-ask-password", "stop", "{unit}"],
+      "paths": { "/usr/bin/systemctl": "exec", "/usr/lib/systemd/system": "read", "/etc/systemd/system": "read" },
+      "relaxes": {},
+      "unblocks": ["decky-ssh"]
+    },
+    {
+      "id": "systemd.enable",
+      "description": "Start the system service {unit} whenever the device starts",
+      "params": { "unit": { "enum": ["sshd.service"] } },
+      "argv": ["/usr/bin/systemctl", "--no-ask-password", "enable", "{unit}"],
+      "paths": { "/usr/bin/systemctl": "exec", "/usr/lib/systemd/system": "read", "/etc/systemd/system": "write" },
+      "relaxes": {},
+      "unblocks": ["decky-ssh"]
+    },
+    {
+      "id": "systemd.disable",
+      "description": "Stop starting the system service {unit} with the device",
+      "params": { "unit": { "enum": ["sshd.service"] } },
+      "argv": ["/usr/bin/systemctl", "--no-ask-password", "disable", "{unit}"],
+      "paths": { "/usr/bin/systemctl": "exec", "/usr/lib/systemd/system": "read", "/etc/systemd/system": "write" },
+      "relaxes": {},
+      "unblocks": ["decky-ssh"]
+    },
+    {
+      "id": "time.ntp-on",
+      "description": "Set the clock automatically from the internet",
+      "params": {},
+      "argv": ["/usr/bin/timedatectl", "set-ntp", "true"],
+      "paths": { "/usr/bin/timedatectl": "exec", "/etc/systemd/system": "write" },
+      "relaxes": {},
+      "unblocks": ["DeckyClocker"]
+    },
+    {
+      "id": "time.ntp-off",
+      "description": "Stop setting the clock automatically",
+      "params": {},
+      "argv": ["/usr/bin/timedatectl", "set-ntp", "false"],
+      "paths": { "/usr/bin/timedatectl": "exec", "/etc/systemd/system": "write" },
+      "relaxes": {},
+      "unblocks": ["DeckyClocker"]
+    }
+  ]
+}
