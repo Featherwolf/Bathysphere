@@ -232,14 +232,14 @@ function declaredLayers(manifest) {
   const c = isRecord(manifest.contributes) ? manifest.contributes : {};
   if (nonEmpty(c.panels) || nonEmpty(c.commands) || nonEmpty(manifest.settings) || nonEmpty(c.instructions)) out.l1 = true;
   if (nonEmpty(c.looks)) out.l0 = true;
-  if (nonEmpty(c.quickAccessTabs) || nonEmpty(c.gamePageSections) || nonEmpty(c.libraryContextMenu)) out.l3 = true;
+  if (nonEmpty(c.quickAccessTabs) || nonEmpty(c.gamePageSections) || nonEmpty(c.libraryContextMenu) || nonEmpty(c.routes)) out.l3 = true;
   if (Array.isArray(manifest.events) && manifest.events.includes("gamePage.opened")) out.l2 = true;
   if (out.l3) out.l2 = true;
   return out;
 }
 
 // packages/sdk/dist/types.js
-var SURFACE_KINDS = ["panel", "gamePageSection", "quickAccessTab"];
+var SURFACE_KINDS = ["panel", "gamePageSection", "quickAccessTab", "route"];
 var EVENT_NAMES = [
   "app.started",
   "app.stopped",
@@ -300,7 +300,7 @@ function eventProblem(name) {
     return `event "${name}" needs permission "${perm}", which the manifest does not request`;
   }
   if (name === "gamePage.opened" && !declaredLayers(manifest).l2) {
-    return `event "gamePage.opened" needs L2 declared (a gamePageSections, quickAccessTabs or libraryContextMenu contribution, an L2 permission, or "gamePage.opened" in manifest events)`;
+    return `event "gamePage.opened" needs L2 declared (a gamePageSections, quickAccessTabs, libraryContextMenu or routes contribution, an L2 permission, or "gamePage.opened" in manifest events)`;
   }
   return void 0;
 }
@@ -1684,7 +1684,8 @@ function serializeTree(root, nextId = () => ++fallbackCounter, context) {
 var DEF_KEY = {
   panel: "panels",
   gamePageSection: "gamePageSections",
-  quickAccessTab: "quickAccessTabs"
+  quickAccessTab: "quickAccessTabs",
+  route: "routes"
 };
 var MAX_ERROR_MESSAGE = 4096;
 var BRIDGE_VERSION = 1;
@@ -1719,7 +1720,7 @@ function validateDefinition(def) {
       throw new TypeError(`definePlugin(): "${name}" must be a function`);
     }
   }
-  for (const group of ["panels", "gamePageSections", "quickAccessTabs", "commands", "menus"]) {
+  for (const group of ["panels", "gamePageSections", "quickAccessTabs", "routes", "commands", "menus"]) {
     const map = def[group];
     if (map === void 0) continue;
     if (!isRecord(map)) throw new TypeError(`definePlugin(): "${group}" must be an object of functions by id`);
@@ -1740,6 +1741,7 @@ function checkAgainstManifest(def, manifest, warn) {
     ["panels", "panels"],
     ["gamePageSections", "gamePageSections"],
     ["quickAccessTabs", "quickAccessTabs"],
+    ["routes", "routes"],
     ["commands", "commands"],
     ["libraryContextMenu", "menus"]
   ];
@@ -3006,7 +3008,7 @@ async function details(options) {
 }
 function surfaceRefParams(m, ref) {
   if (!isRecord(ref)) throw einval(m, "expected the surface ({surface, id, inst}, e.g. the render ctx)");
-  const surface = requireOneOf(m, "surface", ref.surface, ["panel", "gamePageSection", "quickAccessTab"]);
+  const surface = requireOneOf(m, "surface", ref.surface, SURFACE_KINDS);
   return { surface, id: requireString(m, "id", ref.id), inst: requireInteger(m, "inst", ref.inst, 0) };
 }
 async function uiRefresh(first, id, inst) {
@@ -3413,7 +3415,26 @@ var host = {
      * button the user must press to open it in Steam's browser or a new tab). Needs a user action
      * of this plugin within 2 s. Resolves `true` when the user opened it.
      */
-    openUrl
+    openUrl,
+    /**
+     * `ui.navigate` (Phase D, §5.6): a declared route's `path` opens that route (needs a user action
+     * of this plugin within 2 s); a Steam page on the host's reviewed list opens; any other path does
+     * nothing.
+     */
+    navigate: async (path) => callVoid("ui.navigate", { path: requireString("ui.navigate", "path", path) })
+  },
+  /** Needs manifest `backend` (Phase D, §5.5; else `EPERM`). */
+  backend: {
+    /** `backend.call`: calls `method` of the plugin's Python backend with `args`; resolves its result. */
+    call: async (method, ...args) => call("backend.call", { method: requireString("backend.call", "method", method), args })
+  },
+  /** Root actions (Phase D, §12). */
+  actions: {
+    /**
+     * `actions.run`: runs a manifest action once the user approved it in Home (else `EPERM`); at
+     * most once per 10 s per action (`ERATE`) and one at a time (`EBUSY`).
+     */
+    run: async (id) => call("actions.run", { id: requireString("actions.run", "id", id) })
   }
 };
 
