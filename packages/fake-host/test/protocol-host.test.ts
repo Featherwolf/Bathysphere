@@ -2,7 +2,8 @@
 // The host side of §5.2 against a misbehaving runtime: a scripted stand-in for bathys-runtime
 // (a Node program given as `runtimeBin`) that writes exactly the lines a test wants. Every
 // envelope problem kills the sandbox as a crash; the tolerated problems (late replies, trees for
-// closed surfaces, non-object params) do not; invoke timeouts are ETIMEDOUT, not crashes.
+// closed surfaces, non-object params) do not; invoke timeouts are ETIMEDOUT, not crashes; a tree
+// pushed after a render's reply replaces the reply's tree even when both are read at once.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -149,6 +150,17 @@ describe("host-side §5.2 enforcement (scripted runtime)", () => {
       const s = host.surface("panel", "main")!;
       assert.equal(s.errorCard?.code, "root-not-panel");
       assert.equal(host.problems[0]?.kind, "tree");
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test("a tree pushed right after the render reply and read with it in one chunk replaces the reply's tree", async () => {
+    // One write, so the host reads both lines at once; inst 1 is the first render's instance.
+    const pushed = '{"type":"panel","children":[{"type":"text","text":"pushed"}]}';
+    const host = await scripted({ invoke: { render: [`${render[0]}\n{"t":"tree","surface":"panel","id":"main","inst":1,"tree":${pushed}}`] } }, { activate: false });
+    try {
+      assert.deepEqual((await host.render("panel", "main")).tree, JSON.parse(pushed));
     } finally {
       await host.stop();
     }
