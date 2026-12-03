@@ -22,16 +22,21 @@ implementing Decky's plugin interfaces independently; no Decky code is included.
   as your user can control Steam. Valve does not support modifying the Steam client this way.
   You are responsible for following the Steam Subscriber Agreement and any other terms that
   apply to you.
-- **Hardware controls** (TDP, GPU clocks, charge limits) are limited to the ranges SteamOS
-  Manager reports for your device, and are applied only through SteamOS Manager. Changing
-  them can still affect stability, battery life and temperature.
+- **Hardware controls** (TDP, GPU clocks, fan, charge limits) stay within the ranges your device's
+  backends allow, and are applied only through SteamOS Manager, power-profiles-daemon or a hardware
+  provider you install. Changing them can still affect stability, battery life and temperature.
+- **Admin actions.** With Bathysphere's optional helper installed, a plugin can ask to run actions from
+  Bathysphere's reviewed list (such as restarting a system service) as administrator. An action runs only
+  after you approve it with an administrator password at the device; after that, the plugin, or any program
+  running as you, can run that same action again without asking, until you remove the approval in Home.
+  Read it before you approve.
 - **Plugins are written by third parties.** Each one runs in its own sandbox with only the
   permissions you approve, and catalog submissions are reviewed before they are published.
   Neither the sandbox nor the review can guarantee that a plugin is safe, correct or fit for
   your purpose. The plugin's author is responsible for the plugin.
 - **Keep backups** of anything you care about. Bathysphere never edits Steam files it did not
-  create, with the documented exceptions listed in `docs/user-guide.md` (artwork and a
-  non-Steam shortcut, on request).
+  create, with the exceptions `docs/spec/SPEC.md` documents (artwork and a non-Steam shortcut,
+  on request). An admin action you approve can change system files.
 
 ## No telemetry
 

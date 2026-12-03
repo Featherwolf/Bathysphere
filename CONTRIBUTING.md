@@ -16,7 +16,8 @@ every line you submit: understand it, test it, and sign off on it.
 
 ## Before you open a pull request
 
-- `cargo test --workspace`, `npm test --workspaces` and `python3 -m pytest tools` pass.
+- The tests of what you changed pass. Every suite (`cargo test --workspace`, `npm test --workspaces`,
+  `python3 -m pytest tools`) runs at the end of each wave.
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.

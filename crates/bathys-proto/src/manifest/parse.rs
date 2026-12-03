@@ -1736,9 +1736,8 @@ mod scoped_tests {
         let spec = include_str!("../../../../docs/spec/SPEC.md");
         let start = spec.find("Refused at or below").unwrap();
         let text = &spec[start..start + spec[start..].find("Also refused").unwrap()];
-        let spans: Vec<&str> = text.split('`').skip(1).step_by(2).filter(|s| !crate::awaiting_spec(s)).collect();
-        let ours: Vec<&str> = HOME_READ_DENYLIST.iter().copied().filter(|s| !crate::awaiting_spec(s)).collect();
-        assert_eq!(spans, ours);
+        let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
+        assert_eq!(spans, HOME_READ_DENYLIST);
     }
 
     /// The backticked spans of SPEC §3.2 between `from` and the next `to` after it.
@@ -1755,12 +1754,7 @@ mod scoped_tests {
         assert_eq!(spec_spans("unique names `^[A-Z_][A-Z0-9_]{0,63}$`; none containing", "; none with"), ENV_SECRET_SUBSTRINGS);
         assert_eq!(spec_spans("none with a `_`-separated part equal to", "; none ending in"), ENV_SECRET_PARTS);
         assert_eq!(spec_spans("`_URL` or `_URI`; and none of", "(lowercase proxy"), ENV_DENIED_NAMES);
-        let listed: Vec<String> = spec_spans("Never allowed at or below (whole segments", "; also refused")
-            .into_iter()
-            .filter(|s| !crate::awaiting_spec(s))
-            .collect();
-        let ours: Vec<&str> = SYSTEM_READ_DENYLIST.iter().copied().filter(|s| !crate::awaiting_spec(s)).collect();
-        assert_eq!(listed, ours);
+        assert_eq!(spec_spans("Never allowed at or below (whole segments", "; also refused"), SYSTEM_READ_DENYLIST);
         let prefixes = spec_spans("each `/proc/cmdline` or one of", "followed by");
         assert_eq!(prefixes, SYSTEM_READ_PREFIXES);
     }
