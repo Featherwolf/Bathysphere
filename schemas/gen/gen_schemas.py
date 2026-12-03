@@ -519,26 +519,9 @@ def runtime_protocol_schema():
 # ------------------------------------------------------------------------------------------------
 
 
-# Op shapes bathys-proto defines whose SPEC.md wording is still waiting for the spec editor (the
-# same names as AWAITING_SPEC in crates/bathys-proto/src/lib.rs). Once SPEC.md lists an op, its
-# SPEC shape is used and the entry here is ignored; remove it then.
-PENDING_SPEC_OPS = {}
-# Pushes, and members of existing pushes, waiting the same way.
-PENDING_SPEC_PUSHES = {}
-PENDING_SPEC_PUSH_FIELDS = {}
-
-
-def with_pending(parsed, names, pending):
-    """`parsed` (name → shape from SPEC) in the order of `names`, with pending names filled in."""
-    missing = [n for n in names if n not in parsed]
-    assert all(n in pending for n in missing), missing
-    assert [n for n in parsed if n in names] == [n for n in names if n in parsed] and set(parsed) <= set(names), sorted(set(parsed) ^ set(names))
-    return {n: parsed[n] if n in parsed else (pending[n], "{}") for n in names}
-
-
 def hostd_api_schema():
     names = [o["name"] for o in T["ops"]]
-    ops = with_pending(shapes(code_block_after("Ops:\n```")), names, PENDING_SPEC_OPS)
+    ops = shapes(code_block_after("Ops:\n```"))
     assert list(ops) == names, sorted(set(ops) ^ set(names))
     params = {}
     for n, (p, _r) in ops.items():
@@ -570,14 +553,7 @@ def hostd_api_schema():
         if "{" in span:
             name, _, shape = span.partition(" ")
             pushes[name] = {"type": "object"} if "ConsentRequest" in shape else shape_schema(" ".join(shape.split()))
-    missing = [n for n in T["pushes"] if n not in pushes]
-    assert all(n in PENDING_SPEC_PUSHES for n in missing), missing
-    assert list(pushes) == [n for n in T["pushes"] if n in pushes], (list(pushes), T["pushes"])
-    pushes = {n: pushes[n] if n in pushes else shape_schema(PENDING_SPEC_PUSHES[n]) for n in T["pushes"]}
     assert list(pushes) == T["pushes"], (list(pushes), T["pushes"])
-    for n, fields in PENDING_SPEC_PUSH_FIELDS.items():
-        for f, sch in fields.items():
-            pushes[n]["properties"].setdefault(f, sch)
     pushes["toast"]["properties"]["durationMs"] = {"type": "integer", "minimum": 1000, "maximum": 10000}
     pushes["dialog.open"]["properties"]["knob"] = enum(*KNOBS)
     pushes["hardware.changed"]["properties"]["knob"] = enum(*KNOBS)

@@ -58,18 +58,6 @@ pub const HOST_API_VERSION: semver::Version = semver::Version::new(1, 1, 0);
 /// [`HOST_API_VERSION`] as a string, as sent in `init.api` (§5.2) and `hello` results (§8.2).
 pub const HOST_API_VERSION_STR: &str = "1.1.0";
 
-/// Names this crate defines whose SPEC.md wording is still waiting for the spec editor. The
-/// tests that compare this crate's lists with SPEC.md skip them; each entry is removed when its
-/// wording lands.
-#[cfg(test)]
-pub(crate) const AWAITING_SPEC: &[&str] = &[];
-
-/// Is `name` in [`AWAITING_SPEC`]?
-#[cfg(test)]
-pub(crate) fn awaiting_spec(name: &str) -> bool {
-    AWAITING_SPEC.contains(&name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

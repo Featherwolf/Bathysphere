@@ -25,10 +25,7 @@ fn op_names_match_spec() {
             names.push(entry.split_whitespace().next().unwrap().to_owned());
         }
     }
-    // Ops whose SPEC wording has not landed yet are left out of the comparison.
-    let pending = |list: &[&str]| -> Vec<String> { list.iter().filter(|o| !crate::awaiting_spec(o)).map(|o| (*o).to_owned()).collect() };
-    let listed: Vec<&str> = names.iter().map(String::as_str).collect();
-    assert_eq!(pending(&listed), pending(op_names::SPEC_OPS));
+    assert_eq!(names, op_names::SPEC_OPS);
     assert_eq!(OP_NAMES, op_names::SPEC_OPS, "every op has a typed marker, in spec order");
     for op in OP_NAMES {
         assert!(op_access(op).is_some(), "{op}");
@@ -43,8 +40,7 @@ fn push_names_match_spec() {
     let start = s.find("Pushes:").unwrap();
     let names: Vec<&str> =
         s[start..].split('`').skip(1).step_by(2).filter(|c| c.contains('{')).map(|c| c.split_whitespace().next().unwrap()).collect();
-    let pending = |list: &[&str]| -> Vec<String> { list.iter().filter(|o| !crate::awaiting_spec(o)).map(|o| (*o).to_owned()).collect() };
-    assert_eq!(pending(&names), pending(push_names::ALL));
+    assert_eq!(names, push_names::ALL);
 }
 
 #[test]

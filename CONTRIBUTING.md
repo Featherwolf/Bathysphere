@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping. A few rules keep the project healthy and legally clean.
+Thanks for helping. A few rules keep the project healthy and legally clean. The platform's
+non-negotiables are in [RULES.md](RULES.md).
 
 ## Developer Certificate of Origin
 
@@ -27,13 +28,13 @@ Prerequisites (Debian and Ubuntu package names):
   for the C code (QuickJS, libwebp) in runtime.wasm and media.wasm. `.cargo/config.toml` points
   the wasm32-wasip1 C build at them and sets `WASI_SDK=/usr`, so the build downloads no wasi-sdk.
 - `musl-tools`, for the static musl builds (a release, and hostd's end-to-end tests).
-- For the tests that otherwise skip with a `SKIP` line: `bubblewrap` (the sandbox's Full
-  isolation; Ubuntu 24.04 also needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`),
-  `dbus`, Chromium, and `xvfb`, `xdotool`, `x11-apps`, `x11-utils` and `imagemagick` for
-  bathys-overlay's Xvfb tests. The browser tests take Playwright from a global install
-  (`npm install -g playwright`, `playwright install chromium`, `NODE_PATH="$(npm root -g)"`);
-  hostd's and bathys-steam's CDP tests take Chromium from `BATHYS_TEST_CHROMIUM` and
-  `BATHYS_CHROMIUM` (default `/opt/pw-browsers/chromium`).
+- For the tests that otherwise skip with a `SKIP` line: `bubblewrap` (the sandbox's Full isolation;
+  Ubuntu 24.04 also needs `sysctl kernel.apparmor_restrict_unprivileged_userns=0`), `strace` (the
+  sandbox's launch-order test), `dbus`, Chromium, and `xvfb`, `xdotool`, `x11-apps`, `x11-utils` and
+  `imagemagick` for bathys-overlay's Xvfb tests. The browser tests take Playwright from a global
+  install (`npm install -g playwright`, `playwright install chromium`,
+  `NODE_PATH="$(npm root -g)"`); hostd's and bathys-steam's CDP tests take Chromium from
+  `BATHYS_TEST_CHROMIUM` and `BATHYS_CHROMIUM` (default `/opt/pw-browsers/chromium`).
 
 Several tests use other parts' build outputs, so the order matters. `.github/workflows/ci.yml`
 runs the same steps:
@@ -62,11 +63,14 @@ python3 -m pytest tools
 
 ## Before you open a pull request
 
-- The commands above pass (CI runs them on every pull request).
+- The tests of what you changed pass. Every suite (`cargo test --workspace`, `npm test --workspaces`,
+  `python3 -m pytest tools`) runs at the end of each wave, and CI runs the commands above on every
+  pull request.
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.
-- Security-relevant changes (sandbox, broker, store client, auth) get a second reviewer.
+- Reviews follow [RULES.md](RULES.md): one reviewer per change, plus an adversarial review for the
+  sandbox, broker, consent, egress, store signatures and hardware guards.
 
 ## Conduct
 
