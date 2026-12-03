@@ -89,17 +89,17 @@ export const X = () => <>{items.map((g) => <DialogCheckbox key={g.id} label={g.n
 
 test("Python backend calls become typed stubs", () => {
   const { text, c } = convert(`import { callable, call } from "@decky/api";
-export const add = callable<[a: number, b: number], number>("add");
+export const scale = callable<[a: number, b: number], number>("scale");
 export async function go() { return call<[string], string>("echo", "hi"); }
 export const legacy = (api) => api.callPluginMethod("old_method", { x: 1 });`, "src/api.ts");
-  assert.match(text, /export const add = backend\.add;/);
+  assert.match(text, /export const scale = backend\.scale;/);
   assert.match(text, /return backend\.echo\("hi"\);/);
   assert.match(text, /api => backendLegacy\.old_method\(\{ x: 1 \}\)|\(api\) => backendLegacy\.old_method\(\{ x: 1 \}\)/);
   assert.match(text, /import \{ backend, backendLegacy \} from "\.\.\/decky\/backend";/);
   assert.doesNotMatch(text, /@decky\/api/);
-  assert.deepEqual([...c.backend.keys()].sort(), ["add", "echo", "legacy:old_method"]);
-  assert.equal(c.backend.get("add")?.argsType, "[a: number, b: number]");
-  assert.equal(c.backend.get("add")?.resultType, "number");
+  assert.deepEqual([...c.backend.keys()].sort(), ["echo", "legacy:old_method", "scale"]);
+  assert.equal(c.backend.get("scale")?.argsType, "[a: number, b: number]");
+  assert.equal(c.backend.get("scale")?.resultType, "number");
 });
 
 test("toasts, confirm modals, external links, fetch and the clipboard map to broker calls", () => {

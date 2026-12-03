@@ -250,8 +250,8 @@ LLM result for another package, so a stale `llm.json` cannot approve a different
 
 **llm** (`src/llm.ts`, `src/anthropic-client.ts`): one review pass and one refuter pass through the Claude
 API (`@anthropic-ai/sdk`), streaming, with structured outputs (`output_config.format`, JSON Schema in
-`REVIEW_SCHEMA` / `REFUTE_SCHEMA`), adaptive thinking and effort `high` by default. The default model is
-`claude-opus-5-5` (`--model` or `BATHYS_REVIEW_MODEL`). The system prompt is static and the bundle block is
+`REVIEW_SCHEMA` / `REFUTE_SCHEMA`), adaptive thinking and effort `high` by default. There is no default
+model: set it with `--model` or `BATHYS_REVIEW_MODEL`. The system prompt is static and the bundle block is
 marked for prompt caching, so the refuter pass reads the bundle from cache. Server-side refusal fallback is
 on (`fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta; `--no-fallback` turns it off);
 when a fallback model answers, the report says which.

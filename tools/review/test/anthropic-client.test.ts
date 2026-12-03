@@ -18,7 +18,7 @@ let base = "";
 const seen: Seen[] = [];
 let next: Reply[] = [];
 
-function sse(text: string, stop: string, extra: Record<string, unknown> = {}, model = "claude-opus-5-5"): [string, unknown][] {
+function sse(text: string, stop: string, extra: Record<string, unknown> = {}, model = "model-a"): [string, unknown][] {
   return [
     ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 1, cache_read_input_tokens: 800, cache_creation_input_tokens: 0 } } }],
     ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } }],
@@ -59,7 +59,7 @@ after(() => server.close());
 
 const KEY = "sk-ant-test-0123456789abcdefghijklmnopqrstuvwxyz";
 const req = (over: Partial<LlmRequest> = {}): LlmRequest => ({
-  purpose: "review", model: "claude-opus-5-5", system: "SYSTEM", blocks: [{ text: "BUNDLE", cache: true }, { text: "TASK" }],
+  purpose: "review", model: "model-a", system: "SYSTEM", blocks: [{ text: "BUNDLE", cache: true }, { text: "TASK" }],
   schema: REVIEW_SCHEMA as unknown as Record<string, unknown>, maxTokens: 64000, effort: "high", fallback: true, ...over,
 });
 
@@ -71,7 +71,7 @@ describe("AnthropicLlmClient", () => {
     const res = await client.complete(req());
     assert.equal(res.stopReason, "end_turn");
     assert.equal(res.text, '{"ok":true}');
-    assert.equal(res.model, "claude-opus-5-5");
+    assert.equal(res.model, "model-a");
     assert.equal(res.fallbackUsed, false);
     assert.deepEqual(res.usage, { inputTokens: 1200, outputTokens: 321, cacheReadTokens: 800, cacheWriteTokens: 0 });
     const s = seen[0]!;
@@ -80,7 +80,7 @@ describe("AnthropicLlmClient", () => {
     assert.ok(s.headers["x-api-key"] === KEY || s.headers.authorization === `Bearer ${KEY}`);
     assert.ok(String(s.headers["anthropic-beta"]).includes(FALLBACK_BETA));
     const b = s.body;
-    assert.equal(b.model, "claude-opus-5-5");
+    assert.equal(b.model, "model-a");
     assert.equal(b.max_tokens, 64000);
     assert.equal(b.stream, true);
     assert.deepEqual(b.thinking, { type: "adaptive" });
@@ -105,10 +105,10 @@ describe("AnthropicLlmClient", () => {
     const r = await client.complete(req());
     assert.equal(r.stopReason, "refusal");
     assert.deepEqual(r.refusal, { category: "cyber", explanation: "declined" });
-    next = [{ events: sse("{}", "end_turn", { iterations: [{ type: "message", input_tokens: 1, output_tokens: 0 }, { type: "fallback_message", input_tokens: 1, output_tokens: 9 }] }, "claude-opus-4-8") }];
+    next = [{ events: sse("{}", "end_turn", { iterations: [{ type: "message", input_tokens: 1, output_tokens: 0 }, { type: "fallback_message", input_tokens: 1, output_tokens: 9 }] }, "model-b") }];
     const f = await client.complete(req());
     assert.equal(f.fallbackUsed, true);
-    assert.equal(f.model, "claude-opus-4-8");
+    assert.equal(f.model, "model-b");
   });
 
   it("maps API errors to typed LlmErrors without leaking the key", async () => {

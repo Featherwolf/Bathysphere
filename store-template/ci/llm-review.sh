@@ -4,7 +4,7 @@
 # llm-review.sh <review dir>
 #   env: ANTHROPIC_API_KEY (only in the trusted llm-review job), or BATHYS_LLM_REPLAY=<recording>
 #        BATHYS_LLM_MAX_TOKENS (default 32000), BATHYS_LLM_EFFORT (default high),
-#        BATHYS_LLM_MODEL (optional; tools/review's default otherwise)
+#        BATHYS_LLM_MODEL (required unless BATHYS_LLM_REPLAY is set)
 #
 # The LLM stage of tools/review on a finished deterministic review (review.sh): one review pass
 # and one refuter pass over the bundle review.sh built (nonce-fenced, capped at
