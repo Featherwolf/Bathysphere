@@ -177,7 +177,7 @@ Repository variables (Settings > Secrets and variables > Actions > Variables):
 | `LLM_MAX_CHARS` | `400000` | LLM input cap: bundle size in characters (a larger bundle is truncated and routed to human review) |
 | `LLM_MAX_TOKENS` | `32000` | LLM output cap per pass (two passes) |
 | `LLM_EFFORT` | `high` | low, medium, high, xhigh or max |
-| `LLM_MODEL` | tools/review's default | a Claude model id |
+| `LLM_MODEL` | none (required) | the model id the LLM review uses |
 
 ## Repository settings
 
