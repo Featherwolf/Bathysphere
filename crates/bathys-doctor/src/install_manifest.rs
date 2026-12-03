@@ -20,13 +20,13 @@
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 
 /// The lock file next to the manifest.
 pub const LOCK_NAME: &str = "install-manifest.lock";
-/// How long a writer waits for the lock before it gives up.
+/// How long one holder can keep the lock before the writers waiting for it give up.
 pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 /// `removeIf` of a `shortcuts.vdf` that Bathysphere created: uninstall removes it only while it
 /// holds no shortcuts (the 13 bytes of an empty binary VDF list).
@@ -117,7 +117,8 @@ fn invalid(m: &str) -> std::io::Error {
 }
 
 /// Take the lock of the manifest at `path`: `flock(LOCK_EX)` on [`LOCK_NAME`] in the same folder
-/// (created 0600, never through a symlink). Waits at most [`LOCK_WAIT`].
+/// (created 0600, never through a symlink). Gives up when one holder has kept it [`LOCK_WAIT`]: the
+/// writer that takes it sets the lock file's mtime, and a waiter counts from the last change.
 pub fn lock(path: &Path) -> std::io::Result<ManifestLock> {
     let dir = path.parent().ok_or_else(|| invalid("the install manifest path has no folder"))?;
     let lock = dir.join(LOCK_NAME);
@@ -129,16 +130,22 @@ pub fn lock(path: &Path) -> std::io::Result<ManifestLock> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&lock)?;
-    let deadline = Instant::now() + LOCK_WAIT;
+    // Counted from the last time the lock was taken, not from the first try: a writer that lets it
+    // go takes it straight back while the others sleep, so a waiter can lose every race.
+    let (mut deadline, mut taken) = (Instant::now() + LOCK_WAIT, None);
     loop {
         use std::os::fd::AsRawFd;
         // SAFETY: flock only takes the descriptor, which `f` owns for the whole call.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            let _ = f.set_modified(SystemTime::now());
             return Ok(ManifestLock { _file: f });
         }
         let e = std::io::Error::last_os_error();
         if e.raw_os_error() != Some(libc::EWOULDBLOCK) && e.kind() != std::io::ErrorKind::Interrupted {
             return Err(e);
+        }
+        if let Some(t) = f.metadata().and_then(|m| m.modified()).ok().filter(|t| taken != Some(*t)) {
+            (deadline, taken) = (Instant::now() + LOCK_WAIT, Some(t));
         }
         if Instant::now() >= deadline {
             return Err(std::io::Error::new(
@@ -424,6 +431,25 @@ mod tests {
         drop(held);
         assert!(w.join().unwrap());
         assert!(t0.elapsed() >= Duration::from_millis(200));
+    }
+
+    /// A writer that takes the lock straight back, again and again for longer than [`LOCK_WAIT`],
+    /// does not time out one waiting for it: the wait counts from the last time the lock was taken.
+    #[test]
+    fn taking_the_lock_back_again_and_again_does_not_time_out_a_waiter() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("m.json");
+        let mut held = lock(&p).unwrap();
+        let p2 = p.clone();
+        let w = std::thread::spawn(move || append(&p2, shortcut_entry(1)));
+        let t0 = Instant::now();
+        while t0.elapsed() < LOCK_WAIT + Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(held);
+            held = lock(&p).unwrap();
+        }
+        drop(held);
+        assert!(w.join().unwrap().unwrap());
     }
 
     const WRITER_ENV: &str = "BATHYS_TEST_MANIFEST_WRITER";
