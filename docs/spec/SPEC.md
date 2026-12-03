@@ -336,7 +336,7 @@ wasm build, with a high `manifest.proto-unavailable` finding):
   `@steam-media`. Remote sources of `image`, `video`, `mediaGallery` and `richText` must be on these hosts
   (§6.4). A `media` hostname entry (anything other than a host group) requires permission `network`, and the
   `network` entries plus the distinct non-group `media` hostnames number at most 16. The consent prompt lists
-  these hosts under "Can contact these servers" together with the `network` hosts. `@steam-media` alone needs
+  these hosts beside the `network` hosts (§4, §4.1). `@steam-media` alone needs
   no permission.
 - `events` (optional): at most 16 unique event names from §5.2 that hostd delivers even when the sandbox is
   stopped, starting it for them. Each name's permission (§5.2 table) must be in `permissions`.
@@ -738,16 +738,26 @@ value is shown verbatim and escaped (as §4's CLI rule); the only plugin-supplie
 and the values it names (hosts, paths, names, programs, action and page titles), so a `network` host's `reason` is not
 shown. Each entry has a stable id, one plain-language line of at most 60 characters besides its values, with no jargon
 ("admin", never root; no sandbox, CDP, native code or syscall), and FAQ text: what it allows, why a plugin might need
-it, and what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home, the overlay
-and the web UI show the entry's text, and the CLI prints its anchor. `docs/consent-faq.md`, one section per entry
-with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
+it, and what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home and the
+overlay show the entry's text (the `keep.data` choice says what leaving it off means), the web UI links each line to
+its section of `docs/consent-faq.md`, and the CLI prints its anchor (`#<id>`) beside the line and the FAQ's address
+once; until the website is live that address is
+`https://github.com/Featherwolf/bathysphere/blob/main/docs/consent-faq.md`. `docs/consent-faq.md`, one section per
+entry with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
 stale), ships with the docs and goes on the website when it is live. Until host API 1.2.0, §4's v1.1 wording
 stays. The run-time confirms (§5.3 openUrl sheet, §4 hardware confirms, the debug-port notice) come from the
 catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then `prompt.can` and one line per
 permission, each starting with a verb, and, when a local package replaces a catalog-installed plugin or the reverse,
 the `keep.data` choice (§4); an approval (§12), the import offer (§5.5) and the run-time confirms show their own
-lines. The debug-port notice adds `notice.debugPort.web` when the origin check is false and
-`notice.debugPort.network` when port 8080 listens on a non-loopback address (§4 Shim). Each `actions` value is an
+lines. hostd builds a prompt's lines with bathys-proto's `consent::prompt`, in the catalogue's order, from the
+manifest and this device's hardware envelope: `starts.events` names the events in plain words; `network.when` and
+`media.when` name the setting by its label, a line for each setting; `media` lists the media hosts that are no
+`network` host; `launch.vars` gives each variable as `NAME=pattern`, and `fs.home.read` each path with `~/`; an
+instruction is listed under `instructions.admin` when it is an admin one and under `instructions.code` when it
+downloads or runs code, else under `instructions`; each hardware permission is followed by this device's `hw.*` lines,
+or `hw.none` (`system.profiles` by none when its rules can run here). The debug-port notice adds
+`notice.debugPort.web` when the origin check is false and `notice.debugPort.network` when port 8080 listens on a
+non-loopback address (§4 Shim). Each `actions` value is an
 action's title with its type's description and values (host-written, as in `approval.admin`, §12). In
 `hw.cpuLimits`, `{min}` is the lowest cap the plugin may set (`maxPerfPctMin`) and `{max}` the highest minimum speed
 while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are the values):
@@ -2412,7 +2422,9 @@ Result shapes:
   description host-written, §12), `steamWrites` (`[{method, reason, background}]`), `routes` (`[{id, title}]`) and
   `upstream?` (`{repo, commit, checked}`, `checked` true for a catalog package), and `changed` may name
   `backend`, `programs`, `actions`, `steamWrites` and `routes`. Host API 1.2.0 adds `lines` (`[{id, values}]`, the
-  prompt in order, §4.1).
+  prompt in order, §4.1), which every renderer shows in place of its own words for the other fields, and words
+  `hardware`'s lines as the text of the §4.1 lines the prompt shows under each permission (this device's `hw.*`
+  lines; `system.profiles`: its own line).
 - `update.check`: `needsConsent` is advisory, from the catalog's data (permissions, network, media; Phase D also
   `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those.
   `update.apply` computes the exact change from the downloaded manifest; when it needs consent (§4), hostd creates
@@ -3241,8 +3253,9 @@ Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); manifes
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions` and `upstream` in the catalog (§9.1); budgets and the
 compatibility metric (§10.2); root actions of reviewed types (§12, `bathys-helper`). Written from phase 3's first
-code: the backend's `init`, lifecycle, part lines and limits, and its responses over the inline rule through
-`files/` with `files.plugin` (§5.1, §5.4, §5.5); `ui.navigate`, the `route` surface
+code: the consent prompt's lines, how hostd builds them and how each renderer links them to the FAQ (§4.1, §8.2); the
+backend's `init`, lifecycle, part lines and limits, and its responses over the inline rule through `files/` with
+`files.plugin` (§5.1, §5.4, §5.5); `ui.navigate`, the `route` surface
 and the frontend stand-ins' build, keys, errors, modals and limits (§5.2, §5.6); approvals per user or for everyone
 on the device (`approval.everyone`), the helper's requests, approval key, errors and logs, a lockout that ends at
 boot, `time.ntp-on` and `time.ntp-off` and no SSH type (§3.2, §4.1, §12); `bathys-helper` linked with glibc (§2).

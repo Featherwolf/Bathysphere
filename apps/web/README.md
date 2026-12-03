@@ -71,8 +71,8 @@ one carries the token itself.
   the same table; the screens hide the controls. `src/api/access.ts` is compared with
   `bathys_proto::api::op_access` by a unit test.
 - What hostd sends is drawn as text, never parsed as HTML; image `src`s are this page's own `blob:`
-  URLs only, links `#/` routes only, an openUrl dialog opens only an `https:` URL, with
-  `noopener,noreferrer`.
+  URLs only, links `#/` routes only, except each consent line's FAQ link (below), and an openUrl
+  dialog opens only an `https:` URL, with `noopener,noreferrer`.
   `plugins.list` entries the page cannot draw (wrong types, unknown enum values, own `__proto__`
   keys) are dropped at the boundary (`src/model/wire.ts`) with a notice, plugin toasts are cut to the
   §5.3 limits (title 64, body 300 chars) and every toast is bounded, and a screen that still throws
@@ -82,8 +82,11 @@ one carries the token itself.
 
 The store's Install and the updates' Update send `install.start {source: "catalog"}` and
 `update.apply`. When hostd answers with a ConsentRequest the page shows **Confirm on your
-handheld**: what the prompt in Home asks (read-only), a waiting state, and no Allow or Don't allow
-control. The web UI never sends `consent.answer` or `consent.pending` (both trusted-only), ignores a
+handheld**: what the prompt in Home asks (read-only: who asks, then the request's `lines` in the
+catalogue's words, §4.1, each with a "What does this mean?" link to its section of
+`docs/consent-faq.md` on GitHub, in a new tab with `noopener noreferrer`, until the website is
+live), a waiting state, and no Allow or Don't allow control. The build puts the catalogue's lines
+in from `crates/bathys-proto/consent-lines.json`, and a line whose id it lacks is left out. The web UI never sends `consent.answer` or `consent.pending` (both trusted-only), ignores a
 `consent.request` push (sent to trusted clients only), and learns the outcome from
 `consent.resolved {consentId, accepted}`, which hostd sends to the connection that started the
 request: accepted (installed or updated), or declined or withdrawn (expired, replaced, the plugin
