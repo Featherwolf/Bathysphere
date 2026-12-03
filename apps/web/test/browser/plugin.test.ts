@@ -295,6 +295,31 @@ describe("plugin page tabs", () => {
     }
   });
 
+  test("a focusAppid reply that arrives after the game page was left opens nothing", async () => {
+    f.healthValue.focusAppid = 1245620;
+    const o = await open(f.url + `#/plugin/${fx.NOTES}/about`);
+    try {
+      await connected(o.page);
+      await o.page.getByTestId("plugin-page").waitFor();
+      const sections = () => f.instances().filter((i) => i.surface === "gamePageSection").length;
+      const opened = f.requests("surface.open").length;
+      const asked = f.requests("health").length;
+      // hostd is slow: the section asks for the focused game, and the user leaves before it answers.
+      f.delayMs = 600;
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/game.notes`), fx.NOTES);
+      await waitFor(() => f.requests("health").length > asked, "health asked");
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/about`), fx.NOTES);
+      await o.page.waitForTimeout(1500);
+      assert.equal(sections(), 0, "no game-page section instance");
+      assert.ok(!f.requests("surface.open").slice(opened).some((r) => r["surface"] === "gamePageSection"), "no surface.open for the section");
+      assert.deepEqual(o.errors, []);
+    } finally {
+      f.delayMs = 0;
+      delete f.healthValue.focusAppid;
+      await o.close();
+    }
+  });
+
   test("Steam functions paused (shimCallsSuspended): Re-enable sends plugin.enable; a refusal is shown", async () => {
     const o = await open(f.url + `#/plugin/${fx.LAUNCH}/about`);
     try {

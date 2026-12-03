@@ -374,7 +374,7 @@ impl ClientKind {
 pub enum ClientClass {
     /// Unix socket, peer uid = hostd uid, kind cli/overlay/home.
     Trusted,
-    /// TCP on 127.0.0.1 with the token or session cookie (the web UI on the device).
+    /// TCP on 127.0.0.1 with the token (the web UI on the device; no cookie, §8.1).
     Local,
     /// A paired remote device on the LAN port (device token).
     Remote,
