@@ -16,6 +16,13 @@
       "prevents": "It starts fresh, without the old copy's data, approvals or hardware rules, unless you choose to keep them."
     },
     {
+      "id": "keep.data",
+      "line": "Keep this plugin's data, approvals and hardware rules",
+      "allows": "Lets the new copy keep the old copy's saved data, its approvals for web pages and admin actions, the hardware changes you confirmed and its hardware rules.",
+      "why": "For example, when you switch to the author's test version and want your notes and settings to stay.",
+      "prevents": "Left off, the new copy starts fresh and can't read anything the old copy saved."
+    },
+    {
       "id": "fork.catalog",
       "line": "Based on the Decky plugin {repo}",
       "allows": "Lets you see which Decky plugin this one was adapted from, so its original authors keep their credit.",
@@ -28,6 +35,13 @@
       "allows": "Lets you see which Decky plugin a file says it was adapted from. Nobody has checked that claim.",
       "why": "For example, a test build of a Decky plugin adapted to Bathysphere.",
       "prevents": "It still gets only what you allow here, whatever plugin it claims to be."
+    },
+    {
+      "id": "prompt.can",
+      "line": "{plugin} can:",
+      "allows": "Introduces what the plugin named may do once you allow it, one thing on each line below.",
+      "why": "For example, a notes plugin that saves your notes and syncs them online shows a line for each.",
+      "prevents": "It gets only what the lines below say, and it must ask you again before it gets more."
     },
     {
       "id": "starts.events",
@@ -55,7 +69,7 @@
       "line": "Start these programs, with no more access than itself: {programs}",
       "allows": "Lets the plugin's program start the programs listed, either already on your device or included in the plugin.",
       "why": "For example, to convert a video or audio file with a tool made for that.",
-      "prevents": "It can start no other programs, and these run with its own limits, as you, never as admin."
+      "prevents": "Whatever it starts runs with its own limits, as you, never as admin."
     },
     {
       "id": "storage",
@@ -94,7 +108,7 @@
     },
     {
       "id": "media",
-      "line": "Show pictures and videos from: {hosts}",
+      "line": "Connect to these servers and show their pictures: {hosts}",
       "allows": "Lets the plugin show pictures from the servers listed, and exchange other data with them too.",
       "why": "For example, to show cover art or screenshots from a game database.",
       "prevents": "Bathysphere downloads each picture itself and redraws it, removing hidden data, before anything shows it."
@@ -146,7 +160,7 @@
       "line": "See your Steam library and the game you play",
       "allows": "Lets the plugin see your Steam games, which are installed, your play time, and the game running now.",
       "why": "For example, to show tips or settings for the game you are playing.",
-      "prevents": "It can't change your library, and it sees non-Steam games only if you allow that separately."
+      "prevents": "It can't change your library, and it sees your non-Steam games' programs and options only if you allow that separately."
     },
     {
       "id": "steam.apps.launch",
@@ -360,7 +374,7 @@
     },
     {
       "id": "hw.energy",
-      "line": "Use power-saver or performance mode while it runs",
+      "line": "Use power-saver or performance mode until it is done",
       "allows": "Lets the plugin put your system in power-saver or performance mode until it is done with it.",
       "why": "For example, performance mode for a demanding game.",
       "prevents": "It only borrows the mode: your usual one returns when it is done, is turned off or Bathysphere stops."
@@ -381,7 +395,7 @@
     },
     {
       "id": "hw.cpuLimits",
-      "line": "Limit CPU speed ({min} % to {max} % when plugged in)",
+      "line": "Cap CPU speed (down to {min} %); minimum up to {max} % plugged in",
       "allows": "Lets the plugin cap the processor's top speed, and set a lowest speed while plugged in.",
       "why": "For example, a cap that keeps the device cooler and quieter.",
       "prevents": "It stays within the range shown, and the default returns when it is done or turned off."
@@ -440,7 +454,7 @@
       "line": "Not available on this device",
       "allows": "Lets you know this device has no such control, so the plugin can't use it here.",
       "why": "For example, the plugin supports several devices, and this one lacks this control.",
-      "prevents": "It can't make this change on this device, even if you allow it."
+      "prevents": "It can't use this control now. If the device gets it later, for example from a hardware support package, the plugin can use it without asking again."
     },
     {
       "id": "instructions",
@@ -480,20 +494,20 @@
     {
       "id": "approval.admin",
       "line": "Runs as admin on this device: {action}",
-      "allows": "Lets this one action run with full admin rights, now and each time the plugin asks again.",
+      "allows": "Lets this one action run with full admin rights, now and whenever it is asked for again, by the plugin or another program you run.",
       "why": "For example, turning on automatic clock setting, which only an admin can do.",
-      "prevents": "Bathysphere runs only this reviewed action, exactly as shown: never the plugin's own code, and nothing outside system files."
+      "prevents": "Bathysphere runs only this reviewed action, exactly as shown: never the plugin's own code, and it touches only system files."
     },
     {
       "id": "approval.password",
-      "line": "Enter an admin password to allow it",
+      "line": "Enter your password to allow it (admins only)",
       "allows": "Lets you approve the action with your account's password, which works only if your account is an admin.",
       "why": "For example, the password you set with passwd in Desktop Mode.",
       "prevents": "Bathysphere never keeps the password, and after 5 wrong tries it refuses approvals for 15 minutes or until the device restarts."
     },
     {
       "id": "approval.no-password",
-      "line": "No password yet? Set one first (passwd in Desktop Mode)",
+      "line": "No password yet? Set one in Desktop Mode first",
       "allows": "Lets you approve admin actions once your account has a password: open Konsole in Desktop Mode and run passwd.",
       "why": "For example, a Steam Deck's account has no password until you set one.",
       "prevents": "Bathysphere never accepts an empty password, so nothing can approve admin actions on an account without one."
@@ -508,7 +522,7 @@
     {
       "id": "import.decky",
       "line": "Import your settings from the Decky plugin {name}",
-      "allows": "Lets Bathysphere copy this plugin's settings and saved data from your Decky install.",
+      "allows": "Lets Bathysphere copy the settings and saved data of the Decky plugin named, which may not be this one.",
       "why": "For example, to keep your setup when you move from Decky to Bathysphere.",
       "prevents": "Bathysphere copies only that plugin's two Decky folders, within its space limit, and changes nothing in Decky."
     },
@@ -521,17 +535,31 @@
     },
     {
       "id": "confirm.hardware",
-      "line": "Allow this change now? {change}",
-      "allows": "Lets the plugin make this hardware change now; the message says how it is undone.",
+      "line": "Allow changes like this from now on? {change}",
+      "allows": "Lets the plugin make this kind of change now and later without asking, until you reset it in Home or a new version asks again.",
       "why": "For example, the first time it sets a quiet fan or a charge limit below 80%.",
       "prevents": "It can't word or answer this question itself, and a new version of the plugin must ask again."
     },
     {
       "id": "notice.debugPort",
       "line": "Lets programs on this device control Steam",
-      "allows": "Lets Bathysphere show plugin features inside Steam, using a Steam developer setting that other programs can use too.",
+      "allows": "Lets Bathysphere show plugin features inside Steam, using a Steam developer setting that other programs on this device can use too. On some Steam versions or setups, web pages you open or other devices on your network can use it as well, and the notice then says so.",
       "why": "For example, to show plugin tabs in the Quick Access menu or sections on game pages.",
       "prevents": "Bathysphere never gives plugins this control: they reach Steam only through functions it has reviewed."
+    },
+    {
+      "id": "notice.debugPort.web",
+      "line": "Web pages you open could also control Steam while this is on",
+      "allows": "Warns that this Steam version does not check where a request to the developer setting comes from, so a web page you open could use it too.",
+      "why": "For example, a page with hidden code could change your Steam settings while the setting is on.",
+      "prevents": "Bathysphere never gives plugins this control: they reach Steam only through functions it has reviewed."
+    },
+    {
+      "id": "notice.debugPort.network",
+      "line": "Other devices on your network could also control Steam",
+      "allows": "Warns that Steam's developer setting is open to your network on this device, not only to programs on it.",
+      "why": "For example, another program or setting made Steam accept connections from other devices.",
+      "prevents": "Bathysphere never gives plugins this control, and it connects only to the Steam on this device."
     }
   ]
 }

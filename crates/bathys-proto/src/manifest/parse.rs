@@ -514,10 +514,17 @@ fn is_action_type(s: &str) -> bool {
     part(first, false) && rest.split('.').all(|p| part(p, true))
 }
 
-/// A `contributes.routes` path: `^/[A-Za-z0-9/:._-]{1,127}$`.
+/// A `contributes.routes` path: `^/[A-Za-z0-9/:._-]{1,127}$` with no `.` or `..` segment, and a
+/// first segment that is neither a parameter, which would match every path, nor `bathysphere`,
+/// where route pages live (§7.3).
 fn is_route_path(s: &str) -> bool {
-    s.strip_prefix('/')
-        .is_some_and(|r| (1..=127).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b)))
+    s.strip_prefix('/').is_some_and(|r| {
+        (1..=127).contains(&r.len())
+            && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b))
+            && !r.starts_with(':')
+            && r.split('/').next() != Some("bathysphere")
+            && !r.split('/').any(|seg| seg == "." || seg == "..")
+    })
 }
 
 /// A `programs` entry: `/usr/bin/` or the package's `bin/` followed by package-path segments, at
@@ -1240,6 +1247,12 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
                     if !crate::rpc::broker::is_steam_method_name(s) {
                         c.push(&mp, IssueKind::Pattern, "must be a `Namespace.Method` name");
                         None
+                    } else if crate::callable::is_read_only_name(s) || s.split_once('.').is_some_and(|(_, m)| m.starts_with("Register")) {
+                        c.push(&mp, IssueKind::Forbidden, format!("`{s}` is a read or a registration, not a write (§7.2)"));
+                        None
+                    } else if let Some(r) = crate::callable::method_never(s) {
+                        c.push(&mp, IssueKind::Forbidden, r.to_string());
+                        None
                     } else if !seen.insert(s.to_owned()) {
                         c.push(&mp, IssueKind::Duplicate, format!("method `{s}` listed twice"));
                         None
@@ -1540,13 +1553,19 @@ fn parse_contributes(c: &mut Ctx, path: &FieldPath, v: &Value) -> Option<Contrib
             contribution_list(c, &path.key("instructions"), v, MAX_INSTRUCTIONS, &["id", "title", "admin", "steps"], parse_instruction);
     }
     if let Some(v) = obj.get("routes") {
+        let mut paths = HashSet::new();
         out.routes = contribution_list(c, &path.key("routes"), v, max, &["id", "title", "path"], |c, p, o, id| {
             let title = c.req_text(p, o, "title", 1, t);
             let route = c.required(p, o, "path").and_then(|x| {
                 let rp = p.key("path");
                 let s = c.string(&rp, x)?;
                 if !is_route_path(s) {
-                    c.push(&rp, IssueKind::Pattern, "must match ^/[A-Za-z0-9/:._-]{1,127}$");
+                    let why = "must match ^/[A-Za-z0-9/:._-]{1,127}$ without `.` or `..` segments, and start with neither a parameter nor /bathysphere";
+                    c.push(&rp, IssueKind::Pattern, why);
+                    return None;
+                }
+                if !paths.insert(s.to_owned()) {
+                    c.push(&rp, IssueKind::Duplicate, format!("path `{s}` is used twice"));
                     return None;
                 }
                 Some(s.to_owned())

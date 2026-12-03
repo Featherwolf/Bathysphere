@@ -40,8 +40,9 @@ Conventions:
 - "Phase D" marks Decky compatibility (RULES.md rules 8–12): Decky plugins run as forks, their React frontends
   (§5.6) and Python backends (§5.5) unchanged in the sandbox, with Decky's APIs provided by host stand-ins
   written only from Decky's public definitions (RULES.md rule 9). It is host API `1.2.0`: bathys-proto, the
-  schemas and the lists and tables its tests read (§1) carry Phase D's names; hostd, the runtime, the native
-  sandbox, Home and the installer serve them as phase 3 lands.
+  schemas and the lists and tables its tests read (§1) carry Phase D's names, except the plugin-callable list's
+  writes and registrations, which land with the first reviewed one (§7.2); hostd, the runtime, the native sandbox,
+  Home and the installer serve them as phase 3 lands.
 
 ## 0. What Bathysphere is
 
@@ -465,12 +466,16 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     this shape (`type` matches `^[a-z0-9]+(\.[a-z0-9-]+)+$`, `params` is an object of strings and numbers);
     hostd and tools/review check `type` and `params` against it.
   - `steamWrites` (requires `steam.shim`): at most 32 `{"method", "background"?}`, the plugin-callable writes
-    (§7.2) the plugin calls, `method` a unique `Namespace.Method` name; `background: true` lets that write run
-    without a user action or open surface.
+    (§7.2) the plugin calls, `method` a unique `Namespace.Method` name of a write (neither a read by the §7.2 name
+    rule nor `Register*`) that is not on the §7.2 never-list; `background: true` lets that write run without a user
+    action or open surface. hostd's consent shows each write with its entry's reviewed `reason`, and a package that
+    names a write the plugin-callable list does not hold is refused (§7.2).
   - `upstream`: `{"repo", "commit"}`, the Decky plugin this package is a fork of: `repo` an `https://` URL
     ≤ 512 chars, `commit` 40 lowercase hex (§9.3).
   - `contributes.routes`: at most 8 `{"id", "title", "path"}`, full pages in Steam (§7.3); `path` is the route
-    the frontend registers (`routerHook.addRoute`), `^/[A-Za-z0-9/:._-]{1,127}$`.
+    the frontend registers (`routerHook.addRoute`), `^/[A-Za-z0-9/:._-]{1,127}$`, unique, with no `.` or `..`
+    segment and a first segment that is neither a parameter (`:name`) nor `bathysphere` (§5.6 says which opens when a
+    route's path is also a Steam page's).
   ```
   "backend": "main.py",
   "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
@@ -564,9 +569,11 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   menu run, an event named in manifest `events`, or `background: true` at session start. Runtime subscriptions
   (`events.subscribe`) never start a stopped sandbox. A sandbox stops after 60 s with no open surface, modal or
   host dialog, no pending broker call or invoke, and no `background` (Phase D: pending broker calls, `backend.call`
-  included, no longer count; the stop ends both sandboxes and fails them with `ETIMEDOUT`). Timers do not keep a
-  sandbox running; plugins that need a periodic job set `background: true`. Crash → restart with backoff 1 s, 5 s,
-  30 s; 5 crashes in 10 minutes → plugin is suspended and the user is told. While a restart waits, each open
+  included, no longer count, nor do pending `backend.event` and `steam.callback` invokes, which only the plugin's own
+  backend and registrations cause and which hostd sends only while the sandbox runs for another reason; the stop ends
+  both sandboxes and fails them with `ETIMEDOUT`). Timers do not keep a sandbox running; plugins that need a
+  periodic job set `background: true`. Crash → restart with backoff 1 s, 5 s, 30 s; 5 crashes in 10 minutes → plugin
+  is suspended and the user is told. While a restart waits, each open
   instance shows a host card "<name> stopped unexpectedly and restarts in <n> s."; at suspension it shows "<name>
   stopped after repeated crashes and was turned off. Turn it on again on its page in Bathysphere Home." and closes.
   A runtime protocol violation (§5.2) and no `ready` within 10 s count as a crash; a timed-out invoke does not.
@@ -728,24 +735,31 @@ and exported as `consentLines` in `schemas/gen/proto-tables.json`. hostd sends a
 `{id, values}`, `values` holding a string or a list of strings for each placeholder of the line and nothing else,
 and hostd, Home, the overlay, the web UI and the CLI show each entry's line with its values and nothing else. A
 value is shown verbatim and escaped (as §4's CLI rule); the only plugin-supplied text in a line is the plugin's name
-and the values it names (hosts, paths, names, programs, action and page titles). Each entry has
-a stable id, one plain-language line of at most 60 characters besides its values, with no jargon ("admin", never
-root; no sandbox, CDP, native code or syscall), and FAQ text: what it allows, why a plugin might need it, and
-what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home, the overlay
+and the values it names (hosts, paths, names, programs, action and page titles), so a `network` host's `reason` is not
+shown. Each entry has a stable id, one plain-language line of at most 60 characters besides its values, with no jargon
+("admin", never root; no sandbox, CDP, native code or syscall), and FAQ text: what it allows, why a plugin might need
+it, and what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home, the overlay
 and the web UI show the entry's text, and the CLI prints its anchor. `docs/consent-faq.md`, one section per entry
 with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
 stale), ships with the docs and goes on the website when it is live. Until host API 1.2.0, §4's v1.1 wording
 stays. The run-time confirms (§5.3 openUrl sheet, §4 hardware confirms, the debug-port notice) come from the
-catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then
-“{plugin} can:” and one line per permission, each starting with a verb; an approval (§12), the import
-offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…}` are the values):
+catalogue too. A consent prompt shows the `source.*` and `fork.*` lines, then `prompt.can` and one line per
+permission, each starting with a verb, and, when a local package replaces a catalog-installed plugin or the reverse,
+the `keep.data` choice (§4); an approval (§12), the import offer (§5.5) and the run-time confirms show their own
+lines. The debug-port notice adds `notice.debugPort.web` when the origin check is false and
+`notice.debugPort.network` when port 8080 listens on a non-loopback address (§4 Shim). Each `actions` value is an
+action's title with its type's description and values (host-written, as in `approval.admin`, §12). In
+`hw.cpuLimits`, `{min}` is the lowest cap the plugin may set (`maxPerfPctMin`) and `{max}` the highest minimum speed
+while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are the values):
 
 | id | Line |
 |---|---|
 | `source.local` | From a file, not from the catalog. Fingerprint: {sha256} |
 | `source.replaces` | Replaces the copy you installed from {source} |
+| `keep.data` | Keep this plugin's data, approvals and hardware rules |
 | `fork.catalog` | Based on the Decky plugin {repo} |
 | `fork.local` | Says it is based on {repo} (not checked) |
+| `prompt.can` | {plugin} can: |
 | `starts.events` | Start by itself when: {events} |
 | `background` | Run in the background whenever Game Mode starts |
 | `backend` | Run a background program on this device |
@@ -755,7 +769,7 @@ offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…
 | `files.plugin` | Read and write files in its own folder |
 | `network` | Connect to these servers: {hosts} |
 | `network.when` | Connect only while “{setting}” is on: {hosts} |
-| `media` | Show pictures and videos from: {hosts} |
+| `media` | Connect to these servers and show their pictures: {hosts} |
 | `media.group` | Show pictures and videos from {group}: {hosts} |
 | `media.when` | Load pictures only while “{setting}” is on: {hosts} |
 | `notifications` | Show notifications |
@@ -793,10 +807,10 @@ offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…
 | `hw.profile` | Set the performance profile: {profiles} |
 | `hw.cpuBoost` | Turn CPU boost on or off |
 | `hw.governor` | Change how the CPU picks its speed |
-| `hw.energy` | Use power-saver or performance mode while it runs |
+| `hw.energy` | Use power-saver or performance mode until it is done |
 | `hw.boost` | Boost power up to {max} W |
 | `hw.epp` | Set the CPU energy preference |
-| `hw.cpuLimits` | Limit CPU speed ({min} % to {max} % when plugged in) |
+| `hw.cpuLimits` | Cap CPU speed (down to {min} %); minimum up to {max} % plugged in |
 | `hw.socBalance` | Set the CPU and GPU power balance: {min} to {max} |
 | `hw.gpuRange` | Set the GPU speed range: {min} to {max} MHz |
 | `hw.packageW` | Read the CPU's power use |
@@ -811,13 +825,15 @@ offer (§5.5) and the run-time confirms show their own lines. Draft lines (`{…
 | `actions` | Ask to run these admin actions: {actions} |
 | `actions.repeat` | Run approved admin actions again without asking |
 | `approval.admin` | Runs as admin on this device: {action} |
-| `approval.password` | Enter an admin password to allow it |
-| `approval.no-password` | No password yet? Set one first (passwd in Desktop Mode) |
+| `approval.password` | Enter your password to allow it (admins only) |
+| `approval.no-password` | No password yet? Set one in Desktop Mode first |
 | `approval.everyone` | Also allow it for everyone else on this device |
 | `import.decky` | Import your settings from the Decky plugin {name} |
 | `confirm.openUrl` | Open this web page? {url} |
-| `confirm.hardware` | Allow this change now? {change} |
+| `confirm.hardware` | Allow changes like this from now on? {change} |
 | `notice.debugPort` | Lets programs on this device control Steam |
+| `notice.debugPort.web` | Web pages you open could also control Steam while this is on |
+| `notice.debugPort.network` | Other devices on your network could also control Steam |
 
 ## 5. Sandbox, runtime and broker
 
@@ -1182,7 +1198,8 @@ Rules that apply to every method:
   a token, valid or not) → `ERATE`; (2) unknown method → `EINVAL`, then permission not granted or base layer
   not declared → `EPERM`; (3) params not an object, unknown or mistyped fields → `EINVAL` (over a size limit
   `EQUOTA`); (4) for a method that needs a user activation: its own pre-checks (the `clipboard.write` lockout,
-  the `ui.openUrl` open surface), then a fresh activation must be present → `EPERM`; such a refusal counts
+  the `ui.openUrl` open surface; a `ui.navigate` path that opens nothing is answered `{}` here), then a fresh
+  activation must be present → `EPERM`; such a refusal counts
   towards no per-method limit; (5) the per-method rate and in-flight limits below → `ERATE`; a call the rate
   windows accept counts in them whatever happens after; (6) the activation is consumed; (7) the method runs
   (its backing interface or layer absent or unhealthy on this device → `ENOTSUP`). A call refused at step 4 or
@@ -1452,7 +1469,8 @@ Per method:
   remembered for that plugin and host in `state.json` until uninstall; one accepted on the web UI, a remote
   device or shim-l3 approves only that call. Resolves `{opened: true}` when the user pressed the open button,
   else `{opened: false}`.
-- `ui.navigate` (Phase D): §5.6; `path` any string.
+- `ui.navigate` (Phase D): §5.6; `path` any string. A path that opens a route or a Steam page needs a user
+  activation within 2 s, which it consumes.
 - `backend.call` (Phase D): §5.5; `args` and `kwargs` exclude each other, and the params keep to the inline
   payload rule (`EQUOTA`).
 - `actions.run` (Phase D): §12; `id` is an action id (`EINVAL`), `stdout` and `stderr` are at most 64 KiB each.
@@ -1523,14 +1541,19 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   and every 10 s. Over the quota hostd stops the backend and keeps the plugin suspended, without restarts, until
   the user frees space or resets the plugin's data in Home.
 - **Import**: when `~/homebrew/settings/<name>` or `~/homebrew/data/<name>` exists at a fork's first start, Home
-  offers once to import them (§4.1 `import.decky`). After the user confirms,
+  offers once to import them (§4.1 `import.decky`; for a local package `fork.local` comes first, since nobody checked
+  which Decky plugin it is). After the user confirms,
   hostd copies regular files from those two folders only, read-only and without following symlinks (`openat2`
   with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`), within the quota, into the backend's settings and runtime dirs.
 - **Lifecycle**: the backend starts and stops with its plugin's runtime sandbox (§4: lazy start, 60 s idle stop,
   `background: true` from session start; a fork whose `_main` works in the background declares `background`,
-  as its porting report says). hostd's first line is `init` with `env` (`HOME`, `USER` and every `DECKY_*` value
-  but `DECKY_VERSION`), `api_version` (`plugin.json`'s, left out when it has none), `backend` and `programs` (the
-  manifest's) and `actions` (each declared action's id mapped to its command line, §12). The bridge imports the
+  as its porting report says). hostd's first line is `init` with `env`, exactly `HOME`, `USER`, `DECKY_USER`,
+  `DECKY_USER_HOME`, `DECKY_HOME`, `DECKY_PLUGIN_DIR`, `DECKY_PLUGIN_NAME` (`<name>`), `DECKY_PLUGIN_VERSION` (the
+  manifest `version`), `DECKY_PLUGIN_AUTHOR` (the manifest `authors` joined with `, `), `DECKY_PLUGIN_SETTINGS_DIR`,
+  `DECKY_PLUGIN_RUNTIME_DIR`, `DECKY_PLUGIN_LOG_DIR` and `DECKY_PLUGIN_LOG` (`<log dir>/plugin.log`), as above (the
+  stand-ins set `DECKY_VERSION` themselves; an `init` with another set of keys is a protocol violation),
+  `api_version` (`plugin.json`'s, left out when it has none), `backend` and `programs` (the manifest's) and `actions`
+  (each declared action's id mapped to its command line, §12). The bridge imports the
   plugin, awaits `_migration`, sends `ready` (within 10 s, else a crash), then runs `_main` as a task while it
   serves calls; `decky.call` invokes that arrive before `ready` wait for it, in order. `api_version` 1 or more gets
   an instance of `Plugin`; 0 or none the class itself as `self`. A lifecycle method that raises or times out is
@@ -1545,12 +1568,15 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   rule. A reply, and the `backend.call` result that carries it, may exceed that rule up to 16 MiB encoded: the
   sender writes `{"t":"part","id","data"}` lines of at most 768 KiB whose `data`, joined in order, is the value's
   compact JSON text, then the reply (or result) with `"v":null`, and the receiver parses the joined text as `v`; a
-  larger reply fails with `EQUOTA`. `await decky.emit(event, *args)` sends `{"t":"emit","event":<name>,"args":[…]}`;
-  hostd delivers it to the frontend as the invoke `backend.event {event, args}` while the frontend runs (else it is
-  dropped). The bridge sends no line §5.2 forbids: emit args or broker-call params over the inline rule raise
-  `EQUOTA` in the plugin, emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a
-  reply that would nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's;
-  the bridge makes `net.fetch` and `actions.run`.
+  larger reply fails with `EQUOTA`. A `part` whose id names no pending call or invoke is a protocol violation, and
+  the joined text keeps §5.2's nesting rule for the line it completes (else that reply fails with `EINVAL`).
+  `await decky.emit(event, *args)` sends `{"t":"emit","event":<name>,"args":[…]}`, `event` 1–256 characters without
+  control characters; hostd delivers it to the frontend as the invoke `backend.event {event, args}` while the
+  frontend runs (else it is dropped). The bridge sends no line §5.2 or this section forbids: emit args or
+  broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name outside its rule and emit args
+  that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply that would nest past them answers
+  `EPLUGIN`. The backend's own broker calls are checked as the frontend's; the bridge makes `net.fetch` and
+  `actions.run`.
 - **Network**: no socket reaches anything (§5.1). HTTPS goes through `net.fetch` (§5.4): the bridge replaces
   `urllib.request`'s handlers and `requests`' adapter when the plugin imports them and provides a client-only
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
@@ -1642,9 +1668,10 @@ members) throw `ENOTSUP`.
     `backend.call` (§5.5); `addEventListener` and `removeEventListener` → its events;
   - `toaster.toast` → `toasts.show`; `fetchNoCors` → `net.fetch`; `Navigation.NavigateToExternalWeb` →
     `ui.openUrl`; `Navigation.Navigate(path)` → the broker method `ui.navigate {path} -> {}` (no permission): a
-    declared route's path opens that route (§7.3), only within 2 s of a user activation of the plugin (§5.3); a
-    Steam page on the reviewed list (a game's page, its store page, the library, the store, the settings pages)
-    opens at L0 (`steam://nav/…`) without more consent; any other path does nothing. `Router` is `Navigation`,
+    declared route's path opens that route (§7.3), even where a Steam page has the same path; else a Steam page on
+    the reviewed list (a game's page, its store page, the library, the store, the settings pages) opens at L0
+    (`steam://nav/…`) without more consent; either needs a user activation of the plugin within 2 s, which it
+    consumes (§5.3; else `EPERM`); any other path does nothing and needs none. `Router` is `Navigation`,
     whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore` are undefined
     (no game running);
     `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
@@ -2089,7 +2116,10 @@ decided separately (§7.2).
   contract generated by compat-ci. A method must be both in the contract and on this list.
 - In v1.1 it holds read-only methods only: every method name after the namespace matches
   `^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`, has a known arity in the contract, and takes no callback (no
-  `Register*`). Phase D also allows writes (any other name) and registrations (`Register*`), each reviewed.
+  `Register*`). Phase D also allows writes (any other name) and registrations (`Register*`), each reviewed. The
+  list's format and bathys-proto's checks of it gain them, with the entry fields below, together with the first
+  reviewed write or registration; until then the list holds reads only, so no `steamWrites` entry (§3.2) has a
+  reviewed `reason` and hostd refuses its package at consent.
 - Never on it: `Console.*`, `Auth.*`, writes in `User.*`, `User.GetLoginUsers`, `Messaging.*`, `WebChat.*`,
   `Browser.OpenDevTools`, `URL.ExecuteSteamURL`, System power, format, reboot and OS-branch methods, writes in
   `Updates.*`, `Parental.*`, writes in `FamilySharing.*`, writes in `InstallFolder.*`, `Apps.AddShortcut`,
@@ -2544,10 +2574,11 @@ to their `host`), `media` is the manifest's. Revocation ranges compare by semver
 `revocations.json` is strict: unknown members and repeated member names refuse the file; `reason` is 1–300 chars; a
 provider `name` is a Hw1 `ProviderName` (the pattern in `schemas/hw1.xml`) and `versions` a semver range;
 `providers` may be absent. The catalog never carries provider binaries, device profiles, steamos-manager files,
-udev or tmpfiles rules. Phase D adds `backend` (bool), `programs`, `actions` and `upstream` to each `catalog.json`
-version and to the target custom metadata, so the store shows them before install and the client checks them
-(§9.2). Target custom metadata for a `.bpk`: `{id, version, api, permissions, network, robustness, layers,
-sourceCommit, review:{reportTarget, approvedBy, date}, rollout:{percent, since}}`. Roles: root 3-of-5 offline keys;
+udev or tmpfiles rules. Phase D adds `backend?` (`true` when the manifest has one), `programs?`, `actions?` and
+`upstream?` (the manifest's, each left out when empty or absent) to each `catalog.json` version and to the target
+custom metadata, so the store shows them before install and the client checks them (§9.2). Target custom metadata
+for a `.bpk`: `{id, version, api, permissions, network, robustness, layers, sourceCommit, review:{reportTarget,
+approvedBy, date}, rollout:{percent, since}}`. Roles: root 3-of-5 offline keys;
 targets and the `plugins` delegation signed in the release job after a maintainer's approval; snapshot and
 timestamp online keys, timestamp expires in 1 day. Clients pin `root.json` shipped with hostd and update it through
 TUF.
@@ -3198,7 +3229,8 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
 ## Changes in v1.2 (Phase D)
 Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
-reviewed Steam writes and registrations (§7.2), routes and one Bathysphere Quick Access tab (§7.3); budgets and the
+reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
+tab (§7.3); the fork's `backend`, `programs`, `actions` and `upstream` in the catalog (§9.1); budgets and the
 compatibility metric (§10.2); root actions of reviewed types (§12, `bathys-helper`). Written from phase 3's first
 code: the backend's `init`, lifecycle, part lines and limits (§5.1, §5.5); `ui.navigate`, the `route` surface
 and the frontend stand-ins' build, keys, errors, modals and limits (§5.2, §5.6); approvals per user or for everyone

@@ -178,9 +178,10 @@ export const PROFILE_RULE_KNOBS: Readonly<Record<string, string>> = {
 /**
  * Methods that consume a user activation and its window in ms (caps.rs ACTIVATION_WINDOWS, §5.3).
  * Any `ui.event` counts except a slider/textField `onChange` and `onIndexChange`; for
- * `steam.apps.launch` a command or menu entry counts too.
+ * `steam.apps.launch` a command or menu entry counts too. `ui.navigate` needs one when it opens a
+ * route or a Steam page (§5.6).
  */
-export const ACTIVATION_WINDOWS: Readonly<Record<string, number>> = { "steam.apps.launch": 5000, "clipboard.write": 2000, "ui.openUrl": 2000 };
+export const ACTIVATION_WINDOWS: Readonly<Record<string, number>> = { "steam.apps.launch": 5000, "clipboard.write": 2000, "ui.openUrl": 2000, "ui.navigate": 2000 };
 
 /** Methods whose results carry user or device data (data-flow sources). */
 export const SOURCE_METHODS: Readonly<Record<string, SourceKind>> = {

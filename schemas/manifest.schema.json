@@ -8,7 +8,8 @@
     "api range includes host API 1.2.0 (else `incompatible`); with Phase D fields it excludes 1.1.0 (else `dependency`)",
     "name and each author, after NFKC and case folding and as UTS #39 skeletons (look-alikes), contain neither `bathysphere` nor `valve` and are not `steam`; neither mixes scripts outside UTS #39's Highly Restrictive profile",
     "no member name appears twice in one object; the id is not io.github.featherwolf.bathysphere or below it",
-    "contribution and action ids unique per kind; setting keys, select values, network hosts, launch var names and args, steamWrites methods unique",
+    "contribution and action ids unique per kind; setting keys, select values, network hosts, launch var names and args, steamWrites methods and route paths unique",
+    "steamWrites methods are writes (neither a read by the \u00a77.2 name rule nor `Register*`) and not on the \u00a77.2 never-list (bathys_proto::callable::method_never)",
     "network entries plus distinct non-group media hosts number at most 16; a media hostname needs `network`; `video` only `@steam-media`",
     "`when` names a toggle setting, and its host is in no media group the manifest uses; every `events` name's permission is requested; scoped permissions require their fields",
     "launchOptions `values` compile as Rust regex under a 1 MiB size limit; homeRead/systemRead denylists and secret segments; envRead name rules",
@@ -479,7 +480,16 @@
               },
               "path": {
                 "type": "string",
-                "pattern": "^/[A-Za-z0-9/:._-]{1,127}$"
+                "allOf": [
+                  {
+                    "pattern": "^/[A-Za-z0-9/:._-]{1,127}$"
+                  },
+                  {
+                    "not": {
+                      "pattern": "^/(?::|bathysphere(?:/|$))|/\\.\\.?(?:/|$)"
+                    }
+                  }
+                ]
               }
             },
             "additionalProperties": false,

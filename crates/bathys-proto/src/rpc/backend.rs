@@ -19,14 +19,28 @@ use super::{json_nesting_depth, serialize_envelope, Env, Outcome, MAX_INLINE_PAY
 
 /// The one invoke a backend answers: `backend.call` from the frontend, with the same params.
 pub const DECKY_CALL: &str = "decky.call";
-/// A `decky.call` reply in `part` lines is at most this long as compact JSON (else `EQUOTA`).
-pub const MAX_PARTED_REPLY_BYTES: usize = 16 * 1024 * 1024;
+/// The keys of `init`'s `env`, exactly these (§5.5 Lifecycle): the stand-ins read every one at import.
+pub const BACKEND_ENV: [&str; 13] = [
+    "HOME",
+    "USER",
+    "DECKY_USER",
+    "DECKY_USER_HOME",
+    "DECKY_HOME",
+    "DECKY_PLUGIN_DIR",
+    "DECKY_PLUGIN_NAME",
+    "DECKY_PLUGIN_VERSION",
+    "DECKY_PLUGIN_AUTHOR",
+    "DECKY_PLUGIN_SETTINGS_DIR",
+    "DECKY_PLUGIN_RUNTIME_DIR",
+    "DECKY_PLUGIN_LOG_DIR",
+    "DECKY_PLUGIN_LOG",
+];
 
 /// hostd's first line to a backend (§5.5 Lifecycle).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendInit {
-    /// `HOME`, `USER` and every `DECKY_*` value but `DECKY_VERSION`.
+    /// The [`BACKEND_ENV`] values.
     pub env: BTreeMap<String, String>,
     /// `plugin.json`'s `api_version`, left out when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
@@ -41,10 +55,8 @@ pub struct BackendInit {
 
 impl BackendInit {
     fn check(&self) -> Result<(), String> {
-        if let Some(k) =
-            self.env.keys().find(|k| !matches!(k.as_str(), "HOME" | "USER") && (!k.starts_with("DECKY_") || *k == "DECKY_VERSION"))
-        {
-            return Err(format!("`init` message: `env` may not set `{k}`"));
+        if self.env.len() != BACKEND_ENV.len() || !BACKEND_ENV.iter().all(|k| self.env.contains_key(*k)) {
+            return Err(format!("`init` message: `env` holds exactly {}", BACKEND_ENV.join(", ")));
         }
         if let Some(id) = self.actions.iter().find(|(id, argv)| !crate::rules::is_contribution_id(id) || argv.is_empty()).map(|(id, _)| id)
         {
@@ -109,10 +121,10 @@ pub enum BackendToHost {
         data: String,
     },
     /// `{"t":"emit","event":"…","args":[…]}`: `decky.emit`, delivered to the frontend as
-    /// `backend.event`. The args keep to the inline payload rule and nest at most 126 levels, so
-    /// the delivering invoke nests at most 128.
+    /// `backend.event`. The args keep to the inline payload rule and nest at most 126 levels, and
+    /// the event name is short, so the delivering invoke fits a line and nests at most 128.
     Emit {
-        /// Event name.
+        /// Event name, 1–256 characters without control characters.
         event: String,
         /// Arguments.
         args: Vec<Value>,
@@ -246,7 +258,11 @@ impl BackendToHost {
                 if text.len() > MAX_INLINE_PAYLOAD_BYTES || json_nesting_depth(&text) > MAX_JSON_DEPTH - 2 {
                     return Err("`emit` message: `args` are over 768 KiB or nest more than 126 levels".into());
                 }
-                BackendToHost::Emit { event: e.string("event")?, args }
+                let event = e.string("event")?;
+                if !(1..=256).contains(&event.chars().count()) || crate::rules::has_control(&event) {
+                    return Err("`emit` message: `event` is 1–256 characters without control characters".into());
+                }
+                BackendToHost::Emit { event, args }
             }
             other => return Err(format!("unknown message type `{other}`")),
         })
@@ -286,10 +302,14 @@ mod tests {
         decode_line(v.to_string().as_bytes()).map_err(|e| e.to_string())
     }
 
+    /// Every `env` value the stand-ins read.
+    fn env() -> Map<String, Value> {
+        BACKEND_ENV.iter().map(|k| (k.to_string(), json!(format!("value of {k}")))).collect()
+    }
+
     #[test]
     fn every_line_decodes_and_round_trips() {
-        let init = json!({"t": "init", "env": {"HOME": "/home/deck", "USER": "deck", "DECKY_PLUGIN_DIR": "/home/deck/homebrew/plugins/x"},
-                          "api_version": 1, "backend": "main.py", "programs": ["/usr/bin/ffprobe"],
+        let init = json!({"t": "init", "env": env(), "api_version": 1, "backend": "main.py", "programs": ["/usr/bin/ffprobe"],
                           "actions": {"ntp-on": ["/usr/bin/timedatectl", "set-ntp", "true"]}});
         for v in [
             init.clone(),
@@ -321,14 +341,26 @@ mod tests {
     #[test]
     fn lines_outside_the_rules_are_protocol_violations() {
         let init = |patch: Value| {
-            let mut v = json!({"t": "init", "env": {}, "backend": "main.py", "programs": [], "actions": {}});
+            let mut v = json!({"t": "init", "env": env(), "backend": "main.py", "programs": [], "actions": {}});
             v.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
             v
         };
+        let env_with = |k: &str, v: Option<&str>| {
+            let mut e = env();
+            match v {
+                Some(v) => e.insert(k.into(), json!(v)),
+                None => e.remove(k),
+            };
+            json!({"env": e})
+        };
         assert!(host(init(json!({}))).is_ok());
         for bad in [
-            init(json!({"env": {"DECKY_VERSION": "v3.3.1"}})),
-            init(json!({"env": {"LD_PRELOAD": "/tmp/x.so"}})),
+            // `env` holds exactly the values the stand-ins read: one missing would crash the bridge at import.
+            init(json!({"env": {}})),
+            init(env_with("DECKY_PLUGIN_NAME", None)),
+            init(env_with("DECKY_PLUGIN_LOG", None)),
+            init(env_with("DECKY_VERSION", Some("v3.3.1"))),
+            init(env_with("LD_PRELOAD", Some("/tmp/x.so"))),
             init(json!({"api_version": null})),
             init(json!({"api_version": -1})),
             init(json!({"actions": {"ntp-on": []}})),
@@ -344,10 +376,15 @@ mod tests {
         }
         let deep = |n: usize| (0..n).fold(json!(1), |v, _| json!([v]));
         assert!(backend(json!({"t": "emit", "event": "e", "args": [deep(125)]})).is_ok(), "args nest 126 levels");
+        assert!(backend(json!({"t": "emit", "event": "é".repeat(256), "args": []})).is_ok(), "an event name of 256 characters");
         for bad in [
             json!({"t": "emit", "event": "e", "args": [deep(126)]}),
             json!({"t": "emit", "event": "e", "args": ["a".repeat(MAX_INLINE_PAYLOAD_BYTES)]}),
             json!({"t": "emit", "event": "e"}),
+            // The event name keeps the delivering invoke within a line.
+            json!({"t": "emit", "event": "", "args": []}),
+            json!({"t": "emit", "event": "e".repeat(257), "args": []}),
+            json!({"t": "emit", "event": "e\n", "args": []}),
             json!({"t": "part", "id": 3, "data": "a".repeat(MAX_INLINE_PAYLOAD_BYTES + 1)}),
             json!({"t": "part", "id": 3, "data": "a", "v": 1}),
             json!({"t": "log", "level": "info", "msg": "x"}),

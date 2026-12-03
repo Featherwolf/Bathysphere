@@ -15,10 +15,7 @@
       "id": "ntp-on",
       "title": "Set the clock automatically",
       "type": "time.ntp-on",
-      "params": {
-        "n": 1,
-        "s": "x"
-      }
+      "params": {}
     }
   ],
   "permissions": [

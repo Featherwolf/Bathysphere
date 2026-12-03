@@ -471,6 +471,32 @@ fn phase_d_fields() {
     let route = |i: usize| json!({"id": format!("r{i}"), "title": "R", "path": format!("/r{i}")});
     passes(d(json!({"backend": "m.py", "programs": many(16, &|i: usize| json!(format!("bin/p{i}"))), "actions": many(16, &action),
                     "permissions": ["steam.shim"], "steamWrites": many(32, &write), "contributes": {"routes": many(8, &route)}})));
+    let routes = |paths: &[&str]| {
+        d(
+            json!({"contributes": {"routes": paths.iter().enumerate().map(|(i, p)| json!({"id": format!("r{i}"), "title": "R", "path": p})).collect::<Vec<_>>()}}),
+        )
+    };
+    passes(routes(&["/bathysphere-notes/.x", "/x/:a"]));
+    // A route path that would match every path, a route page's own path, or a dot segment.
+    for path in ["/:a", "/:a/:b/:c", "/bathysphere", "/bathysphere/io.github.bob.other/main", "/..", "/notes/./x"] {
+        let e = fails_at(routes(&[path]), "/contributes/routes/0/path");
+        assert!(e.has("/contributes/routes/0/path", IssueKind::Pattern), "{path}: {e}");
+    }
+    let e = fails_at(routes(&["/x", "/x"]), "/contributes/routes/1/path");
+    assert!(e.has("/contributes/routes/1/path", IssueKind::Duplicate), "{e}");
+    // A steamWrites method is a write (§7.2), neither a read nor a registration, and not on the never-list.
+    for method in [
+        "Apps.GetAppOverview",
+        "Apps.RegisterForAppDetails",
+        "URL.ExecuteSteamURL",
+        "Apps.SetAppLaunchOptions",
+        "Auth.SetPassword",
+        "Updates.ApplyUpdates",
+        "Settings.SetFoo",
+    ] {
+        let e = fails_at(d(json!({"permissions": ["steam.shim"], "steamWrites": [{"method": method}]})), "/steamWrites/0/method");
+        assert!(e.has("/steamWrites/0/method", IssueKind::Forbidden), "{method}: {e}");
+    }
     for (patch, at, kind) in [
         (json!({"backend": "main.js"}), "/backend", IssueKind::Pattern),
         (json!({"backend": "../main.py"}), "/backend", IssueKind::Pattern),

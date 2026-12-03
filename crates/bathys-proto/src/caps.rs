@@ -344,8 +344,10 @@ pub fn in_flight_limits(method: &str) -> impl Iterator<Item = &'static InFlightL
 }
 
 /// Methods that consume a user activation (§5.3) and how recent it must be, in milliseconds (time
-/// while a host dialog of the plugin is open does not count).
-pub const ACTIVATION_WINDOWS: &[(&str, u64)] = &[("steam.apps.launch", 5000), ("clipboard.write", 2000), ("ui.openUrl", 2000)];
+/// while a host dialog of the plugin is open does not count). `ui.navigate` needs one only for a
+/// path that opens a route or a Steam page (§5.6).
+pub const ACTIVATION_WINDOWS: &[(&str, u64)] =
+    &[("steam.apps.launch", 5000), ("clipboard.write", 2000), ("ui.openUrl", 2000), ("ui.navigate", 2000)];
 
 /// The user-activation window of `method`, if it needs one.
 pub fn activation_window_ms(method: &str) -> Option<u64> {
@@ -608,8 +610,11 @@ mod tests {
         }
         assert_eq!(activation_window_ms("steam.apps.launch"), Some(5000));
         assert_eq!(activation_window_ms("clipboard.write"), Some(2000));
+        // Phase D: a navigation that opens a route or a Steam page needs one too (§5.6).
+        assert_eq!(activation_window_ms("ui.navigate"), Some(2000));
         assert_eq!(activation_window_ms("storage.get"), None);
         let click = Activation::UiEvent { node_type: "button", prop: "onClick" };
+        assert!(click.counts_for("ui.navigate") && !Activation::CommandOrMenu.counts_for("ui.navigate"));
         assert!(click.counts_for("clipboard.write"));
         assert!(!Activation::UiEvent { node_type: "slider", prop: "onChange" }.counts_for("ui.openUrl"));
         assert!(!Activation::UiEvent { node_type: "textField", prop: "onChange" }.counts_for("ui.openUrl"));
