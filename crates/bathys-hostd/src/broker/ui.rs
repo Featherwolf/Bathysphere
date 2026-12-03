@@ -33,7 +33,9 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::time::{Duration, Instant};
 
-use bathys_proto::api::{push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, Push};
+use bathys_proto::api::{
+    push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, DialogValue, Push,
+};
 use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
 
 use super::{Dialogs, Shared};
@@ -130,6 +132,7 @@ fn dialog(plugin: &PluginCtx, kind: DialogKind, title: String) -> DialogOpenPush
         domain: None,
         knob: None,
         confirm: None,
+        prompt: None,
     }
 }
 
@@ -442,25 +445,27 @@ impl Dialogs for HostDialogs {
     }
 
     fn answer(&self, from: ConnId, p: &DialogAnswerParams) -> RpcResult<()> {
-        {
+        let answer = {
             let t = self.lock();
             let d = t.by_id.get(&p.dialog_id).ok_or_else(|| rpc_err(ErrorCode::Einval, "no such dialog"))?;
             if d.conn != from {
                 return Err(rpc_err(ErrorCode::Eperm, "only the connection that received the dialog may answer it"));
             }
-            match (d.kind, p.value) {
-                (DialogKind::Details, None) => {}
+            match (d.kind, &p.value) {
+                (DialogKind::Details, None) => None,
                 (DialogKind::Details, Some(_)) => {
                     return Err(rpc_err(ErrorCode::Einval, "a details dialog is answered with null"))
                 }
-                (_, None) => return Err(rpc_err(ErrorCode::Einval, "this dialog is answered with true or false")),
-                (_, Some(true)) if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY => {
+                (_, Some(DialogValue::Bool(true))) if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY => {
                     return Err(rpc_err(ErrorCode::Einval, "answered before the 1 s input delay ended"));
                 }
-                (_, Some(_)) => {}
+                (_, Some(DialogValue::Bool(b))) => Some(*b),
+                // Null, or the action dialog's `{password, everyone}` (hostd opens none yet), never
+                // answers a yes-or-no dialog.
+                _ => return Err(rpc_err(ErrorCode::Einval, "this dialog is answered with true or false")),
             }
-        }
-        self.finish(&p.dialog_id, Some(p.value), false);
+        };
+        self.finish(&p.dialog_id, Some(answer), false);
         Ok(())
     }
 
@@ -490,6 +495,10 @@ mod tests {
 
     fn click() -> UserActivation {
         UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() }
+    }
+
+    fn answer_bool(dialog_id: String, v: bool) -> DialogAnswerParams {
+        DialogAnswerParams { dialog_id, value: Some(DialogValue::Bool(v)) }
     }
 
     #[tokio::test]
@@ -544,11 +553,22 @@ mod tests {
         // A second dialog of the same plugin is refused.
         let e = call(&env, &c, "ui.details", json!({"title": "t", "body": "b"})).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Ebusy);
-        let answer = |v: Value| bathys_proto::api::DialogAnswerParams { dialog_id: id.clone(), value: v.as_bool() };
+        let answer = |v: Value| serde_json::from_value(json!({"dialogId": id, "value": v})).unwrap();
         let e = env.ctx.svc().dialogs.answer(web.conn, &answer(json!(true))).unwrap_err();
         assert_eq!(e.code, ErrorCode::Eperm);
         let e = env.ctx.svc().dialogs.answer(home.conn, &answer(Value::Null)).unwrap_err();
         assert_eq!(e.code, ErrorCode::Einval, "a confirm takes a bool");
+        // Attack: the action dialog's approval shape answers a confirm. It is refused, never a yes,
+        // and the error does not echo the password.
+        let e = env
+            .ctx
+            .svc()
+            .dialogs
+            .answer(home.conn, &answer(json!({"password": "hunter2", "everyone": true})))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "a confirm takes a bool");
+        assert!(!e.message.contains("hunter2"), "{e:?}");
+        assert!(env.ctx.svc().dialogs.has_open(&c.plugin.id), "still waiting for a real answer");
         env.ctx.svc().dialogs.answer(home.conn, &answer(json!(true))).unwrap();
         assert_eq!(task.await.unwrap().unwrap(), json!(true));
         assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
@@ -644,7 +664,7 @@ mod tests {
         };
         let answer = |p: &Value, v: bool| {
             let id = p["dialogId"].as_str().unwrap().to_owned();
-            env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(v) })
+            env.ctx.svc().dialogs.answer(home.conn, &answer_bool(id, v))
         };
 
         let t = open("https://docs.example.com/guide");
@@ -683,7 +703,7 @@ mod tests {
         assert_eq!(p["confirm"], json!(true));
         tokio::time::advance(CONFIRM_INPUT_DELAY).await;
         let id = p["dialogId"].as_str().unwrap().to_owned();
-        env.ctx.svc().dialogs.answer(web.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        env.ctx.svc().dialogs.answer(web.conn, &answer_bool(id, true)).unwrap();
         assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}));
         assert!(!env.ctx.state().read(|d| d.url_approved(&c.plugin.id, "web.example.org")));
         assert_eq!(env.urls.opened().len(), 2);
@@ -712,7 +732,7 @@ mod tests {
             assert_eq!(p["kind"], json!("openUrl"));
             tokio::time::advance(CONFIRM_INPUT_DELAY).await;
             let id = p["dialogId"].as_str().unwrap().to_owned();
-            env.ctx.svc().dialogs.answer(fake.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+            env.ctx.svc().dialogs.answer(fake.conn, &answer_bool(id, true)).unwrap();
             assert_eq!(t.await.unwrap().unwrap(), json!({"opened": true}), "the web UI opens its own tab");
             assert!(env.urls.opened().is_empty(), "nothing was handed to Steam's browser on the device");
             assert!(!env.ctx.state().read(|d| d.url_approved(&c.plugin.id, "evil.example.net")));
@@ -738,7 +758,7 @@ mod tests {
         let (_, p) = home.next_push().await;
         tokio::time::advance(CONFIRM_INPUT_DELAY).await;
         let id = p["dialogId"].as_str().unwrap().to_owned();
-        env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        env.ctx.svc().dialogs.answer(home.conn, &answer_bool(id, true)).unwrap();
         assert!(t.await.unwrap().unwrap().opened);
         let e = env.ctx.svc().broker.open_link(&c.plugin, home.conn, "http://example.com/").await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Einval);
@@ -768,7 +788,7 @@ mod tests {
         assert_eq!(shown, vec![true]);
         tokio::time::advance(CONFIRM_INPUT_DELAY).await;
         let id = p["dialogId"].as_str().unwrap().to_owned();
-        env.ctx.svc().dialogs.answer(home.conn, &DialogAnswerParams { dialog_id: id, value: Some(true) }).unwrap();
+        env.ctx.svc().dialogs.answer(home.conn, &answer_bool(id, true)).unwrap();
         assert_eq!(t.await.unwrap().unwrap(), Some(true));
         let mut shown = Vec::new();
         while let Some(crate::events::Received::Event(e)) = bus.try_recv() {

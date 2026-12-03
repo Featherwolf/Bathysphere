@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// manifest.json v1.1 rules (SPEC §3.2, bathys-proto manifest/parse.rs): each rule with a manifest
-// it accepts and one it refuses, the review advisories on top, the summary fields and layers, and
-// parity with bathys-proto compiled to wasm when it is built.
+// manifest.json v1.1 and Phase D rules (SPEC §3.2, bathys-proto manifest/parse.rs): each rule with a
+// manifest it accepts and one it refuses, the review advisories on top, the summary fields and layers,
+// and parity with bathys-proto compiled to wasm when it is built.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -342,5 +342,37 @@ describe("parity with bathys-proto compiled to wasm", () => {
     const broken = validateManifest(manifestJson({ api: "^1.1" }), files(), { schemaPath: null, protoWasm: path.join(TEST_DIR, "README-does-not-exist.wasm") });
     assert.deepEqual(broken.findings.filter((f) => f.rule.startsWith("manifest.proto")).map((f) => `${f.rule}:${f.severity}`), ["manifest.proto-unavailable:high"], "fail closed");
     assert.equal(broken.summary.protoChecked, null);
+  });
+});
+
+describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWrites, upstream, routes", () => {
+  const action = { id: "ntp-on", title: "Clock", type: "time.ntp-on", params: { unit: "x", n: 1 } };
+  const route = (p: string, id = "r") => ({ id, title: "R", path: p });
+  const n = (k: number, f: (i: number) => unknown) => Array.from({ length: k }, (_, i) => f(i));
+  const cases: [Record<string, unknown>, string[]][] = [
+    [{ backend: "main.py", programs: ["/usr/bin/ffprobe", "bin/x"], actions: [action], permissions: ["steam.shim"], steamWrites: [{ method: "Apps.SetAppHidden", background: true }],
+      upstream: { repo: "https://github.com/a/b", commit: "0".repeat(40) }, contributes: { routes: [route("/notes/:appid")] } }, []],
+    [{ backend: "lib/main.py", programs: "bin/x", actions: [1], permissions: ["steam.shim"], steamWrites: [1], upstream: "x" },
+      ["manifest.path-missing@/backend", "manifest.programs@/programs", "manifest.actions@/actions/0", "manifest.steamWrites@/steamWrites/0", "manifest.upstream@/upstream"]],
+    [{ backend: "main.py", programs: ["bin/x", "bin/x", "bin/y", "/usr/sbin/x", ...n(13, (i) => `/usr/bin/p${i}`)] },
+      ["manifest.programs@/programs", "manifest.programs@/programs/1", "manifest.path-missing@/programs/2", "manifest.programs@/programs/3"]],
+    [{ actions: [action, { ...action, extra: 1 }, { ...action, id: "B", title: "", params: [] }, ...n(14, (i) => ({ ...action, id: `a${i}` }))] },
+      ["manifest.actions@/actions", "manifest.actions@/actions/1/extra", ...["1/id", "2/id", "2/title", "2/params"].map((p) => `manifest.actions@/actions/${p}`)]],
+    [{ permissions: ["steam.shim"], steamWrites: [{ method: "Apps.GetX" }, { method: "Apps.RegisterForX" }, { method: "Apps.AddShortcut" }, { method: "Apps.SetX", background: 1, x: 1 }, { method: "Apps.SetX" },
+      ...n(28, (i) => ({ method: `Apps.Set${i}` }))] },
+      ["manifest.steamWrites@/steamWrites", ...[0, 1, 2].map((i) => `manifest.steamWrites@/steamWrites/${i}/method`), "manifest.steamWrites@/steamWrites/3/x", "manifest.steamWrites@/steamWrites/3/background", "manifest.steamWrites@/steamWrites/4/method"]],
+    [{ upstream: { repo: "http://github.com/a/b", commit: "0".repeat(40), x: 1 } }, ["manifest.upstream@/upstream/x", "manifest.upstream@/upstream/repo"]],
+    [{ contributes: { routes: [route("/bathysphere/x"), route("/:id", "s"), route("/a/../b", "t"), route("/ok", "u"), route("/ok", "v")] } },
+      [0, 1, 2, 4].map((i) => `manifest.route-path@/contributes/routes/${i}/path`)],
+    [{ api: "^1.1", backend: "main.py", contributes: { routes: [route("/ok")] } }, ["manifest.phase-d-api@/backend", "manifest.phase-d-api@/contributes/routes"]],
+  ];
+  const f = files(["main.py", "bin/x"]);
+  const at = (over: Record<string, unknown>, wasm: string | null = null) =>
+    validateManifest(manifestJson({ api: "^1.2", ...over }), f, { schemaPath: null, protoWasm: wasm }).findings.filter((x) => x.severity === "high").map((x) => `${x.rule}@${x.pointer}`);
+  it("refuses at bathys-proto's pointers what it refuses", () => {
+    for (const [over, want] of cases) assert.deepEqual(at(over), want, JSON.stringify(over));
+  });
+  it("and bathys-proto refuses nothing more", { skip: wasm ? false : "bathys-proto.wasm not built (packages/plugin-cli)" }, () => {
+    for (const [over, want] of cases) assert.deepEqual(at(over, wasm), want, JSON.stringify(over));
   });
 });

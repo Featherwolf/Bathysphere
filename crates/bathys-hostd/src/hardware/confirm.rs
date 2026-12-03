@@ -113,6 +113,7 @@ impl Confirmable {
             domain: None,
             knob: Some(self.knob()),
             confirm: None,
+            prompt: None,
         }
     }
 }

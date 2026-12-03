@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Facts from docs/spec/SPEC.md (v1.1, host API 1.1.0, Phase A/B UI, Phase H hardware) the review
-// needs: permissions (§3.3), broker methods (§5.3), layers (§3.3/§3.4), package layout (§3.1), events
-// (§5.2), the runtime bridge (§5.2), UI node types (§6.1) and the host lists of §3.2.
+// Facts from docs/spec/SPEC.md (v1.2, host API 1.2.0, Phase A/B UI, Phase H hardware, Phase D) the
+// review needs: permissions (§3.3), broker methods (§5.3), layers (§3.3/§3.4), package layout (§3.1),
+// events (§5.2), the runtime bridge (§5.2), UI node types (§6.1) and the host lists of §3.2.
 //
 // The tables mirror bathys-proto (crates/bathys-proto/src: caps.rs METHODS/EVENTS, manifest/
 // permission.rs, ui/mod.rs node_types!, manifest/allowlists.rs). test/spec-tables.test.ts compares
@@ -11,7 +11,7 @@
 
 import type { SourceKind } from "./types.js";
 
-export const HOST_API_VERSION = "1.1.0";
+export const HOST_API_VERSION = "1.2.0";
 
 /** The id Bathysphere's own dialogs carry; it and the ids under it are reserved (§3.2, bathys-proto api::HOST_PLUGIN_ID). */
 export const HOST_PLUGIN_ID = "io.github.featherwolf.bathysphere";
@@ -66,6 +66,8 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["steam.call", "steam.shim"], ["steam.store.get", "steam.shim"],
   ["ui.refresh", null], ["ui.confirm", null], ["ui.details", null], ["ui.modal.open", null], ["ui.modal.close", null],
   ["ui.openUrl", "ui.openUrl"],
+  // Phase D: no permission; `backend.call` needs manifest `backend` and `actions.run` a declared action (§3.3).
+  ["ui.navigate", null], ["backend.call", null], ["actions.run", null],
 ];
 
 /** Broker methods that need no permission (§3.3 first row). `ui.openUrl` is not one of them. */
@@ -271,10 +273,14 @@ export const SDK_ALIASES: Readonly<Record<string, string>> = {
 /** Contribution kinds (bathys-proto `ContributionKind::ALL`) and the layer they imply (§3.3). */
 export const CONTRIBUTION_LAYER: Readonly<Record<string, string>> = {
   panels: "L1", gamePageSections: "L3", quickAccessTabs: "L3", libraryContextMenu: "L3", commands: "L1", looks: "L0", instructions: "L1",
+  routes: "L3",
 };
 
 /** The consent fields besides permissions, by wire name (bathys-proto `ConsentField::ALL`, §3.2). */
-export const CONSENT_FIELDS: readonly string[] = ["network", "media", "events", "background", "launchOptions", "homeRead", "envRead", "userUnits", "systemRead", "instructions"];
+export const CONSENT_FIELDS: readonly string[] = [
+  "network", "media", "events", "background", "launchOptions", "homeRead", "envRead", "userUnits", "systemRead", "instructions",
+  "backend", "programs", "actions", "steamWrites", "routes",
+];
 
 export const ROBUSTNESS_LABEL: Readonly<Record<string, string>> = {
   OutsideSteam: "Runs outside Steam",

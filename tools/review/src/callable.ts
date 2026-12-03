@@ -107,7 +107,8 @@ function findCallableFile(env: NodeJS.ProcessEnv): string | null {
 
 const containsCi = (hay: string, needle: string) => hay.toLowerCase().includes(needle.toLowerCase());
 
-const isReadName = (name: string) => READ_PREFIXES.some((p) => name.startsWith(p) && /[A-Z]/.test(name[p.length] ?? ""));
+/** A read by the §7.2 name rule (callable.rs `is_read_only_name`), for the part of a method after the namespace. */
+export const isReadName = (name: string) => READ_PREFIXES.some((p) => name.startsWith(p) && /[A-Z]/.test(name[p.length] ?? ""));
 
 /**
  * Why a `steam.call` method can never be called by a plugin, or null: high for the never-list,

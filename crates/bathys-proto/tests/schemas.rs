@@ -274,6 +274,11 @@ fn hostd_api_same_verdict() {
     let bad_push = json!({"ev": "hardware.changed", "p": {"knob": "rgb"}});
     assert!(api::check_push(&api::Push { ev: "hardware.changed".into(), p: bad_push["p"].clone() }).is_err());
     assert!(!push.is_valid(&bad_push));
+    // hostd always sends a toast's durationMs (§8.2), so the schema requires it; a client still takes
+    // a push without one, from an older hostd, as 4,000.
+    let old_toast = json!({"ev": "toast", "p": {"plugin": plugin, "pluginName": "Notes", "title": "Saved"}});
+    assert!(api::check_push(&api::Push { ev: "toast".into(), p: old_toast["p"].clone() }).is_ok());
+    assert!(!push.is_valid(&old_toast));
 }
 
 #[test]
