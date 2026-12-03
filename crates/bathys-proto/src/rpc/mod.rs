@@ -53,6 +53,9 @@ pub const TREES_PER_SECOND: u32 = 10;
 pub const SHIM_TREES_PER_SECOND: u32 = 4;
 /// Inline payload rule: bytes carried inline in a param or result are at most 768 KiB encoded.
 pub const MAX_INLINE_PAYLOAD_BYTES: usize = 768 * 1024;
+/// (Phase D, §5.5) A `decky.call` reply, and the `backend.call` result that carries it, sent in `part` lines: at
+/// most this many bytes of JSON text.
+pub const MAX_PARTS_BYTES: usize = 16 * 1024 * 1024;
 /// A changed `{appid?}` ctx re-renders open panel and Quick Access tab instances after this
 /// debounce.
 pub const CTX_RERENDER_DEBOUNCE: Duration = Duration::from_millis(250);

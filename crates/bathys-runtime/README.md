@@ -21,6 +21,11 @@ The wasm artifact is `target/wasm32-wasip1/release-wasm/bathys-runtime.wasm`; in
   `__bathys.steamLanguage` when present.
 - Calls made while `main.js` evaluates (top-level code, top-level `await`) arrive before `ready`:
   answer calls from the first line on. Invokes sent before `ready` are queued and run after it.
+- (Phase D, §5.5) `part` lines for a pending call join in order into the value of the `result` that follows
+  (with `"v":null`): a `backend.call` result over the inline rule, up to 16 MiB (`MAX_PARTS_BYTES`). A part for
+  no pending call is logged and dropped; one that takes the joined text over 16 MiB fails the call with
+  `EQUOTA` (the rest of it is dropped), and joined text that would nest the result line past 128 levels fails it
+  with `EINVAL`.
 - After `ready` the runtime writes one `debug` log line with start-up time and heap use.
 - Unknown host message types and malformed lines are logged and skipped; over-long lines likewise.
 - Exit codes: 0 shutdown/EOF, 2 usage, 3 bad init, 4 `main.js` failed to load, 5 out of memory,

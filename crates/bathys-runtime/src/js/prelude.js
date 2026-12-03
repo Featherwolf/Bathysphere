@@ -1254,6 +1254,10 @@
       hasInvokeHandler() {
         return invokeHandler !== null;
       },
+      /** Is the call waiting for its result (a `part` line names one, §5.5)? */
+      pending(id) {
+        return mhas(pendingCalls, id);
+      },
       emitLog,
     };
   };
