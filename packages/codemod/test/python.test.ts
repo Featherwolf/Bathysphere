@@ -21,10 +21,10 @@ class Plugin:
     async def set_setting(self, key, value):
         self.settings.setSetting(key, value)
 
-    async def add(self, left: int,
-                  right: int = 2) -> int:
+    async def scale(self, value: int,
+                    factor: int = 2) -> int:
         # a comment inside
-        return left + right
+        return value * factor
 
     async def news(self):
         return helper_fetch()
@@ -59,8 +59,8 @@ test("methods of class Plugin, their parameters and lifecycle methods", () => {
   const r = analyzePython(MAIN, false, MODULES);
   assert.equal(r.found, true);
   assert.equal(r.pluginClass, true);
-  assert.deepEqual(r.methods.map((m) => m.name), ["get_setting", "set_setting", "add", "news", "tdp", "restart", "sync_names"]);
-  assert.deepEqual(r.methods.find((m) => m.name === "add")?.params, ["left", "right"]);
+  assert.deepEqual(r.methods.map((m) => m.name), ["get_setting", "set_setting", "scale", "news", "tdp", "restart", "sync_names"]);
+  assert.deepEqual(r.methods.find((m) => m.name === "scale")?.params, ["value", "factor"]);
   assert.deepEqual(r.methods.find((m) => m.name === "sync_names")?.params, ["names", "kw"]);
   assert.equal(r.methods.find((m) => m.name === "sync_names")?.async, false);
   assert.deepEqual(r.lifecycle.map((l) => l.name), ["_main", "_unload"]);
@@ -72,8 +72,8 @@ test("methods of class Plugin, their parameters and lifecycle methods", () => {
 test("what each method does decides where it goes", () => {
   const r = analyzePython(MAIN, false, MODULES);
   const m = (n: string) => r.methods.find((x) => x.name === n)!;
-  assert.equal(m("add").destination, "plugin");
-  assert.deepEqual(m("add").tags, []);
+  assert.equal(m("scale").destination, "plugin");
+  assert.deepEqual(m("scale").tags, []);
   assert.ok(m("news").tags.includes("network"), "a helper function's network use counts");
   assert.equal(m("news").destination, "plugin");
   assert.ok(m("tdp").tags.includes("sysfs"), "a py_modules helper's sysfs write counts");

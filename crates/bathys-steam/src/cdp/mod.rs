@@ -3,8 +3,8 @@
 //!
 //! - [`flag`]: Steam's `.cef-enable-remote-debugging` flag file (status / enable / disable, with a
 //!   record of whether Bathysphere created it).
-//! - [`list_targets`] / [`TargetMatcher`]: the HTTP `/json` target list and the rule Decky Loader
-//!   uses to pick Steam's `SharedJSContext` target.
+//! - [`list_targets`] / [`TargetMatcher`]: the HTTP `/json` target list and the rule that picks
+//!   Steam's `SharedJSContext` target.
 //! - [`CdpSession`]: an async WebSocket client with `Runtime.evaluate` and event subscription.
 //!
 //! There is no injector here: hostd injects the shim itself on a [`CdpSession`] with `Runtime`
