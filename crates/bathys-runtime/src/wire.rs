@@ -50,6 +50,9 @@ pub struct Incoming<'a> {
     /// `invoke`: params.
     #[serde(borrow, default)]
     pub p: Option<&'a RawValue>,
+    /// `part` (Phase D): a piece of a result's JSON text.
+    #[serde(borrow, default)]
+    pub data: Option<Cow<'a, str>>,
     /// `init`: manifest (passed to the plugin untouched).
     #[serde(borrow, default)]
     pub manifest: Option<&'a RawValue>,

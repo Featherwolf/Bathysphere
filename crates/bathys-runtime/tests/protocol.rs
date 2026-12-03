@@ -160,6 +160,65 @@ fn results_out_of_order_and_unknown_codes() {
     h.shutdown();
 }
 
+/// Phase D (§5.5): a `backend.call` result over the inline rule comes as `part` lines whose data, joined in order, is
+/// the value's JSON text, then the result with `"v":null`. The parts of two calls may interleave; a part for no
+/// pending call is dropped; a result over 16 MiB fails with `EQUOTA` and what follows of it is dropped; the joined
+/// text keeps the nesting rule of the line it completes (`EINVAL`); an error result after parts is that error.
+#[test]
+fn part_lines_join_into_the_result() {
+    let mut h = harness(
+        r#"
+        t.start = () => {
+          globalThis.out = {};
+          for (const k of ["a", "b", "big", "over", "deep", "deeper", "err"])
+            __bathys.call("backend.call", { method: k }).then(
+              (v) => (out[k] = k === "big" ? v.length : k.startsWith("deep") ? "joined" : v),
+              (e) => (out[k] = e.code));
+          return null;
+        };
+        t.get = () => out;
+        "#,
+    );
+    let part = |h: &mut Host, id: u64, data: &str| h.send(&HostToRuntime::Part { id, data: data.to_owned() });
+    part(&mut h, 1, "\"before the call\"");
+    h.hold_unanswered = true;
+    assert_eq!(h.invoke_ok("start", json!({})), Value::Null);
+    h.sync();
+    let id: Vec<u64> = h.held.iter().map(|c| c.id).collect();
+    assert_eq!(id[0], 1, "the part sent before call 1 was made is dropped");
+    part(&mut h, id[0], r#"{"text":"é \"quo"#);
+    part(&mut h, id[1], "[1,");
+    part(&mut h, id[0], r#"ted\"","n":[1,2"#);
+    part(&mut h, id[1], "2]");
+    part(&mut h, id[0], "]}");
+    h.send(&HostToRuntime::result_ok(id[1], Value::Null));
+    h.send(&HostToRuntime::result_ok(id[0], Value::Null));
+    let big = format!("\"{}\"", "x".repeat(2 << 20));
+    for piece in big.as_bytes().chunks(768 << 10) {
+        part(&mut h, id[2], std::str::from_utf8(piece).unwrap());
+    }
+    h.send(&HostToRuntime::result_ok(id[2], Value::Null));
+    let piece = "x".repeat(768 << 10);
+    for _ in 0..=(16 << 20) / (768 << 10) {
+        part(&mut h, id[3], &piece);
+    }
+    h.send(&HostToRuntime::result_ok(id[3], Value::Null));
+    for (i, n) in [(4, 127), (5, 128)] {
+        part(&mut h, id[i], &("[".repeat(n) + &"]".repeat(n)));
+        h.send(&HostToRuntime::result_ok(id[i], Value::Null));
+    }
+    part(&mut h, id[6], "[1");
+    h.send(&HostToRuntime::result_err(id[6], ErrorCode::Eplugin, "ValueError: x"));
+    h.sync();
+    assert_eq!(
+        h.invoke_ok("get", json!({})),
+        json!({"a": {"text": "é \"quoted\"", "n": [1, 2]}, "b": [1, 2], "big": 2 << 20, "over": "EQUOTA", "deep": "joined",
+               "deeper": "EINVAL", "err": "EPLUGIN"})
+    );
+    assert!(h.problems().is_empty(), "{:?}", h.problems());
+    h.shutdown();
+}
+
 #[test]
 fn invoke_rejections_map_to_protocol_codes() {
     let mut h = harness(

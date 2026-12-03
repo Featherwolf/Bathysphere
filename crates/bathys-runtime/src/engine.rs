@@ -25,6 +25,7 @@
 //! cycle collection always runs before the heap limit is reached.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::Write;
 use std::rc::Rc;
@@ -33,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bathys_proto::manifest::Surface;
 use bathys_proto::rpc::{
     encode_line, json_nesting_depth, ErrorCode, RuntimeToHost, MAX_ACTIVE_TIMERS, MAX_JSON_DEPTH, MAX_LINE_BYTES,
-    MAX_MESSAGE_ID, MAX_TIMER_MS,
+    MAX_MESSAGE_ID, MAX_PARTS_BYTES, MAX_TIMER_MS,
 };
 use rquickjs::context::intrinsic;
 use rquickjs::promise::PromiseState;
@@ -270,6 +271,7 @@ struct Hooks {
     timer: Persistent<Function<'static>>,
     report_error: Persistent<Function<'static>>,
     has_invoke_handler: Persistent<Function<'static>>,
+    pending: Persistent<Function<'static>>,
 }
 
 struct Rejection {
@@ -295,6 +297,8 @@ pub struct Engine {
     ignore_rejection: Option<usize>,
     early_invokes: Vec<Vec<u8>>,
     early_invoke_bytes: usize,
+    /// The `part` lines received so far for each pending call, joined (§5.5).
+    parts: HashMap<u64, String>,
     /// Outcome of [`stack::arm`]: the recursion budget, or why it could not be set.
     pub stack_budget: Result<usize, String>,
 }
@@ -407,6 +411,7 @@ impl Engine {
                 ignore_rejection: None,
                 early_invokes: Vec::new(),
                 early_invoke_bytes: 0,
+                parts: HashMap::new(),
                 stack_budget,
             },
             compiled,
@@ -464,6 +469,7 @@ impl Engine {
                     timer: get("timer")?,
                     report_error: get("reportError")?,
                     has_invoke_handler: get("hasInvokeHandler")?,
+                    pending: get("pending")?,
                 };
 
                 // main.js: load, resolve (it has no imports: compiling refused them) and evaluate,
@@ -741,6 +747,7 @@ impl Engine {
         }
         match &*msg.t {
             "result" => self.on_result(&msg)?,
+            "part" => self.on_part(&msg)?,
             "invoke" if !ready => {
                 if self.early_invokes.len() < MAX_EARLY_INVOKES
                     && self.early_invoke_bytes + line.len() <= MAX_EARLY_INVOKE_BYTES
@@ -797,7 +804,7 @@ impl Engine {
         })
     }
 
-    fn on_result(&self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
+    fn on_result(&mut self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
         let Some(id) = msg.id else {
             self.log("error", "runtime: ignoring a result without id");
             return Ok(());
@@ -806,15 +813,23 @@ impl Engine {
             self.log("debug", &format!("runtime: ignoring a result for unknown call id {id}"));
             return Ok(());
         }
+        // After `part` lines the value is their joined text (§5.5), which keeps the nesting rule of this line.
+        let parts = self.parts.remove(&id);
+        if msg.ok == Some(true)
+            && parts.as_ref().is_some_and(|t| !wire::json_depth_ok(t.as_bytes(), MAX_JSON_DEPTH - 1))
+        {
+            let why = format!("the result's part lines nest more than {} arrays and objects", MAX_JSON_DEPTH - 1);
+            return self.reject_call(id, "EINVAL", &why);
+        }
         let Some(h) = &self.hooks else { return Ok(()) };
         self.ctx.with(|ctx| {
             let null = || Value::new_null(ctx.clone());
             let undefined = Value::new_undefined(ctx.clone());
             match msg.ok {
                 Some(true) => {
-                    let v = match msg.v {
+                    let v = match parts.as_deref().or(msg.v.map(|raw| raw.get())) {
                         None => null(),
-                        Some(raw) => match ctx.json_parse(raw.get()) {
+                        Some(text) => match ctx.json_parse(text) {
                             Ok(v) => v,
                             Err(_) => {
                                 let _ = ctx.catch();
@@ -841,6 +856,34 @@ impl Engine {
                 }
             }
         })
+    }
+
+    /// `part` (Phase D, §5.5): a piece of a pending call's result, joined in order until its `result`. A part for no
+    /// pending call is logged and dropped; a result over [`MAX_PARTS_BYTES`] fails its call with `EQUOTA`.
+    fn on_part(&mut self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
+        let (Some(id), Some(data)) = (msg.id.filter(|&id| id <= MAX_SAFE_ID), msg.data.as_deref()) else {
+            self.log("error", "runtime: ignoring a part without a valid id or data");
+            return Ok(());
+        };
+        if !self.is_pending(id)? {
+            self.log("debug", &format!("runtime: ignoring a part for unknown call id {id}"));
+            return Ok(());
+        }
+        let text = self.parts.entry(id).or_default();
+        if text.len() + data.len() > MAX_PARTS_BYTES {
+            self.parts.remove(&id);
+            return self.reject_call(id, "EQUOTA", &format!("the result is over {MAX_PARTS_BYTES} bytes"));
+        }
+        alloc::try_push_str(text, data).map_err(|e| {
+            LimitedAllocator::refuse_native(e.0);
+            Fatal::oom()
+        })
+    }
+
+    /// Is call `id` waiting for its result?
+    fn is_pending(&self, id: u64) -> Result<bool, Fatal> {
+        let Some(h) = &self.hooks else { return Ok(false) };
+        self.ctx.with(|ctx| h.pending.clone().restore(&ctx).map_err(internal)?.call((id as f64,)).map_err(internal))
     }
 
     fn on_invoke(&self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
