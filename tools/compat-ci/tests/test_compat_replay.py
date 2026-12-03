@@ -101,8 +101,7 @@ def test_cli_replay_dirs(tmp_path, fx_contract_path, capsys):
     assert main(["replay", "--steamui", build_path("w1-pretty"), build_path("v6-vite"), "--contract",
                  fx_contract_path, "--l3-dfl", DFL, "--json", str(js), "-q"]) == 0
     rep = json.loads(js.read_text())
-    assert rep["transitions"][0]["l3_lost"] == ["findClassModule((m) => m.HeaderLoaded && !m.Unrelated)",
-                                                "findClassModule((m) => m.TopCapsule)"]
+    assert rep["transitions"][0]["l3_lost"] == ["HeaderLoaded-Unrelated", "TopCapsule"]
     assert main(["replay", "--steamui", build_path("w1-pretty"), "--contract", fx_contract_path]) == 2
 
 
