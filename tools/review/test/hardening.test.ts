@@ -344,7 +344,7 @@ describe("manifest validation agrees with bathys-proto's fixtures", () => {
 describe("LLM stage policy", () => {
   class Fake implements LlmClient {
     constructor(private readonly docs: unknown[]) {}
-    async complete(_req: LlmRequest): Promise<LlmResponse> { return { stopReason: "end_turn", text: JSON.stringify(this.docs.shift()), model: "claude-opus-5-5", fallbackUsed: false }; }
+    async complete(_req: LlmRequest): Promise<LlmResponse> { return { stopReason: "end_turn", text: JSON.stringify(this.docs.shift()), model: "model-a", fallbackUsed: false }; }
   }
   const reviewDoc = (rec: ReviewOutput["verdict"]["recommendation"]): ReviewOutput => ({
     verdict: { recommendation: rec, summary: "s" }, behaviour: { what_it_does: "x", data_leaving_device: [], network_destinations: [] }, permissions: [],

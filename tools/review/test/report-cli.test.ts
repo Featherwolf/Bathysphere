@@ -103,9 +103,18 @@ describe("CLI", () => {
     const { next } = sampleDirs("se98bd0");
     for (const cmd of ["llm", "run"]) {
       const dir = tmpDir();
-      const a = io({});
+      const a = io({ BATHYS_REVIEW_MODEL: "model-a" });
       assert.equal(await main([cmd, next, "--out-dir", dir], a.io), 3);
       assert.match(a.err.join(""), /ANTHROPIC_API_KEY is not set/);
+    }
+  });
+
+  it("llm and run refuse to start without a model: there is no default", async () => {
+    const { next } = sampleDirs("se98bd0");
+    for (const cmd of ["llm", "run"]) {
+      const a = io({ ANTHROPIC_API_KEY: "k" }, () => ({ complete: async () => { throw new Error("must not be called"); } }));
+      assert.equal(await main([cmd, next, "--out-dir", tmpDir()], a.io), 2);
+      assert.match(a.err.join(""), /no model: pass --model or set BATHYS_REVIEW_MODEL/);
     }
   });
 
@@ -155,7 +164,7 @@ describe("CLI", () => {
     const client: LlmClient = { complete: async () => { throw new LlmError("auth", `invalid x-api-key ${key}`.replace(key, "[redacted]")); } };
     const dir = tmpDir();
     const out = path.join(dir, "llm.json");
-    const a = io({ ANTHROPIC_API_KEY: key }, (k) => { assert.equal(k, key); return client; });
+    const a = io({ ANTHROPIC_API_KEY: key, BATHYS_REVIEW_MODEL: "model-a" }, (k) => { assert.equal(k, key); return client; });
     assert.equal(await main(["llm", sampleDirs("se98bd0").next, "--out", out], a.io), 0);
     const r = JSON.parse(fs.readFileSync(out, "utf8"));
     assert.equal(r.review.status, "error");
