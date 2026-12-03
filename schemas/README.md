@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Bathysphere JSON Schemas
 
-JSON Schemas (draft 2020-12) for the Bathysphere wire formats and files of host API 1.1.0
-(`docs/spec/SPEC.md` v1.1, Phases A, B and H), plus shared test fixtures. They mirror the Rust
+JSON Schemas (draft 2020-12) for the Bathysphere wire formats and files of host API 1.2.0
+(`docs/spec/SPEC.md` v1.2, Phases A, B, D and H), plus shared test fixtures. They mirror the Rust
 validators in `crates/bathys-proto`, which are the reference implementation. `cargo test -p bathys-proto`
 checks that the Rust validators and these schemas give the same verdict on every fixture, and that a
 schema is never stricter than the Rust validator (a fuzzer mutates the fixtures and checks that every
@@ -14,7 +14,7 @@ Rust-only).
 | `manifest.schema.json` | §3.2, §3.3 | a plugin's `manifest.json` |
 | `ui-tree.schema.json` | §6 | a UI tree pushed by a plugin (root `panel`) |
 | `richtext-doc.schema.json` | §6.4 | the sanitised `doc` hostd delivers for a `richText` node (`bathysphere.richtext-doc/1`) |
-| `runtime-protocol.schema.json` | §5.2, §5.3 | one stdio line between host and runtime; `$defs/params/properties/<method>` per broker method |
+| `runtime-protocol.schema.json` | §5.2, §5.3, §5.5 | one stdio line between host and runtime, or host and a native backend (`$defs/hostToBackend`, `$defs/backendToHost`); `$defs/params/properties/<method>` per broker method |
 | `hostd-api.schema.json` | §8.2 | one hostd WebSocket message: `$defs/request`, `$defs/response`, `$defs/push` |
 | `shim-protocol.schema.json` | §7.1 | a shim → hostd binding payload (`$defs/message`) and a host push (`$defs/push`) |
 | `catalog.schema.json` | §9.1 | `catalog.json`; `$defs/revocations`, `$defs/targetCustom` |
@@ -41,15 +41,17 @@ same Unicode tables as bathys-proto (`gen/unicode_ranges.py`, Unicode 15.1).
 ## Generators
 
 ```
-schemas/gen/proto-tables.json   bathys-proto's tables (names, enums, limits, the UI prop table), written by
+schemas/gen/proto-tables.json   bathys-proto's tables (names, enums, limits, the UI prop table, the consent
+                                catalogue), written by
                                 BATHYS_WRITE_TABLES=1 cargo test -p bathys-proto --test tables
+                                (which also writes docs/consent-faq.md from the consent catalogue, §4.1)
 schemas/gen/gen_schemas.py      the *.schema.json files; reads proto-tables.json and the shapes of the
                                 SPEC.md §5.3 and §8.2 code blocks
 schemas/gen/gen_fixtures.py     manifests, ui-trees, richtext, launch-options, instructions and doctor fixtures
 schemas/gen/gen_unicode_rs.py   crates/bathys-proto/src/unicode_tables.rs
 ```
 
-`cargo test -p bathys-proto --test tables` fails when `proto-tables.json` is stale, and the schema
+`cargo test -p bathys-proto --test tables` fails when `proto-tables.json` or `docs/consent-faq.md` is stale, and the schema
 generator asserts that the SPEC.md method and op lists equal the Rust tables, so neither can drift.
 
 ## Fixtures

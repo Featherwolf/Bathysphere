@@ -18,7 +18,7 @@ describe("the wasm validator on schemas/fixtures/manifests", () => {
       const text = readFileSync(join(MANIFESTS, "valid", f), "utf8");
       const r = protoValidateManifest(text);
       assert.equal(r.ok, true, JSON.stringify(r.issues));
-      assert.equal(r.hostApiVersion, "1.1.0");
+      assert.equal(r.hostApiVersion, "1.2.0");
       // bathys-proto's layers and robustness agree with the SDK's own computation.
       const m = JSON.parse(text);
       const sdkLayers = declaredLayers(m) as unknown as Record<string, boolean>;
@@ -53,7 +53,7 @@ describe("the wasm validator on schemas/fixtures/manifests", () => {
 describe("the wasm validator's other operations", () => {
   test("tables: every SDK permission and event, broker methods with permissions and layers", () => {
     const t = protoTables();
-    assert.equal(t.hostApiVersion, "1.1.0");
+    assert.equal(t.hostApiVersion, "1.2.0");
     assert.deepEqual(new Set(t.permissions.map((p) => p.name)), new Set(PERMISSIONS));
     assert.deepEqual(new Set(t.events.map((e) => e.name)), new Set(EVENT_NAMES));
     const m = new Map(t.methods.map((x) => [x.name, x]));

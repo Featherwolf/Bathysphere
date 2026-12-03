@@ -13,6 +13,9 @@ export const METHOD_IMPLS: Readonly<Record<string, MethodImpl>> = {
   ...steamMethods,
   ...systemMethods,
   ...uiMethods,
+  // Phase D: the fake host runs no Python backend (§5.5) and no root action (§12).
+  "backend.call": (_p, ctx) => ctx.fail("EPERM", "`backend.call` needs manifest `backend`, and the fake host runs no backend"),
+  "actions.run": (_p, ctx) => ctx.fail("EPERM", "`actions.run` needs a declared action, and the fake host runs none"),
 };
 
 export { Broker, type CallRecord, type DialogRequest, type HostServices, type MethodContext, type MethodImpl } from "./broker.js";

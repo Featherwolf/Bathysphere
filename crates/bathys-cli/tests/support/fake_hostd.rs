@@ -235,9 +235,9 @@ impl State {
             icon: None,
             update,
             replaces_source,
-            hardware_lines: BTreeMap::new(),
+            ..ConsentContext::default()
         };
-        let r = ConsentRequest::new(&man, ctx, &MediaGroups::builtin());
+        let r = ConsentRequest::new(&man, ctx, &MediaGroups::builtin()).map_err(|e| (ErrorCode::Einval, e))?;
         let mut v = serde_json::to_value(&r).unwrap();
         for (ptr, val) in std::mem::take(&mut self.tamper) {
             *v.pointer_mut(&ptr).unwrap_or_else(|| panic!("tamper pointer {ptr}")) = val;

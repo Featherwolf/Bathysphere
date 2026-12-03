@@ -127,6 +127,7 @@ describe("render", () => {
         },
       },
       quickAccessTabs: { qam: () => ui.panel({}, ui.column({ gap: 1 }, ui.toggle({ label: "On", value: true, onChange: () => {} }))) },
+      routes: { big: (ctx) => ui.panel({ title: `Big ${ctx.appid}` }) },
     });
 
     const t1 = await fake.ok("render", panel("panel", "main", { appid: 570 }, 7));
@@ -152,11 +153,12 @@ describe("render", () => {
     assert.equal(t3.type, "panel");
     assert.equal(t3.children[0].type, "column");
     assert.match(t3.children[0].children[0].onChange, /^h:\d+$/);
+    assert.deepEqual(await fake.ok("render", panel("route", "big", { appid: 570 })), { type: "panel", title: "Big 570" });
 
     const open = currentPlugin()!.openSurfaces();
     assert.deepEqual(
       open.map((s) => `${s.surface}/${s.id}`).sort(),
-      ["gamePageSection/notes", "panel/main", "quickAccessTab/qam"],
+      ["gamePageSection/notes", "panel/main", "quickAccessTab/qam", "route/big"],
     );
     assert.deepEqual(open.find((s) => s.id === "notes")!.ctx, game);
     assert.equal(open.find((s) => s.id === "main")!.inst, 7);
@@ -771,6 +773,7 @@ describe("dispatcher robustness and definePlugin", () => {
     new FakeBathys().install();
     assert.throws(() => definePlugin(null as any), TypeError);
     assert.throws(() => definePlugin({ panels: { main: "nope" as any } }), /panels\["main"\] must be a function/);
+    assert.throws(() => definePlugin({ routes: { big: "nope" as any } }), /routes\["big"\] must be a function/);
     assert.throws(() => definePlugin({ activate: 1 as any }), TypeError);
     assert.throws(() => definePlugin({ autoRefresh: "yes" as any }), TypeError);
     definePlugin({});
@@ -810,12 +813,14 @@ describe("dispatcher robustness and definePlugin", () => {
         panels: [{ id: "main", title: "Main" }],
         commands: [{ id: "toggle", title: "Toggle" }],
         libraryContextMenu: [{ id: "open", label: "Open" }],
+        routes: [{ id: "big", title: "Big", path: "/big" }],
       },
     }).install();
     definePlugin({ panels: { main: () => ui.panel({}), extra: () => ui.panel({}) }, menus: { open: () => {} } });
     const warnings = fake.logs.filter((l) => l.level === "warn").map((l) => l.text);
-    assert.equal(warnings.length, 2, warnings.join("\n"));
+    assert.equal(warnings.length, 3, warnings.join("\n"));
     assert.ok(warnings.some((w) => w.includes('"toggle"')));
+    assert.ok(warnings.some((w) => w.includes('contributes.routes declares "big"')));
     assert.ok(warnings.some((w) => w.includes('"extra"')));
   });
 });

@@ -174,6 +174,13 @@ export interface ConsentRequest {
   systemRead: string[];
   hardware: { permission: string; lines: string[] }[];
   instructions: { id: string; title: string; admin: boolean; runsCode: boolean }[];
+  backend: boolean;
+  programs: string[];
+  actions: { id: string; title: string; type: string; description: string }[];
+  steamWrites: { method: string; reason: string; background: boolean }[];
+  routes: { id: string; title: string }[];
+  upstream?: { repo: string; commit: string; checked: boolean };
+  lines: { id: string; values: Record<string, string | string[]> }[];
   update?: { from: string; addedPermissions: string[]; changed: string[] };
   replacesSource: boolean;
 }

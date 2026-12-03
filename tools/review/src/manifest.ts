@@ -28,6 +28,7 @@ import {
   urlProblem, urlsInCommand,
 } from "./instructions.js";
 import { analyzeValues, VALUES_SIZE_LIMIT } from "./rust-regex.js";
+import { isReadName, neverCallable } from "./callable.js";
 import { findProtoWasm, protoText, protoValidate } from "./proto-wasm.js";
 import { CREDENTIAL_PROMPT_RE, LOGIN_PROMPT_RE, LURE_RE } from "./text-scan.js";
 import type { InstructionSummary, ManifestSummary, NetworkEntry, RawFinding, Severity } from "./types.js";
@@ -82,7 +83,7 @@ export interface ValidateOptions {
 export const TOP_KEYS = new Set([
   "$schema", "manifestVersion", "id", "name", "version", "description", "authors", "license", "source", "api", "main", "icon",
   "categories", "contributes", "permissions", "network", "media", "events", "launchOptions", "homeRead", "envRead", "userUnits",
-  "systemRead", "settings", "tier",
+  "systemRead", "backend", "programs", "actions", "steamWrites", "upstream", "settings", "tier",
 ]);
 const CONTRIB_KINDS = new Set([...Object.keys(CONTRIBUTION_LAYER), "background"]);
 const ID_RE = /^[a-z0-9]+(\.[a-z0-9-]+){2,}$/;
@@ -93,6 +94,7 @@ const CATEGORY_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const CONTRIB_FIELDS: Readonly<Record<string, readonly string[]>> = {
   panels: ["id", "title", "icon"], gamePageSections: ["id", "title"], quickAccessTabs: ["id", "title", "icon"],
   libraryContextMenu: ["id", "label"], commands: ["id", "title"], looks: ["id", "title", "lut"], instructions: ["id", "title", "admin", "steps"],
+  routes: ["id", "title", "path"],
 };
 const CONTRIB_MAX: Readonly<Record<string, number>> = { instructions: 24 };
 const SETTING_FIELDS: Record<string, string[]> = {
@@ -296,6 +298,12 @@ export function userUnitProblem(u: string): string | null {
 }
 
 const isLaunchArg = (s: string) => /^-[A-Za-z0-9_.=-]{1,32}$/.test(s);
+
+/** bathys-proto `is_route_path`: `^/[A-Za-z0-9/:._-]{1,127}$`, no `.` or `..` segment, a first segment neither `:name` nor `bathysphere`. */
+export function isRoutePath(s: unknown): boolean {
+  const segs = typeof s === "string" && /^\/[A-Za-z0-9/:._-]{1,127}$/.test(s) ? s.slice(1).split("/") : null;
+  return !!segs && !segs[0]!.startsWith(":") && segs[0] !== "bathysphere" && !segs.some((x) => x === "." || x === "..");
+}
 
 // ---- reserved names (bathys-proto rules.rs nfkc_casefold / is_reserved_name)
 const DEFAULT_IGNORABLE: [number, number][] = [
@@ -898,6 +906,62 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     if (ENV_IDENTIFYING.has(n)) add(hasPerm("network") ? "medium" : "low", "manifest.env-read-identifying", `/envRead/${idx("envRead", n)}`, `envRead ${n} identifies the user or the device${hasPerm("network") ? ", and the plugin can contact servers" : ""}`, n);
   }
 
+  // Phase D (§3.2, parse.rs): backend, programs, actions (their shape; hostd checks their types),
+  // steamWrites and upstream. `contributes.routes` is with the contributions.
+  const list = (field: string, max: number, each: (v: unknown, ip: string, i: number) => void) => {
+    const v = m[field];
+    if (v === undefined) return;
+    if (!Array.isArray(v)) return add("high", `manifest.${field}`, `/${field}`, `${field} must be an array`);
+    if (v.length > max) add("high", `manifest.${field}`, `/${field}`, `at most ${max} ${field} (got ${v.length})`);
+    v.forEach((x, i) => each(x, `/${field}/${i}`, i));
+  };
+  const dup = (field: string, i: number, key: string | null, s: unknown) =>
+    (m[field] as unknown[]).slice(0, i).some((x) => (key === null ? x : isObj(x) ? x[key] : undefined) === s);
+  if (m.backend !== undefined) {
+    const why = pathProblem(m.backend) ?? (String(m.backend).endsWith(".py") ? null : "must be a .py file");
+    if (why) add("high", "manifest.path", "/backend", `backend ${why}`, String(m.backend));
+    else if (!files.has(m.backend as string)) add("high", "manifest.path-missing", "/backend", `backend "${String(m.backend)}" does not exist in the package`, String(m.backend));
+  }
+  list("programs", 16, (p, ip, i) => {
+    const rel = typeof p === "string" ? p.replace(/^\/usr\//, "") : "";
+    if (typeof p !== "string" || Buffer.byteLength(p) > 256 || !rel.startsWith("bin/") || pathProblem(rel)) add("high", "manifest.programs", ip, "must be a program under /usr/bin/ or the package's bin/", String(p));
+    else if (dup("programs", i, null, p)) add("high", "manifest.programs", ip, `program "${p}" listed twice`, p);
+    else if (!p.startsWith("/") && !files.has(p)) add("high", "manifest.path-missing", ip, `program "${p}" does not exist in the package`, p);
+  });
+  if (Array.isArray(m.programs) && m.programs.length && m.backend === undefined) add("high", "manifest.programs", "/programs", "programs requires backend");
+  list("actions", 16, (a, ip, i) => {
+    if (!isObj(a)) return add("high", "manifest.actions", ip, "actions entries must be objects");
+    for (const f of Object.keys(a)) if (!["id", "title", "type", "params"].includes(f)) add("high", "manifest.actions", `${ip}/${escPtr(f)}`, `actions: unknown field "${f}"`, f);
+    if (typeof a.id !== "string" || !CONTRIB_ID_RE.test(a.id)) add("high", "manifest.actions", `${ip}/id`, `actions: id ${JSON.stringify(a.id)} must match ^[a-z0-9][a-z0-9-]{0,47}$`, String(a.id));
+    else if (dup("actions", i, "id", a.id)) add("high", "manifest.actions", `${ip}/id`, `actions: duplicate id "${a.id}"`, a.id);
+    const titleWhy = textProblem(a.title, 1, 64);
+    if (titleWhy) add("high", "manifest.actions", `${ip}/title`, `actions[${i}] title ${a.title === undefined ? "is required" : titleWhy}`);
+    if (typeof a.type !== "string" || !/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(a.type)) add("high", "manifest.actions", `${ip}/type`, `actions[${i}] type must be an action type id like time.ntp-on`, String(a.type));
+    if (!isObj(a.params)) add("high", "manifest.actions", `${ip}/params`, `actions[${i}] params must be an object of strings and numbers`);
+    else for (const [k, v] of Object.entries(a.params)) if (typeof v !== "string" && typeof v !== "number") add("high", "manifest.actions", `${ip}/params/${escPtr(k)}`, `actions[${i}] params.${k} must be a string or a number (got ${jsonType(v)})`);
+  });
+  list("steamWrites", 32, (w, ip, i) => {
+    if (!isObj(w)) return add("high", "manifest.steamWrites", ip, "steamWrites entries must be objects");
+    for (const f of Object.keys(w)) if (f !== "method" && f !== "background") add("high", "manifest.steamWrites", `${ip}/${escPtr(f)}`, `steamWrites: unknown field "${f}"`, f);
+    if (w.background !== undefined && typeof w.background !== "boolean") add("high", "manifest.steamWrites", `${ip}/background`, "background must be a boolean");
+    const s = w.method, name = typeof s === "string" ? s.slice(s.indexOf(".") + 1) : "";
+    const why = typeof s !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(s) ? "must be a Namespace.Method name"
+      : isReadName(name) || name.startsWith("Register") ? `"${s}" is a read or a registration, not a write (§7.2)`
+      : neverCallable(s)?.severity === "high" ? `"${s}" is on the §7.2 never-list: ${neverCallable(s)!.why}`
+      : dup("steamWrites", i, "method", s) ? `method "${s}" listed twice` : null;
+    if (why) add("high", "manifest.steamWrites", `${ip}/method`, `steamWrites[${i}] method ${why}`, String(s));
+  });
+  if (Array.isArray(m.steamWrites) && m.steamWrites.length && !hasPerm("steam.shim")) add("high", "manifest.steamWrites", "/steamWrites", 'steamWrites requires the "steam.shim" permission');
+  if (m.upstream !== undefined) {
+    const u = m.upstream;
+    if (!isObj(u)) add("high", "manifest.upstream", "/upstream", "upstream must be an object {repo, commit}");
+    else {
+      for (const f of Object.keys(u)) if (f !== "repo" && f !== "commit") add("high", "manifest.upstream", `/upstream/${escPtr(f)}`, `upstream: unknown field "${f}"`, f);
+      if (!isHttpsUrl(u.repo)) add("high", "manifest.upstream", "/upstream/repo", "upstream.repo must be an https:// URL of at most 512 characters", String(u.repo));
+      if (typeof u.commit !== "string" || !/^[0-9a-f]{40}$/.test(u.commit)) add("high", "manifest.upstream", "/upstream/commit", "upstream.commit must be 40 lowercase hex characters", String(u.commit));
+    }
+  }
+
   // contributes
   const contributes: Record<string, string[]> = {};
   const instructions: InstructionSummary[] = [];
@@ -943,6 +1007,10 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
           else if (!files.has(item[pk] as string)) add("high", "manifest.path-missing", `${ip}/${pk}`, `contributes.${kind}["${String(id)}"].${pk} "${String(item[pk])}" does not exist`, String(item[pk]));
         }
         if (kind === "looks" && item.lut === undefined) add("high", "manifest.path", ip, `looks["${String(id)}"] needs "lut"`);
+        if (kind !== "routes") return;
+        const why = !isRoutePath(item.path) ? "must match ^/[A-Za-z0-9/:._-]{1,127}$ without . or .. segments, and start with neither a parameter nor /bathysphere"
+          : val.slice(0, k).some((x) => isObj(x) && x.path === item.path) ? "is used twice" : null;
+        if (why) add("high", "manifest.route-path", `${ip}/path`, `contributes.routes["${String(id)}"].path ${why}`, String(item.path));
       });
       contributes[kind] = ids;
     }
@@ -978,6 +1046,13 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   if (isObj(c) && c.instructions !== undefined) v11Fields.push("contributes.instructions");
   if (v11Fields.length && typeof m.api === "string" && parseRange(m.api) && satisfies("1.0.0", m.api)) {
     add("low", "manifest.api-floor", "/api", `uses v1.1 fields (${v11Fields.join(", ")}) but api "${m.api}" also admits 1.0 hosts, which refuse them; declare api ^1.1 (§3.2)`, m.api);
+  }
+  // Phase D fields need `api` `^1.2` (§3.2): a range that includes host API 1.1.0 is refused at each of them,
+  // once it includes the host API (bathys-proto checks only such a range).
+  if (typeof m.api === "string" && satisfies(HOST_API_VERSION, m.api) && satisfies("1.1.0", m.api)) {
+    const phaseD = ["backend", "programs", "actions", "steamWrites", "upstream"].filter((f) => m[f] !== undefined).map((f) => `/${f}`);
+    if (isObj(c) && c.routes !== undefined) phaseD.push("/contributes/routes");
+    for (const p of phaseD) add("high", "manifest.phase-d-api", p, `Phase D fields need an api range without host API 1.1.0, such as ^1.2 (api is "${m.api}")`, m.api);
   }
 
   // JSON Schema (when the repository ships one)

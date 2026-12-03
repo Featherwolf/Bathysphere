@@ -69,6 +69,7 @@ fn surface_label(k: SurfaceKind) -> &'static str {
         SurfaceKind::Panel => "Panel",
         SurfaceKind::GamePageSection => "Game page",
         SurfaceKind::QuickAccessTab => "Quick Access tab",
+        SurfaceKind::Route => "Page in Steam",
     }
 }
 

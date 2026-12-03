@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # bathys-review: catalog review pipeline
 
-`@bathysphere/review` reviews a plugin package (SPEC v1.1 with Phase H, §3: manifest v1, `.bpk` = gzip tar
+`@bathysphere/review` reviews a plugin package (SPEC v1.2 with Phase H, §3: manifest v1, `.bpk` = gzip tar
 with `manifest.json`, `main.js`, `assets/`, `i18n/`) for the one human approver of the catalog (SPEC §9.3).
 It is the productionized Prototype B pipeline: a deterministic stage, an LLM review with a refuter
 pass, and a single Markdown report. It never runs submission code.
@@ -20,8 +20,9 @@ or the `bathys-review` bin. `bathys-review --help` lists every option. Exit code
 
 ## What SPEC version it checks
 
-The checker follows SPEC v1.1 and Phase H (§11): 27 permissions (§3.3), 86 broker methods (§5.3), the
-v1.1 manifest fields and the Phase A/B UI nodes (§6.2). Every table lives once in `src/spec.ts` (methods
+The checker follows SPEC v1.2 (host API 1.2.0) with Phase H (§11): 27 permissions (§3.3), 89 broker methods
+(§5.3), the v1.1 and Phase D manifest fields (`backend`, `programs`, `actions` by shape, `steamWrites`,
+`upstream`, `contributes.routes`) and the Phase A/B UI nodes (§6.2). Every table lives once in `src/spec.ts` (methods
 with their permission, permissions with their layer, events, activation windows, UI node types, launch
 variables, media groups, package limits, asset types, robustness labels); the other tables are derived from
 those lists. `test/spec-tables.test.ts` compares them with `schemas/gen/proto-tables.json` and with the Rust

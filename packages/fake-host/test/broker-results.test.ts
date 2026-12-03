@@ -211,6 +211,9 @@ for (const mode of MODES) {
           "system.socBalance.set EINVAL",
           "clipboard.write EPERM",
           "ui.openUrl EPERM",
+          // The sample has no manifest `backend` and declares no action (§3.3).
+          "backend.call EPERM",
+          "actions.run EPERM",
         ],
       );
     });

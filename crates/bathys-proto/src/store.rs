@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::layers::{LayerSet, Robustness};
-use crate::manifest::{Manifest, Permission, PluginId};
+use crate::manifest::{ActionDecl, Manifest, Permission, PluginId, Upstream};
 
 /// TUF target name of the catalog index.
 pub const CATALOG_TARGET: &str = "index/catalog.json";
@@ -120,6 +120,18 @@ pub struct CatalogVersion {
     /// The manifest's `media`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<CatalogMedia>,
+    /// The manifest has a `backend` (Phase D).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backend: bool,
+    /// The manifest's `programs` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    /// The manifest's `actions` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ActionDecl>,
+    /// The manifest's `upstream` (Phase D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
 }
 
 /// The manifest's `media` as the catalog shows it (§9.1).
@@ -585,6 +597,18 @@ pub struct TargetCustom {
     pub robustness: Robustness,
     /// Declared layers.
     pub layers: LayerSet,
+    /// The manifest has a `backend` (Phase D).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backend: bool,
+    /// The manifest's `programs` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    /// The manifest's `actions` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ActionDecl>,
+    /// The manifest's `upstream` (Phase D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
     /// Git commit the package was built from (40 or 64 lowercase hex).
     pub source_commit: String,
     /// Review record.
@@ -615,6 +639,10 @@ impl TargetCustom {
             network: flat_network(m),
             robustness: m.robustness(),
             layers: m.declared_layers(),
+            backend: m.backend.is_some(),
+            programs: m.programs.clone(),
+            actions: m.actions.clone(),
+            upstream: m.upstream.clone(),
             source_commit: source_commit.into(),
             review,
             rollout,
@@ -652,8 +680,9 @@ impl TargetCustom {
     }
 
     /// §9.2: the package manifest's id and version must match this metadata. The other fields
-    /// the store shows before download (api, permissions, network, robustness, layers) must match
-    /// too, so a consent prompt never shows less than the package asks for.
+    /// the store shows before download (api, permissions, network, robustness, layers, and Phase
+    /// D's backend, programs, actions and upstream) must match too, so a consent prompt never shows
+    /// less than the package asks for.
     pub fn verify_manifest(&self, m: &Manifest) -> Result<(), StoreError> {
         fn same_set<T: Ord + Clone>(a: &[T], b: &[T]) -> bool {
             let mut a = a.to_vec();
@@ -683,6 +712,18 @@ impl TargetCustom {
         if self.robustness != m.robustness() {
             return Err(StoreError::Mismatch { field: "robustness" });
         }
+        if self.backend != m.backend.is_some() {
+            return Err(StoreError::Mismatch { field: "backend" });
+        }
+        if !same_set(&self.programs, &m.programs) {
+            return Err(StoreError::Mismatch { field: "programs" });
+        }
+        if self.actions != m.actions {
+            return Err(StoreError::Mismatch { field: "actions" });
+        }
+        if self.upstream != m.upstream {
+            return Err(StoreError::Mismatch { field: "upstream" });
+        }
         Ok(())
     }
 
@@ -700,6 +741,10 @@ impl TargetCustom {
             permissions: self.permissions.clone(),
             network: self.network.clone(),
             media: None,
+            backend: self.backend,
+            programs: self.programs.clone(),
+            actions: self.actions.clone(),
+            upstream: self.upstream.clone(),
         }
     }
 

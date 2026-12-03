@@ -12,8 +12,9 @@
 //! 2. `caps::authorize` (unknown method `EINVAL`, permission or layer `EPERM`);
 //! 3. `rpc::broker::normalize_params` (strict params, `EINVAL`/`EQUOTA`);
 //! 4. for `caps::ACTIVATION_WINDOWS` methods, their own pre-checks (`clipboard.write`
-//!    lockout, `ui.openUrl` open surface), then the user activation is peeked, not consumed
-//!    (`EPERM`; such a refusal counts towards no rate limit);
+//!    lockout, `ui.openUrl` open surface; a `ui.navigate` path that opens nothing is answered
+//!    `{}`), then the user activation is peeked, not consumed (`EPERM`; such a refusal counts
+//!    towards no rate limit);
 //! 5. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
 //!    `caps::IN_FLIGHT_LIMITS`, counted (`ERATE`; `ui.refresh` per surface instance); a call
 //!    refused here keeps its activation;
@@ -420,6 +421,11 @@ impl CoreBroker {
             )
         };
         if let Some(window) = window {
+            // §5.6: a `ui.navigate` path that opens nothing is answered here. None opens yet: no
+            // route can exist (Phase D is refused) and hostd has no reviewed list of Steam pages yet.
+            if method == "ui.navigate" {
+                return Ok(serde_json::json!({}));
+            }
             self.before_activation(call, method)?;
             if !self.sh.limits.has_activation(plugin, method, window) {
                 return Err(no_activation(window));
@@ -465,6 +471,9 @@ impl CoreBroker {
             ("toasts", _) => toasts::handle(sh, call, method, p).await,
             ("clipboard", _) => clipboard::handle(sh, call, method, p).await,
             ("ui", _) => ui::handle(sh, call, method, p).await,
+            // Phase D (§3.3): no package with a `backend` or `actions` is admitted yet.
+            (_, "backend.call") => Err(rpc_err(ErrorCode::Eperm, "`backend.call` needs manifest `backend`")),
+            (_, "actions.run") => Err(rpc_err(ErrorCode::Eperm, "`actions.run` needs a declared action")),
             _ => Err(rpc_err(ErrorCode::Einval, format!("unknown method `{method}`"))),
         }
     }
@@ -613,6 +622,35 @@ mod tests {
         let e = b.call(&call, "steam.apps.launch", &launch).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Erate, "1 per 30 s");
         assert!(sh.limits.has_activation(&call.plugin.id, "steam.apps.launch", 5000), "kept after ERATE");
+    }
+
+    /// Phase D methods for a package without Phase D fields (the only kind hostd admits yet):
+    /// after their params, `backend.call` and `actions.run` are `EPERM` (§3.3), and every
+    /// `ui.navigate` path opens nothing, so it is `{}` and keeps the user's action (§5.3 step 4).
+    #[tokio::test(start_paused = true)]
+    async fn phase_d_methods_without_phase_d_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = testing::ctx(d.path());
+        let sh = Shared::new(ctx.clone(), BrokerConfig::fake(ctx.paths()));
+        let b = CoreBroker { sh: sh.clone(), listener: Mutex::new(None) };
+        let call = testing::call_ctx(M, &[]);
+        for (m, p, code) in [
+            ("backend.call", json!({"method": "go", "args": [], "kwargs": {}}), ErrorCode::Einval),
+            ("backend.call", json!({"method": "go", "args": [null]}), ErrorCode::Eperm),
+            ("actions.run", json!({"id": "Ntp"}), ErrorCode::Einval),
+            ("actions.run", json!({"id": "ntp-on"}), ErrorCode::Eperm),
+            ("ui.navigate", json!({"path": 1}), ErrorCode::Einval),
+        ] {
+            assert_eq!(b.call(&call, m, &p).await.unwrap_err().code, code, "{m} {p}");
+        }
+        b.record_activation(
+            &call.plugin.id,
+            UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() },
+        );
+        for path in ["/library/app/570", "/bathysphere/io.example.dispatch.test/main", "/notes/570", ""] {
+            assert_eq!(b.call(&call, "ui.navigate", &json!({ "path": path })).await.unwrap(), json!({}), "{path}");
+        }
+        assert!(sh.limits.has_activation(&call.plugin.id, "ui.navigate", 2000), "nothing opened, nothing spent");
     }
 
     #[tokio::test]

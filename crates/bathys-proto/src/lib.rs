@@ -11,12 +11,13 @@
 //! | [`manifest`] | §3.2, §3.3 | `manifest.json` v1 types, full validation with field paths, permissions |
 //! | [`layers`] | §0, §3.3, §3.4 | layers L0–L3, robustness labels, surface status |
 //! | [`caps`] | §3.3, §5.2, §5.3 | broker method → permission and layer, rate limits, events |
-//! | [`rpc`] | §5.2, §5.3 | runtime stdio protocol messages, error codes, line codec, broker params and results |
+//! | [`rpc`] | §5.2, §5.3, §5.5 | runtime and backend stdio messages, error codes, line codec, broker params and results |
 //! | [`launch_options`] | §3.2, §5.3 | the launch-options parser and rewriter hostd uses |
 //! | [`ui`] | §6 | UI tree validation (authored and delivered), rich text, typed [`ui::Node`] trees |
 //! | [`callable`] | §7, §7.2 | the plugin-callable allowlist, the L2 contract, `steam.call`/`steam.store.get` checks |
 //! | [`shim`] | §7.1 | the shim's CDP transport: target matching, shim ops and host pushes |
 //! | [`api`] | §8 | hostd WebSocket API: requests, responses, pushes, typed op params/results, settings |
+//! | [`consent`] | §4.1 | the consent catalogue (`consent-lines.json`) and prompt lines |
 //! | [`store`] | §9.1, §9.2 | catalog index, revocations, TUF target custom metadata, staged rollout |
 //! | [`hardware`] | §4, §11 | Phase H knobs, owners, permissions, confirms, `hardware.changed` reasons |
 //! | [`doctor`] | §10, §10.1 | tester checklist, doctor report, `doctor.*` shapes |
@@ -33,6 +34,7 @@ pub mod api;
 pub mod callable;
 pub mod caps;
 mod confusable_tables;
+pub mod consent;
 pub mod doctor;
 pub mod hardware;
 pub mod launch_options;
@@ -53,10 +55,10 @@ pub use paths::Paths;
 pub use rpc::{ErrorCode, HostToRuntime, RuntimeToHost};
 
 /// Version of the host API that plugins target with the manifest's `api` range (§3.2).
-pub const HOST_API_VERSION: semver::Version = semver::Version::new(1, 1, 0);
+pub const HOST_API_VERSION: semver::Version = semver::Version::new(1, 2, 0);
 
 /// [`HOST_API_VERSION`] as a string, as sent in `init.api` (§5.2) and `hello` results (§8.2).
-pub const HOST_API_VERSION_STR: &str = "1.1.0";
+pub const HOST_API_VERSION_STR: &str = "1.2.0";
 
 #[cfg(test)]
 mod tests {
@@ -70,7 +72,7 @@ mod tests {
     #[test]
     fn spec_names_this_version() {
         let spec = include_str!("../../../docs/spec/SPEC.md");
-        assert!(spec.starts_with("# Bathysphere build specification v1.1"));
+        assert!(spec.starts_with("# Bathysphere build specification v1.2"));
         assert!(spec.contains(&format!("host API `{HOST_API_VERSION_STR}`")));
         assert!(spec.contains(&format!("\"api\":\"{HOST_API_VERSION_STR}\"")));
     }

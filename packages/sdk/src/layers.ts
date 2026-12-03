@@ -47,7 +47,7 @@ function nonEmpty(v: unknown): boolean {
 /**
  * Layers a plugin declares (§3.3): the base layer of each requested permission, plus the layers
  * its contributions imply (`panels`, `commands`, `settings`, `instructions` → L1; `looks` → L0;
- * `quickAccessTabs`, `gamePageSections`, `libraryContextMenu` → L3), plus L2 when `events` lists
+ * `quickAccessTabs`, `gamePageSections`, `libraryContextMenu`, `routes` → L3), plus L2 when `events` lists
  * `gamePage.opened` and whenever L3 is declared (the L3 points need the shim).
  */
 export function declaredLayers(manifest: Manifest): Layers {
@@ -61,7 +61,7 @@ export function declaredLayers(manifest: Manifest): Layers {
   const c = isRecord(manifest.contributes) ? manifest.contributes : {};
   if (nonEmpty(c.panels) || nonEmpty(c.commands) || nonEmpty(manifest.settings) || nonEmpty(c.instructions)) out.l1 = true;
   if (nonEmpty(c.looks)) out.l0 = true;
-  if (nonEmpty(c.quickAccessTabs) || nonEmpty(c.gamePageSections) || nonEmpty(c.libraryContextMenu)) out.l3 = true;
+  if (nonEmpty(c.quickAccessTabs) || nonEmpty(c.gamePageSections) || nonEmpty(c.libraryContextMenu) || nonEmpty(c.routes)) out.l3 = true;
   if (Array.isArray(manifest.events) && manifest.events.includes("gamePage.opened")) out.l2 = true;
   if (out.l3) out.l2 = true;
   return out;

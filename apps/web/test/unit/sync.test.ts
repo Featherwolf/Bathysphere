@@ -36,7 +36,7 @@ describe("access table matches bathys-proto", () => {
   test("every §8.2 op, in order", () => {
     const list = API_RS.slice(API_RS.indexOf("pub const SPEC_OPS"), API_RS.indexOf("];", API_RS.indexOf("pub const SPEC_OPS")));
     const specOps = [...list.matchAll(/\b([A-Z_]+),/g)].map((m) => names.get(m[1]!)!);
-    assert.equal(specOps.length, 45);
+    assert.equal(specOps.length, 47);
     assert.deepEqual(Object.keys(OP_ACCESS), specOps);
     // And the §8.2 code block of SPEC.md names the same ops.
     const s82 = SPEC.slice(SPEC.indexOf("### 8.2 WebSocket messages"));

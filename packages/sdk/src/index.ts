@@ -12,8 +12,8 @@
  * globals SPEC §5.2 lists.
  */
 
-/** Host API version this SDK is written against (SPEC §3.2 `api`; declare `"api": "^1.1"`). */
-export const HOST_API_VERSION = "1.1.0";
+/** Host API version this SDK is written against (SPEC §3.2 `api`; declare `"api": "^1.2"`). */
+export const HOST_API_VERSION = "1.2.0";
 
 export { definePlugin, refresh, currentPlugin } from "./plugin.js";
 export type {
@@ -31,6 +31,7 @@ export type {
   PluginHandle,
   QuickAccessTabContext,
   RenderFunction,
+  RouteContext,
   SettingsChange,
   SurfaceContext,
   SurfaceRef,

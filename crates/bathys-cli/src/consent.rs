@@ -337,6 +337,7 @@ mod tests {
             "launchOptions": {"vars": [{"name": "DXVK_HUD", "values": "fps|full"}], "args": ["-novid"]},
             "homeRead": ["Documents/notes"], "envRead": ["LANG"], "userUnits": ["x.service"], "systemRead": ["/sys/class/power_supply"],
             "hardware": [], "instructions": [{"id": "i1", "title": "Install helper", "admin": true, "runsCode": true}],
+            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
             "replacesSource": true
         }))
         .unwrap()

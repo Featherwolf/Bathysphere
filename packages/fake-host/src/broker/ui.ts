@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/** `ui.*` (§5.3): refresh, host dialogs, modals and the open-URL sheet, through the host. */
+/** `ui.*` (§5.3): refresh, host dialogs, modals, the open-URL sheet and navigation, through the host. */
 import { parseWebUrl } from "../rules.js";
 import type { MethodImpl } from "./broker.js";
 
@@ -46,4 +46,6 @@ export const uiMethods: Record<string, MethodImpl> = {
     }
     return { opened };
   },
+  // Phase D (§5.6): the fake host has no Steam pages or routes to open.
+  "ui.navigate": () => ({}),
 };

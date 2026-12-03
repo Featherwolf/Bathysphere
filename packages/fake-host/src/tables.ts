@@ -4,7 +4,7 @@
 
 /* eslint-disable */
 export const PROTO_TABLES = {
-  "hostApiVersion": "1.1.0",
+  "hostApiVersion": "1.2.0",
   "errorCodes": [
     "EPERM",
     "EINVAL",
@@ -22,12 +22,14 @@ export const PROTO_TABLES = {
     "panel",
     "gamePageSection",
     "quickAccessTab",
+    "route",
     "modal"
   ],
   "surfaceKinds": [
     "panel",
     "gamePageSection",
-    "quickAccessTab"
+    "quickAccessTab",
+    "route"
   ],
   "invokeMethods": [
     "activate",
@@ -38,7 +40,9 @@ export const PROTO_TABLES = {
     "event",
     "command",
     "menu",
-    "settings.changed"
+    "settings.changed",
+    "backend.event",
+    "steam.callback"
   ],
   "permissions": [
     [
@@ -494,6 +498,18 @@ export const PROTO_TABLES = {
     [
       "ui.openUrl",
       "ui.openUrl"
+    ],
+    [
+      "ui.navigate",
+      null
+    ],
+    [
+      "backend.call",
+      null
+    ],
+    [
+      "actions.run",
+      null
     ]
   ],
   "events": [
