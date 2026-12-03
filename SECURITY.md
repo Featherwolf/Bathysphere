@@ -14,8 +14,8 @@ then publish an advisory. There is no bug bounty.
 - Bypassing catalog signature checks (TUF), revocation, or package verification.
 - Anything that lets a web page, a Steam page or another local user drive `bathys-hostd`.
 - Consent prompts that can be answered by anything other than the person at the device.
-- The root helper running a command the user did not approve, or another command than the one shown, or an
-  approval made without the user's password.
+- The root helper running an action nobody approved or other than the one shown, an approval made without an
+  administrator's password at the device, or an action type reaching beyond its reviewed paths.
 - A plugin's Python backend leaving its sandbox, or reaching the network other than through `net.fetch`.
 - Bathysphere's stand-ins for Decky's APIs letting a plugin do more than its manifest and consent allow.
 
