@@ -6,8 +6,8 @@ needs disagree with them, these win. They change only by an edit to this file.
 ## What Bathysphere is for
 
 1. Plugin logic runs in the host's sandbox (SPEC §5), never inside Steam and never as root. Root
-   work is an instruction card the user runs, or an unprivileged helper behind a declared
-   interface (Hw1, §11).
+   work is a declared action that a small privileged helper runs after the user approves it, with
+   the exact command shown, on first use; hardware goes through a Hw1 provider (§11).
 2. Plugins describe UI as declarative trees (§6) and the host draws them. No plugin code, React or
    DOM goes into Steam's UI.
 3. Each feature uses the most stable layer that can deliver it: L0, then L1, L2, L3 (§0). In-Steam
@@ -19,28 +19,35 @@ needs disagree with them, these win. They change only by an edit to this file.
 
 ## Decky compatibility
 
-7. Compatibility comes from the codemod, the SDK and host features that fit rules 1–6. A Decky API
-   that cannot fit them gets no equivalent; the porting report says what to do instead. Never
-   loosen the sandbox, consent or the layers to make a port work.
-8. It is measured: the share of plugins in Decky's plugin database that convert, build and render.
-   A change made for porting names the plugins it unblocks.
+7. Decky plugins run with their full features and as few changes by their developers as possible:
+   their React frontends and Python backends run in the sandbox, with Decky's APIs provided by
+   the host. Whatever the platform needs for that gets built. A plugin changes only where it
+   meets a genuine incompatibility with rules 1–6, and the porting report says what to change.
+   Bathysphere versions of plugins are forks.
+8. Steam's internals are reached only through reviewed seams: SteamClient functions on the
+   plugin-callable list, and host points for the common UI patches (game page, Quick Access,
+   library menu, routes). Arbitrary patching of Steam's UI is not offered.
+9. Compatibility never costs speed: each compatibility layer has a measured latency budget, and a
+   test fails when it is exceeded.
+10. It is measured: the share of plugins in Decky's plugin database that run, and the share of
+    their features that work, unchanged. A change made for porting names the plugins it unblocks.
 
 ## Code
 
-9. Fewest lines that do the job. Of two edits that do the same thing, take the shorter. No
-   speculative options, layers or abstractions; delete dead code instead of keeping it.
-10. Every fix comes with a test that fails without it. A failing test is fixed at its cause, never
+11. Fewest lines that do the job. Of two edits that do the same thing, take the shorter. No
+    speculative options, layers or abstractions; delete dead code instead of keeping it.
+12. Every fix comes with a test that fails without it. A failing test is fixed at its cause, never
     skipped or loosened.
-11. The spec (docs/spec/SPEC.md) changes with the code. Generated schemas and fixtures are
+13. The spec (docs/spec/SPEC.md) changes with the code. Generated schemas and fixtures are
     regenerated, never edited by hand.
-12. One reviewer per change. The sandbox, broker, consent, egress, store signatures and hardware
+14. One reviewer per change. The sandbox, broker, consent, egress, store signatures and hardware
     guards also get an adversarial review.
-13. Licences follow LICENSING.md; every new source file starts with an SPDX line.
+15. Licences follow LICENSING.md; every new source file starts with an SPDX line.
 
 ## Process
 
-14. Commits are authored by Featherwolf, without AI trailers. No model names in commits, pull
+16. Commits are authored by Featherwolf, without AI trailers. No model names in commits, pull
     requests or code.
-15. Changes reach main through pull requests the owner merges, unless the owner says otherwise.
+17. Changes reach main through pull requests the owner merges, unless the owner says otherwise.
     Nothing is posted publicly and nobody is contacted on the project's behalf.
-16. Between milestones, run the tests of what changed; run everything at the end of a wave.
+18. Between milestones, run the tests of what changed; run everything at the end of a wave.
