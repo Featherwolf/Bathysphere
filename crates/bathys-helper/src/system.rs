@@ -189,8 +189,8 @@ impl Runner for System {
     }
 }
 
-/// Runs `argv` with stdin `/dev/null`, an empty environment and cwd `/`, keeping the first
-/// [`OUTPUT_MAX`] bytes of stdout and of stderr (`truncated` when either had more).
+/// Runs `argv` with stdin `/dev/null`, an empty environment and cwd `/`, keeping at most
+/// [`OUTPUT_MAX`] bytes of stdout and of stderr as text (`truncated` when either was cut).
 pub fn capture(argv: &[String]) -> io::Result<Ran> {
     let start = Instant::now();
     let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
@@ -209,13 +209,21 @@ pub fn capture(argv: &[String]) -> io::Result<Ran> {
         (reader.join().unwrap_or_default(), err)
     });
     let status = child.wait()?;
-    Ok(Ran {
-        code: status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
-        truncated: cut_out || cut_err,
-        elapsed: start.elapsed(),
-    })
+    let mut truncated = cut_out || cut_err;
+    let (stdout, stderr) = (text(&stdout, &mut truncated), text(&stderr, &mut truncated));
+    Ok(Ran { code: status.code().unwrap_or(-1), stdout, stderr, truncated, elapsed: start.elapsed() })
+}
+
+/// `bytes` as text of at most [`OUTPUT_MAX`] bytes: invalid UTF-8 becomes U+FFFD, which can make
+/// it longer, so it is cut again at a char boundary (`cut` then).
+fn text(bytes: &[u8], cut: &mut bool) -> String {
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
+    if text.len() > OUTPUT_MAX {
+        let end = (0..=OUTPUT_MAX).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+        text.truncate(end);
+        *cut = true;
+    }
+    text
 }
 
 /// Reads to the end, keeping the first [`OUTPUT_MAX`] bytes.
@@ -415,6 +423,11 @@ mod tests {
         // Both streams far over the limit at once: read side by side, so neither blocks the other.
         let r = sh("/usr/bin/head -c 4000000 /dev/zero >&2 & /usr/bin/head -c 4000000 /dev/zero; wait; exit 3");
         assert_eq!((r.stdout.len(), r.stderr.len(), r.truncated, r.code), (65536, 65536, true, 3));
+        // In UTF-8 bytes: text that U+FFFD made longer is cut again, at a char boundary.
+        let r = sh("/usr/bin/head -c 65536 /dev/zero | /usr/bin/tr '\\0' '\\377'");
+        assert_eq!((r.stdout.len(), r.stdout.chars().all(|c| c == '\u{FFFD}'), r.truncated), (65535, true, true));
+        let r = sh("/usr/bin/head -c 65535 /dev/zero | /usr/bin/tr '\\0' a; printf '\\303\\251'");
+        assert_eq!((r.stdout.len(), r.stdout.bytes().all(|b| b == b'a'), r.truncated), (65535, true, true));
     }
 
     #[test]
@@ -446,6 +459,10 @@ mod tests {
         assert!(!System.is_admin(4_000_000_000));
         assert!(!System.password_ok(4_000_000_000, "x"));
         assert!(!System.password_ok(0, "nul\0inside"));
+        // An account that exists, in no administrator group and with no password PAM accepts.
+        assert!(account(65534).is_some(), "nobody (65534) exists");
+        assert!(!System.is_admin(65534));
+        assert!(!System.password_ok(65534, "certainly not nobody's password"));
     }
 
     #[test]
