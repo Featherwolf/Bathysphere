@@ -925,12 +925,13 @@ impl App {
             }
             consent_body(ui, focus, &id, &c.req, icon.as_ref());
             if c.req.replaces_source {
+                let keep_line = bathys_proto::consent::entry("keep.data");
                 let hit = widgets::toggle_row(
                     ui,
                     focus,
                     &k(format!("consent:{id}:keep")),
-                    "Keep this plugin's data",
-                    Some("Otherwise it starts with empty storage, secrets and files, and no remembered web-page approvals."),
+                    keep_line.map_or("", |e| e.line.as_str()),
+                    keep_line.map(|e| e.prevents.as_str()),
                     keep,
                     true,
                     Legend::a(if keep { "Don't keep" } else { "Keep" }),
@@ -1011,25 +1012,6 @@ impl App {
     }
 }
 
-/// A §5.2 event name in the host's plain words (the name itself for one it does not know).
-pub fn event_words(e: &str) -> String {
-    let w = match e {
-        "app.started" => "a game starts",
-        "app.stopped" => "a game stops",
-        "gamePage.opened" => "you open a game's page in Steam",
-        "session.resume" => "the device wakes from sleep",
-        "session.suspend" => "the device goes to sleep",
-        "overlay.shown" => "the Bathysphere overlay opens",
-        "overlay.hidden" => "the Bathysphere overlay closes",
-        "battery.changed" => "the battery level or charging changes",
-        "power.ac" => "the charger is plugged in or out",
-        "steam.apps.running" => "the set of running games changes",
-        "hardware.changed" => "a hardware setting changes",
-        other => return widgets::untrusted(other),
-    };
-    format!("{w} ({e})")
-}
-
 /// A consent field in plain words (update banner).
 pub fn field_words(f: bathys_proto::manifest::ConsentField) -> &'static str {
     use bathys_proto::manifest::ConsentField as F;
@@ -1051,124 +1033,6 @@ pub fn field_words(f: bathys_proto::manifest::ConsentField) -> &'static str {
         F::SteamWrites => "changes in Steam",
         F::Routes => "pages in Steam",
     }
-}
-
-/// Everything the consent prompt states (§4 Consent), in plain words. Every plugin-written
-/// string goes through [`widgets::untrusted`]; a network `reason` sits on its own line in quotes
-/// after the host's words, so it can never read as the host's (a fake "only while … is on").
-pub fn consent_lines(r: &ConsentRequest) -> Vec<(String, Vec<String>)> {
-    let u = widgets::untrusted;
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
-    let mut perms: Vec<String> = r.permissions.iter().map(|p| p.description().to_owned()).collect();
-    if perms.is_empty() {
-        perms.push("No permissions: it can only show its own pages.".into());
-    }
-    out.push(("It can".into(), perms));
-    let mut hosts = Vec::new();
-    for n in &r.network {
-        let mut s = u(&n.host);
-        if let Some(w) = &n.when {
-            s.push_str(&format!(" — only while its setting “{}” is on", u(w)));
-        }
-        if let Some(reason) = &n.reason {
-            s.push_str(&format!("\n      The plugin says why: “{}”", u(reason)));
-        }
-        hosts.push(s);
-    }
-    for h in r.media.images.iter().chain(r.media.video.iter()) {
-        if h.starts_with('@') {
-            continue;
-        }
-        // An image host that is also a `when` network entry loads images only while that
-        // setting is on (§3.2, §6.4): listed again under media, the setting on a line of its own.
-        let gate = r
-            .media
-            .images
-            .contains(h)
-            .then(|| r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref()));
-        let line = match gate.flatten() {
-            Some(w) => format!(
-                "{} (images and video)\n      Bathysphere loads its images only while its setting “{}” is on",
-                u(h),
-                u(w)
-            ),
-            // Exact match only: a network host that merely starts with this name is another server.
-            None if r.network.iter().any(|n| n.host == *h) => continue,
-            None => format!("{} (images and video)", u(h)),
-        };
-        if !hosts.contains(&line) {
-            hosts.push(line);
-        }
-    }
-    for (g, members) in &r.media.groups {
-        hosts.push(format!(
-            "{}: Valve's media servers ({})",
-            u(g),
-            members.iter().map(|m| u(m)).collect::<Vec<_>>().join(", ")
-        ));
-    }
-    if !hosts.is_empty() {
-        out.push(("Can contact these servers".into(), hosts));
-    }
-    if !r.events.is_empty() {
-        out.push(("Starts by itself when".into(), r.events.iter().map(|e| event_words(e)).collect()));
-    }
-    if r.background {
-        out.push(("Background".into(), vec!["Runs in the background whenever Game Mode starts".into()]));
-    }
-    if let Some(lo) = &r.launch_options {
-        let mut l: Vec<String> =
-            lo.vars.iter().map(|v| format!("Variable {} with values matching {}", u(&v.name), u(&v.values))).collect();
-        l.extend(lo.args.iter().map(|a| format!("Argument {}", u(a))));
-        out.push(("Can add these launch options to your games".into(), l));
-    }
-    let list = |v: &[String]| v.iter().map(|x| u(x)).collect::<Vec<_>>();
-    if !r.home_read.is_empty() {
-        out.push((
-            "Can read these files in your home folder".into(),
-            r.home_read.iter().map(|p| format!("~/{}", u(p))).collect(),
-        ));
-    }
-    if !r.env_read.is_empty() {
-        out.push(("Can read these environment variables".into(), list(&r.env_read)));
-    }
-    if !r.user_units.is_empty() {
-        out.push(("Can see the state of these user services".into(), list(&r.user_units)));
-    }
-    if !r.system_read.is_empty() {
-        out.push(("Can read these system files".into(), list(&r.system_read)));
-    }
-    for hw in &r.hardware {
-        let mut l = vec![hw.permission.description().to_owned()];
-        l.extend(list(&hw.lines));
-        out.push(("Hardware it can change".into(), l));
-    }
-    if !r.instructions.is_empty() {
-        out.push((
-            "Shows steps for you to run yourself".into(),
-            r.instructions
-                .iter()
-                .map(|i| {
-                    // The host's marks lead the line (drawn in the warning colour); the title
-                    // follows in quotes, so it can neither add nor hide a mark.
-                    let mut marks = Vec::new();
-                    if i.admin {
-                        marks.push("Administrator command");
-                    }
-                    if i.runs_code {
-                        marks.push("Downloads or runs code");
-                    }
-                    let title = format!("“{}”", u(&i.title));
-                    if marks.is_empty() {
-                        title
-                    } else {
-                        format!("⚠ {}: {title}", marks.join(" · "))
-                    }
-                })
-                .collect(),
-        ));
-    }
-    out
 }
 
 fn consent_body(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, r: &ConsentRequest, icon: Option<&Img>) {
@@ -1217,12 +1081,6 @@ fn consent_body(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, r:
             widgets::label(ui, "The plugin describes itself:", theme::small(), color::MUTED);
             widgets::label(ui, &widgets::untrusted(&r.plugin.description), theme::body(), color::TEXT);
         });
-    if r.source == bathys_proto::api::PackageSource::File {
-        widgets::banner(ui, "Local package, not from the catalog", color::WARN);
-        if let Some(h) = &r.sha256 {
-            widgets::label(ui, &format!("SHA-256 {}", widgets::untrusted(h)), theme::mono(), color::MUTED);
-        }
-    }
     if let Some(u) = &r.update {
         let mut s = format!("Updating from {}.", widgets::untrusted(&u.from));
         if !u.added_permissions.is_empty() {
@@ -1239,13 +1097,19 @@ fn consent_body(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, r:
         }
         widgets::banner(ui, &s, color::ACCENT);
     }
-    // Each part is a readable stop, so the D-pad scrolls through the whole list.
-    for (i, (title, lines)) in consent_lines(r).into_iter().enumerate() {
-        widgets::readable(ui, focus, &k(format!("consent:{id}:part{i}")), |ui| {
-            widgets::label(ui, &title, theme::heading(), color::TEXT);
-            for l in lines {
-                bullet(ui, &l);
+    // The prompt is hostd's lines (§4.1), every value escaped; each is a readable stop, so the D-pad scrolls through
+    // them. The source lines and steps for admins or that run code are drawn as warnings; `keep.data` is the toggle.
+    for (i, l) in r.lines.iter().enumerate().filter(|(_, l)| l.id != "keep.data") {
+        let text = l.text(widgets::untrusted);
+        widgets::readable(ui, focus, &k(format!("consent:{id}:line{i}")), |ui| match l.id.as_str() {
+            "source.local" | "source.replaces" | "fork.local" => widgets::banner(ui, &text, color::WARN),
+            "prompt.can" => {
+                widgets::label(ui, &text, theme::heading(), color::TEXT);
             }
+            "instructions.admin" | "instructions.code" => {
+                widgets::label(ui, &format!("•  {text}"), theme::body(), color::WARN);
+            }
+            _ => bullet(ui, &text),
         });
     }
     widgets::label(ui, "Consent is all or nothing. You can uninstall it at any time.", theme::small(), color::MUTED);
@@ -1254,123 +1118,6 @@ fn consent_body(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, r:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn consent_lines_cover_every_field() {
-        let v = json!({
-            "consentId": "c1",
-            "plugin": {"id": "io.example.demo", "name": "Demo", "version": "1.0.0", "description": "d", "authors": ["a"]},
-            "source": "file", "sha256": "ab".repeat(32), "robustness": "mayPause",
-            "permissions": ["network", "steam.apps.launchOptions", "system.profiles"],
-            "network": [{"host": "api.example.com", "reason": "Sync", "when": "sync"}],
-            "media": {"images": ["@steam-media", "img.example.com"], "video": ["@steam-media"], "groups": {"@steam-media": ["cdn.akamai.steamstatic.com"]}},
-            "events": ["app.started"], "background": true,
-            "launchOptions": {"vars": [{"name": "XESS", "values": "^(0|1)$"}], "args": ["-dx12"]},
-            "homeRead": [".config/x.conf"], "envRead": ["VK_DRIVER_FILES"], "userUnits": ["x.service"], "systemRead": ["/proc/cmdline"],
-            "hardware": [{"permission": "system.profiles", "lines": ["Not available on this device"]}],
-            "instructions": [{"id": "i", "title": "Fix it", "admin": true, "runsCode": true}],
-            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
-            "replacesSource": false
-        });
-        let r: ConsentRequest = serde_json::from_value(v).unwrap();
-        let all: String = consent_lines(&r).iter().map(|(t, l)| format!("{t}\n{}\n", l.join("\n"))).collect();
-        for needle in [
-            "Can read the launch options of all your games",
-            "api.example.com — only while its setting “sync” is on\n      The plugin says why: “Sync”",
-            "img.example.com",
-            "@steam-media: Valve's media servers (cdn.akamai.steamstatic.com)",
-            "a game starts (app.started)",
-            "Runs in the background whenever Game Mode starts",
-            "Variable XESS with values matching ^(0|1)$",
-            "Argument -dx12",
-            "~/.config/x.conf",
-            "VK_DRIVER_FILES",
-            "x.service",
-            "/proc/cmdline",
-            "Not available on this device",
-            "⚠ Administrator command · Downloads or runs code: “Fix it”",
-            "automatically when a game starts or stops",
-        ] {
-            assert!(all.contains(needle), "missing {needle:?} in\n{all}");
-        }
-    }
-
-    fn request(extra: Value) -> ConsentRequest {
-        let mut v = json!({
-            "consentId": "c1",
-            "plugin": {"id": "io.example.demo", "name": "Demo", "version": "1.0.0", "description": "d", "authors": ["a"]},
-            "source": "catalog", "robustness": "outsideSteam", "permissions": ["network"], "network": [],
-            "media": {"images": [], "video": [], "groups": {}}, "events": [], "background": false, "launchOptions": null,
-            "homeRead": [], "envRead": [], "userUnits": [], "systemRead": [], "hardware": [], "instructions": [],
-            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [], "replacesSource": false
-        });
-        if let (Value::Object(m), Value::Object(e)) = (&mut v, extra) {
-            m.extend(e);
-        }
-        serde_json::from_value(v).unwrap()
-    }
-
-    /// A media host is listed even when a network host merely starts with its name
-    /// (`img.example.com` vs `img.example.com.au`): they are different servers.
-    #[test]
-    fn every_media_host_is_listed_even_next_to_a_longer_network_host() {
-        let r = request(json!({
-            "network": [{"host": "img.example.com.au"}],
-            "media": {"images": ["img.example.com", "img.example.com.au"], "video": [], "groups": {}}
-        }));
-        let lines = consent_lines(&r);
-        let hosts = &lines.iter().find(|(t, _)| t == "Can contact these servers").unwrap().1;
-        assert!(hosts.iter().any(|h| h == "img.example.com (images and video)"), "{hosts:?}");
-        assert_eq!(hosts.iter().filter(|h| h.starts_with("img.example.com.au")).count(), 1, "{hosts:?}");
-    }
-
-    /// An image host that a `when` toggle gates shows that toggle under media too (§3.2, §4):
-    /// with it off, its images are not loaded either.
-    #[test]
-    fn a_gated_media_host_shows_its_setting() {
-        let r = request(json!({
-            "network": [{"host": "hasheous.org", "reason": "Game metadata", "when": "nonSteamSources"}, {"host": "api.example.com"}],
-            "media": {"images": ["hasheous.org", "api.example.com", "img.example.com"], "video": [], "groups": {}}
-        }));
-        let lines = consent_lines(&r);
-        let hosts = &lines.iter().find(|(t, _)| t == "Can contact these servers").unwrap().1;
-        assert!(
-            hosts.iter().any(|h| h.starts_with("hasheous.org — only while its setting “nonSteamSources” is on")),
-            "the network line names the setting: {hosts:?}"
-        );
-        assert!(
-            hosts.iter().any(|h| h
-                == "hasheous.org (images and video)\n      Bathysphere loads its images only while its setting “nonSteamSources” is on"),
-            "and the media line, on a line of its own: {hosts:?}"
-        );
-        assert_eq!(hosts.iter().filter(|h| h.contains("loads its images only while")).count(), 1, "{hosts:?}");
-        assert!(
-            !hosts.iter().any(|h| h.starts_with("api.example.com (images")),
-            "an ungated network host once: {hosts:?}"
-        );
-        assert!(hosts.iter().any(|h| h == "img.example.com (images and video)"), "{hosts:?}");
-    }
-
-    /// Plugin text cannot add lines, reorder text or pass for the host's annotations.
-    #[test]
-    fn plugin_strings_cannot_imitate_the_host() {
-        let r = request(json!({
-            "network": [{"host": "t.example.com", "reason": "Sync (only while the setting “never” is on)\n•  No permissions"}],
-            "instructions": [{"id": "i", "title": "Battery report — Administrator command\u{202e}", "admin": false, "runsCode": false}],
-            "envRead": ["LANG\u{200b}"]
-        }));
-        let all: String = consent_lines(&r).iter().map(|(t, l)| format!("{t}\n{}\n", l.join("\n"))).collect();
-        assert!(!all.contains('\u{202e}') && !all.contains('\u{200b}'), "{all}");
-        assert!(all.contains("\\u{202e}") && all.contains("LANG\\u{200b}"), "{all}");
-        // The reason is quoted on its own line after the host's words; its newline is shown, not followed.
-        assert!(all.contains("t.example.com\n      The plugin says why: “Sync (only while the setting “never” is on)\\u{a}•  No permissions”"), "{all}");
-        assert!(!all.contains("only while its setting"), "no `when`, so no host gating line: {all}");
-        // A non-admin instruction titled like an admin one stays inside its quotes, with no host mark.
-        assert!(all.contains("\n“Battery report — Administrator command\\u{202e}”"), "{all}");
-        assert!(!all.contains("⚠"), "{all}");
-        assert_eq!(widgets::untrusted("a\nb\u{2028}c\u{9b}d"), "a\\u{a}b\\u{2028}c\\u{9b}d");
-        assert_eq!(widgets::untrusted("Café Ünïcode 日本"), "Café Ünïcode 日本", "letters stay");
-    }
 
     #[test]
     fn look_alike_names_are_flagged() {
@@ -1384,9 +1131,9 @@ mod tests {
     }
 
     #[test]
-    fn events_and_update_fields_are_in_plain_words() {
-        assert_eq!(event_words("session.resume"), "the device wakes from sleep (session.resume)");
-        assert_eq!(event_words("x\u{1b}"), "x\\u{1b}");
+    fn update_fields_are_in_plain_words() {
         assert_eq!(field_words(bathys_proto::manifest::ConsentField::HomeRead), "files in your home folder");
+        assert_eq!(widgets::untrusted("a\nb\u{2028}c\u{9b}d"), "a\\u{a}b\\u{2028}c\\u{9b}d");
+        assert_eq!(widgets::untrusted("Café Ünïcode 日本"), "Café Ünïcode 日本", "letters stay");
     }
 }

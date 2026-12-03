@@ -48,7 +48,8 @@ schemas/gen/proto-tables.json   bathys-proto's tables (names, enums, limits, the
 schemas/gen/gen_schemas.py      the *.schema.json files; reads proto-tables.json and the shapes of the
                                 SPEC.md §5.3 and §8.2 code blocks
 schemas/gen/gen_fixtures.py     manifests, ui-trees, richtext, launch-options, instructions and doctor fixtures
-schemas/gen/gen_unicode_rs.py   crates/bathys-proto/src/unicode_tables.rs
+schemas/gen/gen_unicode_rs.py   crates/bathys-proto/src/unicode_tables.rs, and the same table for the Python
+                                bridge, packages/decky/python/bathys_unicode.py (its tests fail when it is stale)
 ```
 
 `cargo test -p bathys-proto --test tables` fails when `proto-tables.json` or `docs/consent-faq.md` is stale, and the schema

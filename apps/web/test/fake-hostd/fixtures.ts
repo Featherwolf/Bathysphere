@@ -278,9 +278,26 @@ export function consentFor(entry: CatalogEntry, consentId: string, update?: { fr
   if (entry.id === GALLERY) {
     c.media = { images: ["@steam-media"], video: ["@steam-media"], groups: { "@steam-media": STEAM_MEDIA } };
   }
-  if (v.permissions.includes("system.performance")) c.hardware.push({ permission: "system.performance", lines: ["Change the TDP between 3 W and 15 W", "Change the GPU clock between 200 MHz and 1600 MHz"] });
-  if (v.permissions.includes("system.fan")) c.hardware.push({ permission: "system.fan", lines: ["Change the fan mode: Auto, Quiet or Max"] });
+  if (v.permissions.includes("system.performance")) c.hardware.push({ permission: "system.performance", lines: ["Set the power limit: 3 to 15 W", "Set the GPU speed: 200 to 1600 MHz"] });
+  if (v.permissions.includes("system.fan")) c.hardware.push({ permission: "system.fan", lines: ["Set the fan mode: Auto, Quiet, Max (back to auto before sleep and when the plugin stops)"] });
   if (update) c.update = { from: update.from, addedPermissions: update.added, changed: [] };
+  // The prompt's lines (§4.1), as hostd words them.
+  const line = (id: string, values: Record<string, string | string[]> = {}) => c.lines.push({ id, values });
+  line("prompt.can", { plugin: entry.name });
+  if (c.events.length) line("starts.events", { events: ["a game starts"] });
+  if (c.background) line("background");
+  const plain = c.network.filter((n) => !n.when).map((n) => n.host);
+  if (plain.length) line("network", { hosts: plain });
+  for (const n of c.network.filter((n) => n.when)) line("network.when", { hosts: [n.host], setting: "Sync" });
+  for (const [group, hosts] of Object.entries(c.media.groups)) line("media.group", { group, hosts });
+  for (const p of v.permissions.filter((p) => p !== "network")) {
+    line(p);
+    if (p === "system.performance") {
+      line("hw.tdp", { min: "3", max: "15" });
+      line("hw.gpu.clock", { min: "200", max: "1600" });
+    }
+    if (p === "system.fan") line("hw.fan", { modes: ["Auto", "Quiet", "Max"], when: "before sleep and when the plugin stops" });
+  }
   return c;
 }
 

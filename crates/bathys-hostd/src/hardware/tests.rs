@@ -1033,20 +1033,15 @@ async fn health_state_and_consent_lines() {
     assert!(serde_json::to_value(&h).unwrap().get("warnings").is_none(), "absent when none");
     let st = r.hw().state().await.unwrap();
     assert_eq!(st.knobs.iter().find(|k| k.knob == Knob::Boost).unwrap().backend, "none");
-    let m = bathys_proto::manifest::Manifest::parse(
-        r#"{"manifestVersion":1,"id":"io.example.hw.consent","name":"C","version":"1.0.0","description":"d","api":"^1.1",
-            "permissions":["system.performance","system.fan","system.power.advanced","system.profiles"]}"#,
-    )
-    .unwrap();
-    let lines = r.hw().consent_lines(&m);
-    assert_eq!(lines.len(), 4);
+    let env = r.hw().consent_envelope();
+    let text = |p: Permission| env.get(&p).map(|l| l.iter().map(|l| l.text(str::to_owned)).collect::<Vec<_>>());
     assert!(
-        lines[0].lines.iter().any(|l| l == "Change the sustained power limit (TDP) between 3 W and 15 W"),
-        "{lines:?}"
+        text(Permission::SystemPerformance).unwrap().contains(&"Set the power limit: 3 to 15 W".to_owned()),
+        "{env:?}"
     );
-    assert_eq!(lines[1].lines, vec![bathys_proto::api::HARDWARE_NOT_AVAILABLE.to_owned()], "no provider");
-    assert!(lines[2].lines[0].contains("SteamOS and firmware"));
-    assert_eq!(lines[3].lines, vec![report::PROFILES_LINE.to_owned()], "energy and fan rules are possible");
+    assert_eq!(text(Permission::SystemPowerAdvanced), None, "no provider: `hw.none`");
+    assert_eq!(text(Permission::SystemFan).unwrap(), ["Switch the fan between SteamOS and the device"]);
+    assert_eq!(text(Permission::SystemProfiles).unwrap(), Vec::<String>::new(), "energy and fan rules are possible");
     r.stop().await;
 }
 

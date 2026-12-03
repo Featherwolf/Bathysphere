@@ -143,8 +143,8 @@ class ClientSession:
         total = getattr(timeout or self._timeout, "total", None)
         for _ in range(11):  # aiohttp follows at most 10 redirects
             try:
-                resp = ClientResponse(method, url, *bridge.fetched(await asyncio.wrap_future(
-                    bridge.call("net.fetch", bridge.fetch_params(url, method, headers.items(), data, total)))))
+                resp = ClientResponse(method, url, *await asyncio.to_thread(
+                    bridge.fetch, bridge.fetch_params(url, method, headers.items(), data, total)))
             except bridge.HostError as e:
                 raise (asyncio.TimeoutError if e.code == "ETIMEDOUT" else ClientConnectionError)(str(e)) from None
             location = resp.headers.get("location")

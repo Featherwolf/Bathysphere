@@ -28,7 +28,8 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::Value;
 
-use bathys_proto::api::{ConsentHardware, HardwareHealth, HardwareStateResult};
+use bathys_proto::api::{HardwareHealth, HardwareStateResult};
+use bathys_proto::consent::ConsentLine;
 use bathys_proto::hardware::{ChangeReason, Knob};
 use bathys_proto::rpc::broker::{ActiveRule, PowerConflict, ReadBack, RuleFailure};
 use bathys_proto::rpc::HostEvent;
@@ -46,9 +47,7 @@ use super::sysfs::{self, IdleSample, PowerSupply};
 use super::{confirm, report, Hardware, HardwareConfig};
 use crate::ctx::HostCtx;
 use crate::events::{Event, Received};
-use crate::types::{
-    rpc_err, CallCtx, DeactivateReason, ErrorCode, Manifest, Permission, PluginCtx, PluginId, RpcResult,
-};
+use crate::types::{rpc_err, CallCtx, DeactivateReason, ErrorCode, Permission, PluginCtx, PluginId, RpcResult};
 use crate::Component;
 
 /// The active look.
@@ -105,8 +104,8 @@ pub struct State {
     pub look: LookState,
     /// GPU idle samples per plugin (`system.sensors.read`).
     pub idle: BTreeMap<PluginId, IdleSample>,
-    /// Consent lines per hardware permission (refreshed with the backends).
-    pub envelope: BTreeMap<Permission, Vec<String>>,
+    /// The consent envelope (refreshed with the backends, [`report::envelope`]).
+    pub envelope: BTreeMap<Permission, Vec<ConsentLine>>,
     /// Availability per knob (for `available` / `unavailable`).
     pub availability: BTreeMap<Knob, bool>,
     /// power-profiles-daemon refused a hold ([`bathys_system::Error::NotAuthorized`], polkit)
@@ -1119,8 +1118,8 @@ impl Hardware for HostHardware {
         report::health(&self.core).await
     }
 
-    fn consent_lines(&self, manifest: &Manifest) -> Vec<ConsentHardware> {
-        report::consent_lines(&self.core, manifest)
+    fn consent_envelope(&self) -> BTreeMap<Permission, Vec<ConsentLine>> {
+        self.core.st().envelope.clone()
     }
 
     fn set_provider_revocations(&self, revoked: Vec<(String, semver::VersionReq)>) {
