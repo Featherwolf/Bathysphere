@@ -6,6 +6,7 @@
 use std::ffi::{CStr, CString};
 use std::future::Future;
 use std::io::{self, Read};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -194,14 +195,17 @@ impl Runner for System {
 pub fn capture(argv: &[String]) -> io::Result<Ran> {
     let start = Instant::now();
     let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut child = Command::new(program)
-        .args(args)
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut command = Command::new(program);
+    command.args(args).env_clear().current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Every descriptor above stderr closes at exec, also one a library (a PAM module, say) opened
+    // without O_CLOEXEC. SAFETY: between fork and exec the child makes only this syscall.
+    let cloexec = || match unsafe {
+        libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX as libc::c_long, libc::CLOSE_RANGE_CLOEXEC)
+    } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    let mut child = unsafe { command.pre_exec(cloexec) }.spawn()?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let ((stdout, cut_out), (stderr, cut_err)) = std::thread::scope(|s| {
         let reader = s.spawn(|| keep(out));
@@ -435,7 +439,10 @@ mod tests {
         assert_eq!(capture(&["/usr/bin/env".into()]).unwrap().stdout, "");
         assert_eq!(sh("pwd").stdout, "/\n");
         assert_eq!(sh("/usr/bin/cat; echo done").stdout, "done\n");
+        // Also a descriptor opened without O_CLOEXEC, as another thread or a library might.
+        let open = unsafe { libc::dup(2) };
         assert_eq!(sh("/usr/bin/ls /proc/$$/fd").stdout, "0\n1\n2\n");
+        unsafe { libc::close(open) };
     }
 
     #[test]
