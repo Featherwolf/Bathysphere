@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// The lifecycle of SPEC §5.6 through the invokes a host sends (§5.2): activate, render (the first tree
+// answers it, later commits are pushed), ui.event, the modal, routes, surface.closed, backend.event,
+// deactivate, and errors React does not catch. The tests run in order and share one plugin.
+import { host, timers, turn, valid } from "./helpers.js";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement as h, useEffect, useState } from "react";
+import * as decky from "../src/index.js";
+import { start } from "../src/loader.js";
+
+const invoke = async (method: string, params: object = {}): Promise<any> => host.invoke(method, params);
+const qam = { surface: "quickAccessTab", id: "main", inst: 1 };
+const route = { surface: "route", id: "page", inst: 2 };
+const find = (tree: any, pred: (n: any) => boolean): any => (pred(tree) ? tree : (tree.children ?? []).map((c: any) => find(c, pred)).find(Boolean));
+const lastPush = (inst: number) => host.pushes.filter((p) => p.inst === inst).at(-1)?.tree;
+
+let api: any;
+let dismounted = 0;
+let cleanups = 0;
+let crash = false;
+const got: unknown[] = [];
+
+let effectSaw: unknown;
+function Content() {
+  const [on, setOn] = useState(false);
+  const [status, setStatus] = useState("loading");
+  useEffect(() => {
+    void decky.call("get_status").then(setStatus);
+    return () => void cleanups++;
+  }, []);
+  useEffect(() => void (effectSaw = on), [on]);
+  return h(
+    decky.PanelSection,
+    { title: `Status: ${status}` },
+    h(decky.ToggleField, { label: "On", checked: on, onChange: setOn }),
+    h(decky.ButtonItem, { onClick: () => decky.showModal(h(Confirm)) }, "Ask"),
+  );
+}
+
+function Confirm({ closeModal }: { closeModal?: () => void }) {
+  const [n, setN] = useState(0);
+  return h(decky.ConfirmModal, { strTitle: `Sure? ${n}`, closeModal, onOK: () => got.push("ok") }, h(decky.DialogButton, { onClick: () => setN(n + 1) }, "More"));
+}
+
+function Page() {
+  const [boom, setBoom] = useState(false);
+  if (boom || crash) throw new Error("boom");
+  return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"));
+}
+
+start((serverAPI) => {
+  api = serverAPI;
+  decky.routerHook.addRoute("/decky-test/page", Page);
+  decky.addEventListener("progress", (...args: unknown[]) => got.push(args));
+  return { name: "Decky Test", content: h(Content), onDismount: () => void dismounted++ };
+});
+
+test("activate runs the definePlugin callback with a ServerAPI", async () => {
+  host.answers["storage.keys"] = () => [];
+  host.answers["backend.call"] = async () => "ready";
+  assert.deepEqual(await invoke("activate", { settings: {} }), {});
+  assert.equal(typeof api.callPluginMethod, "function");
+});
+
+test("render mounts content: the first tree answers render, later commits are pushed", async () => {
+  const first = valid(await invoke("render", { ...qam, ctx: {} }));
+  assert.equal(first.children[0].title, "Status: loading");
+  await turn();
+  assert.equal(valid(lastPush(1)).children[0].title, "Status: ready");
+  assert.deepEqual(host.pushes.at(-1)!.surface, "quickAccessTab");
+  assert.deepEqual(valid(await invoke("render", { ...qam, ctx: { appid: 570 } })), lastPush(1), "a render of an open instance answers its tree");
+});
+
+test("a ui.event renders again, effects included, in microtasks of its turn, never through Scheduler's timers", async () => {
+  const toggle = find(lastPush(1), (n) => n.type === "toggle");
+  await new Promise((done) => setTimeout(done, 20)); // whatever an earlier commit scheduled has run
+  const before = timers.count;
+  host.reset();
+  assert.deepEqual(await invoke("ui.event", { ...qam, handler: toggle.onChange, value: true }), {});
+  assert.equal(host.pushes.length, 1, "pushed before the reply");
+  assert.equal(effectSaw, true);
+  assert.equal(timers.count, before);
+  assert.equal(find(lastPush(1), (n) => n.type === "toggle").value, true);
+});
+
+test("showModal opens a second root on the surface last used; OK runs onOK and closes it; one modal at a time", async () => {
+  let n = 0;
+  host.answers["ui.modal.open"] = () => ({ modalId: `m:${++n}` });
+  host.answers["ui.modal.close"] = () => ({});
+  const ask = find(lastPush(1), (x) => x.type === "button" && x.label === "Ask");
+  host.reset();
+  await invoke("ui.event", { ...qam, handler: ask.onClick });
+  await turn();
+  const open = host.calls.find((c) => c.method === "ui.modal.open")!.params;
+  assert.deepEqual({ ...open, tree: undefined }, { ...qam, tree: undefined });
+  assert.equal(valid(open.tree).children[0].title, "Sure? 0");
+  const more = find(open.tree, (x) => x.label === "More");
+  await invoke("ui.event", { surface: "modal", id: "m:1", handler: more.onClick });
+  assert.deepEqual(host.pushes.at(-1)!.surface, "modal");
+  assert.equal(host.pushes.at(-1)!.id, "m:1");
+  assert.equal(valid(host.pushes.at(-1)!.tree).children[0].title, "Sure? 1");
+  const ok = find(host.pushes.at(-1)!.tree, (x) => x.label === "OK");
+  await invoke("ui.event", { surface: "modal", id: "m:1", handler: ok.onClick });
+  await turn();
+  assert.deepEqual(got, ["ok"]);
+  assert.deepEqual(host.calls.at(-1), { method: "ui.modal.close", params: { modalId: "m:1" } });
+
+  host.reset();
+  decky.showModal(h(Confirm));
+  await turn();
+  decky.showModal(h(Confirm));
+  await turn();
+  assert.deepEqual(
+    host.calls.map((c) => [c.method, c.params.modalId]),
+    [["ui.modal.open", undefined], ["ui.modal.close", "m:2"], ["ui.modal.open", undefined]],
+  );
+  await invoke("surface.closed", { surface: "modal", id: "m:3" });
+  assert.equal(decky.state.modal, undefined, "B on the modal unmounts it");
+});
+
+test("a route draws the component routerHook.addRoute gave its path; useQuickAccessVisible follows the tab", async () => {
+  const page = valid(await invoke("render", { ...route, ctx: {} }));
+  assert.equal(page.children[0].title, "Page");
+  assert.equal(find(page, (n) => n.type === "field").value, "true");
+  await invoke("surface.closed", { ...qam });
+  await turn();
+  assert.equal(cleanups, 1, "closing the tab unmounted its content");
+  assert.equal(find(lastPush(2), (n) => n.type === "field").value, "false");
+  await assert.rejects(invoke("render", { surface: "panel", id: "main", inst: 3, ctx: {} }), { code: "EINVAL" });
+});
+
+test("an error React does not catch fails the render with EPLUGIN, or drops the push and the host renders again", async () => {
+  crash = true;
+  await assert.rejects(invoke("render", { ...route, inst: 4, ctx: {} }), { code: "EPLUGIN", message: "boom" });
+  crash = false;
+  host.answers["ui.refresh"] = () => ({});
+  const brk = find(lastPush(2), (n) => n.label === "Break");
+  host.reset();
+  await invoke("ui.event", { ...route, handler: brk.onClick });
+  await turn();
+  assert.equal(host.pushes.length, 0, "the push is dropped");
+  assert.deepEqual(host.calls, [{ method: "ui.refresh", params: route }]);
+  await assert.rejects(invoke("render", { ...route, ctx: {} }), { code: "EPLUGIN" });
+});
+
+test("backend.event reaches addEventListener's listeners", async () => {
+  got.length = 0;
+  await invoke("backend.event", { event: "progress", args: [50, "copying"] });
+  await invoke("backend.event", { event: "other", args: [] });
+  assert.deepEqual(got, [[50, "copying"]]);
+});
+
+test("deactivate unmounts everything and calls onDismount; an unknown invoke is EINVAL", async () => {
+  assert.deepEqual(await invoke("deactivate"), {});
+  assert.equal(dismounted, 1);
+  await assert.rejects(invoke("command", { id: "x", ctx: {} }), { code: "EINVAL" });
+});
