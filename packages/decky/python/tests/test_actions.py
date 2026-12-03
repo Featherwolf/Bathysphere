@@ -2,7 +2,8 @@
 """A process whose argv is a declared action's command line runs as actions.run (SPEC §5.5 Root, §12)."""
 from host import Refused, bridge  # noqa: F401 (bridge is a fixture)
 
-ACTIONS = {"restart": ["/usr/bin/systemctl", "restart", "foo.service"], "tool": ["/opt/tools/tool", "--go"]}
+ACTIONS = {"restart": ["/usr/bin/systemctl", "restart", "foo.service"], "tool": ["/opt/tools/tool", "--go"],
+           "unblock": ["/usr/sbin/rfkill", "unblock", "bluetooth"]}
 RAN = {"code": 3, "stdout": "out \xe9\n", "stderr": "err\n", "truncated": False}
 
 
@@ -24,20 +25,23 @@ def test_a_matching_process_runs_as_the_action(bridge):
         async def test(p):
             r1 = subprocess.run(["systemctl", "restart", "foo.service"], capture_output=True)  # by basename: /usr/bin
             r2 = subprocess.run(["/usr/bin/systemctl", "restart", "foo.service"], capture_output=True, text=True)
-            r3 = subprocess.run(["/opt/tools/tool", "--go"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            r3 = subprocess.run(["/opt/tools/tool", "--go"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
             try:
-                subprocess.check_output(["systemctl", "restart", "foo.service"])
+                subprocess.check_output(["systemctl", "restart", "foo.service"], universal_newlines=True)
             except subprocess.CalledProcessError as e:
-                r4 = [e.returncode, e.output.decode()]
+                r4 = [e.returncode, e.output]
+            r5 = subprocess.run(["rfkill", "unblock", "bluetooth"], capture_output=True, errors="strict")  # by basename: /usr/sbin
             proc = await asyncio.create_subprocess_exec("systemctl", "restart", "foo.service",
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             out, err = await proc.communicate()
+            proc.kill(), proc.terminate(), proc.send_signal(15)  # it has ended: nothing to signal
             return [[r1.returncode, r1.stdout.decode(), r1.stderr.decode()], [r2.returncode, r2.stdout, r2.stderr],
-                    [r3.returncode, r3.stdout, r3.stderr], r4, [proc.returncode, out.decode(), err.decode(), await proc.wait()]]
+                    [r3.returncode, r3.stdout, r3.stderr], r4, [r5.returncode, r5.stdout, r5.stderr],
+                    [proc.returncode, out.decode(), err.decode(), await proc.wait()]]
         """)
     assert got == [[3, "out \xe9\n", "err\n"], [3, "out \xe9\n", "err\n"], [3, "out \xe9\nerr\n", None],
-                   [3, "out \xe9\n"], [3, "out \xe9\n", "err\n", 3]]
-    assert [c["p"] for c in b.calls] == [{"id": i} for i in ("restart", "restart", "tool", "restart", "restart")]
+                   [3, "out \xe9\n"], [3, "out \xe9\n", "err\n"], [3, "out \xe9\n", "err\n", 3]]
+    assert [c["p"] for c in b.calls] == [{"id": i} for i in ("restart", "restart", "tool", "restart", "unblock", "restart")]
 
 
 def test_near_misses_start_as_programs(bridge):
@@ -83,13 +87,13 @@ def test_output_goes_where_a_childs_would(bridge, tmp_path):
     b.ready()
     path = tmp_path / "out.txt"
     assert b.run(f"""
-        import subprocess
+        import subprocess, sys
         def test(p):
             subprocess.run(["systemctl", "restart", "foo.service"])  # inherited: the bridge's stderr
+            subprocess.run(["systemctl", "restart", "foo.service"], stdout=sys.stdout, stderr=sys.stderr)  # the same
             with open({str(path)!r}, "w") as f:
                 subprocess.run(["systemctl", "restart", "foo.service"], stdout=f, stderr=subprocess.DEVNULL)
             return subprocess.call(["systemctl", "restart", "foo.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         """) == 0
     assert path.read_text() == "to stdout\n"
-    b.wait_err("to stdout\n")
-    b.wait_err("to stderr\n")
+    b.wait_err("to stdout\nto stderr\n" * 2)

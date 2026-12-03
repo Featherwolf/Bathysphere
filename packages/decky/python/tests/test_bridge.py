@@ -5,7 +5,7 @@ import os
 import time
 
 import pytest
-from host import INLINE, Parts, Refused, bridge, response  # noqa: F401 (bridge is a fixture)
+from host import INLINE, Refused, bridge, response  # noqa: F401 (bridge is a fixture)
 
 
 def events(b):
@@ -21,9 +21,10 @@ def test_decky_call_dispatch(bridge):
     with pytest.raises(Refused) as e:
         b.call("fail")
     assert e.value.args == ("EPLUGIN", "ValueError: bad thing")
-    with pytest.raises(Refused) as e:
-        b.call("missing")
-    assert e.value.args[0] == "ENOENT"
+    for name in ("missing", "value"):  # value: an attribute, not a method
+        with pytest.raises(Refused) as e:
+            b.call(name)
+        assert e.value.args[0] == "ENOENT"
     assert b.run("def test(p): return isinstance(p, type)") is False  # api_version 1: an instance of Plugin
 
 
@@ -132,15 +133,38 @@ def test_a_reply_up_to_16_MiB_then_EQUOTA(bridge):
     assert e.value.args == ("EQUOTA", f"the reply is {(16 << 20) + 1} bytes, over {16 << 20}")
 
 
-def test_a_result_in_parts_is_joined(bridge):
-    body = bytes(range(256)) * 1000
-    b = bridge(broker=lambda m, p: Parts(response(body=body), 1000))
+def test_a_cancelled_broker_call_leaves_the_bridge_working(bridge):
+    def late(method, params):  # answers after the plugin stopped waiting
+        time.sleep(0.5)
+        return response(body=b"late")
+
+    b = bridge(broker=late)
     b.ready()
     assert b.run("""
-        import urllib.request
-        def test(p):
-            return urllib.request.urlopen("https://example.com/big").read().hex()
-        """) == body.hex()
+        import asyncio, aiohttp
+        async def test(p):
+            try:
+                await asyncio.wait_for(aiohttp.ClientSession().get("https://example.com/slow"), 0.05)
+            except asyncio.TimeoutError:
+                return "timed out"
+        """) == "timed out"
+    assert b.call("add", 1, 2) == 3  # read after the late result
+    assert b.stop() == 0
+
+
+def test_a_line_nests_at_most_128_arrays_and_objects(bridge):
+    b = bridge()
+    b.ready()
+    nest = 'import decky, json\ndef nest(n): return json.loads("[" * n + "]" * n)\n'
+    assert b.run(nest + "def test(p): return nest(127)") == json.loads("[" * 127 + "]" * 127)  # the reply: 128
+    with pytest.raises(Refused) as e:
+        b.run(nest + "def test(p): return nest(128)")
+    assert e.value.args == ("EPLUGIN", "ValueError: the value nests 128 arrays and objects, over the 127 a reply carries")
+    assert b.run(nest + "async def test(p): await decky.emit('fits', nest(125))") is None  # in hostd's invoke p: 128
+    with pytest.raises(Refused) as e:
+        b.run(nest + "async def test(p): await decky.emit('deeper', nest(126))")
+    assert e.value.args == ("EPLUGIN", "HostError: EINVAL: the args nest 127 arrays and objects, over the 126 an event carries")
+    assert [m["event"] for m in b.msgs if m["t"] == "emit"] == ["fits"]
 
 
 def test_emit(bridge):
@@ -173,13 +197,14 @@ def test_print_goes_to_the_plugin_log_not_the_protocol(bridge):
             logging.getLogger("mine").warning("to a stream handler")
             os.write(1, b"written to fd 1\\n")
             subprocess.run(["/bin/sh", "-c", "echo from a program"])
+            subprocess.run(["/bin/sh", "-c", "echo to sys.stdout"], stdout=sys.stdout)  # fd 1, as C code's
             return sys.stdin.read()
         """) == ""
     log = [line.split(" ", 2)[2] for line in b.read(b.env["DECKY_PLUGIN_LOG"]).splitlines()]
     assert log == ["INFO print: printed 42", "INFO print: no newline yet and the rest",
                    "INFO print: to a stream handler", "WARNING mine: to a stream handler"]
     b.wait_err("written to fd 1\n")
-    b.wait_err("from a program\n")
+    b.wait_err("from a program\nto sys.stdout\n")
 
 
 def test_without_programs_starting_one_fails_with_ENOENT(bridge):

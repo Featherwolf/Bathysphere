@@ -37,6 +37,9 @@ class _Print(io.TextIOBase):
             _log.handle(logger.makeRecord("print", logging.INFO, "", 0, line, None, None))
         return len(text)
 
+    def fileno(self):  # for a process given sys.stdout: fd 1, where C code and programs write
+        return 1
+
 
 sys.stdout = _Print()
 
