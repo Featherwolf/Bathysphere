@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/systemd/system/bathysphere-helper.service (SPEC §2, §12): started by its socket, serves one
+# request at a time and exits after 60 s idle.
+[Unit]
+Description=Bathysphere root helper
+
+[Service]
+ExecStart=/var/lib/bathysphere-helper/bathys-helper
