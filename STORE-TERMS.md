@@ -13,6 +13,9 @@ By submitting a plugin you confirm that:
    to evade the sandbox or the review.
 3. Every declared permission and network host is needed for a described feature.
 4. You will respond to security reports about your plugin.
+5. The plugin is published under an OSI-approved open-source licence, its source is public at the
+   manifest's `source` URL, and it contains no closed binaries or deliberately obfuscated code. A
+   fork keeps its upstream licence and notices.
 
 The maintainers may decline, delay, remove or revoke any plugin or version at any time, with or
 without notice, including by remotely disabling it on users' devices through the catalog's
