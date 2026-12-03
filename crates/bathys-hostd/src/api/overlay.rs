@@ -136,12 +136,25 @@ pub trait OverlayBackend: Send + Sync + fmt::Debug {
 #[derive(Debug, Clone)]
 pub struct SystemOverlay {
     exec: std::path::PathBuf,
+    /// The gamescope session's environment file (`Paths::gamescope_environment_file`, §2).
+    gamescope_env_file: std::path::PathBuf,
 }
 
 impl SystemOverlay {
     /// The installed overlay binary of `paths`.
     pub fn new(paths: &Paths) -> SystemOverlay {
-        SystemOverlay { exec: paths.bin("bathys-overlay") }
+        SystemOverlay { exec: paths.bin("bathys-overlay"), gamescope_env_file: paths.gamescope_environment_file() }
+    }
+
+    /// The gamescope session for hostd's gamescope environment `env`; relative socket names
+    /// resolve against the environment file's `XDG_RUNTIME_DIR` (or its directory).
+    fn session_of(
+        &self,
+        env: &[(&'static str, String)],
+    ) -> Option<bathys_system::gamescope::session::GamescopeSession> {
+        let map: std::collections::HashMap<String, String> =
+            env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+        bathys_system::gamescope::session::GamescopeSession::detect_with(&map, Some(&self.gamescope_env_file))
     }
 }
 
@@ -156,12 +169,6 @@ impl OverlayProcess for ChildProcess {
     fn kill(&mut self) {
         let _ = self.0.start_kill();
     }
-}
-
-fn session_of(env: &[(&'static str, String)]) -> Option<bathys_system::gamescope::session::GamescopeSession> {
-    let map: std::collections::HashMap<String, String> =
-        env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
-    bathys_system::gamescope::session::GamescopeSession::detect_with(&map)
 }
 
 #[async_trait]
@@ -181,7 +188,7 @@ impl OverlayBackend for SystemOverlay {
 
     async fn bind_chord(&self, env: &[(&'static str, String)], chord: &str) -> Result<ChordBinding, String> {
         use bathys_system::gamescope::action_binding::{ActionBindingClient, BindFlags};
-        let session = session_of(env).ok_or("no gamescope session")?;
+        let session = self.session_of(env).ok_or("no gamescope session")?;
         let socket = session.wayland_socket().ok_or("gamescope's Wayland socket is unknown")?;
         let probe =
             bathys_system::gamescope::probe(Some(session.clone()), Some(std::path::Path::new("gamescope"))).await;
@@ -210,12 +217,12 @@ impl OverlayBackend for SystemOverlay {
     }
 
     async fn action_binding(&self, env: &[(&'static str, String)]) -> bool {
-        let Some(session) = session_of(env) else { return false };
+        let Some(session) = self.session_of(env) else { return false };
         bathys_system::gamescope::probe(Some(session), None).await.action_binding()
     }
 
     async fn slot(&self, env: &[(&'static str, String)]) -> OverlaySlot {
-        let Some(session) = session_of(env) else { return OverlaySlot::Steam };
+        let Some(session) = self.session_of(env) else { return OverlaySlot::Steam };
         let display = session.x_display.clone();
         let probe = bathys_system::gamescope::probe(Some(session), Some(std::path::Path::new("gamescope"))).await;
         let width = match display {
@@ -556,5 +563,25 @@ mod tests {
         assert_eq!(slot_for(Some(old), None), OverlaySlot::Steam, "unknown width");
         assert_eq!(OverlaySlot::External.as_arg(), "external");
         assert_eq!(OverlaySlot::Steam.as_arg(), "steam");
+    }
+
+    /// HOSTD-PATHS-GSENV: hostd's gamescope environment carries no `XDG_RUNTIME_DIR`, so a
+    /// relative `GAMESCOPE_WAYLAND_DISPLAY` resolves through the environment file at bathys-proto's
+    /// `Paths::gamescope_environment_file` (§2).
+    #[test]
+    fn the_session_is_found_through_the_proto_environment_file() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::under(d.path());
+        let overlay = SystemOverlay::new(&paths);
+        let file = paths.gamescope_environment_file();
+        let dir = file.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = [("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0".to_owned())];
+        let _l = std::os::unix::net::UnixListener::bind(dir.join("gamescope-0")).unwrap();
+        assert!(overlay.session_of(&env).is_none(), "a relative name alone does not resolve");
+        std::fs::write(&file, "DISPLAY=:1\nGAMESCOPE_WAYLAND_DISPLAY=gamescope-0\n").unwrap();
+        let s = overlay.session_of(&env).unwrap();
+        assert_eq!(s.wayland_socket(), Some(dir.join("gamescope-0")));
+        assert_eq!(s.x_display.as_deref(), Some(":1"));
     }
 }

@@ -759,7 +759,7 @@ impl Svc {
         }
         if let Some(p) = plugin {
             let r = self.ctx.state().update(|d| {
-                d.ext.shim_calls_suspended.insert(p.clone());
+                d.file.shim_calls_suspended.insert(p.clone());
                 Ok(())
             });
             if r.is_ok() {
@@ -1032,7 +1032,7 @@ impl Svc {
     }
 
     fn suspended(&self, plugin: &PluginId) -> bool {
-        self.ctx.state().read(|d| d.ext.shim_calls_suspended.contains(plugin))
+        self.ctx.state().read(|d| d.file.shim_calls_suspended.contains(plugin))
     }
 
     fn contract(&self) -> Option<Arc<L2Contract>> {

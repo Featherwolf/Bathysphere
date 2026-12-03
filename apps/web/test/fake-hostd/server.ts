@@ -3,13 +3,18 @@
  * A fake hostd for the web UI's browser tests: the TCP side of SPEC §8.1 and the §8.2 ops the web
  * UI uses, with bathys-proto's shapes and access rules.
  *
- * HTTP (§8.1): every request needs the token (`Authorization: Bearer`, `?token=` on `/`, or the
- * `bathys_s` cookie set on `/` after a valid token), `Host` must name the listener and `Origin`
- * must be absent or match (never Steam's page); `/` and `/app/*` carry the web UI CSP and headers,
+ * HTTP (§8.1, as hostd's api/auth.rs and api/http.rs): there are no cookies; a `Cookie` header is
+ * never a credential (and the page sending one is recorded as a violation, since nothing sets
+ * one). A credential is `Authorization: Bearer <token>`, `?token=<token>` on `GET /` only, or, on
+ * the `/api/ws` upgrade, the subprotocol `bathysphere.token.<token>` offered together with
+ * `bathysphere.v1` (which the fake then selects, never echoing the token; a token subprotocol
+ * without `bathysphere.v1`, or two, → 403). `/` and `/app/*` are served without one;
+ * `/plugin-assets/`, `/media/` and `/api/ws` need one (403; on the LAN port an `/api/ws` without
+ * one is the unpaired session of §8.5). A presented credential that is not valid, a malformed
+ * one, or two that disagree → 403 on every path. `Host` must name the listener and `Origin` must
+ * be absent or match (never Steam's page); `/` and `/app/*` carry the web UI CSP and headers,
  * assets and media `sandbox` CSP and `nosniff`; every response has CORP same-origin. In `lan` mode
- * it is HTTPS with a self-signed certificate, accepts paired device tokens, and serves the static
- * page and an unpaired WebSocket without a token (so a phone can load the pairing page, which
- * §8.1 does not provide for; see README).
+ * it is HTTPS with a self-signed certificate and accepts paired device tokens.
  *
  * WebSocket: requests are validated against schemas/hostd-api.schema.json (violations answer
  * `EINVAL` and are recorded), access follows `check_access` for web classes, connection-bound
@@ -35,6 +40,54 @@ import { STEAM_MEDIA_HOSTS } from "../../src/model/media.js";
 import * as fx from "./fixtures.js";
 import { isUpgrade, refuseUpgrade, WsConn } from "./ws.js";
 
+/** hostd's WebSocket subprotocol names, as bathys-proto exports them (proto-tables.json `webSocket`). */
+export interface WsNames {
+  protocol: string;
+  tokenProtocolPrefix: string;
+}
+
+/** What a request presented, as hostd's `auth::Presented`. */
+export interface Presented {
+  bearer?: string;
+  query?: string;
+  wsProtocol?: string;
+  offersWsProtocol: boolean;
+  malformed: boolean;
+}
+
+/** Read a request's credentials the way hostd does (`Presented::of`); a `Cookie` is not one. */
+export function presented(headers: IncomingMessage["headers"], rawHeaders: string[], path: string, url: URL, names: WsNames): Presented {
+  const { protocol: WS_PROTOCOL, tokenProtocolPrefix: WS_TOKEN_PROTOCOL_PREFIX } = names;
+  const p: Presented = { offersWsProtocol: false, malformed: false };
+  const auths = rawHeaders.filter((_, i) => i % 2 === 0 && rawHeaders[i]!.toLowerCase() === "authorization");
+  if (auths.length > 1) p.malformed = true;
+  const auth = headers.authorization;
+  if (auth !== undefined) {
+    const m = /^Bearer ([\x21-\x7e]+)$/.exec(auth);
+    if (m) p.bearer = m[1]!;
+    else p.malformed = true;
+  }
+  if (path === "/") {
+    const q = url.searchParams.getAll("token");
+    if (q.length === 1) p.query = q[0]!;
+    else if (q.length > 1) p.malformed = true;
+  }
+  if (path === "/api/ws") {
+    const tokens: string[] = [];
+    // Node joins repeated Sec-WebSocket-Protocol headers with ", ".
+    const raw: string = headers["sec-websocket-protocol"] ?? "";
+    if (raw !== "") {
+      for (const proto of raw.split(",").map((s: string) => s.trim())) {
+        if (proto === WS_PROTOCOL) p.offersWsProtocol = true;
+        else if (proto.startsWith(WS_TOKEN_PROTOCOL_PREFIX)) tokens.push(proto.slice(WS_TOKEN_PROTOCOL_PREFIX.length));
+      }
+    }
+    if (tokens.length === 1 && /^[A-Za-z0-9._~-]+$/.test(tokens[0]!) && p.offersWsProtocol) p.wsProtocol = tokens[0]!;
+    else if (tokens.length > 0) p.malformed = true;
+  }
+  return p;
+}
+
 export interface FakeOptions {
   distDir: string;
   rendererDir: string;
@@ -42,8 +95,6 @@ export interface FakeOptions {
   token?: string;
   lan?: boolean;
   port?: number;
-  /** Send manifest `settings` in plugins.list (not in §8.2 v1.1; off by default). */
-  settingDefs?: boolean;
   /** Start with no catalog configured. */
   noCatalog?: boolean;
   /** Append the transcript to this JSON-lines file on every stop (for test/proto-check). */
@@ -76,11 +127,15 @@ interface Conn {
   hello: boolean;
   dialogs: Map<string, { plugin: string; kind: string; resolve?: (opened: boolean) => void }>;
   modals: Map<string, { plugin: string; inst: number }>;
+  /** Times of accepted `copy.done` requests (the 1 s window belongs to the connection). */
+  copies: number[];
 }
 
 interface PendingConsent {
   req: ConsentRequest;
   kind: "install" | "update";
+  /** The connection whose request created it (it gets `consent.resolved`). */
+  conn: number;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -155,8 +210,12 @@ export class FakeHostd {
   token: string;
   readonly lan: boolean;
   port = 0;
-  /** Every HTTP request: method, URL, whether it was authenticated, and its status. */
-  readonly http: { method: string; url: string; status: number; auth: string }[] = [];
+  /**
+   * Every HTTP request: method, URL, how it authenticated (`bearer`, `query`, `protocol`, `none`,
+   * `bad` for a refused credential, `-` before auth), the subprotocol selected on a 101, and its
+   * status.
+   */
+  readonly http: { method: string; url: string; status: number; auth: string; protocol?: string }[] = [];
   /** Every WebSocket message both ways. */
   readonly wire: WireLog[] = [];
   /** Shape or rule violations by the client (should stay empty) or by the fake itself. */
@@ -177,11 +236,17 @@ export class FakeHostd {
   /** Delay every op's response by this many ms. */
   delayMs = 0;
   overlayShown = false;
+  /** Refuse the next request of an op with this error (then answer it normally again). */
+  readonly failNext = new Map<string, { code: string; message: string }>();
+  /** Nodes appended to Battery Notes' main panel on its next render (a test's own tree). */
+  extraNodes: Record<string, unknown>[] = [];
+  /** Accepted `copy.done` requests (each starts hostd's 60 s clipboard.write lockout). */
+  readonly copyDoneLog: { plugin: string; at: number }[] = [];
 
   private server: Server | null = null;
   private readonly conns = new Map<number, Conn>();
   private nextConn = 1;
-  private sessions = new Map<string, { cls: "local" | "remote"; deviceId?: string }>();
+  private readonly wsNames: WsNames;
   private insts = new Map<number, Inst>();
   private nextInst = 1;
   private nextHandler = 1;
@@ -201,6 +266,9 @@ export class FakeHostd {
     this.token = opts.token ?? hex(32);
     this.lan = opts.lan ?? false;
     this.tls = this.lan ? selfSignedCert() : null;
+    // The subprotocol names hostd compiles in, from bathys-proto's export (schemas/gen/).
+    const tables = JSON.parse(readFileSync(join(dirname(opts.schemaPath), "gen", "proto-tables.json"), "utf8")) as { webSocket: WsNames };
+    this.wsNames = { protocol: tables.webSocket.protocol, tokenProtocolPrefix: tables.webSocket.tokenProtocolPrefix };
     this.hostSettings = {
       catalogUrl: opts.noCatalog ? null : "https://catalog.bathysphere.example/",
       autoUpdate: true,
@@ -252,10 +320,9 @@ export class FakeHostd {
     }
   }
 
-  /** hostd restarted: a new token (unless kept), no sessions, no surfaces. */
+  /** hostd restarted: a new token (unless kept), no connections, no surfaces. */
   async restart(opts: { newToken?: boolean; downMs?: number } = {}): Promise<void> {
     await this.stop();
-    this.sessions.clear();
     this.insts.clear();
     if (opts.newToken) this.token = hex(32);
     if (opts.downMs) await new Promise((r) => setTimeout(r, opts.downMs));
@@ -285,12 +352,23 @@ export class FakeHostd {
     for (const c of this.conns.values()) if (connId === undefined || c.id === connId) this.sendPush(c, ev, p);
   }
 
-  /** Home answered a consent prompt on the handheld. */
-  answerConsent(consentId: string, accept: boolean): void {
+  /**
+   * Home answered a consent prompt on the handheld (or hostd withdrew it: `accept` false). As hostd,
+   * `consent.resolved` goes to the connection whose request created it (trusted clients too, none
+   * here); `resolvedPush: false` skips it, as when that connection is gone.
+   */
+  answerConsent(consentId: string, accept: boolean, opts: { resolvedPush?: boolean } = {}): void {
     const p = this.pending.get(consentId);
     if (!p) throw new Error(`no pending consent ${consentId}`);
     this.pending.delete(consentId);
-    if (!accept) return;
+    if (accept) this.applyConsent(p);
+    if (opts.resolvedPush !== false) {
+      const c = this.conns.get(p.conn);
+      if (c?.ws.isOpen) this.sendPush(c, "consent.resolved", { consentId, accepted: accept });
+    }
+  }
+
+  private applyConsent(p: PendingConsent): void {
     const entry = this.catalogEntries.find((e) => e.id === p.req.plugin.id)!;
     const v = entry.versions[0]!;
     const existing = this.plugins.find((x) => x.id === entry.id);
@@ -312,6 +390,7 @@ export class FakeHostd {
         granted: v.permissions,
         surfaces: [{ surface: "panel", id: "main", title: entry.name, status: "works" }],
         lateReplies: 0,
+        icon: `/plugin-assets/${entry.id}/assets/icon.png`,
       });
       this.settingsValues[entry.id] = {};
     }
@@ -331,7 +410,6 @@ export class FakeHostd {
 
   revokeDevice(deviceId: string): void {
     this.devices = this.devices.filter((d) => d.deviceId !== deviceId);
-    for (const [k, s] of this.sessions) if (s.deviceId === deviceId) this.sessions.delete(k);
     for (const c of this.conns.values()) if (c.cls === "remote") c.ws.terminate();
   }
 
@@ -381,39 +459,31 @@ export class FakeHostd {
     return o !== "https://steamloopback.host" && o === this.origin;
   }
 
-  private cookie(req: IncomingMessage): string | null {
-    const raw = req.headers.cookie ?? "";
-    for (const part of raw.split(";")) {
-      const [k, ...v] = part.trim().split("=");
-      if (k === "bathys_s") return v.join("=");
-    }
-    return null;
-  }
-
   private deviceFor(token: string): (RemoteDevice & { tokenHash: string }) | undefined {
     const h = createHash("sha256").update(token).digest("hex");
     return this.devices.find((d) => d.tokenHash === h);
   }
 
-  /** Who is this request? `null` when unauthenticated. */
-  private authOf(req: IncomingMessage, url: URL): { cls: "local" | "remote"; deviceId?: string; via: string } | null {
-    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
-    const query = url.pathname === "/" ? url.searchParams.get("token") : null;
-    for (const [t, via] of [
-      [bearer, "bearer"],
-      [query, "query"],
-    ] as const) {
-      if (!t) continue;
-      if (!this.lan && t === this.token) return { cls: "local", via };
-      if (this.lan) {
-        const d = this.deviceFor(t);
-        if (d) return { cls: "remote", deviceId: d.deviceId, via };
-      }
-    }
-    const c = this.cookie(req);
-    const s = c ? this.sessions.get(c) : undefined;
-    if (s) return s.deviceId !== undefined ? { cls: s.cls, deviceId: s.deviceId, via: "cookie" } : { cls: s.cls, via: "cookie" };
-    return null;
+  /**
+   * Who is this request (hostd's `Presented` and `authorize`): `none` when it presented no
+   * credential, `bad` when one is malformed, not valid, or two disagree (403 on every path).
+   */
+  private authOf(req: IncomingMessage, url: URL): { kind: "ok"; cls: "local" | "remote"; deviceId?: string; via: string } | { kind: "none" } | { kind: "bad" } {
+    // Nothing sets a cookie, so a browser following §8.1 never sends one to this port.
+    if (req.headers.cookie !== undefined) this.violations.push(`a Cookie header on ${req.method} ${url.pathname}`);
+    const p = presented(req.headers, req.rawHeaders, url.pathname, url, this.wsNames);
+    if (p.malformed) return { kind: "bad" };
+    const found = [
+      [p.bearer, "bearer"],
+      [p.query, "query"],
+      [p.wsProtocol, "protocol"],
+    ].filter((x): x is [string, string] => x[0] !== undefined);
+    if (found.length === 0) return { kind: "none" };
+    if (found.some(([t]) => t !== found[0]![0])) return { kind: "bad" };
+    const [token, via] = found[0]!;
+    if (!this.lan) return token === this.token ? { kind: "ok", cls: "local", via } : { kind: "bad" };
+    const d = this.deviceFor(token);
+    return d ? { kind: "ok", cls: "remote", deviceId: d.deviceId, via } : { kind: "bad" };
   }
 
   private onHttp(req: IncomingMessage, res: ServerResponse): void {
@@ -426,15 +496,11 @@ export class FakeHostd {
     if (!this.hostOk(req) || !this.originOk(req)) return finish(403, "-", { "Content-Type": "text/plain" }, "forbidden\n");
     const auth = this.authOf(req, url);
     const isStatic = url.pathname === "/" || url.pathname.startsWith("/app/");
-    // LAN: the static page loads without a token so an unpaired phone can reach the pairing page.
-    if (!auth && !(this.lan && isStatic)) return finish(403, "none", { "Content-Type": "text/plain" }, "forbidden\n");
-    const headers: Record<string, string> = {};
-    if (auth && url.pathname === "/" && (auth.via === "bearer" || auth.via === "query")) {
-      const sid = hex(24);
-      this.sessions.set(sid, auth.deviceId !== undefined ? { cls: auth.cls, deviceId: auth.deviceId } : { cls: auth.cls });
-      headers["Set-Cookie"] = `bathys_s=${sid}; HttpOnly; SameSite=Strict; Path=/${this.lan ? "; Secure" : ""}`;
-    }
-    const who = auth ? auth.via : "none";
+    // A credential that is presented must be valid, on every path.
+    if (auth.kind === "bad") return finish(403, "bad", { "Content-Type": "text/plain" }, "forbidden\n");
+    // `/` and `/app/*` hold no data and load without a token; everything else needs one.
+    if (auth.kind === "none" && !isStatic) return finish(403, "none", { "Content-Type": "text/plain" }, "forbidden\n");
+    const who = auth.kind === "ok" ? auth.via : "none";
     if (isStatic) {
       const rel = url.pathname === "/" ? "index.html" : normalize(url.pathname.slice(1));
       const file = join(this.opts.distDir, rel);
@@ -448,7 +514,6 @@ export class FakeHostd {
         200,
         who,
         {
-          ...headers,
           "Content-Type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
           "Content-Security-Policy": webCsp(),
           "Referrer-Policy": "no-referrer",
@@ -485,7 +550,8 @@ export class FakeHostd {
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, _head: Buffer): void {
     const url = new URL(req.url ?? "/", this.origin);
-    const log = (status: number, auth: string) => this.http.push({ method: "UPGRADE", url: req.url ?? "", status, auth });
+    const log = (status: number, auth: string, protocol?: string) =>
+      this.http.push({ method: "UPGRADE", url: req.url ?? "", status, auth, ...(protocol !== undefined ? { protocol } : {}) });
     if (url.pathname !== "/api/ws" || !isUpgrade(req)) {
       log(400, "-");
       return refuseUpgrade(socket, 400, "Bad Request");
@@ -500,13 +566,20 @@ export class FakeHostd {
     }
     if (url.search.includes("token")) this.violations.push(`a token in the WebSocket URL: ${req.url}`);
     const auth = this.authOf(req, url);
-    if (!auth && !this.lan) {
+    if (auth.kind === "bad") {
+      log(403, "bad");
+      return refuseUpgrade(socket, 403, "Forbidden");
+    }
+    // Without a credential: 403 on the loopback port, the unpaired session on the LAN port (§8.5).
+    if (auth.kind === "none" && !this.lan) {
       log(403, "none");
       return refuseUpgrade(socket, 403, "Forbidden");
     }
-    log(101, auth?.via ?? "unpaired");
-    const ws = WsConn.accept(req, socket);
-    const conn: Conn = { id: this.nextConn++, ws, cls: auth ? auth.cls : "unpaired", hello: false, dialogs: new Map(), modals: new Map() };
+    // hostd selects the API subprotocol whenever it is offered, so the token one is never echoed.
+    const protocol = presented(req.headers, req.rawHeaders, url.pathname, url, this.wsNames).offersWsProtocol ? this.wsNames.protocol : undefined;
+    log(101, auth.kind === "ok" ? auth.via : "unpaired", protocol);
+    const ws = WsConn.accept(req, socket, protocol);
+    const conn: Conn = { id: this.nextConn++, ws, cls: auth.kind === "ok" ? auth.cls : "unpaired", hello: false, dialogs: new Map(), modals: new Map(), copies: [] };
     this.conns.set(conn.id, conn);
     ws.onMessage = (t) => void this.onMessage(conn, t);
     ws.onClose = () => {
@@ -550,6 +623,11 @@ export class FakeHostd {
     // check_access for the web classes (Trusted never happens on TCP).
     const why = denial(op, c.cls, p);
     if (why !== null) return err(OP_ACCESS[op] === undefined ? "EINVAL" : "EPERM", `\`${op}\` ${why}`);
+    const forced = this.failNext.get(op);
+    if (forced) {
+      this.failNext.delete(op);
+      return err(forced.code, forced.message);
+    }
     this.transcript.push({ kind: "request", op, v: p });
     if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
     if (!c.ws.isOpen) return;
@@ -570,9 +648,14 @@ export class FakeHostd {
   }
 
   private entryOut(p: PluginEntry): PluginEntry {
-    const copy = structuredClone(p);
-    if (this.opts.settingDefs && p.id === fx.NOTES) copy.settings = fx.NOTES_SETTINGS;
-    return copy;
+    return structuredClone(p);
+  }
+
+  /** `plugin.settings.get` as hostd: every definition's value, the default where none is stored. */
+  private settingValues(id: string): Record<string, unknown> {
+    const defs = this.plugins.find((x) => x.id === id)?.settings ?? [];
+    const stored = this.settingsValues[id] ?? {};
+    return Object.fromEntries(defs.map((d) => [d.key, Object.prototype.hasOwnProperty.call(stored, d.key) ? stored[d.key] : d.default]));
   }
 
   private async handle(c: Conn, op: string, p: Record<string, unknown>): Promise<unknown> {
@@ -591,6 +674,8 @@ export class FakeHostd {
         const x = this.plugin(p["id"]);
         x.enabled = op === "plugin.enable";
         if (x.enabled && x.state === "suspended") x.state = "stopped";
+        // §4: plugin.enable on the enabled plugin lifts the crash breaker's Steam-call suspension.
+        if (x.enabled) delete x.shimCallsSuspended;
         this.push("plugins.changed", {});
         return {};
       }
@@ -602,7 +687,7 @@ export class FakeHostd {
       }
       case "plugin.settings.get":
         this.plugin(p["id"]);
-        return { ...(this.settingsValues[String(p["id"])] ?? {}) };
+        return this.settingValues(String(p["id"]));
       case "plugin.settings.set": {
         this.plugin(p["id"]);
         this.setPluginSetting(String(p["id"]), String(p["key"]), p["value"]);
@@ -624,7 +709,7 @@ export class FakeHostd {
         const inst = this.plugins.find((x) => x.id === entry.id);
         if (inst && inst.version === entry.versions[0]!.version) throw new OpError("EINVAL", "already installed");
         const req = fx.consentFor(entry, hex(16));
-        this.pending.set(req.consentId, { req, kind: "install" });
+        this.pending.set(req.consentId, { req, kind: "install", conn: c.id });
         // consent.request goes to trusted clients only (§8.2): none on TCP.
         return req;
       }
@@ -638,7 +723,7 @@ export class FakeHostd {
           const installed = this.plugin(u.id);
           const added = entry.versions[0]!.permissions.filter((x) => !installed.permissions.includes(x));
           const req = fx.consentFor(entry, hex(16), { from: u.from, added });
-          this.pending.set(req.consentId, { req, kind: "update" });
+          this.pending.set(req.consentId, { req, kind: "update", conn: c.id });
           return { consent: req };
         }
         this.plugin(u.id).version = u.to;
@@ -702,7 +787,7 @@ export class FakeHostd {
         c.dialogs.delete(String(p["dialogId"]));
         d.resolve?.(p["value"] === true);
         if (d.kind === "confirm") {
-          this.sendPush(c, "toast", { plugin: d.plugin, pluginName: this.plugin(d.plugin).name, title: p["value"] === true ? "You chose OK" : "You chose Cancel" });
+          this.sendPush(c, "toast", { plugin: d.plugin, pluginName: this.plugin(d.plugin).name, title: p["value"] === true ? "You chose OK" : "You chose Cancel", durationMs: 4000 });
         }
         return {};
       }
@@ -710,7 +795,7 @@ export class FakeHostd {
         const x = this.plugin(p["plugin"]);
         const cmd = x.contributes.commands?.find((k) => k.id === p["id"]);
         if (!cmd) throw new OpError("EINVAL", "no such command");
-        this.push("toast", { plugin: x.id, pluginName: x.name, title: `${cmd.title}: done`, body: "The command ran." });
+        this.push("toast", { plugin: x.id, pluginName: x.name, title: `${cmd.title}: done`, body: "The command ran.", durationMs: 4000 });
         return {};
       }
       case "menu.run": {
@@ -737,6 +822,8 @@ export class FakeHostd {
         return this.devices.map(({ tokenHash: _t, ...d }) => d);
       case "remote.pair.complete":
         return this.pairComplete(p);
+      case "copy.done":
+        return this.copyDone(c, p);
       default:
         throw new OpError("EINVAL", `the fake does not implement ${op}`);
     }
@@ -753,16 +840,42 @@ export class FakeHostd {
     return out;
   }
 
+  /** `plugin.settings.set` / `ui.setting`: the value checked against the manifest definition (hostd's `check_value`). */
   private setPluginSetting(id: string, key: string, value: unknown): void {
-    const vals = this.settingsValues[id] ?? {};
-    if (!(key in vals)) throw new OpError("EINVAL", `unknown setting ${key}`);
-    const def = id === fx.NOTES ? fx.NOTES_SETTINGS.find((d) => d.key === key) : undefined;
-    const cur = vals[key];
-    if (typeof value !== typeof cur) throw new OpError("EINVAL", `${key} expects a ${typeof cur}`);
-    if (def?.type === "slider" && (typeof value !== "number" || value < def.min || value > def.max)) throw new OpError("EINVAL", `${key} must be between ${def.min} and ${def.max}`);
-    if (def?.type === "select" && !def.options.some((o) => o.value === value)) throw new OpError("EINVAL", `${key} must be one of the options`);
-    if (key === "tdp" && typeof value === "number" && (value < 3 || value > 15)) throw new OpError("EINVAL", "tdp must be between 3 and 15");
-    vals[key] = value;
+    const def = this.plugins.find((x) => x.id === id)?.settings?.find((d) => d.key === key);
+    if (!def) throw new OpError("EINVAL", `unknown setting \`${key}\``);
+    const bad = (reason: string) => new OpError("EINVAL", `${key}: ${reason}`);
+    switch (def.type) {
+      case "toggle":
+        if (typeof value !== "boolean") throw bad("expected a boolean");
+        break;
+      case "slider":
+        if (typeof value !== "number" || !Number.isFinite(value)) throw bad("expected a number");
+        if (value < def.min || value > def.max) throw bad(`${value} is outside [${def.min}, ${def.max}]`);
+        break;
+      case "select":
+        if (typeof value !== "string") throw bad("expected a string");
+        if (!def.options.some((o) => o.value === value)) throw bad(`\`${value}\` is not one of the options`);
+        break;
+      case "text":
+        if (typeof value !== "string") throw bad("expected a string");
+        if ([...value].length > 1024) throw bad("longer than 1024 characters");
+        // eslint-disable-next-line no-control-regex
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) throw bad("must not contain control characters");
+        break;
+    }
+    (this.settingsValues[id] ??= {})[key] = value;
+  }
+
+  /** `copy.done` (§8.2): an installed plugin, at most 4 per connection in any 1 s (a refused one does not count). */
+  private copyDone(c: Conn, p: Record<string, unknown>): unknown {
+    if (!this.plugins.some((x) => x.id === p["plugin"])) throw new OpError("EINVAL", `\`${String(p["plugin"])}\` is not an installed plugin`);
+    const now = Date.now();
+    c.copies = c.copies.filter((t) => now - t < 1000);
+    if (c.copies.length >= 4) throw new OpError("ERATE", "at most 4 copy.done per second");
+    c.copies.push(now);
+    this.copyDoneLog.push({ plugin: String(p["plugin"]), at: now });
+    return {};
   }
 
   private pairComplete(p: Record<string, unknown>): unknown {
@@ -826,7 +939,7 @@ export class FakeHostd {
   }
 
   private tree(i: Inst): unknown {
-    const vals = this.settingsValues[i.plugin] ?? {};
+    const vals = this.settingValues(i.plugin);
     if (i.plugin === fx.NOTES && i.surface === "panel" && i.id === "main") {
       i.settingKeys.add("fontSize").add("sync");
       i.links.add("https://store.steampowered.com/news/");
@@ -882,6 +995,7 @@ export class FakeHostd {
           { type: "richText", key: "news", chunk: 1100, doc: fx.NEWS_DOC },
           { type: "callout", title: "Charging", text: "Your charge limit is 80%.", tone: "good" },
           { type: "instructions", id: "battery-report" },
+          ...this.extraNodes,
         ],
       };
     }
@@ -1002,7 +1116,7 @@ export class FakeHostd {
         return {};
       }
       case "toast":
-        this.sendPush(c, "toast", { plugin: i.plugin, pluginName: plugin.name, title: "Reminder set", body: "You will be reminded at 20% battery." });
+        this.sendPush(c, "toast", { plugin: i.plugin, pluginName: plugin.name, title: "Reminder set", body: "You will be reminded at 20% battery.", durationMs: 6000 });
         return {};
       default:
         return {};

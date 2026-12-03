@@ -23,7 +23,7 @@
 //! - lazy start (surface opened incl. L3 mounts, command or menu, a manifest event,
 //!   `background: true` at session start); idle stop after 60 s with no open surface, modal or
 //!   dialog and nothing pending; crash backoff 1 s, 5 s, 30 s, and suspension after 5 crashes in
-//!   10 minutes (persisted in `StateExt::suspended`, emitted as
+//!   10 minutes (persisted in `StateFile::suspended`, emitted as
 //!   [`crate::events::Event::PluginDeactivated`] with `CrashSuspended`);
 //! - surface instances (one per (plugin, surface, id[, appid])), `inst` numbering, `render` on
 //!   first open and on `{appid?}` ctx change (250 ms debounce), `surface.closed` after the last
@@ -116,6 +116,11 @@ pub struct Timing {
     pub handler_timeout: Duration,
     /// A user request waits for a crash backoff at most this long (else `EBUSY`).
     pub interactive_backoff_wait: Duration,
+    /// A sandbox running without a cgroup scope has its CPU time sampled this often …
+    pub cpu_check: Duration,
+    /// … and is ended once it used more than the scope's `CPUQuota` share over this window
+    /// (§5.1, D-NO-CGROUP-CPU).
+    pub cpu_window: Duration,
 }
 
 impl Default for Timing {
@@ -134,6 +139,8 @@ impl Default for Timing {
             deactivate_timeout: invoke_timeout(m::DEACTIVATE),
             handler_timeout: invoke_timeout(m::UI_EVENT),
             interactive_backoff_wait: Duration::from_secs(5),
+            cpu_check: bathys_sandbox::cpu::CPU_CHECK_INTERVAL,
+            cpu_window: bathys_sandbox::cpu::CPU_WINDOW,
         }
     }
 }

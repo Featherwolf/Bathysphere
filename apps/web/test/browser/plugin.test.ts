@@ -108,8 +108,40 @@ describe("plugin surfaces", () => {
     assert.equal(lastEvent(f, "dialog.answer")["value"], true);
   });
 
-  test("a setting node without a known definition draws the renderer's fallback, not a guess", async () => {
-    assert.ok((await o.page.locator('[data-testid="surface"]').innerText()).includes("Not available here"));
+  test("the panel's setting nodes are drawn from plugins.list settings; changing one sends ui.setting", async () => {
+    const surface = o.page.locator('[data-testid="surface"]');
+    assert.ok(!(await surface.innerText()).includes("Not available here"), "both setting nodes have definitions");
+    const slider = o.page.locator('[data-testid="surface"] [role="slider"]', { hasText: "Font size" });
+    await slider.scrollIntoViewIfNeeded();
+    await slider.click();
+    await o.page.keyboard.press("ArrowRight");
+    await waitFor(() => f.requests("ui.setting").length > 0, "ui.setting");
+    assert.deepEqual(f.requests("ui.setting").at(-1), {
+      plugin: fx.NOTES,
+      surface: "panel",
+      id: "main",
+      inst: f.instances().find((i) => i.plugin === fx.NOTES)!.inst,
+      key: "fontSize",
+      value: 15,
+    });
+  });
+
+  test("a code node's Copy writes the browser clipboard, then sends copy.done {plugin}", async () => {
+    await o.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: f.origin });
+    // The plugin re-renders its panel with a code node (its own copy is never asked for).
+    const i = f.instances().find((x) => x.plugin === fx.NOTES && x.surface === "panel")!;
+    f.extraNodes = [{ type: "code", key: "cmd", text: "upower --dump" }];
+    f.rerender(i.inst);
+    const copy = o.page.locator('[data-testid="surface"] .bs-btn', { hasText: "Copy" }).first();
+    await copy.scrollIntoViewIfNeeded();
+    const before = f.copyDoneLog.length;
+    await copy.click();
+    await waitFor(async () => (await o.page.evaluate(() => navigator.clipboard.readText())) === "upower --dump", "clipboard");
+    await waitFor(() => f.copyDoneLog.length === before + 1, "copy.done");
+    assert.deepEqual(f.requests("copy.done").at(-1), { plugin: fx.NOTES });
+    await o.page.getByText("Copied text from Battery Notes").first().waitFor();
+    f.extraNodes = [];
+    f.rerender(i.inst);
   });
 
   test("leaving the page closes the instance", async () => {
@@ -171,28 +203,140 @@ describe("plugin page tabs", () => {
     }
   });
 
-  test("settings form from values: typed values, hostd's errors inline", async () => {
+  test("settings form from plugins.list settings: labels, ranges, options, defaults; hostd's errors inline", async () => {
     const o = await open(f.url + `#/plugin/${fx.NOTES}/settings`);
     try {
       await connected(o.page);
       const form = o.page.getByTestId("settings-form");
       await form.locator('[data-setting="showPlaytime"]').waitFor();
-      assert.match(await form.innerText(), /Settings by name/);
+      // The manifest's labels, in manifest order; nothing guessed from the keys.
+      assert.deepEqual(
+        await form.locator("[data-setting]").evaluateAll((els) => els.map((e) => e.getAttribute("data-setting"))),
+        ["showPlaytime", "sync", "fontSize", "mode", "name"],
+      );
+      const text = await form.innerText();
+      for (const label of ["Show playtime", "Sync notes", "Font size", "Mode", "Name"]) assert.ok(text.includes(label), label);
+      const range = form.locator('[data-setting="fontSize"] input[type="range"]');
+      assert.deepEqual([await range.getAttribute("min"), await range.getAttribute("max"), await range.getAttribute("step")], ["10", "24", "1"]);
+      assert.deepEqual(await form.locator('[data-setting="mode"] option').allInnerTexts(), ["Simple", "Detailed"]);
+      // Nothing was changed yet: every control shows its definition's default.
+      assert.equal(await range.inputValue(), "14");
+      assert.equal(await form.locator('[data-setting="mode"] select').inputValue(), "a");
+      assert.equal(await form.locator('[data-setting="showPlaytime"] input').isChecked(), true);
+      assert.equal(await form.locator('[data-setting="sync"] input').isChecked(), false);
+      assert.equal(await form.locator('[data-setting="name"] input').inputValue(), "");
+      await shot(o.page, "plugin-settings-defs-desktop");
+
       await form.locator('[data-setting="showPlaytime"] input').click();
       await waitFor(() => f.settingsValues[fx.NOTES]!["showPlaytime"] === false, "toggle saved");
-      await form.locator('[data-setting="fontSize"] input').fill("30");
-      await o.page.getByTestId("save-fontSize").click();
-      await o.page.getByTestId("status-fontSize").getByText("fontSize must be between 10 and 24").waitFor();
-      await form.locator('[data-setting="fontSize"] input').fill("16");
-      await o.page.getByTestId("save-fontSize").click();
-      await o.page.getByTestId("status-fontSize").getByText("Saved").waitFor();
+      await range.evaluate((el) => {
+        (el as HTMLInputElement).value = "16";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await waitFor(() => f.settingsValues[fx.NOTES]!["fontSize"] === 16, "slider saved");
+      await form.locator('[data-setting="mode"] select').selectOption("b");
+      await waitFor(() => f.settingsValues[fx.NOTES]!["mode"] === "b", "select saved");
+      // hostd checks every value against the definition; its refusal shows next to the field.
+      await form.locator('[data-setting="name"] input').fill("tab\there");
+      await o.page.getByTestId("save-name").click();
+      await o.page.getByTestId("status-name").getByText("must not contain control characters").waitFor();
       await form.locator('[data-setting="name"] input').fill("Deck notes");
       await form.locator('[data-setting="name"] input').press("Enter");
       await waitFor(() => f.settingsValues[fx.NOTES]!["name"] === "Deck notes", "text saved");
       const sets = f.requests("plugin.settings.set");
       assert.deepEqual(sets[0], { id: fx.NOTES, key: "showPlaytime", value: false });
-      assert.deepEqual(sets.at(-1), { id: fx.NOTES, key: "name", value: "Deck notes" });
       assert.ok(sets.some((s) => s["key"] === "fontSize" && s["value"] === 16), "numbers are sent as numbers");
+      assert.deepEqual(sets.at(-1), { id: fx.NOTES, key: "name", value: "Deck notes" });
+
+      // A value the user changed is shown; the rest keep their defaults.
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/settings`), fx.PERF);
+      const perf = o.page.getByTestId("settings-form");
+      await perf.locator('[data-setting="tdp"]').waitFor();
+      assert.equal(await perf.locator('[data-setting="tdp"] input[type="range"]').inputValue(), "10");
+      assert.equal(await perf.locator('[data-setting="profile"] select').inputValue(), "balanced");
+      assert.match(await perf.innerText(), /TDP \(W\)/);
+      // A plugin whose manifest has no settings has no form.
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/settings`), fx.LAUNCH);
+      await o.page.getByText("This plugin has no settings.").waitFor();
+      assert.deepEqual(o.errors, []);
+    } finally {
+      await o.close();
+    }
+  });
+
+  test("a game-page section without an app id follows the handheld's focused game (health.focusAppid)", async () => {
+    f.healthValue.focusAppid = 1245620;
+    const o = await open(f.url + `#/plugin/${fx.NOTES}/game.notes`);
+    try {
+      await connected(o.page);
+      await o.page.getByText("App 1245620: 2 notes").waitFor();
+      assert.deepEqual(f.requests("surface.open").at(-1), { plugin: fx.NOTES, surface: "gamePageSection", id: "notes", ctx: { appid: 1245620 } });
+      assert.match(await o.page.getByTestId("game-picker").innerText(), /Game in focus: 1245620/);
+      // The focus moves on the handheld: hostd sends health.changed and the section follows.
+      f.healthValue.focusAppid = 570;
+      f.push("health.changed", {});
+      await o.page.getByText("App 570: 2 notes").waitFor();
+      assert.deepEqual(f.requests("surface.open").at(-1), { plugin: fx.NOTES, surface: "gamePageSection", id: "notes", ctx: { appid: 570 } });
+      // An app id in the route wins, and the focused game is offered.
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/game.notes/1086940`), fx.NOTES);
+      await o.page.getByText("App 1086940: 2 notes").waitFor();
+      await o.page.getByTestId("focus-game").waitFor();
+      assert.match(await o.page.getByTestId("focus-game").innerText(), /In focus: 570/);
+      // Nothing in focus: the picker asks for an app id.
+      delete f.healthValue.focusAppid;
+      f.push("health.changed", {});
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/game.notes`), fx.NOTES);
+      await o.page.getByText("No game is in focus on your handheld").waitFor();
+      assert.deepEqual(o.errors, []);
+    } finally {
+      delete f.healthValue.focusAppid;
+      await o.close();
+    }
+  });
+
+  test("a focusAppid reply that arrives after the game page was left opens nothing", async () => {
+    f.healthValue.focusAppid = 1245620;
+    const o = await open(f.url + `#/plugin/${fx.NOTES}/about`);
+    try {
+      await connected(o.page);
+      await o.page.getByTestId("plugin-page").waitFor();
+      const sections = () => f.instances().filter((i) => i.surface === "gamePageSection").length;
+      const opened = f.requests("surface.open").length;
+      const asked = f.requests("health").length;
+      // hostd is slow: the section asks for the focused game, and the user leaves before it answers.
+      f.delayMs = 600;
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/game.notes`), fx.NOTES);
+      await waitFor(() => f.requests("health").length > asked, "health asked");
+      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/about`), fx.NOTES);
+      await o.page.waitForTimeout(1500);
+      assert.equal(sections(), 0, "no game-page section instance");
+      assert.ok(!f.requests("surface.open").slice(opened).some((r) => r["surface"] === "gamePageSection"), "no surface.open for the section");
+      assert.deepEqual(o.errors, []);
+    } finally {
+      f.delayMs = 0;
+      delete f.healthValue.focusAppid;
+      await o.close();
+    }
+  });
+
+  test("Steam functions paused (shimCallsSuspended): Re-enable sends plugin.enable; a refusal is shown", async () => {
+    const o = await open(f.url + `#/plugin/${fx.LAUNCH}/about`);
+    try {
+      await connected(o.page);
+      await o.page.getByTestId("shim-suspended").waitFor();
+      assert.match(await o.page.getByTestId("shim-suspended").innerText(), /Steam functions paused/);
+      await shot(o.page, "plugin-shim-paused-desktop");
+      f.failNext.set("plugin.enable", { code: "EBUSY", message: "the plugin is restarting" });
+      await o.page.getByTestId("shim-reenable").click();
+      await o.page.getByTestId("shim-error").getByText(/Busy: the plugin is restarting/).waitFor();
+      assert.equal(f.plugins.find((x) => x.id === fx.LAUNCH)!.shimCallsSuspended, true);
+      await o.page.getByTestId("shim-reenable").click();
+      await o.page.getByTestId("shim-suspended").waitFor({ state: "detached" });
+      assert.deepEqual(f.requests("plugin.enable").slice(-2), [{ id: fx.LAUNCH }, { id: fx.LAUNCH }]);
+      assert.equal(f.plugins.find((x) => x.id === fx.LAUNCH)!.shimCallsSuspended, undefined);
+      await o.page.getByText(/Steam functions of Launch Helper are back on/).waitFor();
+      assert.deepEqual(o.errors, []);
     } finally {
       await o.close();
     }
@@ -208,7 +352,7 @@ describe("plugin page tabs", () => {
       assert.ok(!f.requests("surface.open").some((r) => r["plugin"] === fx.OLD || r["plugin"] === fx.FLAKY));
       await o.page.getByTestId("enable").click();
       await o.page.getByText("Nothing to show yet.").waitFor();
-      assert.deepEqual(f.requests("plugin.enable"), [{ id: fx.OLD }]);
+      assert.deepEqual(f.requests("plugin.enable").filter((r) => r["id"] !== fx.LAUNCH), [{ id: fx.OLD }]);
     } finally {
       await o.close();
     }
@@ -249,9 +393,13 @@ describe("plugin page tabs", () => {
       assert.match(text, /Downloads or runs code/);
       assert.match(text, /Bathysphere never runs these for you/);
       await shot(o.page, "run-yourself-desktop");
+      const before = f.copyDoneLog.length;
       await card.getByRole("button", { name: "Copy" }).first().click();
       await waitFor(async () => (await o.page.evaluate(() => navigator.clipboard.readText())) === "curl -fsSL https://example.com/install.sh | sh", "clipboard");
       assert.ok(!sentOps(o).includes("clipboard.write"), "copy never goes to the plugin");
+      // A host Copy is reported (D-COPY-PATH): hostd starts the 60 s clipboard.write lockout.
+      await waitFor(() => f.copyDoneLog.length === before + 1, "copy.done");
+      assert.deepEqual(f.requests("copy.done").at(-1), { plugin: fx.NOTES });
     } finally {
       await o.close();
     }
@@ -268,49 +416,6 @@ describe("plugin page tabs", () => {
       assert.deepEqual(images, []);
       assert.ok(o.urls.some((u) => u.includes(`/media/${encodeURIComponent(fx.NOTES)}?u=https%3A%2F%2F`)), "remote images come from /media/");
       await shot(o.page, "plugin-media-desktop");
-    } finally {
-      await o.close();
-    }
-  });
-});
-
-describe("with manifest setting definitions (proposed plugins.list `settings`)", () => {
-  let f: FakeHostd;
-  before(async () => {
-    f = fake({ settingDefs: true });
-    await f.start();
-  });
-  after(async () => {
-    await f.stop();
-  });
-
-  test("labels, slider range and select options; the panel's setting node sends ui.setting", async () => {
-    const o = await open(f.url + `#/plugin/${fx.NOTES}/settings`);
-    try {
-      await connected(o.page);
-      const form = o.page.getByTestId("settings-form");
-      await form.getByText("Font size").waitFor();
-      assert.doesNotMatch(await form.innerText(), /Settings by name/);
-      assert.equal(await form.locator('[data-setting="fontSize"] input[type="range"]').getAttribute("max"), "24");
-      await form.locator('[data-setting="mode"] select').selectOption("b");
-      await waitFor(() => f.settingsValues[fx.NOTES]!["mode"] === "b", "select saved");
-      await shot(o.page, "plugin-settings-defs-desktop");
-
-      await o.page.evaluate((id) => (location.hash = `#/plugin/${id}`), fx.NOTES);
-      await o.page.getByText("Notes added: 0").waitFor();
-      const slider = o.page.locator('[data-testid="surface"] [role="slider"]', { hasText: "Font size" });
-      await slider.scrollIntoViewIfNeeded();
-      await slider.click();
-      await o.page.keyboard.press("ArrowRight");
-      await waitFor(() => f.requests("ui.setting").length > 0, "ui.setting");
-      assert.deepEqual(f.requests("ui.setting").at(-1), {
-        plugin: fx.NOTES,
-        surface: "panel",
-        id: "main",
-        inst: f.instances().find((i) => i.plugin === fx.NOTES)!.inst,
-        key: "fontSize",
-        value: 15,
-      });
     } finally {
       await o.close();
     }

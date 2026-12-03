@@ -2282,6 +2282,11 @@
     "maxStringBytes": 4096,
     "maxTreeBytes": 524288
   },
+  "webSocket": {
+    "path": "/api/ws",
+    "protocol": "bathysphere.v1",
+    "tokenProtocolPrefix": "bathysphere.token."
+  },
   "widens": [
     {
       "adds": "the shortcut field to steam.apps.details results and shortcuts to steam.apps.list",

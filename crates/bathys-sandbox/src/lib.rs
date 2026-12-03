@@ -33,6 +33,7 @@
 use std::time::Duration;
 
 pub mod cache;
+pub mod cpu;
 pub mod elf;
 pub mod launch;
 pub mod probe;
@@ -60,7 +61,11 @@ pub use report::{
 };
 pub use selftest::{run_selftest, Selftest, SelftestOutcome, SelftestParams, SelftestResult};
 
-/// Wasm may run this long without blocking on stdin before the store traps (§5.1).
+/// Wasm may use this much CPU time (of the thread that runs it) without blocking on stdin
+/// before the store traps (§5.1).
 pub const RUNAWAY_LIMIT: Duration = Duration::from_secs(2);
+/// Wall-clock backstop of the same period: wasm that has not blocked on stdin for this long traps
+/// whatever CPU time it used (§5.1). Time blocked writing stdout/stderr does not count.
+pub const RUNAWAY_WALL_LIMIT: Duration = Duration::from_secs(10);
 /// The watchdog's epoch tick (§5.1).
 pub const EPOCH_TICK: Duration = Duration::from_millis(10);

@@ -8,7 +8,8 @@
 //! notification becomes both the plugin's manifest event and the answer to
 //! `steam.apps.current` (`{appid, name}`, the name from Steam's files), which the L0 scan (an
 //! empty `/proc`) could not have given. `app.stopped` clears it again. Skipped with a message
-//! when Chromium is not installed (`BATHYS_TEST_CHROMIUM`).
+//! when Chromium is not installed (`BATHYS_TEST_CHROMIUM`), unless `BATHYS_TEST_REQUIRE_CHROMIUM=1`
+//! (CI): then a missing Chromium fails the test.
 
 mod cdp_support;
 mod e2e_support;

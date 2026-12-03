@@ -248,17 +248,28 @@ function ruleMatches(ctx: MethodContext, r: Rule): boolean {
   return true;
 }
 
-/** The winning rule now: the matching rule with the most conditions (ties: the first). */
+/** The rule's class (§11.8): app and batteryBelow, app and power, app, batteryBelow, power, empty. */
+function ruleClass(r: Rule): number {
+  const { app, power, batteryBelow } = r.when;
+  if (app !== undefined) return batteryBelow !== undefined ? 0 : power !== undefined ? 1 : 2;
+  return batteryBelow !== undefined ? 3 : power !== undefined ? 4 : 5;
+}
+
+/**
+ * The winning rule now (§11.8): the matching rule of the highest class; within a class the lowest
+ * `batteryBelow`, then a rule that names `power`, then the earlier rule.
+ */
 function winningRule(ctx: MethodContext, rules: Rule[]): Rule | undefined {
   let best: Rule | undefined;
-  let bestN = -1;
+  const key = (r: Rule): [number, number, number] => [ruleClass(r), r.when.batteryBelow ?? Infinity, r.when.power !== undefined ? 0 : 1];
   for (const r of rules) {
     if (!ruleMatches(ctx, r)) continue;
-    const n = Object.keys(r.when).length;
-    if (n > bestN) {
+    if (!best) {
       best = r;
-      bestN = n;
+      continue;
     }
+    const [a, b] = [key(r), key(best)];
+    if (a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2])))) best = r;
   }
   return best;
 }
@@ -363,6 +374,12 @@ export const systemMethods: Record<string, MethodImpl> = {
   "system.profiles.set": async (p, ctx) => {
     const rules = p.rules as Rule[];
     // Every knob's permission, value and lease first; nothing is stored if one fails.
+    for (const r of rules) {
+      const cpu = r.set.cpuLimits as { minPerfPct?: unknown } | undefined;
+      if (cpu?.minPerfPct !== undefined && r.when.power !== "ac") {
+        ctx.fail("EINVAL", `rule ${r.id}: \`cpuLimits.minPerfPct\` is accepted only in a rule whose \`when.power\` is "ac"`);
+      }
+    }
     for (const r of rules) {
       for (const [k, v] of Object.entries(r.set)) {
         const perm = knobPermission(k);
