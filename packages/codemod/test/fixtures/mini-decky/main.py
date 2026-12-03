@@ -11,9 +11,9 @@ class Plugin:
     async def set_setting(self, key, value):
         self.settings.setSetting(key, value)
 
-    async def add(self, left: int,
-                  right: int) -> int:
-        return left + right
+    async def scale(self, value: int,
+                    factor: int) -> int:
+        return value * factor
 
     async def set_tdp(self, watts):
         return power.write(watts)

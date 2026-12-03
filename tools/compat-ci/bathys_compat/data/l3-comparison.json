@@ -4,7 +4,7 @@
  "note": "Class-map lookups of the kind L3 code depends on (class key names only). Used by `replay` to show how L3-style seams fare next to the L2 contract; not part of the L2 contract.",
  "lookups": [
   {
-   "id": "findClassModule((m) => m.Title && m.QuickAccessMenu)",
+   "id": "Title+QuickAccessMenu",
    "all_of": [
     "Title",
     "QuickAccessMenu"
@@ -13,7 +13,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1145"
   },
   {
-   "id": "findClassModule((m) => m.ScrollPanel)",
+   "id": "ScrollPanel",
    "all_of": [
     "ScrollPanel"
    ],
@@ -21,7 +21,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1146"
   },
   {
-   "id": "findClassModule((m) => m.GamepadDialogContent && !m.BindingButtons)",
+   "id": "GamepadDialogContent-BindingButtons",
    "all_of": [
     "GamepadDialogContent"
    ],
@@ -31,7 +31,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1147"
   },
   {
-   "id": "findClassModule((m) => m.BatteryPercentageLabel && m.PanelSection && !m['vr-dashboard-bar-height'] && !m.QuickAccessMenu && !m.QuickAccess && !m.PerfProfileInfo)",
+   "id": "BatteryPercentageLabel+PanelSection-vr-dashboard-bar-height-QuickAccessMenu-QuickAccess-PerfProfileInfo",
    "all_of": [
     "BatteryPercentageLabel",
     "PanelSection"
@@ -45,7 +45,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1148"
   },
   {
-   "id": "findClassModule((m) => m.OOBEUpdateStatusContainer)",
+   "id": "OOBEUpdateStatusContainer",
    "all_of": [
     "OOBEUpdateStatusContainer"
    ],
@@ -53,7 +53,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1149"
   },
   {
-   "id": "findClassModule((m) => m.PlayBarDetailLabel)",
+   "id": "PlayBarDetailLabel",
    "all_of": [
     "PlayBarDetailLabel"
    ],
@@ -61,7 +61,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1150"
   },
   {
-   "id": "findClassModule((m) => m.SliderControlPanelGroup)",
+   "id": "SliderControlPanelGroup",
    "all_of": [
     "SliderControlPanelGroup"
    ],
@@ -69,7 +69,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1151"
   },
   {
-   "id": "findClassModule((m) => m.TopCapsule)",
+   "id": "TopCapsule",
    "all_of": [
     "TopCapsule"
    ],
@@ -77,7 +77,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1152"
   },
   {
-   "id": "findClassModule((m) => m.HeaderLoaded)",
+   "id": "HeaderLoaded",
    "all_of": [
     "HeaderLoaded"
    ],
@@ -85,7 +85,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1153"
   },
   {
-   "id": "findClassModule((m) => m.BasicUiRoot)",
+   "id": "BasicUiRoot",
    "all_of": [
     "BasicUiRoot"
    ],
@@ -93,7 +93,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1154"
   },
   {
-   "id": "findClassModule((m) => m.GamepadTabbedPage)",
+   "id": "GamepadTabbedPage",
    "all_of": [
     "GamepadTabbedPage"
    ],
@@ -101,7 +101,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1155"
   },
   {
-   "id": "findClassModule((m) => m.BasicContextMenuModal)",
+   "id": "BasicContextMenuModal",
    "all_of": [
     "BasicContextMenuModal"
    ],
@@ -109,7 +109,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1156"
   },
   {
-   "id": "findClassModule((m) => m.AchievementListItemBase && !m.Page)",
+   "id": "AchievementListItemBase-Page",
    "all_of": [
     "AchievementListItemBase"
    ],
@@ -119,7 +119,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1157"
   },
   {
-   "id": "findClassModule((m) => m.AchievementListItemBase && m.Page)",
+   "id": "AchievementListItemBase+Page",
    "all_of": [
     "AchievementListItemBase",
     "Page"
@@ -128,7 +128,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1158"
   },
   {
-   "id": "findClassModule((m) => m.AppRunningControls && m.OverlayAchievements)",
+   "id": "AppRunningControls+OverlayAchievements",
    "all_of": [
     "AppRunningControls",
     "OverlayAchievements"
@@ -137,7 +137,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1159"
   },
   {
-   "id": "findClassModule((m) => m.AppDetailsRoot)",
+   "id": "AppDetailsRoot",
    "all_of": [
     "AppDetailsRoot"
    ],
@@ -145,7 +145,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1160"
   },
   {
-   "id": "findClassModule((m) => m.SpinnerLoaderContainer)",
+   "id": "SpinnerLoaderContainer",
    "all_of": [
     "SpinnerLoaderContainer"
    ],
@@ -153,7 +153,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1161"
   },
   {
-   "id": "findClassModule((m) => m.QuickAccessFooter)",
+   "id": "QuickAccessFooter",
    "all_of": [
     "QuickAccessFooter"
    ],
@@ -161,7 +161,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1162"
   },
   {
-   "id": "findClassModule((m) => m.PlayButtonContainer)",
+   "id": "PlayButtonContainer",
    "all_of": [
     "PlayButtonContainer"
    ],
@@ -169,7 +169,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1163"
   },
   {
-   "id": "findClassModule((m) => m.LongTitles && m.GreyBackground)",
+   "id": "LongTitles+GreyBackground",
    "all_of": [
     "LongTitles",
     "GreyBackground"
@@ -178,7 +178,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1164"
   },
   {
-   "id": "findClassModule((m) => m.GamepadLibrary)",
+   "id": "GamepadLibrary",
    "all_of": [
     "GamepadLibrary"
    ],
@@ -186,7 +186,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1165"
   },
   {
-   "id": "findClassModule((m) => m.FocusRingRoot)",
+   "id": "FocusRingRoot",
    "all_of": [
     "FocusRingRoot"
    ],
@@ -194,7 +194,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1166"
   },
   {
-   "id": "findClassModule((m) => m.SearchAndTitleContainer)",
+   "id": "SearchAndTitleContainer",
    "all_of": [
     "SearchAndTitleContainer"
    ],
@@ -202,7 +202,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1167"
   },
   {
-   "id": "findClassModule((m) => m.MainBrowserContainer)",
+   "id": "MainBrowserContainer",
    "all_of": [
     "MainBrowserContainer"
    ],
@@ -210,7 +210,7 @@
    "origin": "@decky/ui 4.16.5 src/utils/static-classes.ts:1168"
   },
   {
-   "id": "findClassModule((m) => m.DashboardBarPopupContents && m.DashboardBar)",
+   "id": "DashboardBarPopupContents+DashboardBar",
    "all_of": [
     "DashboardBarPopupContents",
     "DashboardBar"

@@ -119,9 +119,9 @@ for (const mode of modes) {
     });
 
     test("a Python call rejects with ENOTSUP and the UI takes its error path", async () => {
-      await host.click("Add");
-      await settled(() => !!node({ label: "Sum -1" }));
-      assert.ok(host.pluginLogs().some((l) => /add\(\) called; it has not been ported/.test(l.msg)));
+      await host.click("Scale");
+      await settled(() => !!node({ label: "Product -1" }));
+      assert.ok(host.pluginLogs().some((l) => /scale\(\) called; it has not been ported/.test(l.msg)));
     });
 
     test("ConfirmModal → ui.confirm, then toaster.toast → toasts.show", async () => {

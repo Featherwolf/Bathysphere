@@ -314,6 +314,6 @@ def class_filters(src: DflSource) -> list[dict]:
             if terms is None:
                 continue
             line = code.count("\n", 0, m.start()) + 1
-            out.append({"id": f"findClassModule(({param}) => {expr})", "all_of": terms[0], "none_of": terms[1],
+            out.append({"id": "+".join(terms[0]) + "".join("-" + k for k in terms[1]), "all_of": terms[0], "none_of": terms[1],
                         "source": f"{rel}:{line}"})
     return out
