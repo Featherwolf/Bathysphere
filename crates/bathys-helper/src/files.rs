@@ -128,7 +128,7 @@ pub struct Record {
     pub unit: Option<String>,
     pub plugin: String,
     pub action: String,
-    /// The action's SHA-256; `null` when its type or params were refused.
+    /// The action's SHA-256; `null` when its type, the request's SHA-256 or its params were refused.
     pub sha256: Option<String>,
     /// Whether a password came with the request.
     pub password: bool,

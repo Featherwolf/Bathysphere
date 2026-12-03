@@ -54,7 +54,8 @@ struct RunRequest {
     plugin_name: String,
     #[allow(dead_code)]
     local: bool,
-    /// The SHA-256 the approval prompt showed; it comes with the password.
+    /// The SHA-256 the approval prompt showed; it comes with the password. hostd may send it with
+    /// every run, so an out-of-date helper is found before the prompt.
     sha256: Option<String>,
     action: String,
     #[allow(dead_code)]
@@ -274,18 +275,16 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
     ) -> Result<Value, (Outcome, Refusal)> {
         let refused = |code, message: String| (Outcome::Refused, no(code, message));
         let failed = |code, message: String| (Outcome::Failed, no(code, message));
-        let ty = self
-            .types
-            .iter()
-            .find(|t| t.id == r.ty)
-            .cloned()
-            .ok_or_else(|| refused("EINVAL", format!("unknown action type {}", r.ty)))?;
-        ty.check_params(&r.params).map_err(|m| refused("EINVAL", m))?;
+        // hostd checked the type and params at install against its own copy of the types, so a type
+        // this copy lacks, or a sha256 from another copy, means this helper is out of date.
+        let out_of_date = || refused("ENOTSUP", "the root helper is out of date".into());
+        let ty = self.types.iter().find(|t| t.id == r.ty).cloned().ok_or_else(out_of_date)?;
         let sha256 = ty.sha256(&r.params);
-        record.sha256 = Some(sha256.clone());
         if r.sha256.as_ref().is_some_and(|s| *s != sha256) {
-            return Err(refused("EINVAL", "the action is not the one shown for approval".into()));
+            return Err(out_of_date());
         }
+        ty.check_params(&r.params).map_err(|m| refused("EINVAL", m))?;
+        record.sha256 = Some(sha256.clone());
         let mut approvals = read_approvals(&self.dir).map_err(|e| failed("EINTERNAL", e.to_string()))?;
         if approvals.get(&r.plugin).and_then(|a| a.get(&r.action)).is_none_or(|a| a.sha256 != sha256) {
             let Some(password) = &r.password else { return Err(refused("EPERM", "approval needed".into())) };
@@ -346,7 +345,8 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
         let _ = writeln!(self.journal, "{line}");
     }
 
-    /// `list {plugin?}`: each approval with its last 20 runs.
+    /// `list {plugin?}`: each approval with its last 20 runs (records of its SHA-256 that approved,
+    /// ran or failed; a refused request is no run).
     fn list(&self, r: ListRequest) -> Result<Value, Refusal> {
         if let Some(plugin) = &r.plugin {
             check_id(&PLUGIN_ID, plugin, "plugin")?;
@@ -359,6 +359,7 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
                 let mut runs: Vec<Value> = log
                     .iter()
                     .filter(|x| x.plugin == *plugin && x.action == *action && x.sha256.as_ref() == Some(&a.sha256))
+                    .filter(|x| x.outcome != Outcome::Refused)
                     .map(|x| match x.code {
                         Some(code) => json!({ "at": x.at, "outcome": x.outcome, "code": code }),
                         None => json!({ "at": x.at, "outcome": x.outcome }),
@@ -406,6 +407,7 @@ pub mod tests {
     pub const PLUGIN: &str = "io.github.alice.say";
     const GONE: &str = r#"{"id":"test.gone","description":"Run a program that is not there","params":{},"argv":["/nonexistent/bathys-helper-test"],"paths":{"/nonexistent/bathys-helper-test":"exec"},"relaxes":{},"unblocks":["test"]}"#;
     const DIRECTORY: &str = r#"{"id":"test.dir","description":"Run a directory","params":{},"argv":["/usr/bin"],"paths":{"/usr/bin":"exec"},"relaxes":{},"unblocks":["test"]}"#;
+    const TMP: &str = r#"{"id":"test.tmp","description":"Write to /tmp","params":{},"argv":["/usr/bin/env"],"paths":{"/usr/bin/env":"exec","/tmp":"write"},"relaxes":{},"unblocks":["test"]}"#;
     const RIGHT: &str = "right horse";
     const WRONG: &str = "wrong horse";
 
@@ -514,7 +516,7 @@ pub mod tests {
     pub fn setup() -> T {
         let dir = tempfile::tempdir().unwrap();
         let journal = Journal::default();
-        let types = parse(&list(&[BASE, GONE, DIRECTORY])).unwrap();
+        let types = parse(&list(&[BASE, GONE, DIRECTORY, TMP])).unwrap();
         T { h: Helper::new(Fake::default(), types, dir.path().into(), Box::new(journal.clone())), dir, journal }
     }
 
@@ -626,14 +628,28 @@ pub mod tests {
         let mut t = setup();
         let hello = json!({ "word": "hello" });
         assert_eq!(code(t.request("say", "test.say", hello.clone(), Some(RIGHT), None)), "EINVAL");
-        assert_eq!(code(t.request("say", "test.say", hello.clone(), Some(RIGHT), Some(sha("bye")))), "EINVAL");
+        assert_eq!(code(t.request("say", "test.say", hello.clone(), Some(RIGHT), Some(sha("bye")))), "ENOTSUP");
         assert_eq!(t.h.sys.pam_calls.get(), 0);
         assert_eq!(code(t.say("hello", Some(RIGHT))), "ok");
         assert_eq!(
             code(t.request("say", "test.say", hello, None, Some(sha("bye")))),
-            "EINVAL",
+            "ENOTSUP",
             "an approved run names the same action too"
         );
+    }
+
+    #[test]
+    fn a_type_or_a_sha256_the_helper_does_not_have_means_it_is_out_of_date() {
+        let mut t = setup();
+        let out_of_date = Err(no("ENOTSUP", "the root helper is out of date"));
+        assert_eq!(t.request("say", "test.shout", json!({ "word": "hello" }), None, None), out_of_date);
+        // The sha256 of a newer test.say, also for a word only the newer one allows.
+        let newer = parse(&list(&[&with("params", r#"{"word":{"enum":["hello","bye","hullo"]}}"#)])).unwrap().remove(0);
+        for word in ["hello", "hullo"] {
+            let p = params(&format!(r#"{{"word":"{word}"}}"#));
+            assert_eq!(t.request("say", "test.say", json!(p), Some(RIGHT), Some(newer.sha256(&p))), out_of_date);
+        }
+        assert_eq!((t.h.sys.pam_calls.get(), t.h.sys.runs.borrow().len()), (0, 0));
     }
 
     #[test]
@@ -729,7 +745,6 @@ pub mod tests {
     #[test]
     fn list_gives_each_approval_with_its_last_20_runs() {
         let mut t = setup();
-        assert_eq!(code(t.say("bye", None)), "EPERM");
         assert_eq!(code(t.say("hello", Some(RIGHT))), "ok");
         for _ in 0..24 {
             t.h.sys.pass(Duration::from_secs(1));
@@ -757,19 +772,35 @@ pub mod tests {
         let runs = entry["runs"].as_array().unwrap();
         assert_eq!(runs.len(), 20);
         assert_eq!(runs[19], json!({ "at": 1_800_000_024_000u64, "outcome": "ran", "code": 0 }));
-        assert!(
-            runs.iter().all(|r| r["outcome"] == "ran"),
-            "the refused run of another sha256 and the first approval are not among the last 20"
-        );
+        assert!(runs.iter().all(|r| r["outcome"] == "ran"), "the first approval is not among the last 20");
         assert_eq!(t.send("list", json!({ "plugin": "io.github.carol.none" })), Ok(json!([])));
+    }
+
+    #[test]
+    fn list_leaves_out_refused_requests_and_other_sha256s() {
+        let mut t = setup();
+        assert_eq!(code(t.say("hello", None)), "EPERM");
+        assert_eq!(code(t.say("bye", Some(RIGHT))), "ok");
+        assert_eq!(code(t.say("hello", Some(RIGHT))), "ok");
+        for _ in 0..20 {
+            let bogus = t.request("say", "test.say", json!({ "word": "hello" }), None, Some(sha("bye")));
+            assert_eq!(code(bogus), "ENOTSUP");
+        }
+        assert!(t.log().iter().rev().take(20).all(|r| r.sha256.is_none()), "not logged as the action's sha256");
+        let all = t.send("list", json!({})).unwrap();
+        let runs: Vec<&str> =
+            all[0]["runs"].as_array().unwrap().iter().map(|r| r["outcome"].as_str().unwrap()).collect();
+        assert_eq!(runs, ["approved", "ran"], "no refused request and nothing of bye's sha256");
     }
 
     #[test]
     fn a_failed_path_check_runs_nothing() {
         let mut t = setup();
-        for (ty, why) in
-            [(GONE, "/nonexistent/bathys-helper-test: No such file"), (DIRECTORY, "/usr/bin: not a regular file")]
-        {
+        for (ty, why) in [
+            (GONE, "/nonexistent/bathys-helper-test: No such file"),
+            (DIRECTORY, "/usr/bin: not a regular file"),
+            (TMP, "/tmp: writable by group or others"),
+        ] {
             let ty = parse(&list(&[ty])).unwrap().remove(0);
             let r = t.request("go", &ty.id, json!({}), Some(RIGHT), Some(ty.sha256(&BTreeMap::new())));
             assert!(matches!(&r, Err(Refusal { code: "EPERM", message }) if message.starts_with(why)), "{r:?}");
@@ -867,7 +898,6 @@ pub mod tests {
             json!({ "op": "run", "p": run(("extra", json!(1))) }).to_string(),
             json!({ "op": "run", "p": run(("plugin", json!("alice"))) }).to_string(),
             json!({ "op": "run", "p": run(("action", json!("-say"))) }).to_string(),
-            json!({ "op": "run", "p": run(("type", json!("systemd.reboot"))) }).to_string(),
             json!({ "op": "run", "p": run(("params", json!({ "word": "hullo" }))) }).to_string(),
             json!({ "op": "run", "p": run(("local", json!("yes"))) }).to_string(),
             r#"{"op":"run","p":{"plugin":"io.github.alice.say","pluginName":"Say","local":false,"action":"say","title":"Say","type":"test.say","params":{"word":"hello","word":"bye"}}}"#.to_string(),
