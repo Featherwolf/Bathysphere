@@ -929,6 +929,50 @@ async fn rule_values_are_validated_and_permissions_checked_at_set_time() {
     r.stop().await;
 }
 
+/// §11.8: `cpuLimits.minPerfPct` only in a rule whose `when.power` is `ac` (`EINVAL` at set
+/// time, whatever the power source is now); such a rule is stored on battery and applies on AC.
+#[tokio::test]
+async fn min_perf_pct_rules_name_ac_and_apply_on_ac() {
+    let r = Rig::new(no_ppd()).await;
+    let hw1 = r.hw1.clone().unwrap();
+    let a = r.install("io.example.hw.minperf", &["system.power.advanced", "system.profiles"], json!({})).await;
+    let floor = hw1.cpu_limits_state().min_perf_pct;
+    for when in [json!({}), json!({"power": "battery"}), json!({"batteryBelow": 20}), json!({"app": 570})] {
+        let rules = json!({"rules": [
+            {"id": "cap", "when": {"power": "ac"}, "set": {"cpuLimits": {"maxPerfPct": 90}}},
+            {"id": "x", "when": when, "set": {"cpuLimits": {"minPerfPct": 30}}}
+        ]});
+        let e = r.call(&a, "system.profiles.set", rules).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "{}", e.message);
+        assert!(e.message.contains("`x`") && e.message.contains("minPerfPct"), "{}", e.message);
+    }
+    assert!(r.call(&a, "system.profiles.get", json!({})).await.unwrap()["rules"].as_array().unwrap().is_empty());
+    // On battery (the rig's default): stored, and it does not win.
+    let ac_rule = json!({"rules": [{"id": "ac", "when": {"power": "ac"}, "set": {"cpuLimits": {"minPerfPct": 30}}}]});
+    r.call(&a, "system.profiles.set", ac_rule).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(hw1.cpu_limits_state().min_perf_pct, floor);
+    // Plugged in: debounced, then the rule; unplugged: back to the default.
+    hw1.set_ac(true);
+    battery(&r.root(), 60, true);
+    eventually("minPerfPct on AC", || hw1.cpu_limits_state().min_perf_pct == 30).await;
+    let active = |p: Value| p["active"]["rule"].clone();
+    assert_eq!(active(r.call(&a, "system.profiles.get", json!({})).await.unwrap()), json!("ac"));
+    battery(&r.root(), 60, false);
+    hw1.set_ac(false);
+    let mut now = json!("ac");
+    for _ in 0..200 {
+        now = active(r.call(&a, "system.profiles.get", json!({})).await.unwrap());
+        if now.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(now, json!(null), "no rule wins on battery");
+    assert_eq!(hw1.cpu_limits_state().min_perf_pct, floor);
+    r.stop().await;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Looks, info, sensors, events, health, consent
 // ---------------------------------------------------------------------------------------------
@@ -985,6 +1029,8 @@ async fn health_state_and_consent_lines() {
     }
     assert!(h.provider.is_none());
     assert_eq!(h.ppd, bathys_proto::api::PpdPresence::Present);
+    assert!(h.warnings.is_empty(), "{:?}", h.warnings);
+    assert!(serde_json::to_value(&h).unwrap().get("warnings").is_none(), "absent when none");
     let st = r.hw().state().await.unwrap();
     assert_eq!(st.knobs.iter().find(|k| k.knob == Knob::Boost).unwrap().backend, "none");
     let m = bathys_proto::manifest::Manifest::parse(
@@ -1001,6 +1047,24 @@ async fn health_state_and_consent_lines() {
     assert_eq!(lines[1].lines, vec![bathys_proto::api::HARDWARE_NOT_AVAILABLE.to_owned()], "no provider");
     assert!(lines[2].lines[0].contains("SteamOS and firmware"));
     assert_eq!(lines[3].lines, vec![report::PROFILES_LINE.to_owned()], "energy and fan rules are possible");
+    r.stop().await;
+}
+
+/// `health.hardware.warnings` (§8.2): what the probes found, at most 8 of at most 300
+/// characters, in the shape proto's decoder accepts; `layers.l0` is not degraded by them.
+#[tokio::test]
+async fn health_lists_the_probe_warnings() {
+    let odd = FakeHw1::oxp3().with_identity(9, "Not A Slug", "x", &"d".repeat(400));
+    let r = Rig::new(Opts { hw1: Some(odd), ppd: FakePowerProfiles::absent(), ..Opts::default() }).await;
+    let h = r.hw().health().await;
+    assert!((4..=bathys_proto::api::MAX_HARDWARE_WARNINGS).contains(&h.warnings.len()), "{:?}", h.warnings);
+    assert!(h.warnings.iter().all(|w| w.starts_with("Hw1 provider: ")), "{:?}", h.warnings);
+    assert!(h.warnings.iter().any(|w| w.contains("ApiVersion 9")), "{:?}", h.warnings);
+    let long = h.warnings.iter().find(|w| w.contains("DeviceId")).unwrap();
+    assert_eq!(long.chars().count(), bathys_proto::api::MAX_HARDWARE_WARNING_CHARS, "cut, not dropped");
+    let back: bathys_proto::api::HardwareHealth = serde_json::from_value(serde_json::to_value(&h).unwrap()).unwrap();
+    assert_eq!(back, h);
+    assert_eq!(r.ctx.layer_health().l0.state, bathys_proto::layers::LayerState::Ok);
     r.stop().await;
 }
 

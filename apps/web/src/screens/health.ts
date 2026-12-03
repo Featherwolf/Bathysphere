@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/** Health (SPEC §4 Health, §8.2 `health` result); refreshed on `health.changed`. */
+/**
+ * Health (SPEC §4 Health, §8.2 `health` result); refreshed on `health.changed` (sent among others
+ * when `focusAppid` or `media.state` changes): layers, Steam and the game in focus, L3, isolation,
+ * hardware with the probes' warnings, the image worker, the web UI.
+ */
 import { type App, type Screen, errorText } from "../app.js";
-import type { Health, LayerHealth } from "../api/protocol.js";
+import type { Health, LayerHealth, MediaHealth } from "../api/protocol.js";
 import { duration, LAYER_NAME, LAYER_STATE } from "../model/labels.js";
 import { badge, button, h, mount, notice, spinner, type Child, type Tone } from "../ui/dom.js";
+import { clip } from "../ui/toasts.js";
 import { kv, screenHead } from "./common.js";
+import { focusAppidOf as focusAppid } from "../model/wire.js";
+
+/** `health.hardware.warnings`: at most 8 of at most 300 characters (§8.2). */
+const MAX_HARDWARE_WARNINGS = 8;
+const MAX_HARDWARE_WARNING_CHARS = 300;
 
 const yes = (b: boolean, good: Tone = "good", bad: Tone = "bad") => badge(b ? "Yes" : "No", b ? good : bad);
 
@@ -67,6 +77,7 @@ export function healthScreen(app: App): Screen {
           "Steam",
           kv([
             ["Running", yes(x.steam.running, "good", "neutral")],
+            ["Game in focus", focusAppid(x) !== null ? h("span", { class: "mono", attrs: { "data-testid": "focus-appid" } }, String(focusAppid(x))) : "None"],
             ["Build", x.steam.build ? h("span", { class: "mono" }, x.steam.build) : "—"],
             ["Up for", x.steam.uptimeS !== undefined ? duration(x.steam.uptimeS) : "—"],
             ["Gamescope", x.gamescope.present ? (x.gamescope.actionBinding ? "Present, shortcuts supported" : "Present") : "Not running"],
@@ -110,6 +121,7 @@ export function healthScreen(app: App): Screen {
         ),
         card(
           "Hardware",
+          hardwareWarnings(hw.warnings),
           kv([
             ["steamos-manager", hw.steamosManager === "present" ? "Present" : "Absent"],
             ["power-profiles-daemon", hw.ppd === "present" ? "Present" : hw.ppd === "unauthorized" ? "Present, not authorised" : "Absent"],
@@ -152,8 +164,45 @@ export function healthScreen(app: App): Screen {
               )
             : null,
         ),
+        mediaCard(x.media),
         card("Web UI", kv([["Listening", yes(x.web.bound, "good", "neutral")]])),
       ),
+    );
+  }
+
+  /** `health.hardware.warnings` (§8.2): what the hardware probes found wrong, one line each. */
+  function hardwareWarnings(warnings: unknown): HTMLElement | null {
+    const list = Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === "string" && w.length > 0).slice(0, MAX_HARDWARE_WARNINGS) : [];
+    if (list.length === 0) return null;
+    return notice(
+      "warn",
+      list.length === 1 ? "A hardware problem" : `${list.length} hardware problems`,
+      h("ul", { class: "list-plain", attrs: { "data-testid": "hardware-warnings" } }, list.map((w) => h("li", null, clip(w, MAX_HARDWARE_WARNING_CHARS)))),
+    );
+  }
+
+  /** `health.media` (§6.4, §8.2): the image worker and what it did since Bathysphere started. */
+  function mediaCard(m: MediaHealth | undefined): HTMLElement {
+    if (!m || typeof m !== "object") return card("Images", h("p", { class: "muted", attrs: { "data-testid": "media-health" } }, "Not reported by this Bathysphere."));
+    const state =
+      m.state === "running"
+        ? badge("Running", "good")
+        : m.state === "idle"
+          ? badge("Idle, starts with the next image", "neutral")
+          : badge("Not available: images show a placeholder", "bad");
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? String(v) : "—");
+    return h(
+      "div",
+      { class: "card", attrs: { "data-testid": "media-health" } },
+      h("h2", null, "Images"),
+      kv([
+        ["Image worker", state],
+        ...(m.state === "unavailable" && typeof m.reason === "string" ? ([["Why", m.reason]] as [string, Child][]) : []),
+        ["Images re-encoded", n(m.images)],
+        ["Refused or failed", n(m.errors)],
+        ["Too slow", n(m.timeouts)],
+      ]),
+      h("p", { class: "small muted" }, "Counted since Bathysphere started; images served again from the cache are not counted."),
     );
   }
 

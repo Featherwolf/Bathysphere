@@ -23,8 +23,8 @@
 //!   `Profiles` lists `{Profile, Driver, ...}`; tuned-ppd's `Driver` is `tuned`, which is how
 //!   [`EnergyDaemon::TunedPpd`] is told apart. `PerformanceDegraded` is a reason or `""`.
 //! - Holding is polkit action `org.freedesktop.UPower.PowerProfiles.hold-profile`
-//!   (`allow_active=yes`); a refusal is reported as [`Error::Unsupported`] ("not authorized
-//!   for hostd"), as SPEC §5.3 asks.
+//!   (`allow_active=yes`); a refusal is reported as [`Error::NotAuthorized`] (`ENOTSUP`: not
+//!   available to hostd), as SPEC §5.3 asks.
 //!
 //! # Holds per plugin
 //!
@@ -305,7 +305,7 @@ impl PowerProfiles {
 /// D-Bus errors of these daemons → crate errors; a polkit refusal is "not available to hostd".
 fn map_error(e: zbus::Error) -> Error {
     match Error::from(e) {
-        Error::PermissionDenied(msg) => Error::unsupported(format!(
+        Error::PermissionDenied(msg) => Error::NotAuthorized(format!(
             "power-profiles-daemon did not authorize hostd: {msg}"
         )),
         // tuned-ppd raises plain DBusExceptions for invalid profiles and cookies.
@@ -630,8 +630,8 @@ impl EnergyControl for FakePowerProfiles {
             )));
         }
         if !s.authorized {
-            return Err(Error::unsupported(
-                "power-profiles-daemon did not authorize hostd",
+            return Err(Error::NotAuthorized(
+                "power-profiles-daemon did not authorize hostd".into(),
             ));
         }
         if previous.is_some_and(|i| s.holds[i].1.profile == profile) {
@@ -712,13 +712,9 @@ mod tests {
         ppd.user_selects("performance");
         assert!(ppd.holds().await.unwrap().is_empty());
         ppd.set_authorized(false);
-        assert_eq!(
-            ppd.set_energy("p", "power-saver", "r")
-                .await
-                .unwrap_err()
-                .code(),
-            "ENOTSUP"
-        );
+        let err = ppd.set_energy("p", "power-saver", "r").await.unwrap_err();
+        assert!(matches!(err, Error::NotAuthorized(_)), "{err}");
+        assert_eq!(err.code(), "ENOTSUP");
         let absent = FakePowerProfiles::absent();
         assert!(!absent.probe().await.unwrap().present);
         assert_eq!(absent.energy("p").await.unwrap_err().code(), "ENOTSUP");

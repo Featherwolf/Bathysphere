@@ -46,6 +46,10 @@ declare module "playwright" {
     waitFor(o?: { state?: "attached" | "detached" | "visible" | "hidden"; timeout?: number }): Promise<void>;
     scrollIntoViewIfNeeded(): Promise<void>;
     evaluate<R>(fn: (el: Element) => R): Promise<R>;
+    evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
+    allInnerTexts(): Promise<string[]>;
+    inputValue(): Promise<string>;
+    filter(o: { hasText?: string | RegExp }): Locator;
   }
   export interface Keyboard {
     press(key: string): Promise<void>;

@@ -162,11 +162,7 @@ impl App {
         let viewport = ui.ctx().screen_rect().size();
         let Some(m) = self.modals.last_mut() else { return };
         let plugin = m.plugin.clone();
-        let settings = {
-            let defs =
-                self.manifests.get(&plugin).and_then(|x| x.as_ref()).map(|x| x.settings.clone()).unwrap_or_default();
-            crate::tree::SettingsView { defs, values: self.plugin_settings.get(&plugin).cloned().unwrap_or_default() }
-        };
+        let settings = m.settings.clone();
         let instructions = self
             .plugins
             .iter()
@@ -546,8 +542,8 @@ impl App {
             widgets::label(ui, "Bathysphere never runs these for you.", theme::strong(), color::MUTED);
         });
         if let Some(c) = copied {
-            ui.ctx().copy_text(c);
-            self.toast_info("Copied", &format!("Copied text from {name}. It is not a reviewed instruction."));
+            let ctx = ui.ctx().clone();
+            self.host_copy(&ctx, &card.plugin, c);
         }
         if close {
             self.card = None;
@@ -618,11 +614,10 @@ impl App {
                                 if let Some(m) = self.plugin_settings.get_mut(&id) {
                                     m.insert(key.clone(), Value::String(v.clone()));
                                 }
-                                self.act(
+                                self.req(
                                     "plugin.settings.set",
                                     json!({ "id": id, "key": key, "value": v }),
-                                    "Saving the setting",
-                                    Refresh::None,
+                                    crate::app::Pending::SettingChange(id.clone(), "Saving the setting".into()),
                                 );
                             }
                         }
@@ -903,13 +898,15 @@ impl App {
                 if d.activated {
                     answer = Some(false);
                 }
+                // Neither answer is styled as the expected one (§4): "Allow" looks like "Don't
+                // allow".
                 let a = widgets::button(
                     ui,
                     focus,
                     &allow_key,
                     "Allow",
                     Some("check"),
-                    Variant::Primary,
+                    Variant::Secondary,
                     true,
                     Legend::a("Allow"),
                     false,
@@ -983,13 +980,14 @@ impl App {
                             ui.set_width(w - 28.0);
                             ui.horizontal(|ui| {
                                 if let Some(p) = &t.plugin {
-                                    let icon =
-                                        self.manifests.get(p).and_then(|m| m.as_ref()).and_then(|m| m.icon.clone());
+                                    let icon = self
+                                        .plugins
+                                        .iter()
+                                        .find(|e| &e.id == p)
+                                        .and_then(crate::screens::plugin_icon)
+                                        .map(str::to_owned);
                                     if let Some(icon) = icon {
-                                        let img = self.media.path(&format!(
-                                            "/plugin-assets/{p}/{}",
-                                            crate::client::percent_encode_path(&icon)
-                                        ));
+                                        let img = self.media.path(&icon);
                                         let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
                                         crate::tree::paint_image(
                                             ui.painter(),
@@ -1072,12 +1070,28 @@ pub fn consent_lines(r: &ConsentRequest) -> Vec<(String, Vec<String>)> {
         hosts.push(s);
     }
     for h in r.media.images.iter().chain(r.media.video.iter()) {
-        // Exact match only: a network host that merely starts with this name is another server.
-        if !h.starts_with('@') && !r.network.iter().any(|n| n.host == *h) {
-            let line = format!("{} (images and video)", u(h));
-            if !hosts.contains(&line) {
-                hosts.push(line);
-            }
+        if h.starts_with('@') {
+            continue;
+        }
+        // An image host that is also a `when` network entry loads images only while that
+        // setting is on (§3.2, §6.4): listed again under media, the setting on a line of its own.
+        let gate = r
+            .media
+            .images
+            .contains(h)
+            .then(|| r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref()));
+        let line = match gate.flatten() {
+            Some(w) => format!(
+                "{} (images and video)\n      Bathysphere loads its images only while its setting “{}” is on",
+                u(h),
+                u(w)
+            ),
+            // Exact match only: a network host that merely starts with this name is another server.
+            None if r.network.iter().any(|n| n.host == *h) => continue,
+            None => format!("{} (images and video)", u(h)),
+        };
+        if !hosts.contains(&line) {
+            hosts.push(line);
         }
     }
     for (g, members) in &r.media.groups {
@@ -1300,6 +1314,33 @@ mod tests {
         let hosts = &lines.iter().find(|(t, _)| t == "Can contact these servers").unwrap().1;
         assert!(hosts.iter().any(|h| h == "img.example.com (images and video)"), "{hosts:?}");
         assert_eq!(hosts.iter().filter(|h| h.starts_with("img.example.com.au")).count(), 1, "{hosts:?}");
+    }
+
+    /// An image host that a `when` toggle gates shows that toggle under media too (§3.2, §4):
+    /// with it off, its images are not loaded either.
+    #[test]
+    fn a_gated_media_host_shows_its_setting() {
+        let r = request(json!({
+            "network": [{"host": "hasheous.org", "reason": "Game metadata", "when": "nonSteamSources"}, {"host": "api.example.com"}],
+            "media": {"images": ["hasheous.org", "api.example.com", "img.example.com"], "video": [], "groups": {}}
+        }));
+        let lines = consent_lines(&r);
+        let hosts = &lines.iter().find(|(t, _)| t == "Can contact these servers").unwrap().1;
+        assert!(
+            hosts.iter().any(|h| h.starts_with("hasheous.org — only while its setting “nonSteamSources” is on")),
+            "the network line names the setting: {hosts:?}"
+        );
+        assert!(
+            hosts.iter().any(|h| h
+                == "hasheous.org (images and video)\n      Bathysphere loads its images only while its setting “nonSteamSources” is on"),
+            "and the media line, on a line of its own: {hosts:?}"
+        );
+        assert_eq!(hosts.iter().filter(|h| h.contains("loads its images only while")).count(), 1, "{hosts:?}");
+        assert!(
+            !hosts.iter().any(|h| h.starts_with("api.example.com (images")),
+            "an ungated network host once: {hosts:?}"
+        );
+        assert!(hosts.iter().any(|h| h == "img.example.com (images and video)"), "{hosts:?}");
     }
 
     /// Plugin text cannot add lines, reorder text or pass for the host's annotations.

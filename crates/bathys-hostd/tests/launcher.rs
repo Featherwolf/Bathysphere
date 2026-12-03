@@ -13,7 +13,7 @@ use bathys_proto::layers::LayerFlags;
 use bathys_proto::paths::Paths;
 use bathys_proto::rpc::{codec, HostToRuntime, RuntimeToHost};
 use bathys_proto::Manifest;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 
 const MAIN_JS: &str = r#"
 globalThis.__bathys.onInvoke(async (m, p) => ({}));
@@ -31,11 +31,12 @@ fn package(root: &std::path::Path) -> (std::path::PathBuf, Manifest) {
 /// Send `init`, wait for `ready`, send `shutdown`, expect a clean exit. Blocking: run it on a
 /// blocking thread.
 fn handshake(mut p: RuntimeProcess, manifest: Manifest, memory_mb: u32) {
-    let init =
+    let mut init =
         HostToRuntime::init(manifest, "en", LayerFlags { l0: false, l1: true, l2: false, l3: false }, Map::new());
-    let mut v = serde_json::to_value(&init).unwrap();
-    v.as_object_mut().unwrap().insert("memoryLimitMb".into(), Value::from(memory_mb));
-    p.stdin.write_all(&codec::encode_line(&v).unwrap()).unwrap();
+    if let HostToRuntime::Init(m) = &mut init {
+        m.memory_limit_mb = Some(memory_mb);
+    }
+    p.stdin.write_all(&codec::encode_line(&init).unwrap()).unwrap();
     p.stdin.flush().unwrap();
     let mut out = BufReader::new(p.stdout);
     let mut ready = false;
@@ -84,6 +85,10 @@ async fn sandboxed_runtime_handshake() {
         Ok(p) => p,
         // Fail closed is the right answer on a machine without bwrap or Landlock; say so.
         Err(bathys_hostd::launcher::LaunchError::Unavailable(why)) => {
+            assert!(
+                !harness::sandbox_required(),
+                "no sandbox isolation here ({why}) and BATHYS_TEST_REQUIRE_SANDBOX=1"
+            );
             eprintln!("SKIP: no sandbox isolation on this machine: {why}");
             return;
         }

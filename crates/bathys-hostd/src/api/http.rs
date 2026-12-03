@@ -33,9 +33,9 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
 
-use bathys_proto::api::{check_tcp_request, lan_path_allowed, TcpPort, CORP, WS_PATH};
+use bathys_proto::api::{check_tcp_request, lan_path_allowed, TcpPort, CORP, WS_PATH, WS_PROTOCOL};
 
-use super::auth::{ct_eq, single_header, Authed, Presented, Principal, Refused, WS_PROTOCOL};
+use super::auth::{ct_eq, single_header, Authed, Presented, Principal, Refused};
 use super::server::{ApiState, MAX_CLIENT_MESSAGE_BYTES};
 use super::session;
 use super::statics::{image_response, plain, web_content_type, web_file, web_response, Body, MAX_WEB_FILE_BYTES};

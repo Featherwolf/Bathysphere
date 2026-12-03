@@ -463,6 +463,29 @@ describe("hardware (§11)", () => {
       assert.equal(await code(h, "system.profiles.clear"), "ok");
       assert.equal(h.state.knobs.fan!.mode, "auto", "clear releases and restores");
     }));
+
+  test("profile rules: minPerfPct only in a power:ac rule; the §11.8 order within and across classes", () =>
+    withHost(probe(perms, { device: { battery: { percent: 20, charging: false, ac: true } } }, { clock: "manual" }), async (h) => {
+      await h.render("panel", "main");
+      for (const when of [{}, { power: "battery" }, { batteryBelow: 30 }]) {
+        assert.equal(await code(h, "system.profiles.set", { rules: [{ id: "a", when, set: { cpuLimits: { minPerfPct: 10 } } }] }), "EINVAL", JSON.stringify(when));
+        await h.advance(1000);
+      }
+      await h.advance(1000);
+      assert.equal(await code(h, "system.profiles.set", { rules: [{ id: "a", when: { power: "ac" }, set: { cpuLimits: { minPerfPct: 10 } } }] }), "ok");
+      await h.advance(1000);
+      // On AC at 20 %: a batteryBelow rule beats a power rule; within that class the lowest
+      // batteryBelow wins, then the rule that names power, then the earlier rule.
+      const rules = [
+        { id: "ac", when: { power: "ac" }, set: { energy: "balanced" } },
+        { id: "below40", when: { batteryBelow: 40 }, set: { energy: "power-saver" } },
+        { id: "below30", when: { batteryBelow: 30 }, set: { energy: "power-saver" } },
+        { id: "below30ac", when: { batteryBelow: 30, power: "ac" }, set: { energy: "power-saver" } },
+      ];
+      assert.equal(await code(h, "system.profiles.set", { rules }), "ok");
+      const p = await call(h, "system.profiles.get");
+      assert.deepEqual(p.ok && p.v.active, { rule: "below30ac", failed: [] });
+    }));
 });
 
 describe("user activation: clipboard and the open-URL sheet", () => {

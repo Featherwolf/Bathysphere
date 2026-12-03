@@ -121,6 +121,7 @@ fn a_running_sandbox_holds_nothing_of_the_host() {
 #[test]
 fn isolation_is_in_place_before_any_untrusted_input() {
     if probe::find_in_path("strace").is_none() {
+        assert!(!sandbox_required(), "strace is not installed and BATHYS_TEST_REQUIRE_SANDBOX=1");
         eprintln!("skipping: strace not installed");
         return;
     }

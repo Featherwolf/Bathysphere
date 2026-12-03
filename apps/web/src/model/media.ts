@@ -3,8 +3,9 @@
  * Image references and direct video (SPEC §6.4, §8.1). The web UI never fetches a plugin-supplied
  * remote URL itself: `asset:` paths come from `/plugin-assets/<id>/<path>` and everything else
  * (`https://` URLs and `data-sha256:` references) from `/media/<id>?u=<ref>`, both re-encoded by
- * hostd's media worker. Only video plays directly, and only from `@steam-media` hosts, which the
- * page's `media-src` CSP lists.
+ * hostd's media worker. Both need the token, so the page fetches them with `Authorization` and
+ * draws `blob:` URLs (src/api/assets.ts). Only video plays directly, and only from `@steam-media`
+ * hosts, which the page's `media-src` CSP lists.
  */
 import type { MediaResolver } from "@bathysphere/renderer";
 
@@ -51,12 +52,15 @@ export function mediaResolver(pluginId: string): MediaResolver {
 }
 
 /**
- * An icon for a plugin row: a panel or Quick Access tab icon (asset paths in `contributes`;
- * `plugins.list` has no manifest `icon`).
+ * A plugin's icon: `plugins.list` `icon`, the hostd path `/plugin-assets/<id>/<manifest icon path>`
+ * that serves the re-encoded manifest icon (§8.2). Only a path under this plugin's own assets is
+ * used; anything else (or none) draws the name's initial.
  */
-export function pluginIcon(pluginId: string, contributes: { panels?: { icon?: string }[]; quickAccessTabs?: { icon?: string }[] }): string | null {
-  const path = contributes.panels?.find((p) => p.icon)?.icon ?? contributes.quickAccessTabs?.find((q) => q.icon)?.icon;
-  return path ? assetUrl(pluginId, path) : null;
+export function pluginIcon(p: { id: string; icon?: string | undefined }): string | null {
+  const path = hostPath(p.icon);
+  if (!path) return null;
+  const prefix = `/plugin-assets/${encodeURIComponent(p.id)}/`;
+  return path.startsWith(prefix) && path.length > prefix.length && !path.includes("?") && !path.includes("#") ? path : null;
 }
 
 /** A hostd path (ConsentRequest `icon`, CatalogEntry `icon`) is used only when it is same-origin. */

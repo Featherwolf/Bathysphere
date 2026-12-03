@@ -16,6 +16,8 @@ import {
   HOST_INTERNAL_STORES,
   HOST_RELEASE_VERSION,
   isPublicIp,
+  jsonNestingDepth,
+  MAX_JSON_DEPTH,
   memberNever,
   methodNever,
   normalizeParams,
@@ -72,6 +74,19 @@ describe("§5.2 runtime lines", () => {
     ];
     for (const [line, re] of cases) assert.match(violation(line), re, line);
     assert.match(violation(`{"t":"log","level":"info","msg":"${"a".repeat(1024 * 1024)}"}`), /1048576-byte limit/);
+  });
+
+  test("a line nests at most 128 arrays and objects, envelope included, counted as bathys-proto counts", () => {
+    const reply = (n: number) => `{"t":"reply","id":1,"ok":true,"v":${"[".repeat(n)}${"]".repeat(n)}}`;
+    assert.equal(MAX_JSON_DEPTH, 128);
+    assert.equal(jsonNestingDepth(reply(127)), 128);
+    assert.equal(violation(reply(127)), "ok");
+    assert.match(violation(reply(128)), /nests 129 arrays and objects; at most 128 allowed/);
+    // Brackets inside strings (escaped quotes and backslashes included) do not count.
+    assert.equal(jsonNestingDepth(String.raw`["[[[[{{{{", "\"[[[[", "\\", "\\\"[[[["]`), 1);
+    assert.equal(jsonNestingDepth(String.raw`["\\", [[]]]`), 3);
+    assert.equal(jsonNestingDepth("]]]]"), 0);
+    assert.equal(violation(`{"t":"log","level":"info","msg":"${"[{".repeat(500)}"}`), "ok");
   });
 
   test("host lines replace lone surrogates and respect the line limit", () => {

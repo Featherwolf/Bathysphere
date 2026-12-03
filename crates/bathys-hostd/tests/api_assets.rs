@@ -31,6 +31,7 @@ fn media_settings() -> Option<MediaSettings> {
         .map(PathBuf::from)
         .unwrap_or_else(|| profile_dir().parent().unwrap().join("wasm32-wasip1/release/bathys-media.wasm"));
     if !exec.is_file() || !wasm.is_file() {
+        assert!(!harness::sandbox_required(), "media worker not built and BATHYS_TEST_REQUIRE_SANDBOX=1");
         eprintln!("SKIP: media worker not built (cargo build -p bathys-sandbox; cargo build -p bathys-media --target wasm32-wasip1 --release)");
         return None;
     }
@@ -86,6 +87,10 @@ async fn plugin_assets_are_reencoded_with_the_asset_headers() {
     let png = tiny_png(8, 8, [10, 200, 30, 255]);
     // Check the worker runs on this machine at all (it refuses without bwrap or Landlock).
     if let Err(e) = h.ctx().svc().media.reencode(png.clone(), ImageWant::Auto).await {
+        assert!(
+            !harness::sandbox_required(),
+            "the media worker cannot run here ({e}) and BATHYS_TEST_REQUIRE_SANDBOX=1"
+        );
         eprintln!("SKIP: the media worker cannot run here: {e}");
         return;
     }

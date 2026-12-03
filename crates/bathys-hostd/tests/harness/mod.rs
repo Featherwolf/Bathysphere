@@ -73,6 +73,12 @@ pub fn runtime_bin() -> PathBuf {
     p
 }
 
+/// `BATHYS_TEST_REQUIRE_SANDBOX=1` (CI sets it): a sandbox or media worker that cannot run on
+/// this machine fails the test instead of skipping it.
+pub fn sandbox_required() -> bool {
+    std::env::var_os("BATHYS_TEST_REQUIRE_SANDBOX").is_some_and(|v| v == "1")
+}
+
 /// The sandbox exec and runtime module: `BATHYS_TEST_SANDBOX` / `BATHYS_TEST_RUNTIME_WASM`, else
 /// `target/<profile>/bathys-sandbox` and `target/wasm32-wasip1/release-wasm/bathys-runtime.wasm`.
 /// Panics with the build commands when either is missing.

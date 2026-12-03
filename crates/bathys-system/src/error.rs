@@ -28,6 +28,13 @@ pub enum Error {
     #[error("permission denied: {0}")]
     PermissionDenied(String),
 
+    /// polkit did not authorize hostd for a service it holds state with
+    /// (power-profiles-daemon or tuned-ppd `HoldProfile`): the feature is not available to
+    /// hostd, as SPEC §5.3 asks, and health reports it (`ppd: "unauthorized"`). Maps to
+    /// `ENOTSUP`. Callers match the variant, never the message.
+    #[error("not authorized: {0}")]
+    NotAuthorized(String),
+
     /// A service did not answer in time. Maps to `ETIMEDOUT`.
     #[error("timed out: {0}")]
     Timeout(String),
@@ -64,7 +71,7 @@ impl Error {
     /// `ETIMEDOUT`, `EBUSY`, `ERATE` or `EINTERNAL`).
     pub fn code(&self) -> &'static str {
         match self {
-            Error::Unsupported(_) => "ENOTSUP",
+            Error::Unsupported(_) | Error::NotAuthorized(_) => "ENOTSUP",
             Error::InvalidArgument(_) => "EINVAL",
             Error::PermissionDenied(_) => "EPERM",
             Error::Timeout(_) => "ETIMEDOUT",
@@ -74,9 +81,15 @@ impl Error {
         }
     }
 
-    /// `true` for [`Error::Unsupported`].
+    /// `true` for [`Error::Unsupported`] (not for [`Error::NotAuthorized`], which has the same
+    /// code but says why).
     pub fn is_unsupported(&self) -> bool {
         matches!(self, Error::Unsupported(_))
+    }
+
+    /// `true` for [`Error::NotAuthorized`].
+    pub fn is_not_authorized(&self) -> bool {
+        matches!(self, Error::NotAuthorized(_))
     }
 
     pub(crate) fn unsupported(msg: impl Into<String>) -> Self {
@@ -201,6 +214,9 @@ mod tests {
         assert_eq!(Error::DBus("x".into()).code(), "EINTERNAL");
         assert_eq!(Error::busy("x").code(), "EBUSY");
         assert_eq!(Error::RateLimited("x".into()).code(), "ERATE");
+        let e = Error::NotAuthorized("x".into());
+        assert_eq!(e.code(), "ENOTSUP");
+        assert!(e.is_not_authorized() && !e.is_unsupported());
     }
 
     #[test]

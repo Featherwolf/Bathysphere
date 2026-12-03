@@ -297,10 +297,12 @@ impl StickState {
 }
 
 /// Start the gamepad thread: gilrs events become [`ButtonEvent`]s on `tx`, and `wake` is called
-/// after each batch so the UI repaints. Returns `None` when gilrs cannot start (no udev, no
-/// `/dev/input` access); keyboard and pointer still work.
+/// after each batch so the UI repaints. With `raw` (the tester's Key test screen), every button
+/// press and release, unmapped ones included, is also sent there by name. Returns `None` when
+/// gilrs cannot start (no udev, no `/dev/input` access); keyboard and pointer still work.
 pub fn spawn_gamepad_thread(
     tx: std::sync::mpsc::Sender<ButtonEvent>,
+    raw: Option<std::sync::mpsc::Sender<crate::keytest::KeyEvent>>,
     wake: impl Fn() + Send + 'static,
 ) -> Option<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
@@ -317,6 +319,22 @@ pub fn spawn_gamepad_thread(
             loop {
                 let mut sent = false;
                 while let Some(ev) = gilrs.next_event_blocking(Some(Duration::from_millis(500))) {
+                    if let Some(r) = &raw {
+                        let named = match ev.event {
+                            gilrs::EventType::ButtonPressed(b, c) => {
+                                Some(crate::keytest::KeyEvent::button(crate::keytest::pad_name(b, c.into_u32()), true))
+                            }
+                            gilrs::EventType::ButtonReleased(b, c) => {
+                                Some(crate::keytest::KeyEvent::button(crate::keytest::pad_name(b, c.into_u32()), false))
+                            }
+                            _ => None,
+                        };
+                        if let Some(e) = named {
+                            // The screen may be gone; the pad still drives navigation.
+                            let _ = r.send(e);
+                            sent = true;
+                        }
+                    }
                     let events: Vec<ButtonEvent> = match ev.event {
                         gilrs::EventType::ButtonPressed(b, _) => {
                             pad_button(b).map(ButtonEvent::Pressed).into_iter().collect()

@@ -3,13 +3,16 @@
  * The store (SPEC §8.2 `store.catalog`, `store.search`, `install.start {source: "catalog"}`;
  * §9.1 `CatalogEntry`). Only when a catalog is configured (`catalogUrl`, §8.3). Installing starts
  * here and is confirmed on the handheld (consentWait.ts); paired phones cannot install (§8.2).
+ * `CatalogEntry.icon` names a catalog TUF target that v1.1 does not serve, so an entry shows a
+ * generic icon until the plugin is installed, then its `plugins.list` `icon`.
  */
 import { type App, type Route, type Screen, errorText, href } from "../app.js";
 import { may } from "../api/access.js";
 import type { CatalogEntry, CatalogVersion, ConsentRequest, StoreCatalogResult } from "../api/protocol.js";
 import { ago, ROBUSTNESS } from "../model/labels.js";
+import { pluginIcon } from "../model/media.js";
 import { button, emptyState, h, mount, notice, spinner } from "../ui/dom.js";
-import { avatar, kv, permissionList, robustnessBadge, screenHead } from "./common.js";
+import { avatar, genericAvatar, kv, permissionList, robustnessBadge, screenHead } from "./common.js";
 import { consentWaitCard } from "./consentWait.js";
 
 function newest(e: CatalogEntry): CatalogVersion | undefined {
@@ -98,6 +101,12 @@ export function storeScreen(app: App, route: Route): Screen {
     return app.plugin(id);
   }
 
+  /** The installed plugin's icon, else a generic one (no catalog icons in v1.1, §8.2). */
+  function entryIcon(e: CatalogEntry, large = false): HTMLElement {
+    const inst = installed(e.id);
+    return inst ? avatar(app.images, inst.name, pluginIcon(inst), large) : genericAvatar(large);
+  }
+
   function card(e: CatalogEntry): HTMLElement {
     const v = newest(e);
     const inst = installed(e.id);
@@ -107,7 +116,7 @@ export function storeScreen(app: App, route: Route): Screen {
       h(
         "div",
         { class: "store-card-head" },
-        avatar(e.name, null),
+        entryIcon(e),
         h("div", null, h("p", { class: "store-card-title" }, e.name), h("p", { class: "small muted" }, e.authors.join(", "))),
       ),
       h("p", { class: "clamp-2 small" }, e.description),
@@ -227,7 +236,7 @@ export function storeScreen(app: App, route: Route): Screen {
       h(
         "div",
         { class: "plugin-head" },
-        avatar(e.name, null, true),
+        entryIcon(e, true),
         h(
           "div",
           { class: "plugin-head-main" },

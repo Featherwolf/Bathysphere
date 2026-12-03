@@ -50,10 +50,14 @@ export class WsConn {
     socket.on("error", () => this.finish());
   }
 
-  static accept(req: IncomingMessage, socket: Duplex): WsConn {
+  /** Accept the upgrade, selecting `protocol` (one the client offered) when given. */
+  static accept(req: IncomingMessage, socket: Duplex, protocol?: string): WsConn {
     const key = String(req.headers["sec-websocket-key"]);
     socket.write(
-      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n` +
+        (protocol !== undefined ? `Sec-WebSocket-Protocol: ${protocol}\r\n` : "") +
+        "\r\n",
     );
     return new WsConn(socket);
   }

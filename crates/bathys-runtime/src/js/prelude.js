@@ -9,9 +9,10 @@
 // and returns the hooks the Rust event loop calls for host messages.
 //
 // Every line the runtime writes is built here with JSON.stringify and handed to `native.write`,
-// which replaces lone surrogates and enforces the 1 MiB line cap (it returns the byte size
-// instead of writing when the line is too long, and -1 for a line with a raw control character,
-// so one write is always exactly one line).
+// which replaces lone surrogates and enforces the 1 MiB line cap and the 128-level nesting limit
+// (it returns the byte size instead of writing when the line is too long, -1 for a line with a
+// raw control character and -2 for a line nested too deeply, so one write is always exactly one
+// line hostd accepts).
 //
 // Plugin code runs in this same context and may replace any global or prototype method. Every
 // value that goes into an envelope (ids, `ms`, surfaces, error codes) is therefore computed only
@@ -88,14 +89,16 @@
     const MAX_TIMERS = boot.maxActiveTimers;
     const MAX_ID = boot.maxMessageId;
     const MAX_JSON_DEPTH = boot.maxJsonDepth;
+    const MAX_LINE_DEPTH = boot.maxLineDepth;
 
     const nativeWrite = native.write;
     const nativeLog = native.log;
     const nativeJsonDepthOk = native.jsonDepthOk;
 
     /**
-     * Writes one line; returns 0, the line's size when it is over the cap, or -1 when it holds a
-     * raw control character (nothing is written in either case).
+     * Writes one line; returns 0, the line's size when it is over the cap, -1 when it holds a raw
+     * control character, or -2 when it nests more than MAX_LINE_DEPTH arrays and objects (nothing
+     * is written in those cases).
      */
     function send(line) {
       // A UTF-8 encoding is never shorter than the UTF-16 length, so this pre-check is exact for
@@ -106,6 +109,9 @@
 
     /** Why `send` refused a line (its non-zero result `n`). */
     function refusal(what, n) {
+      if (n === -2) {
+        return `the ${what} line would nest more than ${MAX_LINE_DEPTH} arrays and objects (envelope included) and was not written`;
+      }
       return n < 0
         ? `the ${what} line holds a raw control character and was not written`
         : `the ${what} line would be at least ${n} bytes, over the ${MAX_LINE}-byte limit`;
@@ -483,7 +489,10 @@
       }
       const n = send('{"t":"tree","surface":' + stringify(surface) + ',"id":' + stringify(id) + instPart + ',"tree":' + text + "}");
       if (n !== 0) {
-        const e = new RangeErrorCtor(`__bathys.pushTree: ${refusal("tree", n)}`);
+        // §5.2: the tree is dropped with a log line, and the plugin learns it here too.
+        const why = `__bathys.pushTree: ${refusal("tree", n)}`;
+        emitLog("warn", why);
+        const e = new RangeErrorCtor(why);
         defineData(e, "code", "EINVAL");
         throw e;
       }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /**
- * Run the fake hostd by hand: `npm run fake-hostd -w apps/web -- [--lan] [--port N] [--setting-defs]
- * [--no-catalog]`, then open the printed link. In `--lan` mode it prints a pairing code.
+ * Run the fake hostd by hand: `npm run fake-hostd -w apps/web -- [--lan] [--port N] [--no-catalog]`,
+ * then open the printed link. In `--lan` mode it prints a pairing code.
  */
 import { DIST, RENDERER, SCHEMA } from "../paths.js";
 import { FakeHostd } from "./server.js";
@@ -13,7 +13,6 @@ const fake = new FakeHostd({
   rendererDir: RENDERER,
   schemaPath: SCHEMA,
   lan: args.includes("--lan"),
-  settingDefs: args.includes("--setting-defs"),
   noCatalog: args.includes("--no-catalog"),
   ...(portArg >= 0 ? { port: Number(args[portArg + 1]) } : {}),
 });

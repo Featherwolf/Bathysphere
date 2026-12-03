@@ -3,6 +3,11 @@
 
 use std::io::{self, BufReader};
 
+/// The system allocator, ending the runtime with its out-of-memory exit when code that allocates
+/// infallibly (the `url` crate) runs out of linear memory (see `alloc::fatal_on_failure`).
+#[global_allocator]
+static ALLOCATOR: bathys_runtime::alloc::ProcessAllocator = bathys_runtime::alloc::ProcessAllocator;
+
 fn main() {
     let opts = match bathys_runtime::parse_args(std::env::args().skip(1)) {
         Ok(o) => o,

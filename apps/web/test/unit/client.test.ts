@@ -72,19 +72,21 @@ class Clock {
   }
 }
 
-function setup(opts: { cls?: ClientClass; probe?: (bearer: string | null) => Promise<number>; bearer?: string | null } = {}) {
+function setup(opts: { cls?: ClientClass; probe?: (bearer: string) => Promise<number>; bearer?: string | null } = {}) {
   const clock = new Clock();
   const sockets: FakeSocket[] = [];
-  const probes: (string | null)[] = [];
+  const opened: { url: string; protocols: string[] }[] = [];
+  const probes: string[] = [];
   const states: ConnState[] = [];
   const deps: ClientDeps = {
     wsUrl: "ws://127.0.0.1:33771/api/ws",
-    openSocket: () => {
+    openSocket: (url, protocols) => {
+      opened.push({ url, protocols });
       const s = new FakeSocket();
       sockets.push(s);
       return s;
     },
-    probeAuth: async (b) => {
+    checkToken: async (b) => {
       probes.push(b);
       return opts.probe ? opts.probe(b) : 200;
     },
@@ -98,7 +100,7 @@ function setup(opts: { cls?: ClientClass; probe?: (bearer: string | null) => Pro
   };
   const c = new HostClient(deps);
   c.onState((s) => states.push(s));
-  return { c, clock, sockets, probes, states, sock: () => sockets.at(-1)! };
+  return { c, clock, sockets, opened, probes, states, sock: () => sockets.at(-1)! };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -115,6 +117,26 @@ async function openSession(t: ReturnType<typeof setup>): Promise<void> {
 }
 
 describe("HostClient", () => {
+  test("the socket offers the token as a subprotocol next to bathysphere.v1, never in the URL (§8.1)", async () => {
+    const t = setup();
+    await openSession(t);
+    assert.deepEqual(t.opened, [{ url: "ws://127.0.0.1:33771/api/ws", protocols: ["bathysphere.v1", `bathysphere.token.${"a".repeat(64)}`] }]);
+    // An unpaired phone has no token: the API subprotocol only.
+    const u = setup({ cls: "unpaired", bearer: null });
+    u.c.start();
+    assert.deepEqual(u.opened.map((o) => o.protocols), [["bathysphere.v1"]]);
+  });
+
+  test("a loopback page without a token is unauthorized at once and opens no socket", () => {
+    const t = setup({ bearer: null });
+    t.c.start();
+    assert.equal(t.c.current.kind, "unauthorized");
+    assert.equal((t.c.current as { noToken?: boolean }).noToken, true);
+    assert.equal(t.sockets.length, 0);
+    t.clock.advance(60_000);
+    assert.equal(t.sockets.length, 0);
+  });
+
   test("hello opens a session; responses match requests by id; ids are integers from 1", async () => {
     const t = setup();
     await openSession(t);
@@ -233,7 +255,7 @@ describe("HostClient", () => {
     assert.deepEqual(delays, [500, 1000, 2000, 4000, 8000, 15000, 15000, 15000]);
   });
 
-  test("a socket refused before it opens triggers the cookie refresh with the stored bearer token", async () => {
+  test("a socket refused before it opens checks the stored token (Bearer on GET /), then retries", async () => {
     const t = setup();
     t.c.start();
     t.sock().fail();
@@ -242,6 +264,16 @@ describe("HostClient", () => {
     assert.equal(t.c.current.kind, "waiting");
     t.clock.advance(BACKOFF_MS[0]!);
     assert.equal(t.sockets.length, 2);
+    assert.deepEqual(t.opened[1]!.protocols, ["bathysphere.v1", `bathysphere.token.${"a".repeat(64)}`], "the retry offers the token again");
+  });
+
+  test("an unpaired phone whose socket fails has no token to check: it only retries", async () => {
+    const t = setup({ cls: "unpaired", bearer: null });
+    t.c.start();
+    t.sock().fail();
+    await flush();
+    assert.deepEqual(t.probes, []);
+    assert.equal(t.c.current.kind, "waiting");
   });
 
   test("a token hostd refuses (403) stops the client: unauthorized, no more attempts", async () => {
