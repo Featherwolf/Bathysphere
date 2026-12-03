@@ -261,7 +261,8 @@ def manifest_schema():
             "looks": arr(contribution({"lut": asset(["cube"])}, ["lut"]), 0, 8),
             "instructions": arr(instruction, 0, 24),
             "background": BOOL,
-            "routes": arr(contribution({"path": {"type": "string", "pattern": r"^/[A-Za-z0-9/:._-]{1,127}$"}}, ["path"]), 0, 8),
+            "routes": arr(contribution({"path": {"type": "string", "allOf": [{"pattern": r"^/[A-Za-z0-9/:._-]{1,127}$"},
+                                                                             {"not": {"pattern": r"^/(?::|bathysphere(?:/|$))|/\.\.?(?:/|$)"}}]}}, ["path"]), 0, 8),
         }
     )
     action = obj({"id": {"type": "string", "pattern": CONTRIB_ID}, "title": text(1, 64), "type": {"type": "string", "pattern": r"^[a-z0-9]+(\.[a-z0-9-]+)+$"},
@@ -318,7 +319,8 @@ def manifest_schema():
             "api range includes host API 1.2.0 (else `incompatible`); with Phase D fields it excludes 1.1.0 (else `dependency`)",
             "name and each author, after NFKC and case folding and as UTS #39 skeletons (look-alikes), contain neither `bathysphere` nor `valve` and are not `steam`; neither mixes scripts outside UTS #39's Highly Restrictive profile",
             "no member name appears twice in one object; the id is not io.github.featherwolf.bathysphere or below it",
-            "contribution and action ids unique per kind; setting keys, select values, network hosts, launch var names and args, steamWrites methods unique",
+            "contribution and action ids unique per kind; setting keys, select values, network hosts, launch var names and args, steamWrites methods and route paths unique",
+            "steamWrites methods are writes (neither a read by the §7.2 name rule nor `Register*`) and not on the §7.2 never-list (bathys_proto::callable::method_never)",
             "network entries plus distinct non-group media hosts number at most 16; a media hostname needs `network`; `video` only `@steam-media`",
             "`when` names a toggle setting, and its host is in no media group the manifest uses; every `events` name's permission is requested; scoped permissions require their fields",
             "launchOptions `values` compile as Rust regex under a 1 MiB size limit; homeRead/systemRead denylists and secret segments; envRead name rules",
@@ -523,7 +525,7 @@ def runtime_protocol_schema():
         "call": ref("runtime.call"),
         "reply": ref("runtime.reply"),
         "part": ref("host.part"),
-        "emit": obj({"t": {"const": "emit"}, "event": STR, "args": {"type": "array"}}, ["t", "event", "args"]),
+        "emit": obj({"t": {"const": "emit"}, "event": text(1, 256, blank_ok=True), "args": {"type": "array"}}, ["t", "event", "args"]),
     }
     defs = {f"host.{k}": v for k, v in host_msgs.items()}
     defs.update({f"runtime.{k}": v for k, v in runtime_msgs.items()})
@@ -547,7 +549,7 @@ def runtime_protocol_schema():
             "ids unique per direction while pending; at most 1,000 active timers; lines at most 1 MiB, no lone surrogates",
             f"a line nests at most {T['runtime']['maxJsonDepth']} arrays and objects, the envelope included (deeper is a protocol violation)",
             "part `data` at most 768 KiB in UTF-8 bytes; emit args within the inline payload rule and nesting at most 126 levels; "
-            "backend `env` only HOME, USER and DECKY_* names but DECKY_VERSION; action ids",
+            "backend `env` exactly the §5.5 keys (bathys_proto::rpc::backend::BACKEND_ENV); action ids",
         ],
     )
 
@@ -619,9 +621,12 @@ def hostd_api_schema():
 def catalog_schema():
     source = {"anyOf": [HOST, {"type": "string", "pattern": r"^@[a-z0-9-]+$"}]}
     robustness = enum("outsideSteam", "stableApi", "mayPause")
+    # Phase D: the manifest's `backend` (as a bool), `programs`, `actions` and `upstream` (§9.1).
+    fork = {"backend": BOOL, "programs": arr(STR), "actions": arr(obj({"id": STR, "title": STR, "type": STR, "params": {"type": "object"}}, ["id", "title", "type", "params"])),
+            "upstream": obj({"repo": STR, "commit": STR}, ["repo", "commit"])}
     version = obj(
         {"version": {"type": "string", "pattern": SEMVER}, "api": STR, "robustness": robustness, "permissions": arr(enum(*PERMISSIONS)),
-         "network": arr(HOST), "media": obj({"images": arr(source), "video": arr(source)})},
+         "network": arr(HOST), "media": obj({"images": arr(source), "video": arr(source)}), **fork},
         ["version", "api", "robustness"],
     )
     entry = obj({"id": {"type": "string", "pattern": PLUGIN_ID}, "name": STR, "description": STR, "authors": arr(STR), "categories": arr(STR), "icon": STR, "versions": arr(ref("version"), 1)},
@@ -632,7 +637,7 @@ def catalog_schema():
     target = obj(
         {
             "id": {"type": "string", "pattern": PLUGIN_ID}, "version": {"type": "string", "pattern": SEMVER}, "api": STR,
-            "permissions": arr(enum(*PERMISSIONS)), "network": arr(HOST), "robustness": robustness, "layers": {"type": "array"},
+            "permissions": arr(enum(*PERMISSIONS)), "network": arr(HOST), "robustness": robustness, "layers": {"type": "array"}, **fork,
             "sourceCommit": {"type": "string", "pattern": r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"},
             "review": obj({"reportTarget": STR, "approvedBy": STR, "date": STR}, ["reportTarget", "approvedBy", "date"]),
             "rollout": obj({"percent": {"type": "integer", "minimum": 0, "maximum": 100}, "since": STR}, ["percent", "since"]),

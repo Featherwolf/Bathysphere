@@ -435,7 +435,8 @@ fn consent_request_from_manifest() {
         &m,
         ConsentContext { consent_id: "c1".into(), ..ConsentContext::default() },
         &crate::manifest::MediaGroups::builtin(),
-    );
+    )
+    .unwrap();
     let v = serde_json::to_value(&c).unwrap();
     assert_eq!(v["network"][1], json!({"host": "cdn.example.com", "reason": "Pictures", "when": "pics"}));
     assert_eq!(v["network"][0], json!({"host": "api.example.com"}));
@@ -469,7 +470,22 @@ fn consent_request_phase_d_fields() {
     ctx.action_descriptions.insert("ntp-on".into(), "Set the clock automatically from the internet".into());
     ctx.steam_write_reasons.insert("Apps.SetAppHidden".into(), "Hide a game from the library".into());
     ctx.lines = vec![ConsentLine { id: "backend".into(), values: BTreeMap::new() }];
-    let v = serde_json::to_value(ConsentRequest::new(&m, ctx, &crate::manifest::MediaGroups::builtin())).unwrap();
+    let groups = crate::manifest::MediaGroups::builtin();
+    // A write the plugin-callable list does not hold, or an action hostd cannot describe, never
+    // reaches the prompt with an empty line: the package is refused.
+    for (field, key) in [("steam_write_reasons", "Apps.SetAppHidden"), ("action_descriptions", "ntp-on")] {
+        for empty in [None, Some(" ")] {
+            let mut c = ctx.clone();
+            let map = if field == "steam_write_reasons" { &mut c.steam_write_reasons } else { &mut c.action_descriptions };
+            match empty {
+                None => map.remove(key),
+                Some(t) => map.insert(key.into(), t.into()),
+            };
+            let e = ConsentRequest::new(&m, c, &groups).unwrap_err();
+            assert!(e.contains(key), "{field} {empty:?}: {e}");
+        }
+    }
+    let v = serde_json::to_value(ConsentRequest::new(&m, ctx, &groups).unwrap()).unwrap();
     assert_eq!((&v["backend"], &v["programs"]), (&json!(true), &json!(["/usr/bin/ffprobe"])));
     assert_eq!(
         v["actions"],

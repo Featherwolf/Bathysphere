@@ -309,6 +309,46 @@ fn target_custom_metadata() {
 }
 
 #[test]
+fn phase_d_fields_are_in_the_metadata_and_must_match() {
+    let m = Manifest::from_value(&json!({
+        "manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.2.0", "description": "d", "api": "^1.2",
+        "backend": "main.py", "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
+        "actions": [{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
+        "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"}
+    }))
+    .unwrap();
+    let t = TargetCustom::from_manifest(&m, "a".repeat(40), review(), Rollout { percent: 100, since: "2026-11-02".into() });
+    t.validate().unwrap();
+    t.verify_manifest(&m).unwrap();
+    let v = serde_json::to_value(&t).unwrap();
+    assert_eq!(v["backend"], json!(true));
+    assert_eq!(v["programs"], json!(["/usr/bin/ffprobe", "bin/hrir-convert"]));
+    assert_eq!(v["actions"], json!([{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}]));
+    assert_eq!(
+        v["upstream"],
+        json!({"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"})
+    );
+    assert_eq!(serde_json::from_value::<TargetCustom>(v).unwrap(), t);
+    let cv = t.to_catalog_version();
+    assert_eq!((cv.backend, &cv.programs, &cv.actions, &cv.upstream), (true, &m.programs, &m.actions, &m.upstream));
+    let mut reordered = m.clone();
+    reordered.programs.reverse();
+    assert!(t.verify_manifest(&reordered).is_ok(), "program order does not matter");
+    // A package that runs more, or other, than its signed metadata says is refused, field by field.
+    let mut no_backend = m.clone();
+    no_backend.backend = None;
+    let mut more_programs = m.clone();
+    more_programs.programs.push("bin/other".into());
+    let mut other_action = m.clone();
+    other_action.actions[0].params.insert("unit".into(), json!("sshd.service"));
+    let mut no_upstream = m.clone();
+    no_upstream.upstream = None;
+    for (other, field) in [(no_backend, "backend"), (more_programs, "programs"), (other_action, "actions"), (no_upstream, "upstream")] {
+        assert_eq!(t.verify_manifest(&other), Err(StoreError::Mismatch { field }));
+    }
+}
+
+#[test]
 fn catalog_index() {
     let m = manifest();
     let tv = TargetCustom::from_manifest(&m, "a".repeat(40), review(), Rollout { percent: 100, since: "2026-11-02".into() });

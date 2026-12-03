@@ -933,8 +933,10 @@ impl LaunchOptionsDecl {
 }
 
 /// A root action (`actions[]`, Phase D, §12). bathys-proto checks only this shape; hostd and
-/// tools/review check `type` and `params` against `action-types.json`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// tools/review check `type` and `params` against `action-types.json`. Deserializing (catalog
+/// metadata, §9.1) checks nothing: the client compares it with the validated manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActionDecl {
     /// Action id.
     pub id: String,
@@ -957,7 +959,8 @@ pub struct SteamWrite {
 }
 
 /// `upstream` (Phase D, §9.3): the Decky plugin this package is a fork of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Upstream {
     /// `https://` URL of its repository.
     pub repo: String,

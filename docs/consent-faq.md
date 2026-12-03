@@ -25,6 +25,16 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **What Bathysphere still prevents:** It starts fresh, without the old copy's data, approvals or hardware rules, unless you choose to keep them.
 
+<a id="keep.data"></a>
+
+## Keep this plugin's data, approvals and hardware rules
+
+**What it allows:** Lets the new copy keep the old copy's saved data, its approvals for web pages and admin actions, the hardware changes you confirmed and its hardware rules.
+
+**Why a plugin might need it:** For example, when you switch to the author's test version and want your notes and settings to stay.
+
+**What Bathysphere still prevents:** Left off, the new copy starts fresh and can't read anything the old copy saved.
+
 <a id="fork.catalog"></a>
 
 ## Based on the Decky plugin {repo}
@@ -44,6 +54,16 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 **Why a plugin might need it:** For example, a test build of a Decky plugin adapted to Bathysphere.
 
 **What Bathysphere still prevents:** It still gets only what you allow here, whatever plugin it claims to be.
+
+<a id="prompt.can"></a>
+
+## {plugin} can:
+
+**What it allows:** Introduces what the plugin named may do once you allow it, one thing on each line below.
+
+**Why a plugin might need it:** For example, a notes plugin that saves your notes and syncs them online shows a line for each.
+
+**What Bathysphere still prevents:** It gets only what the lines below say, and it must ask you again before it gets more.
 
 <a id="starts.events"></a>
 
@@ -83,7 +103,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **Why a plugin might need it:** For example, to convert a video or audio file with a tool made for that.
 
-**What Bathysphere still prevents:** It can start no other programs, and these run with its own limits, as you, never as admin.
+**What Bathysphere still prevents:** Whatever it starts runs with its own limits, as you, never as admin.
 
 <a id="storage"></a>
 
@@ -137,7 +157,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 <a id="media"></a>
 
-## Show pictures and videos from: {hosts}
+## Connect to these servers and show their pictures: {hosts}
 
 **What it allows:** Lets the plugin show pictures from the servers listed, and exchange other data with them too.
 
@@ -213,7 +233,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **Why a plugin might need it:** For example, to show tips or settings for the game you are playing.
 
-**What Bathysphere still prevents:** It can't change your library, and it sees non-Steam games only if you allow that separately.
+**What Bathysphere still prevents:** It can't change your library, and it sees your non-Steam games' programs and options only if you allow that separately.
 
 <a id="steam.apps.launch"></a>
 
@@ -517,7 +537,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 <a id="hw.energy"></a>
 
-## Use power-saver or performance mode while it runs
+## Use power-saver or performance mode until it is done
 
 **What it allows:** Lets the plugin put your system in power-saver or performance mode until it is done with it.
 
@@ -547,7 +567,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 <a id="hw.cpuLimits"></a>
 
-## Limit CPU speed ({min} % to {max} % when plugged in)
+## Cap CPU speed (down to {min} %); minimum up to {max} % plugged in
 
 **What it allows:** Lets the plugin cap the processor's top speed, and set a lowest speed while plugged in.
 
@@ -633,7 +653,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **Why a plugin might need it:** For example, the plugin supports several devices, and this one lacks this control.
 
-**What Bathysphere still prevents:** It can't make this change on this device, even if you allow it.
+**What Bathysphere still prevents:** It can't use this control now. If the device gets it later, for example from a hardware support package, the plugin can use it without asking again.
 
 <a id="instructions"></a>
 
@@ -689,15 +709,15 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 ## Runs as admin on this device: {action}
 
-**What it allows:** Lets this one action run with full admin rights, now and each time the plugin asks again.
+**What it allows:** Lets this one action run with full admin rights, now and whenever it is asked for again, by the plugin or another program you run.
 
 **Why a plugin might need it:** For example, turning on automatic clock setting, which only an admin can do.
 
-**What Bathysphere still prevents:** Bathysphere runs only this reviewed action, exactly as shown: never the plugin's own code, and nothing outside system files.
+**What Bathysphere still prevents:** Bathysphere runs only this reviewed action, exactly as shown: never the plugin's own code, and it touches only system files.
 
 <a id="approval.password"></a>
 
-## Enter an admin password to allow it
+## Enter your password to allow it (admins only)
 
 **What it allows:** Lets you approve the action with your account's password, which works only if your account is an admin.
 
@@ -707,7 +727,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 <a id="approval.no-password"></a>
 
-## No password yet? Set one first (passwd in Desktop Mode)
+## No password yet? Set one in Desktop Mode first
 
 **What it allows:** Lets you approve admin actions once your account has a password: open Konsole in Desktop Mode and run passwd.
 
@@ -729,7 +749,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 ## Import your settings from the Decky plugin {name}
 
-**What it allows:** Lets Bathysphere copy this plugin's settings and saved data from your Decky install.
+**What it allows:** Lets Bathysphere copy the settings and saved data of the Decky plugin named, which may not be this one.
 
 **Why a plugin might need it:** For example, to keep your setup when you move from Decky to Bathysphere.
 
@@ -747,9 +767,9 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 <a id="confirm.hardware"></a>
 
-## Allow this change now? {change}
+## Allow changes like this from now on? {change}
 
-**What it allows:** Lets the plugin make this hardware change now; the message says how it is undone.
+**What it allows:** Lets the plugin make this kind of change now and later without asking, until you reset it in Home or a new version asks again.
 
 **Why a plugin might need it:** For example, the first time it sets a quiet fan or a charge limit below 80%.
 
@@ -759,8 +779,28 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 ## Lets programs on this device control Steam
 
-**What it allows:** Lets Bathysphere show plugin features inside Steam, using a Steam developer setting that other programs can use too.
+**What it allows:** Lets Bathysphere show plugin features inside Steam, using a Steam developer setting that other programs on this device can use too. On some Steam versions or setups, web pages you open or other devices on your network can use it as well, and the notice then says so.
 
 **Why a plugin might need it:** For example, to show plugin tabs in the Quick Access menu or sections on game pages.
 
 **What Bathysphere still prevents:** Bathysphere never gives plugins this control: they reach Steam only through functions it has reviewed.
+
+<a id="notice.debugPort.web"></a>
+
+## Web pages you open could also control Steam while this is on
+
+**What it allows:** Warns that this Steam version does not check where a request to the developer setting comes from, so a web page you open could use it too.
+
+**Why a plugin might need it:** For example, a page with hidden code could change your Steam settings while the setting is on.
+
+**What Bathysphere still prevents:** Bathysphere never gives plugins this control: they reach Steam only through functions it has reviewed.
+
+<a id="notice.debugPort.network"></a>
+
+## Other devices on your network could also control Steam
+
+**What it allows:** Warns that Steam's developer setting is open to your network on this device, not only to programs on it.
+
+**Why a plugin might need it:** For example, another program or setting made Steam accept connections from other devices.
+
+**What Bathysphere still prevents:** Bathysphere never gives plugins this control, and it connects only to the Steam on this device.

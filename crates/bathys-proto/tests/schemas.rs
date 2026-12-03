@@ -9,7 +9,7 @@ use bathys_proto::api;
 use bathys_proto::callable::PluginCallable;
 use bathys_proto::doctor::{Checklist, DoctorReport};
 use bathys_proto::manifest::{LaunchVarAllowlist, Manifest, MediaGroups};
-use bathys_proto::rpc::backend::{BackendToHost, HostToBackend};
+use bathys_proto::rpc::backend::{BackendToHost, HostToBackend, BACKEND_ENV};
 use bathys_proto::rpc::{broker, decode_line, HostToRuntime, RuntimeToHost};
 use bathys_proto::shim;
 use bathys_proto::ui::{richtext, validate_tree};
@@ -157,7 +157,8 @@ fn runtime_protocol_same_verdict() {
     // The native backend's lines (§5.5).
     let to_backend = validator(&reg, "runtime-protocol.schema.json#/$defs/hostToBackend");
     let from_backend = validator(&reg, "runtime-protocol.schema.json#/$defs/backendToHost");
-    let backend_init = json!({"t": "init", "env": {"HOME": "/home/deck"}, "api_version": 1, "backend": "main.py", "programs": [],
+    let env: serde_json::Map<String, Value> = BACKEND_ENV.iter().map(|k| (k.to_string(), json!("/home/deck"))).collect();
+    let backend_init = json!({"t": "init", "env": env, "api_version": 1, "backend": "main.py", "programs": [],
                               "actions": {"ntp-on": ["/usr/bin/timedatectl", "set-ntp", "true"]}});
     for m in [
         backend_init.clone(),
@@ -185,7 +186,13 @@ fn runtime_protocol_same_verdict() {
         assert!(decode_line::<BackendToHost>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
         assert!(from_backend.is_valid(&m), "schema: {m}: {}", schema_errors(&from_backend, &m));
     }
-    for m in [json!({"t": "emit", "event": "progress"}), json!({"t": "tree", "surface": "panel", "id": "main", "inst": 1, "tree": tree})] {
+    for m in [
+        json!({"t": "emit", "event": "progress"}),
+        json!({"t": "emit", "event": "", "args": []}),
+        json!({"t": "emit", "event": "e".repeat(257), "args": []}),
+        json!({"t": "emit", "event": "e\u{7}", "args": []}),
+        json!({"t": "tree", "surface": "panel", "id": "main", "inst": 1, "tree": tree}),
+    ] {
         assert!(decode_line::<BackendToHost>(m.to_string().as_bytes()).is_err() && !from_backend.is_valid(&m), "{m}");
     }
     // Params: every SDK call and the spec's shapes. A call whose params Rust refuses for an unknown
@@ -349,6 +356,25 @@ fn catalog_documents_same_verdict() {
     let parsed: bathys_proto::store::Catalog = serde_json::from_value(doc.clone()).unwrap();
     parsed.validate().unwrap();
     assert!(catalog.is_valid(&doc), "{}", schema_errors(&catalog, &doc));
+    // Phase D: a version carries the fork's backend, programs, actions and upstream (§9.1), and so
+    // does the target metadata.
+    let fork = json!({"backend": true, "programs": ["bin/hrir-convert"],
+        "actions": [{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
+        "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"}});
+    let mut d = doc.clone();
+    d["plugins"][0]["versions"][0].as_object_mut().unwrap().extend(fork.as_object().unwrap().clone());
+    let parsed: bathys_proto::store::Catalog = serde_json::from_value(d.clone()).unwrap();
+    parsed.validate().unwrap();
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), d);
+    assert!(catalog.is_valid(&d), "{}", schema_errors(&catalog, &d));
+    let target = validator(&reg, "catalog.schema.json#/$defs/targetCustom");
+    let mut t = json!({"id": "io.github.alice.notes", "version": "1.0.0", "api": "^1.2", "permissions": [], "network": [], "robustness": "outsideSteam",
+        "layers": ["l1"], "sourceCommit": "a".repeat(40), "review": {"reportTarget": "r", "approvedBy": "alice", "date": "2026-11-01"},
+        "rollout": {"percent": 100, "since": "2026-11-02"}});
+    t.as_object_mut().unwrap().extend(fork.as_object().unwrap().clone());
+    let parsed: bathys_proto::store::TargetCustom = serde_json::from_value(t.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), t);
+    assert!(target.is_valid(&t), "{}", schema_errors(&target, &t));
     let mut bad = doc.clone();
     bad["plugins"][0]["versions"][0]["media"]["images"] = json!(["not a host"]);
     let parsed: bathys_proto::store::Catalog = serde_json::from_value(bad.clone()).unwrap();

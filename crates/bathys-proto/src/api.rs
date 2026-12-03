@@ -1795,11 +1795,31 @@ pub struct ConsentContext {
 }
 
 impl ConsentRequest {
-    /// Build the request the prompt shows for `m` (§4).
-    pub fn new(m: &Manifest, ctx: ConsentContext, groups: &MediaGroups) -> ConsentRequest {
+    /// Build the request the prompt shows for `m` (§4). An action without its type's description,
+    /// or a write without its reviewed `reason` (one the plugin-callable list does not hold, §7.2),
+    /// refuses the package instead: the prompt never shows such a line empty.
+    pub fn new(m: &Manifest, ctx: ConsentContext, groups: &MediaGroups) -> Result<ConsentRequest, String> {
         let media_groups =
             m.media.groups().into_iter().map(|g| (g.to_owned(), groups.members(g).map(<[String]>::to_vec).unwrap_or_default())).collect();
-        ConsentRequest {
+        let text = |map: &BTreeMap<String, String>, key: &str| map.get(key).filter(|t| !t.trim().is_empty()).cloned();
+        let actions = m
+            .actions
+            .iter()
+            .map(|a| {
+                let description = text(&ctx.action_descriptions, &a.id).ok_or_else(|| format!("action `{}` has no description", a.id))?;
+                Ok(ConsentAction { id: a.id.clone(), title: a.title.clone(), r#type: a.r#type.clone(), description })
+            })
+            .collect::<Result<_, String>>()?;
+        let steam_writes = m
+            .steam_writes
+            .iter()
+            .map(|w| {
+                let reason = text(&ctx.steam_write_reasons, &w.method)
+                    .ok_or_else(|| format!("`{}` is not a reviewed write on the plugin-callable list", w.method))?;
+                Ok(ConsentSteamWrite { method: w.method.clone(), reason, background: w.background })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(ConsentRequest {
             consent_id: ctx.consent_id,
             plugin: PluginSummary {
                 id: m.id.clone(),
@@ -1850,31 +1870,14 @@ impl ConsentRequest {
                 .collect(),
             backend: m.backend.is_some(),
             programs: m.programs.clone(),
-            actions: m
-                .actions
-                .iter()
-                .map(|a| ConsentAction {
-                    id: a.id.clone(),
-                    title: a.title.clone(),
-                    r#type: a.r#type.clone(),
-                    description: ctx.action_descriptions.get(&a.id).cloned().unwrap_or_default(),
-                })
-                .collect(),
-            steam_writes: m
-                .steam_writes
-                .iter()
-                .map(|w| ConsentSteamWrite {
-                    method: w.method.clone(),
-                    reason: ctx.steam_write_reasons.get(&w.method).cloned().unwrap_or_default(),
-                    background: w.background,
-                })
-                .collect(),
+            actions,
+            steam_writes,
             routes: m.contributes.routes.iter().map(|r| ConsentRoute { id: r.id.clone(), title: r.title.clone() }).collect(),
             upstream: m.upstream.as_ref().map(|u| ConsentUpstream { repo: u.repo.clone(), commit: u.commit.clone(), checked: !ctx.local }),
             lines: ctx.lines,
             update: ctx.update.map(|(from, c)| ConsentUpdate { from, added_permissions: c.added_permissions, changed: c.changed }),
             replaces_source: ctx.replaces_source,
-        }
+        })
     }
 }
 
