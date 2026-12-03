@@ -4,9 +4,12 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import React from "react";
 import { host } from "./helpers.js";
+import "./stored.js";
 import { loadLocalStorage } from "../src/globals.js";
 
 const g = globalThis as any;
+/** A read at a plugin module's top level, which runs after the globals module (decky-launch-options' stores.ts makes one). */
+const atModuleScope = g.localStorage.getItem("theme");
 const enotsup = { code: "ENOTSUP" };
 beforeEach(() => host.reset());
 
@@ -34,15 +37,10 @@ test("Event, CustomEvent and EventTarget; window is an EventTarget", () => {
   assert.equal(fired, 1);
 });
 
-test("localStorage is read from storage.* at activate and written through", async () => {
-  const stored: Record<string, string> = { theme: "dark", count: "3" };
-  host.answers["storage.keys"] = () => Object.keys(stored);
-  host.answers["storage.get"] = (p) => stored[p.key];
+test("localStorage is read from storage.* before the plugin's modules run, and written through", async () => {
   host.answers["storage.set"] = () => ({});
   host.answers["storage.delete"] = () => ({});
-  assert.equal(g.localStorage.getItem("theme"), null, "nothing before activate");
-  await loadLocalStorage();
-  assert.equal(g.localStorage.getItem("theme"), "dark");
+  assert.equal(atModuleScope, "dark");
   assert.equal(g.localStorage.length, 2);
   assert.equal(g.localStorage.key(1), "count");
   g.localStorage.setItem("count", 4);
@@ -50,7 +48,7 @@ test("localStorage is read from storage.* at activate and written through", asyn
   g.localStorage.removeItem("theme");
   g.localStorage.clear();
   assert.equal(g.localStorage.length, 0);
-  assert.deepEqual(host.calls.slice(3), [
+  assert.deepEqual(host.calls, [
     { method: "storage.set", params: { key: "count", value: "4" } },
     { method: "storage.delete", params: { key: "theme" } },
     { method: "storage.delete", params: { key: "count" } },

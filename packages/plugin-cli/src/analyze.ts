@@ -199,6 +199,7 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
     out.bundle = bundled;
     diags.push(...bundled.diagnostics);
     if (bundled.code) files.set(main, bundled.code);
+    for (const [path, abs] of bundled.images ?? []) files.set(path, readFileSync(abs));
   }
   for (const [a, b] of caseClashes(files.keys())) diags.push({ severity: "error", code: "package.case-clash", file: b, message: `${a} and ${b} differ only in case; the store refuses such packages` });
   diags.push(...archiveLimits(files));

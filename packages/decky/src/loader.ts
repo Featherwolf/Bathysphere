@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
  * The entry of a `bathys-plugin build --decky` bundle (SPEC §5.6). `start` answers the host's invokes
- * for the plugin a fork's `definePlugin` callback returns: `activate` reads localStorage and runs the
- * callback (with a ServerAPI, for decky-frontend-lib plugins); `render` of a new instance mounts
- * `content` (the Quick Access tab `main`) or the component `routerHook.addRoute` gave a declared route,
- * and its first tree answers `render`, later ones are pushed; `surface.closed` unmounts it;
+ * for the plugin a fork's `definePlugin` callback returns: `activate` runs the callback (with a ServerAPI,
+ * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
+ * `main`) or the component `routerHook.addRoute` gave a declared route, and its first tree answers
+ * `render`, later ones are pushed; `surface.closed` unmounts it (a modal's runs its cancel handler first);
  * `deactivate` unmounts everything and calls `onDismount`; `backend.event` reaches the listeners of
  * `addEventListener`.
  */
-import { loadLocalStorage } from "./globals.js";
+import "./globals.js";
 import { createElement } from "react";
 import { listeners, routes, serverAPI, state } from "./index.js";
 import { bg, bridge, broker, fail, handlers, mount, unmount, type Root } from "./renderer.js";
@@ -37,8 +37,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     return createElement(component);
   };
   const invokes: Record<string, (p: any) => unknown> = {
-    async activate() {
-      await loadLocalStorage().catch((e) => console.error(e));
+    activate() {
       plugin = definePlugin(serverAPI);
       return {};
     },
@@ -67,7 +66,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     },
     "surface.closed"(p) {
       if (p.surface === "modal") {
-        if (state.modal?.id === p.id) bg(state.modal!.close());
+        if (state.modal?.id === p.id) state.modal!.cancel();
       } else {
         close(p.inst);
         if (p.surface === "quickAccessTab") quickAccess(false);

@@ -63,6 +63,14 @@ test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate asks the host fo
   ]);
 });
 
+test("Router's data reads as no game running", () => {
+  const Router: any = decky.Router;
+  assert.deepEqual(Router.RunningApps.map((a: any) => a.appid), []);
+  for (const app of Router.RunningApps) assert.fail(app);
+  assert.equal(Router.MainRunningApp, undefined);
+  assert.equal(Router.WindowStore?.GamepadUIMainWindowInstance, undefined);
+});
+
 test("SteamClient is steam.call; the host's EPERM for a name off the plugin-callable list reaches the plugin", async () => {
   host.answers["steam.call"] = (p) => (p.method === "Apps.GetName" ? "Dota 2" : Promise.reject(Object.assign(new Error("not on the list"), { code: "EPERM" })));
   const SteamClient: any = decky.SteamClient;

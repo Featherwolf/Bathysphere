@@ -160,12 +160,14 @@ largest inputs, the assets against their 20 MiB and the package total.
 
 `--decky` builds a Decky fork's unchanged frontend instead (SPEC §5.6): the entry is
 `src/index.tsx` (or `.ts`, `.jsx`, `.js`), whose `definePlugin` callback `@bathysphere/decky`'s loader
-starts; `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve to `@bathysphere/decky`,
-`react` and `react/jsx-runtime` to its React 18.3.1 and `scheduler` to its microtask scheduler; JSX
-follows the fork's own tsconfig; `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from `plugin.json` and
-`package.json`; dynamic `import()` is bundled in; imported images become `asset:<path>` references and
-other imported files empty strings. `window`, `localStorage`, `fetch`, `XMLHttpRequest` and `Intl` are
-the stand-in's globals there, so they are not reported.
+starts; `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve to `@bathysphere/decky`
+(their deep `dist/logger` to its `Logger`), `react` and `react/jsx-runtime` to its React 18.3.1 and
+`scheduler` to its microtask scheduler; JSX follows the fork's own tsconfig; `__PLUGIN_NAME__` and
+`__PLUGIN_VERSION__` come from `plugin.json` and `package.json`; dynamic `import()` is bundled in;
+imported images become `asset:<path>` references (an image from outside `assets/` is copied to
+`assets/<its path>`, since the package holds only `assets/`) and other imported files empty strings.
+`window`, `localStorage` and `fetch` are the stand-in's globals there, so they are not reported
+(`XMLHttpRequest` and `Intl` are, since they throw `ENOTSUP`).
 
 ### pack `[dir]` `[--out file.bpk]` `[--no-build]`
 

@@ -19,7 +19,6 @@ await build({
   format: "esm",
   platform: "node",
   target: "node22",
-  external: ["ajv"],
   define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "scheduler", setup: (b) => b.onResolve({ filter: /^scheduler$/ }, () => ({ path: join(root, "src", "scheduler.ts") })) }],
   banner: { js: "// SPDX-License-Identifier: MIT" },

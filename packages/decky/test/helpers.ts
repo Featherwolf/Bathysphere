@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
-/** A stub of the runtime's bridge (SPEC §5.2) that records broker calls and pushed trees, and the §6 schema check. */
-import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+/** A stub of the runtime's bridge (SPEC §5.2) that records broker calls and pushed trees, and hostd's §6 check. */
+import { validateWireTree } from "../../sdk/src/ui/validate.js";
 
 /** Timers set so far: setTimeout and setImmediate are wrapped before React's scheduler captures them, when this module is imported first. */
 export const timers = { count: 0 };
@@ -16,8 +12,8 @@ for (const k of ["setTimeout", "setImmediate"]) {
 export const host = {
   calls: [] as { method: string; params: any }[],
   pushes: [] as { surface: string; id: string; tree: any; inst?: number }[],
-  /** Broker answers by method; a missing one rejects with EINVAL, as hostd does for an unknown method. */
-  answers: {} as Record<string, (params: any) => unknown>,
+  /** Broker answers by method; a missing one rejects with EINVAL, as hostd does for an unknown method. Nothing is stored. */
+  answers: { "storage.keys": () => [] } as Record<string, (params: any) => unknown>,
   invoke: (_method: string, _params: unknown): unknown => undefined,
   reset() {
     this.calls.length = 0;
@@ -42,20 +38,18 @@ export const host = {
     host.invoke = handler;
   },
   pushTree(surface: string, id: string, tree: unknown, inst?: number) {
-    host.pushes.push({ surface, id, tree: JSON.parse(JSON.stringify(tree)), inst });
+    const json = JSON.stringify(tree);
+    // As the runtime does for a line over 1 MiB (§5.2).
+    if (json.length > 1 << 20) throw Object.assign(new RangeError("__bathys.pushTree: the tree is over 1 MiB"), { code: "EINVAL" });
+    host.pushes.push({ surface, id, tree: JSON.parse(json), inst });
   },
   log() {},
 };
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const Ajv = createRequire(import.meta.url)("ajv/dist/2020").default;
-const schema = JSON.parse(readFileSync(join(repo, "schemas", "ui-tree.schema.json"), "utf8"));
-const check = new Ajv({ allErrors: true, strict: false, unicodeRegExp: true }).compile(schema);
-
-/** The tree as it goes on the wire, checked against schemas/ui-tree.schema.json. */
+/** The tree as it goes on the wire, checked as hostd checks it (every §6 rule: the SDK's validateWireTree). */
 export function valid(tree: unknown): any {
   const wire = JSON.parse(JSON.stringify(tree));
-  assert.ok(check(wire), `${JSON.stringify(check.errors)}\n${JSON.stringify(wire)}`);
+  validateWireTree(wire);
   return wire;
 }
 

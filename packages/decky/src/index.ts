@@ -6,7 +6,7 @@
  * (RULES.md rule 9).
  */
 import { cloneElement, isValidElement, useSyncExternalStore } from "react";
-import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update } from "./renderer.js";
+import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 
 const noop = () => {};
 
@@ -42,7 +42,7 @@ export const {
   scrollPanelClasses, showContextMenu, staticClasses, useParams, wrapReactType,
 } = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
 
-type Modal = { id?: string; closed?: boolean; close(): Promise<unknown> };
+type Modal = { id?: string; closed?: boolean; close(): Promise<unknown>; cancel(): void };
 /** Set by the loader: the surface instance the user last used (a modal's parent), the modal, the Quick Access tab. */
 export const state = {
   active: undefined as { surface: string; id: string; inst: number } | undefined,
@@ -94,13 +94,19 @@ export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) 
   };
 }
 
-/** `Navigate` asks the host for a declared route or a reviewed Steam page; any other method does nothing (§5.6). */
+/**
+ * `Navigate` asks the host for a declared route or a reviewed Steam page; any other method does nothing (§5.6).
+ * Router's data reads as no game running.
+ */
 export const Navigation = new Proxy(
   {
     Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
     NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: `${url}` })),
-  } as Record<string, (...args: any[]) => void>,
-  { get: (t, name: string) => t[name] ?? noop },
+    RunningApps: [],
+    MainRunningApp: undefined,
+    WindowStore: undefined,
+  } as Record<string, any>,
+  { get: (t, name: string) => (name in t ? t[name] : noop) },
 );
 /** decky-frontend-lib's older name for it. */
 export const Router = Navigation;
@@ -157,17 +163,23 @@ export const SteamClient = new Proxy({}, { get: (_, ns) => new Proxy({}, { get: 
   Record<string, (...args: unknown[]) => Promise<any>>
 >;
 
+/** The first ModalRoot or ConfirmModal in a modal. */
+const dialog = (i: Root | Inst): Inst | undefined => i.children.map((c) => (/^(ModalRoot|ConfirmModal)$/.test(c.type) ? c : dialog(c))).find(Boolean);
+
 /**
  * `showModal`: the element (with `closeModal`) in a second React root, opened with `ui.modal.open` on the
  * surface the user last used and updated with modal trees. A plugin has one modal (§5.3), so it closes the first.
+ * A modal that fails closes, since it has no render to fail.
  */
 export function showModal(element: unknown) {
   const parent = state.active;
   const after = state.modal?.close() ?? Promise.resolve();
-  const modal: Modal = { close };
+  const modal: Modal = { close, cancel };
   const withClose = (e: unknown) => (isValidElement(e) ? cloneElement(e, { closeModal: close }) : e);
   const root = mount(withClose(element), (r) => {
-    if (modal.id && !modal.closed && r.error === undefined) bridge().pushTree("modal", modal.id, r.tree);
+    if (modal.closed) return;
+    if (r.error !== undefined) queueMicrotask(close);
+    else if (modal.id) bridge().pushTree("modal", modal.id, r.tree);
   }, close);
   const opened: Promise<string | undefined> = after.then(async () => {
     if (modal.closed) return undefined;
@@ -187,6 +199,15 @@ export function showModal(element: unknown) {
       unmount(root);
     }
     return opened.then((id) => id && broker("ui.modal.close", { modalId: id })).catch(noop);
+  }
+  /** The host closed it (B, or its surface closing): its ModalRoot's or ConfirmModal's Escape handler runs, as their Cancel does. */
+  function cancel() {
+    const p = dialog(root)?.props;
+    try {
+      (p?.onEscKeypress ?? p?.onCancel)?.();
+    } finally {
+      void close();
+    }
   }
   state.modal = modal;
   return { Close: () => void close(), Update: (e: unknown) => update(root, withClose(e)) };
