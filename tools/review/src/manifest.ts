@@ -1047,8 +1047,9 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   if (v11Fields.length && typeof m.api === "string" && parseRange(m.api) && satisfies("1.0.0", m.api)) {
     add("low", "manifest.api-floor", "/api", `uses v1.1 fields (${v11Fields.join(", ")}) but api "${m.api}" also admits 1.0 hosts, which refuse them; declare api ^1.1 (§3.2)`, m.api);
   }
-  // Phase D fields need `api` `^1.2` (§3.2): a range that includes host API 1.1.0 is refused at each of them.
-  if (typeof m.api === "string" && parseRange(m.api) && satisfies("1.1.0", m.api)) {
+  // Phase D fields need `api` `^1.2` (§3.2): a range that includes host API 1.1.0 is refused at each of them,
+  // once it includes the host API (bathys-proto checks only such a range).
+  if (typeof m.api === "string" && satisfies(HOST_API_VERSION, m.api) && satisfies("1.1.0", m.api)) {
     const phaseD = ["backend", "programs", "actions", "steamWrites", "upstream"].filter((f) => m[f] !== undefined).map((f) => `/${f}`);
     if (isObj(c) && c.routes !== undefined) phaseD.push("/contributes/routes");
     for (const p of phaseD) add("high", "manifest.phase-d-api", p, `Phase D fields need an api range without host API 1.1.0, such as ^1.2 (api is "${m.api}")`, m.api);

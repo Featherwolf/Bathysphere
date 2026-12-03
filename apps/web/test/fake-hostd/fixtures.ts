@@ -259,6 +259,12 @@ export function consentFor(entry: CatalogEntry, consentId: string, update?: { fr
     systemRead: [],
     hardware: [],
     instructions: [],
+    backend: false,
+    programs: [],
+    actions: [],
+    steamWrites: [],
+    routes: [],
+    lines: [],
     replacesSource: false,
   };
   if (entry.id === WEATHER) {
