@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Fail when a Bathysphere file shares a run of code or text with Decky's sources (RULES.md rule 8).
+"""Fail when a Bathysphere file shares a run of code or text with Decky's sources (RULES.md rule 9).
 
 python3 tools/clean-room/check.py DECKY_CHECKOUT... [--root .] [--min 30]
 
