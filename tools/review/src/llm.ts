@@ -12,7 +12,6 @@ import { ALWAYS_ALLOWED_MESSAGES, ALWAYS_ALLOWED_METHODS, PERMISSION_METHODS } f
 import { visible } from "./text-scan.js";
 import { type CheckReport, type Severity, SEV_RANK, isSeverity } from "./types.js";
 
-export const DEFAULT_MODEL = "claude-opus-5-5";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type Recommendation = "approve" | "needs-changes" | "reject" | "human-review";
 export const RECOMMENDATIONS: readonly Recommendation[] = ["approve", "needs-changes", "reject", "human-review"];
@@ -273,7 +272,7 @@ export interface LlmOptions {
   refute: boolean;
 }
 
-export const DEFAULT_LLM_OPTIONS: LlmOptions = { model: DEFAULT_MODEL, effort: "high", maxTokens: 64000, fallback: true, refute: true };
+export const DEFAULT_LLM_OPTIONS: LlmOptions = { model: "", effort: "high", maxTokens: 64000, fallback: true, refute: true };
 
 export type StageStatus = "ok" | "refused" | "error" | "invalid-output" | "incomplete" | "skipped";
 
