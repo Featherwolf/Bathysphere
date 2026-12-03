@@ -275,7 +275,8 @@ async fn idle_stop_and_lazy_restart() {
     assert_eq!(h.ctx().svc().supervisor.status(&id).state, PluginState::Running, "an open surface keeps it running");
     c.request("surface.close", json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst})).await.unwrap();
     wait_state(&h, &id, PluginState::Stopped).await;
-    let l = logs(&h, &id).await;
+    // The state reads Stopped as soon as the stop begins; `deactivate` is answered after that.
+    let l = wait_log(&h, &id, "deactivate").await;
     assert!(l.iter().any(|m| m == "deactivate"), "a clean stop deactivates: {l:?}");
     assert!(l.iter().any(|m| m == "stopping: idle"), "{l:?}");
     assert!(!l.iter().any(|m| m.starts_with("crash ")), "{l:?}");
