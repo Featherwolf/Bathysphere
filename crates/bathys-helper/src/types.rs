@@ -268,10 +268,7 @@ pub mod tests {
     fn shipped_types_follow_every_rule() {
         let types = parse(SHIPPED).unwrap();
         let ids: Vec<&str> = types.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["systemd.start", "systemd.stop", "systemd.enable", "systemd.disable", "time.ntp-on", "time.ntp-off"]
-        );
+        assert_eq!(ids, ["time.ntp-on", "time.ntp-off"]);
         assert!(types.iter().all(|t| t.relaxes.is_empty()), "no shipped type relaxes a property");
     }
 

@@ -684,8 +684,8 @@ export class FakeHost {
   // Invokes
   // -------------------------------------------------------------------------------------------
 
-  /** Sends an invoke and resolves with its outcome (never rejects). */
-  invokeOutcome(method: string, params: Record<string, unknown>): Promise<Outcome> {
+  /** Sends an invoke and resolves with its outcome (never rejects); `now` gets the outcome first, a reply while its line is read. */
+  invokeOutcome(method: string, params: Record<string, unknown>, now?: (o: Outcome) => void): Promise<Outcome> {
     if (!this.transport.running) {
       return Promise.resolve({ ok: false, e: { code: "EINTERNAL", message: `the plugin sandbox is not running${this.exit ? ` (${this.exit.kind}: ${this.exit.message})` : ""}` } });
     }
@@ -699,6 +699,7 @@ export class FakeHost {
         started: this.clock.now(),
         resolve: (o) => {
           record.outcome = o;
+          now?.(o);
           resolve(o);
         },
       };
@@ -815,12 +816,15 @@ export class FakeHost {
   async _render(key: string): Promise<void> {
     const i = this.instances.get(key);
     if (!i || !i.open) throw new FakeHostError("that surface is not open");
-    const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx });
+    // Delivered as the reply is read: a tree the plugin pushed after it, read from the same chunk, is newer.
+    let err: TreeError | undefined;
+    const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx }, (r) => {
+      if (r.ok) err = this.deliver(i, r.v);
+    });
     if (!o.ok) {
       i.errorCard = { code: o.e.code, pointer: "", message: o.e.message };
       throw new InvokeError("render", o.e.code, o.e.message);
     }
-    const err = this.deliver(i, o.v);
     if (err) throw err;
   }
 
