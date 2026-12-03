@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! DevTools targets (`GET /json`) and picking Steam's `SharedJSContext`.
 //!
-//! [`TargetMatcher::decky`] mirrors Decky Loader's `tab_is_gamepadui`
-//! (`backend/decky_loader/injector.py`, decky-loader commit a1bb3f74, Nov 2026), which it uses
-//! for injection:
-//!
-//! ```python
-//! SHARED_CTX_NAMES = ["SharedJSContext", "Steam Shared Context presented by Valve™", "Steam", "SP"]
-//! def tab_is_gamepadui(t: Tab) -> bool:
-//!     return ("https://steamloopback.host/routes/" in t.url or "https://steamloopback.host/index.html" in t.url) \
-//!         and t.title in SHARED_CTX_NAMES
-//! ```
-//!
-//! i.e. the URL *contains* one of the two markers and the title *equals* one of the four names;
-//! the first matching target in `/json` order wins. The target type is not checked.
+//! [`TargetMatcher::shared_context`]: the first target in `/json` order whose URL contains one of
+//! [`URL_MARKERS`] and whose title equals one of [`SHARED_CONTEXT_TITLES`]. The target type is not
+//! checked. These are the titles and URLs Steam's gaming-mode UI has served its shared context
+//! under; another CDP client that uses the same facts picks the same target.
 
 use std::time::Duration;
 
@@ -21,13 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{http, CdpEndpoint, CdpError};
 
-/// Titles Decky Loader accepts for the shared context.
-pub const DECKY_SHARED_CTX_NAMES: [&str; 4] =
+/// Titles Steam has given its shared JS context.
+pub const SHARED_CONTEXT_TITLES: [&str; 4] =
     ["SharedJSContext", "Steam Shared Context presented by Valve™", "Steam", "SP"];
 
-/// URL substrings Decky Loader requires.
-pub const DECKY_URL_MARKERS: [&str; 2] =
-    ["https://steamloopback.host/routes/", "https://steamloopback.host/index.html"];
+/// URL substrings of Steam's gaming-mode UI pages.
+pub const URL_MARKERS: [&str; 2] = ["https://steamloopback.host/routes/", "https://steamloopback.host/index.html"];
 
 /// Largest `/json` response accepted.
 const MAX_TARGETS_BODY: usize = 4 * 1024 * 1024;
@@ -84,26 +74,26 @@ pub struct TargetMatcher {
 
 impl Default for TargetMatcher {
     fn default() -> Self {
-        Self::decky()
+        Self::shared_context()
     }
 }
 
 impl TargetMatcher {
-    /// Decky Loader's rule (see the module docs).
-    pub fn decky() -> Self {
+    /// Steam's shared context (see the module docs).
+    pub fn shared_context() -> Self {
         Self {
-            titles: DECKY_SHARED_CTX_NAMES.iter().map(|s| (*s).to_owned()).collect(),
-            url_markers: DECKY_URL_MARKERS.iter().map(|s| (*s).to_owned()).collect(),
+            titles: SHARED_CONTEXT_TITLES.iter().map(|s| (*s).to_owned()).collect(),
+            url_markers: URL_MARKERS.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
 
-    /// Decky's titles with other URL markers (tests serve a fake Steam page from a local server).
+    /// The shared context's titles with other URL markers (tests serve a fake Steam page from a local server).
     pub fn with_url_markers<I, S>(markers: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self { url_markers: markers.into_iter().map(Into::into).collect(), ..Self::decky() }
+        Self { url_markers: markers.into_iter().map(Into::into).collect(), ..Self::shared_context() }
     }
 
     /// True if `t` is the shared context.
@@ -144,8 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn decky_rule() {
-        let m = TargetMatcher::decky();
+    fn shared_context_rule() {
+        let m = TargetMatcher::shared_context();
         assert!(m.matches(&t("SharedJSContext", "https://steamloopback.host/routes/library/home")));
         assert!(m.matches(&t("Steam", "https://steamloopback.host/index.html?x")));
         assert!(m.matches(&t("SP", "https://steamloopback.host/routes/")));

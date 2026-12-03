@@ -62,7 +62,7 @@ def test_class_filters():
         (["HeaderLoaded"], ["Unrelated"]),
         (["Title", "quick-access-menu"], []),
     ]
-    assert f[0]["id"] == "findClassModule((m) => m.TopCapsule)"
+    assert [x["id"] for x in f] == ["TopCapsule", "HeaderLoaded-Unrelated", "Title+quick-access-menu"]
     assert f[0]["source"] == "src/utils/static-classes.ts:4"
 
 
