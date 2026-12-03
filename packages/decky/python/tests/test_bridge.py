@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 """The bridge's envelope, lifecycle and decky.call dispatch (SPEC §5.2, §5.5)."""
 import json
-import os
 import time
 
 import pytest
