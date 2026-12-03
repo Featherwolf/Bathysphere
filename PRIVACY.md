@@ -5,8 +5,8 @@ Bathysphere collects no telemetry and has no analytics.
 Network requests made by the host (`bathys-hostd`):
 - the plugin catalog, from the catalog URL in your settings, when you browse, search, install or
   check for updates (automatic update checks can be turned off);
-- requests a plugin makes through `host.net.fetch`, only to the hostnames that plugin declared and
-  you approved at install time.
+- requests a plugin makes, from its frontend or its backend, through the host's `net.fetch`, only to the
+  hostnames that plugin declared and you approved at install time.
 
 No identifier is sent with catalog requests. Staged rollouts are decided on your device from a
 random local value that never leaves it.

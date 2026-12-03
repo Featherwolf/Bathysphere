@@ -13,10 +13,10 @@ Each feature runs on the most stable layer that can deliver it:
 
 | Layer | What it is |
 |---|---|
-| L0 | Below Steam: SteamOS Manager for hardware, gamescope for looks, the files Steam reads (artwork, shortcuts), `steam://` links |
-| L1 | Bathysphere's own UI outside Steam: an overlay you open with a button chord, a Home app in your library, a phone UI |
+| L0 | Below Steam: SteamOS Manager, power-profiles-daemon and hardware providers for hardware, gamescope for looks, the files Steam reads (artwork, shortcuts), `steam://` links |
+| L1 | Bathysphere's own UI outside Steam: a Home app in your library, an overlay, a phone UI |
 | L2 | A thin layer inside Steam that uses only the Steam APIs that stayed stable for a year (checked against every Steam beta) |
-| L3 | Optional deep integrations inside Steam (Quick Access tabs, game-page sections). These may pause after a Steam update; the rest keeps working |
+| L3 | Optional deep integrations inside Steam (Quick Access tabs, game-page sections, pages). These may pause after a Steam update; the rest keeps working |
 
 Plugin code never runs inside Steam. Each plugin runs in its own sandbox (QuickJS in WebAssembly,
 inside bubblewrap, Landlock and seccomp) and can do only what its permissions allow. Plugins
@@ -24,7 +24,11 @@ describe their UI as data, and Bathysphere draws it wherever it is healthy on yo
 store shows how robust each plugin is: "Runs outside Steam", "Uses Steam's stable API" or
 "May pause after Steam updates".
 
-Bathysphere runs as your user. It never needs root.
+Decky plugins run with their full features as forks: their React frontends and Python backends run
+sandboxed like every plugin, with Decky's APIs provided by Bathysphere.
+
+Bathysphere runs as your user, and plugins never run as root. An optional small helper runs only the
+commands you approved, each shown in full the first time.
 
 ## Repository
 
@@ -38,7 +42,7 @@ Bathysphere runs as your user. It never needs root.
 The host is GPL-2.0-or-later; the SDK and author tools are MIT; the plugin template and examples
 are BSD-3-Clause. See `LICENSING.md`.
 
-Bathysphere is provided as is, without warranty, and is not affiliated with Valve. Read
+Bathysphere is provided as is, without warranty, and is not affiliated with Valve or Steam Deck Homebrew. Read
 `DISCLAIMER.md` before using it, and `PRIVACY.md` for what it sends over the network (no telemetry).
 Steam, Steam Deck and SteamOS are trademarks of Valve Corporation.
 
