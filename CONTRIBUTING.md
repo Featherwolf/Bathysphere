@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping. A few rules keep the project healthy and legally clean.
+Thanks for helping. A few rules keep the project healthy and legally clean. The platform's
+non-negotiables are in [RULES.md](RULES.md).
 
 ## Developer Certificate of Origin
 
