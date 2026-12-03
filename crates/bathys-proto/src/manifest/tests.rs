@@ -186,7 +186,7 @@ fn instruction_verdicts() {
     }
     assert!(ADMIN_WORDS.contains(&"steamos-readonly") && ADMIN_WORDS.contains(&"frzr"));
     let s = spec_3_2();
-    for w in ADMIN_WORDS.iter().filter(|w| !crate::awaiting_spec(w)) {
+    for w in ADMIN_WORDS {
         assert!(s.contains(&format!("`{w}`")), "{w}");
     }
     for sh in PIPE_SHELLS {

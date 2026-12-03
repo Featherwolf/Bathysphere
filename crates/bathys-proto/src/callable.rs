@@ -675,7 +675,7 @@ mod tests {
         for p in READ_PREFIXES {
             assert!(s.contains(&format!("|{p}|")) || s.contains(&format!("({p}|")) || s.contains(&format!("|{p})")), "{p}");
         }
-        for m in HOST_INTERNAL_METHODS.iter().filter(|m| !crate::awaiting_spec(m)) {
+        for m in HOST_INTERNAL_METHODS {
             assert!(s.contains(&format!("`{m}`")), "{m}");
         }
         assert!(s.contains("`stores` never lists `securitystore`"));
