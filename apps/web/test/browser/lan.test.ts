@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /**
- * A phone on the LAN port (§8.5), HTTPS with a self-signed certificate: the pairing page, a wrong
- * and a right code, the device token (remembered), what a paired phone may not do (§8.2 "Not for
- * remote devices"), and a revoked pairing sending the phone back to the pairing page.
+ * A phone on the LAN port (§8.5), HTTPS with a self-signed certificate: the pairing page (served
+ * without a token, §8.1), a wrong and a right code, the device token (in localStorage only when
+ * "Remember this phone" is ticked; offered as the WebSocket subprotocol and sent as `Authorization:
+ * Bearer` for assets, never a cookie), what a paired phone may not do (§8.2 "Not for remote
+ * devices", the refusal shown where the page still offers the action), and a revoked pairing
+ * sending the phone back to the pairing page.
  */
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
@@ -59,6 +62,8 @@ describe("phone pairing on the LAN port", () => {
 
     await o.page.getByTestId("pair-code").fill(code);
     await o.page.getByTestId("pair-name").fill("Test phone");
+    assert.equal(await o.page.getByTestId("pair-remember").isChecked(), false, "remembering is opt-in (§8.5)");
+    await o.page.getByTestId("pair-remember").check();
     await o.page.getByTestId("pair-submit").click();
     await o.page.waitForSelector('[data-testid="conn"][data-state="open"]');
     await o.page.locator(`li[data-plugin="${fx.NOTES}"]`).waitFor();
@@ -69,7 +74,14 @@ describe("phone pairing on the LAN port", () => {
     assert.equal(f.devices.length, 1);
     const stored = await o.page.evaluate(() => JSON.parse(localStorage.getItem("bathys.device") ?? "null") as { name: string } | null);
     assert.equal(stored?.name, "Test phone", "remembered on this browser");
-    assert.ok(f.http.some((r) => r.method === "GET" && r.url === "/" && r.auth === "bearer" && r.status === 200), "cookie from the device token");
+    assert.ok(
+      f.http.some((r) => r.method === "UPGRADE" && r.status === 101 && r.auth === "protocol" && r.protocol === "bathysphere.v1"),
+      "the paired socket offered the device token as its subprotocol",
+    );
+    await o.page.locator(`li[data-plugin="${fx.NOTES}"] .avatar img`).waitFor();
+    const assets = f.http.filter((r) => r.url.startsWith("/plugin-assets/"));
+    assert.ok(assets.length > 0 && assets.every((r) => r.auth === "bearer" && r.status === 200), "icons fetched with the device token");
+    assert.deepEqual(await o.ctx.cookies(), [], "no cookie");
     assert.ok(!o.urls.some((u) => /token=/.test(u)), "the device token is never in a URL");
     assert.deepEqual(f.connections().map((c) => c.cls), ["remote"]);
     await shot(o.page, "paired-plugins-phone");
@@ -102,6 +114,14 @@ describe("phone pairing on the LAN port", () => {
     await o.page.getByRole("button", { name: "Add note" }).click();
     await o.page.getByText("Notes added: 1").waitFor();
 
+    // Steam functions paused: re-enabling them is plugin.enable, which a phone may not send (§8.2);
+    // the page says so instead of hiding why.
+    await o.page.evaluate((id) => (location.hash = `#/plugin/${id}/about`), fx.LAUNCH);
+    await o.page.getByTestId("shim-reenable").click();
+    await o.page.getByTestId("shim-error").waitFor();
+    assert.match(await o.page.getByTestId("shim-error").innerText(), /Not from this device/);
+    await shot(o.page, "paired-shim-paused-phone");
+
     const forbidden = ["install.start", "plugin.enable", "plugin.uninstall", "update.apply", "settings.set", "remote.devices", "consent.answer", "consent.pending"];
     assert.deepEqual(sentOps(o).filter((op) => forbidden.includes(op)), []);
   });
@@ -114,6 +134,29 @@ describe("phone pairing on the LAN port", () => {
     await o.page.getByText("This phone needs to be paired again").waitFor();
     assert.equal(await o.page.evaluate(() => localStorage.getItem("bathys.device")), null);
     await waitFor(() => f.connections().every((c) => c.cls === "unpaired"), "unpaired again");
+  });
+});
+
+describe("a phone paired without Remember this phone", () => {
+  test("keeps its device token in sessionStorage only", async () => {
+    const f = fake({ lan: true });
+    await f.start();
+    const o = await open(`${f.origin}/`, { viewport: PHONE, lan: true, mobile: true });
+    try {
+      await o.page.getByTestId("pair").waitFor();
+      await o.page.getByTestId("pair-code").fill(f.startPairing());
+      await o.page.getByTestId("pair-submit").click();
+      await o.page.waitForSelector('[data-testid="conn"][data-state="open"]');
+      const stored = await o.page.evaluate(() => ({ local: localStorage.getItem("bathys.device"), session: sessionStorage.getItem("bathys.device") }));
+      assert.equal(stored.local, null, "not in localStorage");
+      assert.ok(stored.session && JSON.parse(stored.session).token, "in sessionStorage");
+      await o.page.evaluate(() => (location.hash = "#/settings"));
+      await o.page.getByText("Until this tab closes").waitFor();
+      assert.deepEqual(f.violations, []);
+    } finally {
+      await o.close();
+      await f.stop();
+    }
   });
 });
 

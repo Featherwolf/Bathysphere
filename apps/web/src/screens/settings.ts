@@ -150,9 +150,8 @@ export function settingsScreen(app: App): Screen {
       button(
         "Forget this phone",
         () => {
-          app.tokens.clearDevice();
           app.toast({ title: "This browser forgot the pairing", body: "Remove the phone in Bathysphere Home too, to end it there." });
-          app.client.restart();
+          app.forgetDevice();
         },
         { variant: "danger", testid: "forget-device" },
       ),

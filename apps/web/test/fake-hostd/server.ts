@@ -236,6 +236,10 @@ export class FakeHostd {
   /** Delay every op's response by this many ms. */
   delayMs = 0;
   overlayShown = false;
+  /** Refuse the next request of an op with this error (then answer it normally again). */
+  readonly failNext = new Map<string, { code: string; message: string }>();
+  /** Nodes appended to Battery Notes' main panel on its next render (a test's own tree). */
+  extraNodes: Record<string, unknown>[] = [];
   /** Accepted `copy.done` requests (each starts hostd's 60 s clipboard.write lockout). */
   readonly copyDoneLog: { plugin: string; at: number }[] = [];
 
@@ -619,6 +623,11 @@ export class FakeHostd {
     // check_access for the web classes (Trusted never happens on TCP).
     const why = denial(op, c.cls, p);
     if (why !== null) return err(OP_ACCESS[op] === undefined ? "EINVAL" : "EPERM", `\`${op}\` ${why}`);
+    const forced = this.failNext.get(op);
+    if (forced) {
+      this.failNext.delete(op);
+      return err(forced.code, forced.message);
+    }
     this.transcript.push({ kind: "request", op, v: p });
     if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
     if (!c.ws.isOpen) return;
@@ -778,7 +787,7 @@ export class FakeHostd {
         c.dialogs.delete(String(p["dialogId"]));
         d.resolve?.(p["value"] === true);
         if (d.kind === "confirm") {
-          this.sendPush(c, "toast", { plugin: d.plugin, pluginName: this.plugin(d.plugin).name, title: p["value"] === true ? "You chose OK" : "You chose Cancel" });
+          this.sendPush(c, "toast", { plugin: d.plugin, pluginName: this.plugin(d.plugin).name, title: p["value"] === true ? "You chose OK" : "You chose Cancel", durationMs: 4000 });
         }
         return {};
       }
@@ -786,7 +795,7 @@ export class FakeHostd {
         const x = this.plugin(p["plugin"]);
         const cmd = x.contributes.commands?.find((k) => k.id === p["id"]);
         if (!cmd) throw new OpError("EINVAL", "no such command");
-        this.push("toast", { plugin: x.id, pluginName: x.name, title: `${cmd.title}: done`, body: "The command ran." });
+        this.push("toast", { plugin: x.id, pluginName: x.name, title: `${cmd.title}: done`, body: "The command ran.", durationMs: 4000 });
         return {};
       }
       case "menu.run": {
@@ -986,6 +995,7 @@ export class FakeHostd {
           { type: "richText", key: "news", chunk: 1100, doc: fx.NEWS_DOC },
           { type: "callout", title: "Charging", text: "Your charge limit is 80%.", tone: "good" },
           { type: "instructions", id: "battery-report" },
+          ...this.extraNodes,
         ],
       };
     }
@@ -1106,7 +1116,7 @@ export class FakeHostd {
         return {};
       }
       case "toast":
-        this.sendPush(c, "toast", { plugin: i.plugin, pluginName: plugin.name, title: "Reminder set", body: "You will be reminded at 20% battery." });
+        this.sendPush(c, "toast", { plugin: i.plugin, pluginName: plugin.name, title: "Reminder set", body: "You will be reminded at 20% battery.", durationMs: 6000 });
         return {};
       default:
         return {};
