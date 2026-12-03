@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/systemd/system/bathysphere-helper.socket (SPEC §2, §12): open to every local uid; the helper
+# answers only the user of seat0's active session.
+[Unit]
+Description=Bathysphere root helper socket
+
+[Socket]
+ListenStream=/run/bathysphere-helper.sock
+SocketMode=0666
+Accept=no
+
+[Install]
+WantedBy=sockets.target
