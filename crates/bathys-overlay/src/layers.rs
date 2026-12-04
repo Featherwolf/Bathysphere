@@ -990,7 +990,8 @@ impl App {
                 }
                 return;
             }
-            widgets::label(ui, &d.title, theme::title(), color::TEXT);
+            // The host's heading: the plugin's title is in the approval.admin line (§12).
+            widgets::label(ui, "Allow an admin action?", theme::title(), color::TEXT);
             widgets::label(ui, &format!("“{}” · {}", u(&d.plugin_name), d.plugin), theme::body(), color::MUTED);
             for (i, l) in lines
                 .iter()

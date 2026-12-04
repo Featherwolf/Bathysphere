@@ -891,6 +891,101 @@ fn approval_prompt_declines_closes_and_is_home_only() {
     assert!(o.prompts.is_empty() && o.dialogs.is_empty());
 }
 
+/// A plugin's text field being typed in when the approval prompt opens stops taking text: keys,
+/// typed text and pastes reach neither the plugin nor the password, and the prompt's heading is
+/// the host's own, not the plugin's title (§12).
+#[test]
+fn approval_prompt_ends_plugin_typing_and_keeps_its_own_heading() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    frame(&mut a, &ctx, &[]);
+    let tree = json!({"type": "panel", "title": "Notes", "children": [
+        {"type": "textField", "key": "note", "label": "Note", "value": "", "onChange": "h:8", "onSubmit": "h:9"}]});
+    let p = json!({"plugin": "io.example.demo", "pluginName": "Demo", "modalId": "m:1", "surface": "panel",
+                   "id": "main", "inst": 7, "tree": tree});
+    a.on_push(bathys_proto::api::Push { ev: "modal.open".into(), p });
+    frame(&mut a, &ctx, &[]);
+    frame(&mut a, &ctx, &[]);
+    let field = a.focus.last_items().iter().find(|i| i.key.0.contains("note")).unwrap().key.0.clone();
+    press(&mut a, &ctx, &field);
+    frame(&mut a, &ctx, &[]);
+    assert!(a.editing.is_some() && ctx.wants_keyboard_input());
+    a.sent.clear();
+    let id = "f".repeat(32);
+    let p = json!({"dialogId": id, "plugin": "io.example.demo", "pluginName": "Demo", "kind": "action",
+                   "title": "Bathysphere update needs your password",
+                   "prompt": [{"id": "approval.admin", "values": {"action": "Clock\non"}}]});
+    a.on_push(bathys_proto::api::Push { ev: "dialog.open".into(), p });
+    let key = |key, pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let typed = || {
+        vec![
+            egui::Event::Text("hunter2".into()),
+            egui::Event::Paste("x".into()),
+            key(egui::Key::H, true),
+            key(egui::Key::Delete, true),
+            key(egui::Key::Delete, false),
+        ]
+    };
+    for _ in 0..3 {
+        let _ = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), typed());
+        a.start -= std::time::Duration::from_millis(1100);
+    }
+    let text = frame_text(&mut a, &ctx);
+    assert!(a.sent.is_empty(), "{:?}", a.sent);
+    assert!(a.editing.is_none() && !ctx.wants_keyboard_input());
+    assert!(a.prompts[0].password.is_empty());
+    assert!(text.contains("Allow an admin action?") && !text.contains("Bathysphere update"), "{text}");
+    assert!(text.contains("Runs as admin on this device: Clock\\u{a}on"), "{text}");
+}
+
+/// Keys and focus moves on the approval keyboard are never logged, not even in the frame after
+/// `dialog.closed`, where focus is still on the last key (§12).
+#[test]
+fn approval_prompt_keys_and_focus_are_not_logged() {
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let w = log.clone();
+    let sub = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || w.clone()).finish();
+    tracing::subscriber::with_default(sub, || {
+        let (mut a, ctx) = app(false);
+        trusted(&mut a);
+        let id = "9".repeat(32);
+        action_push(&mut a, &id, json!([{"id": "approval.admin", "values": {"action": "x"}}]));
+        frame(&mut a, &ctx, &[]);
+        a.start -= std::time::Duration::from_millis(1100);
+        let right = |pressed| egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        press(&mut a, &ctx, &format!("act:{id}:k1:0"));
+        let _ = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), vec![right(true), right(false)]);
+        a.on_push(bathys_proto::api::Push { ev: "dialog.closed".into(), p: json!({"dialogId": id}) });
+        let _ = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), vec![right(true), right(false)]);
+        assert!(a.prompts.is_empty());
+    });
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(!text.contains("act:") && !text.contains("key "), "{text}");
+}
+
 /// A plugin's page lists its approvals with their runs, revokes one or all and reads the list
 /// again; without the helper (ENOTSUP) it shows nothing and no error.
 #[test]
