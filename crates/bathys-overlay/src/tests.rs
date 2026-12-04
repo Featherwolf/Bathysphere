@@ -751,7 +751,8 @@ fn phase_d_action_dialogs_routes_and_consent_fields() {
     let p = json!({"dialogId": "d".repeat(32), "plugin": "io.example.demo", "pluginName": "Demo", "kind": "action",
                    "title": "Allow?", "prompt": [{"id": "approval.password", "values": {}}]});
     a.on_push(bathys_proto::api::Push { ev: "dialog.open".into(), p });
-    assert!(a.dialogs.is_empty(), "not shown");
+    assert_eq!((a.dialogs.len(), a.prompts.len()), (0, 1), "Home's approval prompt, not a dialog");
+    a.prompts.clear();
     let mut req = serde_json::to_value(consent("c1")).unwrap();
     req["update"] = json!({"from": "0.9.0", "addedPermissions": [], "changed": ["backend", "programs", "actions", "steamWrites", "routes"]});
     a.add_consent(serde_json::from_value(req).unwrap());
@@ -760,6 +761,174 @@ fn phase_d_action_dialogs_routes_and_consent_fields() {
     assert!(text.contains("Page in Steam “Big”: "), "{text}");
     let words = "a background program, programs it starts, admin actions, changes in Steam, pages in Steam.";
     assert!(text.contains(&format!("Changed: {words}")), "{text}");
+}
+
+fn action_push(a: &mut App, id: &str, prompt: Value) {
+    let p = json!({"dialogId": id, "plugin": "io.example.demo", "pluginName": "Demo", "kind": "action",
+                   "title": "Allow an admin action?", "prompt": prompt});
+    a.on_push(bathys_proto::api::Push { ev: "dialog.open".into(), p });
+}
+
+fn press(a: &mut App, ctx: &egui::Context, key: &str) {
+    a.focus.focus(FocusKey::new(key));
+    frame(a, ctx, &[Button::A]);
+}
+
+/// The approval prompt (§12): its lines in order, focus on "Don't allow", input ignored for 1 s,
+/// the password typed on Home's own keys (pad and touch), Allow impossible without one, and the
+/// password sent nowhere but `dialog.answer`.
+#[test]
+fn approval_prompt_types_the_password_on_its_own_keys_and_answers() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let id = "e".repeat(32);
+    let prompt = json!([
+        {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
+        {"id": "approval.admin", "values": {"action": "Turn on automatic clock setting: set-ntp true"}},
+        {"id": "approval.password", "values": {}},
+        {"id": "approval.everyone", "values": {}},
+    ]);
+    action_push(&mut a, &id, prompt);
+    frame(&mut a, &ctx, &[]);
+    frame(&mut a, &ctx, &[]);
+    let key = |n: &str| format!("act:{id}:{n}");
+    assert_eq!(a.focus.current(), Some(&FocusKey::new(key("deny"))));
+    let text = frame_text(&mut a, &ctx);
+    let order = [
+        "“Demo” · io.example.demo",
+        "From a file, not from the catalog.",
+        "Runs as admin on this device: Turn on automatic clock setting: set-ntp true",
+        "Enter your password to allow it (admins only)",
+        "Type it with the keys below",
+        "No password yet? Set one in Desktop Mode first",
+        "Also allow it for everyone else on this device",
+    ];
+    let at: Vec<usize> = order.iter().map(|t| text.find(t).unwrap_or_else(|| panic!("{t} in {text}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{text}");
+    // Input is ignored for 1 s: B and keys do nothing.
+    press(&mut a, &ctx, &key("k1:0"));
+    frame(&mut a, &ctx, &[Button::B]);
+    assert!(a.prompts[0].password.is_empty() && a.sent.is_empty(), "{:?}", a.sent);
+    a.start -= std::time::Duration::from_millis(1100);
+    // Without a password, Allow is no stop and answers nothing.
+    frame(&mut a, &ctx, &[]);
+    assert!(!a.focus.last_items().iter().any(|i| i.key.0 == key("allow")));
+    a.answer_prompt(true);
+    assert!(a.sent.is_empty());
+    // Pad: q, Shift, 7 (&) twice, Delete, 3 (#), Shift; touch: a.
+    for n in ["k1:0", "shift", "k0:6", "k0:6", "back", "k0:2", "shift"] {
+        press(&mut a, &ctx, &key(n));
+    }
+    frame(&mut a, &ctx, &[]);
+    let r = a.focus.last_items().iter().find(|i| i.key.0 == key("k2:0")).unwrap().rect;
+    let click = |pressed| egui::Event::PointerButton {
+        pos: r.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ =
+        frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), vec![egui::Event::PointerMoved(r.center()), click(true)]);
+    let _ = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), vec![click(false)]);
+    assert_eq!(a.prompts[0].password.as_str(), "q&#a");
+    // Typed text and pastes from outside never reach the field.
+    let typed = vec![egui::Event::Text("zz".into()), egui::Event::Paste("zz".into())];
+    let _ = frame_events(&mut a, &ctx, egui::vec2(1280.0, 800.0), typed);
+    assert_eq!(a.prompts[0].password.as_str(), "q&#a");
+    assert!(frame_text(&mut a, &ctx).contains("••••") && !frame_text(&mut a, &ctx).contains("q&#a"));
+    press(&mut a, &ctx, &key("everyone"));
+    press(&mut a, &ctx, &key("allow"));
+    assert_eq!(
+        a.sent,
+        [("dialog.answer".to_owned(), json!({"dialogId": id, "value": {"password": "q&#a", "everyone": true}}))]
+    );
+    assert!(a.prompts.is_empty());
+}
+
+/// "Don't allow", B and `dialog.closed` close the prompt with its password; only the first
+/// prompt is shown, and the next starts its own 1 s; the overlay never shows one.
+#[test]
+fn approval_prompt_declines_closes_and_is_home_only() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let prompt =
+        json!([{"id": "approval.admin", "values": {"action": "x"}}, {"id": "approval.password", "values": {}}]);
+    let (one, two, three) = ("1".repeat(32), "2".repeat(32), "3".repeat(32));
+    for id in [&one, &two, &three] {
+        action_push(&mut a, id, prompt.clone());
+    }
+    frame(&mut a, &ctx, &[]);
+    a.start -= std::time::Duration::from_millis(1100);
+    press(&mut a, &ctx, &format!("act:{one}:k1:0"));
+    assert_eq!(a.prompts[0].password.as_str(), "q");
+    frame(&mut a, &ctx, &[Button::B]);
+    assert_eq!(a.sent, [("dialog.answer".to_owned(), json!({"dialogId": one, "value": null}))]);
+    assert_eq!(a.prompts[0].d.dialog_id, two);
+    assert!(a.input_delayed(), "the next prompt ignores input for 1 s");
+    a.start -= std::time::Duration::from_millis(1100);
+    frame(&mut a, &ctx, &[]);
+    press(&mut a, &ctx, &format!("act:{two}:k1:1"));
+    a.on_push(bathys_proto::api::Push { ev: "dialog.closed".into(), p: json!({"dialogId": two}) });
+    assert_eq!(a.prompts.len(), 1);
+    assert!(a.prompts[0].password.is_empty());
+    a.start -= std::time::Duration::from_millis(1100);
+    frame(&mut a, &ctx, &[]);
+    frame(&mut a, &ctx, &[Button::A]);
+    assert_eq!(
+        a.sent[1],
+        ("dialog.answer".to_owned(), json!({"dialogId": three, "value": null})),
+        "focus starts on Don't allow"
+    );
+    assert_eq!(a.sent.len(), 2);
+    let cfg = Config {
+        args: Args { mode: crate::args::Mode::Overlay, ..Args::default() },
+        paths: bathys_proto::Paths::under(&std::env::temp_dir()),
+        home_dir: None,
+        home_appid: None,
+    };
+    let mut o = App::new(cfg, None, None, None);
+    action_push(&mut o, &one, prompt);
+    assert!(o.prompts.is_empty() && o.dialogs.is_empty());
+}
+
+/// A plugin's page lists its approvals with their runs, revokes one or all and reads the list
+/// again; without the helper (ENOTSUP) it shows nothing and no error.
+#[test]
+fn plugin_page_lists_and_revokes_approvals() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    a.on_response(Pending::PluginsList, Ok(plugins_json()));
+    a.open_plugin(&demo());
+    a.plugin_tab.insert(demo(), crate::app::PluginTab::About);
+    assert!(a.sent.iter().any(|s| *s == ("actions.list".to_owned(), json!({"plugin": "io.example.demo"}))));
+    a.on_response(
+        Pending::Approvals(demo()),
+        Err(bathys_proto::rpc::RpcError::new(bathys_proto::rpc::ErrorCode::Enotsup, "no helper")),
+    );
+    assert!(a.toasts.is_empty() && !frame_text(&mut a, &ctx).contains("Admin actions"));
+    let list = json!([{"plugin": "io.example.demo", "action": "ntp-on", "title": "Clock on", "type": "time.ntp-on",
+        "description": "Turns on automatic clock setting", "everyone": true, "approvedAt": 0,
+        "runs": [{"at": 0, "outcome": "ran", "code": 0}, {"at": 0, "outcome": "failed", "code": 3}]}]);
+    a.on_response(Pending::Approvals(demo()), Ok(list));
+    let text = frame_text(&mut a, &ctx);
+    for t in [
+        "Admin actions you approved",
+        "Clock on",
+        "Turns on automatic clock setting",
+        "for everyone on this device",
+        ": ran, exit code 0",
+        ": failed, exit code 3",
+    ] {
+        assert!(text.contains(t), "{t} in {text}");
+    }
+    a.sent.clear();
+    press(&mut a, &ctx, "forget:io.example.demo:ntp-on");
+    press(&mut a, &ctx, "forget:io.example.demo");
+    let plugin = json!({"plugin": "io.example.demo"});
+    let forget = |p: &Value| ("actions.forget".to_owned(), p.clone());
+    assert_eq!(a.sent, [forget(&json!({"plugin": "io.example.demo", "action": "ntp-on"})), forget(&plugin)]);
+    a.on_response(Pending::Action("Revoking".into(), crate::app::Refresh::Approvals), Ok(json!({})));
+    assert_eq!(a.sent.last(), Some(&("actions.list".to_owned(), plugin)));
 }
 
 #[test]

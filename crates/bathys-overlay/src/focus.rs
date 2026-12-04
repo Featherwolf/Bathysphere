@@ -27,8 +27,10 @@ pub mod layer {
     pub const POPUP: u8 = 3;
     /// The fullscreen image viewer.
     pub const VIEWER: u8 = 4;
+    /// Home's root-action approval prompt (§12).
+    pub const APPROVAL: u8 = 5;
     /// A consent prompt (drawn above everything, never covered by dialogs, §4, §5.3).
-    pub const CONSENT: u8 = 5;
+    pub const CONSENT: u8 = 6;
 }
 
 /// Identity of a focusable widget: stable across frames (built from the surface instance and
