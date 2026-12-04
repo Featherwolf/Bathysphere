@@ -157,7 +157,7 @@ Rules for all code:
 | data | `$XDG_DATA_HOME/bathysphere/` (default `~/.local/share/bathysphere/`) |
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
-| root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper`, `approvals.json`, `runs.log`), `/run/bathysphere-helper.sock`, `/etc/systemd/system/bathysphere-helper.socket` and `.service`, `/etc/pam.d/bathysphere-helper` (§12) |
+| root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper`, `approvals.json`, `runs.log`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/etc/systemd/system/bathysphere-helper.socket` and `.service`, `/etc/pam.d/bathysphere-helper` (§12) |
 | state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) and `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4); the last four are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
@@ -462,9 +462,11 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     package-path segments, ≤ 256 chars. `backend` and the `bin/` programs must exist in the package.
   - `actions`: at most 16 root actions `{"id", "title", "type", "params"}` (§12): `id` unique,
     `^[a-z0-9][a-z0-9-]{0,47}$`; `title` as a title; `type` an action type of `action-types.json`, `params`
-    exactly that type's parameters, each matching its rule. That file is GPL (§12), so bathys-proto checks only
+    exactly that type's parameters, each matching its rule. That file is GPL (§12), so bathys-proto (MIT) checks only
     this shape (`type` matches `^[a-z0-9]+(\.[a-z0-9-]+)+$`, `params` is an object of strings and numbers);
-    hostd and tools/review check `type` and `params` against it.
+    hostd checks `type` (`ENOTSUP` for a type it does not ship) and `params` (`EINVAL`) against it, and tools/review
+    against its copy of it (a test keeps the two equal), all but the path check's root ownership, which needs the
+    device.
   - `steamWrites` (requires `steam.shim`): at most 32 `{"method", "background"?}`, the plugin-callable writes
     (§7.2) the plugin calls, `method` a unique `Namespace.Method` name of a write (neither a read by the §7.2 name
     rule nor `Register*`) that is not on the §7.2 never-list; `background: true` lets that write run without a user
@@ -759,7 +761,8 @@ downloads or runs code, else under `instructions`; each hardware permission is f
 or `hw.none` (`system.profiles` by none when its rules can run here). The debug-port notice adds
 `notice.debugPort.web` when the origin check is false and `notice.debugPort.network` when port 8080 listens on a
 non-loopback address (§4 Shim). Each `actions` value is an
-action's title with its type's description and values (host-written, as in `approval.admin`, §12). In
+action's title with its type's description and values in parentheses, `Title (description)` (host-written, as in
+`approval.admin`, §12). In
 `hw.cpuLimits`, `{min}` is the lowest cap the plugin may set (`maxPerfPctMin`) and `{max}` the highest minimum speed
 while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are the values):
 
@@ -2486,8 +2489,7 @@ Result shapes:
   lines; `system.profiles`: its own line).
 - `update.check`: `needsConsent` is advisory, from the catalog's data (permissions, network, media; Phase D also
   `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those (whether
-  there is a `backend`; `programs` as listed, in order). Until hostd serves root actions, the catalog offers no
-  version whose target shows `actions` (§9.1), so no update offers them.
+  there is a `backend`; `programs` as listed, in order; `actions` as listed).
   `update.apply` computes the exact change from the downloaded manifest; when it needs consent (§4), hostd creates
   a ConsentRequest, pushes it as `consent.request` and returns it as `consent`; the update installs when it is
   accepted. `plugin.rollback` does the same when the rollback target's consent fields differ (§4).
@@ -2580,12 +2582,15 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   depend on it.
 - Screens: plugin list (robustness label and live status), plugin page (its panels; game-page sections for the
   ctx appid, else a game picker; quick access tabs; commands; settings form generated from `settings`; its
-  Run-this-yourself cards; "Re-enable Steam functions" after a crash-breaker trip, §4), store (only when
+  Run-this-yourself cards; its admin-action approvals from `actions.list` with their last runs, a Revoke for each
+  and Revoke all (`actions.forget`; nothing shown without the helper); "Re-enable Steam functions" after a
+  crash-breaker trip, §4), store (only when
   `catalogUrl` is set), updates, host settings (layers with the debug-port notice and its warnings; web UI;
   remote pairing with the certificate fingerprint; developer mode; Restart Steam under the §4 rule; "Restart
   Bathysphere in safe mode"), Hardware (Phase H: the §4 knob table with Release, Take control, Move lease and
   Reset confirm, the provider's state and removal card), health (with `health.hardware.warnings` and
-  `health.media`), consent prompts, host dialogs (hardware confirms included) and modals, and the tester
+  `health.media`), consent prompts, the root-action approval prompt (Home only, §12: drawn above everything but
+  consent prompts), host dialogs (hardware confirms included) and modals, and the tester
   screens (`--tester`, §10.1: the device checks, and a Key test screen for the kits' key-echo checks: it lists
   every key press and release Home receives while it is the focused app (by X keysym; a held key's autorepeat
   is not listed as presses) and every gamepad button press and release read from the pad (also while the
@@ -2599,7 +2604,9 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   show); the same card is drawn by every renderer.
 - Input: gamepads through gilrs (Steam Input gives the shortcut a virtual pad), keyboard (§6.6 keys),
   mouse/touch. When a `textField` gets focus, Home hands `steam://open/keyboard` to Steam (L0) to open the
-  on-screen keyboard (to be confirmed by kit v1); the root-action password uses Home's own keyboard (§12).
+  on-screen keyboard (to be confirmed by kit v1); the root-action password uses Home's own on-screen keyboard
+  (§12): every printable ASCII character in a US layout with Shift, Space and Delete, used with the gamepad or
+  touch; no other text input or paste reaches the field, and while the prompt is shown Home logs no focus moves.
   Plugin panels and modals always carry the plugin's name bar (Phase D).
 - Rendering: GL with a required software fallback; no dependency on gamescope's WSI layer. Sizes and scale
   follow the gamescope root window in overlay mode (Deck 1280×800, OXP3 1920×1200) and the window in Home.
@@ -3180,9 +3187,10 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   frame no plugin tree can draw, with focus on "Don't allow" and input ignored for 1 s (§4): the plugin's name and
   id, then the §4.1 lines `source.local` (for a local package), `approval.admin` (the action's title and the type's
   description with its values, wrapped and never cut), `approval.password` over the password field and, on a device
-  with more than one user account, `approval.everyone`, a choice left off by default. The password is typed only
-  on Home's own on-screen keyboard, never Steam's; the field takes no paste and is cleared when the prompt closes,
-  and hostd never logs or keeps it. The prompt carries the SHA-256 hostd will send, and closes as declined if the
+  with more than one user account (`/etc/passwd` lists more than one uid from 1000 to 59999), `approval.everyone`, a
+  choice left off by default. The password is typed only on Home's own on-screen keyboard, never Steam's; the field
+  takes no paste, Home keeps it in a fixed-size buffer of at most 256 characters, zeroed when the prompt closes, and
+  "Allow" cannot be chosen while it is empty; hostd never logs or keeps it. The prompt carries the SHA-256 hostd will send, and closes as declined if the
   installed manifest changes. On "Allow", hostd sends the request again with the password, that SHA-256 (a
   password without one → `EINVAL`) and the `everyone` choice. The helper approves only for the uid of logind
   seat0's active local session, which must be the uid on the socket and in the `wheel` group (`sudo` where that is
@@ -3192,7 +3200,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   required pam_unix.so`, nothing else), and only then stores the approval and runs the action. A user without a
   password cannot approve, and PAM refuses them as it refuses a wrong password, so the prompt always shows
   `approval.no-password` under the field. "Don't allow" answers `actions.run` with `EPERM`, and so do later runs of
-  that action, without a prompt, until the user approves it on the plugin's page in Home. An approval covers that
+  that action, without a prompt, until its approvals are forgotten (`actions.forget`, Revoke on the plugin's page in
+  Home) or hostd restarts; a wrong password answers that run with the helper's `EPERM`, and the next run asks again. An approval covers that
   action at any time, also when another program running as a user it covers asks for it (§4 says so at consent).
   An approval does not expire: Home lists approvals with a one-press revoke, and uninstalling a plugin removes them.
 - **Stored**: `/var/lib/bathysphere-helper/approvals.json` (root, 0600), written only by the helper, atomically:
@@ -3325,9 +3334,13 @@ Served from phase 3's step C1: hostd admits `backend`, `programs` and `upstream`
 and runs Python backends beside their runtimes (§5.5: start order, `ready`, the stop and `uninstall`, a crash of
 either as one crash, the 10 s quota check and its suspension, stderr at `warn`, part lines sent on at the runtime's
 pace, `ENOTSUP` and health's reason where a backend cannot run); `update.check` counts `backend` and `programs`
-(§8.2); `bathys-plugin build` copies a backend's files (§5.6). A package with `actions`, `steamWrites` or
-`contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run, and the catalog
-offers no version whose target shows `actions`. Not served yet: §5.5's import offer; the check of `<name>` at
+(§8.2); `bathys-plugin build` copies a backend's files (§5.6). Served from step C2: hostd admits `actions` on every
+path with their §4.1 lines and serves `actions.run`, Home's approval prompt and `actions.list`/`actions.forget`
+through the helper, forgetting a plugin's approvals on uninstall, a source switch without `keepData` and a
+revocation (§12); a backend's `init` carries its actions' command lines (§5.5); tools/review checks each action
+against the types; the catalog offers versions with `actions`, and `update.check` counts them (§8.2). A package with
+`steamWrites` or `contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
+Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
 it leaves out, §5.6), `bin/` programs and C extensions (it still refuses compiled files, §3.1); and each consent
