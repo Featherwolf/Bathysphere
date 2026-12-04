@@ -31,10 +31,17 @@ def refuse(method, params):
 
 
 class Bridge:
-    def __init__(self, tmp, plugin, api_version=1, programs=(), actions=None, broker=refuse, env=None):
+    """files: the plugin holds files.plugin, so net.fetch takes saveTo; its files/ is self.files, which the bridge
+    reads as /app/files beside /app/decky (tmp/app here, its decky a link to the bridge's directory)."""
+
+    def __init__(self, tmp, plugin, api_version=1, programs=(), actions=None, broker=refuse, env=None, files=False):
         self.dirs = {k: str(tmp / k) for k in ("settings", "runtime", "logs")}
         for d in self.dirs.values():
             os.makedirs(d, exist_ok=True)
+        self.files = files and str(tmp / "app" / "files")
+        os.makedirs(tmp / "app" / "files", exist_ok=True)
+        if not os.path.exists(tmp / "app" / "decky"):
+            os.symlink(os.path.dirname(BRIDGE), tmp / "app" / "decky")
         self.env = {
             "HOME": "/home/deck", "USER": "deck", "DECKY_USER": "deck", "DECKY_USER_HOME": "/home/deck",
             "DECKY_HOME": "/home/deck/homebrew", "DECKY_PLUGIN_DIR": os.path.join(HERE, "plugins", plugin),
@@ -48,7 +55,8 @@ class Bridge:
             init["api_version"] = api_version
         self.broker, self.calls, self.msgs, self.lines, self.stderr, self.id = broker, [], [], [], [], 0
         self.cond = threading.Condition()
-        self.proc = subprocess.Popen([sys.executable, "-I", "-S", "-B", "-X", "utf8", BRIDGE], env={},
+        bridge = str(tmp / "app" / "decky" / "bridge.py")
+        self.proc = subprocess.Popen([sys.executable, "-I", "-S", "-B", "-X", "utf8", bridge], env={},
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=lambda: self.stderr.extend(self.proc.stderr), daemon=True).start()
@@ -77,10 +85,30 @@ class Bridge:
 
     def _answer(self, msg):
         try:
-            v = self.broker(msg["m"], msg["p"])
+            v = self._hostd(msg["m"], msg["p"])
         except Refused as e:
             return self.send({"t": "result", "id": msg["id"], "ok": False, "e": {"code": e.args[0], "message": e.args[1]}})
         self.send({"t": "result", "id": msg["id"], "ok": True, "v": v})
+
+    def _hostd(self, method, p):
+        """What hostd adds to the stub's net.fetch (§5.4): the inline rule, saveTo (EPERM before anything is sent,
+        without files.plugin) and fs.delete in files/, once the stub has taken it (it may refuse it, as ERATE)."""
+        if method == "fs.delete" and self.files:
+            return self.broker(method, p) or os.remove(os.path.join(self.files, p["path"])) or {}
+        if method != "net.fetch":
+            return self.broker(method, p)
+        if "saveTo" in p and not self.files:
+            raise Refused("EPERM", "`saveTo` needs permission `files.plugin`")
+        v = self.broker(method, {k: x for k, x in p.items() if k != "saveTo"})
+        if "saveTo" not in p:
+            if len(json.dumps(v["body"])) - 2 > INLINE:
+                raise Refused("EQUOTA", "the response body is over the 768 KiB inline limit; use saveTo")
+            return v
+        body = base64.b64decode(v["body"]) if v["bodyEncoding"] == "base64" else v["body"].encode()
+        os.makedirs(os.path.dirname(path := os.path.join(self.files, p["saveTo"])), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(body)
+        return {**v, "body": "", "bodyEncoding": "utf8", "saved": {"path": p["saveTo"], "size": len(body)}}
 
     def expect(self, pred, timeout=10):
         with self.cond:

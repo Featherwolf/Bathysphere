@@ -6,7 +6,8 @@
 //! probe targets) to a pipe that becomes the exec's fd 3. The token never appears in argv or the
 //! environment, and the report must echo it, so a report cannot come from another run. Plugin
 //! launches ([`crate::spawn`]) never carry these arguments, and the exec refuses `--selftest`
-//! without a token (exit 64).
+//! without a token (exit 64). [`crate::native::run_backend_selftest`] runs `escape` in a native
+//! sandbox launched like a backend.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -221,6 +222,17 @@ pub fn run_selftest(
     opts: &SpawnOptions,
     timeout: Duration,
 ) -> Result<SelftestOutcome, SpawnError> {
+    run_with(params, timeout, |payload| {
+        launch(spec, opts, Some(SelftestLaunch { mode: test.arg(), payload: payload.to_vec() }))
+    })
+}
+
+/// Run a selftest whose sandbox `start` launches with the token payload, and collect its report.
+pub(crate) fn run_with(
+    params: &SelftestParams,
+    timeout: Duration,
+    start: impl FnOnce(&[u8]) -> Result<crate::launch::SandboxChild, SpawnError>,
+) -> Result<SelftestOutcome, SpawnError> {
     let token = crate::sys::random_hex(32)?;
     let payload = SelftestPayload {
         token: token.clone(),
@@ -231,8 +243,7 @@ pub fn run_selftest(
         unix_socket: params.unix_socket.clone(),
         signal_pid: Some(params.signal_pid),
     };
-    let payload = serde_json::to_vec(&payload).expect("payload serializes");
-    let child = launch(spec, opts, Some(SelftestLaunch { mode: test.arg(), payload }))?;
+    let child = start(&serde_json::to_vec(&payload).expect("payload serializes"))?;
     let (stdin, mut stdout, mut stderr, mut process, report) = child.split();
     drop(stdin);
     let err_reader = std::thread::spawn(move || {

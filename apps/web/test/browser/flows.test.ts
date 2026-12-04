@@ -242,8 +242,15 @@ describe("consent stays on the handheld", () => {
       }
       await o.page.locator("summary", { hasText: "What the prompt on your handheld asks" }).click();
       const summary = await o.page.getByTestId("consent-summary").innerText();
-      assert.match(summary, /api\.weather\.example/);
-      assert.match(summary, /Runs in the background whenever Game Mode starts/);
+      assert.match(summary, /Connect to these servers: api\.weather\.example/);
+      assert.match(summary, /Run in the background whenever Game Mode starts/);
+      // Each line links to its section of the consent FAQ (§4.1), in a tab of its own.
+      const lines = o.page.getByTestId("consent-summary").locator("li");
+      assert.equal(await lines.locator("a").count(), await lines.count());
+      const faq = lines.locator('a[href$="#background"]');
+      assert.equal(await faq.getAttribute("href"), "https://github.com/Featherwolf/bathysphere/blob/main/docs/consent-faq.md#background");
+      assert.equal(await faq.getAttribute("target"), "_blank");
+      assert.equal(await faq.getAttribute("rel"), "noopener noreferrer");
       await shot(o.page, "consent-waiting-phone");
 
       // A forged consent.request push (hostd never sends one to a web client) changes nothing.
@@ -288,6 +295,31 @@ describe("consent stays on the handheld", () => {
       assert.deepEqual(o.errors, []);
     } finally {
       await o.close();
+    }
+  });
+
+  test("a line the page's catalogue lacks is left out", async () => {
+    // Ids outside bathys-proto's catalogue break its rules on purpose, so this fake keeps no transcript.
+    const g = fake({ transcriptFile: undefined });
+    await g.start();
+    const gi = g as unknown as { handle: (c: unknown, op: string, p: unknown) => Promise<{ lines?: unknown[] }> };
+    const orig = gi.handle.bind(g);
+    gi.handle = async (c, op, p) => {
+      const v = await orig(c, op, p);
+      if (op === "install.start") v.lines!.unshift({ id: "nope", values: {} }, { id: "toString", values: {} });
+      return v;
+    };
+    const o = await open(g.url + `#/store/${fx.WEATHER}`, { viewport: PHONE, mobile: true });
+    try {
+      await connected(o.page);
+      await o.page.getByTestId("install").click();
+      await o.page.locator("summary", { hasText: "What the prompt on your handheld asks" }).click();
+      const first = o.page.getByTestId("consent-summary").locator("li").first();
+      assert.match(await first.innerText(), /^Weather can:/);
+      assert.deepEqual(o.errors, []);
+    } finally {
+      await o.close();
+      await g.stop();
     }
   });
 

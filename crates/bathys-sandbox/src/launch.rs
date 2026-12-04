@@ -96,6 +96,8 @@ pub struct CgroupLimits {
     pub cpu_weight: u32,
     /// `IOWeight=<n>`.
     pub io_weight: u32,
+    /// `TasksMax=<n>` (a Python backend's scope).
+    pub tasks_max: Option<u32>,
 }
 
 impl CgroupLimits {
@@ -109,6 +111,17 @@ impl CgroupLimits {
             cpu_quota_percent: 50,
             cpu_weight: 20,
             io_weight: 20,
+            tasks_max: None,
+        }
+    }
+
+    /// A Python backend's scope (§5.1 native mode): `MemoryMax=512M` (its `/tmp` included),
+    /// `TasksMax=64`, otherwise a plugin's.
+    pub const fn backend() -> CgroupLimits {
+        CgroupLimits {
+            memory_max_mb: crate::native::BACKEND_MEMORY_MAX_MB,
+            tasks_max: Some(crate::native::BACKEND_TASKS_MAX),
+            ..CgroupLimits::for_memory_limit(0)
         }
     }
 
@@ -116,13 +129,15 @@ impl CgroupLimits {
     /// "CPUWeight=20", "IOWeight=20"]`.
     pub fn properties(&self) -> Vec<String> {
         let swap = if self.memory_swap_max_mb == 0 { "0".to_owned() } else { format!("{}M", self.memory_swap_max_mb) };
-        vec![
+        let mut v = vec![
             format!("MemoryMax={}M", self.memory_max_mb),
             format!("MemorySwapMax={swap}"),
             format!("CPUQuota={}%", self.cpu_quota_percent),
             format!("CPUWeight={}", self.cpu_weight),
             format!("IOWeight={}", self.io_weight),
-        ]
+        ];
+        v.extend(self.tasks_max.map(|n| format!("TasksMax={n}")));
+        v
     }
 }
 
@@ -366,6 +381,9 @@ pub enum SpawnError {
     /// A selftest result was missing, malformed or carried the wrong token.
     #[error("selftest failed: {0}")]
     Selftest(String),
+    /// A backend's Decky folders are over their quota (§5.5): it is not started.
+    #[error("over the quota: {0}")]
+    OverQuota(String),
     /// I/O error while launching.
     #[error("sandbox launch I/O error: {0}")]
     Io(#[from] io::Error),
@@ -381,7 +399,7 @@ pub struct SandboxChild {
     pub stdout: ChildStdout,
     /// Diagnostics after the isolation line (`BATHYS-TRAP`, `BATHYS-CRASH`, runtime text).
     pub stderr: ChildStderr,
-    child: SandboxProcess,
+    pub(crate) child: SandboxProcess,
     /// The isolation this sandbox runs with.
     pub report: IsolationReport,
 }
@@ -420,9 +438,9 @@ impl SandboxChild {
 /// The process half of a [`SandboxChild`]. Dropping it kills and reaps the sandbox.
 #[derive(Debug)]
 pub struct SandboxProcess {
-    child: Child,
-    bwrap: bool,
-    status: Option<ExitStatus>,
+    pub(crate) child: Child,
+    pub(crate) bwrap: bool,
+    pub(crate) status: Option<ExitStatus>,
 }
 
 impl SandboxProcess {
@@ -585,39 +603,35 @@ pub fn command_line(spec: &SandboxSpec, plan: &LaunchPlan) -> Vec<OsString> {
     v
 }
 
-/// bwrap 0.8+ has `--disable-userns`. Cached per binary.
-fn bwrap_has_disable_userns(bwrap: &Path) -> bool {
-    static CACHE: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
-    if let Some((_, v)) = CACHE.lock().expect("bwrap cache").iter().find(|(p, _)| p == bwrap) {
-        return *v;
+/// Does this bwrap know `flag` (`--disable-userns` since 0.8, `--size`)? Read from its `--help`,
+/// cached per binary.
+pub(crate) fn bwrap_has(bwrap: &Path, flag: &str) -> bool {
+    static CACHE: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+    if let Some((_, help)) = CACHE.lock().expect("bwrap cache").iter().find(|(p, _)| p == bwrap) {
+        return help.split_whitespace().any(|w| w == flag);
     }
-    let v = Command::new(bwrap)
-        .arg("--version")
+    let help = Command::new(bwrap)
+        .arg("--help")
         .env_clear()
         .stdin(Stdio::null())
         .output()
-        .ok()
-        .and_then(|o| {
-            let s = String::from_utf8_lossy(&o.stdout).into_owned();
-            let ver = s.split_whitespace().nth(1)?.to_owned();
-            let mut it = ver.split('.').map(|p| p.parse::<u32>().ok());
-            Some((it.next()??, it.next()??))
-        })
-        .is_some_and(|(maj, min)| (maj, min) >= (0, 8));
-    CACHE.lock().expect("bwrap cache").push((bwrap.to_path_buf(), v));
-    v
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let has = help.split_whitespace().any(|w| w == flag);
+    CACHE.lock().expect("bwrap cache").push((bwrap.to_path_buf(), help));
+    has
 }
 
 static UNIT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn unit_name() -> String {
+pub(crate) fn unit_name() -> String {
     let n = UNIT_SEQ.fetch_add(1, Ordering::Relaxed);
     let r = sys::random_hex(3).unwrap_or_else(|_| "000000".into());
     format!("bathys-sandbox-{}-{n}-{r}.scope", std::process::id())
 }
 
 /// Outcome of one attempt.
-enum Attempt {
+pub(crate) enum Attempt {
     Started(Child, IsolationLine),
     /// Ended (or never started) without an isolation line: maybe the scope wrapper refused.
     NoStart {
@@ -627,7 +641,7 @@ enum Attempt {
 }
 
 /// A pipe holding `payload`, write end closed (the payload must fit in the pipe buffer).
-fn payload_pipe(payload: &[u8]) -> io::Result<OwnedFd> {
+pub(crate) fn payload_pipe(payload: &[u8]) -> io::Result<OwnedFd> {
     use std::os::fd::FromRawFd;
     if payload.len() > 16 * 1024 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "selftest payload too large"));
@@ -662,14 +676,19 @@ fn cloexec_from_3() -> io::Result<()> {
     Ok(())
 }
 
-fn attempt(
+/// Start `argv` with `env` and wait for its isolation line. `payload`: a selftest token, on fd 3.
+/// `keep`: descriptors the launch passes on by number (native mode's binds); every other one from
+/// 3 up is closed on exec.
+pub(crate) fn attempt(
     argv: &[OsString],
     env: &[(OsString, OsString)],
     payload: Option<&[u8]>,
     timeout: Duration,
     new_session: bool,
+    keep: &[RawFd],
 ) -> Result<Attempt, SpawnError> {
     let token = payload.map(payload_pipe).transpose()?;
+    let keep = keep.to_vec();
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .env_clear()
@@ -684,6 +703,9 @@ fn attempt(
     unsafe {
         cmd.pre_exec(move || {
             cloexec_from_3()?;
+            for &fd in &keep {
+                sys::clear_cloexec(fd)?;
+            }
             if let Some(raw) = raw_token {
                 if raw == TOKEN_FD {
                     sys::clear_cloexec(TOKEN_FD)?;
@@ -761,7 +783,7 @@ fn attempt(
     }
 }
 
-fn kill_reap(child: &mut Child) {
+pub(crate) fn kill_reap(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -807,7 +829,7 @@ pub(crate) fn launch(
                 None => probe::find_in_path("bwrap")
                     .ok_or_else(|| SpawnError::FailClosed("bwrap not found in PATH".into()))?,
             };
-            plan.bwrap_disable_userns = bwrap_has_disable_userns(&bwrap);
+            plan.bwrap_disable_userns = bwrap_has(&bwrap, "--disable-userns");
             plan.bwrap = Some(bwrap);
             plan.libs = crate::elf::needed_binds(&spec.exec).map_err(SpawnError::InvalidSpec)?;
         }
@@ -827,7 +849,7 @@ pub(crate) fn launch(
         Ok(prefix) => {
             let mut argv = prefix;
             argv.extend(inner.iter().cloned());
-            match attempt(&argv, &opts.scope.env(), token, opts.start_timeout, new_session)? {
+            match attempt(&argv, &opts.scope.env(), token, opts.start_timeout, new_session, &[])? {
                 Attempt::Started(c, l) => started = Some((c, l)),
                 Attempt::NoStart { status, stderr } => {
                     let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
@@ -841,7 +863,7 @@ pub(crate) fn launch(
     }
     let (child, line) = match started {
         Some(s) => s,
-        None => match attempt(&inner, &[], token, opts.start_timeout, new_session)? {
+        None => match attempt(&inner, &[], token, opts.start_timeout, new_session, &[])? {
             Attempt::Started(c, l) => {
                 if let Some((why, _)) = &scope_failure {
                     opts.scope.refused(why);
@@ -897,6 +919,18 @@ mod tests {
 
     fn strs(v: &[OsString]) -> Vec<&str> {
         v.iter().map(|s| s.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn bwrap_flags_come_from_its_help() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let fake = d.path().join("bwrap");
+        std::fs::write(&fake, "#!/bin/sh\necho '    --disable-userns   Disable'\necho '    --size BYTES   Set size'\n")
+            .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(bwrap_has(&fake, "--disable-userns") && bwrap_has(&fake, "--size"));
+        assert!(!bwrap_has(&fake, "--disable") && !bwrap_has(&d.path().join("missing"), "--size"));
     }
 
     #[test]

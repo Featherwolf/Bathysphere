@@ -492,7 +492,7 @@ fn the_cli_consent_prompt_on_a_terminal() {
     let (code, out) = w.on_pty(&["install", "--file", pkg], &[("Type \"allow\"", "allow\n")]);
     assert_eq!(code, 0, "{out}\n--- hostd ---\n{}", w.log());
     assert!(out.contains("Allowed. hostd is installing E2E Hello 1.0.0"), "{out}");
-    assert!(out.contains(&format!("SHA-256:     {sha}")), "{out}");
+    assert!(out.contains(&format!("From a file, not from the catalog. Fingerprint: {sha}  (#source.local)")), "{out}");
     assert_eq!(w.plugins().len(), 1);
     assert_eq!(w.bathys(&["plugins", "uninstall", ID]).code, 0);
 
