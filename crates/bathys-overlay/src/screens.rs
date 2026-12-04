@@ -356,6 +356,8 @@ impl App {
     pub(crate) fn open_plugin(&mut self, id: &PluginId) {
         self.req("plugin.settings.get", json!({ "id": id }), Pending::PluginSettings(id.clone()));
         self.req("plugin.logs", json!({ "id": id, "lines": 50 }), Pending::Logs(id.clone()));
+        // Without the helper this is ENOTSUP, and the page shows no approvals (§12).
+        self.req("actions.list", json!({ "plugin": id }), Pending::Approvals(id.clone()));
         self.push(Screen::Plugin(id.clone()));
     }
 
@@ -773,6 +775,24 @@ impl App {
             .collect()
     }
 
+    /// A one-press revoke of approvals (`actions.forget`, §12); the list is read again after.
+    fn forget_button(&mut self, ui: &mut Ui, n: &str, label: &str, params: Value) {
+        let hit = widgets::button(
+            ui,
+            &mut self.focus,
+            &k(format!("forget:{n}")),
+            label,
+            Some("trash"),
+            Variant::Danger,
+            true,
+            Legend::a(label),
+            false,
+        );
+        if hit.activated {
+            self.act("actions.forget", params, "Revoking", Refresh::Approvals);
+        }
+    }
+
     fn about_tab(&mut self, ui: &mut Ui, p: &PluginEntry) {
         let m = self.manifests.get(&p.id).and_then(|m| m.clone());
         if let Some(m) = &m {
@@ -842,6 +862,29 @@ impl App {
                 );
                 widgets::label(ui, perm.description(), theme::body(), color::TEXT);
             });
+        }
+        let approvals = self.approvals.get(&p.id).cloned().unwrap_or_default();
+        if !approvals.is_empty() {
+            h2(ui, "Admin actions you approved");
+            self.forget_button(ui, p.id.as_str(), "Revoke all", json!({ "plugin": p.id }));
+        }
+        for a in &approvals {
+            widgets::readable(ui, &mut self.focus, &k(format!("approval:{}:{}", p.id, a.action)), |ui| {
+                widgets::label(ui, &widgets::untrusted(&a.title), theme::strong(), color::TEXT);
+                widgets::label(ui, &widgets::untrusted(&a.description), theme::body(), color::TEXT);
+                let who = if a.everyone { "for everyone on this device" } else { "for you" };
+                muted(ui, &format!("Approved {} {who}", ago(a.approved_at)));
+                for r in &a.runs {
+                    let code = r.code.map(|c| format!(", exit code {c}")).unwrap_or_default();
+                    muted(ui, &format!("{}: {}{code}", ago(r.at), widgets::plain(&r.outcome)));
+                }
+            });
+            self.forget_button(
+                ui,
+                &format!("{}:{}", p.id, a.action),
+                "Revoke",
+                json!({ "plugin": p.id, "action": a.action }),
+            );
         }
         h2(ui, "Manage");
         ui.horizontal_wrapped(|ui| {

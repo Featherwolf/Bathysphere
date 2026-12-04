@@ -118,6 +118,7 @@ impl App {
             || dialog_open
             || self.popup.is_some()
             || self.viewer.is_some()
+            || !self.prompts.is_empty()
             || !self.consents.is_empty();
         if !any {
             return;
@@ -147,6 +148,10 @@ impl App {
             if self.viewer.is_some() {
                 self.focus.set_layer(layer::VIEWER);
                 self.viewer_layer(ui);
+            }
+            if !self.prompts.is_empty() {
+                self.focus.set_layer(layer::APPROVAL);
+                self.prompt_layer(ui);
             }
             if !self.consents.is_empty() {
                 self.focus.set_layer(layer::CONSENT);
@@ -954,6 +959,90 @@ impl App {
         }
     }
 
+    /// The approval prompt (§12): a full-screen host frame over everything but consent prompts,
+    /// with the password typed on [`keyboard`] only.
+    fn prompt_layer(&mut self, ui: &mut Ui) {
+        let Some(p) = self.prompts.first_mut() else { return };
+        let (d, waiting) = (p.d.clone(), self.now - p.opened < INPUT_DELAY);
+        let id = d.dialog_id.clone();
+        let deny = k(format!("act:{id}:deny"));
+        self.focus.prefer(deny.clone());
+        ui.painter().rect_filled(ui.ctx().screen_rect(), 0.0, color::BG);
+        let lines = d.prompt.unwrap_or_default();
+        let u = widgets::untrusted;
+        let focus = &mut self.focus;
+        let mut answer = None;
+        overlay(ui, "approval", 1.0, 1.0, |ui, part| {
+            if part == Part::Footer {
+                let b = |ui: &mut Ui, focus: &mut _, key: &FocusKey, label: &str, on: bool| {
+                    widgets::button(ui, focus, key, label, None, Variant::Secondary, on, Legend::a(label), false)
+                        .activated
+                };
+                if b(ui, focus, &deny, "Don't allow", true) {
+                    answer = Some(false);
+                }
+                if b(ui, focus, &k(format!("act:{id}:allow")), "Allow", !p.password.is_empty()) {
+                    answer = Some(true);
+                }
+                if waiting {
+                    widgets::label(ui, "Read this first…", theme::small(), color::MUTED);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                return;
+            }
+            widgets::label(ui, &d.title, theme::title(), color::TEXT);
+            widgets::label(ui, &format!("“{}” · {}", u(&d.plugin_name), d.plugin), theme::body(), color::MUTED);
+            for (i, l) in lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| !matches!(l.id.as_str(), "approval.everyone" | "approval.no-password"))
+            {
+                let text = l.text(u);
+                widgets::readable(ui, focus, &k(format!("act:{id}:line{i}")), |ui| match l.id.as_str() {
+                    "source.local" => widgets::banner(ui, &text, color::WARN),
+                    _ => bullet(ui, &text),
+                });
+            }
+            let dots = "•".repeat(p.password.chars().count());
+            egui::Frame::new()
+                .fill(color::extreme())
+                .corner_radius(CornerRadius::same(size::RADIUS))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    widgets::label(
+                        ui,
+                        if dots.is_empty() { "Type it with the keys below" } else { &dots },
+                        theme::body(),
+                        color::TEXT,
+                    );
+                });
+            let no_pw = bathys_proto::consent::entry("approval.no-password").map_or("", |e| e.line.as_str());
+            widgets::label(ui, no_pw, theme::small(), color::MUTED);
+            if let Some(l) = lines.iter().find(|l| l.id == "approval.everyone") {
+                let legend = Legend::a(if p.everyone { "Only me" } else { "Everyone" });
+                if widgets::toggle_row(
+                    ui,
+                    focus,
+                    &k(format!("act:{id}:everyone")),
+                    &l.text(u),
+                    None,
+                    p.everyone,
+                    true,
+                    legend,
+                )
+                .activated
+                {
+                    p.everyone = !p.everyone;
+                }
+            }
+            keyboard(ui, focus, &id, p);
+        });
+        if let Some(a) = answer.filter(|_| !waiting) {
+            self.answer_prompt(a);
+        }
+    }
+
     fn toast_layer(&mut self, ctx: &egui::Context) {
         if self.toasts.is_empty() {
             return;
@@ -1033,6 +1122,51 @@ pub fn field_words(f: bathys_proto::manifest::ConsentField) -> &'static str {
         F::SteamWrites => "changes in Steam",
         F::Routes => "pages in Steam",
     }
+}
+
+/// Home's own on-screen keyboard for the approval password (§12; never Steam's): every printable
+/// ASCII character, US layout, with a sticky Shift.
+fn keyboard(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, p: &mut crate::app::ActionPrompt) {
+    const KEYS: [[&str; 4]; 2] = [
+        ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'\\", "zxcvbnm,./`"],
+        ["!@#$%^&*()_+", "QWERTYUIOP{}", "ASDFGHJKL:\"|", "ZXCVBNM<>?~"],
+    ];
+    let gap = ui.spacing().item_spacing.x;
+    let w = ((ui.available_width() + gap) / 12.0 - gap).min(90.0);
+    let mut key = |ui: &mut Ui, n: String, label: &str, w: f32| {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, size::CONTROL), Sense::click());
+        let h = widgets::hit(ui, focus, &k(format!("act:{id}:{n}")), rect, &resp, Legend::a("Type"), false);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(size::RADIUS),
+            if h.hovered { color::SURFACE_HI } else { color::SURFACE },
+        );
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, theme::body(), color::TEXT);
+        if h.focused {
+            widgets::ring(ui.painter(), rect);
+        }
+        h.activated
+    };
+    for (r, row) in KEYS[usize::from(p.shift)].iter().enumerate() {
+        ui.horizontal(|ui| {
+            for (i, c) in row.chars().enumerate() {
+                if key(ui, format!("k{r}:{i}"), &c.to_string(), w) && p.password.len() < crate::app::MAX_PASSWORD {
+                    p.password.push(c);
+                }
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        if key(ui, "shift".into(), if p.shift { "SHIFT" } else { "Shift" }, w * 2.0 + gap) {
+            p.shift = !p.shift;
+        }
+        if key(ui, "space".into(), "Space", w * 6.0 + gap * 5.0) && p.password.len() < crate::app::MAX_PASSWORD {
+            p.password.push(' ');
+        }
+        if key(ui, "back".into(), "Delete", w * 2.0 + gap) {
+            p.password.pop();
+        }
+    });
 }
 
 fn consent_body(ui: &mut Ui, focus: &mut crate::focus::FocusEngine, id: &str, r: &ConsentRequest, icon: Option<&Img>) {
