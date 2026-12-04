@@ -307,6 +307,7 @@ dependencies = [
 name = "bathys-helper"
 version = "0.1.0"
 dependencies = [
+ "bathys-helper",
  "hex",
  "libc",
  "regex",
