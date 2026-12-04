@@ -35,7 +35,8 @@ use crate::window::OverlayWindow;
 
 /// How long consent prompts and confirms ignore input after they appear (§4).
 pub const INPUT_DELAY: f64 = 1.0;
-/// The approval password's length limit: its buffer never grows, so no copy is left behind.
+/// The approval password's length limit: the field's buffer never grows (no stale copies) and
+/// is zeroed when the prompt goes. The `dialog.answer` request sent to hostd is not.
 pub const MAX_PASSWORD: usize = 256;
 /// How long the host's own toasts stay (plugin toasts stay for their `durationMs`).
 pub const TOAST_SECS: f64 = 5.0;
@@ -1440,6 +1441,12 @@ impl App {
         false
     }
 
+    /// Is an approval prompt up, or was one drawn last frame? Keys and focus moves on its
+    /// keyboard would spell the password: they are never logged then.
+    fn prompted(&self) -> bool {
+        !self.prompts.is_empty() || self.focus.top_layer() == layer::APPROVAL
+    }
+
     fn collect_keys(&mut self, ctx: &egui::Context) {
         let typing = self.editing.is_some() || ctx.wants_keyboard_input();
         // The Key test screen lists egui's key events until its X11 listener runs.
@@ -1477,8 +1484,11 @@ impl App {
                 true
             });
         });
+        let log = !self.prompted();
         for e in events {
-            tracing::debug!("key {e:?}");
+            if log {
+                tracing::debug!("key {e:?}");
+            }
             self.input.push(e);
         }
         if let Some(rx) = &self.pad {
@@ -1559,7 +1569,19 @@ impl App {
             return;
         }
         self.media.begin_frame();
+        if !self.prompts.is_empty() {
+            // Nothing typed reaches a plugin while the approval prompt is up: its text field
+            // stops taking input, and text, pastes and keys go nowhere but Home's buttons (§12).
+            self.editing = None;
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
         self.collect_keys(ctx);
+        if !self.prompts.is_empty() {
+            ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { .. }))
+            });
+        }
         let now_i = Instant::now();
         let mut actions = self.input.actions(now_i);
         let delayed = self.input_delayed();
@@ -1568,8 +1590,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.focus.block_pointer(delayed);
-        // Focus moves on the approval keyboard would spell the password: never logged.
-        if !actions.is_empty() && self.prompts.is_empty() {
+        if !actions.is_empty() && !self.prompted() {
             tracing::debug!("actions {actions:?} focus {:?}", self.focus.current());
         }
         self.focus_at_frame_start = self.focus.current().cloned();
@@ -1597,7 +1618,7 @@ impl App {
         self.draw(ctx);
         self.apply_tree_actions(ctx);
         self.focus.end_frame();
-        if self.focus.current() != self.focus_at_frame_start.as_ref() && self.prompts.is_empty() {
+        if self.focus.current() != self.focus_at_frame_start.as_ref() && !self.prompted() {
             tracing::debug!("focus -> {}", self.focus.current().map(|k| k.0.as_str()).unwrap_or("-"));
         }
         self.close_unseen();
