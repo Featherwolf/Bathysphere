@@ -16,9 +16,9 @@
 //   presses made before it existed are replayed within 2.5 s (EnhancedGV earlyNav).
 // - Self-tests: exactly one visible anchor within 3 s on a game-page route; appid match; nav-node
 //   capture (the node is an ancestor of the slot and, after mount, has a child inside it);
-//   elementFromPoint at the slot centre hits the slot and the content above it (Play) is not
-//   covered; more than 3 failed reattaches in 30 s pauses the point. A failed test reports
-//   `l3.health {point: "gamePage", ok: false}` and the point unmounts itself.
+//   elementFromPoint at the centre of the slot's visible part hits the slot and the content above
+//   it (Play) is not covered; more than 3 failed reattaches in 30 s pauses the point. A failed
+//   test reports `l3.health {point: "gamePage", ok: false}` and the point unmounts itself.
 import { EarlyNav } from "../earlynav";
 import { ancestors, fiberOf, hostAncestor, rootFiberOf, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
@@ -520,23 +520,31 @@ export class GamePagePoint {
 const key = (m: Mount): string => `${m.plugin}\u0000${m.id}`;
 
 /**
- * The hit test (§7.3): `elementFromPoint` at the slot centre hits the slot, and at the centre of
- * every visible element before it in its parent (the header with Play) does not hit the slot.
- * "later" when the slot is not on screen yet (tested again on the next pass).
+ * The hit test (§7.3): `elementFromPoint` at the centre of the slot's visible part hits the slot,
+ * and at the centre of every visible element before it in its parent (the header with Play) does
+ * not hit the slot. The visible part is the slot's box clipped by the window and by every ancestor
+ * below <body> that clips its overflow, such as the page's scroll container (the overflow of <body>
+ * and <html> applies to the window), so a slot taller than its scroll container is tested where it
+ * shows, scrolled or not. "later" when no part of it is on screen yet (tested again on the next
+ * pass).
  */
 export function slotHitTest(host: HTMLElement): string | null | "later" {
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   if (!win) return "later";
   const r = host.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return "later";
-  const cx = (r.left + r.right) / 2;
-  const cy = (r.top + r.bottom) / 2;
-  if (cx < 0 || cy < 0 || cx >= win.innerWidth || cy >= win.innerHeight) return "later";
-  const hit = doc.elementFromPoint(cx, cy);
+  let [left, top, right, bottom] = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, win.innerWidth), Math.min(r.bottom, win.innerHeight)];
+  for (let a = host.parentElement; a && a !== doc.body; a = a.parentElement) {
+    const s = win.getComputedStyle(a);
+    const c = a.getBoundingClientRect();
+    if (s.overflowX !== "visible") [left, right] = [Math.max(left, c.left), Math.min(right, c.right)];
+    if (s.overflowY !== "visible") [top, bottom] = [Math.max(top, c.top), Math.min(bottom, c.bottom)];
+  }
+  if (right - left < 1 || bottom - top < 1) return "later";
+  const hit = doc.elementFromPoint((left + right) / 2, (top + bottom) / 2);
   if (!hit || !host.contains(hit)) {
     const what = hit ? `${hit.tagName.toLowerCase()}${hit.id ? `#${hit.id}` : ""}` : "nothing";
-    return `elementFromPoint at the slot centre hits ${what}, not the slot`;
+    return `elementFromPoint at the centre of the slot's visible part hits ${what}, not the slot`;
   }
   for (let s = host.previousElementSibling; s; s = s.previousElementSibling) {
     const q = s.getBoundingClientRect();

@@ -48,8 +48,8 @@ for (const f of readdirSync(join(root, "test/browser/fake"))) {
     logLevel: "warning",
   });
 }
-// The in-page probe: shim-l3's resolver pieces on window.__probe, for running them over data in a
-// blank page (the real steamui CSS test).
+// The in-page probe: shim-l3's own pieces on window.__probe, for running them in a page (the
+// resolver over the real steamui CSS in a blank page, the slot's hit test on the fake page).
 await build({
   entryPoints: [join(root, "test/browser/probe.ts")],
   outfile: join(out, "probe.js"),
