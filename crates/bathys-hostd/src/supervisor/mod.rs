@@ -7,6 +7,8 @@
 //! `src/supervisor/`.
 //!
 //! What M1 implements (SPEC §4 "Registry & lifecycle", §5.2, §6):
+//! - with manifest `backend`, its Python backend in a native sandbox beside the runtime
+//!   ([`backend`], §5.5), started first and stopped with it;
 //! - one sandbox per active plugin through [`crate::launcher::RuntimeLauncher`]; `init`
 //!   (manifest, api, locale and `steamLanguage` from [`crate::steam::SteamService::locale`],
 //!   layers from [`crate::ctx::HostCtx::layers_for`], settings from
@@ -47,6 +49,7 @@
 //! native runtime and the real sandbox (`HarnessBuilder::native_runtime`,
 //! `HarnessBuilder::sandbox`) in `tests/supervisor_*.rs`.
 
+pub mod backend;
 pub mod basic;
 pub mod deliver;
 pub mod format;
@@ -86,6 +89,10 @@ pub struct SupervisorConfig {
     pub timing: Timing,
     /// The time zone delivered `date`s are shown in (`None`: the device's, §6.2).
     pub time_zone: Option<jiff::tz::TimeZone>,
+    /// The user Python backends run as (`USER` inside, §5.5) …
+    pub user: String,
+    /// … and their home, which `homeRead` paths are below.
+    pub home: std::path::PathBuf,
 }
 
 /// Lifecycle timing. The defaults are the spec's values; tests shorten them.
@@ -121,6 +128,8 @@ pub struct Timing {
     /// … and is ended once it used more than the scope's `CPUQuota` share over this window
     /// (§5.1, D-NO-CGROUP-CPU).
     pub cpu_window: Duration,
+    /// A backend's Decky folders are summed this often (§5.5: 10 s).
+    pub quota_check: Duration,
 }
 
 impl Default for Timing {
@@ -141,6 +150,7 @@ impl Default for Timing {
             interactive_backoff_wait: Duration::from_secs(5),
             cpu_check: bathys_sandbox::cpu::CPU_CHECK_INTERVAL,
             cpu_window: bathys_sandbox::cpu::CPU_WINDOW,
+            quota_check: Duration::from_secs(10),
         }
     }
 }
@@ -153,17 +163,23 @@ impl SupervisorConfig {
             memory_limit_mb: bathys_sandbox::DEFAULT_MEMORY_LIMIT_MB,
             timing: Timing::default(),
             time_zone: None,
+            // Without either, backends do not start (their spec is refused).
+            user: std::env::var("USER").unwrap_or_default(),
+            home: paths.home.clone().unwrap_or_default(),
         }
     }
 
     /// Tests: refuse every launch until the test chooses a launcher (the harness's
     /// `with_native_runtime` / `with_sandbox`).
-    pub fn fake(_paths: &Paths) -> SupervisorConfig {
+    pub fn fake(paths: &Paths) -> SupervisorConfig {
         SupervisorConfig {
             launcher: Arc::new(RefusingLauncher::new("no runtime launcher configured for this test")),
             memory_limit_mb: bathys_sandbox::DEFAULT_MEMORY_LIMIT_MB,
             timing: Timing::default(),
             time_zone: Some(jiff::tz::TimeZone::UTC),
+            user: "deck".into(),
+            // The fake Steam root's home (`steam::SteamConfig::fake`).
+            home: paths.data_dir.with_file_name("home"),
         }
     }
 }

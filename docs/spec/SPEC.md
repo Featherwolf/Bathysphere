@@ -158,7 +158,7 @@ Rules for all code:
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
 | root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper`, `approvals.json`, `runs.log`), `/run/bathysphere-helper.sock`, `/etc/systemd/system/bathysphere-helper.socket` and `.service`, `/etc/pam.d/bathysphere-helper` (§12) |
-| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4) and `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4); the last four are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
+| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) and `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4); the last four are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
 | media cache | `$XDG_CACHE_HOME/bathysphere/media/<id>/` (default `~/.cache/…`): re-encoded images, at most 100 MiB per plugin, least recently used evicted first, deleted on uninstall |
@@ -576,7 +576,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   is suspended and the user is told. While a restart waits, each open
   instance shows a host card "<name> stopped unexpectedly and restarts in <n> s."; at suspension it shows "<name>
   stopped after repeated crashes and was turned off. Turn it on again on its page in Bathysphere Home." and closes.
-  A runtime protocol violation (§5.2) and no `ready` within 10 s count as a crash; a timed-out invoke does not.
+  A runtime protocol violation (§5.2) and no `ready` within 10 s count as a crash; a timed-out invoke does not. So
+  do a backend's crash, protocol violation and missing `ready` (§5.5), each ending both sandboxes as one crash.
   Manifest events for a starting sandbox wait in a queue of at most 64 (the oldest is dropped).
 - **Broker** (§5.3): every runtime call is checked against granted permissions and declared layers,
   rate-limited (token bucket 50/s, burst 200, per plugin; per-method limits in §5.3), executed, and logged
@@ -937,7 +938,10 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
   `no_new_privs`, every capability dropped, Landlock, then seccomp) and `execve`s the pinned interpreter with an
   empty environment; no wasm runs. A backend starts only with Full isolation, Landlock and its scope; otherwise
   hostd does not start it, and health and Home say what is missing ("Python backends need bubblewrap", "… need
-  Landlock", "no cgroup limits: Python backends off"). Everything above holds except:
+  Landlock", "no cgroup limits: Python backends off"): the plugin runs without its backend, its `backend.call`
+  answers `ENOTSUP` with those words, and health's `isolation.reason` ends with them until a backend starts. So it
+  goes when the interpreter or the bridge is not installed, or the backend's spec is refused (its `<name>`, the
+  user's name or home). Everything above holds except:
   - Launch: lib `bathys_sandbox::spawn_backend(&BackendSpec, &SpawnOptions) -> Result<SandboxChild, SpawnError>`
     (`BackendSpec`: the exec, the interpreter (bathys-proto `Paths::python`, §2), the bridge, the package,
     `<name>`, the plugin's `decky` dir, the user's name and home, and the manifest's `programs`, `homeRead` and
@@ -985,7 +989,8 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     `/proc/self`; write the three dirs, `/tmp` and `/dev/null`; execute only the interpreter, `ld.so` and the
     declared programs; TCP bind and connect (ABI 4), abstract unix sockets and signals outside the domain (ABI 6)
     and truncation outside the writable dirs (ABI 3) denied. On an older ABI those rules are missing, and health
-    names them (`IsolationReport.reason` starts with `Landlock ABI <n> lacks rules for …`).
+    names them (the backend's `IsolationReport.reason` starts with `Landlock ABI <n> lacks rules for …`, and
+    health's `isolation.reason` ends with those words until the next backend starts).
   - seccomp: the wasm allowlist plus the syscalls CPython, its stdlib and declared programs were measured to need
     (`strace -f` over the corpus backends; the list lives in bathys-sandbox with its measurement), including
     `execve` (Landlock decides what runs), `socketpair` only with `AF_UNIX` and `SOCK_STREAM` (flag bits
@@ -1565,8 +1570,9 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `emit`, `migrate_*`), `settings` (`SettingsManager`) and `helpers`; `DECKY_VERSION`, the stand-ins' own constant
   (`v3.3.1`), names the Decky Loader release whose API they follow. The bridge speaks the §5.2 envelope (plus `emit`
   and `part`, below) on private copies of stdin and stdout: plugin code, C code and programs get `/dev/null` as
-  stdin and the backend's stderr as stdout, whose lines hostd adds to the plugin's log under §5.2's limits;
-  `print()` goes to the stand-in's `plugin.log`.
+  stdin and the backend's stderr as stdout, whose lines hostd adds to the plugin's log at level `warn` under §5.2's
+  limits (the 50 lines per second are the plugin's, frontend and backend together); `print()` goes to the stand-in's
+  `plugin.log`.
 - **Files**: the backend sees Decky's layout, which many backends hard-code. `<name>` is the `name` in the
   package's `plugin.json` (kept in a fork), else the manifest `name`; it must be one path segment (no `/`, not
   `.` or `..`, no control characters, at most 255 bytes), else the package is refused at pack and install:
@@ -1582,9 +1588,10 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `HOME` and `DECKY_USER_HOME` are `/home/<user>`, `DECKY_HOME` `~/homebrew`, `USER` and `DECKY_USER` the user's
   name. The three dirs share a quota of 50 MiB and 16,384 entries: the exec sets `RLIMIT_FSIZE` to the space left at
   start, and hostd sums them with `lstat`, never following a symlink, at start (`spawn_backend` refuses a backend
-  over the quota with `SpawnError::OverQuota`), at the first write inotify reports and every 10 s. Over the quota
-  hostd stops the backend and keeps the plugin suspended, without restarts, until the user frees space or resets
-  the plugin's data in Home.
+  over the quota with `SpawnError::OverQuota`) and every 10 s; a sum that fails twice in a row counts as over the
+  quota (fail closed). Over the quota hostd stops the backend and suspends the plugin, without restarts ("<name>
+  stopped because its files take more than 50 MiB and was turned off …", as a crash suspension says it, §4), until
+  the user turns it on again in Home; a start still over the quota suspends it again.
 - **Import**: when `~/homebrew/settings/<name>` or `~/homebrew/data/<name>` exists at a fork's first start, Home
   offers once to import them (§4.1 `import.decky`; for a local package `fork.local` comes first, since nobody checked
   which Decky plugin it is). After the user confirms,
@@ -1600,11 +1607,16 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `api_version` (`plugin.json`'s, left out when it has none), `backend` and `programs` (the manifest's) and `actions`
   (each declared action's id mapped to its command line, §12). The bridge imports the
   plugin, awaits `_migration`, sends `ready` (within 10 s, else a crash), then runs `_main` as a task while it
-  serves calls; `decky.call` invokes that arrive before `ready` wait for it, in order. `api_version` 1 or more gets
+  serves calls; `decky.call` invokes that arrive before `ready` wait for it, in order. hostd starts the backend
+  first and the runtime beside it, sends a `backend.call` on at once (also one the runtime makes while it starts),
+  and sends `activate` once both are ready; a declared `homeRead` or `systemRead` path is bound only while its
+  permission is granted. `api_version` 1 or more gets
   an instance of `Plugin`; 0 or none the class itself as `self`. A lifecycle method that raises or times out is
   logged to `plugin.log`, and the lifecycle goes on. `shutdown` (or end of input) runs `_unload` (2 s), and
-  `{"t":"shutdown","uninstall":true}` then `_uninstall` (2 s); the bridge then exits 0. A crash of either process
-  restarts it under §4's backoff and counts towards the plugin's suspension.
+  `{"t":"shutdown","uninstall":true}` then `_uninstall` (2 s); the bridge then exits 0. hostd stops the backend once
+  its runtime is gone, with `uninstall` when the plugin is uninstalled while it runs (a stopped one is not started
+  for it), and kills one that has not exited 2 s after those hooks' time. A crash of either process, or a missing
+  `ready`, ends both and is one crash of the plugin (§4): they restart together under the backoff.
 - **Calls**: the frontend's broker method `backend.call {method, args?} | {method, kwargs} -> any` (`args` for
   `callable`, `kwargs` for `callPluginMethod`, §5.6) reaches the backend as the invoke `decky.call` with the same
   params. `method` is looked up on the `Plugin` instance (or class) and may be async; anything not callable answers
@@ -1614,15 +1626,23 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   sender writes `{"t":"part","id","data"}` lines of at most 768 KiB whose `data`, joined in order, is the value's
   compact JSON text, then the reply (or result) with `"v":null`, and the receiver parses the joined text as `v`; a
   larger reply fails with `EQUOTA`. A `part` whose id names no pending call or invoke is a protocol violation, and
-  the joined text keeps §5.2's nesting rule for the line it completes (else that reply fails with `EINVAL`).
+  the joined text keeps §5.2's nesting rule for the line it completes (else that reply fails with `EINVAL`). hostd
+  holds at most 16 MiB of one backend's parts at a time (a part past that fails its reply with `EQUOTA`), does not
+  parse the joined text but sends it on in parts of its own (the runtime parses it), a value over the inline rule
+  from a `reply` line too, and writes a reply's lines at the pace the runtime reads them (each once at most 4 MiB of
+  hostd's lines wait for it; with 8 MiB waiting, a runtime counts as not reading and is killed, a crash), so a
+  backend whose replies come faster waits on its output. A `reply` whose invoke is not
+  pending is dropped and counted (`lateReplies`). A `backend.call` the backend can no longer answer fails with
+  `ETIMEDOUT` when the plugin was stopped (§4), else with `EPLUGIN`; where the backend does not run (§5.1) it is
+  `ENOTSUP` with the reason.
   `await decky.emit(event, *args)` sends `{"t":"emit","event":<name>,"args":[…]}`, `event` 1–256 characters without
   control characters (bathys-proto's tables, which the bridge carries as `bathys_unicode.py`, generated with them,
   whatever the interpreter's Unicode version); hostd delivers it to the frontend as the invoke `backend.event
   {event, args}` while the frontend runs (else it is dropped). The bridge sends no line §5.2 or this section
   forbids: emit args or broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name outside
   its rule and emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply that would
-  nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's; the bridge makes
-  `net.fetch` and `actions.run`.
+  nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's, its own
+  `backend.call` is `EPERM`; the bridge makes `net.fetch`, `fs.delete` and `actions.run`.
 - **Network**: no socket reaches anything (§5.1). HTTPS goes through `net.fetch` (§5.4): the bridge replaces
   `urllib.request`'s handlers and `requests`' adapter when the plugin imports them and provides a client-only
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
@@ -1650,8 +1670,10 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 ### 5.6 Decky frontends (Phase D)
 
 A fork's frontend is its unchanged source built by `bathys-plugin build --decky` into the package's one
-`main.js` (§3.1): esbuild, production React 18.3 with react-reconciler, `react` and `react/jsx-runtime` resolved
-to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` to `@bathysphere/decky` (their
+`main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside its manifest
+and `py_modules/`, as they are): esbuild, production React 18.3 with react-reconciler, `react` and
+`react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` to
+`@bathysphere/decky` (their
 `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error` write to the console) and `scheduler` to its
 microtask scheduler, the plugin's own tsconfig JSX settings, `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined
 (from `plugin.json` and `package.json`), dynamic `import()` bundled in (the runtime still loads one module, §5.2),
@@ -2458,7 +2480,9 @@ Result shapes:
   `hardware`'s lines as the text of the §4.1 lines the prompt shows under each permission (this device's `hw.*`
   lines; `system.profiles`: its own line).
 - `update.check`: `needsConsent` is advisory, from the catalog's data (permissions, network, media; Phase D also
-  `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those.
+  `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those (whether
+  there is a `backend`; `programs` as listed, in order). Until hostd serves root actions, the catalog offers no
+  version whose target shows `actions` (§9.1), so no update offers them.
   `update.apply` computes the exact change from the downloaded manifest; when it needs consent (§4), hostd creates
   a ConsentRequest, pushes it as `consent.request` and returns it as `consent`; the update installs when it is
   accepted. `plugin.rollback` does the same when the rollback target's consent fields differ (§4).
@@ -3292,3 +3316,12 @@ and the frontend stand-ins' build, keys, errors, modals and limits (§5.2, §5.6
 on the device (`approval.everyone`), the helper's requests, approval key, errors and logs, a lockout that ends at
 boot, `time.ntp-on` and `time.ntp-off` and no SSH type (§3.2, §4.1, §12); `bathys-helper` linked with glibc (§2);
 the native sandbox's launcher, command line, descriptors and scope, and the `BATHYS_PYTHON` override (§2, §5.1).
+Served from phase 3's step C1: hostd admits `backend`, `programs` and `upstream` on every path with their §4.1 lines
+and runs Python backends beside their runtimes (§5.5: start order, `ready`, the stop and `uninstall`, a crash of
+either as one crash, the 10 s quota check and its suspension, stderr at `warn`, part lines sent on at the runtime's
+pace, `ENOTSUP` and health's reason where a backend cannot run); `update.check` counts `backend` and `programs`
+(§8.2); `bathys-plugin build` copies a backend's files (§5.6). A package with `actions`, `steamWrites` or
+`contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run, and the catalog
+offers no version whose target shows `actions`. Not served yet: §5.5's import offer; the check of `<name>` at
+pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1); and
+`bathys-plugin build` packing `bin/` programs and C extensions (it still refuses compiled files, §3.1).

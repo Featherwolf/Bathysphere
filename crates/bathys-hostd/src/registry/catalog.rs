@@ -2,16 +2,17 @@
 //! Catalog installs, updates, the store view and revocations (§4, §8.2, §9).
 //!
 //! - Offered versions: compatible with the host API, not revoked (semver precedence,
-//!   pre-releases included: `Revocations::find`), with TUF target metadata that shows no Phase D
-//!   field (not served yet), and in this install's rollout (`TargetCustom::offered` with the seed
+//!   pre-releases included: `Revocations::find`), with TUF target metadata that shows no root
+//!   action (not served yet), and in this install's rollout (`TargetCustom::offered` with the seed
 //!   from `rollout.installSeed`; a missing or broken seed offers only 100 % rollouts: fail closed).
 //! - `install.start {source: "catalog"}` stages the TUF-verified package (bathys-store checks
 //!   the target metadata against the manifest, §9.2) and asks for consent; `{source: "file"}`
 //!   needs `developerMode` and always shows the full prompt with the package's SHA-256.
 //! - `update.check` lists newer offered versions of catalog-installed plugins; `needsConsent`
-//!   is computed from the catalog data (permissions, network, media) because the other consent
-//!   fields are only known once the package is downloaded: `update.apply` computes the exact
-//!   change from the manifest and asks for consent whenever it is needed.
+//!   is computed from the catalog data (permissions, network, media, backend and programs)
+//!   because the other consent fields are only known once the package is downloaded:
+//!   `update.apply` computes the exact change from the manifest and asks for consent whenever it
+//!   is needed.
 //! - Revocations are applied at start (cached catalog) and after every refresh.
 
 use std::sync::Arc;
@@ -61,9 +62,9 @@ impl RegistryCore {
         }
         match snap.target(id, &v.version) {
             Some(t) if t.api != v.api => false,
-            // Until Phase D is served (`consent::refuse_phase_d`), a version whose target shows one of its
-            // fields is not offered (the target does not list routes or steamWrites).
-            Some(t) if t.backend || !t.programs.is_empty() || !t.actions.is_empty() || t.upstream.is_some() => false,
+            // Until root actions are served (`consent::refuse_phase_d`), a version whose target shows one is not
+            // offered (the target does not list routes or steamWrites).
+            Some(t) if !t.actions.is_empty() => false,
             Some(t) => match seed {
                 Some(seed) => t.offered(seed),
                 None => t.rollout.percent >= 100,
@@ -162,6 +163,8 @@ impl RegistryCore {
         v.permissions.iter().any(|p| !granted.contains(p))
             || network != offered_net
             || v.media != CatalogMedia::of(&g.media)
+            || v.backend != g.backend.is_some()
+            || v.programs != g.programs
     }
 
     pub(super) async fn update_check(&self) -> RpcResult<Vec<UpdateInfo>> {

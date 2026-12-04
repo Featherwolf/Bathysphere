@@ -222,10 +222,40 @@ pub fn build_plugin(name: &str, out: &Path) -> BuiltPlugin {
         .output()
         .expect("run esbuild");
     assert!(o.status.success(), "esbuild failed for {name}: {}", String::from_utf8_lossy(&o.stderr));
+    pack(dir, out)
+}
+
+/// Build fork fixture `name` as a Decky fork is built (§5.6, §9.3): a copy of `tests/fixtures/e2e/<name>/` built with
+/// `bathys-plugin build --decky` (the frontend bundled with @bathysphere/decky, the backend's files copied), then its
+/// `dist/` packed with bathys-store's deterministic writer.
+pub fn build_fork(name: &str, out: &Path) -> BuiltPlugin {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+            match e.file_type().unwrap().is_dir() {
+                true => copy(&e.path(), &to.join(e.file_name())),
+                false => drop(std::fs::copy(e.path(), to.join(e.file_name())).unwrap()),
+            }
+        }
+    }
+    let src = out.join(format!("{name}-src"));
+    copy(&fixture(name), &src);
+    let cli = repo_root().join("packages/plugin-cli/bin/bathys-plugin.js");
+    let o = Command::new("node").arg(cli).args(["build", "--decky"]).current_dir(&src).output().expect("run node");
+    let log = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "`bathys-plugin build --decky` failed for {name} (run `npm ci` at the repository root):\n{log}"
+    );
+    pack(src.join("dist"), out)
+}
+
+/// Pack the package directory `dir` into `out`.
+fn pack(dir: PathBuf, out: &Path) -> BuiltPlugin {
     let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     let id = manifest["id"].as_str().unwrap().to_owned();
     let version = manifest["version"].as_str().unwrap().to_owned();
-    let bytes = bathys_store::package::write::pack_dir(&dir).unwrap_or_else(|e| panic!("pack {name}: {e}"));
+    let bytes = bathys_store::package::write::pack_dir(&dir).unwrap_or_else(|e| panic!("pack {id}: {e}"));
     let bpk = out.join(format!("{id}-{version}.bpk"));
     std::fs::write(&bpk, &bytes).unwrap();
     BuiltPlugin { id, dir, bpk, sha256: hex::encode(Sha256::digest(&bytes)) }
@@ -355,6 +385,16 @@ impl TlsSite {
 /// consent input delay and the production supervisor timings; Steam is the fixture root and
 /// hardware the in-memory fakes. `egress`: `net.fetch` to a [`TlsSite`] (default: no network).
 pub fn host(egress: Option<EgressConfig>) -> HarnessBuilder {
+    scoped_host(egress, Arc::new(bathys_sandbox::NoScope))
+}
+
+/// [`host`] that runs Python backends (§5.5): the test interpreter, the repository's bridge, and
+/// [`crate::harness::TestScope`] where a backend needs a cgroup scope.
+pub fn backend_host(egress: Option<EgressConfig>) -> HarnessBuilder {
+    scoped_host(egress, Arc::new(crate::harness::TestScope))
+}
+
+fn scoped_host(egress: Option<EgressConfig>, scope: Arc<dyn bathys_sandbox::ScopeRunner>) -> HarnessBuilder {
     let a = artifacts().clone();
     HarnessBuilder::new().fake_steam().configure(move |cfg| {
         cfg.registry.store = Arc::new(RealStore::open(&cfg.paths).expect("open the installed-plugin store"));
@@ -364,8 +404,10 @@ pub fn host(egress: Option<EgressConfig>) -> HarnessBuilder {
             runtime_wasm: a.runtime_wasm.clone(),
             cache_dir: module_cache(),
             bwrap: bathys_sandbox::probe::find_in_path("bwrap"),
+            python: crate::harness::python(),
+            bridge: repo_root().join("packages/decky/python"),
         };
-        let opts = bathys_sandbox::SpawnOptions { scope: Arc::new(bathys_sandbox::NoScope), ..Default::default() };
+        let opts = bathys_sandbox::SpawnOptions { scope, ..Default::default() };
         cfg.supervisor.launcher = Arc::new(SandboxLauncher::with_options(files, opts).expect("sandbox launcher"));
         if let Some(e) = egress {
             cfg.broker.egress = e;

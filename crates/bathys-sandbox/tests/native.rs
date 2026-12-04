@@ -56,8 +56,9 @@ fn the_backend_sees_decky_s_layout_and_nothing_else() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(tmp.path().join("decky/settings")).unwrap();
     std::fs::write(tmp.path().join("decky/settings/old.json"), vec![b'x'; 1000]).unwrap();
+    let files = tmp.path().join("files");
     let v = run_in(
-        &spec(&fixture("basic"), tmp.path()),
+        &bathys_sandbox::BackendSpec { files: Some(files.clone()), ..spec(&fixture("basic"), tmp.path()) },
         &format!(
             "{ERR}{}",
             r#"
@@ -70,6 +71,8 @@ def test(p):
     dirs = [decky.DECKY_PLUGIN_SETTINGS_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, decky.DECKY_PLUGIN_LOG_DIR]
     big = open(os.path.join(dirs[1], "big"), "wb")
     return {
+        "files": err(lambda: os.listdir("/app/files")),
+        "write_files": err(lambda: write("/app/files/x")),
         "passwd": open("/etc/passwd").read(),
         "group": open("/etc/group").read(),
         "me": [pwd.getpwuid(os.getuid()).pw_name] + [int(l.split()[1]) for l in open("/proc/self/status") if l[:4] in ("Uid:", "Gid:")],
@@ -104,7 +107,9 @@ def test(p):
     assert_eq!(v["me"], json!(["deck", uid, gid]), "the user's own uid and gid");
     assert_eq!(v["cwd"], "/home/deck/homebrew/plugins/basic", "the package at Decky's path");
     assert_eq!(v["package"], "ok");
-    for k in ["write_package", "write_bridge"] {
+    assert_eq!(v["files"], "ok", "with files.plugin, the plugin's files/ at /app/files (made 0700)");
+    assert!(files.is_dir());
+    for k in ["write_package", "write_bridge", "write_files"] {
         assert!(["EROFS", "EACCES"].contains(&v[k].as_str().unwrap()), "{k}: {}", v[k]);
     }
     assert_eq!(v["write_dirs"], json!(["ok", "ok", "ok"]), "the three Decky dirs");

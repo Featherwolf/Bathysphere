@@ -100,7 +100,46 @@ pub fn sandbox_files(cache_dir: &Path) -> SandboxFiles {
         runtime_wasm: wasm,
         cache_dir: cache_dir.to_owned(),
         bwrap: bathys_sandbox::probe::find_in_path("bwrap"),
+        python: python(),
+        bridge: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/decky/python"),
     }
+}
+
+/// The Python backends' interpreter in tests: `BATHYS_PYTHON`, else `python3` from `PATH` (§2; the pinned CPython is
+/// a release build's).
+pub fn python() -> PathBuf {
+    std::env::var_os("BATHYS_PYTHON")
+        .map(PathBuf::from)
+        .or_else(|| bathys_sandbox::probe::find_in_path("python3"))
+        .unwrap_or_else(|| PathBuf::from("/nonexistent/python3"))
+}
+
+/// Stands in for `systemd-run --user --scope`, which CI runners and containers lack and a backend needs (§5.1):
+/// runs the launch as it is.
+#[derive(Debug)]
+pub struct TestScope;
+
+impl bathys_sandbox::ScopeRunner for TestScope {
+    fn prefix(&self, _unit: &str, _limits: &bathys_sandbox::CgroupLimits) -> Result<Vec<std::ffi::OsString>, String> {
+        Ok(vec![bathys_sandbox::probe::find_in_path("env").ok_or("env not found")?.into()])
+    }
+}
+
+/// Can Python backends run here (bwrap, Landlock, an interpreter)? Skips with a message, or fails under
+/// `BATHYS_TEST_REQUIRE_SANDBOX=1`.
+pub fn backends_usable() -> bool {
+    let bwrap = bathys_sandbox::probe::find_in_path("bwrap");
+    let works = bwrap.map_or(Err("bwrap not installed".into()), |b| {
+        bathys_sandbox::probe::check_bwrap(&b, &sandbox_files(&shared_module_cache()).exec)
+    });
+    let why = bathys_sandbox::native::unavailable(&bathys_sandbox::probe::probe(), &works)
+        .map(str::to_owned)
+        .or_else(|| (!python().is_file()).then(|| "no python3".to_owned()));
+    if let Some(why) = &why {
+        assert!(!sandbox_required(), "Python backends cannot run here ({why}) and BATHYS_TEST_REQUIRE_SANDBOX=1");
+        eprintln!("SKIP: Python backends cannot run here: {why}");
+    }
+    why.is_none()
 }
 
 /// One precompiled-module cache for every test (`<target>/tmp/hostd-sandbox-modules`, 0700).
@@ -276,6 +315,16 @@ impl HarnessBuilder {
     pub fn sandbox(mut self) -> HarnessBuilder {
         let files = sandbox_files(&shared_module_cache());
         let opts = bathys_sandbox::SpawnOptions { scope: Arc::new(bathys_sandbox::NoScope), ..Default::default() };
+        self.config.supervisor.launcher =
+            Arc::new(SandboxLauncher::with_options(files, opts).expect("sandbox launcher"));
+        self
+    }
+
+    /// [`HarnessBuilder::sandbox`] with Python backends (§5.5): the test interpreter ([`python`]), the repository's
+    /// bridge and [`TestScope`] in place of a cgroup scope.
+    pub fn backends(mut self) -> HarnessBuilder {
+        let files = sandbox_files(&shared_module_cache());
+        let opts = bathys_sandbox::SpawnOptions { scope: Arc::new(TestScope), ..Default::default() };
         self.config.supervisor.launcher =
             Arc::new(SandboxLauncher::with_options(files, opts).expect("sandbox launcher"));
         self

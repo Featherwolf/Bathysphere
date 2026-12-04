@@ -227,16 +227,13 @@ fn hardware_texts(m: &Manifest, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> 
         .collect()
 }
 
-/// Refuse a manifest that uses a Phase D field (§3.2), which this hostd cannot serve yet (`ENOTSUP`).
-/// The registry calls it wherever a package is admitted, updated, enabled or run, so no backend,
-/// program, root action, Steam write or route exists and no prompt shows one (fail closed).
+/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): root actions, Steam writes
+/// and routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
+/// and no prompt shows one (fail closed).
 pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
     let used = [
-        ("backend", m.backend.is_some()),
-        ("programs", !m.programs.is_empty()),
         ("actions", !m.actions.is_empty()),
         ("steamWrites", !m.steam_writes.is_empty()),
-        ("upstream", m.upstream.is_some()),
         ("contributes.routes", !m.contributes.routes.is_empty()),
     ];
     match used.into_iter().find(|(_, u)| *u) {
@@ -259,10 +256,10 @@ pub fn build_request(
     let hw = ctx.svc().hardware.consent_envelope();
     let icon = icon_path(m, &consent_id);
     let mut update = o.update;
-    // Phase D is refused above, so `changed` names only the ten fields before it, even when every
-    // field counts as changed because the consented version is gone (§8.2).
+    // Actions, writes and routes are refused above, so `changed` never names them, even when every field counts as
+    // changed because the consented version is gone (§8.2).
     if let Some((_, change)) = &mut update {
-        change.changed.retain(|f| ConsentField::ALL[..10].contains(f));
+        change.changed.retain(|f| ConsentField::ALL[..12].contains(f));
     }
     let mut c = ConsentContext {
         consent_id,
@@ -272,7 +269,7 @@ pub fn build_request(
         update,
         replaces_source: o.replaces_source,
         hardware_lines: hardware_texts(m, &hw),
-        // No action or write to describe: Phase D's are refused above.
+        // No action or write to describe: they are refused above.
         ..ConsentContext::default()
     };
     c.lines = consent::prompt(m, &c, groups, &hw);
@@ -314,35 +311,41 @@ mod tests {
         }
     }
 
-    /// Until hostd serves Phase D, a package that uses one of its fields gets no prompt:
-    /// `ENOTSUP` naming the field. A `^1.2` package without them is asked for as before.
+    /// A backend, its programs and the Decky plugin a package forks are asked for with their §4.1 lines, the fork as
+    /// checked only from the catalog. Root actions, Steam writes and routes get no prompt yet: `ENOTSUP` naming the
+    /// field.
     #[tokio::test]
-    async fn phase_d_fields_get_no_prompt() {
+    async fn backends_are_asked_for_and_the_rest_of_phase_d_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let ctx = crate::testing::ctx(d.path());
         let base = r#"{"manifestVersion":1,"id":"io.example.consent.d","name":"D","version":"1.0.0","description":"d","api":"^1.2""#;
-        let build =
-            |m: &Manifest| build_request(&ctx, &MediaGroups::builtin(), "0".repeat(32), m, RequestOptions::default());
-        assert!(build(&Manifest::parse(&format!("{base}}}")).unwrap()).is_ok());
+        let build = |m: &Manifest, local: bool| {
+            let o = RequestOptions { local, sha256: Some("ab".repeat(32)), ..RequestOptions::default() };
+            build_request(&ctx, &MediaGroups::builtin(), "0".repeat(32), m, o)
+        };
+        let fork = Manifest::parse(&format!(
+            r#"{base},"backend":"main.py","programs":["/usr/bin/ffprobe"],
+            "upstream":{{"repo":"https://github.com/a/b","commit":"0123456789abcdef0123456789abcdef01234567"}}}}"#
+        ))
+        .unwrap();
+        let ids = |r: &ConsentRequest| r.lines.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let r = build(&fork, false).unwrap();
+        assert_eq!(ids(&r), ["fork.catalog", "prompt.can", "backend", "programs"]);
+        assert!(r.backend && r.upstream.as_ref().unwrap().checked);
+        assert_eq!(r.programs, ["/usr/bin/ffprobe"]);
+        let r = build(&fork, true).unwrap();
+        assert_eq!(ids(&r), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
+        assert!(!r.upstream.unwrap().checked);
         for (field, extra) in [
-            ("backend", r#""backend":"main.py""#),
             ("actions", r#""actions":[{"id":"ntp-on","title":"Clock","type":"time.ntp-on","params":{}}]"#),
             ("steamWrites", r#""permissions":["steam.shim"],"steamWrites":[{"method":"Apps.SetAppHidden"}]"#),
-            (
-                "upstream",
-                r#""upstream":{"repo":"https://github.com/a/b","commit":"0123456789abcdef0123456789abcdef01234567"}"#,
-            ),
             ("contributes.routes", r#""contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}"#),
         ] {
             let m = Manifest::parse(&format!("{base},{extra}}}")).unwrap();
-            let e = build(&m).unwrap_err();
+            let e = build(&m, false).unwrap_err();
             assert_eq!(e.code, ErrorCode::Enotsup, "{field}");
             assert!(e.message.contains(&format!("`{field}`, which this Bathysphere can't run yet")), "{e:?}");
         }
-        // `programs` needs `backend`, so only a manifest built in code has it alone.
-        let mut m = Manifest::parse(&format!("{base}}}")).unwrap();
-        m.programs = vec!["/usr/bin/ffprobe".into()];
-        assert!(refuse_phase_d(&m).unwrap_err().message.contains("`programs`"));
     }
 
     /// `hardware` keeps the envelope's text: under a permission this device serves, its `hw.*` lines, or its own

@@ -10,7 +10,9 @@
 //!   active timers) kills the sandbox, writes `protocol error` to the plugin's log and counts as
 //!   a crash (§4);
 //! - `call`: a task per call runs [`crate::broker::Broker::call`] and writes the `result`, so
-//!   calls are answered in order of completion; an id that is still pending gets `EINVAL`;
+//!   calls are answered in order of completion; an id that is still pending gets `EINVAL`; a
+//!   `backend.call` the broker admitted goes to the run's backend ([`super::backend`]), whose
+//!   reply finishes it ([`RunShared::finish_call`]);
 //! - `reply`: resolves the pending invoke, with a tree seq taken as its line is read (a `tree`
 //!   read after a `render` reply is newer than the reply's tree); a reply whose invoke is no
 //!   longer pending (it timed out or was never sent) is dropped and counted (`lateReplies`);
@@ -38,16 +40,18 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::{Duration, Instant};
 
+use bathys_proto::rpc::broker::{methods::BackendCall, parse_params};
 use bathys_proto::rpc::{
-    decode_runtime_line, encode_line, ErrorCode, HostToRuntime, Invoke, LineSplitter, LogLevel, Outcome, RpcError,
-    RuntimeToHost, MAX_ACTIVE_TIMERS,
+    decode_runtime_line, encode_line, invoke_methods, ErrorCode, HostToRuntime, Invoke, LineSplitter, LogLevel,
+    Outcome, RpcError, RuntimeToHost, MAX_ACTIVE_TIMERS,
 };
 use bathys_sandbox::cpu::{tree_cpu_time, CpuShareGuard};
 use bathys_sandbox::{parse_stderr_line, CgroupLimits, SandboxExit, StderrLine};
 
+use super::backend::Backend;
 use super::lifecycle::Core;
 use crate::launcher::{LaunchError, LaunchSpec, RuntimeChild, RuntimeProcess};
 use crate::types::{rpc_err, CallCtx, Locale, PluginCtx, RunId};
@@ -116,6 +120,9 @@ impl InvokeFail {
 /// Is the invoke clock paused now (a host dialog or modal of the plugin is open)?
 pub type PauseCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// A sent invoke's reply channel and its method (some keep no sandbox running, §4).
+type Waiter = (oneshot::Sender<(Outcome, u64)>, &'static str);
+
 /// What the supervisor and the run's tasks share.
 pub struct RunShared {
     /// Run id.
@@ -124,15 +131,19 @@ pub struct RunShared {
     pub plugin: Arc<PluginCtx>,
     /// The `init` locale (delivered `date`/`number` formatting).
     pub locale: Locale,
+    /// The plugin's Python backend (§5.5), or why it does not run here; `None` without manifest `backend`.
+    pub backend: Option<Result<Arc<Backend>, String>>,
     out: mpsc::UnboundedSender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
+    drained: Arc<Notify>,
     kill: mpsc::UnboundedSender<String>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<(Outcome, u64)>>>,
+    pending: Mutex<HashMap<u64, Waiter>>,
     next_invoke: AtomicU64,
     pending_calls: Mutex<HashSet<u64>>,
     subscriptions: Mutex<Vec<String>>,
     phase: watch::Sender<RunPhase>,
     expected_end: AtomicBool,
+    uninstall: AtomicBool,
     end: watch::Sender<Option<RunEnd>>,
     idle_since: Mutex<Option<Instant>>,
     diagnostic: Mutex<Option<String>>,
@@ -223,14 +234,14 @@ impl RunShared {
         std::mem::replace(&mut *self.subscriptions.lock().unwrap_or_else(|p| p.into_inner()), names)
     }
 
-    /// Invokes waiting for a reply.
+    /// Invokes waiting for a reply that keep the sandbox running (§4: not `backend.event` and `steam.callback`, which
+    /// only the plugin's own backend and registrations cause).
     pub fn pending_invokes(&self) -> usize {
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).len()
-    }
-
-    /// Broker calls not yet answered.
-    pub fn pending_calls(&self) -> usize {
-        self.pending_calls.lock().unwrap_or_else(|p| p.into_inner()).len()
+        let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        pending
+            .values()
+            .filter(|(_, m)| ![invoke_methods::BACKEND_EVENT, invoke_methods::STEAM_CALLBACK].contains(m))
+            .count()
     }
 
     /// When the run became idle (the supervisor's idle-stop bookkeeping).
@@ -263,6 +274,27 @@ impl RunShared {
         }
     }
 
+    /// Answer call `id` with `lines` (a large `backend.call` result's parts, §5.5) at the pace the runtime reads
+    /// them: each waits until at most half of [`MAX_QUEUED_BYTES`] is queued, so the lines of other calls still fit.
+    pub async fn finish_call(&self, id: u64, lines: Vec<Vec<u8>>) {
+        for line in lines {
+            loop {
+                let drained = self.drained.notified();
+                tokio::pin!(drained);
+                drained.as_mut().enable();
+                let room = self.queued.load(Ordering::Acquire) + line.len() <= MAX_QUEUED_BYTES / 2;
+                if room || self.phase() == RunPhase::Ended {
+                    break;
+                }
+                drained.await;
+            }
+            if !self.send_line(line) {
+                break;
+            }
+        }
+        self.pending_calls.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+    }
+
     /// Ask the actor to kill the process now (`reason` for the log; the end is unexpected unless
     /// a stop was requested before).
     pub fn kill(&self, reason: impl Into<String>) {
@@ -282,7 +314,7 @@ impl RunShared {
         }
         let id = self.next_invoke.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(id, tx);
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (tx, method));
         let pending = PendingInvoke { run: self.clone(), id, method, rx };
         let line = encode_line(&HostToRuntime::invoke(id, inv))
             .map_err(|_| InvokeFail::Rpc(rpc_err(ErrorCode::Einval, format!("`{method}` is too large to send"))))?;
@@ -303,9 +335,10 @@ impl RunShared {
     }
 
     /// Request a clean stop: `deactivate` (`deactivate_timeout`), `shutdown`, then a kill after
-    /// `grace`. Returns once the process is gone.
-    pub async fn stop(self: &Arc<Self>, deactivate_timeout: Duration, grace: Duration) {
+    /// `grace`; the backend's stop follows (with `_uninstall` when `uninstall`). Returns once both processes are gone.
+    pub async fn stop(self: &Arc<Self>, deactivate_timeout: Duration, grace: Duration, uninstall: bool) {
         self.expected_end.store(true, Ordering::Release);
+        self.uninstall.store(uninstall, Ordering::Release);
         let mut end = self.watch_end();
         if end.borrow().is_some() {
             return;
@@ -369,6 +402,8 @@ pub struct LaunchArgs {
     pub memory_limit_mb: u32,
     /// `ready` must arrive within this.
     pub ready_timeout: Duration,
+    /// [`RunShared::backend`].
+    pub backend: Option<Result<Arc<Backend>, String>>,
 }
 
 /// Start the runtime, send `init`, and wait for `ready`. The actor keeps running afterwards;
@@ -383,7 +418,7 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
     let process = match core.config.launcher.launch(&spec).await {
         Ok(p) => p,
         Err(LaunchError::Unavailable(m)) => return Err(StartFail::Unavailable(m)),
-        Err(LaunchError::Failed(m)) => return Err(StartFail::LaunchFailed(m)),
+        Err(LaunchError::Failed(m) | LaunchError::OverQuota(m)) => return Err(StartFail::LaunchFailed(m)),
     };
     if let Some(r) = &process.isolation {
         core.note_isolation(r);
@@ -406,12 +441,15 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = mpsc::unbounded_channel();
     let queued = Arc::new(AtomicUsize::new(0));
+    let drained = Arc::new(Notify::new());
     let shared = Arc::new(RunShared {
         id: args.id,
         plugin: args.plugin.clone(),
         locale: args.locale,
+        backend: args.backend,
         out: out_tx,
         queued: queued.clone(),
+        drained: drained.clone(),
         kill: kill_tx,
         pending: Mutex::new(HashMap::new()),
         next_invoke: AtomicU64::new(1),
@@ -419,13 +457,14 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
         subscriptions: Mutex::new(Vec::new()),
         phase: watch::channel(RunPhase::Starting).0,
         expected_end: AtomicBool::new(false),
+        uninstall: AtomicBool::new(false),
         end: watch::channel(None).0,
         idle_since: Mutex::new(None),
         diagnostic: Mutex::new(None),
         core: Arc::downgrade(core),
         ready: watch::channel(Readiness::Waiting).0,
     });
-    let writer = tokio::spawn(writer(stdin, out_rx, queued));
+    let writer = tokio::spawn(writer(stdin, out_rx, queued, drained));
     let stderr_task = tokio::spawn(stderr_reader(core.clone(), shared.clone(), stderr));
     let mut ready = shared.ready.subscribe();
     tokio::spawn(actor(core.clone(), shared.clone(), stdout, child, kill_rx, writer, stderr_task, cpu_guard));
@@ -433,6 +472,10 @@ pub async fn launch(core: &Arc<Core>, args: LaunchArgs) -> Result<Arc<RunShared>
     let init_ok = encode_line(&args.init).map(|l| shared.send_line(l)).unwrap_or(false);
     if !init_ok {
         shared.kill("could not send init");
+    }
+    // Only now, so the backend's events are queued after `init`, the runtime's first line (§5.2).
+    if let Some(Ok(b)) = &shared.backend {
+        b.attach(&shared);
     }
     let got_ready = tokio::time::timeout(args.ready_timeout, async {
         loop {
@@ -490,15 +533,18 @@ pub fn mark_ready(run: &RunShared) -> bool {
     })
 }
 
-async fn writer(
+/// Write queued lines in order; `drained` is told whenever bytes left the queue.
+pub(super) async fn writer(
     mut stdin: tokio::process::ChildStdin,
     mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
     queued: Arc<AtomicUsize>,
+    drained: Arc<Notify>,
 ) {
     while let Some(line) = rx.recv().await {
         let n = line.len();
         let r = stdin.write_all(&line).await;
         queued.fetch_sub(n, Ordering::AcqRel);
+        drained.notify_waiters();
         if r.is_err() {
             break;
         }
@@ -729,6 +775,11 @@ async fn actor(
     // Every pending invoke fails now (their senders drop).
     run.pending.lock().unwrap_or_else(|p| p.into_inner()).clear();
     run.phase.send_replace(RunPhase::Ended);
+    run.drained.notify_waiters();
+    // §5.5: the backend stops with its runtime, before a new run may start.
+    if let Some(Ok(b)) = &run.backend {
+        b.stop(run.uninstall.load(Ordering::Acquire), &core.config.timing).await;
+    }
     let end = RunEnd { expected, reason };
     // The supervisor learns first (slot cleared, crash counted, backoff set), then everyone
     // waiting for this run, so a waiter never sees a gone run without its backoff.
@@ -812,7 +863,7 @@ fn handle_line(core: &Arc<Core>, run: &Arc<RunShared>, timers: &mut Timers, line
         RuntimeToHost::Reply { id, outcome } => {
             let tx = run.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
             match tx {
-                Some(tx) => {
+                Some((tx, _)) => {
                     let _ = tx.send((outcome, core.next_tree_seq()));
                 }
                 None => core.late_reply(&run.plugin.id),
@@ -850,7 +901,19 @@ fn call(core: &Arc<Core>, run: &Arc<RunShared>, id: u64, method: String, p: Valu
     let run = run.clone();
     tokio::spawn(async move {
         let cctx = CallCtx { plugin: run.plugin.clone(), run: run.id, call_id: id };
-        let r = core.ctx.svc().broker.call(&cctx, &method, &p).await;
+        let mut r = core.ctx.svc().broker.call(&cctx, &method, &p).await;
+        // §5.5: the broker admitted a `backend.call`; it goes to the backend, whose reply finishes it.
+        if r.is_ok() && method == "backend.call" {
+            r = match (&run.backend, parse_params::<BackendCall>(&p)) {
+                (Some(Ok(b)), Ok(params)) => match b.forward(id, params) {
+                    Ok(()) => return,
+                    Err(e) => Err(e),
+                },
+                (Some(Err(why)), _) => Err(rpc_err(ErrorCode::Enotsup, why.clone())),
+                (_, Err(e)) => Err(e),
+                (None, _) => Err(rpc_err(ErrorCode::Eperm, "`backend.call` needs manifest `backend`")),
+            };
+        }
         drop(p);
         let msg = HostToRuntime::Result { id, outcome: Outcome::from(r) };
         let line = encode_line(&msg).or_else(|_| {

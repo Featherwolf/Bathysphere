@@ -113,6 +113,7 @@ pub fn spec(plugin: &Path, tmp: &Path) -> BackendSpec {
         package: plugin.to_path_buf(),
         name: plugin.file_name().expect("a folder").to_string_lossy().into_owned(),
         decky_dir: tmp.join("decky"),
+        files: None,
         user: "deck".into(),
         home: tmp.join("home"),
         programs: Vec::new(),

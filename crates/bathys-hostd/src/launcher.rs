@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use bathys_proto::api::KernelHealth;
 use bathys_proto::paths::Paths;
 use bathys_sandbox::{
-    probe, HostProbe, Isolation, IsolationReport, Precompiled, SandboxExit, SandboxSpec, SpawnOptions,
+    probe, BackendSpec, HostProbe, Isolation, IsolationReport, Precompiled, SandboxExit, SandboxSpec, SpawnOptions,
 };
 
 use crate::types::PluginId;
@@ -59,6 +59,9 @@ pub enum LaunchError {
     /// The launch itself failed (counts as a crash for backoff, §4).
     #[error("runtime launch failed: {0}")]
     Failed(String),
+    /// A backend's Decky folders are over their quota (§5.5): it is not started.
+    #[error("{0}")]
+    OverQuota(String),
 }
 
 /// The process half of a started runtime.
@@ -107,6 +110,12 @@ pub trait RuntimeLauncher: Send + Sync + fmt::Debug {
     /// Start a runtime for `spec`. Returns once the process runs (for the sandbox: once the exec
     /// announced its isolation). The caller sends `init` first (§5.2).
     async fn launch(&self, spec: &LaunchSpec) -> Result<RuntimeProcess, LaunchError>;
+    /// Start a plugin's Python backend (§5.1 native mode, §5.5) for `spec`, whose `exec`, `python` and `bridge` are
+    /// the launcher's own. Only the sandbox launcher can (fail closed).
+    async fn launch_backend(&self, spec: BackendSpec) -> Result<RuntimeProcess, LaunchError> {
+        let _ = spec;
+        Err(LaunchError::Unavailable("Python backends run only in the sandbox".into()))
+    }
     /// Kernel probes for `health.kernel` (§8.2).
     fn kernel(&self) -> KernelHealth;
     /// Which launcher this is.
@@ -127,8 +136,14 @@ fn kernel_health(p: &HostProbe) -> KernelHealth {
 
 type SpawnReply = oneshot::Sender<Result<RuntimeProcess, LaunchError>>;
 
+/// A runtime or a backend to start.
+enum Spawn {
+    Runtime(LaunchSpec),
+    Backend(Box<BackendSpec>),
+}
+
 struct SpawnJob {
-    spec: LaunchSpec,
+    spec: Spawn,
     reply: SpawnReply,
 }
 
@@ -178,6 +193,10 @@ pub struct SandboxFiles {
     pub cache_dir: PathBuf,
     /// bwrap (`None`: from `PATH`).
     pub bwrap: Option<PathBuf>,
+    /// The Python backends' interpreter (`Paths::python`, §2).
+    pub python: PathBuf,
+    /// The backend bridge and the `decky` stand-ins (`share/bathysphere/decky`, §2).
+    pub bridge: PathBuf,
 }
 
 impl SandboxFiles {
@@ -188,6 +207,8 @@ impl SandboxFiles {
             runtime_wasm: paths.runtime_wasm.clone(),
             cache_dir: paths.cache_dir.join("modules"),
             bwrap: probe::find_in_path("bwrap"),
+            python: paths.python.clone(),
+            bridge: paths.share_dir().join("decky"),
         }
     }
 }
@@ -215,9 +236,32 @@ impl SandboxLauncher {
 fn spawner(files: SandboxFiles, opts: SpawnOptions, rx: mpsc::Receiver<SpawnJob>) {
     let mut prep = Prepared::default();
     while let Ok(job) = rx.recv() {
-        let r = spawn_one(&files, &opts, &mut prep, &job.spec);
+        let r = match job.spec {
+            Spawn::Runtime(spec) => spawn_one(&files, &opts, &mut prep, &spec),
+            Spawn::Backend(spec) => spawn_backend(&files, &opts, *spec),
+        };
         let _ = job.reply.send(r);
     }
+}
+
+/// A backend (§5.5): unavailable without the interpreter and the bridge, or when the native sandbox cannot run here.
+fn spawn_backend(files: &SandboxFiles, opts: &SpawnOptions, spec: BackendSpec) -> Result<RuntimeProcess, LaunchError> {
+    for (what, p) in [("the Python runtime", &files.python), ("the Decky bridge", &files.bridge)] {
+        if !p.exists() {
+            return Err(LaunchError::Unavailable(format!("{what} is not installed at {}", p.display())));
+        }
+    }
+    let spec =
+        BackendSpec { exec: files.exec.clone(), python: files.python.clone(), bridge: files.bridge.clone(), ..spec };
+    let child = bathys_sandbox::native::spawn_backend(&spec, opts).map_err(|e| match e {
+        bathys_sandbox::SpawnError::FailClosed(m) | bathys_sandbox::SpawnError::InvalidSpec(m) => {
+            LaunchError::Unavailable(m)
+        }
+        bathys_sandbox::SpawnError::OverQuota(m) => LaunchError::OverQuota(m),
+        other => LaunchError::Failed(other.to_string()),
+    })?;
+    let (stdin, stdout, stderr, process, report) = child.split();
+    Ok(RuntimeProcess { stdin, stdout, stderr, child: Box::new(SandboxChildHandle(process)), isolation: Some(report) })
 }
 
 fn spawn_one(
@@ -265,16 +309,26 @@ fn spawn_one(
     Ok(RuntimeProcess { stdin, stdout, stderr, child: Box::new(SandboxChildHandle(process)), isolation: Some(report) })
 }
 
-#[async_trait]
-impl RuntimeLauncher for SandboxLauncher {
-    async fn launch(&self, spec: &LaunchSpec) -> Result<RuntimeProcess, LaunchError> {
+impl SandboxLauncher {
+    async fn spawn(&self, spec: Spawn) -> Result<RuntimeProcess, LaunchError> {
         let (reply, rx) = oneshot::channel();
         self.jobs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .send(SpawnJob { spec: spec.clone(), reply })
+            .send(SpawnJob { spec, reply })
             .map_err(|_| LaunchError::Failed("spawner thread is gone".into()))?;
         rx.await.map_err(|_| LaunchError::Failed("spawner thread is gone".into()))?
+    }
+}
+
+#[async_trait]
+impl RuntimeLauncher for SandboxLauncher {
+    async fn launch(&self, spec: &LaunchSpec) -> Result<RuntimeProcess, LaunchError> {
+        self.spawn(Spawn::Runtime(spec.clone())).await
+    }
+
+    async fn launch_backend(&self, spec: BackendSpec) -> Result<RuntimeProcess, LaunchError> {
+        self.spawn(Spawn::Backend(Box::new(spec))).await
     }
 
     fn kernel(&self) -> KernelHealth {
