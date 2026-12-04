@@ -227,7 +227,8 @@ fn hardware_texts(m: &Manifest, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> 
         .collect()
 }
 
-/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): Steam writes and routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
+/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): Steam writes and
+/// routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
 /// and no prompt shows one (fail closed).
 pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
     let used = [("steamWrites", !m.steam_writes.is_empty()), ("contributes.routes", !m.contributes.routes.is_empty())];

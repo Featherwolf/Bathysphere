@@ -390,8 +390,8 @@ describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWr
         ["hello", "15", "a", "n"], ["hello", 10, "ab", "at"], ["hello", 10, "xa", "at"], ["hello", 10, "/usr/../tmp", "at"], ["hello", 10, "/usr/./bin", "at"]] as const)
         assert.deepEqual(say(word, n, where), [`manifest.action-params@/actions/0/params/${bad}`], `${word} ${n} ${where}`);
       const r = validateManifest(manifestJson({ api: "^1.2", actions: [{ ...action, title: "Greet", type: "test.say", params: { word: "hello", n: 12, at: "a" } }, { ...action, id: "b", params: { x: 1 } }] }), files(), { schemaPath: null, protoWasm: null });
-      assert.deepEqual(r.summary.actions, ["Greet: Say hello 12 at a"]);
-      assert.ok(reviewMustCatch({ manifest: r.summary } as CheckReport).some((l) => l.includes("root actions (Greet: Say hello 12 at a)")));
+      assert.deepEqual(r.summary.actions, ["Greet (Say hello 12 at a)"]);
+      assert.ok(reviewMustCatch({ manifest: r.summary } as CheckReport).some((l) => l.includes("root actions [Greet (Say hello 12 at a)]")));
     } finally {
       delete types["test.say"];
     }

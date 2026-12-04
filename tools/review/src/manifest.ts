@@ -956,7 +956,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
         : null;
       if (why) add("high", "manifest.action-params", `${ip}/params/${escPtr(k)}`, `actions[${i}] params.${k} ${JSON.stringify(v)} ${why} (${a.type as string})`, w);
     }
-    if (findings.length === before) actions.push(`${String(a.title)}: ${type.description.replace(/\{([^{}]*)\}/g, (_, p: string) => String(params[p]))}`);
+    if (findings.length === before) actions.push(`${String(a.title)} (${type.description.replace(/\{([^{}]*)\}/g, (_, p: string) => String(params[p]))})`);
   });
   list("steamWrites", 32, (w, ip, i) => {
     if (!isObj(w)) return add("high", "manifest.steamWrites", ip, "steamWrites entries must be objects");

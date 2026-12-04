@@ -34,7 +34,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Duration, Instant};
 
 use bathys_proto::api::{
-    push_names, Approval, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, DialogValue, Push,
+    push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, DialogValue, Push,
 };
 use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
 
@@ -391,16 +391,9 @@ impl HostDialogs {
         }
     }
 
-    /// Home's approval prompt for a root action (§12): `Some` with the password and the `everyone`
-    /// choice on Allow, `None` when declined or closed.
-    pub(crate) async fn approve(&self, target: ConnId, dialog: DialogOpenPush) -> RpcResult<Option<Approval>> {
-        Ok(match self.open(target, dialog).await? {
-            Some(DialogValue::Approval(a)) => Some(a),
-            _ => None,
-        })
-    }
-
-    async fn open(&self, target: ConnId, mut dialog: DialogOpenPush) -> RpcResult<Option<DialogValue>> {
+    /// Push `dialog.open` and wait: the answer, or `None` when the dialog closed unanswered. An
+    /// action dialog (Home's approval prompt, §12) answers `Some(Bool(false))` for "Don't allow".
+    pub(crate) async fn open(&self, target: ConnId, mut dialog: DialogOpenPush) -> RpcResult<Option<DialogValue>> {
         let info = self
             .ctx
             .clients()
@@ -476,7 +469,7 @@ impl Dialogs for HostDialogs {
                 (DialogKind::Details, Some(_)) => {
                     return Err(rpc_err(ErrorCode::Einval, "a details dialog is answered with null"))
                 }
-                (DialogKind::Action, None) => None,
+                (DialogKind::Action, None) => Some(DialogValue::Bool(false)),
                 (_, Some(DialogValue::Bool(true) | DialogValue::Approval(_)))
                     if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY =>
                 {

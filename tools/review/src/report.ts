@@ -352,7 +352,7 @@ export function reviewMustCatch(c: CheckReport): string[] {
   if (perms.has("system.profiles")) out.push("which automatic hardware rules the plugin installs with system.profiles, and when they apply");
   if (perms.has("steam.apps.launchOptions")) out.push("which launch variables and arguments the plugin sets, for which games, and why (WINEDLLOVERRIDES and DXVK_CONFIG decide what games load)");
   if ((m.instructions ?? []).length) out.push("the \"Run this yourself\" instruction cards: root commands, steps that download or run code, and download URLs without sha256");
-  if (m.actions?.length) out.push(`when the plugin runs its root actions (${m.actions.map((a) => md(a, 200)).join("; ")}), and whether its UI says what each does`);
+  if (m.actions?.length) out.push(`when the plugin runs its root actions [${m.actions.map((a) => md(a, 200)).join("; ")}], and whether its UI says what each does`);
   if (perms.has("steam.apps.launch")) out.push("game launches that are not a direct result of a user action");
   if (perms.has("clipboard.write")) out.push("clipboard content the user did not ask for (swapped links, phishing URLs)");
   if (perms.has("ui.openUrl")) out.push("which URLs the plugin offers to open and whether a server chooses them");

@@ -10,9 +10,6 @@ authors.workspace = true
 repository.workspace = true
 publish = false
 
-[lib]
-path = "src/lib.rs"
-
 [[bin]]
 name = "bathys-helper"
 path = "src/main.rs"

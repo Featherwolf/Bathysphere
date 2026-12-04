@@ -120,28 +120,15 @@ impl RegistryCore {
         self.ctx.emit(Event::PluginDeactivated { plugin: id.clone(), reason });
     }
 
-    /// Tell the user something about a plugin (a host-written `toast`).
     /// §12 Re-asked: the root helper forgets the plugin's approvals (on uninstall, a source switch without `keepData`
-    /// and a revocation). Returns the titles of the approved actions that ran, for a revocation notice; none without
-    /// the helper.
-    pub(super) async fn forget_approvals(&self, id: &PluginId) -> Vec<String> {
-        if !self.started.load(std::sync::atomic::Ordering::SeqCst) {
-            return Vec::new();
+    /// and a revocation); one it could not forget is retried before the plugin's next `actions.run`.
+    pub(super) async fn forget_approvals(&self, id: &PluginId) {
+        if let Err(e) = crate::broker::actions::forget(&self.ctx, id, None).await {
+            tracing::warn!(plugin = %id, error = %e, "the root helper could not forget the plugin's approvals yet");
         }
-        let ran = crate::broker::actions::list(&self.ctx, Some(id)).await.unwrap_or_default().into_iter();
-        let ran = ran
-            .filter(|a| a.runs.iter().any(|r| r.outcome != bathys_proto::api::ActionOutcome::Approved))
-            .map(|a| a.title)
-            .collect();
-        match self.ctx.svc().broker.forget_actions(id, None).await {
-            Err(e) if e.code != ErrorCode::Enotsup => {
-                tracing::warn!(plugin = %id, error = %e, "the root helper could not forget the plugin's approvals")
-            }
-            _ => {}
-        }
-        ran
     }
 
+    /// Tell the user something about a plugin (a host-written `toast`).
     pub(super) fn notify(&self, id: &PluginId, name: &str, title: &str, body: String) {
         let push = ToastPush {
             plugin: id.clone(),
@@ -427,6 +414,7 @@ impl RegistryCore {
     /// and the previous version, reload. `prune` removes versions older than the previous one.
     pub(super) async fn switch_to(&self, m: &Arc<Manifest>, sw: Switch, prune: bool) -> RpcResult<()> {
         consent::refuse_phase_d(m)?;
+        crate::broker::actions::descriptions(m)?;
         let id = &m.id;
         let existing = self.get(id);
         if existing.is_some() {

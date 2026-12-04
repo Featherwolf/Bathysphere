@@ -178,7 +178,8 @@ async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_ev
     let plain = h.store.add_catalog_package(&pkg("cat-1", &mk(id, "1.0.0", json!({})))).unwrap();
     let forked = json!({"backend": "main.py", "upstream": upstream});
     let backed = h.store.add_catalog_package(&pkg("cat-2", &mk(id, "2.0.0", forked))).unwrap();
-    let actions = json!({"actions": [{"id": "ntp-on", "title": "Clock", "type": "time.ntp-on", "params": {}}]});
+    let actions = json!({"backend": "main.py", "upstream": upstream,
+                         "actions": [{"id": "ntp-on", "title": "Clock", "type": "time.ntp-on", "params": {}}]});
     let acting = h.store.add_catalog_package(&pkg("cat-3", &mk(id, "3.0.0", actions))).unwrap();
     let routed = h.store.add_catalog_package(&pkg("cat-4", &mk(id, "4.0.0", json!({"contributes": route})))).unwrap();
     h.store.set_catalog(snapshot(&[&routed], json!({"revoked": []}), 1));
@@ -204,8 +205,8 @@ async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_ev
         json!([{"id": id, "from": "2.0.0", "to": "3.0.0", "needsConsent": true}])
     );
     let v = home.request("update.apply", json!({"id": id})).await.unwrap();
-    assert_eq!(v["consent"]["update"]["changed"], json!(["backend", "actions"]));
-    assert_eq!(ids(&v["consent"]), ["prompt.can", "actions", "actions.repeat"]);
+    assert_eq!(v["consent"]["update"]["changed"], json!(["actions"]), "only the actions differ");
+    assert_eq!(ids(&v["consent"]), ["fork.catalog", "prompt.can", "backend", "actions", "actions.repeat"]);
     home.request("consent.answer", json!({"consentId": v["consent"]["consentId"], "accept": false})).await.unwrap();
     h.store.set_catalog(snapshot(&[&plain, &backed, &routed], json!({"revoked": []}), 5));
     not_yet(home.request("update.apply", json!({"id": id})).await);
