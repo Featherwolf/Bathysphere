@@ -4,10 +4,10 @@
 //! of seat0's active session and exits after 60 s idle. It runs only reviewed action types
 //! (`action-types.json`) that an administrator approved, each as a transient system service.
 
-mod files;
 mod helper;
 mod system;
-mod types;
+
+use bathys_helper::{files, types};
 
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd};

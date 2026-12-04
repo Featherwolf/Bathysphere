@@ -245,7 +245,7 @@ where
     d.deserialize_map(Unique(PhantomData))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub mod tests {
     use super::*;
 
