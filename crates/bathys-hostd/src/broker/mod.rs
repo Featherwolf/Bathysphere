@@ -41,6 +41,7 @@
 //! and test CA ([`net::EgressConfig::for_tests`]; the public-IP rule stays on for every address
 //! not explicitly allowed); integration through `tests/harness`.
 
+pub mod actions;
 pub mod assets;
 pub mod clipboard;
 pub mod confine;
@@ -193,6 +194,10 @@ pub trait Broker: Component {
     /// A host Copy button (an instructions card or a `code` node) was used: `clipboard.write`
     /// is refused for the next 60 s (§5.3). Called by whoever performs the host copy.
     fn note_host_copy(&self) {}
+
+    /// `actions.forget` (§12): the root helper forgets the plugin's approvals (one action's, or
+    /// all), and its actions the user did not allow may ask again. `ENOTSUP` without the helper.
+    async fn forget_actions(&self, plugin: &PluginId, action: Option<&str>) -> RpcResult<()>;
 }
 
 /// Host-drawn dialogs (§5.3 "Host dialogs", §4 hardware confirms). At most one dialog per
@@ -320,6 +325,7 @@ pub(crate) struct Shared {
     pub(crate) egress: net::Egress,
     pub(crate) host_copy_at: Mutex<Option<tokio::time::Instant>>,
     pub(crate) dialogs: Arc<ui::HostDialogs>,
+    pub(crate) actions: Mutex<actions::Runs>,
 }
 
 impl fmt::Debug for Shared {
@@ -341,6 +347,7 @@ impl Shared {
             files_locks: KeyedLocks::default(),
             secrets_key: secrets::KeyCache::default(),
             host_copy_at: Mutex::new(None),
+            actions: Mutex::default(),
         })
     }
 }
@@ -474,10 +481,10 @@ impl CoreBroker {
             ("clipboard", _) => clipboard::handle(sh, call, method, p).await,
             ("ui", _) => ui::handle(sh, call, method, p).await,
             // §5.5: admitted here with manifest `backend` (§3.3); the supervisor, which owns the backend, carries it
-            // out. No package with `actions` is admitted yet.
+            // out.
             (_, "backend.call") if call.plugin.manifest.backend.is_some() => Ok(serde_json::json!({})),
             (_, "backend.call") => Err(rpc_err(ErrorCode::Eperm, "`backend.call` needs manifest `backend`")),
-            (_, "actions.run") => Err(rpc_err(ErrorCode::Eperm, "`actions.run` needs a declared action")),
+            (_, "actions.run") => actions::run(sh, call, p).await,
             _ => Err(rpc_err(ErrorCode::Einval, format!("unknown method `{method}`"))),
         }
     }
@@ -510,6 +517,12 @@ impl Broker for CoreBroker {
 
     fn note_host_copy(&self) {
         *self.sh.host_copy_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(tokio::time::Instant::now());
+    }
+
+    async fn forget_actions(&self, plugin: &PluginId, action: Option<&str>) -> RpcResult<()> {
+        self.sh.actions.lock().unwrap_or_else(|p| p.into_inner()).forget(plugin, action);
+        let p = serde_json::json!({ "plugin": plugin, "action": action });
+        actions::ask(&self.sh.ctx.paths().helper_socket(), "forget", p).await.map(drop)
     }
 }
 

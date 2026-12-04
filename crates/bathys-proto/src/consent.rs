@@ -197,8 +197,7 @@ fn event_words(e: &str) -> &str {
 /// The lines of the consent prompt for `m` (§4.1), which hostd sends as `ConsentRequest.lines`, in the catalogue's
 /// order: `source.*` and `fork.*`, `prompt.can`, a line for each thing the plugin may do (a hardware permission followed
 /// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). The Phase D
-/// fields hostd still refuses (`actions`, `steamWrites`, `contributes.routes`) get theirs with the steps that serve
-/// them.
+/// fields hostd still refuses (`steamWrites`, `contributes.routes`) get theirs with the steps that serve them.
 pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> Vec<ConsentLine> {
     let label = |key: &str| m.settings.iter().find(|s| s.key() == key).map_or(key, |s| s.label()).to_owned();
     let gate = |host: &str| m.network.iter().find(|n| n.host == host).map(|n| n.when.as_deref());
@@ -225,6 +224,11 @@ pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTree
             "background" if m.contributes.background => out.push(ConsentLine::new(id, [])),
             "backend" if m.backend.is_some() => out.push(ConsentLine::new(id, [])),
             "programs" if !m.programs.is_empty() => out.push(ConsentLine::new(id, [("programs", list(&m.programs))])),
+            "actions" if !m.actions.is_empty() => out.push(ConsentLine::new(
+                id,
+                [("actions", list(m.actions.iter().map(|a| c.action_descriptions.get(&a.id).map_or("", String::as_str))))],
+            )),
+            "actions.repeat" if !m.actions.is_empty() => out.push(ConsentLine::new(id, [])),
             "network" => {
                 let hosts: Vec<&str> = m.network.iter().filter(|n| n.when.is_none()).map(|n| n.host.as_str()).collect();
                 if !hosts.is_empty() {

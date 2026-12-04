@@ -202,13 +202,14 @@ async fn handle(state: &Arc<ApiState>, conn: ConnId, req: &Request) -> Response 
                 .await
                 .map(|()| Empty {}))
         }
-        // Phase D (§12): the approvals are the root helper's, and this hostd does not reach it yet.
-        n::ACTIONS_LIST | n::ACTIONS_FORGET => failed(
-            req.id,
-            api::normalize_params(&req.op, &req.p)
-                .err()
-                .unwrap_or_else(|| rpc_err(ErrorCode::Enotsup, "this Bathysphere can't list or forget approvals yet")),
-        ),
+        n::ACTIONS_LIST => {
+            typed!(req, ops::ActionsList, |p| crate::broker::actions::list(&state.ctx, p.plugin.as_ref()).await)
+        }
+        n::ACTIONS_FORGET => typed!(req, ops::ActionsForget, |p| svc
+            .broker
+            .forget_actions(&p.plugin, p.action.as_deref())
+            .await
+            .map(|()| Empty {})),
         // check_access refuses unknown ops before this point; keep the match total anyway.
         other => failed(req.id, rpc_err(ErrorCode::Einval, format!("unknown op `{other}`"))),
     }

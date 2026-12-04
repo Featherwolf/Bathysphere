@@ -19,7 +19,7 @@
 //! uninstalled, then a kill when `_unload` and `_uninstall` have had their 2 s each and the exit grace); an end the run
 //! did not ask for ends the run as a crash (§4), and every call still waiting fails.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -128,7 +128,7 @@ impl Backend {
             api_version,
             backend: m.backend.clone().unwrap_or_default(),
             programs: m.programs.clone(),
-            actions: BTreeMap::new(),
+            actions: crate::broker::actions::commands(m),
         };
         let RuntimeProcess { stdin, stdout, stderr, child, isolation } =
             core.config.launcher.launch_backend(spec).await?;

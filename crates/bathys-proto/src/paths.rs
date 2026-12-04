@@ -236,6 +236,16 @@ impl Paths {
         }
     }
 
+    /// The root helper's socket (§12): `/run/bathysphere-helper.sock`, or `<runtime dir>/helper.sock`
+    /// with `BATHYS_HOME`.
+    pub fn helper_socket(&self) -> PathBuf {
+        if self.isolated {
+            self.runtime_dir.join("helper.sock")
+        } else {
+            PathBuf::from("/run/bathysphere-helper.sock")
+        }
+    }
+
     /// `$prefix/bin`.
     pub fn bin_dir(&self) -> PathBuf {
         self.prefix.join("bin")

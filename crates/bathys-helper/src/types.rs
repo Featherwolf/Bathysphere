@@ -205,6 +205,12 @@ impl ActionType {
         self.argv.iter().map(|w| value(w).unwrap_or_else(|| w.clone())).collect()
     }
 
+    /// The description with each `{param}` replaced by its value, as consent and the approval
+    /// prompt show it (§4.1).
+    pub fn describe(&self, params: &BTreeMap<String, Value>) -> String {
+        params.iter().fold(self.description.clone(), |d, (name, v)| d.replace(&format!("{{{name}}}"), &word(v)))
+    }
+
     /// The approval key's hash (§12 Approval): lowercase hex SHA-256 of the compact JSON
     /// `{"params": <params>, "type": <this type's whole entry>}`, members sorted by name at
     /// every level.
@@ -378,6 +384,14 @@ pub mod tests {
             t.command(&params(r#"{"word":"hello world","n":7}"#)),
             ["/usr/bin/env", "--flag", "hello world", "7"]
         );
+    }
+
+    #[test]
+    fn the_description_shows_the_values() {
+        let mut t = base();
+        t.description = "Say {word} {n} times, {word}".into();
+        t.params.insert("n".into(), Rule::Range([0, 9]));
+        assert_eq!(t.describe(&params(r#"{"word":"hello","n":7}"#)), "Say hello 7 times, hello");
     }
 
     #[test]
