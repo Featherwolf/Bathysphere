@@ -315,7 +315,8 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         .map(|r| {
             let m = &r.ctx.manifest;
             let rt = svc.supervisor.status(&r.ctx.id);
-            // A version that uses Phase D is never run yet (`consent::refuse_phase_d`): none of its surfaces works.
+            // A version with actions, writes or routes is never run yet (`consent::refuse_phase_d`): none of its
+            // surfaces works.
             let refused = crate::consent::refuse_phase_d(m).is_err();
             PluginEntry {
                 id: r.ctx.id.clone(),

@@ -224,11 +224,11 @@ fn local_install_consent_without_a_terminal() {
     assert_eq!(r.code, 4, "{r:?}");
     for want in [
         "== Install Game Notes 1.1.0 ==",
-        "Local package, not from the catalog",
-        &format!("SHA-256:     {sha}"),
-        "Runs in the background whenever Game Mode starts",
-        "Starts when: session.resume",
-        "Install the helper [administrator command] [Downloads or runs code]",
+        &format!("From a file, not from the catalog. Fingerprint: {sha}  (#source.local)"),
+        "Run in the background whenever Game Mode starts",
+        "Start by itself when: the device wakes up",
+        "Show admin steps you run yourself: Install the helper",
+        "Show steps that download or run code: Install the helper",
     ] {
         assert!(r.out.contains(want), "missing {want:?}:\n{}", r.out);
     }
@@ -279,7 +279,7 @@ fn local_install_consent_without_a_terminal() {
     let v = r.json();
     assert_eq!(v["accepted"], true);
     assert_eq!(v["consent"]["sha256"], sha.as_str());
-    assert!(r.err.contains("Local package, not from the catalog"), "with --json the prompt goes to stderr");
+    assert!(r.err.contains("From a file, not from the catalog"), "with --json the prompt goes to stderr");
     let last = h.st().answers.last().unwrap().clone();
     assert_eq!(last["accept"], true);
     assert!(last.get("keepData").is_none(), "same source: no data choice");
@@ -409,7 +409,7 @@ fn consent_list_answer_and_decline() {
     let cid = req["consentId"].as_str().unwrap().to_owned();
     let (code, out, _) = on_pty(&sb, &["consent", "answer", &cid], &[("Type \"allow\"", "\n")]);
     assert_eq!(code, 4, "{out}");
-    assert!(out.contains("Can contact these servers:"), "{out}");
+    assert!(out.contains("Connect to these servers: api.example.com  (#network)"), "{out}");
     assert_eq!(h.st().answers.last().unwrap()["accept"], false);
     no_violations(&h);
 }
@@ -537,19 +537,17 @@ fn catalog_install_replacing_a_local_package_asks_about_data() {
     let r = sb.run(&[&args[..], &["--accept-consent", &d]].concat());
     assert_eq!(r.code, 0, "{r:?}");
     assert_eq!(digest_of(&r.out), d);
-    assert!(r.out.contains("This catalog version replaces a local package"), "{}", r.out);
+    assert!(r.out.contains("Replaces the copy you installed from a file"), "{}", r.out);
     assert_eq!(h.st().last("install.start").unwrap(), json!({"source": "catalog", "id": LOCAL, "version": "3.0.0"}));
     assert_eq!(h.st().answers.last().unwrap()["keepData"], true);
     let r = sb.run(&["install", WEATHER, "--yes", "--accept-permissions", "network,notifications"]);
     assert_eq!(r.code, 4, "servers are not pinned by a permission list: {r:?}");
     assert!(r.err.contains(&format!("--accept-consent {}", digest_of(&r.out))), "{r:?}");
     for want in [
-        "Can contact these servers:",
-        "  - api.example.com\n",
-        "  - sync.example.com\n      reason given by the plugin: \"Sync notes\"\n      Bathysphere allows it only while the setting \"sync\" is on\n",
-        "img.example.com (images and video)",
-        "Media groups",
-        "@steam-media: ",
+        "Connect to these servers: api.example.com  (#network)",
+        "Connect only while \"Sync\" is on: sync.example.com  (#network.when)",
+        "Connect to these servers and show their pictures: img.example.com  (#media)",
+        "Show pictures and videos from @steam-media: ",
     ] {
         assert!(r.out.contains(want), "missing {want:?}:\n{}", r.out);
     }
@@ -607,7 +605,7 @@ fn hostile_strings_never_reach_the_terminal_raw() {
         ("/plugin/name".into(), json!("Evil\u{1b}]0;pwned\u{7}\u{1b}[2J\u{9b}31m\u{202e}Name")),
         ("/plugin/description".into(), json!("line1\nline2\r\u{200b}caf\u{e9}")),
         ("/plugin/authors".into(), json!(["\u{1b}[1mBold"])),
-        ("/network/1/reason".into(), json!("\u{1b}[8mhidden")),
+        ("/lines/3/values/hosts/0".into(), json!("\u{1b}[8mhidden")),
     ];
     let r = sb.run(&["install", WEATHER]);
     assert_eq!(r.code, 4);
@@ -760,14 +758,14 @@ fn interactive_consent_on_a_terminal() {
     let (code, out, _) = on_pty(
         &sb,
         &["install", "--file", pkg.to_str().unwrap()],
-        &[("Type \"allow\"", "allow\n"), ("Keep this plugin's data?", "\n")],
+        &[("Type \"allow\"", "allow\n"), ("Keep this plugin's data, approvals and hardware rules?", "\n")],
     );
     assert_eq!(code, 0, "{out}");
     assert_eq!(h.st().answers.last().unwrap()["keepData"], false);
     // Same source now (file → file): no data question, so nothing to keep.
     let (code, out, _) = on_pty(&sb, &["install", "--file", pkg.to_str().unwrap()], &[("Type \"allow\"", "allow\n")]);
     assert_eq!(code, 0, "{out}");
-    assert!(!out.contains("Keep this plugin's data?"), "{out}");
+    assert!(!out.contains("Keep this plugin's data"), "{out}");
     assert!(h.st().answers.last().unwrap().get("keepData").is_none());
     // Back to a catalog install, then a local one again, keeping the data this time.
     for p in h.st().plugins.iter_mut().filter(|p| p["id"] == WEATHER) {
@@ -776,7 +774,7 @@ fn interactive_consent_on_a_terminal() {
     let (code, _, _) = on_pty(
         &sb,
         &["install", "--file", pkg.to_str().unwrap()],
-        &[("Type \"allow\"", "allow\n"), ("Keep this plugin's data?", "keep\n")],
+        &[("Type \"allow\"", "allow\n"), ("Keep this plugin's data, approvals and hardware rules?", "keep\n")],
     );
     assert_eq!(code, 0);
     assert_eq!(h.st().answers.last().unwrap()["keepData"], true);

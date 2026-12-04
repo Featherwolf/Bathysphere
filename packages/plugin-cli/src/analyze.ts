@@ -4,9 +4,10 @@
  *
  * 1. the manifest: JSON syntax and duplicate keys, bathys-proto's validator (wasm, every §3.2
  *    rule) and `schemas/manifest.schema.json`;
- * 2. the package files: names, symlinks, asset types and magic bytes, i18n tables, the 20 MiB
- *    asset limit, case clashes, and every package path the manifest names (`main`, icons, LUTs)
- *    against the files the package will hold (bathys-proto's `check_package_paths`);
+ * 2. the package files (with a `backend`, also its `plugin.json`, `.py` files and `py_modules/`):
+ *    names, symlinks, asset types and magic bytes, i18n tables, the 20 MiB asset limit, case
+ *    clashes, and every package path the manifest names (`main`, icons, LUTs, `backend`) against
+ *    the files the package will hold (bathys-proto's `check_package_paths`);
  * 3. the bundle (in memory): one ES2023 module, no imports, no `import()`, no Node built-ins,
  *    unavailable globals;
  * 4. permissions vs the broker calls the code makes: tools/review's permission table when
@@ -58,6 +59,15 @@ function manifestMain(text: string): string {
     return typeof m.main === "string" ? m.main : "main.js";
   } catch {
     return "main.js";
+  }
+}
+
+/** Does the manifest name a `backend` (a Decky fork's Python backend, SPEC §3.2)? */
+function hasBackend(text: string): boolean {
+  try {
+    return typeof (JSON.parse(text) as { backend?: unknown }).backend === "string";
+  } catch {
+    return false;
   }
 }
 
@@ -182,7 +192,7 @@ export async function analyze(project: Project, opts: AnalyzeOptions = {}): Prom
   }
 
   // Package files.
-  const collected = collectStaticFiles(project);
+  const collected = collectStaticFiles(project, hasBackend(manifestText));
   diags.push(...collected.diagnostics.filter((d) => opts.verbose || d.code !== "package.hidden-skipped"));
   const files = new Map<string, Uint8Array>();
   for (const f of collected.files) files.set(f.path, readFileSync(f.abs));

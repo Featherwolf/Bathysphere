@@ -228,7 +228,7 @@ impl State {
         let installed_source = self.plugins.iter().find(|p| p["id"] == m["id"]).map(|p| p["source"].clone());
         let replaces_source = installed_source.is_some_and(|s| s != if local { "file" } else { "catalog" });
         let update = update.map(|(from, old)| (from, man.consent_change(&Manifest::from_value(old).unwrap())));
-        let ctx = ConsentContext {
+        let mut ctx = ConsentContext {
             consent_id: id.clone(),
             local,
             sha256,
@@ -237,6 +237,7 @@ impl State {
             replaces_source,
             ..ConsentContext::default()
         };
+        ctx.lines = bathys_proto::consent::prompt(&man, &ctx, &MediaGroups::builtin(), &Default::default());
         let r = ConsentRequest::new(&man, ctx, &MediaGroups::builtin()).map_err(|e| (ErrorCode::Einval, e))?;
         let mut v = serde_json::to_value(&r).unwrap();
         for (ptr, val) in std::mem::take(&mut self.tamper) {

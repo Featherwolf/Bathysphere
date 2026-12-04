@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! What M5 reports: `health.hardware` and `hardware.state` (§8.2, trusted clients: bus names and
 //! plugin ids), `system.hardware.get` (§5.3, a plugin's view: owner `self`/`other`, the holder's
-//! name), and the consent lines (§4: each hardware permission with this device's envelope).
+//! name), and the consent envelope (§4.1: the `hw.*` lines of each hardware permission on this device).
 //!
 //! What the hardware probes found wrong (a source that did not answer, the provider's problems,
 //! bounds warnings where a provider range is wider than hostd's table, a failed seat0 check) is
@@ -13,10 +13,10 @@
 use std::collections::BTreeMap;
 
 use bathys_proto::api::{
-    hardware_warnings, Backend as IfaceBackend, ConsentHardware, DaemonHealth, Grants, HardwareHealth,
-    HardwareInterface, HardwareStateResult, HostKnob, PpdPresence, Presence, ProviderHealth,
-    HARDWARE_CONSENT_PERMISSIONS, HARDWARE_NOT_AVAILABLE,
+    hardware_warnings, Backend as IfaceBackend, DaemonHealth, Grants, HardwareHealth, HardwareInterface,
+    HardwareStateResult, HostKnob, PpdPresence, Presence, ProviderHealth,
 };
+use bathys_proto::consent::{ConsentLine, LineValue};
 use bathys_proto::hardware::{Knob, Ownership};
 use bathys_proto::rpc::broker::{HardwareState, KnobOwner, KnobStatus, ProviderInfo, ProviderState as PState};
 use bathys_system::health::{hardware_health, HealthSources};
@@ -25,7 +25,7 @@ use bathys_system::hw1::ProviderState;
 use super::confirm::fan_words;
 use super::knobs::{charge_bounds, tdp_bounds, Route, Snapshot};
 use super::service::Core;
-use crate::types::{Manifest, Permission, PluginCtx};
+use crate::types::{Permission, PluginCtx};
 
 fn pstate(s: ProviderState) -> PState {
     match s {
@@ -232,99 +232,96 @@ pub async fn health(core: &Core) -> HardwareHealth {
     }
 }
 
-/// The §4 sentence for `system.profiles`.
-pub const PROFILES_LINE: &str = "Can change boost, energy mode, CPU limits, SoC balance, GPU range, fan and charging pause automatically when a game starts or stops, the charger is plugged or unplugged, the battery falls below a level, or the device wakes";
-
-/// This device's envelope per hardware permission (cached for [`consent_lines`]).
-pub async fn envelope(core: &Core, snap: &Snapshot) -> BTreeMap<Permission, Vec<String>> {
+/// This device's envelope per hardware permission (§4.1), cached for consent prompts: the `hw.*` lines of each
+/// permission this device serves; `system.profiles` has none (its own line says it all), and a permission this
+/// device cannot serve has no entry (`hw.none`).
+pub async fn envelope(core: &Core, snap: &Snapshot) -> BTreeMap<Permission, Vec<ConsentLine>> {
     let be = core.be();
     let table = snap.table(&core.cfg.fs_root);
     let on = |k: Knob| snap.resolve(k).route.is_some();
+    let n = |x: &dyn std::fmt::Display| LineValue::Text(x.to_string());
     let mut perf = Vec::new();
     if on(Knob::Tdp) {
         if let Ok(t) = be.som.tdp().await {
             if let Ok((lo, hi)) = tdp_bounds(t.min, t.max, table) {
-                perf.push(format!("Change the sustained power limit (TDP) between {lo} W and {hi} W"));
+                perf.push(ConsentLine::new("hw.tdp", [("min", n(&lo)), ("max", n(&hi))]));
             }
         }
     }
     if on(Knob::Gpu) {
         if let Ok(g) = be.som.gpu().await {
-            perf.push(format!("Change the GPU performance level ({})", g.levels.join(", ")));
+            perf.push(ConsentLine::new("hw.gpu.level", [("levels", LineValue::List(g.levels))]));
             if let (Some(lo), Some(hi)) = (g.min, g.max) {
-                perf.push(format!("Set a manual GPU clock between {lo} MHz and {hi} MHz"));
+                perf.push(ConsentLine::new("hw.gpu.clock", [("min", n(&lo)), ("max", n(&hi))]));
             }
         }
     }
     if on(Knob::GpuPowerProfile) {
-        perf.push("Change the GPU power profile".to_owned());
+        perf.push(ConsentLine::new("hw.gpu.profile", []));
     }
     if on(Knob::Profile) {
         if let Ok(p) = be.som.profile().await {
-            perf.push(format!("Change the performance profile ({})", p.available.join(", ")));
+            perf.push(ConsentLine::new("hw.profile", [("profiles", LineValue::List(p.available))]));
         }
     }
     if on(Knob::CpuBoost) {
-        perf.push("Turn CPU boost on or off".to_owned());
+        perf.push(ConsentLine::new("hw.cpuBoost", []));
     }
     if on(Knob::Governor) {
-        perf.push("Change the CPU scaling governor".to_owned());
+        perf.push(ConsentLine::new("hw.governor", []));
     }
     if on(Knob::Energy) {
-        perf.push("Hold the power-saver or performance energy mode while it runs".to_owned());
+        perf.push(ConsentLine::new("hw.energy", []));
     }
     if on(Knob::Boost) {
         if let Ok(b) = be.hw1.boost().await {
-            perf.push(format!("Change boost power between the sustained limit and {} W", b.max));
+            perf.push(ConsentLine::new("hw.boost", [("max", n(&b.max))]));
         }
     }
     let mut adv = Vec::new();
     if on(Knob::Epp) {
-        adv.push("Change the CPU's energy preference".to_owned());
+        adv.push(ConsentLine::new("hw.epp", []));
     }
     if on(Knob::CpuLimits) {
         if let Ok(c) = be.hw1.cpu_limits().await {
             let cap = table.map_or(50, |t| t.min_perf_pct_ac_only_max).min(50);
-            adv.push(format!(
-                "Limit CPU performance down to {} %, and raise its minimum up to {cap} % while on AC",
-                c.max_perf_pct_min.max(30)
-            ));
+            adv.push(ConsentLine::new("hw.cpuLimits", [("min", n(&c.max_perf_pct_min.max(30))), ("max", n(&cap))]));
         }
     }
     if on(Knob::SocBalance) {
         if let Ok(s) = be.hw1.soc_balance().await {
-            adv.push(format!("Change the SoC power balance between {} and {}", s.balance_min, s.balance_max));
+            adv.push(ConsentLine::new("hw.socBalance", [("min", n(&s.balance_min)), ("max", n(&s.balance_max))]));
         }
     }
     if on(Knob::GpuRange) {
         if let Ok(g) = be.hw1.gpu_range().await {
-            adv.push(format!("Change the GPU clock range between {} MHz and {} MHz", g.floor_mhz, g.ceil_mhz));
+            adv.push(ConsentLine::new("hw.gpuRange", [("min", n(&g.floor_mhz)), ("max", n(&g.ceil_mhz))]));
         }
     }
     if on(Knob::PackagePower) {
-        adv.push("Read the CPU package power".to_owned());
+        adv.push(ConsentLine::new("hw.packageW", []));
     }
     let mut battery = Vec::new();
     if on(Knob::ChargeLimit) {
         if let Ok(c) = be.som.charge_limit().await {
             if let Ok((lo, hi)) = charge_bounds(c.min, c.max, table) {
-                battery.push(format!("Stop charging at a limit between {lo} % and {hi} %"));
+                battery.push(ConsentLine::new("hw.chargeLimit", [("min", n(&lo)), ("max", n(&hi))]));
             }
         }
     }
     if on(Knob::ChargeBehaviour) {
-        battery.push("Pause charging while the device is awake".to_owned());
+        battery.push(ConsentLine::new("hw.chargeBehaviour", []));
     }
     let mut fan = Vec::new();
     match snap.resolve(Knob::Fan).route {
-        Some(Route::Som(_)) => fan.push("Switch the fan between SteamOS and firmware control".to_owned()),
+        Some(Route::Som(_)) => fan.push(ConsentLine::new("hw.fan.control", [])),
         Some(_) => {
             if let Ok(f) = be.hw1.fan().await {
-                let modes: Vec<String> = f.modes.iter().map(|m| fan_words(m)).collect();
                 let temp = table.map(|t| format!("at {} °C, ", t.fan_revert_c)).unwrap_or_default();
-                fan.push(format!(
-                    "Change the fan mode ({}); the fan returns to Auto {temp}before sleep and when the plugin stops",
-                    modes.join(", ")
+                let modes = LineValue::List(f.modes.iter().map(|m| fan_words(m)).collect());
+                fan.push(ConsentLine::new(
+                    "hw.fan",
+                    [("modes", modes), ("when", n(&format!("{temp}before sleep and when the plugin stops")))],
                 ));
             }
         }
@@ -342,30 +339,17 @@ pub async fn envelope(core: &Core, snap: &Snapshot) -> BTreeMap<Permission, Vec<
     ]
     .into_iter()
     .any(on);
-    let mut out = BTreeMap::new();
-    for (p, lines) in [
+    let mut out: BTreeMap<Permission, Vec<ConsentLine>> = [
         (Permission::SystemPerformance, perf),
         (Permission::SystemPowerAdvanced, adv),
         (Permission::SystemBattery, battery),
         (Permission::SystemFan, fan),
-        (Permission::SystemProfiles, if rules_possible { vec![PROFILES_LINE.to_owned()] } else { Vec::new() }),
-    ] {
-        if !lines.is_empty() {
-            out.insert(p, lines);
-        }
+    ]
+    .into_iter()
+    .filter(|(_, lines)| !lines.is_empty())
+    .collect();
+    if rules_possible {
+        out.insert(Permission::SystemProfiles, Vec::new());
     }
     out
-}
-
-/// `ConsentRequest.hardware`: one entry per requested hardware permission.
-pub fn consent_lines(core: &Core, manifest: &Manifest) -> Vec<ConsentHardware> {
-    let env = core.st().envelope.clone();
-    HARDWARE_CONSENT_PERMISSIONS
-        .iter()
-        .filter(|p| manifest.has_permission(**p))
-        .map(|p| ConsentHardware {
-            permission: *p,
-            lines: env.get(p).cloned().unwrap_or_else(|| vec![HARDWARE_NOT_AVAILABLE.to_owned()]),
-        })
-        .collect()
 }

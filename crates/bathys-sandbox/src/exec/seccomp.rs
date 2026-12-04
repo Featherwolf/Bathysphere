@@ -288,10 +288,163 @@ pub fn allowlist() -> Vec<Allowed> {
     v
 }
 
+/// A condition on the low 32 bits of an `int` argument.
+fn cond32(arg: u8, op: SeccompCmpOp, v: u64) -> SeccompCondition {
+    SeccompCondition::new(arg, SeccompCmpArgLen::Dword, op, v).expect("valid condition")
+}
+
+/// `clone` without namespace flags: threads and, with declared programs, processes.
+fn clone_process() -> Vec<SeccompRule> {
+    vec![rule(vec![cond(0, SeccompCmpOp::MaskedEq(CLONE_NAMESPACE_FLAGS), 0)])]
+}
+
+/// The ioctl requests of native mode: the isatty probes, `FIONBIO` (asyncio's non-blocking
+/// descriptors) and `FIOCLEX` (CPython's close-on-exec). Never `TIOCSTI` or `TIOCLINUX`.
+#[allow(clippy::unnecessary_cast)] // the request type differs between glibc and musl
+pub const IOCTL_NATIVE: [u64; 4] =
+    [libc::TCGETS as u64, libc::TIOCGWINSZ as u64, libc::FIONBIO as u64, libc::FIOCLEX as u64];
+
+fn ioctl_native() -> Vec<SeccompRule> {
+    IOCTL_NATIVE.into_iter().map(|req| rule(vec![cond(1, SeccompCmpOp::Eq, req)])).collect()
+}
+
+/// The fcntl commands of native mode: [`FCNTL_ALLOWED`] and SQLite's record locks.
+pub const FCNTL_NATIVE: [libc::c_int; 2] = [libc::F_GETLK, libc::F_SETLK];
+
+fn fcntl_native() -> Vec<SeccompRule> {
+    FCNTL_ALLOWED
+        .into_iter()
+        .chain(FCNTL_NATIVE)
+        .map(|cmd| rule(vec![cond32(1, SeccompCmpOp::Eq, cmd as u64)]))
+        .collect()
+}
+
+/// The prctl options of native mode: thread names, and `PR_SET_NO_NEW_PRIVS` and
+/// `PR_SET_SECCOMP` for the bridge's own filter (a filter only narrows).
+pub const PRCTL_NATIVE: [libc::c_int; 3] = [libc::PR_SET_NAME, libc::PR_SET_NO_NEW_PRIVS, libc::PR_SET_SECCOMP];
+
+fn prctl_native() -> Vec<SeccompRule> {
+    PRCTL_NATIVE.into_iter().map(|o| rule(vec![cond32(0, SeccompCmpOp::Eq, o as u64)])).collect()
+}
+
+/// `socketpair(AF_UNIX, SOCK_STREAM)`, flag bits allowed: asyncio's self-pipe.
+fn socketpair_unix_stream() -> Vec<SeccompRule> {
+    let flags = (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC) as u32;
+    vec![rule(vec![
+        cond32(0, SeccompCmpOp::Eq, libc::AF_UNIX as u64),
+        cond32(1, SeccompCmpOp::MaskedEq(u64::from(!flags)), libc::SOCK_STREAM as u64),
+    ])]
+}
+
+/// `sendto` without an address (`send` on a socketpair).
+fn null_address() -> Vec<SeccompRule> {
+    vec![rule(vec![cond(4, SeccompCmpOp::Eq, 0)])]
+}
+
+/// pid 0: the caller itself.
+fn pid_0() -> Vec<SeccompRule> {
+    vec![rule(vec![cond32(0, SeccompCmpOp::Eq, 0)])]
+}
+
+/// Native mode's allowlist (§5.1): [`allowlist`] with wider `ioctl`, `fcntl`, `prctl` and (with
+/// declared programs) `clone` rules, plus what CPython, its stdlib, the bridge, the corpus backends,
+/// a declared program and the loader's listings were measured to need (README, "Measuring the
+/// native allowlist"). Process creation only with `programs`. Never `sendmsg` or `recvmsg`; of the
+/// never-list only `execve` (Landlock decides what runs) and an `AF_UNIX` stream `socketpair`.
+pub fn native_allowlist(programs: bool) -> Vec<Allowed> {
+    let a = |name, nr, rules, why| Allowed { name, nr, rules, why };
+    let mut v: Vec<Allowed> =
+        allowlist().into_iter().filter(|a| !matches!(a.name, "ioctl" | "fcntl" | "prctl" | "clone")).collect();
+    let clone = if programs { clone_process } else { clone_thread };
+    v.extend([
+        a("ioctl", libc::SYS_ioctl, ioctl_native, "measured: isatty (TCGETS), asyncio (FIONBIO), CPython (FIOCLEX)"),
+        a("fcntl", libc::SYS_fcntl, fcntl_native, "measured: descriptor flags, SQLite's record locks"),
+        a("prctl", libc::SYS_prctl, prctl_native, "measured: the bridge's filter; thread names as in the wasm list"),
+        a("clone", libc::SYS_clone, clone, "measured: threads; with programs, subprocess's children"),
+        a("socketpair", libc::SYS_socketpair, socketpair_unix_stream, "measured: asyncio's self-pipe"),
+        a("sendto", libc::SYS_sendto, null_address, "measured: asyncio's self-pipe"),
+        a("prlimit64", libc::SYS_prlimit64, pid_0, "measured: getrlimit (glibc)"),
+        a("getpgid", libc::SYS_getpgid, pid_0, "§5.1: os.getpgid(0) of a program's process group"),
+        a("getsid", libc::SYS_getsid, pid_0, "§5.1: os.getsid(0)"),
+        a("setpgid", libc::SYS_setpgid, pid_0, "measured: subprocess's process_group; os.setpgrp()"),
+        a("execve", libc::SYS_execve, any, "measured: the interpreter, declared programs (Landlock decides)"),
+    ]);
+    let plain: &[(&'static str, i64, &'static str)] = &[
+        ("stat", libc::SYS_stat, "measured: CPython's stdlib"),
+        ("lstat", libc::SYS_lstat, "measured: CPython's stdlib"),
+        ("newfstatat", libc::SYS_newfstatat, "measured: CPython's stdlib"),
+        ("access", libc::SYS_access, "measured: CPython's stdlib, ld.so"),
+        ("readlink", libc::SYS_readlink, "measured: CPython's start"),
+        ("readlinkat", libc::SYS_readlinkat, "measured: CPython's start"),
+        ("getdents64", libc::SYS_getdents64, "measured: os.listdir"),
+        ("lseek", libc::SYS_lseek, "measured: file reads and writes"),
+        ("pwrite64", libc::SYS_pwrite64, "measured: SQLite"),
+        ("fsync", libc::SYS_fsync, "measured: SQLite"),
+        ("fdatasync", libc::SYS_fdatasync, "measured: SQLite"),
+        ("ftruncate", libc::SYS_ftruncate, "measured: SQLite"),
+        ("mkdir", libc::SYS_mkdir, "measured: os.makedirs"),
+        ("mkdirat", libc::SYS_mkdirat, "measured: os.mkdir(dir_fd=)"),
+        ("rmdir", libc::SYS_rmdir, "measured: os.rmdir"),
+        ("rename", libc::SYS_rename, "measured: os.replace"),
+        ("renameat", libc::SYS_renameat, "measured: os.rename(src_dir_fd=)"),
+        ("unlink", libc::SYS_unlink, "measured: os.remove"),
+        ("unlinkat", libc::SYS_unlinkat, "measured: shutil.rmtree"),
+        ("symlink", libc::SYS_symlink, "measured: os.symlink"),
+        ("symlinkat", libc::SYS_symlinkat, "measured: os.symlink(dir_fd=)"),
+        ("link", libc::SYS_link, "measured: os.link"),
+        ("linkat", libc::SYS_linkat, "measured: os.link(src_dir_fd=)"),
+        ("truncate", libc::SYS_truncate, "measured: os.truncate"),
+        ("chmod", libc::SYS_chmod, "measured: os.chmod, shutil.copymode"),
+        ("fchmod", libc::SYS_fchmod, "measured: os.fchmod"),
+        ("fchmodat", libc::SYS_fchmodat, "measured: os.chmod(dir_fd=)"),
+        ("listxattr", libc::SYS_listxattr, "measured: shutil.copystat"),
+        ("llistxattr", libc::SYS_llistxattr, "measured: shutil.copystat of a symlink"),
+        ("statfs", libc::SYS_statfs, "measured: os.statvfs, shutil.disk_usage"),
+        ("fstatfs", libc::SYS_fstatfs, "measured: os.fstatvfs"),
+        ("pselect6", libc::SYS_pselect6, "measured: select.select"),
+        ("utimensat", libc::SYS_utimensat, "measured: os.utime (touch)"),
+        ("chdir", libc::SYS_chdir, "measured: the bridge's chdir to the package"),
+        ("getcwd", libc::SYS_getcwd, "measured: os.getcwd, os.path.abspath"),
+        ("uname", libc::SYS_uname, "measured: platform, os.uname"),
+        ("inotify_init", libc::SYS_inotify_init, "measured: a file watcher"),
+        ("dup2", libc::SYS_dup2, "measured: the bridge's stdio"),
+        ("pipe2", libc::SYS_pipe2, "measured: subprocess"),
+        ("epoll_create1", libc::SYS_epoll_create1, "measured: asyncio"),
+        ("epoll_ctl", libc::SYS_epoll_ctl, "measured: asyncio"),
+        ("epoll_wait", libc::SYS_epoll_wait, "measured: asyncio"),
+        ("recvfrom", libc::SYS_recvfrom, "measured: asyncio's self-pipe"),
+        ("getsockname", libc::SYS_getsockname, "measured: asyncio"),
+        ("getpid", libc::SYS_getpid, "measured: CPython, SQLite"),
+        ("geteuid", libc::SYS_geteuid, "measured: SQLite"),
+        ("arch_prctl", libc::SYS_arch_prctl, "measured: every dynamic start (ld.so)"),
+        ("set_tid_address", libc::SYS_set_tid_address, "measured: every dynamic start (glibc)"),
+        ("writev", libc::SYS_writev, "measured: ld.so's output (--list, load errors)"),
+    ];
+    v.extend(plain.iter().map(|&(name, nr, why)| a(name, nr, any, why)));
+    if programs {
+        let p: &[(&'static str, i64, &'static str)] = &[
+            ("vfork", libc::SYS_vfork, "measured: subprocess"),
+            ("wait4", libc::SYS_wait4, "measured: subprocess"),
+            ("close_range", libc::SYS_close_range, "measured: subprocess's children (posix_spawn fails without it)"),
+            ("setsid", libc::SYS_setsid, "measured: subprocess's start_new_session"),
+            ("kill", libc::SYS_kill, "§5.1: signals within the sandbox (Popen.kill)"),
+            ("tkill", libc::SYS_tkill, "§5.1: signals within the sandbox"),
+            ("tgkill", libc::SYS_tgkill, "§5.1: signals within the sandbox (raise)"),
+        ];
+        v.extend(p.iter().map(|&(name, nr, why)| a(name, nr, any, why)));
+    }
+    v
+}
+
 /// What a syscall outside the allowlist gets: kill the process, or (measurement builds with the
 /// `seccomp-audit` feature, debug only) log it and let it through.
 const MISMATCH: SeccompAction =
     if cfg!(feature = "seccomp-audit") { SeccompAction::Log } else { SeccompAction::KillProcess };
+
+/// Native mode's answer to a syscall outside its allowlist: `EPERM` (CPython and programs probe
+/// calls they can do without), or logged in measurement builds.
+const NATIVE_MISMATCH: SeccompAction =
+    if cfg!(feature = "seccomp-audit") { SeccompAction::Log } else { SeccompAction::Errno(libc::EPERM as u32) };
 
 /// Is this a measurement build?
 pub const AUDIT: bool = cfg!(feature = "seccomp-audit");
@@ -302,12 +455,14 @@ fn arch() -> Result<TargetArch, String> {
 
 /// Compile both filters.
 pub fn programs() -> Result<(BpfProgram, BpfProgram), String> {
+    compile(allowlist(), MISMATCH)
+}
+
+/// Compile `list` (mismatch: `mismatch`) and the clone3 filter.
+fn compile(list: Vec<Allowed>, mismatch: SeccompAction) -> Result<(BpfProgram, BpfProgram), String> {
     let arch = arch()?;
-    let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
-    for a in allowlist() {
-        rules.insert(a.nr, (a.rules)());
-    }
-    let allow = SeccompFilter::new(rules, MISMATCH, SeccompAction::Allow, arch)
+    let rules: BTreeMap<i64, Vec<SeccompRule>> = list.into_iter().map(|a| (a.nr, (a.rules)())).collect();
+    let allow = SeccompFilter::new(rules, mismatch, SeccompAction::Allow, arch)
         .map_err(|e| format!("seccomp allowlist: {e}"))?;
     let mut enosys: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     enosys.insert(libc::SYS_clone3, Vec::new());
@@ -321,7 +476,16 @@ pub fn programs() -> Result<(BpfProgram, BpfProgram), String> {
 /// Install both filters on every thread of the process. The clone3 filter goes first:
 /// seccompiler sets `PR_SET_NO_NEW_PRIVS` before each install, which the allowlist forbids.
 pub fn install() -> Result<(), String> {
-    let (allow, enosys) = programs()?;
+    load(programs()?)
+}
+
+/// Install native mode's filters: [`native_allowlist`] with `EPERM` for the rest, and the clone3
+/// filter.
+pub fn install_native(programs: bool) -> Result<(), String> {
+    load(compile(native_allowlist(programs), NATIVE_MISMATCH)?)
+}
+
+fn load((allow, enosys): (BpfProgram, BpfProgram)) -> Result<(), String> {
     apply_filter_all_threads(&enosys).map_err(|e| format!("seccomp: {e}"))?;
     apply_filter_all_threads(&allow).map_err(|e| format!("seccomp: {e}"))?;
     Ok(())
@@ -422,5 +586,107 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate entries");
+    }
+
+    /// §5.1's never-list without `execve` and `socketpair`, which native mode allows (a stream pair
+    /// only), and with `sendmsg` and `recvmsg`, which it never allows.
+    const NATIVE_NEVER: &[&str] = &[
+        "io_uring_setup",
+        "io_uring_enter",
+        "io_uring_register",
+        "socket",
+        "connect",
+        "bind",
+        "listen",
+        "accept",
+        "accept4",
+        "sendmsg",
+        "recvmsg",
+        "pidfd_open",
+        "pidfd_getfd",
+        "pidfd_send_signal",
+        "clone3",
+        "execveat",
+        "fork",
+        "open_by_handle_at",
+        "mount",
+        "umount2",
+        "unshare",
+        "setns",
+        "fsopen",
+        "fsconfig",
+        "fsmount",
+        "move_mount",
+        "open_tree",
+        "personality",
+        "ptrace",
+        "process_vm_readv",
+        "process_vm_writev",
+        "bpf",
+        "perf_event_open",
+        "userfaultfd",
+        "keyctl",
+        "add_key",
+        "request_key",
+        "seccomp",
+        "memfd_secret",
+        "pivot_root",
+        "chroot",
+    ];
+
+    #[test]
+    fn native_filters_compile_without_duplicates() {
+        for programs in [false, true] {
+            let names: Vec<&str> = native_allowlist(programs).iter().map(|a| a.name).collect();
+            let mut sorted = names.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), names.len(), "duplicate entries");
+            let (a, b) = compile(native_allowlist(programs), NATIVE_MISMATCH).unwrap();
+            assert!(!a.is_empty() && !b.is_empty());
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unnecessary_cast)] // the request type differs between glibc and musl
+    fn native_never_list() {
+        for programs in [false, true] {
+            let v = native_allowlist(programs);
+            for bad in NATIVE_NEVER {
+                // clone3 stays on the list only to be answered ENOSYS by the second filter.
+                assert!(*bad == "clone3" || !v.iter().any(|a| a.name == *bad), "{bad} must not be allowed");
+            }
+            for conditional in [
+                "socketpair",
+                "sendto",
+                "prlimit64",
+                "getpgid",
+                "getsid",
+                "setpgid",
+                "ioctl",
+                "fcntl",
+                "prctl",
+                "clone",
+            ] {
+                let a = v.iter().find(|a| a.name == conditional).unwrap();
+                assert!(!(a.rules)().is_empty(), "{conditional} must have argument rules");
+            }
+        }
+        assert!(
+            !FCNTL_NATIVE.iter().any(|c| [8, 10, 15, 1024, 1026].contains(c)),
+            "no F_SETOWN, F_SETSIG, F_SETLEASE, F_NOTIFY"
+        );
+        assert!(!IOCTL_NATIVE.contains(&(libc::TIOCSTI as u64)) && !IOCTL_NATIVE.contains(&(libc::TIOCLINUX as u64)));
+    }
+
+    #[test]
+    fn native_process_creation_needs_programs() {
+        let names = |p| native_allowlist(p).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        for call in ["vfork", "wait4", "close_range", "setsid", "kill", "tkill", "tgkill"] {
+            assert!(!names(false).contains(&call) && names(true).contains(&call), "{call}");
+        }
+        let clone = |p| (native_allowlist(p).into_iter().find(|a| a.name == "clone").unwrap().rules)();
+        assert_eq!(clone(false), clone_thread());
+        assert_eq!(clone(true), clone_process());
     }
 }

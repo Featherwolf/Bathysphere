@@ -29,6 +29,7 @@ use bathys_proto::rpc::{
     SettingsChangedParams,
 };
 
+use super::backend::Backend;
 use super::deliver::status_card;
 use super::format::Formatters;
 use super::logs::PluginLogs;
@@ -37,6 +38,7 @@ use super::surfaces::{Instance, Modal, Pending, Target};
 use super::SupervisorConfig;
 use crate::ctx::HostCtx;
 use crate::events::{Event, Received, Subscription};
+use crate::launcher::LaunchError;
 use crate::types::{
     rpc_err, ConnId, DeactivateReason, ErrorCode, FocusCtx, Locale, Permission, PluginCtx, PluginId, RpcError,
     RpcResult, RunId, SurfaceKey,
@@ -44,6 +46,8 @@ use crate::types::{
 
 /// Manifest events kept per plugin while its sandbox starts.
 const MAX_QUEUED_EVENTS: usize = 64;
+/// Why a plugin whose backend's Decky folders are over their quota is suspended (§5.5).
+pub const OVER_QUOTA: &str = "because its files take more than 50 MiB";
 /// Connections remembered as "most recently interacting" per plugin.
 const MAX_RECENT: usize = 16;
 
@@ -153,6 +157,7 @@ pub struct Core {
     pub groups: MediaGroups,
     state: Mutex<State>,
     isolation: Mutex<Option<IsolationReport>>,
+    backends: Mutex<Option<String>>,
     next_run: AtomicU64,
     pub(super) next_tree: AtomicU64,
     shutting_down: AtomicBool,
@@ -192,6 +197,7 @@ impl Core {
             groups: load_media_groups(&ctx),
             state: Mutex::new(State::default()),
             isolation: Mutex::new(None),
+            backends: Mutex::new(None),
             next_run: AtomicU64::new(1),
             next_tree: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
@@ -253,9 +259,25 @@ impl Core {
         }
     }
 
-    /// `health.isolation`.
+    /// Why Python backends do not run here, or the Landlock rules the sandbox of the last one started lacks (§5.1);
+    /// `None` when it lacks none.
+    pub fn note_backends(&self, why: Option<String>) {
+        let changed = {
+            let mut cur = self.backends.lock().unwrap_or_else(|p| p.into_inner());
+            std::mem::replace(&mut *cur, why) != *cur
+        };
+        if changed {
+            self.ctx.emit(Event::HealthChanged);
+        }
+    }
+
+    /// `health.isolation`, whose `reason` ends with [`Core::note_backends`]'s words.
     pub fn isolation(&self) -> Option<IsolationReport> {
-        self.isolation.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        let mut r = self.isolation.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let (Some(r), Some(why)) = (&mut r, self.backends.lock().unwrap_or_else(|p| p.into_inner()).clone()) {
+            r.reason = Some(r.reason.take().map_or(why.clone(), |old| format!("{old}; {why}")));
+        }
+        r
     }
 
     /// Is the plugin's invoke clock paused (a host dialog or its modal is open, §5.2)?
@@ -408,6 +430,30 @@ impl Core {
         let locale = self.init_locale();
         let init = self.init_message(&pctx, &locale);
         let id = RunId(self.next_run.fetch_add(1, Ordering::Relaxed));
+        // §5.5: the backend starts first, so the runtime's `backend.call`s can go to it at once (they wait for its
+        // `ready` there, in order). Where it cannot run, the plugin runs without it and health says why.
+        let backend = match &pctx.manifest.backend {
+            None => None,
+            Some(_) => Some(match Backend::launch(self, id, &pctx).await {
+                Ok(b) => Ok(b),
+                Err(LaunchError::Unavailable(m)) => {
+                    self.host_log(plugin, LogLevel::Error, &format!("its backend does not run: {m}"));
+                    // Health is the device's: it names whose backend did not start (the reason may be the plugin's).
+                    self.note_backends(Some(format!("{plugin}: {m}")));
+                    Err(m)
+                }
+                Err(LaunchError::OverQuota(m)) => {
+                    self.host_log(plugin, LogLevel::Error, &m);
+                    self.suspend(plugin, OVER_QUOTA).await;
+                    return Err(rpc_err(ErrorCode::Eperm, format!("{} was turned off: {m}", pctx.name())));
+                }
+                Err(LaunchError::Failed(m)) => {
+                    self.crashed(plugin, &format!("backend launch failed: {m}")).await;
+                    return Err(rpc_err(ErrorCode::Eplugin, "the plugin's backend could not be started"));
+                }
+            }),
+        };
+        let since = Instant::now();
         let args = LaunchArgs {
             id,
             plugin: pctx.clone(),
@@ -415,8 +461,13 @@ impl Core {
             init,
             memory_limit_mb: self.config.memory_limit_mb,
             ready_timeout: self.config.timing.ready_timeout,
+            backend: backend.clone(),
         };
-        let run = match run::launch(self, args).await {
+        let launched = run::launch(self, args).await;
+        if let (Err(_), Some(Ok(b))) = (&launched, &backend) {
+            b.stop(false, &self.config.timing).await;
+        }
+        let run = match launched {
             Ok(r) => r,
             Err(StartFail::Unavailable(m)) => {
                 self.host_log(plugin, LogLevel::Error, &format!("cannot start: no sandbox available: {m}"));
@@ -436,6 +487,13 @@ impl Core {
                 return Err(rpc_err(ErrorCode::Eplugin, "the plugin stopped while starting"));
             }
             st.slot(plugin).run = Some(run.clone());
+        }
+        // §4: no `ready` within 10 s is a crash, the backend's too; the run's end counts it.
+        if let Some(Ok(b)) = &backend {
+            if let Err(why) = b.ready(self.config.timing.ready_timeout.saturating_sub(since.elapsed())).await {
+                run.kill(why.clone());
+                return Err(rpc_err(ErrorCode::Eplugin, format!("the plugin stopped while starting: {why}")));
+            }
         }
         let settings = self.ctx.plugin_settings(&pctx.manifest);
         let activate = Invoke::Activate(ActivateParams { settings });
@@ -545,7 +603,7 @@ impl Core {
             &format!("crash {count} within the last {} s: {reason}", t.crash_window.as_secs()),
         );
         if count >= t.crash_limit {
-            self.suspend(plugin).await;
+            self.suspend(plugin, "after repeated crashes").await;
             return;
         }
         let name = self.plugin_name(plugin);
@@ -594,20 +652,21 @@ impl Core {
         }
     }
 
-    /// 5 crashes in 10 minutes: suspend until the user enables the plugin again (§4).
-    async fn suspend(self: &Arc<Self>, plugin: &PluginId) {
+    /// Suspend until the user enables the plugin again, `why` (§4: 5 crashes in 10 minutes; §5.5: its backend's Decky
+    /// folders over their quota).
+    pub async fn suspend(self: &Arc<Self>, plugin: &PluginId, why: &str) {
         let persisted = self.ctx.state().update(|d| {
             d.file.suspended.insert(plugin.clone());
             Ok(())
         });
         if let Err(e) = persisted {
-            tracing::error!(plugin = %plugin, error = %e, "could not record the crash suspension");
+            tracing::error!(plugin = %plugin, error = %e, "could not record the suspension");
         }
         let name = self.plugin_name(plugin);
         let card = status_card(
             &name,
             "bad",
-            &format!("{name} stopped after repeated crashes and was turned off. Turn it on again on its page in Bathysphere Home."),
+            &format!("{name} stopped {why} and was turned off. Turn it on again on its page in Bathysphere Home."),
         );
         let (run, pushes) = {
             let mut st = self.lock();
@@ -622,10 +681,10 @@ impl Core {
         };
         self.send_pushes(pushes);
         if let Some((run, tx)) = run {
-            self.finish_stop(plugin, &run, tx).await;
+            self.finish_stop(plugin, &run, tx, false).await;
         }
-        self.host_log(plugin, LogLevel::Error, "suspended after repeated crashes");
-        tracing::warn!(plugin = %plugin, "plugin suspended after repeated crashes");
+        self.host_log(plugin, LogLevel::Error, &format!("suspended {why}"));
+        tracing::warn!(plugin = %plugin, "plugin suspended {why}");
         self.ctx.svc().dialogs.close_for_plugin(plugin);
         self.ctx.emit(Event::PluginDeactivated { plugin: plugin.clone(), reason: DeactivateReason::CrashSuspended });
         self.ctx.emit(Event::PluginStateChanged { plugin: plugin.clone() });
@@ -633,7 +692,7 @@ impl Core {
         let toast = ToastPush {
             plugin: plugin.clone(),
             plugin_name: name,
-            title: "Stopped after repeated crashes".into(),
+            title: format!("Stopped {why}"),
             body: Some("Turn it on again on its page in Bathysphere Home.".into()),
             duration_ms: bathys_proto::rpc::broker::limits::TOAST_DEFAULT_MS,
         };
@@ -713,7 +772,7 @@ impl Core {
             self.ctx.svc().dialogs.close_for_plugin(plugin);
             match (run, starting) {
                 (Some((run, tx)), _) => {
-                    self.finish_stop(plugin, &run, tx).await;
+                    self.finish_stop(plugin, &run, tx, reason == DeactivateReason::Uninstalled).await;
                     self.host_log(plugin, LogLevel::Info, &format!("stopped ({reason:?})"));
                 }
                 (None, Some(mut rx)) => {
@@ -733,8 +792,14 @@ impl Core {
 
     /// Stop `run` (taken out of its slot with [`Slot::take_run_for_stop`]), then let waiting
     /// starts go ahead.
-    async fn finish_stop(self: &Arc<Self>, plugin: &PluginId, run: &Arc<RunShared>, tx: watch::Sender<bool>) {
-        run.stop(self.config.timing.deactivate_timeout, self.config.timing.exit_grace).await;
+    async fn finish_stop(
+        self: &Arc<Self>,
+        plugin: &PluginId,
+        run: &Arc<RunShared>,
+        tx: watch::Sender<bool>,
+        uninstall: bool,
+    ) {
+        run.stop(self.config.timing.deactivate_timeout, self.config.timing.exit_grace, uninstall).await;
         {
             let mut st = self.lock();
             let slot = st.slot(plugin);
@@ -746,7 +811,8 @@ impl Core {
     }
 
     /// The actor's periodic idle check (§4: 60 s with no open surface, modal or host dialog, no
-    /// pending call or invoke, and no `background`).
+    /// pending invoke but `backend.event` and `steam.callback`, and no `background`; pending broker
+    /// calls, `backend.call` included, do not count). The stop ends the backend too.
     pub async fn idle_tick(self: &Arc<Self>, run: &Arc<RunShared>) {
         if run.phase() != RunPhase::Ready || run.plugin.manifest.contributes.background {
             *run.idle_since().lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -754,8 +820,7 @@ impl Core {
         }
         let plugin = run.plugin.id.clone();
         let shows = self.lock().slots.get(&plugin).is_some_and(|s| s.shows_anything());
-        let busy =
-            shows || run.pending_invokes() > 0 || run.pending_calls() > 0 || self.ctx.svc().dialogs.has_open(&plugin);
+        let busy = shows || run.pending_invokes() > 0 || self.ctx.svc().dialogs.has_open(&plugin);
         let now = Instant::now();
         let since = {
             let mut s = run.idle_since().lock().unwrap_or_else(|p| p.into_inner());
@@ -780,7 +845,7 @@ impl Core {
         if let Some((run, tx)) = taken {
             self.host_log(&plugin, LogLevel::Info, "stopping: idle");
             let core = self.clone();
-            tokio::spawn(async move { core.finish_stop(&plugin, &run, tx).await });
+            tokio::spawn(async move { core.finish_stop(&plugin, &run, tx, false).await });
         }
     }
 
@@ -793,25 +858,26 @@ impl Core {
 
     /// Send `event` to `run` now (in order) and log a failed reply later.
     pub fn send_event(self: &Arc<Self>, run: &Arc<RunShared>, ev: &HostEvent) {
-        let name = ev.name();
-        match run.send_invoke(&ev.to_invoke()) {
+        self.send_logged(run, &ev.to_invoke(), &format!("event `{}`", ev.name()));
+    }
+
+    /// Send `inv` (`what` in the log) to `run` now (in order) and log a failed reply later.
+    pub fn send_logged(self: &Arc<Self>, run: &Arc<RunShared>, inv: &Invoke, what: &str) {
+        match run.send_invoke(inv) {
             Ok(p) => {
                 let core = self.clone();
                 let plugin = run.plugin.id.clone();
                 let pause = self.pause_check(&plugin);
                 let timeout = self.config.timing.handler_timeout;
+                let what = what.to_owned();
                 tokio::spawn(async move {
                     if let Err(InvokeFail::Rpc(e)) = p.wait(timeout, Some(pause)).await {
-                        core.host_log(
-                            &plugin,
-                            LogLevel::Warn,
-                            &format!("event `{name}` failed: {}: {}", e.code, e.message),
-                        );
+                        core.host_log(&plugin, LogLevel::Warn, &format!("{what} failed: {}: {}", e.code, e.message));
                     }
                 });
             }
             Err(InvokeFail::Rpc(e)) => {
-                self.host_log(&run.plugin.id, LogLevel::Warn, &format!("event `{name}` not sent: {}", e.message))
+                self.host_log(&run.plugin.id, LogLevel::Warn, &format!("{what} not sent: {}", e.message))
             }
             Err(InvokeFail::Gone { .. }) => {}
         }

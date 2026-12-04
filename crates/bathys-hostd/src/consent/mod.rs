@@ -10,10 +10,11 @@
 //!   permission the manifest requests (the registry writes the grants).
 //! - **The prompt's content comes from the package**: the request is built from the validated
 //!   manifest of the staged (or, for a rollback, installed) version, plus host-written parts:
-//!   the robustness label, the hardware lines from [`crate::hardware::Hardware::consent_lines`]
-//!   (this device's envelope, or "Not available on this device"), the media group members from
-//!   hostd's `media-groups.json`, the re-encoded icon path, `sha256` and `source: "file"` for
-//!   local packages, the update diff and `replacesSource`.
+//!   the robustness label, the hardware envelope from [`crate::hardware::Hardware::consent_envelope`]
+//!   (this device's `hw.*` lines, or `hw.none`), the media group members from hostd's
+//!   `media-groups.json`, the re-encoded icon path, `sha256` and `source: "file"` for local
+//!   packages, the update diff and `replacesSource`. Its `lines` are the prompt (§4.1): catalogue
+//!   lines with the values the manifest names, which every renderer shows and nothing else.
 //! - **Input delay**: an `accept: true` that arrives within [`INPUT_DELAY`] of the request is
 //!   refused with `EBUSY` and the request stays pending (§4: prompts ignore input for the first
 //!   1 s; enforced here too so no client can accept a prompt the user never saw).
@@ -30,12 +31,13 @@ use semver::Version;
 use tokio::time::Instant;
 
 use bathys_proto::api::{ConsentContext, ConsentRequest};
+use bathys_proto::consent::{self, ConsentLine};
 use bathys_proto::manifest::{ConsentChange, ConsentField, MediaGroups};
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
 use crate::registry::StagedPackage;
-use crate::types::{rpc_err, ErrorCode, Manifest, PluginId, RpcResult};
+use crate::types::{rpc_err, ErrorCode, Manifest, Permission, PluginId, RpcResult};
 use crate::util::random;
 
 /// §4: prompts ignore input for the first second.
@@ -215,16 +217,23 @@ pub struct RequestOptions {
     pub replaces_source: bool,
 }
 
-/// Refuse a manifest that uses a Phase D field (§3.2), which this hostd cannot serve yet (`ENOTSUP`).
-/// The registry calls it wherever a package is admitted, updated, enabled or run, so no backend,
-/// program, root action, Steam write or route exists and no prompt shows one (fail closed).
+/// `ConsentRequest.hardware` (§8.2) from the envelope: the text of what the prompt shows under each requested
+/// permission this device serves (`system.profiles`: its own line). [`ConsentRequest::new`] gives one it cannot serve
+/// "Not available on this device", `hw.none`'s text.
+fn hardware_texts(m: &Manifest, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> BTreeMap<Permission, Vec<String>> {
+    let texts = |l: &[ConsentLine]| l.iter().map(|l| l.text(str::to_owned)).collect();
+    (hw.iter().filter(|(p, _)| m.has_permission(**p)))
+        .map(|(p, l)| (*p, if l.is_empty() { texts(&[ConsentLine::new(p.as_str(), [])]) } else { texts(l) }))
+        .collect()
+}
+
+/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): root actions, Steam writes
+/// and routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
+/// and no prompt shows one (fail closed).
 pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
     let used = [
-        ("backend", m.backend.is_some()),
-        ("programs", !m.programs.is_empty()),
         ("actions", !m.actions.is_empty()),
         ("steamWrites", !m.steam_writes.is_empty()),
-        ("upstream", m.upstream.is_some()),
         ("contributes.routes", !m.contributes.routes.is_empty()),
     ];
     match used.into_iter().find(|(_, u)| *u) {
@@ -244,32 +253,26 @@ pub fn build_request(
     o: RequestOptions,
 ) -> RpcResult<ConsentRequest> {
     refuse_phase_d(m)?;
-    let hardware_lines = ctx
-        .svc()
-        .hardware
-        .consent_lines(m)
-        .into_iter()
-        .filter(|h| !h.lines.is_empty())
-        .map(|h| (h.permission, h.lines))
-        .collect();
+    let hw = ctx.svc().hardware.consent_envelope();
     let icon = icon_path(m, &consent_id);
     let mut update = o.update;
-    // Phase D is refused above, so `changed` names only the ten fields before it, even when every
-    // field counts as changed because the consented version is gone (§8.2).
+    // Actions, writes and routes are refused above, so `changed` never names them, even when every field counts as
+    // changed because the consented version is gone (§8.2).
     if let Some((_, change)) = &mut update {
-        change.changed.retain(|f| ConsentField::ALL[..10].contains(f));
+        change.changed.retain(|f| ConsentField::ALL[..12].contains(f));
     }
-    let c = ConsentContext {
+    let mut c = ConsentContext {
         consent_id,
         local: o.local,
         sha256: if o.local { o.sha256 } else { None },
         icon,
         update,
         replaces_source: o.replaces_source,
-        hardware_lines,
-        // No `lines` yet (§4.1), and no action or write to describe: Phase D is refused above.
+        hardware_lines: hardware_texts(m, &hw),
+        // No action or write to describe: they are refused above.
         ..ConsentContext::default()
     };
+    c.lines = consent::prompt(m, &c, groups, &hw);
     ConsentRequest::new(m, c, groups).map_err(|e| rpc_err(ErrorCode::Einval, e))
 }
 
@@ -278,6 +281,7 @@ mod tests {
     use super::*;
     use crate::registry::store::StageId;
     use crate::types::PackageSource;
+    use bathys_proto::consent::LineValue;
 
     const M: &str = r#"{"manifestVersion":1,"id":"io.example.consent.one","name":"One","version":"1.0.0",
         "description":"d","api":"^1.1","icon":"assets/icon.png","permissions":["storage","system.fan","network"],
@@ -307,35 +311,69 @@ mod tests {
         }
     }
 
-    /// Until hostd serves Phase D, a package that uses one of its fields gets no prompt:
-    /// `ENOTSUP` naming the field. A `^1.2` package without them is asked for as before.
+    /// A backend, its programs and the Decky plugin a package forks are asked for with their §4.1 lines, the fork as
+    /// checked only from the catalog. Root actions, Steam writes and routes get no prompt yet: `ENOTSUP` naming the
+    /// field.
     #[tokio::test]
-    async fn phase_d_fields_get_no_prompt() {
+    async fn backends_are_asked_for_and_the_rest_of_phase_d_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let ctx = crate::testing::ctx(d.path());
         let base = r#"{"manifestVersion":1,"id":"io.example.consent.d","name":"D","version":"1.0.0","description":"d","api":"^1.2""#;
-        let build =
-            |m: &Manifest| build_request(&ctx, &MediaGroups::builtin(), "0".repeat(32), m, RequestOptions::default());
-        assert!(build(&Manifest::parse(&format!("{base}}}")).unwrap()).is_ok());
+        let build = |m: &Manifest, local: bool| {
+            let o = RequestOptions { local, sha256: Some("ab".repeat(32)), ..RequestOptions::default() };
+            build_request(&ctx, &MediaGroups::builtin(), "0".repeat(32), m, o)
+        };
+        let fork = Manifest::parse(&format!(
+            r#"{base},"backend":"main.py","programs":["/usr/bin/ffprobe"],
+            "upstream":{{"repo":"https://github.com/a/b","commit":"0123456789abcdef0123456789abcdef01234567"}}}}"#
+        ))
+        .unwrap();
+        let ids = |r: &ConsentRequest| r.lines.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let r = build(&fork, false).unwrap();
+        assert_eq!(ids(&r), ["fork.catalog", "prompt.can", "backend", "programs"]);
+        assert!(r.backend && r.upstream.as_ref().unwrap().checked);
+        assert_eq!(r.programs, ["/usr/bin/ffprobe"]);
+        let r = build(&fork, true).unwrap();
+        assert_eq!(ids(&r), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
+        assert!(!r.upstream.unwrap().checked);
         for (field, extra) in [
-            ("backend", r#""backend":"main.py""#),
             ("actions", r#""actions":[{"id":"ntp-on","title":"Clock","type":"time.ntp-on","params":{}}]"#),
             ("steamWrites", r#""permissions":["steam.shim"],"steamWrites":[{"method":"Apps.SetAppHidden"}]"#),
-            (
-                "upstream",
-                r#""upstream":{"repo":"https://github.com/a/b","commit":"0123456789abcdef0123456789abcdef01234567"}"#,
-            ),
             ("contributes.routes", r#""contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}"#),
         ] {
             let m = Manifest::parse(&format!("{base},{extra}}}")).unwrap();
-            let e = build(&m).unwrap_err();
+            let e = build(&m, false).unwrap_err();
             assert_eq!(e.code, ErrorCode::Enotsup, "{field}");
             assert!(e.message.contains(&format!("`{field}`, which this Bathysphere can't run yet")), "{e:?}");
         }
-        // `programs` needs `backend`, so only a manifest built in code has it alone.
-        let mut m = Manifest::parse(&format!("{base}}}")).unwrap();
-        m.programs = vec!["/usr/bin/ffprobe".into()];
-        assert!(refuse_phase_d(&m).unwrap_err().message.contains("`programs`"));
+    }
+
+    /// `hardware` keeps the envelope's text: under a permission this device serves, its `hw.*` lines, or its own
+    /// line (`system.profiles`); one it cannot serve and one not requested have no entry.
+    #[test]
+    fn hardware_keeps_the_envelope_as_text() {
+        let m = Manifest::parse(
+            r#"{"manifestVersion":1,"id":"io.example.consent.hw","name":"Hw","version":"1.0.0","description":"d",
+            "api":"^1.1","permissions":["system.fan","system.performance","system.profiles"]}"#,
+        )
+        .unwrap();
+        let tdp =
+            ConsentLine::new("hw.tdp", [("min", LineValue::Text("3".into())), ("max", LineValue::Text("15".into()))]);
+        let hw = BTreeMap::from([
+            (Permission::SystemPerformance, vec![tdp]),
+            (Permission::SystemProfiles, vec![]),
+            (Permission::SystemBattery, vec![ConsentLine::new("hw.chargeBehaviour", [])]),
+        ]);
+        assert_eq!(
+            hardware_texts(&m, &hw),
+            BTreeMap::from([
+                (Permission::SystemPerformance, vec!["Set the power limit: 3 to 15 W".to_owned()]),
+                (
+                    Permission::SystemProfiles,
+                    vec!["Switch power settings by itself (games, charger, battery)".to_owned()]
+                ),
+            ])
+        );
     }
 
     #[test]
@@ -357,6 +395,9 @@ mod tests {
         assert_eq!(r.media.groups["@steam-media"].len(), 27, "every member of the group is shown");
         assert_eq!(r.hardware.len(), 1, "one entry per hardware permission");
         assert!(!r.hardware[0].lines.is_empty());
+        // The prompt (§4.1); the fake hardware has reported no envelope yet.
+        let ids: Vec<&str> = r.lines.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["prompt.can", "storage", "network", "network.when", "media.group", "system.fan", "hw.none"]);
         assert_eq!(
             r.plugin.icon.as_deref(),
             Some("/plugin-assets/io.example.consent.one/assets/icon.png?consent=0123456789abcdef0123456789abcdef")

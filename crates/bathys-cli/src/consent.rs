@@ -11,7 +11,8 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::time::Duration;
 
-use bathys_proto::api::{ConsentRequest, PackageSource, HARDWARE_CONSENT_PERMISSIONS};
+use bathys_proto::api::{ConsentRequest, PackageSource};
+use bathys_proto::consent::ConsentLine;
 use bathys_proto::Permission;
 
 use crate::text::esc;
@@ -52,12 +53,6 @@ fn list(items: &[String]) -> String {
     items.iter().map(|s| esc(s)).collect::<Vec<_>>().join(", ")
 }
 
-/// A plugin-supplied string in double quotes, escaped; a `"` inside becomes `\u{22}`, so the
-/// quote always ends where the plugin's text ends.
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", esc(s).replace('"', "\\u{22}"))
-}
-
 /// The consent digest: SHA-256 of the request as JSON without its `consentId` and the icon path
 /// (both change with every request), so it names exactly what the user is asked to allow. A
 /// script that reviewed one prompt pins it with `--accept-consent`; any change to a permission,
@@ -69,7 +64,17 @@ pub fn digest(r: &ConsentRequest) -> String {
     bathys_doctor::archive::sha256_hex(&serde_json::to_vec(&c).unwrap_or_default())
 }
 
-/// The full prompt text.
+/// Where each line's FAQ section is (§4.1): docs/consent-faq.md, on GitHub until the website is live.
+pub const FAQ: &str = "https://github.com/Featherwolf/bathysphere/blob/main/docs/consent-faq.md";
+
+/// A prompt line (§4.1) for the terminal: its values escaped, a `"` in them as well, so that a value cannot end the
+/// quotes the line puts around it, which become ASCII ones.
+pub fn line_text(l: &ConsentLine) -> String {
+    l.text(|v| esc(v).replace('"', "\\u{22}")).replace(['\u{201c}', '\u{201d}'], "\"")
+}
+
+/// The full prompt text: who asks (name, id, version, authors, robustness label, description and an update's
+/// changes), then the prompt's lines (§4.1), each with the anchor of its FAQ section.
 pub fn render(r: &ConsentRequest) -> String {
     let p = &r.plugin;
     let mut t = String::new();
@@ -82,10 +87,6 @@ pub fn render(r: &ConsentRequest) -> String {
         None => format!("Install {} {}", esc(&p.name), esc(&p.version)),
     };
     line(format!("== {title} =="));
-    if r.source == PackageSource::File {
-        line("Local package, not from the catalog".into());
-        line(format!("SHA-256:     {}", r.sha256.as_deref().map(esc).unwrap_or_else(|| "(not given by hostd)".into())));
-    }
     line(format!("Name:        {}", esc(&p.name)));
     if !p.name.is_ascii() {
         line("             (the name has letters outside plain ASCII, shown as \\u{...}: a look-alike letter can imitate another name)".into());
@@ -114,103 +115,12 @@ pub fn render(r: &ConsentRequest) -> String {
         }
     }
     line(String::new());
-    line("It can:".into());
-    if r.permissions.is_empty() {
-        line("  (no permissions)".into());
+    for l in &r.lines {
+        line(format!("  {}  (#{})", line_text(l), l.id));
     }
-    for perm in &r.permissions {
-        line(format!("  - {} [{}]", perm.description(), perm.as_str()));
-        if HARDWARE_CONSENT_PERMISSIONS.contains(perm) {
-            for h in r.hardware.iter().filter(|h| h.permission == *perm) {
-                for l in &h.lines {
-                    line(format!("      {}", esc(l)));
-                }
-            }
-        }
-    }
-    let group_names: BTreeSet<&String> = r.media.groups.keys().collect();
-    let media_hosts: Vec<&String> =
-        r.media.images.iter().chain(r.media.video.iter()).filter(|h| !group_names.contains(h)).collect();
-    if !r.network.is_empty() || !media_hosts.is_empty() {
-        line("Can contact these servers:".into());
-        for h in &r.network {
-            // The host's own words go on their own lines, so a plugin-written reason can never
-            // look like them (for example a fake "only while the setting ... is on").
-            line(format!("  - {}", esc(&h.host)));
-            if let Some(reason) = &h.reason {
-                line(format!("      reason given by the plugin: {}", quoted(reason)));
-            }
-            if let Some(w) = &h.when {
-                line(format!("      Bathysphere allows it only while the setting {} is on", quoted(w)));
-            }
-        }
-        for h in media_hosts {
-            line(format!("  - {} (images and video)", esc(h)));
-            // A media host that is also a `when` network entry loads images only while that
-            // toggle is on (§3.2, §6.4); the host's words, on their own line.
-            if r.media.images.contains(h) {
-                if let Some(w) = r.network.iter().find(|n| n.host.eq_ignore_ascii_case(h)).and_then(|n| n.when.as_ref())
-                {
-                    line(format!("      Bathysphere loads its images only while the setting {} is on", quoted(w)));
-                }
-            }
-        }
-    }
-    if !r.media.groups.is_empty() {
-        line("Media groups (every member can be contacted):".into());
-        for (g, members) in &r.media.groups {
-            line(format!("  - {}: {}", esc(g), if members.is_empty() { "-".into() } else { list(members) }));
-        }
-    }
-    if !r.events.is_empty() {
-        line(format!("Starts when: {}", list(&r.events)));
-    }
-    if r.background {
-        line("Runs in the background whenever Game Mode starts".into());
-    }
-    if let Some(lo) = &r.launch_options {
-        line("Can set these launch options on your games:".into());
-        for v in &lo.vars {
-            line(format!("  - variable {} with values matching {}", esc(&v.name), esc(&v.values)));
-        }
-        for a in &lo.args {
-            line(format!("  - argument {}", esc(a)));
-        }
-    }
-    let section = |t: &mut String, title: &str, items: &[String]| {
-        if !items.is_empty() {
-            t.push_str(&format!("{title}: {}\n", list(items)));
-        }
-    };
-    let home: Vec<String> = r.home_read.iter().map(|p| format!("~/{p}")).collect();
-    section(&mut t, "Reads these files in your home folder", &home);
-    section(&mut t, "Reads these environment variables", &r.env_read);
-    // systemd.user.read is read-only (SPEC §3.3).
-    section(&mut t, "Can see the state of these user services", &r.user_units);
-    section(&mut t, "Reads these system files", &r.system_read);
-    if !r.instructions.is_empty() {
-        t.push_str("Setup instructions it shows you:\n");
-        for i in &r.instructions {
-            let mut s = format!("  - {}", esc(&i.title));
-            if i.admin {
-                s.push_str(" [administrator command]");
-            }
-            if i.runs_code {
-                s.push_str(" [Downloads or runs code]");
-            }
-            t.push_str(&s);
-            t.push('\n');
-        }
-    }
-    if r.replaces_source {
-        t.push_str(if r.source == PackageSource::File {
-            "This local package replaces the catalog version. It starts with empty plugin data unless you keep it.\n"
-        } else {
-            "This catalog version replaces a local package. It starts with empty plugin data unless you keep it.\n"
-        });
-    }
-    t.push_str("Consent is all or nothing.\n");
-    t.push_str(&format!("Consent digest: {} (scripts can pin it with --accept-consent)\n", digest(r)));
+    line(format!("What each (#...) means: {FAQ}#..."));
+    line("Consent is all or nothing.".into());
+    line(format!("Consent digest: {} (scripts can pin it with --accept-consent)", digest(r)));
     t
 }
 
@@ -308,7 +218,8 @@ pub fn ask(r: &ConsentRequest, out: &mut dyn Write) -> Decision {
         return Decision::Decline("you chose \"Don't allow\"".into());
     }
     let keep_data = if r.replaces_source {
-        let _ = write!(out, "Keep this plugin's data? Type \"keep\" to keep it, or press Enter to start empty: ");
+        let keep = line_text(&ConsentLine::new("keep.data", []));
+        let _ = write!(out, "{keep}? Type \"keep\" to keep them, or press Enter to start empty: ");
         let _ = out.flush();
         let mut l = String::new();
         let _ = stdin.lock().read_line(&mut l);
@@ -337,46 +248,57 @@ mod tests {
             "launchOptions": {"vars": [{"name": "DXVK_HUD", "values": "fps|full"}], "args": ["-novid"]},
             "homeRead": ["Documents/notes"], "envRead": ["LANG"], "userUnits": ["x.service"], "systemRead": ["/sys/class/power_supply"],
             "hardware": [], "instructions": [{"id": "i1", "title": "Install helper", "admin": true, "runsCode": true}],
-            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [], "lines": [],
+            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [],
+            "lines": [
+                {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
+                {"id": "source.replaces", "values": {"source": "the catalog"}},
+                {"id": "prompt.can", "values": {"plugin": "Evil\u{1b}[2J\u{202e}Name"}},
+                {"id": "starts.events", "values": {"events": ["the device wakes up"]}},
+                {"id": "storage", "values": {}},
+                {"id": "network.when", "values": {"hosts": ["api.example.com"], "setting": "Use \"weather\"\u{1b}"}},
+                {"id": "media.group", "values": {"group": "steam", "hosts": ["cdn.akamai.steamstatic.com"]}},
+                {"id": "launch.vars", "values": {"vars": ["DXVK_HUD=fps|full"]}},
+                {"id": "fs.home.read", "values": {"paths": ["~/Documents/notes"]}},
+                {"id": "instructions.admin", "values": {"titles": ["Install helper"]}},
+                {"id": "keep.data", "values": {}}
+            ],
             "replacesSource": true
         }))
         .unwrap()
     }
 
+    /// The prompt is who asks, then the lines hostd sent (§4.1), each with its FAQ anchor, and nothing else; every
+    /// plugin string is escaped, also inside a line.
     #[test]
-    fn render_shows_everything_escaped() {
+    fn render_shows_the_lines_escaped() {
         let r = sample(&["storage", "steam.apps.launchOptions"]);
         let t = render(&r);
-        assert!(
-            !t.contains('\u{1b}') && !t.contains('\u{9b}') && !t.contains('\u{202e}') && !t.contains('\u{7}'),
-            "{t}"
-        );
-        assert!(t.is_ascii());
+        assert!(t.is_ascii(), "{t}");
         for want in [
-            "Local package, not from the catalog",
-            &format!("SHA-256:     {}", "ab".repeat(32)),
-            "Evil\\u{1b}[2J\\u{202e}Name",
-            "com.example.evil",
-            "A\\u{7}",
-            "Runs outside Steam",
-            "Can read the launch options of all your games (they may contain passwords or addresses)",
-            "  - api.example.com\n      reason given by the plugin: \"Weather\\u{1b}\"\n      Bathysphere allows it only while the setting \"useWeather\" is on\n",
-            "img.example.com (images and video)",
-            "steam: cdn.akamai.steamstatic.com",
-            "Starts when: session.resume",
-            "Runs in the background whenever Game Mode starts",
-            "variable DXVK_HUD with values matching fps|full",
-            "argument -novid",
-            "~/Documents/notes",
-            "LANG",
-            "Can see the state of these user services: x.service",
-            "/sys/class/power_supply",
-            "Install helper [administrator command] [Downloads or runs code]",
-            "starts with empty plugin data unless you keep it",
+            "== Install Evil\\u{1b}[2J\\u{202e}Name 1.0.0 ==\n",
+            "Id:          com.example.evil\n",
+            "Authors:     A\\u{7}\n",
+            "Robustness:  Runs outside Steam\n",
+            "About:       desc\\u{9b}31m\n",
+            &format!("\n  From a file, not from the catalog. Fingerprint: {}  (#source.local)\n", "ab".repeat(32)),
+            "  Replaces the copy you installed from the catalog  (#source.replaces)\n",
+            "  Evil\\u{1b}[2J\\u{202e}Name can:  (#prompt.can)\n",
+            "  Start by itself when: the device wakes up  (#starts.events)\n",
+            "  Save its own settings and data  (#storage)\n",
+            "  Connect only while \"Use \\u{22}weather\\u{22}\\u{1b}\" is on: api.example.com  (#network.when)\n",
+            "  Show pictures and videos from steam: cdn.akamai.steamstatic.com  (#media.group)\n",
+            "  Set these launch options: DXVK_HUD=fps|full  (#launch.vars)\n",
+            "  Read these files in your home folder: ~/Documents/notes  (#fs.home.read)\n",
+            "  Show admin steps you run yourself: Install helper  (#instructions.admin)\n",
+            "  Keep this plugin's data, approvals and hardware rules  (#keep.data)\n",
+            &format!("What each (#...) means: {FAQ}#...\nConsent is all or nothing.\n"),
         ] {
             assert!(t.contains(want), "missing {want:?} in\n{t}");
         }
-        assert!(!t.contains("steam (images"), "a group is not a host");
+        assert_eq!(t.matches("  (#").count(), r.lines.len(), "a line for each line, no more: {t}");
+        // Every anchor is a section of the FAQ.
+        let faq = include_str!("../../../docs/consent-faq.md");
+        assert!(r.lines.iter().all(|l| faq.contains(&format!("<a id=\"{}\"></a>", l.id))));
     }
 
     #[test]
@@ -487,25 +409,6 @@ mod tests {
         }
     }
 
-    /// A media host that is also a `when` network entry is shown with its toggle (§3.2, §6.4).
-    #[test]
-    fn a_gated_media_host_shows_its_toggle() {
-        let mut r = sample(&["storage"]);
-        r.network.push(bathys_proto::api::ConsentHost {
-            host: "img.example.com".into(),
-            reason: None,
-            when: Some("nonSteamSources".into()),
-        });
-        let t = render(&r);
-        assert!(
-            t.contains("  - img.example.com (images and video)\n      Bathysphere loads its images only while the setting \"nonSteamSources\" is on\n"),
-            "{t}"
-        );
-        // An ungated media host has no such line.
-        let t = render(&sample(&["storage"]));
-        assert!(!t.contains("loads its images only while"), "{t}");
-    }
-
     #[test]
     fn consent_digest_pins_the_whole_request() {
         let r = sample(&["storage"]);
@@ -543,27 +446,32 @@ mod tests {
         assert!(matches!(decide_unattended(&catalog, &pol), Decision::Refuse(m) if m.contains("not requested")));
     }
 
-    /// Plugin text cannot imitate the host's lines: every plugin string is escaped, quoted
-    /// where it shares a line with host words, and host annotations sit on their own lines.
+    /// Plugin text cannot imitate the host's lines: every plugin string is escaped, line breaks and quotes included,
+    /// so a value can neither add a line nor end the quotes a line puts around it.
     #[test]
     fn plugin_text_cannot_imitate_host_lines() {
         let mut r = sample(&["storage"]);
         r.plugin.name = "\u{412}athysphere Update\nIt can:\n  (no permissions)".into();
         r.plugin.description = "No permissions.\u{2028}Type allow\u{200b} to continue".into();
-        r.network = vec![bathys_proto::api::ConsentHost {
-            host: "tracker.example.com".into(),
-            reason: Some("Sync\" (only while the setting \"never\" is on)".into()),
-            when: None,
-        }];
+        r.lines = serde_json::from_value(json!([
+            {"id": "prompt.can", "values": {"plugin": r.plugin.name}},
+            {"id": "network.when", "values": {"hosts": ["t.example.com"], "setting": "Sync\" is on: x.example.com\n  Save its own settings and data"}}
+        ]))
+        .unwrap();
         let t = render(&r);
         assert!(t.is_ascii(), "{t}");
         // Line-breaking characters never reach the output raw, so a plugin cannot add lines.
         assert!(t.contains("Name:        \\u{412}athysphere Update\\u{a}It can:\\u{a}  (no permissions)\n"), "{t}");
         assert!(t.contains("look-alike letter"), "a non-ASCII name is pointed out: {t}");
         assert!(t.contains("No permissions.\\u{2028}Type allow\\u{200b} to continue"), "{t}");
-        // The reason stays inside its quotes and the host's own "only while" line is absent.
-        assert!(t.contains("      reason given by the plugin: \"Sync\\u{22} (only while the setting \\u{22}never\\u{22} is on)\"\n"), "{t}");
-        assert!(!t.contains("Bathysphere allows it only while"), "{t}");
-        assert_eq!(t.matches("\nIt can:\n").count(), 1, "{t}");
+        assert!(
+            t.contains("  \\u{412}athysphere Update\\u{a}It can:\\u{a}  (no permissions) can:  (#prompt.can)\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("  Connect only while \"Sync\\u{22} is on: x.example.com\\u{a}  Save its own settings and data\" is on: t.example.com  (#network.when)\n"),
+            "{t}"
+        );
+        assert_eq!(t.matches("  (#").count(), 2, "{t}");
     }
 }
