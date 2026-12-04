@@ -24,7 +24,9 @@ ROUTES = {
 
 
 def web(method, params):
-    """A stub net.fetch serving ROUTES."""
+    """A stub net.fetch serving ROUTES; it takes every fs.delete."""
+    if method == "fs.delete":
+        return None
     assert method == "net.fetch"
     answer = ROUTES[params["url"]]
     if isinstance(answer, Refused):
@@ -217,3 +219,25 @@ def test_without_files_plugin_a_response_over_the_inline_rule_is_EQUOTA(bridge):
     equota = "EQUOTA: the response body is over the 768 KiB inline limit; use saveTo"
     assert b.run(EACH_WAY) == [BLOCKED, *[equota] * 3, "plain \u00e9"]
     assert ["saveTo" in c["p"] for c in b.calls] == [True, False, True, False, False, False, False]
+
+
+def test_a_saved_body_is_deleted_again_after_erate(bridge):
+    """fs.delete of a saved body is sent again after ERATE, which a frontend and backend sharing the plugin's rate
+    limit can cause, so no body stays in files/ (§5.5 Network)."""
+    refusals = iter([True, True])
+
+    def broker(method, params):
+        if method == "fs.delete" and next(refusals, False):
+            raise Refused("ERATE", "too many calls")
+        return web(method, params)
+
+    b = bridge(broker=broker, files=True)
+    b.ready()
+    assert b.run("""
+        import urllib.request
+        def test(p):
+            return urllib.request.urlopen("https://api.example.com/text").read().decode()
+        """) == "plain \u00e9"
+    saved = [c["p"]["saveTo"] for c in b.calls if c["m"] == "net.fetch"]
+    assert [c["p"]["path"] for c in b.calls if c["m"] == "fs.delete"] == saved * 3
+    assert os.listdir(os.path.join(b.files, "fetched")) == []

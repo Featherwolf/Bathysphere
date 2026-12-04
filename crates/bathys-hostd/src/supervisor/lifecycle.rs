@@ -438,7 +438,8 @@ impl Core {
                 Ok(b) => Ok(b),
                 Err(LaunchError::Unavailable(m)) => {
                     self.host_log(plugin, LogLevel::Error, &format!("its backend does not run: {m}"));
-                    self.note_backends(Some(m.clone()));
+                    // Health is the device's: it names whose backend did not start (the reason may be the plugin's).
+                    self.note_backends(Some(format!("{plugin}: {m}")));
                     Err(m)
                 }
                 Err(LaunchError::OverQuota(m)) => {

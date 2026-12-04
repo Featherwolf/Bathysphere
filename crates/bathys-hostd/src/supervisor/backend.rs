@@ -46,6 +46,11 @@ use crate::types::{rpc_err, CallCtx, Permission, PluginCtx, RpcResult, RunId};
 
 /// One stderr line is cut to this many bytes (the plugin log cuts to 4 KiB as well).
 const MAX_STDERR_LINE_BYTES: usize = 4096;
+/// `backend.event` invokes of a run that may wait for the frontend's reply; a backend's emits past them are dropped
+/// (§5.5), each with a line in the plugin's log (under §5.2's limits).
+const MAX_PENDING_EVENTS: usize = 64;
+/// The backend's stderr hostd reads in a second; a backend that writes more waits on its output (§5.5).
+const MAX_STDERR_BYTES_PER_SECOND: usize = 64 * 1024;
 
 /// A running backend.
 pub struct Backend {
@@ -112,6 +117,11 @@ impl Backend {
             home_read: granted(Permission::FsHomeRead, &m.home_read),
             system_read: granted(Permission::FsSystemRead, &m.system_read),
         };
+        // §5.5: the bodies the bridge's shims saved and a backend that is gone left behind (it stopped while hostd
+        // fetched them) go before the next one starts.
+        if let Some(files) = &spec.files {
+            let _ = crate::registry::data::remove_tree(&files.join("fetched"));
+        }
         let dirs = spec.decky_dirs().map(|(host, _)| host).into();
         let init = BackendInit {
             env: spec.env(&m.version.to_string(), &m.authors.join(", ")),
@@ -363,12 +373,17 @@ impl Backend {
                     run.finish_call(call, result_lines(call, r)).await;
                 }
             }
-            BackendToHost::Emit { event, args } => {
-                if let Some(run) = self.run.get().and_then(Weak::upgrade) {
+            BackendToHost::Emit { event, args } => match self.run.get().and_then(Weak::upgrade) {
+                Some(run) if run.pending_events() >= MAX_PENDING_EVENTS => {
+                    let why = format!("backend.event `{event}` dropped: {MAX_PENDING_EVENTS} wait for the frontend");
+                    core.plugin_log(&self.plugin.id, LogLevel::Warn, &why);
+                }
+                Some(run) => {
                     let what = format!("backend.event `{event}`");
                     core.send_logged(&run, &Invoke::BackendEvent(BackendEventParams { event, args }), &what);
                 }
-            }
+                None => {}
+            },
         }
         Ok(())
     }
@@ -458,10 +473,12 @@ fn result_lines(id: u64, r: RpcResult<Reply>) -> Vec<Vec<u8>> {
     lines
 }
 
-/// The backend's stderr, line by line, into the plugin's log (§5.5: at level warn, §5.2's limits).
+/// The backend's stderr, line by line, into the plugin's log (§5.5: at level warn, §5.2's limits), at most
+/// [`MAX_STDERR_BYTES_PER_SECOND`] a second: past that, stderr is not read until the second is over.
 async fn stderr_lines(core: Arc<Core>, plugin: Arc<PluginCtx>, mut stderr: tokio::process::ChildStderr) {
     let mut buf = vec![0u8; 8192];
     let mut line = Vec::new();
+    let (mut second, mut read) = (tokio::time::Instant::now(), 0);
     while let Ok(n @ 1..) = stderr.read(&mut buf).await {
         for &b in &buf[..n] {
             if b == b'\n' {
@@ -470,6 +487,13 @@ async fn stderr_lines(core: Arc<Core>, plugin: Arc<PluginCtx>, mut stderr: tokio
             } else if line.len() < MAX_STDERR_LINE_BYTES {
                 line.push(b);
             }
+        }
+        read += n;
+        if read >= MAX_STDERR_BYTES_PER_SECOND {
+            tokio::time::sleep_until(second + Duration::from_secs(1)).await;
+        }
+        if second.elapsed() >= Duration::from_secs(1) {
+            (second, read) = (tokio::time::Instant::now(), 0);
         }
     }
     if !line.is_empty() {

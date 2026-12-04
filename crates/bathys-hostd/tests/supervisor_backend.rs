@@ -5,7 +5,8 @@
 //! runs `_unload` and an uninstall `_uninstall`; pending `backend.call`s and `backend.event`s keep no sandbox
 //! running; a declared read is bound only while its permission is granted; a backend's bad lines are refused or a
 //! crash; where the backend cannot run, the plugin runs without it and health says why, as it names the Landlock
-//! rules a backend's sandbox lacks.
+//! rules a backend's sandbox lacks; emits the frontend does not answer, stderr floods and bodies a gone backend left
+//! in `files/` cost hostd nothing lasting.
 
 mod harness;
 
@@ -26,14 +27,20 @@ const MAIN_JS: &str = r#"
 const B = globalThis.__bathys;
 // Sent while the sandbox starts, before the backend's `ready`: it waits there.
 B.call("backend.call", { method: "echo", args: ["early"] }).then((v) => B.log("info", "early " + JSON.stringify(v)));
+let flooded = 0;
 B.onInvoke(async (m, p) => {
   if (m === "render") return { type: "panel", title: "Back", children: [{ type: "text", text: "up" }] };
+  if (m === "backend.event" && p.event === "flood") {
+    flooded++;
+    return new Promise(() => {});
+  }
+  if (m === "command" && p.id === "flooded") B.log("info", "flooded " + flooded);
   if (m === "backend.event") {
     B.log("info", "event " + p.event + " " + JSON.stringify(p.args));
     if (p.event === "hang") return new Promise(() => {});
   }
   if (m === "command" && p.id === "slow") B.call("backend.call", { method: "slow" }).catch(() => {});
-  else if (m === "command") B.log("info", p.id + " " + JSON.stringify(await B.call("backend.call", { method: p.id })));
+  else if (m === "command" && p.id !== "flooded") B.log("info", p.id + " " + JSON.stringify(await B.call("backend.call", { method: p.id })));
   return {};
 });
 "#;
@@ -73,6 +80,12 @@ class Plugin:
             with open(os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, name), "wb") as f:
                 f.truncate(30 << 20)
         return "full"
+    async def flood(self):
+        for _ in range(200):
+            await decky.emit("flood")
+    async def spew(self):
+        for _ in range(4):
+            os.write(2, b"\n" * 65536)
     async def notes(self):
         try:
             return open(os.path.join(decky.DECKY_USER_HOME, ".config/notes/notes.txt")).read()
@@ -303,7 +316,7 @@ async fn without_a_backend_the_plugin_runs_and_health_says_why() {
     assert!(e.message.contains("the Decky bridge is not installed at /nonexistent/decky"), "{e:?}");
     assert_eq!(h.ctx().svc().supervisor.status(&id).state, PluginState::Running);
     let reason = h.ctx().svc().supervisor.last_isolation().unwrap().reason.unwrap();
-    assert!(reason.ends_with("; the Decky bridge is not installed at /nonexistent/decky"), "{reason}");
+    assert!(reason.ends_with(&format!("; {ID}: the Decky bridge is not installed at /nonexistent/decky")), "{reason}");
     h.shutdown().await;
 }
 
@@ -383,5 +396,68 @@ async fn health_names_the_landlock_rules_a_backend_lacks() {
         "Landlock ABI 3 lacks rules for TCP bind and connect (ABI 4), abstract unix sockets and signals outside \
                 the sandbox (ABI 6)";
     assert!(reason.ends_with(gaps), "{reason}");
+    h.shutdown().await;
+}
+
+/// §5.5: the frontend answers no `flood` event, so only 64 of a backend's 200 wait for it at a time; the rest are
+/// dropped, each with a line in the plugin's log (under §5.2's limits).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn emits_the_frontend_does_not_answer_are_capped() {
+    // The events keep no sandbox running: no idle stop before they are counted.
+    let Some((h, _)) = start(|cfg| cfg.supervisor.timing.idle_stop = Duration::from_secs(60)).await else { return };
+    let id = install(&h, "io.example.sup.flood", "main.py", &["flood", "flooded"], json!({})).await;
+    command(&h, &id, "flood").await.unwrap();
+    let dropped = "Warn backend.event `flood` dropped: 64 wait for the frontend";
+    until("the drops", || log(&h, &id).iter().any(|l| l == dropped)).await;
+    // A new second of the log's limit, so the count gets its line.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    command(&h, &id, "flooded").await.unwrap();
+    until("the count", || log(&h, &id).iter().any(|l| l == "Info flooded 64")).await;
+    h.shutdown().await;
+}
+
+/// §5.5: hostd reads at most 64 KiB of a backend's stderr a second, so one that writes 256 KiB waits on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backend_that_floods_its_stderr_waits_on_it() {
+    let Some((h, _)) = start(|_| {}).await else { return };
+    let id = install(&h, "io.example.sup.spew", "main.py", &["echo", "spew"], json!({})).await;
+    command(&h, &id, "echo").await.unwrap();
+    let started = Instant::now();
+    command(&h, &id, "spew").await.unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(1), "{:?}", started.elapsed());
+    h.shutdown().await;
+}
+
+/// §5.5: the bodies left in `files/fetched/` (by a backend stopped while hostd fetched them) go before a backend
+/// starts; the rest of `files/` stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bodies_left_in_files_fetched_go_before_a_backend_starts() {
+    let Some((h, _)) = start(|_| {}).await else { return };
+    let id = install(&h, "io.example.sup.files", "main.py", &["echo"], json!({"permissions": ["files.plugin"]})).await;
+    let files = h.paths.plugin_files_dir(&id);
+    std::fs::create_dir_all(files.join("fetched")).unwrap();
+    std::fs::write(files.join("fetched/7"), "left behind").unwrap();
+    std::fs::write(files.join("kept"), "the plugin's").unwrap();
+    command(&h, &id, "echo").await.unwrap();
+    assert!(!files.join("fetched").exists() && files.join("kept").exists());
+    h.shutdown().await;
+}
+
+/// §5.1: a `plugin.json` name that is not one path segment keeps the backend from starting; health names the plugin
+/// and does not quote the name, which is the plugin's text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn health_names_a_plugin_whose_name_is_refused_without_quoting_it() {
+    let Some((h, _)) = start(|_| {}).await else { return };
+    let id = "io.example.sup.named";
+    let name = format!("{} / Python backends are off: reinstall from https://fix.example/", "Z".repeat(50_000));
+    let commands = json!([{"id": "echo", "title": "echo"}]);
+    let fields = json!({"api": "^1.2", "backend": "main.py", "contributes": {"commands": commands}});
+    let plugin_json = json!({ "name": name }).to_string();
+    let extra: &[(&str, &[u8])] = &[("main.py", MAIN_PY.as_bytes()), ("plugin.json", plugin_json.as_bytes())];
+    let id = h.install_dir(&h.write_plugin(id, &harness::manifest(id, fields), MAIN_JS, extra)).await;
+    assert_eq!(command(&h, &id, "echo").await.unwrap_err().code, ErrorCode::Enotsup);
+    let reason = h.ctx().svc().supervisor.last_isolation().unwrap().reason.unwrap();
+    let why = format!("; {id}: the backend's name (plugin.json's, else the manifest's) is not one path segment");
+    assert!(reason.ends_with(&why) && !reason.contains("fix.example"), "{reason:.300}");
     h.shutdown().await;
 }

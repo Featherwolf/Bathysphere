@@ -30,6 +30,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 DIR = os.path.dirname(os.path.abspath(__file__))  # /app/decky
 sys.path.append(DIR)  # the stand-ins, ahead of the plugin's own modules
@@ -320,8 +321,9 @@ def fetched(msg):
 
 def fetch(params):
     """A net.fetch for the HTTP shims (§5.5 Network), as fetched() gives it. The body comes through a file in files/
-    (saveTo), read at FILES and deleted, so one over the inline rule reaches the plugin too. Without files.plugin,
-    net.fetch refuses saveTo before it sends anything (EPERM), and the bodies come inline from then on."""
+    (saveTo), read at FILES and deleted, again after ERATE (the plugin's calls share one rate limit), so one over the
+    inline rule reaches the plugin too and none stays behind. Without files.plugin, net.fetch refuses saveTo before
+    it sends anything (EPERM), and the bodies come inline from then on."""
     global SAVE
     if SAVE:
         path = f"fetched/{next(IDS)}"
@@ -329,7 +331,8 @@ def fetch(params):
         if msg["ok"]:
             with open(os.path.join(FILES, path), "rb") as f:
                 body = f.read()
-            call("fs.delete", {"path": path})
+            while not (d := call("fs.delete", {"path": path}).result())["ok"] and d["e"]["code"] == "ERATE":
+                time.sleep(0.05)
             return msg["v"]["status"], msg["v"]["headers"], body
         if msg["e"]["code"] != "EPERM":
             raise HostError(msg["e"]["code"], msg["e"]["message"])

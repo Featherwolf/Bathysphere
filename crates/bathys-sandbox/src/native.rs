@@ -161,7 +161,8 @@ fn plain(p: &str, absolute: bool) -> bool {
 fn validate(s: &BackendSpec) -> Result<(), SpawnError> {
     let bad = |m: String| Err(SpawnError::InvalidSpec(m));
     if !is_segment(&s.name) {
-        return bad(format!("the backend's name {:?} is not one path segment", s.name));
+        // Not quoted: plugin.json's name is the plugin's text, and health shows this (§5.1).
+        return bad("the backend's name (plugin.json's, else the manifest's) is not one path segment".into());
     }
     if !is_segment(&s.user) || s.user.contains(':') {
         return bad(format!("the user name {:?} cannot be used in /etc/passwd", s.user));
@@ -231,6 +232,8 @@ pub struct Layout {
     pub fds: Vec<(RawFd, PathBuf)>,
     /// What may be executed.
     pub exec: Vec<PathBuf>,
+    /// Further `--read` paths: `/dev` and `/proc/self` for a backend, none for a listing.
+    pub reads: Vec<PathBuf>,
     /// Process creation is allowed (the manifest declares programs).
     pub programs: bool,
     /// `RLIMIT_FSIZE`.
@@ -291,7 +294,7 @@ pub fn command_line(l: &Layout, token_fd: Option<RawFd>) -> Vec<OsString> {
     }
     let binds = l.ro.iter().map(|(_, d)| d).chain(l.data.iter().map(|(_, d)| d)).chain(l.fds.iter().map(|(_, d)| d));
     for r in
-        binds.map(|d| d.as_os_str()).chain(ETC_FROM_HOST.map(OsStr::new)).chain(["/dev", "/proc/self"].map(OsStr::new))
+        binds.map(|d| d.as_os_str()).chain(ETC_FROM_HOST.map(OsStr::new)).chain(l.reads.iter().map(|r| r.as_os_str()))
     {
         add!("--read", r);
     }
@@ -351,13 +354,14 @@ fn program(s: &BackendSpec, p: &str) -> Option<(PathBuf, PathBuf)> {
 }
 
 type ListKey = (PathBuf, Option<SystemTime>, u64);
-static LISTED: Mutex<Option<HashMap<ListKey, Vec<PathBuf>>>> = Mutex::new(None);
+static LISTED: Mutex<Option<HashMap<ListKey, Option<Vec<PathBuf>>>>> = Mutex::new(None);
 
 /// A program's library closure: none for a static one; for one whose `PT_INTERP` is the
-/// interpreter's loader, that loader's `--list` run in a native sandbox with no user data, keeping
+/// interpreter's loader, that loader's `--list` run in a native sandbox with no user data and no
+/// `/dev` or `/proc` to read (so a library path naming a pty or a pipe cannot make it wait), keeping
 /// only paths below [`SYSTEM_LIB_DIRS`] (package libraries are in the package's bind). `None`: the
-/// program cannot run here (another loader, or the listing failed). Cached per path, size and
-/// modification time.
+/// program cannot run here (another loader, or the listing failed). Kept per path, size and
+/// modification time, a failure too: a package does not change.
 fn program_libs(
     s: &BackendSpec,
     l: &Layout,
@@ -368,15 +372,14 @@ fn program_libs(
     let meta = std::fs::metadata(host).ok()?;
     let key = (host.to_path_buf(), meta.modified().ok(), meta.len());
     if let Some(v) = LISTED.lock().expect("listed").as_ref().and_then(|m| m.get(&key)) {
-        return Some(v.clone());
+        return v.clone();
     }
-    let interp = crate::elf::file_interpreter(host).ok()?;
-    let v = match (interp, loader) {
-        (None, _) => Vec::new(),
+    let v = (|| match (crate::elf::file_interpreter(host).ok()?, loader) {
+        (None, _) => Some(Vec::new()),
         (Some(i), Some(loader)) if i.canonicalize().ok()? == loader.canonicalize().ok()? => {
             // `l` holds the exec and its libraries so far: nothing of the user's.
             let argv = vec![loader.into(), "--list".into(), inside.into()];
-            let mut list = Layout { exec: vec![loader.into()], argv, ..l.clone() };
+            let mut list = Layout { exec: vec![loader.into()], argv, reads: Vec::new(), ..l.clone() };
             for d in SYSTEM_LIB_DIRS.into_iter().map(Path::new).filter(|d| d.exists()) {
                 list.ro(d, d);
             }
@@ -386,12 +389,12 @@ fn program_libs(
             }
             let out = run_listing(&list, opts).ok()?;
             let system = |p: &PathBuf| SYSTEM_LIB_DIRS.iter().any(|d| p.starts_with(d));
-            crate::elf::parse_list(&out).ok()?.into_iter().filter(system).collect()
+            Some(crate::elf::parse_list(&out).ok()?.into_iter().filter(system).collect())
         }
-        _ => return None,
-    };
+        _ => None,
+    })();
     LISTED.lock().expect("listed").get_or_insert_with(HashMap::new).insert(key, v.clone());
-    Some(v)
+    v
 }
 
 /// Run a listing sandbox (no scope: it runs for milliseconds, bounded by [`LIST_TIMEOUT`]) and
@@ -505,8 +508,17 @@ fn declared_reads(s: &BackendSpec) -> Vec<(OwnedFd, PathBuf)> {
 
 /// The bytes in regular files and the number of entries below `dirs` (§5.5 Files), read with
 /// `lstat`: each directory is opened beneath its root with `openat2` (no symlink anywhere is
-/// followed), one at a time. Counting stops once the entries are over [`QUOTA_ENTRIES`].
+/// followed), one at a time. Counting stops once the entries are over [`QUOTA_ENTRIES`]. An entry
+/// that goes while it counts (the backend writes meanwhile) is not skipped, since a folder renamed
+/// away would take what it holds out of the count: the count starts over, 10 counts at most.
 pub fn decky_usage(dirs: &[PathBuf]) -> io::Result<(u64, u64)> {
+    (1..10).fold(count(dirs), |r, _| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => count(dirs),
+        r => r,
+    })
+}
+
+fn count(dirs: &[PathBuf]) -> io::Result<(u64, u64)> {
     let (mut bytes, mut entries) = (0u64, 0u64);
     for root in dirs {
         let root = std::fs::File::open(root)?;
@@ -561,6 +573,7 @@ fn plan(s: &BackendSpec, opts: &SpawnOptions, bwrap: &Path) -> Result<(Layout, V
         bwrap: bwrap.to_path_buf(),
         disable_userns: bwrap_has(bwrap, "--disable-userns"),
         tmp_size: bwrap_has(bwrap, "--size").then_some(TMP_BYTES),
+        reads: vec!["/dev".into(), "/proc/self".into()],
         ..Layout::default()
     };
     l.ro(&s.exec, Path::new(APP_EXEC));
@@ -717,6 +730,7 @@ mod tests {
             data: vec![(5, "/etc/passwd".into())],
             fds: vec![(7, "/proc/cmdline".into())],
             exec: vec!["/usr/bin/python3.12".into()],
+            reads: vec!["/dev".into(), "/proc/self".into()],
             programs: true,
             fsize: Some(42),
             argv: vec!["/usr/bin/python3.12".into(), "-I".into()],
@@ -942,6 +956,32 @@ mod tests {
         assert_eq!(decky_usage(&[a, b]).unwrap(), (1024, 6));
     }
 
+    /// A backend that makes and removes files and folders while hostd counts (§5.5) is counted again, not over its
+    /// quota.
+    #[test]
+    fn the_quota_walk_starts_again_when_an_entry_goes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        let stop = Arc::new(AtomicBool::new(false));
+        let churn = {
+            let (dir, stop) = (dir.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::fs::write(dir.join("f"), "x").unwrap();
+                    std::fs::create_dir(dir.join("d")).unwrap();
+                    std::fs::remove_file(dir.join("f")).unwrap();
+                    std::fs::remove_dir(dir.join("d")).unwrap();
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+            })
+        };
+        let failed = (0..2000).filter(|_| decky_usage(std::slice::from_ref(&dir)).is_err()).count();
+        stop.store(true, Ordering::Relaxed);
+        churn.join().unwrap();
+        assert_eq!(failed, 0);
+    }
+
     #[test]
     fn a_backend_scope_has_tasks_max() {
         assert_eq!(
@@ -976,7 +1016,7 @@ mod tests {
             .lock()
             .unwrap()
             .get_or_insert_with(HashMap::new)
-            .insert((prog.clone(), meta.modified().ok(), 1), kept.clone());
+            .insert((prog.clone(), meta.modified().ok(), 1), Some(kept.clone()));
         let libs = || {
             program_libs(
                 &spec(d.path()),
@@ -989,5 +1029,7 @@ mod tests {
         assert_eq!(libs(), Some(kept), "listed before: nothing runs");
         std::fs::write(&prog, "xy").unwrap();
         assert_eq!(libs(), None, "another size: listed again (and no ELF, so not runnable)");
+        let key = (prog.clone(), std::fs::metadata(&prog).unwrap().modified().ok(), 2);
+        assert_eq!(LISTED.lock().unwrap().as_ref().unwrap().get(&key), Some(&None), "a failure is kept too");
     }
 }

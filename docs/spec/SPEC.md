@@ -740,9 +740,9 @@ and the values it names (hosts, paths, names, programs, action and page titles),
 shown. Each entry has a stable id, one plain-language line of at most 60 characters besides its values, with no jargon
 ("admin", never root; no sandbox, CDP, native code or syscall), and FAQ text: what it allows, why a plugin might need
 it, and what Bathysphere still prevents. Each line has a "What does this mean?" link to its FAQ entry: Home and the
-overlay show the entry's text (the `keep.data` choice says what leaving it off means), the web UI links each line to
-its section of `docs/consent-faq.md`, and the CLI prints its anchor (`#<id>`) beside the line and the FAQ's address
-once; until the website is live that address is
+overlay show the entry's text (not served yet: they show only what leaving the `keep.data` choice off means), the web
+UI links each line to its section of `docs/consent-faq.md`, and the CLI prints its anchor (`#<id>`) beside the line
+and the FAQ's address once; until the website is live that address is
 `https://github.com/Featherwolf/bathysphere/blob/main/docs/consent-faq.md`. `docs/consent-faq.md`, one section per
 entry with the id as its anchor, is written from the catalogue by bathys-proto's table export (a test fails when it is
 stale), ships with the docs and goes on the website when it is live. Until host API 1.2.0, §4's v1.1 wording
@@ -939,16 +939,17 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
   empty environment; no wasm runs. A backend starts only with Full isolation, Landlock and its scope; otherwise
   hostd does not start it, and health and Home say what is missing ("Python backends need bubblewrap", "… need
   Landlock", "no cgroup limits: Python backends off"): the plugin runs without its backend, its `backend.call`
-  answers `ENOTSUP` with those words, and health's `isolation.reason` ends with them until a backend starts. So it
-  goes when the interpreter or the bridge is not installed, or the backend's spec is refused (its `<name>`, the
-  user's name or home). Everything above holds except:
+  answers `ENOTSUP` with those words, and health's `isolation.reason` ends with them, after the id of the plugin
+  whose backend did not start, until a backend starts. So it goes when the interpreter or the bridge is not
+  installed, or the backend's spec is refused (its `<name>`, never quoted, the user's name or home). Everything
+  above holds except:
   - Launch: lib `bathys_sandbox::spawn_backend(&BackendSpec, &SpawnOptions) -> Result<SandboxChild, SpawnError>`
     (`BackendSpec`: the exec, the interpreter (bathys-proto `Paths::python`, §2), the bridge, the package,
-    `<name>`, the plugin's `decky` dir, the user's name and home, and the manifest's `programs`, `homeRead` and
-    `systemRead`) returns once the isolation line shows bwrap, Landlock and seccomp; `run_backend_selftest` runs
-    `--selftest escape --native` in a sandbox launched the same way. After the scope's `systemd-run` the command
-    line is `bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --cap-drop ALL
-    [--disable-userns] [--ro-bind <path> <dest> …] [--bind <path> <dest> …]
+    `<name>`, the plugin's `decky` dir, with `files.plugin` its `files/` dir (`/app/files`), the user's name and
+    home, and the manifest's `programs`, `homeRead` and `systemRead`) returns once the isolation line shows bwrap,
+    Landlock and seccomp; `run_backend_selftest` runs `--selftest escape --native` in a sandbox launched the same
+    way. After the scope's `systemd-run` the command line is `bwrap --unshare-all --unshare-user --die-with-parent
+    --new-session --clearenv --cap-drop ALL [--disable-userns] [--ro-bind <path> <dest> …] [--bind <path> <dest> …]
     --ro-bind-data <fd> /etc/passwd --ro-bind-data <fd> /etc/group --ro-bind-try /etc/localtime /etc/localtime
     --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --proc /proc --ro-bind /dev/null
     /proc/sys/kernel/random/boot_id --dev /dev [--size 134217728] --tmpfs /tmp [--ro-bind-fd <fd> <dest> …]
@@ -982,9 +983,10 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     (a module whose libraries are missing would not import, and adds none). A program's comes from that loader's
     `--list` run in a native sandbox whose only binds, besides `/etc/localtime` and `/etc/ld.so.cache`, are the
     exec and its libraries, the system library dirs (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`) and the program
-    or its package, without a scope (it is killed after 10 s); only paths below the system library dirs are
-    bound (the package's own are in its bind), and a program whose listing fails is not bound. A listing is kept
-    per file, size and modification time.
+    or its package, and which reads neither `/dev` nor `/proc` (so a library path naming a pty or a pipe fails at
+    once), without a scope (it is killed after 10 s); only paths below the system library dirs are bound (the
+    package's own are in its bind), and a program whose listing fails is not bound. A listing, a failed one too,
+    is kept per file, size and modification time.
   - Landlock (the exec's `--read`, `--write` and `--exec`): read the binds, `/dev` and of `/proc` only
     `/proc/self`; write the three dirs, `/tmp` and `/dev/null`; execute only the interpreter, `ld.so` and the
     declared programs; TCP bind and connect (ABI 4), abstract unix sockets and signals outside the domain (ABI 6)
@@ -992,15 +994,15 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     names them (the backend's `IsolationReport.reason` starts with `Landlock ABI <n> lacks rules for …`, and
     health's `isolation.reason` ends with those words until the next backend starts).
   - seccomp: the wasm allowlist plus the syscalls CPython, its stdlib and declared programs were measured to need
-    (`strace -f` over the corpus backends; the list lives in bathys-sandbox with its measurement), including
-    `execve` (Landlock decides what runs), `socketpair` only with `AF_UNIX` and `SOCK_STREAM` (flag bits
-    allowed), `sendto` only with a null address, and `prlimit64`, `getpgid`, `getsid` and `setpgid` only with
-    pid 0; never `sendmsg` or `recvmsg`. A measurement never adds a never-list call other than `execve` and
-    `socketpair`. Process creation (a `clone` that makes no thread, `vfork`, `wait4`, `setsid`, and `kill`,
-    `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not empty. Every other syscall,
-    never-list included, fails with `EPERM` instead of killing the process (CPython and programs probe calls they
-    can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native` counts `EPERM` as blocked
-    and also tries a datagram `sendto` to a path and a `socketpair` of another type.
+    (`strace -f` over the corpus backends and the stdlib's file operations in the writable dirs; the list lives in
+    bathys-sandbox with its measurement), including `execve` (Landlock decides what runs), `socketpair` only with
+    `AF_UNIX` and `SOCK_STREAM` (flag bits allowed), `sendto` only with a null address, and `prlimit64`, `getpgid`,
+    `getsid` and `setpgid` only with pid 0; never `sendmsg` or `recvmsg`. A measurement never adds a never-list call
+    other than `execve` and `socketpair`. Process creation (a `clone` that makes no thread, `vfork`, `wait4`,
+    `setsid`, and `kill`, `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not empty. Every
+    other syscall, never-list included, fails with `EPERM` instead of killing the process (CPython and programs probe
+    calls they can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native` counts `EPERM` as
+    blocked and also tries a datagram `sendto` to a path and a `socketpair` of another type.
   - Without declared programs, the bridge adds a filter before any plugin code runs that answers `execve`,
     `execveat`, `fork`, `vfork` and non-thread `clone` with `ENOENT`, so a plugin probing for a program finds
     it not installed. Like the sandbox's filter, it answers `clone3` with `ENOSYS`, so threads start with `clone`;
@@ -1571,8 +1573,8 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   (`v3.3.1`), names the Decky Loader release whose API they follow. The bridge speaks the §5.2 envelope (plus `emit`
   and `part`, below) on private copies of stdin and stdout: plugin code, C code and programs get `/dev/null` as
   stdin and the backend's stderr as stdout, whose lines hostd adds to the plugin's log at level `warn` under §5.2's
-  limits (the 50 lines per second are the plugin's, frontend and backend together); `print()` goes to the stand-in's
-  `plugin.log`.
+  limits (the 50 lines per second are the plugin's, frontend and backend together); hostd reads at most 64 KiB of it
+  a second, so a backend that writes more waits on its output. `print()` goes to the stand-in's `plugin.log`.
 - **Files**: the backend sees Decky's layout, which many backends hard-code. `<name>` is the `name` in the
   package's `plugin.json` (kept in a fork), else the manifest `name`; it must be one path segment (no `/`, not
   `.` or `..`, no control characters, at most 255 bytes), else the package is refused at pack and install:
@@ -1588,10 +1590,12 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `HOME` and `DECKY_USER_HOME` are `/home/<user>`, `DECKY_HOME` `~/homebrew`, `USER` and `DECKY_USER` the user's
   name. The three dirs share a quota of 50 MiB and 16,384 entries: the exec sets `RLIMIT_FSIZE` to the space left at
   start, and hostd sums them with `lstat`, never following a symlink, at start (`spawn_backend` refuses a backend
-  over the quota with `SpawnError::OverQuota`) and every 10 s; a sum that fails twice in a row counts as over the
-  quota (fail closed). Over the quota hostd stops the backend and suspends the plugin, without restarts ("<name>
-  stopped because its files take more than 50 MiB and was turned off …", as a crash suspension says it, §4), until
-  the user turns it on again in Home; a start still over the quota suspends it again.
+  over the quota with `SpawnError::OverQuota`) and every 10 s. An entry that goes during a sum (the backend writes
+  meanwhile) is not skipped, since a folder renamed away would take what it holds out of it: the sum starts over,
+  10 times at most. A sum that fails twice in a row (the second at once) counts as over the quota (fail closed).
+  Over the quota hostd stops the backend and suspends the plugin, without restarts ("<name> stopped because its
+  files take more than 50 MiB and was turned off …", as a crash suspension says it, §4), until the user turns it on
+  again in Home; a start still over the quota suspends it again.
 - **Import**: when `~/homebrew/settings/<name>` or `~/homebrew/data/<name>` exists at a fork's first start, Home
   offers once to import them (§4.1 `import.decky`; for a local package `fork.local` comes first, since nobody checked
   which Decky plugin it is). After the user confirms,
@@ -1637,23 +1641,25 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `ENOTSUP` with the reason.
   `await decky.emit(event, *args)` sends `{"t":"emit","event":<name>,"args":[…]}`, `event` 1–256 characters without
   control characters (bathys-proto's tables, which the bridge carries as `bathys_unicode.py`, generated with them,
-  whatever the interpreter's Unicode version); hostd delivers it to the frontend as the invoke `backend.event
-  {event, args}` while the frontend runs (else it is dropped). The bridge sends no line §5.2 or this section
-  forbids: emit args or broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name outside
-  its rule and emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply that would
-  nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's, its own
+  whatever the interpreter's Unicode version); hostd delivers it to the frontend as the invoke `backend.event {event,
+  args}` while the frontend runs (else it is dropped); at most 64 wait for the frontend's reply at a time, and an emit
+  past them is dropped with a line in the plugin's log (under §5.2's limits). The bridge sends no line §5.2 or this
+  section forbids: emit args or broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name
+  outside its rule and emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply
+  that would nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's, its own
   `backend.call` is `EPERM`; the bridge makes `net.fetch`, `fs.delete` and `actions.run`.
 - **Network**: no socket reaches anything (§5.1). HTTPS goes through `net.fetch` (§5.4): the bridge replaces
   `urllib.request`'s handlers and `requests`' adapter when the plugin imports them and provides a client-only
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
   missing or longer timeout becomes 30 s. Each request asks for `saveTo` a new file under `files/fetched/`, which the
-  bridge reads at `/app/files`, deletes (`fs.delete`) and hands back to the plugin unchanged, so a body over the
-  inline rule works too, within §5.4's 5 MiB and the 50 MiB of `files/`; small bodies take the same way, since
-  `saveTo` always saves. Without `files.plugin`, `net.fetch` refuses `saveTo` before it sends anything (`EPERM`), the
-  bridge sends the request again without it, and from the first such request that is not refused as well, it
-  sends every request inline; no request is sent twice. Inline, a body over the inline rule fails with `EQUOTA`,
-  and the porting report says to add `files.plugin`. Raw sockets, servers, WebSockets, `http://`, LAN or localhost
-  services and other ports are genuine incompatibilities (RULES.md rule 4).
+  bridge reads at `/app/files`, deletes (`fs.delete`, again after `ERATE`) and hands back to the plugin unchanged, so
+  a body over the inline rule works too, within §5.4's 5 MiB and the 50 MiB of `files/`; small bodies take the same
+  way, since `saveTo` always saves. hostd empties `files/fetched/` before a backend starts, so a body saved for one
+  that stopped meanwhile does not stay. Without `files.plugin`, `net.fetch` refuses `saveTo` before it sends anything
+  (`EPERM`), the bridge sends the request again without it, and from the first such request that is not refused as
+  well, it sends every request inline; no request is sent twice. Inline, a body over the inline rule fails with
+  `EQUOTA`, and the porting report says to add `files.plugin`. Raw sockets, servers, WebSockets, `http://`, LAN or
+  localhost services and other ports are genuine incompatibilities (RULES.md rule 4).
 - **Programs**: a backend runs only its `programs`, as the user, inside its sandbox and scope. A program that
   needs what the sandbox leaves out (the session bus, PipeWire, X11, other processes, sockets, Flatpak's own
   sandbox) does not work there, and the porting report says so.
@@ -1669,20 +1675,19 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 
 ### 5.6 Decky frontends (Phase D)
 
-A fork's frontend is its unchanged source built by `bathys-plugin build --decky` into the package's one
-`main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside its manifest
-and `py_modules/`, as they are): esbuild, production React 18.3 with react-reconciler, `react` and
-`react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` to
-`@bathysphere/decky` (their
-`dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error` write to the console) and `scheduler` to its
-microtask scheduler, the plugin's own tsconfig JSX settings, `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined
-(from `plugin.json` and `package.json`), dynamic `import()` bundled in (the runtime still loads one module, §5.2),
-and imported images (png, jpg, jpeg, webp) as `asset:` references, one from outside `assets/` copied to
-`assets/<its path>` (other imported files, such as fonts and video, as empty strings). `@bathysphere/decky`
-exports every name the corpus (§10.2) imports; importing any other fails the build (esbuild's "No matching
-export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event`,
-`EventTarget` and `CustomEvent`, `localStorage` (each item the `storage` key of its name, holding its string; read
-before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
+A fork's frontend is its unchanged source built by `bathys-plugin build --decky` into the package's one `main.js`
+(§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside its manifest and
+`py_modules/`, as they are, and warns of each other folder, which it leaves out): esbuild, production React 18.3 with
+react-reconciler, `react` and `react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib`
+and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error`
+write to the console) and `scheduler` to its microtask scheduler, the plugin's own tsconfig JSX settings,
+`__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined (from `plugin.json` and `package.json`), dynamic `import()` bundled
+in (the runtime still loads one module, §5.2), and imported images (png, jpg, jpeg, webp) as `asset:` references, one
+from outside `assets/` copied to `assets/<its path>` (other imported files, such as fonts and video, as empty
+strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; importing any other fails the build
+(esbuild's "No matching export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
+minimal `Event`, `EventTarget` and `CustomEvent`, `localStorage` (each item the `storage` key of its name, holding its
+string; read before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
 `net.fetch`), `SteamClient`, and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s
 members) throw `ENOTSUP`.
 
@@ -3323,5 +3328,7 @@ pace, `ENOTSUP` and health's reason where a backend cannot run); `update.check` 
 (§8.2); `bathys-plugin build` copies a backend's files (§5.6). A package with `actions`, `steamWrites` or
 `contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run, and the catalog
 offers no version whose target shows `actions`. Not served yet: §5.5's import offer; the check of `<name>` at
-pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1); and
-`bathys-plugin build` packing `bin/` programs and C extensions (it still refuses compiled files, §3.1).
+pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
+`bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
+it leaves out, §5.6), `bin/` programs and C extensions (it still refuses compiled files, §3.1); and each consent
+line's FAQ text in Home and the overlay (§4.1).

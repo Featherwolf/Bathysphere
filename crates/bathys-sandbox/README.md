@@ -194,11 +194,13 @@ stdout carry the §5.5 lines.
 use bathys_sandbox::native::{self, BackendSpec};
 
 if let Some(why) = native::unavailable(&host, &bwrap) { /* health and Home show `why` */ }
-let spec = BackendSpec { exec, python: paths.python.clone(), bridge, package, name, decky_dir, user, home,
-                         programs, home_read, system_read };   // the manifest's last three
+let spec = BackendSpec { exec, python: paths.python.clone(), bridge, package, name, decky_dir, files, user, home,
+                         programs, home_read, system_read };   // files: Some(files/) with files.plugin -> /app/files;
+                                                               // the manifest's last three
 let child = native::spawn_backend(&spec, &SpawnOptions::default())?;   // returns at the isolation line
 // child.report.reason: the Landlock rules this kernel lacks (`Landlock ABI <n> lacks rules for …`), then the probes
-// native::decky_usage(&dirs): the three Decky folders' bytes and entries, for hostd's later checks (§5.5)
+// native::decky_usage(&dirs): the three Decky folders' bytes and entries, for hostd's later checks (§5.5);
+// it starts over (10 times at most) when an entry goes while it counts
 ```
 
 - A launch fails closed without bwrap, Landlock or a scope (`SpawnError::FailClosed` with
@@ -232,7 +234,8 @@ bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --
 - The memfds and `O_PATH` descriptors are the only extra descriptors the launch passes on (bwrap
   closes them once bound), with the selftest token's pipe, whose number `--token-fd` gives.
 - A program's library closure comes from the interpreter's loader `--list`, run in a sandbox of the
-  same kind with the system library dirs and the program, nothing of the user's (`program_libs`).
+  same kind with the system library dirs and the program, nothing of the user's and no `/dev` or
+  `/proc` to read (`program_libs`). A listing, a failed one too, is kept per file, size and time.
   On Debian and Ubuntu a program whose libraries are reached through `/etc/alternatives` (ffprobe's
   BLAS) has no listing there and is not bound; SteamOS and CachyOS have no alternatives.
 
@@ -430,7 +433,8 @@ The measurement behind the current list (this container: kernel 6.18, glibc 2.39
   ffprobe's listing could reach Ubuntu's `/etc/alternatives`, which a launch does not bind: see
   "Python backends");
 - `tests/native.rs`: the fixtures with and without programs (`/usr/bin/true`, `/usr/bin/ls`, a
-  package's `bin/true`).
+  package's `bin/true`), and the stdlib's file operations in a Decky folder and in `/tmp`
+  (`shutil`'s copies, trees and free space, modes, links, truncation, the `dir_fd` forms, `select`).
 
 Measured and still refused:
 
@@ -439,7 +443,7 @@ Measured and still refused:
 | `fchown` | SQLite, only as root | the journal keeps its owner |
 | `pidfd_open` (never-list) | asyncio 3.12+ | a thread waits for the child instead |
 | `socket`, `connect`, `bind`, `setsockopt`, `getpeername` | backends trying the network | §5.5 Network, `net.fetch` only (XIVOmega above) |
-| `statfs` | libselinux in `ls` and `ffprobe` | no SELinux |
+| `sendfile` | `shutil`'s copies | copied with `read` and `write` instead |
 | `prctl(PR_CAPBSET_READ)`, `get_mempolicy`, `mlock` | `ffprobe`'s libraries | the same output |
 
 `close_range` is on the list (with programs) because refusing it did change something: Python

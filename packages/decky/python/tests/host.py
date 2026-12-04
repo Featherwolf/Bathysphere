@@ -92,9 +92,9 @@ class Bridge:
 
     def _hostd(self, method, p):
         """What hostd adds to the stub's net.fetch (§5.4): the inline rule, saveTo (EPERM before anything is sent,
-        without files.plugin) and fs.delete in files/."""
+        without files.plugin) and fs.delete in files/, once the stub has taken it (it may refuse it, as ERATE)."""
         if method == "fs.delete" and self.files:
-            return os.remove(os.path.join(self.files, p["path"])) or {}
+            return self.broker(method, p) or os.remove(os.path.join(self.files, p["path"])) or {}
         if method != "net.fetch":
             return self.broker(method, p)
         if "saveTo" in p and not self.files:
