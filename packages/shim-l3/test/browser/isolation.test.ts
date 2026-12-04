@@ -3,13 +3,16 @@
 // - a lookup that fails pauses only the point that needs it, including the live lookups a point
 //   checks on the page (the Quick Access tabs host, the game page's overview); the other points
 //   report healthy and work, and Steam's own content is untouched;
-// - the game-page slot never covers Play, at 1280x800 and 1920x1200, with a tall tree;
+// - the game-page slot never covers Play, at 1280x800, 1920x1200 and 2560x1600 (a window taller
+//   than the page's scroll container), with a tall tree, scrolled or not, and its own hit test (a
+//   failure pauses the point and unmounts the slot) passes at every scroll position;
 // - held D-pad at Steam's 50 ms cadence through the slot both ways, with tree pushes landing
 //   mid-sequence: no focus trap (the slot never swallows a press past its edge), focus restored
 //   by key after each push, and no ghost ring: no stop in the slot draws an outline, box-shadow or
 //   highlight while Steam's focus is elsewhere, for every kind of stop (buttons, toggles, readable
 //   text and callout stops, richText chunks).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -20,6 +23,7 @@ import { testPack } from "./packs";
 
 const playwright = require("playwright") as typeof import("playwright");
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "..", ".test-out");
+const PROBE = readFileSync(join(SHOTS, "probe.js"), "utf8");
 
 let browser: Browser;
 before(async () => {
@@ -119,28 +123,37 @@ for (const [lookup, point, how] of [
 for (const [w, h] of [
   [1280, 800],
   [1920, 1200],
+  [2560, 1600],
 ] as const) {
   test(`${w}x${h}: the slot never covers Play, with a tall tree, scrolled or not`, async () => {
     const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
     try {
       const { host, page, errors } = await start(context, testPack("webpack"));
+      await page.addScriptTag({ content: PROBE });
       host.answers.set("surface.open", (m) => ({ inst: 500, tree: slotTree((m.p["ctx"] as { appid?: unknown })?.appid, 40) }));
       await host.fake(`navigate("/routes/library/app/570")`);
-      await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage] [data-bs-stop]")`), "the tree");
+      // The tree's last stop: the slot holds the tall tree, not the placeholder.
+      await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage] [data-bs-stop='k:s1']")`), "the tree");
       await page.waitForTimeout(300);
       for (const scroll of [0, 120, 400]) {
-        const r = await host.value<{ hit: string; overlap: boolean; inView: boolean }>(`(() => {
+        // selfTest: shim-l3's own hit test on the slot as it is now. shim-l3 runs it until it first
+        // passes, at whatever scroll position, and a failure pauses the point. Part of the slot is
+        // on screen at every position here, so it must pass at each ("later" fails too).
+        const r = await host.value<{ hit: string; overlap: boolean; inView: boolean; selfTest: string | null } | null>(`(() => {
           const sc = document.querySelector(".page-scroll"); if (sc) sc.scrollTop = ${scroll};
           const play = document.querySelector('[data-label="play"]').getBoundingClientRect();
-          const slot = document.querySelector("[data-bathysphere-l3-gamepage]").getBoundingClientRect();
+          const el = document.querySelector("[data-bathysphere-l3-gamepage]"); if (!el) return null;
+          const slot = el.getBoundingClientRect();
           const overlap = !(slot.right <= play.left || slot.left >= play.right || slot.bottom <= play.top || slot.top >= play.bottom);
           const cx = (play.left + play.right) / 2, cy = (play.top + play.bottom) / 2;
           const inView = cy > 0 && cy < innerHeight;
           const e = inView ? document.elementFromPoint(cx, cy) : null;
-          return { hit: e ? (e.closest("[data-bathysphere-l3-gamepage]") ? "slot" : e.closest('[data-label="play"]') ? "play" : e.className) : "offscreen", overlap, inView };
+          return { hit: e ? (e.closest("[data-bathysphere-l3-gamepage]") ? "slot" : e.closest('[data-label="play"]') ? "play" : e.className) : "offscreen", overlap, inView, selfTest: window.__probe.slotHitTest(el) };
         })()`);
+        assert.ok(r, `scroll ${scroll}: the slot is gone: ${JSON.stringify(host.lastHealth("gamePage"))}`);
         assert.equal(r.overlap, false, `scroll ${scroll}: the slot's box overlaps Play`);
         if (r.inView) assert.equal(r.hit, "play", `scroll ${scroll}: elementFromPoint at Play's centre hits ${r.hit}`);
+        assert.equal(r.selfTest, null, `scroll ${scroll}: the slot's own hit test says ${r.selfTest}`);
       }
       assert.equal(host.lastHealth("gamePage")?.["ok"], true);
       await host.value("(() => { const sc = document.querySelector('.page-scroll'); if (sc) sc.scrollTop = 0; })()");

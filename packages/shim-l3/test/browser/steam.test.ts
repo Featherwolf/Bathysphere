@@ -253,7 +253,7 @@ test("self-test: an appid mismatch between the page and the route pauses the poi
   assert.equal(host.ops("surface.open").length, 0);
 });
 
-test("self-test: elementFromPoint at the slot centre must hit the slot", async () => {
+test("self-test: elementFromPoint at the centre of the slot's visible part must hit the slot", async () => {
   await freshPage();
   await start();
   await host.until(() => host.lastHealth("gamePage"), "gamePage health");

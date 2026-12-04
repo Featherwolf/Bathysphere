@@ -121,8 +121,9 @@ none of its lookups failed.
   dropped its focused state and Steam's nav was left on a node with no visible focus, so a plugin
   that updates its tree while the user is in the slot made the D-pad appear dead.)
 - Self-tests after mount: the captured nav node has a child inside the slot; `elementFromPoint` at
-  the slot's centre hits the slot (once on screen) and the centres of the elements before it (Play)
-  do not hit the slot.
+  the centre of the slot's visible part (its box clipped by the window and by the ancestors that
+  clip it, such as the page's scroll container; tested once part of it is on screen) hits the slot
+  and the centres of the elements before it (Play) do not hit the slot.
 
 ### Quick Access tab (`quickAccessTab`)
 
@@ -201,9 +202,10 @@ A report is sent when it changes; a failure is final for the injection.
   Quick Access open/close/teardown, context menu, re-injection, boot and build mismatches.
   `test/browser/isolation.test.ts`: a lookup that fails (the Quick Access tabs host, the menu item
   class, the game page's overview) pauses only its point while the others report healthy and work;
-  the slot never covers Play at 1280x800 and 1920x1200 with a tall tree, scrolled or not; a held
-  D-pad at 50 ms through the slot both ways with tree pushes landing mid-sequence (no trap, focus kept
-  by key) and no ghost ring after leaving from any kind of stop.
+  the slot never covers Play at 1280x800, 1920x1200 and 2560x1600 (a window taller than the page's
+  scroll container) with a tall tree, scrolled or not, and its own hit test passes at every scroll
+  position; a held D-pad at 50 ms through the slot both ways with tree pushes landing mid-sequence
+  (no trap, focus kept by key) and no ghost ring after leaving from any kind of stop.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).
