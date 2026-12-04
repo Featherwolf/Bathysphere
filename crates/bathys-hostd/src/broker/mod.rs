@@ -32,7 +32,9 @@
 //! ([`secrets`]); `fs.read/write/list/delete/stat` ([`fs`], confined by [`confine`]);
 //! `net.fetch` with §5.4 egress ([`net`]); `toasts.show` ([`toasts`]); `clipboard.write`
 //! ([`clipboard`]); `ui.*` and the dialog service ([`ui`]); remote-image fetching, the media
-//! worker and the media cache ([`media`]). Limits and activations: [`limits`].
+//! worker and the media cache ([`media`]). Limits and activations: [`limits`]. `backend.call` is
+//! admitted here (`{}`; `EPERM` without manifest `backend`) and carried out by the supervisor,
+//! which owns the backend (§5.5).
 //!
 //! Tests: unit tests per file with a temp `BATHYS_HOME` and a [`crate::types::CallCtx`] built
 //! from a test manifest; `net.fetch` against a local TLS server through an injected resolver
@@ -471,7 +473,9 @@ impl CoreBroker {
             ("toasts", _) => toasts::handle(sh, call, method, p).await,
             ("clipboard", _) => clipboard::handle(sh, call, method, p).await,
             ("ui", _) => ui::handle(sh, call, method, p).await,
-            // Phase D (§3.3): no package with a `backend` or `actions` is admitted yet.
+            // §5.5: admitted here with manifest `backend` (§3.3); the supervisor, which owns the backend, carries it
+            // out. No package with `actions` is admitted yet.
+            (_, "backend.call") if call.plugin.manifest.backend.is_some() => Ok(serde_json::json!({})),
             (_, "backend.call") => Err(rpc_err(ErrorCode::Eperm, "`backend.call` needs manifest `backend`")),
             (_, "actions.run") => Err(rpc_err(ErrorCode::Eperm, "`actions.run` needs a declared action")),
             _ => Err(rpc_err(ErrorCode::Einval, format!("unknown method `{method}`"))),
@@ -624,15 +628,18 @@ mod tests {
         assert!(sh.limits.has_activation(&call.plugin.id, "steam.apps.launch", 5000), "kept after ERATE");
     }
 
-    /// Phase D methods for a package without Phase D fields (the only kind hostd admits yet):
-    /// after their params, `backend.call` and `actions.run` are `EPERM` (§3.3), and every
-    /// `ui.navigate` path opens nothing, so it is `{}` and keeps the user's action (§5.3 step 4).
+    /// Phase D methods for a package without Phase D fields: after their params, `backend.call`
+    /// and `actions.run` are `EPERM` (§3.3), and every `ui.navigate` path opens nothing, so it is
+    /// `{}` and keeps the user's action (§5.3 step 4). With manifest `backend`, `backend.call` is
+    /// admitted (`{}`) for the supervisor to carry out.
     #[tokio::test(start_paused = true)]
     async fn phase_d_methods_without_phase_d_fields() {
         let d = tempfile::tempdir().unwrap();
         let ctx = testing::ctx(d.path());
         let sh = Shared::new(ctx.clone(), BrokerConfig::fake(ctx.paths()));
         let b = CoreBroker { sh: sh.clone(), listener: Mutex::new(None) };
+        let backed = testing::call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2","backend":"main.py""#), &[]);
+        assert_eq!(b.call(&backed, "backend.call", &json!({"method": "go"})).await.unwrap(), json!({}));
         let call = testing::call_ctx(M, &[]);
         for (m, p, code) in [
             ("backend.call", json!({"method": "go", "args": [], "kwargs": {}}), ErrorCode::Einval),

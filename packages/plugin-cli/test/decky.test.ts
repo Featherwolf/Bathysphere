@@ -88,6 +88,28 @@ async function start(dir: string, { unavailable = [], ...opts }: { clock?: Manua
   return FakeHost.start({ pluginDir: join(dir, "dist"), mode: "vm", ...opts });
 }
 
+test("a fork's backend is packed: its plugin.json, the .py files beside the manifest and py_modules/", () => {
+  const p = project(
+    {
+      "plugin.json": JSON.stringify({ name: "Backed" }),
+      "main.py": "class Plugin:\n    pass\n",
+      "helpers.py": "X = 1\n",
+      "py_modules/dep/__init__.py": "",
+      "defaults/settings.json": "{}",
+      "src/index.tsx": 'import { definePlugin } from "@decky/api";\nexport default definePlugin(() => ({ title: "Backed", content: null, icon: null }));\n',
+    },
+    manifest({ api: "^1.2", backend: "main.py", contributes: { quickAccessTabs: [{ id: "main", title: "Backed" }] } }),
+  );
+  try {
+    const r = cli(["build", "--decky"], p.dir);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    for (const f of ["main.py", "helpers.py", "plugin.json", "py_modules/dep/__init__.py"]) assert.ok(existsSync(join(p.dir, "dist", f)), f);
+    assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "only the files SPEC §3.1 names");
+  } finally {
+    p.cleanup();
+  }
+});
+
 test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, localStorage, dynamic import(), events", async () => {
   const p = fork("decky-api", "API Fixture", {
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", strict: true } }),

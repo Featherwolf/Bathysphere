@@ -6,7 +6,8 @@
 //! A launch needs bwrap, Landlock and a scope (`systemd-run --user --scope` with
 //! [`CgroupLimits::backend`]); without one of them it fails closed with health's words
 //! ([`NEED_BWRAP`], [`NEED_LANDLOCK`], [`NO_CGROUP`]). Inside, the backend sees Decky's layout:
-//! - read-only: the exec and the bridge (`/app`), the interpreter, its stdlib and the library
+//! - read-only: the exec and the bridge (`/app`), with `files.plugin` the plugin's `files/` at
+//!   `/app/files`, the interpreter, its stdlib and the library
 //!   closure of both and of each declared program, each program, the package at
 //!   `~/homebrew/plugins/<name>`, a made-up `/etc` (`passwd` and `group` from descriptors,
 //!   `localtime`, `ld.so.cache`), the declared `homeRead` and `systemRead` files from descriptors
@@ -83,6 +84,8 @@ pub struct BackendSpec {
     /// `data/plugin-data/<id>/decky`, whose `settings`, `runtime` and `logs` (made when missing)
     /// are the backend's three read-write folders.
     pub decky_dir: PathBuf,
+    /// With `files.plugin`, the plugin's `files/` (made when missing) -> `/app/files`, read-only.
+    pub files: Option<PathBuf>,
     /// The user's name: `/home/<user>` is `HOME` inside.
     pub user: String,
     /// The user's home, which `home_read` paths are relative to.
@@ -577,6 +580,10 @@ fn plan(s: &BackendSpec, opts: &SpawnOptions, bwrap: &Path) -> Result<(Layout, V
         l.exec.push(inside);
     }
     l.ro(&s.bridge, Path::new(APP_DECKY));
+    if let Some(files) = &s.files {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(files)?;
+        l.ro(files, Path::new("/app/files"));
+    }
     for lib in &py.libs {
         l.ro(lib, lib);
     }
@@ -683,6 +690,7 @@ mod tests {
             package: dir.into(),
             name: "Battery Notes".into(),
             decky_dir: dir.join("decky"),
+            files: None,
             user: "deck".into(),
             home: dir.join("home"),
             programs: vec!["/usr/bin/ffprobe".into(), "bin/hrir".into()],
