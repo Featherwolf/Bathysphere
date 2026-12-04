@@ -88,7 +88,7 @@ async function start(dir: string, { unavailable = [], ...opts }: { clock?: Manua
   return FakeHost.start({ pluginDir: join(dir, "dist"), mode: "vm", ...opts });
 }
 
-test("a fork's backend is packed: its plugin.json, the .py files beside the manifest and py_modules/", () => {
+test("a fork's backend is packed: its plugin.json, the .py files beside the manifest and py_modules/; another folder is left out, with a warning", () => {
   const p = project(
     {
       "plugin.json": JSON.stringify({ name: "Backed" }),
@@ -101,10 +101,12 @@ test("a fork's backend is packed: its plugin.json, the .py files beside the mani
     manifest({ api: "^1.2", backend: "main.py", contributes: { quickAccessTabs: [{ id: "main", title: "Backed" }] } }),
   );
   try {
-    const r = cli(["build", "--decky"], p.dir);
+    const r = cli(["build", "--decky", "--json"], p.dir);
     assert.equal(r.code, 0, r.stdout + r.stderr);
     for (const f of ["main.py", "helpers.py", "plugin.json", "py_modules/dep/__init__.py"]) assert.ok(existsSync(join(p.dir, "dist", f)), f);
-    assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "only the files SPEC §3.1 names");
+    assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "SPEC §5.6: a backend's other files are not packed yet");
+    const diagnostics = JSON.parse(r.stdout).diagnostics as { code: string; file?: string }[];
+    assert.deepEqual(diagnostics.filter((d) => d.code === "package.backend-folder-left-out").map((d) => d.file), ["defaults"]);
   } finally {
     p.cleanup();
   }

@@ -244,6 +244,12 @@ impl RunShared {
             .count()
     }
 
+    /// `backend.event` invokes waiting for a reply.
+    pub fn pending_events(&self) -> usize {
+        let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        pending.values().filter(|(_, m)| *m == invoke_methods::BACKEND_EVENT).count()
+    }
+
     /// When the run became idle (the supervisor's idle-stop bookkeeping).
     pub fn idle_since(&self) -> &Mutex<Option<Instant>> {
         &self.idle_since

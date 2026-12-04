@@ -221,6 +221,31 @@ async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     h.shutdown().await;
 }
 
+/// §8.2: `update.check` counts `programs` as listed and in order, so an update that only adds one, or only reorders
+/// them, needs consent.
+#[tokio::test]
+async fn an_update_that_changes_only_programs_needs_consent() {
+    let h = Harness::start().await;
+    let mut home = h.connect(ClientKind::Home).await;
+    set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
+    let id = "io.example.api.programs";
+    let add = |v: &str, programs: &[&str]| {
+        let m = manifest(id, json!({"version": v, "api": "^1.2", "backend": "main.py", "programs": programs}));
+        h.store.add_catalog_package(&h.write_plugin(v, &m, "export {}", &[("main.py", b"")])).unwrap()
+    };
+    let first = add("1.0.0", &["/usr/bin/a", "/usr/bin/b"]);
+    h.store.set_catalog(snapshot(&[&first], json!({"revoked": []}), 1));
+    let v = home.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
+    home.request("consent.answer", json!({"consentId": v["consentId"], "accept": true})).await.unwrap();
+    for (n, programs) in [(2, vec!["/usr/bin/b", "/usr/bin/a"]), (3, vec!["/usr/bin/a", "/usr/bin/b", "/usr/bin/c"])] {
+        let next = add(&format!("1.{n}.0"), &programs);
+        h.store.set_catalog(snapshot(&[&first, &next], json!({"revoked": []}), n));
+        let ups = home.request("update.check", json!({})).await.unwrap();
+        assert_eq!(ups, json!([{"id": id, "from": "1.0.0", "to": format!("1.{n}.0"), "needsConsent": true}]));
+    }
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn local_install_needs_developer_mode_and_consent_from_a_trusted_client() {
     let h = Harness::start().await;

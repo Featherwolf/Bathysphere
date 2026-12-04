@@ -23,7 +23,7 @@ fn run_in(spec: &bathys_sandbox::BackendSpec, src: &str) -> Value {
     v
 }
 
-/// `err(f)`: "ok", or the errno name `f` failed with.
+/// `err(f)`: "ok", or the errno name `f` failed with (the exception's type without one).
 const ERR: &str = r#"
 import errno
 def err(f):
@@ -31,7 +31,7 @@ def err(f):
         f()
         return "ok"
     except OSError as e:
-        return errno.errorcode[e.errno]
+        return errno.errorcode.get(e.errno, type(e).__name__)
 "#;
 
 #[test]
@@ -201,6 +201,93 @@ def test(p):
     assert_eq!(v, want, "unlisted calls fail with EPERM (getppid), never killing the backend");
 }
 
+/// The stdlib's file operations work in the writable folders (§5.5): removing trees, copying with
+/// metadata, modes, links, truncation, free space, the `dir_fd` forms, `select`, and the stand-ins'
+/// `migrate_*`, in a Decky folder and in `/tmp`.
+#[test]
+fn stdlib_file_operations_work_in_the_writable_folders() {
+    if !usable() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let v = run_in(
+        &spec(&fixture("basic"), tmp.path()),
+        &format!(
+            "{ERR}{}",
+            r#"
+import os, select, shutil, tempfile, decky
+def ops(base):
+    d = tempfile.mkdtemp(dir=base)
+    os.makedirs(d + "/tree/sub")
+    f = d + "/tree/sub/f"
+    with open(f, "w") as w:
+        w.write("data")
+    os.symlink("f", d + "/tree/sub/link")
+    fd = os.open(d, os.O_RDONLY)
+    return {
+        "copy2": err(lambda: shutil.copy2(f, d + "/copy")),
+        "copytree": err(lambda: shutil.copytree(d + "/tree", d + "/tree2")),
+        "copytree_symlinks": err(lambda: shutil.copytree(d + "/tree", d + "/tree3", symlinks=True)),
+        "chmod": err(lambda: os.chmod(f, 0o600)),
+        "fchmod": err(lambda: os.fchmod(fd, 0o700)),
+        "chmod_at": err(lambda: os.chmod("copy", 0o600, dir_fd=fd)),
+        "truncate": err(lambda: os.truncate(f, 1)),
+        "link": err(lambda: os.link(f, d + "/hard")),
+        "link_at": err(lambda: os.link("copy", "hard2", src_dir_fd=fd, dst_dir_fd=fd)),
+        "symlink_at": err(lambda: os.symlink("copy", "soft", dir_fd=fd)),
+        "mkdir_at": err(lambda: os.mkdir("made", dir_fd=fd)),
+        "rename_at": err(lambda: os.rename("made", "moved", src_dir_fd=fd, dst_dir_fd=fd)),
+        "disk_usage": err(lambda: shutil.disk_usage(d)),
+        "fstatvfs": err(lambda: os.fstatvfs(fd)),
+        "rmdir": err(lambda: os.rmdir(d + "/moved")),
+        "rmtree": err(lambda: shutil.rmtree(d)),
+    }
+def temporary_directory():
+    with tempfile.TemporaryDirectory() as t:
+        open(t + "/x", "w").close()
+def test(p):
+    old = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "old")
+    os.makedirs(old + "/sub")
+    open(old + "/sub/a.json", "w").close()
+    return {
+        "runtime": ops(decky.DECKY_PLUGIN_RUNTIME_DIR),
+        "tmp": ops("/tmp"),
+        "temporary_directory": err(temporary_directory),
+        "select": err(lambda: select.select([], [], [], 0)),
+        "migrate": err(lambda: decky.migrate_settings(old)),
+        "migrated": [os.path.exists(old), os.listdir(decky.DECKY_PLUGIN_SETTINGS_DIR + "/sub")],
+    }
+"#
+        ),
+    );
+    let ops: serde_json::Map<String, Value> = [
+        "copy2",
+        "copytree",
+        "copytree_symlinks",
+        "chmod",
+        "fchmod",
+        "chmod_at",
+        "truncate",
+        "link",
+        "link_at",
+        "symlink_at",
+        "mkdir_at",
+        "rename_at",
+        "disk_usage",
+        "fstatvfs",
+        "rmdir",
+        "rmtree",
+    ]
+    .map(|k| (k.to_owned(), json!("ok")))
+    .into_iter()
+    .collect();
+    let want = json!({
+        "runtime": ops, "tmp": ops, "temporary_directory": "ok", "select": "ok", "migrate": "ok",
+        "migrated": [false, ["a.json"]],
+    });
+    assert_eq!(v, want);
+}
+
 #[test]
 fn every_rule_of_the_native_list_lets_its_call_through() {
     if !usable() {
@@ -331,6 +418,38 @@ def test(p):
         v, want,
         "programs start (process creation, execve, each one's closure); Landlock executes nothing else"
     );
+}
+
+/// A package program whose library is `/dev/ptmx` (a pty nobody writes to, so reading it waits): its listing may not
+/// read `/dev` or `/proc`, so it fails at once instead of holding up every start for 10 s, and the program is not
+/// bound.
+#[test]
+fn a_listing_that_would_wait_fails_at_once() {
+    if !usable() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = package_with_program(tmp.path());
+    let elf = std::fs::read("/usr/bin/true").unwrap();
+    let at = elf.windows(10).position(|w| w == b"libc.so.6\0").expect("true needs libc.so.6");
+    let patched = [&elf[..at], b"/dev/ptmx\0", &elf[at + 10..]].concat();
+    std::fs::write(pkg.join("bin/true"), patched).unwrap();
+    let mut s = spec(&pkg, tmp.path());
+    s.programs = vec!["bin/true".into()];
+    let started = std::time::Instant::now();
+    let v = run_in(
+        &s,
+        &format!(
+            "{ERR}{}",
+            r#"
+import os, subprocess, decky
+def test(p):
+    return err(lambda: subprocess.run([os.path.join(decky.DECKY_PLUGIN_DIR, "bin/true")]))
+"#
+        ),
+    );
+    assert_eq!(v, "EACCES", "a program whose listing failed is not bound");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
 #[test]
