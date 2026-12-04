@@ -326,6 +326,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bathys-doctor",
+ "bathys-helper",
  "bathys-media",
  "bathys-proto",
  "bathys-sandbox",

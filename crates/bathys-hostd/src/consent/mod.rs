@@ -227,15 +227,10 @@ fn hardware_texts(m: &Manifest, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> 
         .collect()
 }
 
-/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): root actions, Steam writes
-/// and routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
+/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): Steam writes and routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
 /// and no prompt shows one (fail closed).
 pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
-    let used = [
-        ("actions", !m.actions.is_empty()),
-        ("steamWrites", !m.steam_writes.is_empty()),
-        ("contributes.routes", !m.contributes.routes.is_empty()),
-    ];
+    let used = [("steamWrites", !m.steam_writes.is_empty()), ("contributes.routes", !m.contributes.routes.is_empty())];
     match used.into_iter().find(|(_, u)| *u) {
         Some((field, _)) => {
             Err(rpc_err(ErrorCode::Enotsup, format!("{} uses `{field}`, which this Bathysphere can't run yet", m.name)))
@@ -253,13 +248,14 @@ pub fn build_request(
     o: RequestOptions,
 ) -> RpcResult<ConsentRequest> {
     refuse_phase_d(m)?;
+    let action_descriptions = crate::broker::actions::descriptions(m)?;
     let hw = ctx.svc().hardware.consent_envelope();
     let icon = icon_path(m, &consent_id);
     let mut update = o.update;
-    // Actions, writes and routes are refused above, so `changed` never names them, even when every field counts as
-    // changed because the consented version is gone (§8.2).
+    // Writes and routes are refused above, so `changed` never names them, even when every field counts as changed
+    // because the consented version is gone (§8.2).
     if let Some((_, change)) = &mut update {
-        change.changed.retain(|f| ConsentField::ALL[..12].contains(f));
+        change.changed.retain(|f| ConsentField::ALL[..13].contains(f));
     }
     let mut c = ConsentContext {
         consent_id,
@@ -269,7 +265,8 @@ pub fn build_request(
         update,
         replaces_source: o.replaces_source,
         hardware_lines: hardware_texts(m, &hw),
-        // No action or write to describe: they are refused above.
+        action_descriptions,
+        // No write to describe: they are refused above.
         ..ConsentContext::default()
     };
     c.lines = consent::prompt(m, &c, groups, &hw);
@@ -312,8 +309,7 @@ mod tests {
     }
 
     /// A backend, its programs and the Decky plugin a package forks are asked for with their §4.1 lines, the fork as
-    /// checked only from the catalog. Root actions, Steam writes and routes get no prompt yet: `ENOTSUP` naming the
-    /// field.
+    /// checked only from the catalog. Steam writes and routes get no prompt yet: `ENOTSUP` naming the field.
     #[tokio::test]
     async fn backends_are_asked_for_and_the_rest_of_phase_d_is_refused() {
         let d = tempfile::tempdir().unwrap();
@@ -337,7 +333,6 @@ mod tests {
         assert_eq!(ids(&r), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
         assert!(!r.upstream.unwrap().checked);
         for (field, extra) in [
-            ("actions", r#""actions":[{"id":"ntp-on","title":"Clock","type":"time.ntp-on","params":{}}]"#),
             ("steamWrites", r#""permissions":["steam.shim"],"steamWrites":[{"method":"Apps.SetAppHidden"}]"#),
             ("contributes.routes", r#""contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}"#),
         ] {

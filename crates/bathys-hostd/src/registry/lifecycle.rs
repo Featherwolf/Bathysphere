@@ -121,6 +121,27 @@ impl RegistryCore {
     }
 
     /// Tell the user something about a plugin (a host-written `toast`).
+    /// §12 Re-asked: the root helper forgets the plugin's approvals (on uninstall, a source switch without `keepData`
+    /// and a revocation). Returns the titles of the approved actions that ran, for a revocation notice; none without
+    /// the helper.
+    pub(super) async fn forget_approvals(&self, id: &PluginId) -> Vec<String> {
+        if !self.started.load(std::sync::atomic::Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let ran = crate::broker::actions::list(&self.ctx, Some(id)).await.unwrap_or_default().into_iter();
+        let ran = ran
+            .filter(|a| a.runs.iter().any(|r| r.outcome != bathys_proto::api::ActionOutcome::Approved))
+            .map(|a| a.title)
+            .collect();
+        match self.ctx.svc().broker.forget_actions(id, None).await {
+            Err(e) if e.code != ErrorCode::Enotsup => {
+                tracing::warn!(plugin = %id, error = %e, "the root helper could not forget the plugin's approvals")
+            }
+            _ => {}
+        }
+        ran
+    }
+
     pub(super) fn notify(&self, id: &PluginId, name: &str, title: &str, body: String) {
         let push = ToastPush {
             plugin: id.clone(),
@@ -240,6 +261,9 @@ impl RegistryCore {
             Ok(())
         })?;
         self.deactivate(id, reason).await;
+        if reason != DeactivateReason::Revoked {
+            self.forget_approvals(id).await;
+        }
         let pending = self.consents.take_for_plugin(id);
         self.discard_all(pending).await;
         self.store.remove_plugin(id).await.map_err(IntoRpc::into_rpc)?;
@@ -412,6 +436,7 @@ impl RegistryCore {
         if wipe {
             data::remove_plugin_data(self.ctx.paths(), id)
                 .map_err(|e| internal(format!("cannot clear the plugin's data: {e}")))?;
+            self.forget_approvals(id).await;
             // D-SOURCE-SWITCH: another source's package inherits none of the old one's hardware
             // state either: its automatic rules go as on uninstall (its leases ended above).
             if self.started.load(std::sync::atomic::Ordering::SeqCst) {

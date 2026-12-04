@@ -62,9 +62,6 @@ impl RegistryCore {
         }
         match snap.target(id, &v.version) {
             Some(t) if t.api != v.api => false,
-            // Until root actions are served (`consent::refuse_phase_d`), a version whose target shows one is not
-            // offered (the target does not list routes or steamWrites).
-            Some(t) if !t.actions.is_empty() => false,
             Some(t) => match seed {
                 Some(seed) => t.offered(seed),
                 None => t.rollout.percent >= 100,
@@ -165,6 +162,7 @@ impl RegistryCore {
             || v.media != CatalogMedia::of(&g.media)
             || v.backend != g.backend.is_some()
             || v.programs != g.programs
+            || v.actions != g.actions
     }
 
     pub(super) async fn update_check(&self) -> RpcResult<Vec<UpdateInfo>> {
@@ -404,6 +402,13 @@ impl RegistryCore {
             let first =
                 self.revoked_seen.lock().unwrap_or_else(|p| p.into_inner()).insert((id.clone(), version.clone()));
             let name = rec.ctx.name().to_owned();
+            // §12: a revocation forgets the plugin's approvals, and its notice names the root actions it ran.
+            let ran = if first { self.forget_approvals(&id).await } else { Vec::new() };
+            let ran = if ran.is_empty() {
+                String::new()
+            } else {
+                format!(" (it ran these admin actions: {})", ran.join(", "))
+            };
             match r.action {
                 RevocationAction::Disable => {
                     if !rec.enabled {
@@ -424,7 +429,7 @@ impl RegistryCore {
                             &id,
                             &name,
                             "Plugin turned off",
-                            format!("{name} {version} was withdrawn from the catalog: {}", r.reason),
+                            format!("{name} {version} was withdrawn from the catalog: {}{ran}", r.reason),
                         );
                     }
                 }
@@ -441,7 +446,7 @@ impl RegistryCore {
                             &id,
                             &name,
                             "Plugin removed",
-                            format!("{name} {version} was withdrawn from the catalog: {}", r.reason),
+                            format!("{name} {version} was withdrawn from the catalog: {}{ran}", r.reason),
                         );
                     }
                 }
