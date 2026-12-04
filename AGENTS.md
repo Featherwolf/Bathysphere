@@ -50,10 +50,13 @@ description is the step's status page, in these parts: **Status**, **What's in i
 calls** (decisions, each with the default chosen), **Tests** (each command and its result),
 **Review** and **Next**. When a step is ready, update the roadmap below in the same pull request.
 
-Switching tools or stopping mid-step: commit (a work-in-progress commit on the step's branch is
-fine), push, and update the description's Status and Next, so the work can be picked up from
-GitHub alone. Taking over: read this file, then `git status`, `git log` and `gh pr view`; work a
-tool left uncommitted is still in the folder.
+**Hand over**, when told to or before stopping mid-step: commit what you have to the step's branch
+(a work-in-progress commit is fine), push, and update the description's Status and Next, so the
+work can be picked up from GitHub alone.
+
+**Take over**, when told to: check `git status`, `git log` and the open draft PRs (`gh pr list`),
+then continue the current step from its PR's Next list. Work a tool left uncommitted is still in
+the folder.
 
 ## Setting up a machine
 
