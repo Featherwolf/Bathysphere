@@ -52,7 +52,19 @@ calls** (decisions, each with the default chosen), **Tests** (each command and i
 
 Switching tools or stopping mid-step: commit (a work-in-progress commit on the step's branch is
 fine), push, and update the description's Status and Next, so the work can be picked up from
-GitHub alone.
+GitHub alone. Taking over: read this file, then `git status`, `git log` and `gh pr view`; work a
+tool left uncommitted is still in the folder.
+
+## Setting up a machine
+
+Development happens on the owner's PC, in WSL2 with Ubuntu 24.04: the sandbox needs Linux, with
+bubblewrap, Landlock and user namespaces. `tools/dev-setup.sh` installs what CI installs and
+clones the repository to `~/Bathysphere` and the Decky sources to `~/decky-legal`. Run it again
+any time:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Featherwolf/Bathysphere/main/tools/dev-setup.sh | bash
+```
 
 ## Building and testing
 
@@ -84,13 +96,13 @@ end of a step (rule 20).
 The clean-room check (rule 9) exits 0 when nothing is shared with Decky's sources:
 
 ```sh
-python3 tools/clean-room/check.py DECKY... --root .
+python3 tools/clean-room/check.py ~/decky-legal/* --root .
 ```
 
-`DECKY...` are checkouts of `decky-loader`, `decky-frontend-lib`, `loader-api` and
+`~/decky-legal` holds `decky-loader`, `decky-frontend-lib`, `loader-api` and
 `decky-plugin-template` from github.com/SteamDeckHomebrew, and the npm packages
-`decky-frontend-lib@3.25.0`, `@decky/ui@4.16.5` and `@decky/rollup@1.0.2`, unpacked from
-`npm pack`.
+`decky-frontend-lib@3.25.0`, `@decky/ui@4.16.5` and `@decky/rollup@1.0.2`. `tools/dev-setup.sh`
+fetches them.
 
 ## Where things are
 
