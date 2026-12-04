@@ -2305,8 +2305,10 @@ decided separately (§7.2).
 - Self-tests: resolver (pack present; every lookup a point needs resolves to a function or class; `GamepadButton`
   values and `vgp_*` names match the contract), exactly one anchor within 3 s on a `/library/app/<id>` route,
   appid match, nav-node capture (the captured node is an ancestor of the slot and, after mount, has a child
-  inside the slot), `elementFromPoint` at the slot centre hits the slot and does not cover Play; more than 3
-  failed reattaches in 30 s pauses the point; an error boundary trip pauses only that plugin's sub-slot.
+  inside the slot), `elementFromPoint` at the centre of the slot's visible part (its box clipped by the window
+  and by the ancestors that clip it, such as the page's scroll container) hits the slot and does not cover
+  Play; more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
+  plugin's sub-slot.
 - Routes (Phase D): a `contributes.routes` entry is a full page in Steam's main window at
   `/bathysphere/<plugin id>/<id>`, which the plugin opens with `Navigation.Navigate(<path>)` (§5.6); shim-l3
   draws its tree (surface `route`) in its own React root on a host-owned element, like the game-page slot. It
