@@ -383,6 +383,7 @@ impl Component for CoreBroker {
                     Received::Event(Event::PluginDeactivated { plugin, .. }) => {
                         sh.dialogs.close_for_plugin(&plugin);
                         sh.limits.deactivated(&plugin);
+                        sh.actions.lock().unwrap_or_else(|p| p.into_inner()).forget(&plugin, None);
                     }
                     Received::Lagged { .. } => sh.dialogs.sweep_closed_connections(),
                     Received::Event(_) => {}
@@ -521,8 +522,7 @@ impl Broker for CoreBroker {
 
     async fn forget_actions(&self, plugin: &PluginId, action: Option<&str>) -> RpcResult<()> {
         self.sh.actions.lock().unwrap_or_else(|p| p.into_inner()).forget(plugin, action);
-        let p = serde_json::json!({ "plugin": plugin, "action": action });
-        actions::ask(&self.sh.ctx.paths().helper_socket(), "forget", p).await.map(drop)
+        actions::forget(&self.sh.ctx, plugin, action).await
     }
 }
 

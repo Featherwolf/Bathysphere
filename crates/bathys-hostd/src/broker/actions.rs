@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use bathys_helper::types::{self, ActionType};
-use bathys_proto::api::{ActionApproval, DialogKind};
+use bathys_proto::api::{ActionApproval, DialogKind, DialogValue};
 use bathys_proto::consent::{ConsentLine, LineValue};
 use bathys_proto::manifest::{ActionDecl, Manifest};
 use serde_json::{json, Value};
@@ -24,8 +24,10 @@ use crate::types::{rpc_err, CallCtx, ErrorCode, PackageSource, PluginId, Rendere
 static TYPES: LazyLock<Vec<ActionType>> =
     LazyLock::new(|| types::parse(types::SHIPPED).expect("the shipped action types follow their rules"));
 
-/// The helper answers within 10 s of a run, which `RuntimeMaxSec` ends after 300 s (§12).
-const ANSWER_WITHIN: Duration = Duration::from_secs(330);
+/// The helper answers within 10 s (§12 Requests), and a run within 10 s of its end, which
+/// `RuntimeMaxSec` puts at 300 s; a little more for socket activation.
+const ANSWER_WITHIN: Duration = Duration::from_secs(15);
+const RUN_ANSWER_WITHIN: Duration = Duration::from_secs(330);
 /// Two outputs of 64 KiB, escaped.
 const ANSWER_MAX: u64 = 1 << 20;
 /// At most one run per action this often (`ERATE`).
@@ -62,9 +64,12 @@ pub(crate) fn commands(m: &Manifest) -> BTreeMap<String, Vec<String>> {
 /// One request to the root helper (§12 Requests). `ENOTSUP` when it is not installed.
 pub(crate) async fn ask(socket: &Path, op: &str, p: Value) -> RpcResult<Value> {
     let talk = async {
-        let mut s = UnixStream::connect(socket)
-            .await
-            .map_err(|_| rpc_err(ErrorCode::Enotsup, "the root helper is not installed (see install-helper.sh)"))?;
+        let mut s = UnixStream::connect(socket).await.map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                rpc_err(ErrorCode::Enotsup, "the root helper is not installed (see install-helper.sh)")
+            }
+            _ => rpc_err(ErrorCode::Ebusy, format!("the root helper is not reachable: {e}")),
+        })?;
         let mut line = json!({ "op": op, "p": p }).to_string();
         line.push('\n');
         s.write_all(line.as_bytes()).await.map_err(helper_gone)?;
@@ -76,7 +81,7 @@ pub(crate) async fn ask(socket: &Path, op: &str, p: Value) -> RpcResult<Value> {
             _ => Err(serde_json::from_value::<RpcError>(v["e"].clone()).map_err(helper_gone)?),
         }
     };
-    tokio::time::timeout(ANSWER_WITHIN, talk)
+    tokio::time::timeout(if op == "run" { RUN_ANSWER_WITHIN } else { ANSWER_WITHIN }, talk)
         .await
         .unwrap_or_else(|_| Err(rpc_err(ErrorCode::Etimedout, "the root helper did not answer")))
 }
@@ -99,12 +104,38 @@ pub(crate) async fn list(ctx: &HostCtx, plugin: Option<&PluginId>) -> RpcResult<
         let description = TYPES.iter().find(|t| t.id == ty).map_or_else(|| ty.to_owned(), |t| t.describe(&params));
         a["title"] = installed.unwrap_or_else(|| id.to_owned()).into();
         a["description"] = description.into();
-        let o = a.as_object_mut().expect("an approval is an object");
+        let o = a.as_object_mut().ok_or_else(|| helper_gone("an approval that is not an object"))?;
         o.remove("sha256");
         o.remove("params");
         serde_json::from_value(a).map_err(helper_gone)
     };
     approvals.into_iter().map(one).collect()
+}
+
+/// `forget {plugin, action?}` (§12 Re-asked). All of a plugin's approvals that the helper could
+/// not forget stay in `state.json`'s `pendingForgets` until it can; without the helper there are
+/// none to forget.
+pub(crate) async fn forget(ctx: &HostCtx, plugin: &PluginId, action: Option<&str>) -> RpcResult<()> {
+    let r = ask(&ctx.paths().helper_socket(), "forget", json!({ "plugin": plugin, "action": action })).await;
+    let done = r.as_ref().map_or_else(|e| e.code == ErrorCode::Enotsup, |_| true);
+    if action.is_none() {
+        ctx.state().update(|d| {
+            Ok(if done { d.file.pending_forgets.remove(plugin) } else { d.file.pending_forgets.insert(plugin.clone()) })
+        })?;
+    }
+    r.map(drop)
+}
+
+/// The titles of the plugin's approved actions that ran, from its manifest, for a revocation
+/// notice (§12 Logged); none without the helper.
+pub(crate) async fn ran(socket: &Path, m: &Manifest) -> Vec<String> {
+    let Ok(Value::Array(approvals)) = ask(socket, "list", json!({ "plugin": m.id })).await else { return Vec::new() };
+    let ran = |a: &&Value| a["runs"].as_array().is_some_and(|r| r.iter().any(|r| r["outcome"] != "approved"));
+    let title = |a: &Value| {
+        let id = a["action"].as_str().unwrap_or_default();
+        m.actions.iter().find(|x| x.id == id).map_or_else(|| id.to_owned(), |x| x.title.clone())
+    };
+    approvals.iter().filter(ran).map(title).collect()
 }
 
 /// Whether `/etc/passwd` lists more than one user account (uid 1000 to 59999), when the prompt
@@ -133,7 +164,8 @@ impl Drop for Busy<'_> {
 }
 
 impl Runs {
-    /// `actions.forget`: the actions forgotten may ask again.
+    /// `actions.forget`, and a deactivated plugin (`action` `None`): the actions the user did not
+    /// allow may ask again.
     pub(crate) fn forget(&mut self, plugin: &PluginId, action: Option<&str>) {
         self.declined.retain(|(p, a)| p != plugin || action.is_some_and(|x| x != a));
     }
@@ -141,8 +173,9 @@ impl Runs {
 
 /// `actions.run {id}` (§12 Running): a declared action, at most once per 10 s (`ERATE`) and one per
 /// plugin at a time (`EBUSY`); one the user did not allow is `EPERM` until its approvals are
-/// forgotten. Without an approval the helper answers `EPERM` "approval needed", and Home shows the
-/// prompt; its answer goes back to the helper with the SHA-256 the prompt carried.
+/// forgotten or the plugin is deactivated. Without an approval the helper answers `EPERM` "approval
+/// needed", and Home shows the prompt; its answer goes back to the helper with the SHA-256 hostd
+/// sent first. A prompt that closes unanswered refuses only this run.
 pub(super) async fn run(sh: &Shared, call: &CallCtx, p: Value) -> RpcResult<Value> {
     let m = &call.plugin.manifest;
     let id = p["id"].as_str().unwrap_or_default();
@@ -167,6 +200,9 @@ pub(super) async fn run(sh: &Shared, call: &CallCtx, p: Value) -> RpcResult<Valu
         r.last.insert(key.clone(), Instant::now());
         Busy(&sh.actions, key.0.clone())
     };
+    if sh.ctx.state().read(|d| d.file.pending_forgets.contains(&call.plugin.id)) {
+        forget(&sh.ctx, &call.plugin.id, None).await?;
+    }
     let ty = checked_type(a)?;
     let sha256 = ty.sha256(&params(a));
     let local = call.plugin.source == PackageSource::File;
@@ -187,7 +223,7 @@ pub(super) async fn run(sh: &Shared, call: &CallCtx, p: Value) -> RpcResult<Valu
         let fingerprint = sh.ctx.svc().registry.get(&call.plugin.id).map(|r| r.installed.current.sha256);
         prompt.push(ConsentLine::new("source.local", [("sha256", LineValue::Text(fingerprint.unwrap_or_default()))]));
     }
-    let described = descriptions(m)?.remove(&a.id).unwrap_or_default();
+    let described = format!("{} ({})", a.title, ty.describe(&params(a)));
     prompt.push(ConsentLine::new("approval.admin", [("action", LineValue::Text(described))]));
     prompt.push(ConsentLine::new("approval.password", []));
     if several_users(&std::fs::read_to_string("/etc/passwd").unwrap_or_default()) {
@@ -196,9 +232,13 @@ pub(super) async fn run(sh: &Shared, call: &CallCtx, p: Value) -> RpcResult<Valu
     prompt.push(ConsentLine::new("approval.no-password", []));
     let mut dialog = super::ui::dialog(&call.plugin, DialogKind::Action, a.title.clone());
     dialog.prompt = Some(prompt);
-    let Some(approval) = sh.dialogs.approve(home.conn, dialog).await? else {
-        sh.actions.lock().unwrap_or_else(|p| p.into_inner()).declined.insert(key);
-        return Err(rpc_err(ErrorCode::Eperm, "you did not allow this action"));
+    let approval = match sh.dialogs.open(home.conn, dialog).await? {
+        Some(DialogValue::Approval(a)) => a,
+        Some(_) => {
+            sh.actions.lock().unwrap_or_else(|p| p.into_inner()).declined.insert(key);
+            return Err(rpc_err(ErrorCode::Eperm, "you did not allow this action"));
+        }
+        None => return Err(rpc_err(ErrorCode::Eperm, "the approval prompt closed")),
     };
     req["password"] = approval.password.into();
     req["everyone"] = approval.everyone.into();
@@ -317,7 +357,7 @@ mod tests {
         });
         let (_, p) = home.next_push().await;
         answer(&env, home.conn, &p, None).unwrap();
-        assert_eq!(t.await.unwrap().unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(t.await.unwrap().unwrap_err().message, "you did not allow this action");
         let e = call(&env, &c, "actions.run", json!({"id": "ntp-off"})).await.unwrap_err();
         assert_eq!((e.code, e.message.as_str()), (ErrorCode::Eperm, "you did not allow this action"));
         assert_eq!(got.lock().unwrap().len(), 2, "refused without asking the helper");
@@ -328,6 +368,97 @@ mod tests {
         );
         let e = call(&env, &c, "actions.run", json!({"id": "ntp-off"})).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Erate);
+    }
+
+    /// A prompt that closes unanswered refuses only that run; a deactivated plugin may ask again.
+    #[tokio::test]
+    async fn a_closed_prompt_is_no_refusal_and_deactivation_lifts_one() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[]);
+        helper(&env, vec![needed(), needed()]);
+        let home = env.connect(ClientKind::Home);
+        let (env, c) = (Arc::new(env), Arc::new(c));
+        let run = |id: &'static str| {
+            let (env, c) = (env.clone(), c.clone());
+            tokio::spawn(async move { call(&env, &c, "actions.run", json!({"id": id})).await })
+        };
+        let t = run("ntp-on");
+        home.next_push().await;
+        crate::broker::Dialogs::close_for_plugin(env.ctx.svc().dialogs.as_ref(), &c.plugin.id);
+        assert_eq!(t.await.unwrap().unwrap_err().message, "the approval prompt closed");
+        assert_eq!(home.next_push().await.0, "dialog.closed");
+        let t = run("ntp-off");
+        let (_, p) = home.next_push().await;
+        answer(&env, home.conn, &p, None).unwrap();
+        assert_eq!(t.await.unwrap().unwrap_err().message, "you did not allow this action");
+        let reason = crate::types::DeactivateReason::Disabled;
+        env.ctx.emit(crate::events::Event::PluginDeactivated { plugin: c.plugin.id.clone(), reason });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let e = call(&env, &c, "actions.run", json!({"id": "ntp-off"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Erate, "no longer refused as declined: {e:?}");
+    }
+
+    /// `list` names an approval by the installed action's title, else its id, describes it from its
+    /// type, and leaves out the key and params; `ran` names the approved actions that ran, for a
+    /// revocation notice; a backend gets each action's command line.
+    #[tokio::test]
+    async fn approvals_are_listed_and_described_from_the_types() {
+        let env = Env::started().await;
+        let m = Manifest::parse(M).unwrap();
+        let runs = |outcome: &str| json!([{"at": 1, "outcome": outcome}]);
+        let approval = |action: &str, ty: &str, outcome: &str| {
+            json!({"plugin": "io.example.actions.test", "action": action, "everyone": false, "sha256": "ab",
+                   "type": ty, "params": {}, "approvedAt": 1, "runs": runs(outcome)})
+        };
+        let both = json!({"ok": true, "v": [approval("ntp-on", "time.ntp-on", "ran"), approval("gone", "time.ntp-off", "approved")]});
+        helper(&env, vec![both.clone(), both]);
+        let listed = list(&env.ctx, None).await.unwrap();
+        let v = serde_json::to_value(&listed[1]).unwrap();
+        assert_eq!(
+            v,
+            json!({"plugin": "io.example.actions.test", "action": "gone", "title": "gone", "type": "time.ntp-off",
+                             "description": "Stop setting the clock automatically", "everyone": false, "approvedAt": 1,
+                             "runs": runs("approved")})
+        );
+        assert_eq!(ran(&env.ctx.paths().helper_socket(), &m).await, ["Clock on"]);
+        assert_eq!(commands(&m)["ntp-on"], ["/usr/bin/timedatectl", "set-ntp", "true"]);
+    }
+
+    /// A plugin's approvals the helper could not forget stay pending in `state.json`, and its next
+    /// run forgets them first or is refused; without the helper there is nothing to forget.
+    #[tokio::test]
+    async fn approvals_not_forgotten_are_forgotten_before_the_next_run() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[]);
+        let pending = || env.ctx.state().read(|d| d.file.pending_forgets.contains(&c.plugin.id));
+        assert_eq!(forget(&env.ctx, &c.plugin.id, None).await.unwrap_err().code, ErrorCode::Enotsup);
+        assert!(!pending(), "no helper, nothing to forget");
+        let socket = env.ctx.paths().helper_socket();
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        assert_eq!(
+            forget(&env.ctx, &c.plugin.id, None).await.unwrap_err().code,
+            ErrorCode::Ebusy,
+            "installed, stopped"
+        );
+        assert!(pending());
+        let e = call(&env, &c, "actions.run", json!({"id": "ntp-on"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Ebusy);
+        std::fs::remove_file(&socket).unwrap();
+        let got = helper(
+            &env,
+            vec![
+                json!({"ok": true, "v": {}}),
+                json!({"ok": true, "v": {"code": 0, "stdout": "", "stderr": "", "truncated": false}}),
+            ],
+        );
+        let e = call(&env, &c, "actions.run", json!({"id": "ntp-off"})).await.unwrap();
+        assert_eq!(e["code"], 0);
+        assert!(!pending());
+        assert_eq!(
+            got.lock().unwrap()[0],
+            json!({"op": "forget", "p": {"plugin": "io.example.actions.test", "action": null}})
+        );
     }
 
     #[test]

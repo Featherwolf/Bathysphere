@@ -208,7 +208,10 @@ impl ActionType {
     /// The description with each `{param}` replaced by its value, as consent and the approval
     /// prompt show it (§4.1).
     pub fn describe(&self, params: &BTreeMap<String, Value>) -> String {
-        params.iter().fold(self.description.clone(), |d, (name, v)| d.replace(&format!("{{{name}}}"), &word(v)))
+        let marks = Regex::new(r"\{([^{}]*)\}").expect("literal regex");
+        marks
+            .replace_all(&self.description, |c: &regex::Captures| params.get(&c[1]).map(word).unwrap_or_default())
+            .into_owned()
     }
 
     /// The approval key's hash (§12 Approval): lowercase hex SHA-256 of the compact JSON
@@ -392,6 +395,8 @@ pub mod tests {
         t.description = "Say {word} {n} times, {word}".into();
         t.params.insert("n".into(), Rule::Range([0, 9]));
         assert_eq!(t.describe(&params(r#"{"word":"hello","n":7}"#)), "Say hello 7 times, hello");
+        // One pass: a value that looks like a placeholder stays as it is.
+        assert_eq!(t.describe(&params(r#"{"word":"{n}","n":7}"#)), "Say {n} 7 times, {n}");
     }
 
     #[test]

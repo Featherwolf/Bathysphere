@@ -402,36 +402,21 @@ impl RegistryCore {
             let first =
                 self.revoked_seen.lock().unwrap_or_else(|p| p.into_inner()).insert((id.clone(), version.clone()));
             let name = rec.ctx.name().to_owned();
-            // §12: a revocation forgets the plugin's approvals, and its notice names the root actions it ran.
-            let ran = if first { self.forget_approvals(&id).await } else { Vec::new() };
-            let ran = if ran.is_empty() {
-                String::new()
-            } else {
-                format!(" (it ran these admin actions: {})", ran.join(", "))
-            };
-            match r.action {
+            let (title, notify) = match r.action {
                 RevocationAction::Disable => {
-                    if !rec.enabled {
-                        continue;
+                    if rec.enabled {
+                        let res = self.ctx.state().update(|d| {
+                            d.set_enabled(&id, false);
+                            Ok(())
+                        });
+                        if let Err(e) = res {
+                            tracing::error!(plugin = %id, error = %e, "cannot disable a revoked plugin");
+                            continue;
+                        }
+                        self.deactivate(&id, crate::types::DeactivateReason::Revoked).await;
+                        tracing::warn!(plugin = %id, %version, "revoked version disabled");
                     }
-                    let res = self.ctx.state().update(|d| {
-                        d.set_enabled(&id, false);
-                        Ok(())
-                    });
-                    if let Err(e) = res {
-                        tracing::error!(plugin = %id, error = %e, "cannot disable a revoked plugin");
-                        continue;
-                    }
-                    self.deactivate(&id, crate::types::DeactivateReason::Revoked).await;
-                    tracing::warn!(plugin = %id, %version, "revoked version disabled");
-                    if first {
-                        self.notify(
-                            &id,
-                            &name,
-                            "Plugin turned off",
-                            format!("{name} {version} was withdrawn from the catalog: {}{ran}", r.reason),
-                        );
-                    }
+                    ("Plugin turned off", rec.enabled)
                 }
                 RevocationAction::Uninstall => {
                     match self.uninstall_locked(&id, false, crate::types::DeactivateReason::Revoked).await {
@@ -441,14 +426,26 @@ impl RegistryCore {
                             continue;
                         }
                     }
-                    if first {
-                        self.notify(
-                            &id,
-                            &name,
-                            "Plugin removed",
-                            format!("{name} {version} was withdrawn from the catalog: {}{ran}", r.reason),
-                        );
-                    }
+                    ("Plugin removed", true)
+                }
+            };
+            if first {
+                // §12: once the plugin is stopped, the helper forgets its approvals, and the notice names the root
+                // actions they ran.
+                let ran = crate::broker::actions::ran(&self.ctx.paths().helper_socket(), &rec.ctx.manifest).await;
+                self.forget_approvals(&id).await;
+                let ran = if ran.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (it ran these admin actions: {})", ran.join(", "))
+                };
+                if notify {
+                    self.notify(
+                        &id,
+                        &name,
+                        title,
+                        format!("{name} {version} was withdrawn from the catalog: {}{ran}", r.reason),
+                    );
                 }
             }
         }

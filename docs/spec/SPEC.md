@@ -158,7 +158,7 @@ Rules for all code:
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
 | root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper`, `approvals.json`, `runs.log`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/etc/systemd/system/bathysphere-helper.socket` and `.service`, `/etc/pam.d/bathysphere-helper` (§12) |
-| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) and `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4); the last four are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
+| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
 | media cache | `$XDG_CACHE_HOME/bathysphere/media/<id>/` (default `~/.cache/…`): re-encoded images, at most 100 MiB per plugin, least recently used evicted first, deleted on uninstall |
@@ -2606,7 +2606,9 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   mouse/touch. When a `textField` gets focus, Home hands `steam://open/keyboard` to Steam (L0) to open the
   on-screen keyboard (to be confirmed by kit v1); the root-action password uses Home's own on-screen keyboard
   (§12): every printable ASCII character in a US layout with Shift, Space and Delete, used with the gamepad or
-  touch; no other text input or paste reaches the field, and while the prompt is shown Home logs no focus moves.
+  touch; no other text input or paste reaches the field; while the prompt is shown any plugin text field being
+  edited stops, no text, paste or key reaches a plugin, and Home logs no keys or focus moves (nor in the frame after
+  it closes).
   Plugin panels and modals always carry the plugin's name bar (Phase D).
 - Rendering: GL with a required software fallback; no dependency on gamescope's WSI layer. Sizes and scale
   follow the gamescope root window in overlay mode (Deck 1280×800, OXP3 1920×1200) and the window in Home.
@@ -3166,7 +3168,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   on in Desktop Mode).
 - **Running**: the frontend calls the broker method `actions.run {id} -> {code, stdout, stderr, truncated}` (no
   permission: `actions` is the grant), and a backend's matching process does the same (§5.5): at most once per
-  10 s per action (`ERATE`) and one action per plugin at a time (`EBUSY`). hostd checks that the installed
+  10 s per action, every attempt counting, a prompt or a refusal too (`ERATE`), and one action per plugin at a time
+  (`EBUSY`). hostd checks that the installed
   manifest declares the action and asks the helper, which checks the action against its own copy of the type
   (`ENOTSUP` "the root helper is out of date" for a type it lacks or a sent SHA-256 other than its own: the helper
   is installed once, hostd updates with each release), then checks the program and every path the type names: each
@@ -3184,14 +3187,17 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   the lowercase hex SHA-256 of the compact JSON `{"params": <params>, "type": <the type's whole entry>}`, members
   sorted by name at every level); otherwise it answers `EPERM` "approval needed", and hostd shows the approval
   prompt in Home only (Home not open → `EBUSY` "approve in Bathysphere Home"). The prompt is a full-screen host
-  frame no plugin tree can draw, with focus on "Don't allow" and input ignored for 1 s (§4): the plugin's name and
-  id, then the §4.1 lines `source.local` (for a local package), `approval.admin` (the action's title and the type's
-  description with its values, wrapped and never cut), `approval.password` over the password field and, on a device
+  frame no plugin tree can draw, with focus on "Don't allow" and input ignored for 1 s (§4): the host's heading
+  "Allow an admin action?" (never the plugin's title), the plugin's name and id, then the §4.1 lines `source.local`
+  (for a local package), `approval.admin` (the action's title and the type's description with its values, wrapped
+  and never cut), `approval.password` over the password field and, on a device
   with more than one user account (`/etc/passwd` lists more than one uid from 1000 to 59999), `approval.everyone`, a
   choice left off by default. The password is typed only on Home's own on-screen keyboard, never Steam's; the field
-  takes no paste, Home keeps it in a fixed-size buffer of at most 256 characters, zeroed when the prompt closes, and
-  "Allow" cannot be chosen while it is empty; hostd never logs or keeps it. The prompt carries the SHA-256 hostd will send, and closes as declined if the
-  installed manifest changes. On "Allow", hostd sends the request again with the password, that SHA-256 (a
+  takes no paste; while the prompt is shown no text, paste or key reaches a plugin (a plugin text field being edited
+  stops when it opens); Home keeps the password in a fixed-size buffer of at most 256 characters, zeroed when the
+  prompt closes (the `dialog.answer` request that carries it to hostd is not), and "Allow" cannot be chosen while it
+  is empty; hostd never logs or keeps it. hostd keeps the SHA-256 it sent first, and a change of the installed manifest
+  deactivates the plugin, which closes the prompt. On "Allow", hostd sends the request again with the password, that SHA-256 (a
   password without one → `EINVAL`) and the `everyone` choice. The helper approves only for the uid of logind
   seat0's active local session, which must be the uid on the socket and in the `wheel` group (`sudo` where that is
   the administrator group; else `ENOTSUP` "only an admin can approve this"). It refuses an empty password
@@ -3201,7 +3207,9 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   password cannot approve, and PAM refuses them as it refuses a wrong password, so the prompt always shows
   `approval.no-password` under the field. "Don't allow" answers `actions.run` with `EPERM`, and so do later runs of
   that action, without a prompt, until its approvals are forgotten (`actions.forget`, Revoke on the plugin's page in
-  Home) or hostd restarts; a wrong password answers that run with the helper's `EPERM`, and the next run asks again. An approval covers that
+  Home), the plugin is deactivated (turned off and on, updated) or hostd restarts. A prompt that closes unanswered
+  (Home goes away, the plugin stops) answers only that run with `EPERM`, and a wrong password answers that run with
+  the helper's `EPERM`; the next run asks again. An approval covers that
   action at any time, also when another program running as a user it covers asks for it (§4 says so at consent).
   An approval does not expire: Home lists approvals with a one-press revoke, and uninstalling a plugin removes them.
 - **Stored**: `/var/lib/bathysphere-helper/approvals.json` (root, 0600), written only by the helper, atomically:
@@ -3210,7 +3218,9 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   messages) can create an approval or change what an approved action touches.
 - **Re-asked**: an action whose type or `params` changed (an update, or another package with the same ids) has no
   approval, so its next run asks again. hostd asks the helper to forget a plugin's approvals (no password needed)
-  on uninstall, on a source switch without `keepData` (§4) and on a revocation; the user removes one or all on the
+  on uninstall, on a source switch without `keepData` (§4) and on a revocation, after the plugin stopped; when the
+  helper cannot be reached (`EBUSY` "session not active" among others) the plugin stays in `state.json`'s
+  `pendingForgets`, and its next `actions.run` forgets them first or is refused with the helper's error; the user removes one or all on the
   plugin's page in Home.
 - **Logged**: the helper writes each `run` request to the journal as a JSON line: time, the requester's pid, uid,
   `/proc/<pid>/exe` and unit, the owner of the approval that allowed it, plugin, action, its SHA-256 (each `null`
