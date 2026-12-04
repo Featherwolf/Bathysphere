@@ -203,6 +203,8 @@ export interface ManifestSummary {
   envRead: string[];
   userUnits: string[];
   systemRead: string[];
+  /** Each valid root action (§12) as `title: its type's description with the values filled in`. */
+  actions: string[];
   instructions: InstructionSummary[];
   /** `network` hosts plus distinct non-group `media` hosts (bathys-proto `contacted_hosts`): what net.fetch may reach. */
   contactedHosts: string[];
