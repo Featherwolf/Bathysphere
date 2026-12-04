@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
-  ACTIVATION_WINDOWS, ALL_METHODS, ALWAYS_ALLOWED_MESSAGES, ALWAYS_ALLOWED_METHODS, BRIDGE_MEMBERS, CONSENT_FIELDS, CONTRIBUTION_LAYER, ERROR_CODES,
+  ACTION_TYPES, type ActionRule, ACTIVATION_WINDOWS, ALL_METHODS, ALWAYS_ALLOWED_MESSAGES, ALWAYS_ALLOWED_METHODS, BRIDGE_MEMBERS, CONSENT_FIELDS, CONTRIBUTION_LAYER, ERROR_CODES,
   EVENTS, HARDWARE_CONSENT_PERMISSIONS, HOST_API_VERSION, HOST_INTERNAL_EVENTS, KNOWN_EVENTS, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
   METHOD_PERMISSION, NOT_IN_V1_1, PACKAGE_LIMITS, PERMISSIONS, PERMISSION_BASE_LAYER, PERMISSION_METHODS, PROFILE_RULE_KNOBS, SYSTEM_SET_METHODS, UI_HANDLER_PROPS,
   UI_NODE_TYPES, WIDENS,
@@ -214,6 +214,13 @@ describe("tables equal the runtime, store and shim", () => {
     assert.equal(num("MAX_COMPRESSED_BYTES"), PACKAGE_LIMITS.maxCompressedBytes);
     assert.equal(num("MAX_PATH_BYTES"), PACKAGE_LIMITS.maxPathBytes);
     assert.equal(num("MAX_MANIFEST_FILE_BYTES"), PACKAGE_LIMITS.maxManifestFileBytes);
+  });
+
+  const TYPES = at("crates", "bathys-helper", "action-types.json");
+  it("the action types equal crates/bathys-helper/action-types.json (what the helper compiles in)", { skip: skipUnless(TYPES) }, () => {
+    const types = (JSON.parse(fs.readFileSync(TYPES, "utf8")) as { types: { id: string; description: string; params: Record<string, ActionRule> }[] }).types;
+    assert.deepEqual(ACTION_TYPES, Object.fromEntries(types.map((t) => [t.id, { description: t.description, params: t.params }])));
+    for (const t of types) for (const r of Object.values(t.params)) if ("regex" in r) new RegExp(r.regex, "u");
   });
 
   const SHIM = at("packages", "shim", "src");

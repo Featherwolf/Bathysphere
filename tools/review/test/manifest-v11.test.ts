@@ -9,7 +9,9 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { hostProblem, isReservedName, pointerLines, validateManifest } from "../src/manifest.js";
 import { findProtoWasm } from "../src/proto-wasm.js";
-import { permissionsForLayers, robustness } from "../src/spec.js";
+import { reviewMustCatch } from "../src/report.js";
+import { ACTION_TYPES, type ActionRule, permissionsForLayers, robustness } from "../src/spec.js";
+import type { CheckReport } from "../src/types.js";
 import { TEST_DIR, manifestJson } from "./helpers.js";
 
 const files = (extra: string[] = []) => new Map([["main.js", Buffer.from("")], ["assets/icon.png", Buffer.from("")], ...extra.map((e) => [e, Buffer.from("")] as [string, Buffer])]);
@@ -346,7 +348,7 @@ describe("parity with bathys-proto compiled to wasm", () => {
 });
 
 describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWrites, upstream, routes", () => {
-  const action = { id: "ntp-on", title: "Clock", type: "time.ntp-on", params: { unit: "x", n: 1 } };
+  const action = { id: "ntp-on", title: "Clock", type: "time.ntp-on", params: {} };
   const route = (p: string, id = "r") => ({ id, title: "R", path: p });
   const n = (k: number, f: (i: number) => unknown) => Array.from({ length: k }, (_, i) => f(i));
   const cases: [Record<string, unknown>, string[]][] = [
@@ -373,6 +375,28 @@ describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWr
   it("refuses at bathys-proto's pointers what it refuses", () => {
     for (const [over, want] of cases) assert.deepEqual(at(over), want, JSON.stringify(over));
   });
+  it("checks each action's type and params against the reviewed types (bathys-helper check_params)", () => {
+    const one = (type: string, params: Record<string, unknown>) => at({ actions: [{ ...action, type, params }] });
+    assert.deepEqual(one("time.reboot", {}), ["manifest.action-type@/actions/0/type"]);
+    assert.deepEqual(one("time.ntp-on", { x: "1" }), ["manifest.action-params@/actions/0/params"]);
+    const types = ACTION_TYPES as Record<string, { description: string; params: Record<string, ActionRule> }>;
+    types["test.say"] = { description: "Say {word} {n} at {at}", params: { word: { enum: ["hello", "~a"] }, n: { range: [10, 20] }, at: { regex: "^a|/.*$" } } };
+    try {
+      const say = (word: unknown, n: unknown, where: unknown) => one("test.say", { word, n, at: where });
+      assert.deepEqual(say("hello", 10, "a"), []);
+      assert.deepEqual(say("hello", 20, "/usr//bin"), []);
+      assert.deepEqual(one("test.say", { word: "hello", n: 10 }), ["manifest.action-params@/actions/0/params"]);
+      for (const [word, n, where, bad] of [["hullo", 10, "a", "word"], [10, 10, "a", "word"], ["~a", 10, "a", "word"], ["hello", 9, "a", "n"], ["hello", 21, "a", "n"], ["hello", 15.5, "a", "n"],
+        ["hello", "15", "a", "n"], ["hello", 10, "ab", "at"], ["hello", 10, "xa", "at"], ["hello", 10, "/usr/../tmp", "at"], ["hello", 10, "/usr/./bin", "at"]] as const)
+        assert.deepEqual(say(word, n, where), [`manifest.action-params@/actions/0/params/${bad}`], `${word} ${n} ${where}`);
+      const r = validateManifest(manifestJson({ api: "^1.2", actions: [{ ...action, title: "Greet", type: "test.say", params: { word: "hello", n: 12, at: "a" } }, { ...action, id: "b", params: { x: 1 } }] }), files(), { schemaPath: null, protoWasm: null });
+      assert.deepEqual(r.summary.actions, ["Greet: Say hello 12 at a"]);
+      assert.ok(reviewMustCatch({ manifest: r.summary } as CheckReport).some((l) => l.includes("root actions (Greet: Say hello 12 at a)")));
+    } finally {
+      delete types["test.say"];
+    }
+  });
+
   it("and bathys-proto refuses nothing more", { skip: wasm ? false : "bathys-proto.wasm not built (packages/plugin-cli)" }, () => {
     for (const [over, want] of cases) assert.deepEqual(at(over, wasm), want, JSON.stringify(over));
   });

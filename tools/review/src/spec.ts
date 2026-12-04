@@ -339,6 +339,13 @@ export const MEDIA_GROUPS: Readonly<Record<string, readonly string[]>> = {
 /** Launch variables v1.1 allows (allowlists.rs V1_1_LAUNCH_VARS), compared exactly. */
 export const LAUNCH_VARS: readonly string[] = ["XESS", "XESS_FG", "XESS_LOG", "MESA", "force_vk_vendor", "FSR", "FSR_FG", "WINEDLLOVERRIDES", "DXVK_CONFIG"];
 
+/** The reviewed root action types (crates/bathys-helper/action-types.json, §12): description and parameter rules. */
+export type ActionRule = { enum: string[] } | { range: [number, number] } | { regex: string };
+export const ACTION_TYPES: Readonly<Record<string, { description: string; params: Record<string, ActionRule> }>> = {
+  "time.ntp-on": { description: "Set the clock automatically from the internet", params: {} },
+  "time.ntp-off": { description: "Stop setting the clock automatically", params: {} },
+};
+
 /** Broker error codes (rpc ErrorCode::ALL, §5.2). */
 export const ERROR_CODES: readonly string[] = ["EPERM", "EINVAL", "ENOTSUP", "ERATE", "EQUOTA", "ENET", "ETIMEDOUT", "EINTERNAL", "EPLUGIN", "ENOENT", "EBUSY"];
 

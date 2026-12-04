@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import {
-  CONTRIBUTION_LAYER, EVENT_PERMISSION, HOST_API_VERSION, HOST_INTERNAL_EVENTS, HOST_PLUGIN_ID, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
+  ACTION_TYPES, CONTRIBUTION_LAYER, EVENT_PERMISSION, HOST_API_VERSION, HOST_INTERNAL_EVENTS, HOST_PLUGIN_ID, KNOWN_PERMISSIONS, LAUNCH_VARS, MEDIA_GROUPS,
   NOT_IN_V1_1, PACKAGE_LIMITS, permissionsForLayers, robustness,
 } from "./spec.js";
 import { parseRange, parseSemver, satisfies } from "./semver.js";
@@ -560,7 +560,7 @@ export function emptySummary(): ManifestSummary {
     id: null, name: null, version: null, api: null, license: null, permissions: [], network: [], contributes: {},
     background: false, layers: [], robustness: null, valid: false, schemaChecked: false,
     networkEntries: [], media: { images: [], video: [], hosts: [] }, events: [], launchOptions: null, homeRead: [], envRead: [],
-    userUnits: [], systemRead: [], instructions: [], contactedHosts: [], settings: [], protoChecked: null,
+    userUnits: [], systemRead: [], actions: [], instructions: [], contactedHosts: [], settings: [], protoChecked: null,
   };
 }
 
@@ -906,8 +906,8 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     if (ENV_IDENTIFYING.has(n)) add(hasPerm("network") ? "medium" : "low", "manifest.env-read-identifying", `/envRead/${idx("envRead", n)}`, `envRead ${n} identifies the user or the device${hasPerm("network") ? ", and the plugin can contact servers" : ""}`, n);
   }
 
-  // Phase D (§3.2, parse.rs): backend, programs, actions (their shape; hostd checks their types),
-  // steamWrites and upstream. `contributes.routes` is with the contributions.
+  // Phase D (§3.2, parse.rs): backend, programs, actions (their shape; their types and params as
+  // bathys-helper types.rs `check_params`, but for root ownership), steamWrites and upstream. `contributes.routes` is with the contributions.
   const list = (field: string, max: number, each: (v: unknown, ip: string, i: number) => void) => {
     const v = m[field];
     if (v === undefined) return;
@@ -929,16 +929,34 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     else if (!p.startsWith("/") && !files.has(p)) add("high", "manifest.path-missing", ip, `program "${p}" does not exist in the package`, p);
   });
   if (Array.isArray(m.programs) && m.programs.length && m.backend === undefined) add("high", "manifest.programs", "/programs", "programs requires backend");
+  const actions: string[] = [];
   list("actions", 16, (a, ip, i) => {
     if (!isObj(a)) return add("high", "manifest.actions", ip, "actions entries must be objects");
+    const before = findings.length;
+    const type = typeof a.type === "string" && Object.hasOwn(ACTION_TYPES, a.type) ? ACTION_TYPES[a.type]! : null;
     for (const f of Object.keys(a)) if (!["id", "title", "type", "params"].includes(f)) add("high", "manifest.actions", `${ip}/${escPtr(f)}`, `actions: unknown field "${f}"`, f);
     if (typeof a.id !== "string" || !CONTRIB_ID_RE.test(a.id)) add("high", "manifest.actions", `${ip}/id`, `actions: id ${JSON.stringify(a.id)} must match ^[a-z0-9][a-z0-9-]{0,47}$`, String(a.id));
     else if (dup("actions", i, "id", a.id)) add("high", "manifest.actions", `${ip}/id`, `actions: duplicate id "${a.id}"`, a.id);
     const titleWhy = textProblem(a.title, 1, 64);
     if (titleWhy) add("high", "manifest.actions", `${ip}/title`, `actions[${i}] title ${a.title === undefined ? "is required" : titleWhy}`);
     if (typeof a.type !== "string" || !/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(a.type)) add("high", "manifest.actions", `${ip}/type`, `actions[${i}] type must be an action type id like time.ntp-on`, String(a.type));
-    if (!isObj(a.params)) add("high", "manifest.actions", `${ip}/params`, `actions[${i}] params must be an object of strings and numbers`);
-    else for (const [k, v] of Object.entries(a.params)) if (typeof v !== "string" && typeof v !== "number") add("high", "manifest.actions", `${ip}/params/${escPtr(k)}`, `actions[${i}] params.${k} must be a string or a number (got ${jsonType(v)})`);
+    else if (!type) add("high", "manifest.action-type", `${ip}/type`, `actions[${i}] type "${a.type}" is not a reviewed action type (§12)`, a.type);
+    if (!isObj(a.params)) return add("high", "manifest.actions", `${ip}/params`, `actions[${i}] params must be an object of strings and numbers`);
+    const params = a.params;
+    for (const [k, v] of Object.entries(params)) if (typeof v !== "string" && typeof v !== "number") add("high", "manifest.actions", `${ip}/params/${escPtr(k)}`, `actions[${i}] params.${k} must be a string or a number (got ${jsonType(v)})`);
+    if (!type) return;
+    const names = Object.keys(type.params);
+    if (Object.keys(params).length !== names.length || names.some((n) => !Object.hasOwn(params, n))) add("high", "manifest.action-params", `${ip}/params`, `actions[${i}] params must be exactly the parameters of ${a.type as string}: ${names.join(", ") || "none"}`);
+    else for (const [k, v] of Object.entries(params)) {
+      const r = type.params[k]!, w = String(v);
+      const why = typeof v !== "string" && typeof v !== "number" ? null
+        : !("enum" in r ? typeof v === "string" && r.enum.includes(v) : "range" in r ? typeof v === "number" && Number.isInteger(v) && r.range[0] <= v && v <= r.range[1] : typeof v === "string" && new RegExp(`^(?:${r.regex})$`, "u").test(v)) ? "is not allowed"
+        : /^[~$]/.test(w) ? "may not start with ~ or $"
+        : w.includes("/") && (!w.startsWith("/") || w.split("/").some((s) => s === "." || s === "..")) ? "names a path that is not absolute or has . or .. in it"
+        : null;
+      if (why) add("high", "manifest.action-params", `${ip}/params/${escPtr(k)}`, `actions[${i}] params.${k} ${JSON.stringify(v)} ${why} (${a.type as string})`, w);
+    }
+    if (findings.length === before) actions.push(`${String(a.title)}: ${type.description.replace(/\{([^{}]*)\}/g, (_, p: string) => String(params[p]))}`);
   });
   list("steamWrites", 32, (w, ip, i) => {
     if (!isObj(w)) return add("high", "manifest.steamWrites", ip, "steamWrites entries must be objects");
@@ -1118,6 +1136,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     envRead,
     userUnits,
     systemRead,
+    actions,
     instructions,
     contactedHosts: [...net, ...media.hosts.filter((h) => !net.includes(h))],
     settings,
