@@ -307,9 +307,10 @@ How it is built:
   `build-release.sh` exports `CFLAGS` for cargo.
 
 On 4 vCPUs with the sources cached, a clean build takes 3 min 18 s (7 min of CPU). `python/` is
-40.7 MB, 14.0 MB gzipped: `python3.14` 18.8 MB, with 92 built-in modules, needing `libc.so.6` and
+40.7 MB, 14.1 MB gzipped: `python3.14` 18.8 MB, with 92 built-in modules, needing `libc.so.6` and
 `libm.so.6` only; `python314.zip` 21.9 MB, 553 modules (10.5 MB of source, 11.3 MB of `.pyc`). Two
-builds in different folders gave the same `python3.14` and `python314.zip`, byte for byte.
+builds in different folders, one of them inside `build-release.sh`, gave the same files, byte for
+byte.
 
 The cache is `$BATHYS_RELEASE_CACHE`, default `~/.cache/bathysphere-release`: `sources/<sha256>/`
 holds each download, checked again before every use, and `python-<version>-<key>/` each build, its
@@ -399,7 +400,7 @@ and about 4 GB in the target dir.
 | `share/bathysphere/media.wasm`, `runtime.wasm` | 2.8 MB, 1.4 MB |
 | `share/bathysphere/shim/shim-l3.js`, `shim.js`, `web/` | 433 KB, 95 KB, 262 KB |
 | `LICENSES/THIRD-PARTY-NOTICES.txt` | 1.25 MB (396 crates, 278 distinct texts) |
-| `share/bathysphere/python/` (new after 0.1.0) | 40.7 MB, 14.0 MB gzipped (see "The pinned Python") |
+| `share/bathysphere/python/` (new after 0.1.0) | 40.7 MB, 14.1 MB gzipped (see "The pinned Python") |
 
 The sizes above are 0.1.0's, whose musl binaries kept their symbol tables. They are now linked
 without them (`strip = "symbols"` for bathys-cli, bathys-hostd and bathys-sandbox in the
@@ -408,3 +409,5 @@ bathys 9.9 to 7.8 MB); their crash backtraces then show addresses instead of fun
 runtime.wasm and media.wasm keep their name sections (`strip = "debuginfo"` in the release
 profile, which release-wasm inherits), so wasmtime's trap backtraces still name their functions.
 zig already strips bathys-overlay.
+
+With the Python, the binary tarball is 43.5 MB, 117 MB unpacked (a build on 2026-12-05).

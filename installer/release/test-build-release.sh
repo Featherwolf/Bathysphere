@@ -48,6 +48,9 @@ git clone -q --no-hardlinks "$REPO" "$CLONE"
 cp -a "$REPO/installer" "$CLONE/"
 rm -rf "$CLONE/installer/release"
 cp -a "$UNDER_TEST" "$CLONE/installer/release"
+# The test builds below are of a dirty tree, and case 5 commits this change, however clean this
+# checkout is.
+echo "<!-- changed by test-build-release.sh -->" >>"$CLONE/installer/README.md"
 REL="$CLONE/installer/release"
 TGT="$WORK/tgt"
 LOGS="$WORK/cargo-calls"
