@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { archiveLimits, checkManifest } from "./analyze.js";
+import { archiveLimits, checkManifest, hasBackend } from "./analyze.js";
 import { buildProject, type BuildResult } from "./build.js";
 import { checkBundle } from "./bundle.js";
 import { CliError, hasErrors, type Diagnostic } from "./diagnostics.js";
@@ -91,8 +91,10 @@ export async function packProject(project: Project, opts: PackOptions = {}): Pro
     for (const [a, b] of caseClashes(files.keys())) diags.push({ severity: "error", code: "package.case-clash", file: b, message: `${a} and ${b} differ only in case` });
     const main = summary ? files.get(summary.main) : undefined;
     if (summary && main) diags.push(...checkBundle(Buffer.from(main).toString("utf8"), summary.main));
+    // With a manifest `backend`, the package also holds whatever files the backend uses (SPEC §3.1).
+    const backend = hasBackend(Buffer.from(mtext).toString("utf8"));
     for (const p of files.keys()) {
-      const ok = p === "manifest.json" || p === summary?.main || p.startsWith("assets/") || /^i18n\/[^/]+\.json$/.test(p) || ["README.md", "LICENSE", "CHANGELOG.md"].includes(p);
+      const ok = backend || p === "manifest.json" || p === summary?.main || p.startsWith("assets/") || /^i18n\/[^/]+\.json$/.test(p) || ["README.md", "LICENSE", "CHANGELOG.md"].includes(p);
       if (!ok) diags.push({ severity: "error", code: "package.unexpected-file", file: p, message: "not part of the package layout (manifest.json, the main module, assets/, i18n/<lang>.json, README.md, LICENSE, CHANGELOG.md; SPEC §3.1)" });
     }
   } else {

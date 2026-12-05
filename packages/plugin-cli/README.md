@@ -173,11 +173,12 @@ manifest and `py_modules/` into the package as they are. Nothing else of the bac
 yet: each other folder gets a warning (`package.backend-folder-left-out`), since a backend that
 reads it fails when it runs.
 
-### pack `[dir]` `[--out file.bpk]` `[--no-build]`
+### pack `[dir]` `[--decky]` `[--out file.bpk]` `[--no-build]`
 
-Builds (or, with `--no-build`, takes `dist/` as it is after the same checks, refusing files
-outside the §3.1 layout), then writes `<id>-<version>.bpk`: a gzip-compressed POSIX ustar archive
-in the layout bathys-store's own writer uses:
+Builds (`--decky` as for `build`; or, with `--no-build`, takes `dist/` as it is after the same
+checks, refusing files outside the §3.1 layout, which with a manifest `backend` takes any file the
+backend uses), then writes `<id>-<version>.bpk`: a gzip-compressed POSIX ustar archive in the
+layout bathys-store's own writer uses:
 
 - entries sorted by path bytes, every directory listed explicitly as `name/` before its children;
 - ustar headers (`ustar\0`, `00`), mode 0644 for files and 0755 for directories, uid/gid 0, empty

@@ -1690,9 +1690,10 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 
 ### 5.6 Decky frontends (Phase D)
 
-A fork's frontend is its unchanged source built by `bathys-plugin build --decky` into the package's one `main.js`
-(§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside its manifest and
-`py_modules/`, as they are, and warns of each other folder, which it leaves out): esbuild, production React 18.3 with
+A fork's frontend is its unchanged source built by `bathys-plugin build --decky` (and `pack --decky`) into the
+package's one `main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside
+its manifest and `py_modules/`, as they are, and warns of each other folder, which it leaves out; `pack --no-build`
+takes any file of such a package): esbuild, production React 18.3 with
 react-reconciler, `react` and `react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib`
 and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error`
 write to the console) and `scheduler` to its microtask scheduler, the plugin's own tsconfig JSX settings,
