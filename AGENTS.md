@@ -145,7 +145,15 @@ L1), the reviewed list of Steam pages `ui.navigate` may open (§5.6), `steamWrit
 Next:
 - Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
   hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
-  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python.
+  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python. It starts with the first
+  downloadable version: the owner tries EnhancedGV on it, then names more plugins to test.
+- Themes and sounds: CSS Loader and Audio Loader must work fully (the owner's requirement). After C3
+  their panels and pages work, but applying a theme or a sound pack needs host points (rules 2 and
+  10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound files
+  in place of Steam's UI sounds, and menu music the host plays (`Audio` throws `ENOTSUP`, §5.6). Their
+  forks then hand these to the host instead of reaching into Steam: CSS Loader's backend drives
+  Steam's debugger (127.0.0.1:8080) and serves 127.0.0.1:35821; Audio Loader patches Steam's
+  `GamepadUIAudio` module.
 - Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
   (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
   libraries loaded through ctypes.
