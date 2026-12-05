@@ -11,10 +11,12 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
   name; after each commit the instances that changed become §6 nodes again and the tree is pushed.
 - `src/index.ts`: the stand-ins: every name the plugins of Decky's database import, the component map's host
   types, the APIs as §5.6 maps them (`backend.call`, `toasts.show`, `net.fetch`, `ui.openUrl`, `ui.navigate`,
-  `steam.call` and its registrations, `ui.modal.open`), and ENOTSUP for what Bathysphere does not provide yet.
+  `steam.call` and its registrations, Steam's older sleep and wake ones through the listed `User.*` entries,
+  `ui.modal.open`), and ENOTSUP for what Bathysphere does not provide yet.
 - `src/globals.ts`: `window`, `SP_REACT`, `SP_REACTDOM`, `DFL`, `Event`, `EventTarget`, `CustomEvent`,
   `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`, `SteamClient`,
-  `open` on `Navigation`, a `Date` in the device's time zone, and `Intl`, `Audio` and `XMLHttpRequest` (ENOTSUP).
+  `open` on `Navigation`, a `Date` in the device's time zone (the runtime's latest offsets), and `Intl`, `Audio` and
+  `XMLHttpRequest` (ENOTSUP).
 - `src/loader.ts`: the invokes of §5.2: `activate`, `render`, `ui.event`, `surface.closed`, `backend.event`,
   `steam.callback`, `deactivate`.
 

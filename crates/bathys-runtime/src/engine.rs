@@ -273,6 +273,7 @@ struct Hooks {
     result: Persistent<Function<'static>>,
     invoke: Persistent<Function<'static>>,
     timer: Persistent<Function<'static>>,
+    zone: Persistent<Function<'static>>,
     report_error: Persistent<Function<'static>>,
     has_invoke_handler: Persistent<Function<'static>>,
     pending: Persistent<Function<'static>>,
@@ -471,6 +472,7 @@ impl Engine {
                     result: get("result")?,
                     invoke: get("invoke")?,
                     timer: get("timer")?,
+                    zone: get("zone")?,
                     report_error: get("reportError")?,
                     has_invoke_handler: get("hasInvokeHandler")?,
                     pending: get("pending")?,
@@ -774,6 +776,7 @@ impl Engine {
             }
             "invoke" => self.on_invoke(&msg)?,
             "timer" => self.on_timer(&msg)?,
+            "zone" => self.on_zone(&msg)?,
             "shutdown" => return Ok(Flow::Shutdown),
             "init" => self.log("warn", "runtime: ignoring a second init"),
             other => self.log("warn", &format!("runtime: ignoring an unknown message type {other:?}")),
@@ -927,6 +930,18 @@ impl Engine {
             };
             let method = rquickjs::String::from_str(ctx.clone(), m).map_err(internal)?;
             self.call_hook(&ctx, &h.invoke, (id as f64, method, params))
+        })
+    }
+
+    /// `zone` (Phase D): `__bathys.utcOffsetMin` and `utcOffsets` from now on.
+    fn on_zone(&self, msg: &wire::Incoming<'_>) -> Result<(), Fatal> {
+        let Some(h) = &self.hooks else { return Ok(()) };
+        self.ctx.with(|ctx| {
+            let offsets = match msg.utc_offsets {
+                Some(o) => ctx.json_parse(o.get()).map_err(internal)?,
+                None => Value::new_undefined(ctx.clone()),
+            };
+            self.call_hook(&ctx, &h.zone, (msg.utc_offset_min, offsets))
         })
     }
 

@@ -104,8 +104,10 @@ pub mod limits {
     pub const STEAM_CALL_MAX_ARGS: usize = 16;
     /// (Phase D, §7.2) A plugin holds at most this many registrations at a time (`EQUOTA`) …
     pub const STEAM_REGISTRATIONS_MAX: usize = 64;
-    /// … and gets at most this many `steam.callback` invokes a second (more are dropped).
+    /// … and gets at most this many `steam.callback` invokes a second (more wait, in order) …
     pub const STEAM_CALLBACKS_PER_SECOND: usize = 10;
+    /// … with at most this many waiting, the oldest dropped when more come; the shim keeps as many per registration.
+    pub const STEAM_CALLBACKS_QUEUED: usize = 32;
     /// A write runs within this long of a user activation of the plugin when none of its surfaces is open (§7.2).
     pub const STEAM_WRITE_ACTIVATION_MS: u64 = 2000;
     /// Serialising in Steam: results ≤ 256 KiB …

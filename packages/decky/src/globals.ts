@@ -76,13 +76,15 @@ const MINUTE = 60_000;
 const FIELDS = ["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"];
 
 /**
- * `Date` whose local methods keep the device's time zone (§5.6), which the sandbox lacks: `offsets` are `init.utcOffsets`,
- * the UTC offset in minutes from each time (ms since the epoch) on. `now`, the UTC methods and `toISOString` are Date's.
+ * `Date` whose local methods keep the device's time zone (§5.6), which the sandbox lacks: `offsets` gives the runtime's
+ * latest `utcOffsets` (§5.2), the UTC offset in minutes from each time (ms since the epoch) on. `now`, the UTC methods
+ * and `toISOString` are Date's.
  */
-export function localDate(offsets: readonly (readonly [number, number])[]): DateConstructor {
+export function localDate(offsets: () => readonly (readonly [number, number])[]): DateConstructor {
   const off = (t: number) => {
-    let min = offsets[0]?.[1] ?? 0;
-    for (const [from, m] of offsets) if (from <= t) min = m;
+    const o = offsets();
+    let min = o[0]?.[1] ?? 0;
+    for (const [from, m] of o) if (from <= t) min = m;
     return min * MINUTE;
   };
   /** The UTC time of a local one. */
@@ -152,7 +154,7 @@ const g = globalThis as any;
 const win = new EventTarget();
 const b = bridge();
 Object.assign(g, {
-  Date: localDate(Array.isArray(b.utcOffsets) ? b.utcOffsets : [[0, Number(b.utcOffsetMin) || 0]]),
+  Date: localDate(() => (Array.isArray(b.utcOffsets) ? b.utcOffsets : [[0, Number(b.utcOffsetMin) || 0]])),
   window: g,
   SP_REACT: React,
   SP_REACTDOM: { createPortal: DFL.createPortal },

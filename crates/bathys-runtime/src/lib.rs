@@ -14,7 +14,7 @@
 //!    `utcOffsets`).
 //! 2. Compile `prelude.js` and `/plugin/<manifest.main>` (module), install `__bathys` and the web
 //!    globals, evaluate `main.js`. Until its evaluation settles (top-level `await` is allowed),
-//!    `result` and `timer` messages are processed and `invoke`s are queued.
+//!    `result`, `part`, `timer` and (Phase D) `zone` messages are processed and `invoke`s are queued.
 //! 3. Write `{"t":"ready"}` (and a `debug` log line with start-up figures), then loop:
 //!    run pending jobs → flush output → block reading the next line.
 //! 4. `shutdown` or end of input: flush and exit 0.

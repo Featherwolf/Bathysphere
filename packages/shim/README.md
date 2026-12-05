@@ -79,7 +79,7 @@ Shim → host, `{nonce, id?, op, p}`:
 | `hello` | `{steamBuild, bundler, contract: {ok, missing, arity}}` (with `id`) | first message of every instance |
 | `shim.result` | `{id, ok: true, v}` or `{id, ok: false, e: {code, message}}` | answers `shim.call`, `shim.store`, `shim.internal`, `shim.register`, `shim.unregister` |
 | `shim.event` | `{name, payload}` | `app.started {appid}`, `app.stopped {appid}`, `gamePage.opened {appid}`, `gamePage.closed {appid}`, `steam.suspend {}`, `steam.resume {}` |
-| `shim.callback` | `{handles, args}` | Steam called back a registration that plugin `handles` share; `args` serialised as below, at most 10 a second per registration (the rest are dropped) |
+| `shim.callback` | `{handles, args}` | Steam called back a registration that plugin `handles` share; `args` serialised as below, at most 10 a second per registration (the rest wait in order, at most 32, the oldest dropped first) |
 | L3 ops | §7.1 shapes | only from shim-l3 through its port (below) |
 
 - `hello.steamBuild` is the page's `CLSTAMP` (`""` when the page has none); hostd only cross-checks

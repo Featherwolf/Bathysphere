@@ -184,13 +184,22 @@ test("shim.register: one Steam registration per method and args, shared with the
   ] as const) {
     assert.equal(errCode(await r.ask("shim.register", p)), want, JSON.stringify(p));
   }
-  // At most 10 a second of one registration go to plugins.
+  // At most 10 a second of one registration go to plugins; the rest wait, in order, at most 32 (the oldest dropped).
+  const apps = (from: number) => callbacks().slice(from).map((c) => (c.args as { unAppID: number }[])[0]!.unAppID);
   for (let i = 0; i < 12; i++) r.fake.notifyLifetime(600 + i, 1, true);
   await until(() => callbacks().length === 11);
+  await flush();
+  assert.equal(callbacks().length, 11, "with the first, 10 within the second");
   r.clock.advance(1000);
-  r.fake.notifyLifetime(700, 1, true);
-  await until(() => callbacks().length === 12);
-  assert.equal(callbacks().length, 12);
+  await until(() => callbacks().length === 14);
+  assert.deepEqual(apps(11), [609, 610, 611]);
+  r.clock.advance(1000);
+  for (let i = 0; i < 50; i++) r.fake.notifyLifetime(1000 + i, 1, true);
+  await until(() => callbacks().length === 24);
+  r.clock.advance(4000);
+  await until(() => callbacks().length === 56);
+  assert.deepEqual(apps(24).slice(0, 2), [1018, 1019], "1010 to 1017 dropped");
+  assert.equal(apps(24).at(-1), 1049);
   // The shim's registration stays until its own listener leaves too; the download one ends with its handle.
   for (const [id, handle] of [[11, 7], [12, 8], [13, 9], [14, 99]] as const) {
     assert.deepEqual(await r.ask("shim.unregister", { id, handle }), { id, ok: true, v: {} });
@@ -198,7 +207,7 @@ test("shim.register: one Steam registration per method and args, shared with the
   assert.deepEqual([r.fake.lifetime.size, r.fake.downloadCbs.size], [1, 0]);
   r.fake.notifyLifetime(800, 1, true);
   await flush();
-  assert.equal(callbacks().length, 12, "no handle left");
+  assert.equal(callbacks().length, 56, "no handle left");
   r.handler.stop();
   assert.equal(r.fake.activeRegistrations(), 0);
 });

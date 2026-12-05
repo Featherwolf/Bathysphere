@@ -95,7 +95,7 @@ test("Date keeps the device's time zone (init.utcOffsets): east, west, on the ha
     [-690, [2026, 11, 5, 6, 1, 0, 690], "Sat Dec 05 2026 01:00:00 GMT-1130"],
     [840, [2026, 11, 6, 0, 2, 30, -840], "Sun Dec 06 2026 02:30:00 GMT+1400"],
   ] as const) {
-    const D = localDate([[0, min]]);
+    const D = localDate(() => [[0, min]]);
     const d = new D(at);
     assert.deepEqual(fields(d), want, `${min}`);
     assert.equal(d.toString(), str);
@@ -112,7 +112,7 @@ test("Date keeps the device's time zone (init.utcOffsets): east, west, on the ha
     assert.deepEqual([e.getHours(), e.getDate(), e.getTime() - (at - ((want[4] * 60 + want[5]) * 60_000))], [0, want[2], 0], "midnight, local");
   }
   // Berlin, 2027: +60 until 2027-03-28T01:00Z, then +120.
-  const D = localDate([[Date.UTC(2026, 0, 1), 60], [Date.UTC(2027, 2, 28, 1), 120]]);
+  const D = localDate(() => [[Date.UTC(2026, 0, 1), 60], [Date.UTC(2027, 2, 28, 1), 120]]);
   assert.equal(new D(Date.UTC(2027, 2, 28, 0, 30)).getHours(), 1);
   assert.equal(new D(Date.UTC(2027, 2, 28, 1, 30)).getHours(), 3, "an hour skipped");
   assert.equal(new D(2027, 2, 28, 12).getTime(), Date.UTC(2027, 2, 28, 10), "local noon after the change");
@@ -122,7 +122,15 @@ test("Date keeps the device's time zone (init.utcOffsets): east, west, on the ha
   assert.ok(Number.isNaN(new D(NaN).getHours()) && new D(NaN).toString() === "Invalid Date");
 });
 
-test("the global Date takes the offsets from init", () => {
+test("the global Date takes the runtime's offsets, init's and each zone line's after (§5.2)", () => {
   assert.equal(new g.Date(0).getTimezoneOffset(), 0, "no utcOffsets in this test's init: UTC");
   assert.equal(new g.Date(2026, 0, 1).getTime(), Date.UTC(2026, 0, 1));
+  const bridge = (globalThis as any).__bathys;
+  const d = new g.Date(Date.UTC(2026, 11, 5, 12));
+  bridge.utcOffsetMin = -300;
+  assert.deepEqual([d.getHours(), d.getTimezoneOffset()], [7, 300], "the device moved west");
+  bridge.utcOffsets = [[0, 60], [Date.UTC(2027, 2, 28, 1), 120]];
+  assert.deepEqual([d.getHours(), new g.Date(2027, 5, 1).getTime()], [13, Date.UTC(2027, 4, 31, 22)], "and to Berlin");
+  delete bridge.utcOffsetMin;
+  delete bridge.utcOffsets;
 });

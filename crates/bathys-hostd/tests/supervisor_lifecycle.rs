@@ -69,6 +69,7 @@ B.onInvoke(async (m, p) => {
       if (p.id === "oom") { const a = []; for (;;) a.push(new Array(1 << 20).fill(7)); }
       if (p.id === "throw") throw Object.assign(new Error("nope"), { code: "EBUSY" });
       if (p.id === "log-ctx") B.log("info", "command ctx " + JSON.stringify(p.ctx));
+      if (p.id === "log-zone") B.log("info", "zone " + JSON.stringify([B.utcOffsetMin, B.utcOffsets]));
       return {};
   }
   return {};
@@ -87,7 +88,8 @@ fn kitchen_manifest(id: &str, background: bool) -> Value {
                 ],
                 "commands": [
                     {"id": "hang", "title": "Hang"}, {"id": "flood-logs", "title": "Logs"}, {"id": "flood-trees", "title": "Trees"},
-                    {"id": "oom", "title": "OOM"}, {"id": "throw", "title": "Throw"}, {"id": "log-ctx", "title": "Ctx"}
+                    {"id": "oom", "title": "OOM"}, {"id": "throw", "title": "Throw"}, {"id": "log-ctx", "title": "Ctx"},
+                    {"id": "log-zone", "title": "Zone"}
                 ],
                 "background": background
             },
@@ -735,5 +737,32 @@ B.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [{ type: "t
         .await
         .unwrap();
     open_one(&mut c, &targets[cap]).await.expect("closing one makes room");
+    h.shutdown().await;
+}
+
+/// §5.2: hostd follows the device's time zone (here `TZ`; on a device `/etc/localtime`), and a change reaches the
+/// running plugin as `zone`: `__bathys.utcOffsetMin` and `utcOffsets` from then on.
+#[tokio::test]
+async fn a_time_zone_change_reaches_the_running_plugin() {
+    std::env::set_var("TZ", "UTC0");
+    let h = HarnessBuilder::new()
+        .native_runtime()
+        .configure(|c| {
+            fast(c);
+            c.supervisor.time_zone = None;
+            c.supervisor.timing.zone_check = Duration::from_millis(50);
+        })
+        .start()
+        .await;
+    let dir = h.write_plugin("kitchen", &kitchen_manifest("io.example.sup.zone", false), KITCHEN_JS, &[]);
+    let id = h.install_dir(&dir).await;
+    let mut c = h.connect(ClientKind::Home).await;
+    c.request("command.run", json!({"plugin": id, "id": "log-zone"})).await.unwrap();
+    wait_log(&h, &id, "zone [0,null]").await;
+    std::env::set_var("TZ", "EST5");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    c.request("command.run", json!({"plugin": id, "id": "log-zone"})).await.unwrap();
+    wait_log(&h, &id, "zone [-300,null]").await;
+    std::env::remove_var("TZ");
     h.shutdown().await;
 }

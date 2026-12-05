@@ -249,7 +249,7 @@
     {
       "id": "system.info",
       "line": "See your device model, system and battery level",
-      "allows": "Lets the plugin see your device model, system version, battery and charger state, and power controls.",
+      "allows": "Lets the plugin see your device model, system version, battery and charger state and power controls, and know when the device goes to sleep, wakes up or Steam shuts down.",
       "why": "For example, to offer settings that suit your device.",
       "prevents": "It never sees serial numbers or an ID that stays the same when the device restarts."
     },

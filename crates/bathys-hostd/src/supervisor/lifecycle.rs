@@ -1084,12 +1084,18 @@ impl Core {
 
     // --- component -------------------------------------------------------------------------
 
-    /// Start the bus listener and the ctx debouncer, and the `background: true` plugins.
+    /// Start the bus listener, the ctx debouncer and, unless the configuration fixes the time zone, the device's time
+    /// zone watch; and the `background: true` plugins.
     pub fn start(self: &Arc<Self>) {
         let sub = self.ctx.subscribe("supervisor");
         let listener = tokio::spawn(self.clone().listen(sub));
         let debouncer = tokio::spawn(self.clone().focus_debouncer());
-        self.tasks.lock().unwrap_or_else(|p| p.into_inner()).extend([listener, debouncer]);
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks.extend([listener, debouncer]);
+        if self.config.time_zone.is_none() {
+            tasks.push(tokio::spawn(self.clone().follow_zone()));
+        }
+        drop(tasks);
         if !self.ctx.safe_mode().on() {
             for rec in self.ctx.svc().registry.list() {
                 self.start_background(&rec.ctx.id);
@@ -1108,6 +1114,25 @@ impl Core {
         }
         for p in &plugins {
             self.logs.flush(p, self.ctx.now_ms());
+        }
+    }
+
+    /// Look the device's time zone up again every `zone_check`; when it changed, `date`s follow it and every run gets
+    /// its new offsets (`zone`, §5.2).
+    async fn follow_zone(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(self.config.timing.zone_check);
+        loop {
+            tick.tick().await;
+            jiff::tz::reset_system_time_zone_cache();
+            if !self.formatters.set_zone(jiff::tz::TimeZone::system()) {
+                continue;
+            }
+            let (utc_offset_min, utc_offsets) = self.formatters.utc_offsets(jiff::Timestamp::now());
+            let zone = HostToRuntime::Zone { utc_offset_min, utc_offsets };
+            let runs: Vec<_> = self.lock().slots.values().filter_map(|s| s.run.clone()).collect();
+            for run in runs {
+                run.send(&zone);
+            }
         }
     }
 

@@ -75,7 +75,7 @@ fn spec_examples(header: &str) -> Vec<Value> {
 #[test]
 fn host_to_runtime_spec_examples() {
     let ex = spec_examples("Host → runtime:");
-    assert_eq!(ex.len(), 7);
+    assert_eq!(ex.len(), 8);
     for v in &ex {
         let m = host(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}"));
         if let HostToRuntime::Init(init) = &m {
@@ -159,6 +159,18 @@ fn host_to_runtime_spec_examples() {
         json!({"t": "part", "id": 7}),
         json!({"t": "part", "id": 7, "data": 1}),
         json!({"t": "part", "data": "a"}),
+    ] {
+        assert!(host(bad.clone()).is_err(), "{bad}");
+    }
+    // Phase D: the device's time zone changed while the run goes on; init's two fields, by the same rules.
+    round_trip_host(json!({"t": "zone", "utcOffsetMin": -300}));
+    round_trip_host(json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": [[0, 60], [1_806_195_600_000i64, 120]]}));
+    for bad in [
+        json!({"t": "zone"}),
+        json!({"t": "zone", "utcOffsets": [[0, 60]]}),
+        json!({"t": "zone", "utcOffsetMin": 841}),
+        json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": [[2, 60], [1, 120]]}),
+        json!({"t": "zone", "utcOffsetMin": 60, "id": 1}),
     ] {
         assert!(host(bad.clone()).is_err(), "{bad}");
     }

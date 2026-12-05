@@ -263,6 +263,26 @@ test("SteamClient's Register* methods: {unregister()} at once, steam.callback to
   b.unregister();
 });
 
+test("System.RegisterForOnSuspendRequest and OnResumeFromSuspend: the listed User.* entries, once a sleep or wake", async () => {
+  host.reset();
+  const SteamClient: any = decky.SteamClient;
+  let next = 20;
+  host.answers["steam.call"] = () => ({ handle: next++ });
+  const seen: unknown[] = [];
+  SteamClient.System.RegisterForOnSuspendRequest((...a: unknown[]) => void seen.push(["sleep", ...a]));
+  SteamClient.System.RegisterForOnResumeFromSuspend((...a: unknown[]) => void seen.push(["wake", ...a]));
+  await turn();
+  assert.deepEqual(host.calls.map((c) => c.params), [
+    { method: "User.RegisterForPrepareForSystemSuspendProgress", args: [] },
+    { method: "User.RegisterForResumeSuspendedGamesProgress", args: [] },
+  ]);
+  const progress = (handle: number, state: number) => invoke("steam.callback", { method: "m", handle, args: [{ state }] });
+  for (const s of [5, 2, 1]) await progress(20, s);
+  for (const s of [5, 3, 4, 1]) await progress(21, s);
+  await progress(20, 5);
+  assert.deepEqual(seen, [["sleep"], ["wake"], ["sleep"]]);
+});
+
 test("deactivate unmounts everything and calls onDismount; an unknown invoke is EINVAL", async () => {
   assert.deepEqual(await invoke("deactivate"), {});
   assert.equal(dismounted, 1);

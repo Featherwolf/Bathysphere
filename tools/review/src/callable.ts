@@ -29,9 +29,9 @@ export const BUILTIN_CALLABLE: CallableAllowlist = {
     "GameSessions.RegisterForAppLifetimeNotifications": { permission: "steam.apps.read", kind: "register" },
     "InstallFolder.GetInstallFolders": { permission: "steam.apps.read", kind: "read" },
     "Settings.GetCurrentLanguage": { permission: "steam.apps.read", kind: "read" },
-    "User.RegisterForPrepareForSystemSuspendProgress": { permission: "steam.apps.read", kind: "register" },
-    "User.RegisterForResumeSuspendedGamesProgress": { permission: "steam.apps.read", kind: "register" },
-    "User.RegisterForShutdownStart": { permission: "steam.apps.read", kind: "register" },
+    "User.RegisterForPrepareForSystemSuspendProgress": { permission: "system.info", kind: "register" },
+    "User.RegisterForResumeSuspendedGamesProgress": { permission: "system.info", kind: "register" },
+    "User.RegisterForShutdownStart": { permission: "system.info", kind: "register" },
   },
   stores: {},
 };

@@ -855,9 +855,13 @@ mod tests {
         }
         // The spec names every shipped entry.
         let shipped = PluginCallable::parse(include_str!("../../bathys-steam/plugin-callable.json")).unwrap();
-        for m in shipped.methods.keys() {
+        for (m, e) in &shipped.methods {
             assert!(s.contains(&format!("`{m}")), "{m}");
+            // The suspend, resume and shutdown registrations tell what the device does (§7.2, S9).
+            let want = if m.starts_with("User.") { Permission::SystemInfo } else { Permission::SteamAppsRead };
+            assert_eq!(e.permission, want, "{m}");
         }
+        assert!(s.contains("The three `User.*` registrations, which tell when the device sleeps, wakes or Steam shuts down, have `permission` `system.info`"));
         let words = &s[s.find("case-insensitively,").unwrap()..s.find("`stores` never lists").unwrap()];
         assert_eq!(words.matches('`').count() / 2, NEVER_WORDS.len(), "never-list word count");
         for p in READ_PREFIXES {

@@ -197,24 +197,37 @@ pub fn round_half_away_2(n: f64) -> String {
 /// A cache of formatters per locale.
 #[derive(Debug)]
 pub struct Formatters {
-    tz: TimeZone,
+    tz: Mutex<TimeZone>,
     by_locale: Mutex<HashMap<String, Arc<Formatter>>>,
 }
 
 impl Formatters {
     /// Formatters in time zone `tz` (`None`: the device's).
     pub fn new(tz: Option<TimeZone>) -> Formatters {
-        Formatters { tz: tz.unwrap_or_else(TimeZone::system), by_locale: Mutex::new(HashMap::new()) }
+        Formatters { tz: Mutex::new(tz.unwrap_or_else(TimeZone::system)), by_locale: Mutex::new(HashMap::new()) }
+    }
+
+    /// Use time zone `tz` from now on; `true` when it is not the one in use.
+    pub fn set_zone(&self, tz: TimeZone) -> bool {
+        if std::mem::replace(&mut *self.tz.lock().unwrap_or_else(|p| p.into_inner()), tz.clone()) == tz {
+            return false;
+        }
+        self.by_locale.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        true
+    }
+
+    fn zone(&self) -> TimeZone {
+        self.tz.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// `init.utcOffsetMin` and `init.utcOffsets` at `now` (§5.2, §5.6): the time zone's offset now, and its offsets
     /// from a year before `now` with every change up to a year after it (none when it does not change then).
     pub fn utc_offsets(&self, now: jiff::Timestamp) -> (i32, Option<Vec<(i64, i32)>>) {
-        let year = jiff::SignedDuration::from_hours(24 * 366);
-        let min = |at: jiff::Timestamp| self.tz.to_offset(at).seconds() / 60;
+        let (tz, year) = (self.zone(), jiff::SignedDuration::from_hours(24 * 366));
+        let min = |at: jiff::Timestamp| tz.to_offset(at).seconds() / 60;
         let (from, to) = (now.saturating_sub(year).unwrap_or(now), now.saturating_add(year).unwrap_or(now));
         let mut offsets = vec![(from.as_millisecond(), min(from))];
-        let changes = self.tz.following(from).take_while(|t| t.timestamp() <= to);
+        let changes = tz.following(from).take_while(|t| t.timestamp() <= to);
         offsets.extend(changes.map(|t| (t.timestamp().as_millisecond(), t.offset().seconds() / 60)));
         offsets.dedup_by_key(|(_, m)| *m);
         offsets.truncate(bathys_proto::rpc::MAX_UTC_OFFSETS);
@@ -227,7 +240,7 @@ impl Formatters {
         if let Some(f) = m.get(bcp47) {
             return f.clone();
         }
-        let f = Arc::new(Formatter::new(bcp47, self.tz.clone()));
+        let f = Arc::new(Formatter::new(bcp47, self.zone()));
         // Locales come from Steam's language list; the cache stays small.
         if m.len() < 64 {
             m.insert(bcp47.to_owned(), f.clone());

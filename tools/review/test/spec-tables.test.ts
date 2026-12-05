@@ -196,7 +196,7 @@ describe("tables equal the runtime, store and shim", () => {
   it("the __bathys bridge members are exactly the runtime prelude's", { skip: skipUnless(PRELUDE) }, () => {
     const src = fs.readFileSync(PRELUDE, "utf8");
     const body = /const bridge = \{([\s\S]*?)\};/.exec(src)![1]!;
-    const keys = [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\s*[:,]/gm)].map((m) => m[1]!);
+    const keys = [...body.matchAll(/^\s*(?:get )?([A-Za-z_$][\w$]*)\s*(?:[:,]|\(\))/gm)].map((m) => m[1]!);
     for (const m of src.matchAll(/bridge\.([A-Za-z_$][\w$]*)\s*=/g)) keys.push(m[1]!);
     assert.deepEqual([...new Set(keys)].sort(), [...BRIDGE_MEMBERS].sort());
   });
