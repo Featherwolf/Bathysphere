@@ -436,6 +436,9 @@ const fake = {
     if (tab) state.qamTab = tab;
     rerender();
   },
+  qamShown(): boolean {
+    return state.qamVisible;
+  },
   press(p: Press): boolean {
     return tree.press(p).consumed;
   },
@@ -471,6 +474,20 @@ const fake = {
 };
 W["__fake"] = fake;
 W["__fakeReq"] = req;
+
+// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu)
+class SteamUIStore {
+  closes = 0;
+  CloseSideMenus(): void {
+    this.closes++;
+    fake.qam(false);
+  }
+  OpenPowerMenu(): void {}
+  BWindowInstanceSupportsKeyboard(): boolean {
+    return true;
+  }
+}
+W["SteamUIStore"] = new SteamUIStore();
 
 const root = ReactDOMClient.createRoot(document.getElementById("root")!);
 root.render(React.createElement(App));

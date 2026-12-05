@@ -11,7 +11,8 @@
 //! host before anything is sent. The plugin registers for app lifetime notifications when it starts. A press runs
 //! its reviewed Steam write, and arguments the write's rules do not allow never reach the shim. A press that calls
 //! `Navigation.Navigate` with its route's path opens the route page where it was pressed (`route.open`), and the
-//! page draws with the path's `:appid` (§5.6). With the tab and the page closed and no press for 2 s, a game's
+//! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). With
+//! the tab and the page closed and no press for 2 s, a game's
 //! start reaches the plugin's callback, and the write the plugin makes from it is refused (`EPERM`). Disabling the
 //! plugin ends its registration.
 
@@ -187,6 +188,12 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
         .await
         .unwrap();
     assert_eq!(line(&r["tree"], "board: "), "board: 570", "{}", r["tree"]);
+    // Navigation.NavigateBack on the page closes it where it is shown (`route.close`), as B does.
+    let back = nodes(&r["tree"]).into_iter().find(|n| n["type"] == "button" && n["label"] == "Back").expect("Back");
+    let p = json!({"plugin": ID, "surface": "route", "id": "board", "inst": r["inst"], "handler": back["onClick"]});
+    home.request("ui.event", p).await.unwrap();
+    let close = home.push_named("route.close", PUSH).await.expect("route.close");
+    assert_eq!(close.p, json!({"plugin": ID, "id": "board"}));
 
     // With the tab and the page closed and no press for 2 s, a game's start reaches the plugin's callback, and the
     // write the plugin makes from it is refused.

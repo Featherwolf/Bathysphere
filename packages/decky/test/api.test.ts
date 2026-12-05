@@ -47,7 +47,7 @@ test("fetchNoCors is net.fetch with a Response; ServerAPI's answers {success, re
   assert.deepEqual(await decky.serverAPI.fetchNoCors("https://api.example.com/y"), { success: true, result: { status: 200, body: '{"ok":2}' } });
 });
 
-test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate asks the host for the target, the rest do nothing", async () => {
+test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate, NavigateBack and CloseSideMenus ask the host, the rest do nothing", async () => {
   host.answers["ui.openUrl"] = () => ({ opened: true });
   host.answers["ui.navigate"] = () => ({});
   const [Navigation, Router]: any[] = [decky.Navigation, decky.Router];
@@ -55,11 +55,15 @@ test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate asks the host fo
   Navigation.Navigate("/library/app/570");
   Navigation.CloseSideMenus();
   Router.Navigate("/decky-test/page");
+  Navigation.NavigateBack();
+  Navigation.OpenQuickAccessMenu();
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(host.calls, [
     { method: "ui.openUrl", params: { url: "https://example.com/" } },
     { method: "ui.navigate", params: { path: "/library/app/570" } },
+    { method: "ui.navigate", params: { closeSideMenus: true } },
     { method: "ui.navigate", params: { path: "/decky-test/page" } },
+    { method: "ui.navigate", params: { back: true } },
   ]);
 });
 

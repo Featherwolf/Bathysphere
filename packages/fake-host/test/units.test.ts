@@ -136,6 +136,10 @@ describe("§5.3 params", () => {
     assert.equal(code("backend.call", { method: "get", args: [], kwargs: {} }), "EINVAL");
     assert.equal(code("backend.call", { method: "save", args: ["a".repeat(768 * 1024)] }), "EQUOTA");
     assert.equal(code("actions.run", { id: "Ntp" }), "EINVAL");
+    for (const p of [{ path: "/x" }, { back: true }, { closeSideMenus: true }]) assert.equal(code("ui.navigate", p), "ok", JSON.stringify(p));
+    for (const p of [{}, { back: false }, { path: "/x", back: true }, { back: true, closeSideMenus: true }, { closeSideMenus: null }]) {
+      assert.equal(code("ui.navigate", p), "EINVAL", JSON.stringify(p));
+    }
     assert.equal(code("ui.modal.open", { surface: "panel", id: "a", inst: 1, tree: { type: "panel", children: [{ type: "progress", value: null }] } }), "ok");
     assert.equal(code("system.tdp.set", { watts: 12.5 }), "EINVAL");
     assert.equal(code("system.tdp.set", { watts: -1 }), "EINVAL");

@@ -101,6 +101,7 @@ export class L3 {
     const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
     this.media = new Media(host, blobApi(win), (plugin) => {
       this.surfaces.refreshPlugin(plugin);
+      this.qam?.refresh(plugin);
       this.route?.refresh(plugin);
     });
     this.surfaces = new Surfaces({
@@ -112,6 +113,8 @@ export class L3 {
     });
     host.on("l3.mounts", (p) => this.onMounts(p));
     host.on("route.open", (p) => this.route?.open(p));
+    host.on("route.close", (p) => this.route?.close(p));
+    host.on("sideMenus.close", () => this.route?.closeSideMenus());
     host.onClose(() => this.stop());
   }
 

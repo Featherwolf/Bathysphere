@@ -63,7 +63,7 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
   const useLayoutEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect");
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
 
-  function SlotFocus(props: { bridge: RendererBridge; onNode?: (el: Element | null) => void; className?: string }): El {
+  function SlotFocus(props: { bridge: RendererBridge; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string }): El {
     const { bridge } = props;
     const holder = useRef(null);
     const [legend, setLegend] = useState(() => bridge.legend()) as [Record<string, string | undefined>, (v: unknown) => void];
@@ -109,7 +109,8 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
           return bridge.direction(d);
         },
         onOKButton: () => bridge.button("a"),
-        onCancelButton: () => bridge.button("b"),
+        // a B the renderer leaves unused goes to `onBack` when there is one (the Quick Access list)
+        onCancelButton: () => bridge.button("b") || (props.onBack ? (props.onBack(), true) : false),
         onSecondaryButton: () => bridge.button("x"),
         onOptionsButton: () => bridge.button("y"),
         onButtonDown: (e: unknown) => {

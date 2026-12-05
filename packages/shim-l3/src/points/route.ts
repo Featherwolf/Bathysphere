@@ -15,12 +15,17 @@
 // - A bar drawn by the host, outside the plugin's renderer, carries the plugin's icon, its name and
 //   "Bathysphere plugin"; the plugin's `route` surface fills the rest, clipped below the bar.
 // - B leaves the page the way it leaves Steam's own pages: the renderer leaves a B it does not use
-//   to Steam, whose root handler goes back.
-// - Self-tests: one switch with a container element and a router history above it when a page
-//   opens; within 3 s of a page's path, the nav-node capture (the node is an ancestor of the page
-//   and, after mount, has a child inside it) and elementFromPoint at the centre of the bar hitting
-//   the bar. A failure reports `l3.health {point: "route", ok: false}`, goes back from an open
-//   page and stops the point: hostd opens routes in Home from then on.
+//   to Steam, whose root handler goes back. `route.close {plugin, id}` (the plugin's
+//   `Navigation.NavigateBack`) goes back the same way while Steam shows that page.
+// - Steam's side menus close when a page opens, and on `sideMenus.close` (the plugin's
+//   `Navigation.CloseSideMenus`), through `SteamUIStore.CloseSideMenus`, once the live
+//   `SteamUIStore` has the shape of `route.sideMenus`.
+// - Self-tests: `SteamUIStore` matches `route.sideMenus` at start; one switch with a container
+//   element and a router history above it when a page opens; within 3 s of a page's path, the
+//   nav-node capture (the node is an ancestor of the page and, after mount, has a child inside it)
+//   and elementFromPoint at the centre of the bar hitting the bar. A failure reports
+//   `l3.health {point: "route", ok: false}`, goes back from an open page and stops the point:
+//   hostd opens routes in Home from then on.
 import { hostNode, providersAbove, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import type { Media } from "../media";
@@ -89,6 +94,8 @@ export class RoutePoint {
     const pt = this.d.res.point("route");
     if (!pt.ok) return this.fail(pt.reason ?? "lookups failed");
     if (!this.d.res.value("core.reactDomClient")) return this.fail("the pack has no core.reactDomClient (react-dom/client createRoot) for the page's own root");
+    const menus = this.d.res.get("route.sideMenus")?.value;
+    if (typeof menus !== "function" || !menus(get(this.d.root, "SteamUIStore"))) return this.fail("SteamUIStore does not have the shape of route.sideMenus");
     this.d.health.set("route", true);
     this.poll = this.d.clock.setInterval(() => this.sync(), POLL_MS);
     this.sync();
@@ -107,8 +114,23 @@ export class RoutePoint {
     const h = this.findHistory();
     if (typeof h === "string") return this.fail(h);
     this.stats.opens++;
+    this.closeSideMenus();
     if (this.path() !== pagePath(m)) Reflect.apply(get(h, "push") as AnyFn, h, [pagePath(m)]);
     this.schedule();
+  }
+
+  /** `route.close {plugin, id}`: go back from that page while Steam shows it, as B does. */
+  close(p: unknown): void {
+    const m = this.page?.mount;
+    if (!this.stopped && m && m.plugin === get(p, "plugin") && m.id === get(p, "id") && this.path() === pagePath(m)) {
+      safely(() => Reflect.apply(get(this.history, "goBack") as AnyFn, this.history, []));
+    }
+  }
+
+  /** Close Steam's side menus (the main menu, Quick Access), unless the point is paused. */
+  closeSideMenus(): void {
+    const store = get(this.d.root, "SteamUIStore");
+    if (!this.stopped) safely(() => Reflect.apply(get(store, "CloseSideMenus") as AnyFn, store, []));
   }
 
   /** The plugin's media arrived: draw its icon. */

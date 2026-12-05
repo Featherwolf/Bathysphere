@@ -2057,7 +2057,8 @@
             "doctor.progress",
             "hardware.changed",
             "consent.resolved",
-            "route.open"
+            "route.open",
+            "route.close"
           ]
         },
         "p": {
@@ -2613,6 +2614,39 @@
             "properties": {
               "ev": {
                 "const": "route.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "route.close"
               }
             }
           },

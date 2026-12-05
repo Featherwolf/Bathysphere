@@ -3657,12 +3657,19 @@
                         "not": {
                           "type": "null"
                         }
+                      },
+                      "back": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "closeSideMenus": {
+                        "not": {
+                          "type": "null"
+                        }
                       }
                     },
-                    "additionalProperties": false,
-                    "required": [
-                      "path"
-                    ]
+                    "additionalProperties": false
                   },
                   {
                     "not": {
@@ -5521,12 +5528,19 @@
               "not": {
                 "type": "null"
               }
+            },
+            "back": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "closeSideMenus": {
+              "not": {
+                "type": "null"
+              }
             }
           },
-          "additionalProperties": false,
-          "required": [
-            "path"
-          ]
+          "additionalProperties": false
         },
         "backend.call": {
           "oneOf": [

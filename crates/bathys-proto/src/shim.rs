@@ -194,6 +194,10 @@ pub mod push_names {
     pub const MODAL_CLOSED: &str = "modal.closed";
     /// `route.open {plugin, id}` (§8.2 shape, Phase D)
     pub const ROUTE_OPEN: &str = "route.open";
+    /// `route.close {plugin, id}` (§8.2 shape, Phase D)
+    pub const ROUTE_CLOSE: &str = "route.close";
+    /// `sideMenus.close {}` (Phase D, §7.3)
+    pub const SIDE_MENUS_CLOSE: &str = "sideMenus.close";
     /// All host pushes in §7.1 order.
     pub const ALL: &[&str] = &[
         SHIM_CALL,
@@ -208,6 +212,8 @@ pub mod push_names {
         MODAL_OPEN,
         MODAL_CLOSED,
         ROUTE_OPEN,
+        ROUTE_CLOSE,
+        SIDE_MENUS_CLOSE,
     ];
 }
 

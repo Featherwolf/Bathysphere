@@ -22,16 +22,17 @@ let page: Page;
 let host: Hostd;
 const pageErrors: string[] = [];
 
-async function open(): Promise<void> {
+async function open(prepare = ""): Promise<void> {
   await page?.close().catch(() => undefined);
   const o = await openFakeSteam(context, "/routes/library/home", pageErrors);
   page = o.page;
   host = o.host;
+  if (prepare) await host.value(prepare);
   await host.injectShim();
   await host.until(() => host.ops("hello").length > 0, "hello");
   assert.match(await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
   await host.push("l3.mounts", { points: [...MOUNTS.points, ROUTE] });
-  assert.equal((await host.until(() => host.lastHealth("route"), "route health"))["ok"], true);
+  assert.equal((await host.until(() => host.lastHealth("route"), "route health"))["ok"], !prepare);
 }
 
 const where = (): Promise<string> => host.value<string>("location.pathname");
@@ -94,7 +95,44 @@ test("route page: a bar something covers fails the self-test, goes back and paus
   assert.match(String(h["reason"]), /elementFromPoint/);
   await host.until(async () => (await where()) === "/routes/library/home", "back at the library");
   assert.equal(await host.value<boolean>(`!document.querySelector("[data-bathysphere-l3-route]")`), true);
-  // a paused point ignores route.open
+  // a paused point ignores route.open and sideMenus.close
+  await host.fake("qam(true)");
+  await host.push("route.open", { plugin: PLUGIN, id: "board" });
+  await host.push("sideMenus.close", {});
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await where(), "/routes/library/home");
+  assert.equal(await host.fake("qamShown()"), true);
+});
+
+test("route page: opening it closes Steam's side menus, sideMenus.close closes them, route.close goes back from it", async () => {
+  await open();
+  await host.fake("qam(true)");
+  await host.push("route.open", { plugin: PLUGIN, id: "board" });
+  await host.until(async () => (await where()) === PATH, "the page path");
+  assert.equal(await host.fake("qamShown()"), false, "the side menu closed as the page opened");
+  await host.fake("qam(true)");
+  await host.push("sideMenus.close", {});
+  await host.until(async () => !(await host.fake<boolean>("qamShown()")), "closed by sideMenus.close");
+  assert.equal(await host.value<number>("window.SteamUIStore.closes"), 2);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-route]")`), "the page");
+  // another route's or plugin's close does nothing; the page's own goes back, as B does
+  await host.push("route.close", { plugin: PLUGIN, id: "other" });
+  await host.push("route.close", { plugin: "io.github.bob.timer", id: "board" });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await where(), PATH);
+  await host.push("route.close", { plugin: PLUGIN, id: "board" });
+  await host.until(async () => (await where()) === "/routes/library/home", "back at the library");
+  await host.until(() => host.ops("surface.close").find((m) => m.p["surface"] === "route"), "surface.close");
+  // with no page open it does nothing (no second step back)
+  await host.push("route.close", { plugin: PLUGIN, id: "board" });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await where(), "/routes/library/home");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("route point: a SteamUIStore without route.sideMenus's shape pauses the point", async () => {
+  await open("window.SteamUIStore = { CloseSideMenus() {} }, true");
+  assert.match(String(host.lastHealth("route")?.["reason"]), /route\.sideMenus/);
   await host.push("route.open", { plugin: PLUGIN, id: "board" });
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await where(), "/routes/library/home");

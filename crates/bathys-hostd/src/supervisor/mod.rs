@@ -274,6 +274,12 @@ pub trait Supervisor: Component {
         Err(crate::types::rpc_err(crate::types::ErrorCode::Einval, "no renderer shows the plugin"))
     }
 
+    /// The plugin's open route pages (§5.6): each connection showing one, with the route id.
+    fn route_pages(&self, plugin: &PluginId) -> Vec<(ConnId, String)> {
+        let _ = plugin;
+        Vec::new()
+    }
+
     /// `ui.navigate` opened the plugin's route `id` with `params`: they become the ctx `params` of its instance, which
     /// renders again when they change (§5.2).
     fn set_route_params(&self, plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {

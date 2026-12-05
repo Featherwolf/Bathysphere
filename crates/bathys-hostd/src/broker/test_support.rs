@@ -43,6 +43,8 @@ pub(crate) struct FakeSupervisor {
     data_urls: Mutex<HashMap<String, String>>,
     /// The routes `ui.navigate` opened, with their parameters.
     pub(crate) route_params: Mutex<Vec<(String, std::collections::BTreeMap<String, String>)>>,
+    /// The plugin's open route pages: the connection showing each, and the route id.
+    pub(crate) route_pages: Mutex<Vec<(ConnId, String)>>,
 }
 
 impl FakeSupervisor {
@@ -125,6 +127,9 @@ impl Supervisor for FakeSupervisor {
     }
     fn set_route_params(&self, _plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
         self.route_params.lock().unwrap().push((id.to_owned(), params));
+    }
+    fn route_pages(&self, _plugin: &PluginId) -> Vec<(ConnId, String)> {
+        self.route_pages.lock().unwrap().clone()
     }
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()> {
         if !self.is_open(s) {
@@ -302,6 +307,13 @@ impl Env {
             (Endpoint::Loopback, ClientClass::Local)
         };
         self.connect_as(kind, endpoint, class)
+    }
+
+    /// Register the shim's connection (shim-l3's renderer).
+    pub(crate) fn connect_shim(&self) -> TestConn {
+        let sink = Arc::new(RecSink::default());
+        let conn = self.ctx.clients().register(Endpoint::Shim { injection: 1 }, None, sink.clone());
+        TestConn { conn, sink, seen: Arc::new(AtomicUsize::new(0)) }
     }
 
     /// Register a connection on `endpoint` that said `hello` as `kind` and got `class` (a web
