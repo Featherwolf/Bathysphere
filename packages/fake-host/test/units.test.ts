@@ -136,6 +136,10 @@ describe("§5.3 params", () => {
     assert.equal(code("backend.call", { method: "get", args: [], kwargs: {} }), "EINVAL");
     assert.equal(code("backend.call", { method: "save", args: ["a".repeat(768 * 1024)] }), "EQUOTA");
     assert.equal(code("actions.run", { id: "Ntp" }), "EINVAL");
+    for (const p of [{ path: "/x" }, { back: true }, { closeSideMenus: true }]) assert.equal(code("ui.navigate", p), "ok", JSON.stringify(p));
+    for (const p of [{}, { back: false }, { path: "/x", back: true }, { back: true, closeSideMenus: true }, { closeSideMenus: null }]) {
+      assert.equal(code("ui.navigate", p), "EINVAL", JSON.stringify(p));
+    }
     assert.equal(code("ui.modal.open", { surface: "panel", id: "a", inst: 1, tree: { type: "panel", children: [{ type: "progress", value: null }] } }), "ok");
     assert.equal(code("system.tdp.set", { watts: 12.5 }), "EINVAL");
     assert.equal(code("system.tdp.set", { watts: -1 }), "EINVAL");
@@ -277,11 +281,14 @@ describe("§7.2 host-internal names", () => {
     );
   });
 
-  test("plugins cannot name them", () => {
-    // bathys_proto `method_never` checks the `User.*` write rule first.
-    assert.equal(methodNever("User.RegisterForPrepareForSystemSuspendProgress"), "writes in `User.*` are never callable");
-    assert.equal(methodNever("Apps.RegisterForAppDetails"), "host-internal; plugins cannot name it");
-    assert.equal(methodNever("GameSessions.RegisterForAppLifetimeNotifications"), "host-internal; plugins cannot name it");
+  test("plugins name the methods only as listed registrations; never the store members", () => {
+    // Phase D: a reviewed entry may list a host-internal registration, which the shim shares; the list decides.
+    for (const m of ["User.RegisterForPrepareForSystemSuspendProgress", "Apps.RegisterForAppDetails", "GameSessions.RegisterForAppLifetimeNotifications"]) {
+      assert.equal(methodNever(m), undefined, m);
+    }
+    assert.equal(methodNever("User.SetSomething"), "writes in `User.*` are never callable");
+    assert.equal(methodNever("Input.RegisterForControllerInputMessages"), "registrations that report input, keyboard or text entry are never callable");
+    assert.equal(methodNever("Apps.RegisterForGameKeyboardMessages"), "registrations that report input, keyboard or text entry are never callable");
     assert.equal(methodNever("System.RegisterForOnSuspendRequest"), "System power, format and reboot methods are never callable");
     assert.equal(memberNever("SteamUIStore", "MainRunningAppID"), "host-internal; plugins cannot name it");
     assert.equal(memberNever("g_PopupManager", "window.location.pathname"), "host-internal; plugins cannot name it");

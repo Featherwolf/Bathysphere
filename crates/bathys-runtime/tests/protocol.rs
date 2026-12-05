@@ -55,7 +55,7 @@ fn bridge_shape_matches_spec() {
     assert_eq!(
         v,
         json!({
-            "keys": ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "version"],
+            "keys": ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "utcOffsetMin", "utcOffsets", "version"],
             "version": 1,
             "locale": "en",
             "api": bathys_proto::HOST_API_VERSION_STR,
@@ -83,6 +83,24 @@ fn init_v11_fields_are_accepted() {
     h.sync();
     let debug = h.logs_at(LogLevel::Debug).join("\n");
     assert!(debug.contains("of 24576 KiB"), "32 MB sandbox -> 24 MiB heap: {debug}");
+    h.shutdown();
+}
+
+/// Phase D (§5.6): `utcOffsetMin` and `utcOffsets` reach the plugin, for the local `Date` methods of the Decky stand-ins.
+#[test]
+fn init_utc_offsets_reach_the_plugin() {
+    let mut h = Host::spawn(plugin("__bathys.onInvoke(() => [__bathys.utcOffsetMin, __bathys.utcOffsets]);"));
+    let mut init = serde_json::to_value(init_msg(&default_manifest(), json!({}))).unwrap();
+    init["utcOffsetMin"] = json!(-210);
+    init["utcOffsets"] = json!([[0, -210], [1_000, -150]]);
+    h.send_json(&init);
+    h.wait_ready();
+    assert_eq!(h.invoke_ok("x", json!({})), json!([-210, [[0, -210], [1_000, -150]]]));
+    // The device's time zone changed: `zone` replaces both, frozen as init's are.
+    h.send(&HostToRuntime::Zone { utc_offset_min: 60, utc_offsets: Some(vec![(0, 60), (2_000, 120)]) });
+    assert_eq!(h.invoke_ok("x", json!({})), json!([60, [[0, 60], [2_000, 120]]]));
+    h.send(&HostToRuntime::Zone { utc_offset_min: 330, utc_offsets: None });
+    assert_eq!(h.invoke_ok("x", json!({})), json!([330, null]));
     h.shutdown();
 }
 

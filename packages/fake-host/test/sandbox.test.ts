@@ -122,7 +122,7 @@ for (const mode of MODES) {
       for (const n of ["Intl", "process", "require", "fetch", "performance", "window", "document", "navigator", "WebAssembly", "Buffer", "setImmediate", "XMLHttpRequest", "WebSocket"]) {
         assert.equal(g.types[n], "undefined", `${n} must not exist`);
       }
-      assert.deepEqual(g.bridge, ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "steamLanguage", "version"]);
+      assert.deepEqual(g.bridge, ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "steamLanguage", "utcOffsetMin", "utcOffsets", "version"]);
       assert.equal(g.frozen, true);
       assert.equal(g.version, 1);
       assert.equal(g.api, "1.2.0");

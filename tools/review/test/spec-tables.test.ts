@@ -25,8 +25,8 @@ import {
   SYSTEM_BUS_OPTIONS, SYSTEM_BUS_PROGRAMS, USER_FLAG_PROGRAMS, WRAPPERS,
 } from "../src/instructions.js";
 import {
-  BUILTIN_CALLABLE, HOST_INTERNAL_METHODS, HOST_INTERNAL_STORES, KEY_WORDS, NEVER_METHODS, NEVER_METHOD_PREFIXES, NEVER_NAMESPACES, NEVER_STORE, NEVER_WORDS, NEVER_WRITES_IN, OS_BRANCH_WORD,
-  READ_PREFIXES, SYSTEM_POWER_WORDS,
+  BUILTIN_CALLABLE, fromRaw, HOST_INTERNAL_METHODS, HOST_INTERNAL_STORES, KEY_WORDS, NEVER_METHODS, NEVER_METHOD_PREFIXES, NEVER_NAMESPACES, NEVER_REGISTER_WORDS, NEVER_STORE, NEVER_WORDS, NEVER_WRITES_IN, OS_BRANCH_WORD,
+  READ_PREFIXES, SYSTEM_POWER_WORDS, type RawAllowlist,
 } from "../src/callable.js";
 import { CLASS_NAMES, PROPERTY_NAMES, PROPERTY_VALUES, REGEX_SYNTAX_VERSION } from "../src/unicode-props.js";
 import os from "node:os";
@@ -124,7 +124,7 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
 
   it("widening permissions (caps::WIDENS), the shipped plugin-callable list and the host-internal events", () => {
     assert.deepEqual(WIDENS.map((w) => ({ permission: w.permission, methods: [...w.methods], adds: w.adds })), tables().widens.map((w) => ({ permission: w.permission, methods: w.methods, adds: w.adds })));
-    assert.deepEqual(BUILTIN_CALLABLE, { methods: tables().pluginCallable.methods, stores: tables().pluginCallable.stores });
+    assert.deepEqual(BUILTIN_CALLABLE, fromRaw(tables().pluginCallable as RawAllowlist));
     assert.deepEqual([...HOST_INTERNAL_EVENTS], tables().hostInternalEvents);
   });
 });
@@ -176,6 +176,7 @@ describe("tables equal the bathys-proto sources", () => {
     assert.deepEqual(NEVER_METHODS, rustStrings(callable, "NEVER_METHODS"));
     assert.deepEqual(NEVER_METHOD_PREFIXES, rustStrings(callable, "NEVER_METHOD_PREFIXES"));
     assert.deepEqual(SYSTEM_POWER_WORDS, rustStrings(callable, "SYSTEM_POWER_WORDS"));
+    assert.deepEqual(NEVER_REGISTER_WORDS, rustStrings(callable, "NEVER_REGISTER_WORDS"));
     assert.deepEqual(HOST_INTERNAL_METHODS, rustStrings(callable, "HOST_INTERNAL_METHODS"));
     const stores = /HOST_INTERNAL_STORES: &\[\(&str, &\[&str\]\)\] = &\[([\s\S]*?)\n\];/.exec(fs.readFileSync(callable, "utf8"));
     assert.ok(stores, "HOST_INTERNAL_STORES");
@@ -195,7 +196,7 @@ describe("tables equal the runtime, store and shim", () => {
   it("the __bathys bridge members are exactly the runtime prelude's", { skip: skipUnless(PRELUDE) }, () => {
     const src = fs.readFileSync(PRELUDE, "utf8");
     const body = /const bridge = \{([\s\S]*?)\};/.exec(src)![1]!;
-    const keys = [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\s*[:,]/gm)].map((m) => m[1]!);
+    const keys = [...body.matchAll(/^\s*(?:get )?([A-Za-z_$][\w$]*)\s*(?:[:,]|\(\))/gm)].map((m) => m[1]!);
     for (const m of src.matchAll(/bridge\.([A-Za-z_$][\w$]*)\s*=/g)) keys.push(m[1]!);
     assert.deepEqual([...new Set(keys)].sort(), [...BRIDGE_MEMBERS].sort());
   });
@@ -226,9 +227,7 @@ describe("tables equal the runtime, store and shim", () => {
   const SHIM = at("packages", "shim", "src");
   const CALLABLE = at("crates", "bathys-steam", "plugin-callable.json");
   it("the plugin-callable copy equals crates/bathys-steam/plugin-callable.json (what hostd compiles in), the never-list never-list.json", { skip: skipUnless(CALLABLE, path.join(SHIM, "never-list.json")) }, () => {
-    const pc = JSON.parse(fs.readFileSync(CALLABLE, "utf8")) as { methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> };
-    assert.deepEqual(BUILTIN_CALLABLE.methods, Object.fromEntries(Object.entries(pc.methods).map(([k, v]) => [k, { permission: v.permission }])));
-    assert.deepEqual(BUILTIN_CALLABLE.stores, Object.fromEntries(Object.entries(pc.stores).map(([s, ms]) => [s, Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, { permission: v.permission }]))])));
+    assert.deepEqual(BUILTIN_CALLABLE, fromRaw(JSON.parse(fs.readFileSync(CALLABLE, "utf8")) as RawAllowlist));
     const nl = JSON.parse(fs.readFileSync(path.join(SHIM, "never-list.json"), "utf8")) as Record<string, unknown>;
     assert.deepEqual(NEVER_WORDS, nl.words);
     assert.deepEqual(NEVER_NAMESPACES, nl.namespaces);
@@ -237,6 +236,7 @@ describe("tables equal the runtime, store and shim", () => {
     assert.deepEqual(SYSTEM_POWER_WORDS, nl.systemPowerWords);
     assert.equal(NEVER_STORE, nl.neverStore);
     assert.deepEqual(NEVER_WRITES_IN, nl.writesIn);
+    assert.deepEqual(NEVER_REGISTER_WORDS, nl.registerWords);
     assert.equal(OS_BRANCH_WORD, nl.osBranchWord);
     assert.deepEqual(KEY_WORDS, nl.keyWords);
   });

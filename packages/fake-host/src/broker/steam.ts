@@ -6,7 +6,7 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { memberNever, methodNever, serialiseSteamValue } from "../callable.js";
+import { argAllowed, kindOf, memberNever, methodNever, serialiseSteamValue } from "../callable.js";
 import { applyLaunchOptions, getLaunchOptions } from "../launch-options.js";
 import { encodeBytes, inlineSize, MAX_INLINE_BYTES } from "../rules.js";
 import type { MethodContext, MethodImpl } from "./broker.js";
@@ -251,11 +251,27 @@ export const steamMethods: Record<string, MethodImpl> = {
     if (never) ctx.fail("EPERM", never);
     const entry = ctx.state.callable.methods[method];
     if (!entry) return ctx.fail("EPERM", `\`${method}\` is not on the plugin-callable allowlist`);
+    const kind = entry.kind ?? kindOf(method);
+    const declared = (ctx.host.manifest.steamWrites ?? []).find((w) => w.method === method);
+    if (kind === "write" && !declared) ctx.fail("EPERM", `\`${method}\` is not in the manifest's steamWrites`);
     if (!ctx.host.granted.has(entry.permission)) ctx.fail("EPERM", `\`${method}\` needs permission \`${entry.permission}\`, which is not granted`);
     const arity = ctx.state.contract[method];
     if (arity === undefined) return ctx.fail("ENOTSUP", `\`${method}\` is not in the contract of this Steam build`);
     const args = (p.args as unknown[] | undefined) ?? [];
-    if (args.length !== arity) ctx.fail("EINVAL", `\`${method}\` takes ${arity} argument${arity === 1 ? "" : "s"}, not ${args.length}`);
+    // A registration's callback is its last argument, which the shim adds.
+    const want = arity - Number(kind === "register");
+    if (args.length !== want) ctx.fail("EINVAL", `\`${method}\` takes ${want} argument${want === 1 ? "" : "s"}, not ${args.length}`);
+    if (kind !== "read" && !args.every((v, i) => entry.args?.[i] !== undefined && argAllowed(entry.args[i]!, v))) {
+      ctx.fail("EINVAL", `an argument of \`${method}\` is not a value it allows`);
+    }
+    if (kind === "write" && !declared?.background && !ctx.host.anySurfaceOpen() && !ctx.host.hasActivation("steam.call", 2000)) {
+      ctx.fail("EPERM", "a Steam write runs while the plugin is open or right after a press of it (or with steamWrites `background`)");
+    }
+    if (kind === "register") {
+      const handle = ++ctx.state.lastRegistration;
+      ctx.state.registrations.set(handle, { method, args });
+      return { handle };
+    }
     const answer = ctx.state.steamCalls[method];
     let v: unknown;
     try {
@@ -266,6 +282,11 @@ export const steamMethods: Record<string, MethodImpl> = {
     const s = serialiseSteamValue(v);
     if (!s.ok) return ctx.fail("EQUOTA", s.message);
     return s.value;
+  },
+  "steam.unregister": (p, ctx) => {
+    requireL2(ctx, "steam.unregister");
+    ctx.state.registrations.delete(p.handle as number);
+    return {};
   },
   "steam.store.get": (p, ctx) => {
     requireL2(ctx, "steam.store.get");

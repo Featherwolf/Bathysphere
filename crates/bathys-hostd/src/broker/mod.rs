@@ -12,8 +12,8 @@
 //! 2. `caps::authorize` (unknown method `EINVAL`, permission or layer `EPERM`);
 //! 3. `rpc::broker::normalize_params` (strict params, `EINVAL`/`EQUOTA`);
 //! 4. for `caps::ACTIVATION_WINDOWS` methods, their own pre-checks (`clipboard.write`
-//!    lockout, `ui.openUrl` open surface; a `ui.navigate` path that opens nothing is answered
-//!    `{}`), then the user activation is peeked, not consumed (`EPERM`; such a refusal counts
+//!    lockout, `ui.openUrl` open surface; only a `ui.navigate` path that opens something needs
+//!    one), then the user activation is peeked, not consumed (`EPERM`; such a refusal counts
 //!    towards no rate limit);
 //! 5. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
 //!    `caps::IN_FLIGHT_LIMITS`, counted (`ERATE`; `ui.refresh` per surface instance); a call
@@ -190,6 +190,10 @@ pub trait Broker: Component {
     /// The plugin's sandbox run `run` ended: drop its in-flight counts, activations and any
     /// state that belongs to that run.
     fn run_ended(&self, plugin: &PluginId, run: RunId);
+
+    /// Has the plugin a user activation that counts for `method` within `window_ms` (§5.3)? Peeks, never
+    /// consumes it (a Steam write runs after one, §7.2).
+    fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool;
 
     /// A host Copy button (an instructions card or a `code` node) was used: `clipboard.write`
     /// is refused for the next 60 s (§5.3). Called by whoever performs the host copy.
@@ -423,7 +427,9 @@ impl CoreBroker {
         });
         // The activation is peeked before the rate limits and consumed after them: a call
         // refused for want of one does not count, and one refused by a rate limit keeps it.
-        let window = caps::activation_window_ms(method);
+        // §5.6: only a `ui.navigate` path that opens something spends one (`closeSideMenus` has its own, ui.rs).
+        let window = caps::activation_window_ms(method)
+            .filter(|_| method != "ui.navigate" || ui::navigation(call, &p).is_some());
         let no_activation = |window: u64| {
             rpc_err(
                 ErrorCode::Eperm,
@@ -431,12 +437,7 @@ impl CoreBroker {
             )
         };
         if let Some(window) = window {
-            // §5.6: a `ui.navigate` path that opens nothing is answered here. None opens yet: no
-            // route can exist (Phase D is refused) and hostd has no reviewed list of Steam pages yet.
-            if method == "ui.navigate" {
-                return Ok(serde_json::json!({}));
-            }
-            self.before_activation(call, method)?;
+            self.before_activation(call, method, &p)?;
             if !self.sh.limits.has_activation(plugin, method, window) {
                 return Err(no_activation(window));
             }
@@ -458,10 +459,11 @@ impl CoreBroker {
 
     /// Checks that come before an activation is consumed, so a call refused for another reason
     /// does not use up the user's action.
-    fn before_activation(&self, call: &CallCtx, method: &str) -> RpcResult<()> {
+    fn before_activation(&self, call: &CallCtx, method: &str, p: &Value) -> RpcResult<()> {
         match method {
             "clipboard.write" => clipboard::check_lockout(&self.sh),
             "ui.openUrl" => ui::check_open_surface(&self.sh, call),
+            "ui.navigate" => ui::check_navigation(&self.sh, call, p),
             _ => Ok(()),
         }
     }
@@ -514,6 +516,10 @@ impl Broker for CoreBroker {
 
     fn run_ended(&self, plugin: &PluginId, run: RunId) {
         self.sh.limits.run_ended(plugin, run);
+    }
+
+    fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
+        self.sh.limits.has_activation(plugin, method, window_ms)
     }
 
     fn note_host_copy(&self) {
@@ -642,9 +648,9 @@ mod tests {
     }
 
     /// Phase D methods for a package without Phase D fields: after their params, `backend.call`
-    /// and `actions.run` are `EPERM` (§3.3), and every `ui.navigate` path opens nothing, so it is
-    /// `{}` and keeps the user's action (§5.3 step 4). With manifest `backend`, `backend.call` is
-    /// admitted (`{}`) for the supervisor to carry out.
+    /// and `actions.run` are `EPERM` (§3.3), and a `ui.navigate` path that is no Steam page on the
+    /// reviewed list opens nothing, so it is `{}` and keeps the user's action (§5.3 step 4). With
+    /// manifest `backend`, `backend.call` is admitted (`{}`) for the supervisor to carry out.
     #[tokio::test(start_paused = true)]
     async fn phase_d_methods_without_phase_d_fields() {
         let d = tempfile::tempdir().unwrap();
@@ -667,7 +673,7 @@ mod tests {
             &call.plugin.id,
             UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() },
         );
-        for path in ["/library/app/570", "/bathysphere/io.example.dispatch.test/main", "/notes/570", ""] {
+        for path in ["/library/app/570/achievements", "/bathysphere/io.example.dispatch.test/main", "/notes/570", ""] {
             assert_eq!(b.call(&call, "ui.navigate", &json!({ "path": path })).await.unwrap(), json!({}), "{path}");
         }
         assert!(sh.limits.has_activation(&call.plugin.id, "ui.navigate", 2000), "nothing opened, nothing spent");

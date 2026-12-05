@@ -486,6 +486,7 @@ const SPECS: Record<string, MethodParams> = {
     if (!isSteamMethodName(p.method as string)) fail("`method` must be `Namespace.Method`");
     if (((p.args as unknown[] | undefined) ?? []).length > 16) fail("at most 16 args");
   }),
+  "steam.unregister": M({ handle: u64 }),
   "steam.store.get": M({ store: str, path: str }, (p) => {
     const e = checkStorePathSyntax(p.path as string);
     if (e) fail(e);
@@ -505,7 +506,10 @@ const SPECS: Record<string, MethodParams> = {
     if (!isModalId(p.modalId as string)) fail("`modalId` must be `m:<n>`");
   }),
   "ui.openUrl": M({ url: str }, (p) => webUrlHost(p.url as string, "no port other than 443")),
-  "ui.navigate": M({ path: str }),
+  "ui.navigate": M({ path: opt(str), back: opt(bool), closeSideMenus: opt(bool) }, (p) => {
+    const set = [p.path !== undefined, p.back === true, p.closeSideMenus === true];
+    if (set.filter(Boolean).length !== 1 || Object.keys(p).length !== 1) fail("exactly one of `path`, `back: true` and `closeSideMenus: true`");
+  }),
   "backend.call": M({ method: str, args: opt(arrayOf(any)), kwargs: opt(mapOf(any)) }, (p) => {
     if (p.args !== undefined && p.kwargs !== undefined) fail("`args` and `kwargs` exclude each other");
     if (jsonBytes(p) > MAX_INLINE_BYTES) quota("the params are over the 768 KiB inline limit");

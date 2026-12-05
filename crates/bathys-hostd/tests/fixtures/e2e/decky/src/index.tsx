@@ -1,21 +1,39 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The frontend of bathys-hostd's end-to-end test fork (tests/e2e_decky.rs), written against @decky/api and
 // @decky/ui as a Decky plugin is and built with `bathys-plugin build --decky`: it calls its backend on mount,
-// shows the events the backend emits, a large reply's length and what the backend fetched.
-import { addEventListener, callable, definePlugin, removeEventListener } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
-import { useEffect, useState } from "react";
+// shows the events the backend emits, a large reply's length and what the backend fetched, and opens its route.
+// Through SteamClient it follows games starting and stopping, sets a game's resolution when one starts (as
+// plugins with per-game settings do), and a press sets it too.
+import { addEventListener, callable, definePlugin, removeEventListener, routerHook } from "@decky/api";
+import { ButtonItem, Navigation, PanelSection, PanelSectionRow, useParams } from "@decky/ui";
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+declare const SteamClient: any;
 
 const hello = callable<[string], string>("hello");
 const tick = callable<[], null>("tick");
 const big = callable<[number], string>("big");
 const fetchUrl = callable<[string], string>("fetch");
 
+let steam = { app: "none", resolution: "default" };
+const watchers = new Set<() => void>();
+const note = (s: Partial<typeof steam>) => {
+  steam = { ...steam, ...s };
+  Object.entries(s).forEach(([k, v]) => console.log(`${k}: ${v}`));
+  watchers.forEach((w) => w());
+};
+const setResolution = (appid: number, value: string) =>
+  SteamClient.Apps.SetAppResolutionOverride(appid, value).then(
+    () => note({ resolution: value }),
+    (e: { code?: string }) => note({ resolution: `refused: ${e.code}` }),
+  );
+
 function Content() {
   const [greeting, setGreeting] = useState("waiting");
   const [events, setEvents] = useState<string[]>([]);
   const [size, setSize] = useState("none");
   const [fetched, setFetched] = useState("none");
+  const { app, resolution } = useSyncExternalStore((w: () => void) => (watchers.add(w), () => watchers.delete(w)), () => steam);
   useEffect(() => {
     const listener = addEventListener<[number, string]>("ticked", (n, word) => setEvents((e) => [...e, `${n} ${word}`]));
     hello("the frontend").then(setGreeting, (e) => setGreeting(`failed: ${e}`));
@@ -27,12 +45,34 @@ function Content() {
       <PanelSectionRow><div>{`events: ${events.join(", ")}`}</div></PanelSectionRow>
       <PanelSectionRow><div>{`size: ${size}`}</div></PanelSectionRow>
       <PanelSectionRow><div>{`fetched: ${fetched}`}</div></PanelSectionRow>
+      <PanelSectionRow><div>{`app: ${app}`}</div></PanelSectionRow>
+      <PanelSectionRow><div>{`resolution: ${resolution}`}</div></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => tick()}>Tick</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => big(9 << 20).then((s) => setSize(`${s.length}`))}>Big</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://api.example.com/hello").then(setFetched)}>Fetch</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://denied.example.com/").then(setFetched)}>Denied</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => setResolution(620, "1280x800")}>Deck</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => setResolution(570, "1280x800; rm")}>Bad</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => Navigation.Navigate("/e2e-decky/board/570")}>Board</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 }
 
-export default definePlugin(() => ({ name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, icon: <span /> }));
+function Board() {
+  const { appid } = useParams<{ appid: string }>();
+  return (
+    <PanelSection title="Board">
+      <PanelSectionRow><div>{`board: ${appid}`}</div></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => Navigation.NavigateBack()}>Back</ButtonItem></PanelSectionRow>
+    </PanelSection>
+  );
+}
+
+export default definePlugin(() => {
+  routerHook.addRoute("/e2e-decky/board/:appid", Board);
+  const games = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: { unAppID: number; bRunning: boolean }) => {
+    note({ app: `${n.unAppID} ${n.bRunning ? "running" : "ended"}` });
+    if (n.bRunning) setResolution(n.unAppID, "1280x800");
+  });
+  return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, icon: <span />, onDismount: () => games.unregister() };
+});

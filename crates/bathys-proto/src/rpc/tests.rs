@@ -75,7 +75,7 @@ fn spec_examples(header: &str) -> Vec<Value> {
 #[test]
 fn host_to_runtime_spec_examples() {
     let ex = spec_examples("Host → runtime:");
-    assert_eq!(ex.len(), 7);
+    assert_eq!(ex.len(), 8);
     for v in &ex {
         let m = host(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}"));
         if let HostToRuntime::Init(init) = &m {
@@ -128,6 +128,27 @@ fn host_to_runtime_spec_examples() {
         v["utcOffsetMin"] = min.clone();
         assert_eq!(host(v).is_ok(), ok, "utcOffsetMin {min}");
     }
+    // utcOffsets: the offset from each `from` on, rising, within the range (Phase D).
+    let many = json!((0..33).map(|i| [i, 60]).collect::<Vec<_>>());
+    for (offsets, ok) in [
+        (json!([[1_700_000_000_000i64, 60], [1_711_846_800_000i64, 120]]), true),
+        (json!([[-5, -570]]), true),
+        (json!([]), false),
+        (json!([[2, 60], [1, 120]]), false),
+        (json!([[1, 60], [1, 120]]), false),
+        (json!([[1, 841]]), false),
+        (json!([[1.5, 60]]), false),
+        (json!([[1, 60, 2]]), false),
+        (json!([{"from": 1, "min": 60}]), false),
+        (many, false),
+    ] {
+        let mut v = base.clone();
+        v["utcOffsets"] = offsets.clone();
+        assert_eq!(host(v.clone()).is_ok(), ok, "utcOffsets {offsets}");
+        if ok {
+            round_trip_host(v);
+        }
+    }
     round_trip_host(json!({"t": "timer", "id": 12}));
     round_trip_host(json!({"t": "shutdown"}));
     // Phase D: a large backend.call result arrives in parts of at most 768 KiB.
@@ -138,6 +159,18 @@ fn host_to_runtime_spec_examples() {
         json!({"t": "part", "id": 7}),
         json!({"t": "part", "id": 7, "data": 1}),
         json!({"t": "part", "data": "a"}),
+    ] {
+        assert!(host(bad.clone()).is_err(), "{bad}");
+    }
+    // Phase D: the device's time zone changed while the run goes on; init's two fields, by the same rules.
+    round_trip_host(json!({"t": "zone", "utcOffsetMin": -300}));
+    round_trip_host(json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": [[0, 60], [1_806_195_600_000i64, 120]]}));
+    for bad in [
+        json!({"t": "zone"}),
+        json!({"t": "zone", "utcOffsets": [[0, 60]]}),
+        json!({"t": "zone", "utcOffsetMin": 841}),
+        json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": [[2, 60], [1, 120]]}),
+        json!({"t": "zone", "utcOffsetMin": 60, "id": 1}),
     ] {
         assert!(host(bad.clone()).is_err(), "{bad}");
     }
@@ -234,8 +267,15 @@ fn typed_invokes() {
     assert_eq!(r.params(), json!({"surface": "gamePageSection", "id": "notes", "inst": 4, "ctx": app}));
     ok("render", json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {}}));
     ok("render", json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {"appid": 570}}));
-    ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
+    // A route's ctx also carries the parameters of the path that opened it (Phase D), `{}` when there are none.
+    let r = ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
+    assert_eq!(r.params()["ctx"], json!({"appid": 570, "params": {}}));
+    let route = json!({"surface": "route", "id": "game", "inst": 5, "ctx": {"params": {"appid": "570"}}});
+    assert_eq!(ok("render", route.clone()).params(), route);
     for bad in [
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": {"appid": 570}}}),
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": null}}),
+        json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {"params": {"appid": "570"}}}),
         json!({"surface": "modal", "id": "m:1", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "inst": 1, "ctx": app}),

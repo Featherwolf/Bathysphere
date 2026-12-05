@@ -95,15 +95,24 @@ impl App {
             .exact_height(size::FOOTER)
             .frame(egui::Frame::new().fill(color::CHROME).inner_margin(egui::Margin::symmetric(20, 6)))
             .show(ctx, |ui| self.footer(ui, legend.as_ref()));
+        let page = match self.screen() {
+            Screen::Route(plugin, _) => Some(plugin.clone()),
+            _ => None,
+        };
         egui::TopBottomPanel::top("header")
             .exact_height(58.0)
             .frame(egui::Frame::new().fill(color::CHROME).inner_margin(egui::Margin::symmetric(20, 8)))
-            .show(ctx, |ui| self.header(ui));
-        egui::SidePanel::left("rail")
-            .exact_width(size::RAIL)
-            .resizable(false)
-            .frame(egui::Frame::new().fill(color::CHROME).inner_margin(egui::Margin::same(12)))
-            .show(ctx, |ui| self.rail(ui));
+            .show(ctx, |ui| match &page {
+                Some(plugin) => self.route_bar(ui, plugin),
+                None => self.header(ui),
+            });
+        if page.is_none() {
+            egui::SidePanel::left("rail")
+                .exact_width(size::RAIL)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(color::CHROME).inner_margin(egui::Margin::same(12)))
+                .show(ctx, |ui| self.rail(ui));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(color::BG).inner_margin(egui::Margin::same(size::PAD as i8)))
             .show(ctx, |ui| {
@@ -123,6 +132,7 @@ impl App {
                         Screen::Plugin(id) => self.plugin_screen(ui, &id),
                         Screen::StoreEntry(id) => self.store_entry_screen(ui, &id),
                         Screen::KeyTest => self.key_test_screen(ui),
+                        Screen::Route(plugin, id) => self.route_screen(ui, &plugin, &id),
                     }
                     ui.add_space(40.0);
                 });
@@ -150,7 +160,7 @@ impl App {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
             let title = match self.screen() {
-                Screen::Plugin(id) => self.plugin_name(id),
+                Screen::Plugin(id) | Screen::Route(id, _) => self.plugin_name(id),
                 Screen::StoreEntry(_) => "Store".to_owned(),
                 Screen::KeyTest => "Key test".to_owned(),
                 Screen::Section(s) => s.label().to_owned(),
@@ -373,6 +383,9 @@ impl App {
         if !c.quick_access_tabs.is_empty() {
             tabs.push(PluginTab::QuickAccess);
         }
+        if !c.routes.is_empty() {
+            tabs.push(PluginTab::Pages);
+        }
         if !c.commands.is_empty() {
             tabs.push(PluginTab::Commands);
         }
@@ -437,6 +450,25 @@ impl App {
                 self.surface_picker(ui, &p, SurfaceKind::QuickAccessTab, &ids, None);
             }
             PluginTab::Game => self.game_tab(ui, &p),
+            PluginTab::Pages => {
+                for r in p.contributes.routes.clone() {
+                    let key = k(format!("route:{}:{}", p.id, r.id));
+                    let hit = widgets::button(
+                        ui,
+                        &mut self.focus,
+                        &key,
+                        &r.title,
+                        None,
+                        Variant::Secondary,
+                        p.enabled,
+                        Legend::a("Open"),
+                        true,
+                    );
+                    if hit.activated && p.enabled {
+                        self.push(Screen::Route(p.id.clone(), r.id.clone()));
+                    }
+                }
+            }
             PluginTab::Commands => {
                 muted(ui, "Commands run in the plugin; the current game is passed along.");
                 for c in p.contributes.commands.clone() {
@@ -606,6 +638,34 @@ impl App {
         let ids: Vec<(String, String)> =
             p.contributes.game_page_sections.iter().map(|x| (x.id.clone(), x.title.clone())).collect();
         self.surface_picker(ui, p, SurfaceKind::GamePageSection, &ids, Some(appid));
+    }
+
+    /// The bar over a route page (§7.3, §8.3): the plugin's icon, its name and "Bathysphere plugin",
+    /// drawn by Home where the page cannot reach.
+    fn route_bar(&mut self, ui: &mut Ui, plugin: &PluginId) {
+        let icon = self.plugin(plugin).and_then(plugin_icon).map(str::to_owned);
+        let name = self.plugin_name(plugin);
+        ui.horizontal_centered(|ui| {
+            if let Some(path) = icon {
+                let img = self.media.path(&path);
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
+                crate::tree::paint_image(ui.painter(), r, &img, "", bathys_proto::ui::ImageFit::Contain);
+            }
+            widgets::label(ui, &name, theme::strong(), color::TEXT);
+            widgets::label(ui, "  Bathysphere plugin", theme::body(), color::MUTED);
+        });
+    }
+
+    /// A route page: the plugin's `route` surface, full screen under the bar; B goes back.
+    fn route_screen(&mut self, ui: &mut Ui, plugin: &PluginId, id: &str) {
+        match self.plugin(plugin) {
+            Some(p) if p.enabled && p.contributes.routes.iter().any(|r| r.id == id) => {
+                let sid =
+                    SurfaceId { plugin: plugin.clone(), surface: SurfaceKind::Route, id: id.to_owned(), appid: None };
+                self.draw_surface(ui, &sid);
+            }
+            _ => muted(ui, "This page is no longer available."),
+        }
     }
 
     /// Draw a plugin surface instance (opening it if needed).

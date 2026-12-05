@@ -53,12 +53,26 @@ pub enum ShimRequest {
         /// New launch options for `launchOptions.set`.
         text: Option<String>,
     },
+    /// `shim.register {id, handle, method, args}` (Phase D, §7.2: a plugin registration).
+    Register {
+        /// The registration's handle.
+        handle: u64,
+        /// The `Register*` method.
+        method: String,
+        /// Its arguments before the callback.
+        args: Vec<Value>,
+    },
+    /// `shim.unregister {id, handle}` (Phase D, §7.2).
+    Unregister {
+        /// The registration's handle.
+        handle: u64,
+    },
 }
 
 impl ShimRequest {
     /// The host push carrying this request with id `id`.
     pub fn to_push(&self, id: u64) -> Push {
-        use bathys_proto::shim::{push_names, ShimCall, ShimInternal, ShimStore};
+        use bathys_proto::shim::{push_names, ShimCall, ShimInternal, ShimRegister, ShimStore, ShimUnregister};
         match self {
             ShimRequest::Call { method, args } => {
                 Push::new(push_names::SHIM_CALL, &ShimCall { id, method: method.clone(), args: args.clone() })
@@ -68,6 +82,13 @@ impl ShimRequest {
             }
             ShimRequest::Internal { op, appid, text } => {
                 Push::new(push_names::SHIM_INTERNAL, &ShimInternal { id, op: *op, appid: *appid, text: text.clone() })
+            }
+            ShimRequest::Register { handle, method, args } => Push::new(
+                push_names::SHIM_REGISTER,
+                &ShimRegister { id, handle: *handle, method: method.clone(), args: args.clone() },
+            ),
+            ShimRequest::Unregister { handle } => {
+                Push::new(push_names::SHIM_UNREGISTER, &ShimUnregister { id, handle: *handle })
             }
         }
     }
@@ -99,7 +120,8 @@ pub trait ShimLink: Send + Sync {
 type Responder = Box<dyn Fn(&ShimRequest) -> RpcResult<Value> + Send + Sync>;
 
 /// An in-memory link (tests): connected or not, a contract report, launch options per app, and
-/// an optional responder for `steam.call` / `steam.store.get`. It records every request and
+/// an optional responder for `steam.call` / `steam.store.get`. It registers every registration (the
+/// test delivers callbacks with [`super::SteamService::steam_callback`]). It records every request and
 /// push.
 pub struct FakeShimLink {
     /// Connected (said `hello`).
@@ -152,7 +174,7 @@ impl FakeShimLink {
         Arc::new(l)
     }
 
-    /// Answer `steam.call` / `steam.store.get` with `f`.
+    /// Answer `steam.call`, `steam.store.get` and `shim.register` with `f` (without one, a registration succeeds).
     pub fn respond(&self, f: impl Fn(&ShimRequest) -> RpcResult<Value> + Send + Sync + 'static) {
         *lock(&self.responder) = Some(Box::new(f));
     }
@@ -190,9 +212,11 @@ impl ShimLink for FakeShimLink {
                 }
                 Ok(Value::Object(Default::default()))
             }
-            other => match &*lock(&self.responder) {
-                Some(f) => f(other),
-                None => Err(rpc_err(ErrorCode::Etimedout, "the fake shim does not answer")),
+            ShimRequest::Unregister { .. } => Ok(Value::Object(Default::default())),
+            other => match (&*lock(&self.responder), other) {
+                (Some(f), _) => f(other),
+                (None, ShimRequest::Register { .. }) => Ok(Value::Object(Default::default())),
+                (None, _) => Err(rpc_err(ErrorCode::Etimedout, "the fake shim does not answer")),
             },
         }
     }

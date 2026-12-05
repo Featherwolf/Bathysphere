@@ -5,7 +5,7 @@
   "title": "Bathysphere plugin-callable allowlist (bathysphere.plugin-callable/1)",
   "description": "crates/bathys-steam/plugin-callable.json, SPEC.md \u00a77.2.",
   "x-rust-only": [
-    "never-listed namespaces, methods and prefixes (bathys_proto::callable::method_never); contract membership with a known arity; shortcut data needs steam.shortcuts.read"
+    "never-listed namespaces, methods and prefixes (bathys_proto::callable::method_never); each kind's name rule, a store member a read, `args` for a write or registration only, one value rule per argument; contract membership with a known arity that `args` covers; shortcut data needs steam.shortcuts.read"
   ],
   "type": "object",
   "properties": {
@@ -17,7 +17,7 @@
       "propertyNames": {
         "allOf": [
           {
-            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,127}\\.(?:Get|Is|Has|BIs|BHas|BCan)[A-Z][A-Za-z0-9_]*$"
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,127}\\.[A-Za-z][A-Za-z0-9_]{0,127}$"
           },
           {
             "not": {
@@ -75,13 +75,84 @@
               "system.profiles",
               "fs.system.read"
             ]
+          },
+          "kind": {
+            "enum": [
+              "read",
+              "write",
+              "register"
+            ]
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "integer",
+                    "number",
+                    "string",
+                    "boolean",
+                    "appid"
+                  ]
+                },
+                "enum": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "integer",
+                      "number",
+                      "string",
+                      "boolean"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
+                },
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "pattern": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "allOf": [
+                    {
+                      "pattern": "^\\^"
+                    },
+                    {
+                      "pattern": "\\$$"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "type"
+              ]
+            }
           }
         },
         "additionalProperties": false,
         "required": [
           "reason",
           "since",
-          "permission"
+          "permission",
+          "kind",
+          "plugins"
         ]
       }
     },
@@ -167,13 +238,84 @@
                 "system.profiles",
                 "fs.system.read"
               ]
+            },
+            "kind": {
+              "enum": [
+                "read",
+                "write",
+                "register"
+              ]
+            },
+            "plugins": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "integer",
+                      "number",
+                      "string",
+                      "boolean",
+                      "appid"
+                    ]
+                  },
+                  "enum": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "integer",
+                        "number",
+                        "string",
+                        "boolean"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "allOf": [
+                      {
+                        "pattern": "^\\^"
+                      },
+                      {
+                        "pattern": "\\$$"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "type"
+                ]
+              }
             }
           },
           "additionalProperties": false,
           "required": [
             "reason",
             "since",
-            "permission"
+            "permission",
+            "kind",
+            "plugins"
           ]
         }
       }

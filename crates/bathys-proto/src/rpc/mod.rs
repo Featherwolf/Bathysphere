@@ -32,7 +32,7 @@ use crate::ui::HandlerId;
 
 pub use codec::{decode_line, encode_line, json_nesting_depth, CodecError, LineReader, LineSplitter, MAX_JSON_DEPTH, MAX_LINE_BYTES};
 
-crate::strict::object_only!(RpcError, FocusCtx, AppCtx);
+crate::strict::object_only!(RpcError, FocusCtx, AppCtx, RouteCtx);
 
 /// Largest message id (and `inst`): 2^53 − 1.
 pub const MAX_MESSAGE_ID: u64 = MAX_SAFE_INTEGER;
@@ -407,6 +407,8 @@ pub const MEMORY_LIMIT_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=4096;
 pub const RUNTIME_RESERVED_MB: u32 = 8;
 /// The accepted `init.utcOffsetMin` range (Phase D, §5.6): UTC−12:00 to UTC+14:00.
 pub const UTC_OFFSET_MIN_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
+/// `init.utcOffsets` has at most this many entries.
+pub const MAX_UTC_OFFSETS: usize = 32;
 
 /// The `init` message: first line the host writes (§5.2).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -434,6 +436,12 @@ pub struct InitMsg {
     /// runtime's local `Date` methods (the sandbox has no time zone); absent means UTC.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utc_offset_min: Option<i32>,
+    /// The device's UTC offsets around `init` (Phase D), so local times stay right across a change of the offset
+    /// (daylight saving time): `[from, min]`, the offset in minutes from Unix ms `from` until the next entry's, oldest
+    /// first, at most [`MAX_UTC_OFFSETS`]; the first also covers earlier times. hostd lists a year before `init` and
+    /// every change up to a year after it, and leaves it out when the offset does not change in that time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utc_offsets: Option<Vec<(i64, i32)>>,
 }
 
 impl InitMsg {
@@ -480,6 +488,14 @@ pub enum HostToRuntime {
         /// At most 768 KiB of the JSON text.
         data: String,
     },
+    /// `{"t":"zone","utcOffsetMin":-300,"utcOffsets":[…]}` (Phase D): the device's time zone or its offsets changed
+    /// while the run goes on; `init`'s two fields from now on.
+    Zone {
+        /// As `init.utcOffsetMin`.
+        utc_offset_min: i32,
+        /// As `init.utcOffsets` (left out when the offset does not change around now).
+        utc_offsets: Option<Vec<(i64, i32)>>,
+    },
 }
 
 impl HostToRuntime {
@@ -494,6 +510,7 @@ impl HostToRuntime {
             settings,
             memory_limit_mb: None,
             utc_offset_min: None,
+            utc_offsets: None,
         }))
     }
 
@@ -545,6 +562,13 @@ impl HostToRuntime {
                 m.insert("id".into(), (*id).into());
                 m.insert("data".into(), Value::String(data.clone()));
             }
+            HostToRuntime::Zone { utc_offset_min, utc_offsets } => {
+                t(&mut m, "zone");
+                m.insert("utcOffsetMin".into(), (*utc_offset_min).into());
+                if let Some(o) = utc_offsets {
+                    m.insert("utcOffsets".into(), serde_json::json!(o));
+                }
+            }
         }
         m
     }
@@ -553,7 +577,18 @@ impl HostToRuntime {
         let (e, kind) = Env::new(v, "t")?;
         Ok(match kind {
             "init" => {
-                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "memoryLimitMb", "utcOffsetMin"])?;
+                e.only(&[
+                    "t",
+                    "manifest",
+                    "api",
+                    "locale",
+                    "steamLanguage",
+                    "layers",
+                    "settings",
+                    "memoryLimitMb",
+                    "utcOffsetMin",
+                    "utcOffsets",
+                ])?;
                 let manifest: Manifest = e.typed("manifest")?;
                 let locale = e.string("locale")?;
                 if !is_bcp47(&locale) {
@@ -581,13 +616,7 @@ impl HostToRuntime {
                         }
                     },
                 };
-                let utc_offset_min = match v.get("utcOffsetMin") {
-                    None => None,
-                    Some(n) => match n.as_i64().and_then(|n| i32::try_from(n).ok()) {
-                        Some(m) if UTC_OFFSET_MIN_RANGE.contains(&m) => Some(m),
-                        _ => return Err("`init` message: `utcOffsetMin` must be an integer from -720 to 840".into()),
-                    },
-                };
+                let (utc_offset_min, utc_offsets) = utc_offsets(v, "init")?;
                 HostToRuntime::Init(Box::new(InitMsg {
                     manifest,
                     api: e.string("api")?,
@@ -597,6 +626,7 @@ impl HostToRuntime {
                     settings,
                     memory_limit_mb,
                     utc_offset_min,
+                    utc_offsets,
                 }))
             }
             "result" => {
@@ -619,9 +649,43 @@ impl HostToRuntime {
                 let (id, data) = e.part()?;
                 HostToRuntime::Part { id, data }
             }
+            "zone" => {
+                e.only(&["t", "utcOffsetMin", "utcOffsets"])?;
+                let (Some(utc_offset_min), utc_offsets) = utc_offsets(v, "zone")? else {
+                    return Err("`zone` message: `utcOffsetMin` is required".into());
+                };
+                HostToRuntime::Zone { utc_offset_min, utc_offsets }
+            }
             other => return Err(format!("unknown message type `{other}`")),
         })
     }
+}
+
+type UtcOffsets = (Option<i32>, Option<Vec<(i64, i32)>>);
+
+/// `utcOffsetMin` and `utcOffsets` of an `init` or `zone` message (§5.2), each left out or in its range.
+fn utc_offsets(v: &Map<String, Value>, msg: &str) -> Result<UtcOffsets, String> {
+    let min = match v.get("utcOffsetMin") {
+        None => None,
+        Some(n) => match n.as_i64().and_then(|n| i32::try_from(n).ok()) {
+            Some(m) if UTC_OFFSET_MIN_RANGE.contains(&m) => Some(m),
+            _ => return Err(format!("`{msg}` message: `utcOffsetMin` must be an integer from -720 to 840")),
+        },
+    };
+    let offsets = match v.get("utcOffsets").map(|o| serde_json::from_value::<Vec<(i64, i32)>>(o.clone())) {
+        None => None,
+        Some(Ok(o))
+            if (1..=MAX_UTC_OFFSETS).contains(&o.len())
+                && o.iter().all(|(_, m)| UTC_OFFSET_MIN_RANGE.contains(m))
+                && o.windows(2).all(|w| w[0].0 < w[1].0) =>
+        {
+            Some(o)
+        }
+        Some(_) => {
+            return Err(format!("`{msg}` message: `utcOffsets` must be 1 to 32 `[from, min]` pairs, `from` rising, `min` from -720 to 840"))
+        }
+    };
+    Ok((min, offsets))
 }
 
 /// Write an envelope with its keys in the order of the §5.2 examples (`t` first), so lines read
@@ -640,6 +704,7 @@ fn serialize_envelope<S: Serializer>(m: Map<String, Value>, s: S) -> Result<S::O
         "settings",
         "memoryLimitMb",
         "utcOffsetMin",
+        "utcOffsets",
         "ok",
         "v",
         "e",
@@ -944,13 +1009,28 @@ pub struct AppCtx {
     pub installed: bool,
 }
 
-/// The `ctx` of a `render`: [`AppCtx`] for game-page sections, [`FocusCtx`] otherwise.
+/// `ctx` of a route (§5.2, Phase D): the focus ctx and `params`, the values the `ui.navigate` path that opened it gave
+/// the `:name` segments of the route's path (`{}` when there are none).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct RouteCtx {
+    /// The focused app, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub appid: Option<AppId>,
+    /// The path's parameters by name.
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
+/// The `ctx` of a `render`: [`AppCtx`] for game-page sections, [`RouteCtx`] for routes, [`FocusCtx`] otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderCtx {
     /// Game-page section.
     App(AppCtx),
     /// Panel or Quick Access tab.
     Focus(FocusCtx),
+    /// Route (Phase D).
+    Route(RouteCtx),
 }
 
 impl Serialize for RenderCtx {
@@ -958,6 +1038,7 @@ impl Serialize for RenderCtx {
         match self {
             RenderCtx::App(c) => c.serialize(s),
             RenderCtx::Focus(c) => c.serialize(s),
+            RenderCtx::Route(c) => c.serialize(s),
         }
     }
 }
@@ -995,10 +1076,11 @@ impl<'de> Deserialize<'de> for RenderParams {
             ctx: Value,
         }
         let r = Raw::deserialize(d)?;
-        let ctx = if r.surface.has_app_ctx() {
-            RenderCtx::App(serde_json::from_value(r.ctx).map_err(serde::de::Error::custom)?)
-        } else {
-            RenderCtx::Focus(serde_json::from_value(r.ctx).map_err(serde::de::Error::custom)?)
+        let e = serde::de::Error::custom;
+        let ctx = match r.surface {
+            SurfaceKind::GamePageSection => RenderCtx::App(serde_json::from_value(r.ctx).map_err(e)?),
+            SurfaceKind::Route => RenderCtx::Route(serde_json::from_value(r.ctx).map_err(e)?),
+            _ => RenderCtx::Focus(serde_json::from_value(r.ctx).map_err(e)?),
         };
         Ok(RenderParams { surface: r.surface, id: r.id, inst: r.inst, ctx })
     }

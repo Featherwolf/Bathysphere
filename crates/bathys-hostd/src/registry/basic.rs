@@ -144,7 +144,6 @@ impl RegistryCore {
 
     pub(super) fn runnable(&self, id: &PluginId) -> RpcResult<Arc<PluginCtx>> {
         let rec = self.installed(id)?;
-        crate::consent::refuse_phase_d(&rec.ctx.manifest)?;
         if self.ctx.safe_mode().on() {
             return Err(rpc_err(
                 ErrorCode::Eperm,

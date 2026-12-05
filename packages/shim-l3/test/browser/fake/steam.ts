@@ -294,6 +294,21 @@ const modules: Record<string, Factory> = {
     }
     d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu });
   },
+  // react-router's context and Steam's top-level route switch: the page of the first route
+  // matching the location in a container element, nothing for a path it does not know
+  "50001": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const RouterContext = R.createContext<{ location: { pathname: string } }>({ location: { pathname: "/" } });
+    function TopLevelSwitch(props: { children: React.ReactElement<{ path: string; noTransitionZoom?: boolean; children: React.ReactNode }>[] }): React.ReactElement {
+      const location = R.useContext(RouterContext).location;
+      const hit = props.children.find((c) => location.pathname.startsWith(c.props.path));
+      const reduce = "accessibility_reduce_motion";
+      const childrenClasses = { base: hit?.props.noTransitionZoom ? "NoTransitionZoom" : "TopLevelTransition", reduce };
+      const page = hit ? { navKey: hit.props.path, computedMatch: { path: hit.props.path }, childrenClasses } : null;
+      return R.createElement("div", { className: "TopLevelTransitionSwitch" }, page ? R.createElement("div", { key: page.navKey, className: page.childrenClasses.base }, hit!.props.children) : null);
+    }
+    d(exports, { A4: () => TopLevelSwitch, router: () => RouterContext });
+  },
 };
 
 // a webpack 5 runtime: __webpack_require__ with .m and .c, and the JSONP chunk array
@@ -332,6 +347,38 @@ interface AppState {
   noAnchorProp: boolean;
   coverSlot: boolean;
 }
+// react-router's history under Steam's basename /routes; B on a node that leaves it unused goes
+// back, as the root of Steam's focus tree does
+const routeListeners = new Set<() => void>();
+const hist = {
+  location: { pathname: location.pathname.replace(/^\/routes/, "") || "/" },
+  depth: 0,
+  push(p: string): void {
+    history.pushState({}, "", `/routes${p}`);
+    hist.depth++;
+    moved();
+  },
+  goBack(): void {
+    hist.depth--;
+    history.back();
+  },
+  listen(f: () => void): () => void {
+    routeListeners.add(f);
+    return () => routeListeners.delete(f);
+  },
+};
+function moved(): void {
+  state.path = location.pathname;
+  hist.location = { pathname: location.pathname.replace(/^\/routes/, "") || "/" };
+  for (const f of routeListeners) f();
+  rerender();
+}
+addEventListener("popstate", moved);
+document.addEventListener("vgp_oncancel", (e) => {
+  if (hist.depth <= 0) return;
+  e.preventDefault();
+  hist.goBack();
+});
 const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false };
 let rerender: () => void = () => undefined;
 
@@ -342,16 +389,24 @@ function App(): React.ReactElement {
   const AppOverview = req("40001")["page"] as React.FC<Record<string, unknown>>;
   const BrowserView = req("30001")["Gt"] as React.FC<Record<string, unknown>>;
   const Menu = req("40002")["menu"] as React.ComponentClass<Record<string, unknown>>;
+  const { A4: Switch, router: Router } = req("50001") as { A4: React.FC<Record<string, unknown>>; router: React.Context<unknown> };
   const m = /\/library\/app\/(\d+)/.exec(state.path);
   const appid = m ? Number(m[1]) : null;
-  const main =
-    appid !== null
-      ? React.createElement(
-          "div",
-          { className: "page-scroll", key: `page:${state.gen}` },
-          React.createElement(AppOverview, { overview: { appid: state.overviewAppid ?? appid }, anchorMode: state.anchorMode, noAnchorProp: state.noAnchorProp }),
-        )
-      : React.createElement(F, { "flow-children": "column", className: "home", "data-label": "home" }, React.createElement(F, { focusable: true, "data-label": "home-item" }, "Home"));
+  const gamePage = React.createElement(
+    "div",
+    { className: "page-scroll", key: `page:${state.gen}` },
+    React.createElement(AppOverview, { overview: { appid: state.overviewAppid ?? appid }, anchorMode: state.anchorMode, noAnchorProp: state.noAnchorProp }),
+  );
+  const home = React.createElement(F, { "flow-children": "column", className: "home", "data-label": "home" }, React.createElement(F, { focusable: true, "data-label": "home-item" }, "Home"));
+  const main = React.createElement(
+    F,
+    { "flow-children": "column", className: "AppDetailsMain", "data-label": "main" },
+    React.createElement(
+      Router.Provider,
+      { value: { history: hist, location: hist.location } },
+      React.createElement(Switch, null, React.createElement("route", { path: "/library/app/" }, gamePage), React.createElement("route", { path: "/library", noTransitionZoom: true }, home)),
+    ),
+  );
   return React.createElement(
     "div",
     { className: "GamepadMode BasicUI fake-steam" },
@@ -365,8 +420,8 @@ function App(): React.ReactElement {
 const fake = {
   navigate(path: string): void {
     history.pushState({}, "", path);
-    state.path = path;
-    rerender();
+    hist.depth++;
+    moved();
   },
   rebuild(): void {
     state.gen++;
@@ -380,6 +435,9 @@ const fake = {
     state.qamVisible = visible;
     if (tab) state.qamTab = tab;
     rerender();
+  },
+  qamShown(): boolean {
+    return state.qamVisible;
   },
   press(p: Press): boolean {
     return tree.press(p).consumed;
@@ -416,6 +474,20 @@ const fake = {
 };
 W["__fake"] = fake;
 W["__fakeReq"] = req;
+
+// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu)
+class SteamUIStore {
+  closes = 0;
+  CloseSideMenus(): void {
+    this.closes++;
+    fake.qam(false);
+  }
+  OpenPowerMenu(): void {}
+  BWindowInstanceSupportsKeyboard(): boolean {
+    return true;
+  }
+}
+W["SteamUIStore"] = new SteamUIStore();
 
 const root = ReactDOMClient.createRoot(document.getElementById("root")!);
 root.render(React.createElement(App));

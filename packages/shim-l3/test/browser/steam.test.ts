@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_KEY } from "./fakepage";
+import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_ENTRY, QAM_KEY } from "./fakepage";
 import { Hostd } from "./hostd";
 import { packWithout, shippedPack, testPack } from "./packs";
 
@@ -58,7 +58,7 @@ test("the resolver resolves the pack on the webpack registry and every point rep
   await start();
   const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
   assert.equal(res["ok"], true, JSON.stringify(res));
-  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media"]) {
+  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media", "route"]) {
     const h = await host.until(() => host.lastHealth(p), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
   }
@@ -288,30 +288,51 @@ test("more than 3 failed reattaches in 30 s pause the point", async () => {
   assert.match(String(h["reason"]), /more than 3 failed reattaches in 30 s/);
 });
 
-test("Quick Access tab: the wrapper adds the tab, opens it when selected, closes it when hidden", async () => {
+test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B goes back, hiding or another tab closes it", async () => {
   await freshPage();
   await start();
+  const timer = { plugin: "io.github.bob.timer", pluginName: "Timer", point: "quickAccessTab", id: "main", title: "Timer" };
+  await host.push("l3.mounts", { points: [...MOUNTS.points, timer] });
   await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  const opens = (): number => host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length;
+  const closes = (): number => host.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length;
   await host.fake("qam(true)");
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), "our tab in the tab list");
-  assert.equal(host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length, 0, "not open while another tab is selected");
+  // one tab for both plugins, with the host's title and icon
+  assert.deepEqual(
+    await host.value<string[]>(`[...document.querySelectorAll(".qam-tab")].map((t) => t.dataset.label + "=" + t.textContent + (t.querySelector("svg") ? "+icon" : ""))`),
+    ["qamtab:notifications=Notifications", "qamtab:settings=Quick Settings", `qamtab:${QAM_KEY}=Bathysphere+icon`],
+  );
   await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
-  const open = await host.until(() => host.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "surface.open");
-  assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
-  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the tab's tree");
-  // focus into the panel from the tab list
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  assert.deepEqual(await host.value<string[]>(`[...document.querySelectorAll(".bathysphere-l3-qam-entry")].map((e) => e.textContent)`), ["Notes", "Timer"]);
+  assert.equal(opens(), 0, "no panel is open while the list shows");
+  // from the tab list, Steam's nav reaches the list; A on Notes opens its panel and moves focus into it
   assert.equal(await host.fake(`focusLabel(${JSON.stringify(`qamtab:${QAM_KEY}`)})`), true);
   await host.fake(`press("RIGHT")`);
-  assert.equal(await host.value<boolean>(`!!document.activeElement.closest(".qam-panel")`), true, `log: ${(await host.fake<string[]>("log()")).join(" | ")}`);
+  assert.equal(await host.fake("focused()"), QAM_ENTRY, `log: ${(await host.fake<string[]>("log()")).join(" | ")}`);
+  await host.fake(`press("A")`);
+  const open = await host.until(() => host.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "surface.open");
+  assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
+  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the panel's tree");
+  assert.equal(await host.value<string>(`document.querySelector(".bathysphere-l3-qam-title").textContent`), "Notes");
+  await host.until(() => host.value<boolean>(`!!document.activeElement?.closest(".bathysphere-l3-qam-slot")`), "focus in the panel");
   await page.screenshot({ path: join(SHOTS, "qam.png") });
-  // another tab: closed
+  // B, which the plugin's tree leaves unused, goes back to the list and to Notes there
+  assert.equal(await host.fake(`press("B")`), true);
+  await host.until(() => closes() === 1, "surface.close on B");
+  await host.until(async () => (await host.fake("focused()")) === QAM_ENTRY, "focus back on Notes");
+  assert.equal(await host.fake("qamShown()"), true, "B went back to the list, the menu stays");
+  // chosen again; another tab closes it, the tab shown again opens it again, hiding the menu closes it
+  await host.fake(`press("A")`);
+  await host.until(() => opens() === 2, "opened again");
   await host.fake(`qam(true, "notifications")`);
-  await host.until(() => host.ops("surface.close").find((m) => m.p["surface"] === "quickAccessTab"), "surface.close on tab change");
-  // shown again, then the menu hides: closed again
+  await host.until(() => closes() === 2, "surface.close on tab change");
   await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
-  await host.until(() => host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length === 2, "reopened");
+  await host.until(() => opens() === 3, "reopened with the tab");
   await host.fake("qam(false)");
-  await host.until(() => host.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length === 2, "closed on hide");
+  await host.until(() => closes() === 3, "closed on hide");
+  assert.deepEqual(pageErrors, []);
 });
 
 test("Quick Access tab: teardown (the shim is re-injected) restores Steam's renderer", async () => {

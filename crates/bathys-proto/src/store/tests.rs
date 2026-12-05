@@ -314,7 +314,9 @@ fn phase_d_fields_are_in_the_metadata_and_must_match() {
         "manifestVersion": 1, "id": "io.github.alice.notes", "name": "Notes", "version": "1.2.0", "description": "d", "api": "^1.2",
         "backend": "main.py", "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
         "actions": [{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
-        "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"}
+        "upstream": {"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"},
+        "permissions": ["steam.shim"], "steamWrites": [{"method": "Apps.SetAppResolutionOverride"}],
+        "contributes": {"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}]}
     }))
     .unwrap();
     let t = TargetCustom::from_manifest(&m, "a".repeat(40), review(), Rollout { percent: 100, since: "2026-11-02".into() });
@@ -331,6 +333,7 @@ fn phase_d_fields_are_in_the_metadata_and_must_match() {
     assert_eq!(serde_json::from_value::<TargetCustom>(v).unwrap(), t);
     let cv = t.to_catalog_version();
     assert_eq!((cv.backend, &cv.programs, &cv.actions, &cv.upstream), (true, &m.programs, &m.actions, &m.upstream));
+    assert_eq!((&cv.steam_writes, &cv.routes), (&m.steam_writes, &m.contributes.routes));
     let mut reordered = m.clone();
     reordered.programs.reverse();
     assert!(t.verify_manifest(&reordered).is_ok(), "program order does not matter");
@@ -343,7 +346,12 @@ fn phase_d_fields_are_in_the_metadata_and_must_match() {
     other_action.actions[0].params.insert("unit".into(), json!("sshd.service"));
     let mut no_upstream = m.clone();
     no_upstream.upstream = None;
-    for (other, field) in [(no_backend, "backend"), (more_programs, "programs"), (other_action, "actions"), (no_upstream, "upstream")] {
+    let mut background = m.clone();
+    background.steam_writes[0].background = true;
+    let mut other_route = m.clone();
+    other_route.contributes.routes[0].path = "/notes".into();
+    let pairs = [(no_backend, "backend"), (more_programs, "programs"), (other_action, "actions"), (no_upstream, "upstream")];
+    for (other, field) in pairs.into_iter().chain([(background, "steamWrites"), (other_route, "routes")]) {
         assert_eq!(t.verify_manifest(&other), Err(StoreError::Mismatch { field }));
     }
 }

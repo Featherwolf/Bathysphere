@@ -122,7 +122,7 @@ VALID_MANIFESTS = {
     "authors-surnames-and-scripts": m(authors=["Carlos Valverde", "Naveen Valvekar", "\u0418\u0432\u0430\u043d Petrov"]),
     "phase-d": m(api="^1.2", backend="main.py", programs=["/usr/bin/ffprobe", "bin/hrir-convert"],
                  actions=[{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
-                 permissions=["steam.shim"], steamWrites=[{"method": "Apps.SetAppHidden", "background": True}],
+                 permissions=["steam.shim"], steamWrites=[{"method": "Apps.SetAppResolutionOverride", "background": True}],
                  upstream={"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"},
                  contributes={"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}]}),
 }

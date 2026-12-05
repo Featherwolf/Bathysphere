@@ -513,6 +513,8 @@
       return v;
     }
 
+    // The device's UTC offsets: init's, then each `zone` line's (§5.2).
+    let zone = { utcOffsetMin: boot.utcOffsetMin, utcOffsets: deepFreeze(boot.utcOffsets) };
     const bridge = {
       version: 1,
       api: boot.api,
@@ -523,6 +525,12 @@
       onInvoke,
       pushTree,
       log,
+      get utcOffsetMin() {
+        return zone.utcOffsetMin;
+      },
+      get utcOffsets() {
+        return zone.utcOffsets;
+      },
     };
     if (boot.steamLanguage !== undefined) bridge.steamLanguage = boot.steamLanguage;
     ObjectFreeze(bridge);
@@ -1232,6 +1240,10 @@
           return;
         }
         apply(promiseThen, apply(promiseResolve, PromiseCtor, [r]), [(v) => replyValue(id, v), (e) => replyFromError(id, e)]);
+      },
+      /** `zone`: the device's time zone changed. */
+      zone(utcOffsetMin, utcOffsets) {
+        zone = { utcOffsetMin, utcOffsets: deepFreeze(utcOffsets) };
       },
       /** `timer`: run the callback; intervals re-arm after it. */
       timer(id) {
