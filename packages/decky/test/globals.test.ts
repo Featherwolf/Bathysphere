@@ -73,6 +73,18 @@ test("fetch is net.fetch; SteamClient is steam.call; Intl, Audio and XMLHttpRequ
   assert.throws(() => new g.XMLHttpRequest(), enotsup);
 });
 
+test("window.open: a web page opens through ui.openUrl, anything else (a steam:// URL) through ui.navigate", async () => {
+  host.answers["ui.openUrl"] = () => ({});
+  host.answers["ui.navigate"] = () => ({});
+  assert.equal(g.window.open("https://www.protondb.com/app/570", "_blank"), undefined);
+  g.window.open("steam://store/570", "_blank");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.deepEqual(host.calls, [
+    { method: "ui.openUrl", params: { url: "https://www.protondb.com/app/570" } },
+    { method: "ui.navigate", params: { path: "steam://store/570" } },
+  ]);
+});
+
 test("Date keeps the device's time zone (init.utcOffsets): east, west, on the half hour and across a change", () => {
   const at = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T12:30Z, a Saturday
   const fields = (d: Date) => [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getTimezoneOffset()];

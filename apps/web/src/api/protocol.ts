@@ -385,5 +385,6 @@ export const PUSHES = [
   "doctor.progress",
   "hardware.changed",
   "consent.resolved",
+  "route.open",
 ] as const;
 export type PushName = (typeof PUSHES)[number];
