@@ -147,7 +147,11 @@ Done:
   Bathysphere Quick Access tab, Steam's side menus closing, `Navigation.NavigateBack` and
   `CloseSideMenus`, and the anchor packs verified on the newest beta (#29).
 
-In progress: nothing. The next step is the first one under Next.
+In progress: D1, the first downloadable version, on branch `d1-first-release`. EnhancedGV 0.21.1
+(991d225) is built as a fork under hostd and what fails is fixed in the platform; the fork lives in
+a private repository the owner creates (Featherwolf/EnhancedGV-Bathysphere). A release workflow the
+owner starts builds the release in CI as a draft pre-release, with the fork's package. A device
+checklist, Bazzite first, covers what only a device can test.
 
 Next, in the order the owner agreed:
 - Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
