@@ -3,9 +3,10 @@
 //!
 //! `steam.call` and `steam.store.get` accept only entries of `crates/bathys-steam/plugin-callable.json`
 //! (schema `bathysphere.plugin-callable/1`). [`PluginCallable::parse`] decodes the file strictly and
-//! refuses an entry that breaks a rule this crate can check on its own (the read-only name rule, the
-//! never-list, the permission); [`PluginCallable::check_against`] adds the contract rules (every
-//! method in the contract with a known arity, every store a §7 store). [`check_call`] and
+//! refuses an entry that breaks a rule this crate can check on its own (the name rule of its `kind`,
+//! the never-list, the permission, the `plugins` it unblocks, a write's or registration's `args`
+//! rules); [`PluginCallable::check_against`] adds the contract rules (every method in the contract
+//! with a known arity that its `args` rules cover, every store a §7 store). [`check_call`] and
 //! [`check_store_get`] are hostd's per-call checks; [`scrub_result`] is its second look at what the
 //! shim serialised.
 //!
@@ -13,7 +14,8 @@
 //! §3.3 permission gates beyond its entry's permission" is the maintainer's review. What can be
 //! checked by name is: [`NEVER_NAMESPACES`], [`NEVER_WRITES_IN`], [`NEVER_METHODS`],
 //! [`NEVER_METHOD_PREFIXES`], the System power/format/reboot words, OS-branch methods, launch-option
-//! methods, shortcut data without `steam.shortcuts.read`, and [`NEVER_WORDS`].
+//! methods, shortcut data without `steam.shortcuts.read`, [`NEVER_WORDS`], and (Phase D) registrations
+//! that report input ([`NEVER_REGISTER_WORDS`]).
 
 use std::collections::BTreeMap;
 
@@ -87,9 +89,12 @@ pub const NEVER_WORDS: [&str; 15] = [
 /// Whole namespaces that are never callable.
 pub const NEVER_NAMESPACES: [&str; 5] = ["Console", "Auth", "Messaging", "WebChat", "Parental"];
 
-/// Namespaces whose writes are never callable (the read-only rule refuses writes everywhere; these
-/// are listed so that the never-list stays explicit).
+/// Namespaces whose writes are never callable (their reads and registrations may be).
 pub const NEVER_WRITES_IN: [&str; 6] = ["User", "Updates", "FamilySharing", "InstallFolder", "Downloads", "Settings"];
+
+/// A registration whose name contains one of these, ASCII case-insensitively, or that is in the
+/// `Input` namespace, reports input, keyboard or text entry and is never callable (Phase D).
+pub const NEVER_REGISTER_WORDS: [&str; 5] = ["Input", "Keyboard", "Mouse", "Touch", "Text"];
 
 /// Methods that are never callable.
 pub const NEVER_METHODS: [&str; 9] = [
@@ -116,7 +121,8 @@ pub const OS_BRANCH_WORD: &str = "OSBranch";
 /// Path segments that are refused with `EINVAL`.
 pub const FORBIDDEN_SEGMENTS: [&str; 3] = ["__proto__", "prototype", "constructor"];
 
-/// The §7.2 host-internal methods: the shim uses them for hostd; plugins cannot name them.
+/// The §7.2 host-internal methods: the shim uses them for hostd; plugins cannot name them unless a
+/// reviewed entry lists one too (Phase D: a registration the shim then shares).
 /// `packages/shim/src/host-internal.json` lists the same names (a test compares them).
 pub const HOST_INTERNAL_METHODS: [&str; 5] = [
     "Apps.SetAppLaunchOptions",
@@ -191,6 +197,36 @@ pub fn is_read_only_name(method: &str) -> bool {
     READ_PREFIXES.iter().any(|p| m.strip_prefix(p).is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_uppercase)))
 }
 
+/// Is `method` (`Namespace.Method`) a registration by the §7.2 name rule (`Register*`)?
+pub fn is_register_name(method: &str) -> bool {
+    method.split_once('.').is_some_and(|(_, m)| m.starts_with("Register"))
+}
+
+/// What an entry's method does (§7.2): its name rule, and what `steam.call` of it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Returns data (`^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`); every store member is one.
+    Read,
+    /// Changes something in Steam (any other name); runs only as the manifest's `steamWrites` allow.
+    Write,
+    /// `Register*`: Steam calls back, and the shim sends each callback as `steam.callback`.
+    Register,
+}
+
+impl Kind {
+    /// The kind `method`'s name says it is.
+    pub fn of(method: &str) -> Kind {
+        if is_read_only_name(method) {
+            Kind::Read
+        } else if is_register_name(method) {
+            Kind::Register
+        } else {
+            Kind::Write
+        }
+    }
+}
+
 /// Why a method or store member is on the never-list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NeverReason {
@@ -213,8 +249,10 @@ pub enum NeverReason {
     Word(&'static str),
     /// `securitystore`.
     SecurityStore,
-    /// A §7.2 host-internal method or store.
+    /// A §7.2 host-internal store member.
     HostInternal,
+    /// A registration that reports input, keyboard or text entry (Phase D).
+    Input,
 }
 
 impl std::fmt::Display for NeverReason {
@@ -230,6 +268,7 @@ impl std::fmt::Display for NeverReason {
             NeverReason::Word(w) => write!(f, "names containing `{w}` are never callable"),
             NeverReason::SecurityStore => f.write_str("`securitystore` is never listed"),
             NeverReason::HostInternal => f.write_str("host-internal; plugins cannot name it"),
+            NeverReason::Input => f.write_str("registrations that report input, keyboard or text entry are never callable"),
         }
     }
 }
@@ -247,9 +286,12 @@ pub fn method_never(method: &str) -> Option<NeverReason> {
         return Some(NeverReason::Prefix(p));
     }
     if let Some(n) = NEVER_WRITES_IN.iter().find(|n| **n == ns) {
-        if !is_read_only_name(method) {
+        if Kind::of(method) == Kind::Write {
             return Some(NeverReason::WriteIn(n));
         }
+    }
+    if is_register_name(method) && (ns == "Input" || NEVER_REGISTER_WORDS.iter().any(|w| contains_ci(m, w))) {
+        return Some(NeverReason::Input);
     }
     if ns == "System" && SYSTEM_POWER_WORDS.iter().any(|w| contains_ci(m, w)) {
         return Some(NeverReason::SystemPower);
@@ -259,9 +301,6 @@ pub fn method_never(method: &str) -> Option<NeverReason> {
     }
     if contains_ci(method, "LaunchOption") {
         return Some(NeverReason::LaunchOptions);
-    }
-    if HOST_INTERNAL_METHODS.contains(&method) {
-        return Some(NeverReason::HostInternal);
     }
     never_word(method).map(NeverReason::Word)
 }
@@ -300,12 +339,115 @@ pub fn implied_permission(name: &str) -> Option<Permission> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
-    /// Why plugins need it (reviewed by a maintainer).
+    /// Why plugins need it (reviewed by a maintainer); for a write, the change in plain words, which the
+    /// consent prompt shows (§4.1 `steam.writes`).
     pub reason: String,
     /// The host version that added it (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`).
     pub since: String,
     /// The narrowest §3.3 permission whose data it returns.
     pub permission: Permission,
+    /// What it does; a store member is a `read`.
+    pub kind: Kind,
+    /// The Decky plugins (their names in Decky's plugin database) it unblocks (RULES.md rule 12).
+    pub plugins: Vec<String>,
+    /// A write's arguments, or a registration's before its callback, one rule each (absent for a read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<ArgRule>>,
+}
+
+/// The JSON type of an argument (§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArgType {
+    /// A whole number.
+    Integer,
+    /// Any finite number.
+    Number,
+    /// A string.
+    String,
+    /// `true` or `false` (needs no value rule).
+    Boolean,
+}
+
+/// One argument's rule: its type and one value rule, an `enum`, a range (`min` and `max`) or an
+/// anchored `pattern` (a §3.2 `values` pattern, matched whole); a boolean has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArgRule {
+    /// The JSON type.
+    #[serde(rename = "type")]
+    pub ty: ArgType,
+    /// The values allowed (1–64, of the type).
+    #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
+    pub one_of: Option<Vec<Value>>,
+    /// The smallest number allowed (with `max`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<serde_json::Number>,
+    /// The largest number allowed (with `min`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<serde_json::Number>,
+    /// A string's anchored regex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+}
+
+impl ArgType {
+    fn holds(self, v: &Value) -> bool {
+        match self {
+            ArgType::Integer => v.is_i64() || v.is_u64(),
+            ArgType::Number => v.is_number(),
+            ArgType::String => v.is_string(),
+            ArgType::Boolean => v.is_boolean(),
+        }
+    }
+}
+
+impl ArgRule {
+    /// What is wrong with the rule itself, if anything.
+    fn problem(&self) -> Option<String> {
+        let numeric = matches!(self.ty, ArgType::Integer | ArgType::Number);
+        let range = self.min.is_some() || self.max.is_some();
+        let rules = [self.one_of.is_some(), range, self.pattern.is_some()].iter().filter(|r| **r).count();
+        if rules != usize::from(self.ty != ArgType::Boolean) {
+            return Some("needs exactly one value rule (`enum`, `min` and `max`, or `pattern`), and a boolean none".into());
+        }
+        if let Some(e) = &self.one_of {
+            let unique = e.iter().enumerate().all(|(i, v)| !e[..i].contains(v));
+            if e.is_empty() || e.len() > 64 || !unique || !e.iter().all(|v| self.ty.holds(v)) {
+                return Some("`enum` holds 1 to 64 unique values of the type".into());
+            }
+        }
+        let bound = |x: &Option<serde_json::Number>| {
+            x.as_ref().filter(|n| self.ty.holds(&Value::Number((*n).clone()))).and_then(serde_json::Number::as_f64)
+        };
+        if range && !(numeric && bound(&self.min).zip(bound(&self.max)).is_some_and(|(lo, hi)| lo <= hi)) {
+            return Some("a range is `min` ≤ `max`, both numbers of the type".into());
+        }
+        match &self.pattern {
+            Some(_) if self.ty != ArgType::String => Some("only a string takes a `pattern`".into()),
+            Some(p) => crate::manifest::compile_values(p).err().map(|e| format!("`pattern` {e}")),
+            None => None,
+        }
+    }
+
+    /// Does `v` keep to the rule?
+    pub fn allows(&self, v: &Value) -> bool {
+        let within = |lo: &serde_json::Number, hi: &serde_json::Number| {
+            v.as_f64().is_some_and(|x| lo.as_f64().is_some_and(|lo| lo <= x) && hi.as_f64().is_some_and(|hi| x <= hi))
+        };
+        self.ty.holds(v)
+            && self.one_of.as_ref().is_none_or(|e| e.contains(v))
+            && self.min.as_ref().zip(self.max.as_ref()).is_none_or(|(lo, hi)| within(lo, hi))
+            && self.pattern.as_ref().is_none_or(|p| {
+                crate::manifest::compile_values(p).is_ok_and(|re| v.as_str().is_some_and(|s| re.is_match(s)))
+            })
+    }
+}
+
+/// A Decky plugin's name as Decky's plugin database lists it (`plugins`).
+fn is_plugin_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=64).contains(&b.len()) && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(c))
 }
 
 /// `plugin-callable.json`.
@@ -356,6 +498,22 @@ fn is_since(s: &str) -> bool {
 
 fn check_entry(at: &str, e: &Entry, name: &str, out: &mut Vec<CallableIssue>) {
     let issue = |m: String| CallableIssue { at: at.to_owned(), message: m };
+    let unique = e.plugins.iter().enumerate().all(|(i, p)| !e.plugins[..i].contains(p));
+    if e.plugins.is_empty() || e.plugins.len() > 128 || !unique || !e.plugins.iter().all(|p| is_plugin_name(p)) {
+        out.push(issue("`plugins` names 1 to 128 unique Decky plugins it unblocks".into()));
+    }
+    match (&e.args, e.kind) {
+        (Some(_), Kind::Read) => out.push(issue("a read has no `args` rules".into())),
+        (None, Kind::Write | Kind::Register) => out.push(issue("a write or registration has `args` rules".into())),
+        (Some(rules), _) => {
+            for (i, r) in rules.iter().enumerate() {
+                if let Some(m) = r.problem() {
+                    out.push(issue(format!("args[{i}]: {m}")));
+                }
+            }
+        }
+        (None, Kind::Read) => {}
+    }
     if e.reason.trim().is_empty() || e.reason.chars().count() > 500 || crate::rules::has_control(&e.reason) {
         out.push(issue("`reason` must be 1–500 chars of text".into()));
     }
@@ -403,11 +561,13 @@ impl PluginCallable {
                 out.push(CallableIssue { at: at.clone(), message: "not a `Namespace.Method` name".into() });
                 continue;
             }
-            if !is_read_only_name(name) {
-                out.push(CallableIssue {
-                    at: at.clone(),
-                    message: "v1.1 lists read-only methods only (`^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`)".into(),
-                });
+            if Kind::of(name) != e.kind {
+                let rule = match e.kind {
+                    Kind::Read => "a read's name matches `^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`",
+                    Kind::Write => "a write's name is neither a read's nor `Register*`",
+                    Kind::Register => "a registration's name is `Register*`",
+                };
+                out.push(CallableIssue { at: at.clone(), message: rule.into() });
             }
             if let Some(r) = method_never(name) {
                 out.push(CallableIssue { at: at.clone(), message: r.to_string() });
@@ -430,27 +590,31 @@ impl PluginCallable {
                 if let Some(r) = member_never(store, path) {
                     out.push(CallableIssue { at: at.clone(), message: r.to_string() });
                 }
+                if e.kind != Kind::Read {
+                    out.push(CallableIssue { at: at.clone(), message: "a store member is a read".into() });
+                }
                 check_entry(&at, e, path, &mut out);
             }
         }
         out
     }
 
-    /// The contract rules: a method must be in the contract with a known arity, and take no
-    /// callback; a store must be a contract store.
+    /// The contract rules: a method must be in the contract with a known arity, a write's `args`
+    /// rules cover its most arguments and a registration's every argument before its callback (the
+    /// last); a store must be a contract store.
     pub fn check_against(&self, contract: &L2Contract) -> Vec<CallableIssue> {
         let mut out = Vec::new();
-        for name in self.methods.keys() {
+        for (name, e) in &self.methods {
             let at = format!("methods.{name}");
-            match contract.methods.get(name) {
+            let covered = e.args.as_ref().map_or(0, Vec::len) + usize::from(e.kind == Kind::Register);
+            match contract.methods.get(name).map(ContractMethod::arity_range) {
                 None => out.push(CallableIssue { at, message: "not in the L2 contract".into() }),
-                Some(m) if m.arity_range().is_none() => {
-                    out.push(CallableIssue { at, message: "the contract has no known arity for it".into() })
-                }
-                Some(_) if name.split_once('.').is_some_and(|(_, m)| m.starts_with("Register")) => {
-                    out.push(CallableIssue { at, message: "takes a callback".into() })
-                }
-                Some(_) => {}
+                Some(None) => out.push(CallableIssue { at, message: "the contract has no known arity for it".into() }),
+                Some(Some((_, hi))) if e.kind != Kind::Read && covered != hi as usize => out.push(CallableIssue {
+                    at,
+                    message: format!("`args` has a rule for each of its {hi} arguments but a registration's callback, the last"),
+                }),
+                Some(Some(_)) => {}
             }
         }
         for store in self.stores.keys() {
@@ -524,16 +688,17 @@ impl L2Contract {
 }
 
 /// hostd's `steam.call` check (§5.3, §7.2), in the spec's order: not on the allowlist, a
-/// host-internal or never-listed method, or a permission the plugin lacks → `EPERM`; not in the
-/// running build's contract → `ENOTSUP`; more than 16 args or a count outside the contract arity
-/// → `EINVAL`. `holds` answers whether the plugin was granted a permission. `contract` is `None`
-/// while the shim reported no contract (then `ENOTSUP`).
+/// never-listed method, or a permission the plugin lacks → `EPERM`; not in the running build's
+/// contract → `ENOTSUP`; more than 16 args, a count outside the contract arity (a registration's
+/// callback counts: the shim adds it), or an argument its write's or registration's rule does not
+/// allow → `EINVAL`. `holds` answers whether the plugin was granted a permission. `contract` is
+/// `None` while the shim reported no contract (then `ENOTSUP`).
 pub fn check_call<'a>(
     list: &'a PluginCallable,
     contract: Option<&L2Contract>,
     holds: impl Fn(Permission) -> bool,
     method: &str,
-    args: usize,
+    args: &[Value],
 ) -> Result<&'a Entry, RpcError> {
     let entry = list.methods.get(method).ok_or_else(|| RpcError::new(ErrorCode::Eperm, format!("`{method}` is not plugin-callable")))?;
     if let Some(r) = method_never(method) {
@@ -545,17 +710,24 @@ pub fn check_call<'a>(
     let m = contract
         .and_then(|c| c.methods.get(method))
         .ok_or_else(|| RpcError::new(ErrorCode::Enotsup, format!("`{method}` is not in this Steam build's contract")))?;
-    if args > MAX_ARGS {
+    if args.len() > MAX_ARGS {
         return Err(RpcError::invalid("at most 16 args"));
     }
+    // A registration's callback is the last argument, which the shim adds.
+    let callback = u32::from(entry.kind == Kind::Register);
     match m.arity_range() {
-        Some((lo, hi)) if (lo as usize..=hi as usize).contains(&args) => Ok(entry),
-        Some((lo, hi)) => Err(RpcError::invalid(if lo == hi {
-            format!("`{method}` takes {lo} args")
-        } else {
-            format!("`{method}` takes {lo} to {hi} args")
-        })),
-        None => Err(RpcError::new(ErrorCode::Enotsup, format!("`{method}` has no known arity on this Steam build"))),
+        Some((lo, hi)) if (lo..=hi).contains(&(args.len() as u32 + callback)) => {}
+        Some((lo, hi)) => {
+            let (lo, hi) = (lo.saturating_sub(callback), hi.saturating_sub(callback));
+            let n = if lo == hi { format!("{lo}") } else { format!("{lo} to {hi}") };
+            return Err(RpcError::invalid(format!("`{method}` takes {n} args")));
+        }
+        None => return Err(RpcError::new(ErrorCode::Enotsup, format!("`{method}` has no known arity on this Steam build"))),
+    }
+    let rules = entry.args.as_deref().unwrap_or_default();
+    match args.iter().enumerate().find(|(i, v)| entry.kind != Kind::Read && !rules.get(*i).is_some_and(|r| r.allows(v))) {
+        Some((i, _)) => Err(RpcError::invalid(format!("argument {i} of `{method}` is not a value it allows"))),
+        None => Ok(entry),
     }
 }
 
@@ -634,16 +806,26 @@ mod tests {
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// A read entry for `plugins`.
+    fn read(reason: &str, permission: &str) -> Value {
+        json!({"reason": reason, "since": "1.1", "permission": permission, "kind": "read", "plugins": ["a-plugin"]})
+    }
+
     fn sample() -> Value {
         json!({
             "schema": SCHEMA,
             "methods": {
-                "Apps.GetFriendAchievementsForApp": {"reason": "show friends' progress", "since": "1.1", "permission": "steam.apps.read"},
-                "System.GetSystemInfo": {"reason": "device panels", "since": "1.1", "permission": "system.info"}
+                "Apps.GetFriendAchievementsForApp": read("show friends' progress", "steam.apps.read"),
+                "System.GetSystemInfo": read("device panels", "system.info"),
+                "Apps.SetAppResolutionOverride": {"reason": "Change a game's resolution", "since": "1.2", "permission": "steam.apps.read",
+                    "kind": "write", "plugins": ["moondeck"],
+                    "args": [{"type": "integer", "min": 1, "max": 4294967295u64}, {"type": "string", "pattern": "^(Default|Native|[0-9]{3,4}x[0-9]{3,4})$"}]},
+                "GameSessions.RegisterForAppLifetimeNotifications": {"reason": "games starting and stopping", "since": "1.2",
+                    "permission": "steam.apps.read", "kind": "register", "plugins": ["PowerTools"], "args": []}
             },
             "stores": {
-                "appStore": {"m_mapApps": {"reason": "library views", "since": "1.1", "permission": "steam.apps.read"}},
-                "uiStore": {"m_eDisplayMode": {"reason": "layout", "since": "1.1.0", "permission": "steam.apps.read"}}
+                "appStore": {"m_mapApps": read("library views", "steam.apps.read")},
+                "uiStore": {"m_eDisplayMode": {"reason": "layout", "since": "1.1.0", "permission": "steam.apps.read", "kind": "read", "plugins": ["b"]}}
             }
         })
     }
@@ -726,15 +908,13 @@ mod tests {
         assert_eq!(member_never("SteamUIStore", "m_runningAppIDs.size"), Some(NeverReason::HostInternal));
         assert_eq!(member_never("SteamUIStore", "MainRunningAppIDX"), None, "segment-wise");
         assert_eq!(member_never("g_PopupManager", "GetPopups"), Some(NeverReason::HostInternal));
-        // The User registrations are refused twice over (writes in `User.*`, and host-internal).
-        for m in HOST_INTERNAL_METHODS {
-            assert!(method_never(m).is_some(), "{m}");
-        }
+        // Phase D: a reviewed entry may list a host-internal registration (the shim shares it); the
+        // host-internal write stays on the never-list.
+        let never: Vec<&str> = HOST_INTERNAL_METHODS.iter().copied().filter(|m| method_never(m).is_some()).collect();
+        assert_eq!(never, ["Apps.SetAppLaunchOptions"]);
         let mut l = list();
-        l.stores
-            .entry("SteamUIStore".into())
-            .or_default()
-            .insert("MainRunningAppID".into(), Entry { reason: "x".into(), since: "1.1".into(), permission: Permission::SteamAppsRead });
+        let e: Entry = serde_json::from_value(read("x", "steam.apps.read")).unwrap();
+        l.stores.entry("SteamUIStore".into()).or_default().insert("MainRunningAppID".into(), e);
         let code = check_store_get(&l, |_| true, "SteamUIStore", "MainRunningAppID").unwrap_err().code;
         assert_eq!(code, ErrorCode::Eperm, "a host-internal member is refused even when listed");
     }
@@ -782,35 +962,134 @@ mod tests {
     #[test]
     fn loader_rules() {
         let mut bad = sample();
-        bad["methods"]["Apps.SetAppResolutionOverride"] = json!({"reason": "x", "since": "1.1", "permission": "steam.apps.read"});
-        bad["methods"]["User.GetLoginUsers"] = json!({"reason": "x", "since": "1.1", "permission": "steam.user.read"});
-        bad["methods"]["Apps.GetShortcutData"] = json!({"reason": "x", "since": "1.1", "permission": "steam.apps.read"});
-        bad["methods"]["Apps.GetCachedAppDetails"] = json!({"reason": "", "since": "v1", "permission": "steam.shim"});
-        bad["methods"]["Auth.GetRefreshInfo"] = json!({"reason": "x", "since": "1.1", "permission": "steam.apps.read"});
-        bad["stores"]["securitystore"] = json!({"x": {"reason": "x", "since": "1.1", "permission": "steam.apps.read"}});
-        bad["stores"]["friendStore"] = json!({"m_strAccountName": {"reason": "x", "since": "1.1", "permission": "steam.user.read"},
-                                             "a.__proto__": {"reason": "x", "since": "1.1", "permission": "steam.apps.read"}});
+        let mut write = bad["methods"]["Apps.SetAppResolutionOverride"].clone();
+        bad["methods"]["Apps.SetAppHidden"] = read("x", "steam.apps.read");
+        bad["methods"]["User.GetLoginUsers"] = read("x", "steam.user.read");
+        bad["methods"]["Apps.GetShortcutData"] = read("x", "steam.apps.read");
+        bad["methods"]["Apps.GetCachedAppDetails"] =
+            json!({"reason": "", "since": "v1", "permission": "steam.shim", "kind": "read", "plugins": []});
+        bad["methods"]["Auth.GetRefreshInfo"] = read("x", "steam.apps.read");
+        bad["stores"]["securitystore"] = json!({"x": read("x", "steam.apps.read")});
+        bad["stores"]["friendStore"] = json!({"m_strAccountName": read("x", "steam.user.read"), "a.__proto__": read("x", "steam.apps.read")});
         bad["stores"]["windowStore"] = json!({});
+        bad["stores"]["appStore"]["allApps"] = write.clone();
+        // The never-list holds for writes and registrations: writes in `User.*`, launch options,
+        // shortcuts, `URL.ExecuteSteamURL`, never words, input registrations.
+        for m in [
+            "User.StartRestart",
+            "Apps.SetAppLaunchOptions",
+            "Apps.SetShortcutName",
+            "Apps.AddShortcut",
+            "URL.ExecuteSteamURL",
+            "Updates.CheckForUpdates",
+            "Settings.SetSaveAccountCredentials",
+            "System.SuspendPC",
+        ] {
+            write["args"] = json!([]);
+            bad["methods"][m] = write.clone();
+        }
+        let register = bad["methods"]["GameSessions.RegisterForAppLifetimeNotifications"].clone();
+        for m in [
+            "Input.RegisterForControllerInputMessages",
+            "Input.RegisterForConfigSelectionChanges",
+            "RemotePlay.RegisterForInputUsed",
+            "WebChat.RegisterForMouseXButtonDown",
+            "User.RegisterForLoginStateChange",
+        ] {
+            bad["methods"][m] = register.clone();
+        }
+        // Each kind keeps to its name rule and its `args`.
+        bad["methods"]["Apps.GetDetailsForScreenshotUpload"] = register.clone();
+        bad["methods"]["UI.RegisterForUIModeChanged"] = read("x", "steam.apps.read");
+        bad["methods"]["UI.SetUIMode"] = register.clone();
+        let mut no_args = write.clone();
+        no_args.as_object_mut().unwrap().remove("args");
+        bad["methods"]["Apps.ToggleOverrideResolutionForInternalDisplay"] = no_args;
+        let args = |rules: Value| {
+            let mut w = write.clone();
+            w["args"] = rules;
+            w
+        };
+        bad["methods"]["Apps.SetThirdPartyControllerConfiguration"] = args(json!([
+            {"type": "integer"},
+            {"type": "integer", "min": 2, "max": 1},
+            {"type": "integer", "min": 1.5, "max": 2},
+            {"type": "string", "pattern": "x"},
+            {"type": "string", "pattern": "^($"},
+            {"type": "string", "enum": []},
+            {"type": "string", "enum": ["a", "a"]},
+            {"type": "string", "enum": [1]},
+            {"type": "integer", "pattern": "^1$"},
+            {"type": "boolean", "enum": [true]},
+            {"type": "number", "enum": [1], "min": 0, "max": 2}
+        ]));
+        bad["methods"]["Apps.CancelGameAction"] =
+            args(json!([{"type": "boolean"}, {"type": "number", "min": -1.5, "max": 2}, {"type": "string", "enum": ["a", "b"]}]));
+        bad["methods"]["Apps.GetFriendAchievementsForApp"]["plugins"] = json!(["ok", "has space"]);
+        bad["methods"]["System.GetSystemInfo"]["plugins"] = json!(["dup", "dup"]);
         let Err(CallableError::Rules(issues)) = PluginCallable::from_value(bad) else { panic!() };
         let at = |a: &str| issues.iter().filter(|i| i.at == a).count();
-        assert_eq!(at("methods.Apps.SetAppResolutionOverride"), 1, "{issues:?}");
+        assert_eq!(at("methods.Apps.SetAppHidden"), 1, "a write listed as a read: {issues:?}");
         assert_eq!(at("methods.User.GetLoginUsers"), 1);
         assert_eq!(at("methods.Apps.GetShortcutData"), 1);
-        assert_eq!(at("methods.Apps.GetCachedAppDetails"), 3);
+        assert_eq!(at("methods.Apps.GetCachedAppDetails"), 4);
         assert_eq!(at("methods.Auth.GetRefreshInfo"), 1);
         assert_eq!(at("stores.securitystore.x"), 1);
         assert_eq!(at("stores.friendStore.m_strAccountName"), 1);
         assert_eq!(at("stores.friendStore.a.__proto__"), 1);
         assert_eq!(at("stores.windowStore"), 2);
+        assert_eq!(at("stores.appStore.allApps"), 1, "a store member is a read");
+        for m in [
+            "User.StartRestart",
+            "Apps.SetAppLaunchOptions",
+            "Apps.SetShortcutName",
+            "Apps.AddShortcut",
+            "URL.ExecuteSteamURL",
+            "Updates.CheckForUpdates",
+            "Settings.SetSaveAccountCredentials",
+            "System.SuspendPC",
+            "Input.RegisterForControllerInputMessages",
+            "Input.RegisterForConfigSelectionChanges",
+            "RemotePlay.RegisterForInputUsed",
+            "WebChat.RegisterForMouseXButtonDown",
+            "User.RegisterForLoginStateChange",
+            "Apps.GetDetailsForScreenshotUpload",
+            "UI.RegisterForUIModeChanged",
+            "UI.SetUIMode",
+            "Apps.ToggleOverrideResolutionForInternalDisplay",
+        ] {
+            assert!(at(&format!("methods.{m}")) >= 1, "{m}: {issues:?}");
+        }
+        let rules: Vec<&str> = issues
+            .iter()
+            .filter(|i| i.at == "methods.Apps.SetThirdPartyControllerConfiguration")
+            .map(|i| i.message.split(':').next().unwrap())
+            .collect();
+        assert_eq!(rules, (0..11).map(|i| format!("args[{i}]")).collect::<Vec<_>>(), "every bad rule is named");
+        assert_eq!(at("methods.Apps.CancelGameAction"), 0, "good rules pass: {issues:?}");
+        assert_eq!(at("methods.Apps.GetFriendAchievementsForApp"), 1);
+        assert_eq!(at("methods.System.GetSystemInfo"), 1);
         for (v, what) in [
             (json!({"schema": SCHEMA, "methods": {}, "stores": {}, "extra": 1}), "unknown field"),
             (
-                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "nope"}}, "stores": {}}),
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "nope", "kind": "read", "plugins": ["a"]}}, "stores": {}}),
                 "permission",
             ),
             (
-                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "x": 1}}, "stores": {}}),
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "kind": "read", "plugins": ["a"], "x": 1}}, "stores": {}}),
                 "entry field",
+            ),
+            (
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "plugins": ["a"]}}, "stores": {}}),
+                "kind",
+            ),
+            (
+                json!({"schema": SCHEMA, "methods": {"Apps.GetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "kind": "call", "plugins": ["a"]}}, "stores": {}}),
+                "kind value",
+            ),
+            (
+                json!({"schema": SCHEMA, "methods": {"Apps.SetX": {"reason": "r", "since": "1.1", "permission": "steam.apps.read", "kind": "write", "plugins": ["a"], "args": [{"type": "integer", "step": 1}]}}, "stores": {}}),
+                "rule field",
             ),
             (json!({"schema": SCHEMA, "methods": null, "stores": {}}), "null"),
         ] {
@@ -824,29 +1103,76 @@ mod tests {
         let mut l = list();
         l.methods.insert("Apps.GetNope".into(), l.methods["System.GetSystemInfo"].clone());
         l.stores.insert("uiStore".into(), BTreeMap::new());
-        let issues = l.check_against(&c);
-        assert_eq!(issues.len(), 1, "{issues:?}");
+        // A write's rules cover every argument; a registration's every one before its callback.
+        let mut short = l.methods["Apps.SetAppResolutionOverride"].clone();
+        short.args.as_mut().unwrap().pop();
+        l.methods.insert("Apps.SetAppResolutionOverride".into(), short);
+        let mut long = l.methods["GameSessions.RegisterForAppLifetimeNotifications"].clone();
+        long.args = l.methods["Apps.SetAppResolutionOverride"].args.clone();
+        l.methods.insert("GameSessions.RegisterForAppLifetimeNotifications".into(), long);
+        let at: Vec<String> = l.check_against(&c).into_iter().map(|i| i.at).collect();
+        assert_eq!(
+            at,
+            [
+                "methods.Apps.GetNope",
+                "methods.Apps.SetAppResolutionOverride",
+                "methods.GameSessions.RegisterForAppLifetimeNotifications"
+            ]
+        );
     }
 
     #[test]
     fn call_checks() {
         let l = list();
         let c = L2Contract::parse(CONTRACT).unwrap();
+        assert!(l.check_against(&c).is_empty(), "{:?}", l.check_against(&c));
         let all = |_: Permission| true;
         let m = "Apps.GetFriendAchievementsForApp";
         let (lo, _) = c.methods[m].arity_range().unwrap();
-        assert!(check_call(&l, Some(&c), all, m, lo as usize).is_ok());
+        let n = |k: usize| vec![json!(1); k];
+        assert!(check_call(&l, Some(&c), all, m, &n(lo as usize)).is_ok());
         let code = |r: Result<&Entry, RpcError>| r.unwrap_err().code;
-        assert_eq!(code(check_call(&l, Some(&c), all, "Apps.GetLaunchOptionsForApp", 1)), ErrorCode::Eperm);
-        assert_eq!(code(check_call(&l, Some(&c), all, "Apps.GetNothing", 0)), ErrorCode::Eperm);
-        assert_eq!(code(check_call(&l, Some(&c), |p| p != Permission::SteamShim, m, lo as usize)), ErrorCode::Eperm);
-        assert_eq!(code(check_call(&l, Some(&c), |p| p != Permission::SystemInfo, "System.GetSystemInfo", 0)), ErrorCode::Eperm);
-        assert_eq!(code(check_call(&l, None, all, m, lo as usize)), ErrorCode::Enotsup);
-        assert_eq!(code(check_call(&l, Some(&c), all, m, 17)), ErrorCode::Einval);
-        assert_eq!(code(check_call(&l, Some(&c), all, m, lo as usize + 7)), ErrorCode::Einval);
+        assert_eq!(code(check_call(&l, Some(&c), all, "Apps.GetLaunchOptionsForApp", &n(1))), ErrorCode::Eperm);
+        assert_eq!(code(check_call(&l, Some(&c), all, "Apps.GetNothing", &[])), ErrorCode::Eperm);
+        assert_eq!(code(check_call(&l, Some(&c), |p| p != Permission::SteamShim, m, &n(lo as usize))), ErrorCode::Eperm);
+        assert_eq!(code(check_call(&l, Some(&c), |p| p != Permission::SystemInfo, "System.GetSystemInfo", &[])), ErrorCode::Eperm);
+        assert_eq!(code(check_call(&l, None, all, m, &n(lo as usize))), ErrorCode::Enotsup);
+        assert_eq!(code(check_call(&l, Some(&c), all, m, &n(17))), ErrorCode::Einval);
+        assert_eq!(code(check_call(&l, Some(&c), all, m, &n(lo as usize + 7))), ErrorCode::Einval);
         let mut c2 = c.clone();
         c2.methods.remove(m);
-        assert_eq!(code(check_call(&l, Some(&c2), all, m, 1)), ErrorCode::Enotsup);
+        assert_eq!(code(check_call(&l, Some(&c2), all, m, &n(1))), ErrorCode::Enotsup);
+
+        // A write's every argument keeps to its rule (§7.2); a read's are only counted.
+        let w = "Apps.SetAppResolutionOverride";
+        assert_eq!(check_call(&l, Some(&c), all, w, &[json!(570), json!("1280x800")]).unwrap().kind, Kind::Write);
+        assert!(check_call(&l, Some(&c), all, w, &[json!(4294967295u64), json!("Native")]).is_ok());
+        for args in [
+            json!([570, "1280x800p"]),
+            json!([570, "1280x800; rm"]),
+            json!([0, "Native"]),
+            json!([4294967296u64, "Native"]),
+            json!([570.5, "Native"]),
+            json!(["570", "Native"]),
+            json!([570, null]),
+            json!([570, ["Native"]]),
+            json!([570]),
+        ] {
+            let args: Vec<Value> = serde_json::from_value(args.clone()).unwrap();
+            assert_eq!(code(check_call(&l, Some(&c), all, w, &args)), ErrorCode::Einval, "{args:?}");
+        }
+        // A registration's callback is the shim's: the plugin passes the arguments before it.
+        let r = "GameSessions.RegisterForAppLifetimeNotifications";
+        assert_eq!(check_call(&l, Some(&c), all, r, &[]).unwrap().kind, Kind::Register);
+        let e = check_call(&l, Some(&c), all, r, &[json!(1)]).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Einval, "`GameSessions.RegisterForAppLifetimeNotifications` takes 0 args"));
+        // Argument rules of each type.
+        let rule = |v: Value| serde_json::from_value::<ArgRule>(v).unwrap();
+        assert!(rule(json!({"type": "boolean"})).allows(&json!(false)) && !rule(json!({"type": "boolean"})).allows(&json!(0)));
+        let range = rule(json!({"type": "number", "min": -1.5, "max": 2}));
+        assert!(range.allows(&json!(-1.5)) && range.allows(&json!(2)) && !range.allows(&json!(2.01)));
+        let one_of = rule(json!({"type": "integer", "enum": [0, 2]}));
+        assert!(one_of.allows(&json!(2)) && !one_of.allows(&json!(1)) && !one_of.allows(&json!(2.0)));
     }
 
     #[test]
@@ -869,7 +1195,7 @@ mod tests {
         let mut l2 = l.clone();
         l2.stores.get_mut("appStore").unwrap().insert(
             "m_mapApps.m_shortcutInfo".into(),
-            Entry { reason: "x".into(), since: "1.1".into(), permission: Permission::SteamShortcutsRead },
+            serde_json::from_value(read("x", "steam.shortcuts.read")).unwrap(),
         );
         let e = check_store_get(&l2, all, "appStore", "m_mapApps.m_shortcutInfo.exe").unwrap();
         assert_eq!(e.permission, Permission::SteamShortcutsRead, "most specific entry");
@@ -898,6 +1224,16 @@ mod tests {
         assert_eq!(method_never("Apps.SetShortcutName"), Some(NeverReason::Prefix("Apps.SetShortcut")));
         assert_eq!(method_never("Apps.GetFriendAchievementsForApp"), None);
         assert_eq!(member_never("securitystore", "x"), Some(NeverReason::SecurityStore));
+        // Phase D: registrations and reads in a namespace whose writes are never-listed are not writes.
+        assert_eq!(method_never("User.RegisterForPrepareForSystemSuspendProgress"), None);
+        assert_eq!(method_never("Downloads.RegisterForDownloadItems"), None);
+        assert_eq!(method_never("InstallFolder.GetInstallFolders"), None);
+        assert_eq!(method_never("Downloads.QueueAppUpdate"), Some(NeverReason::WriteIn("Downloads")));
+        assert_eq!(method_never("Input.RegisterForUnboundControllerListChanges"), Some(NeverReason::Input));
+        assert_eq!(method_never("Overlay.RegisterForTextEntryFinished"), Some(NeverReason::Input));
+        assert_eq!(method_never("UI.RegisterForUIModeChanged"), None);
+        assert_eq!(method_never("Input.GetConfigForAppAndController"), None, "the input rule is the registrations'");
+        assert_eq!([Kind::of("Apps.GetX"), Kind::of("Apps.RegisterForX"), Kind::of("Apps.SetX")], [Kind::Read, Kind::Register, Kind::Write]);
     }
 
     #[test]

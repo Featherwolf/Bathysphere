@@ -146,11 +146,14 @@ pub mod op_names {
     pub const PLUGIN_INSTRUCTIONS: &str = "plugin.instructions";
     /// `copy.done {plugin} -> {}` (§8.2 shape: shim-l3 copied a host Copy button's text)
     pub const COPY_DONE: &str = "copy.done";
+    /// `shim.callback {handles, args}` (Phase D, §7.2): a callback of a plugin registration.
+    pub const SHIM_CALLBACK: &str = "shim.callback";
     /// All shim ops in §7.1 order.
     pub const ALL: &[&str] = &[
         HELLO,
         SHIM_RESULT,
         SHIM_EVENT,
+        SHIM_CALLBACK,
         L3_HEALTH,
         SURFACE_OPEN,
         SURFACE_CLOSE,
@@ -173,6 +176,10 @@ pub mod push_names {
     pub const SHIM_STORE: &str = "shim.store";
     /// `shim.internal {id, op, appid, text?}`
     pub const SHIM_INTERNAL: &str = "shim.internal";
+    /// `shim.register {id, handle, method, args}` (Phase D, §7.2)
+    pub const SHIM_REGISTER: &str = "shim.register";
+    /// `shim.unregister {id, handle}` (Phase D, §7.2)
+    pub const SHIM_UNREGISTER: &str = "shim.unregister";
     /// `surface.tree` (§8.2 shape)
     pub const SURFACE_TREE: &str = "surface.tree";
     /// `l3.mounts {points}`
@@ -186,8 +193,19 @@ pub mod push_names {
     /// `modal.closed` (§8.2 shape)
     pub const MODAL_CLOSED: &str = "modal.closed";
     /// All host pushes in §7.1 order.
-    pub const ALL: &[&str] =
-        &[SHIM_CALL, SHIM_STORE, SHIM_INTERNAL, SURFACE_TREE, L3_MOUNTS, DIALOG_OPEN, DIALOG_CLOSED, MODAL_OPEN, MODAL_CLOSED];
+    pub const ALL: &[&str] = &[
+        SHIM_CALL,
+        SHIM_STORE,
+        SHIM_INTERNAL,
+        SHIM_REGISTER,
+        SHIM_UNREGISTER,
+        SURFACE_TREE,
+        L3_MOUNTS,
+        DIALOG_OPEN,
+        DIALOG_CLOSED,
+        MODAL_OPEN,
+        MODAL_CLOSED,
+    ];
 }
 
 /// Shim events (`shim.event.name`): the first three become host events (§5.2), the rest are
@@ -469,6 +487,12 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
         }
         op_names::PLUGIN_INSTRUCTIONS => de::<PluginParams>(p),
         op_names::COPY_DONE => api::normalize_params(api::op_names::COPY_DONE, p),
+        op_names::SHIM_CALLBACK => {
+            crate::strict::params_object(p).map_err(RpcError::invalid)?;
+            crate::strict::check_nulls(p, &[crate::strict::NullRule::Below("/args")]).map_err(RpcError::invalid)?;
+            let v: ShimCallback = serde_json::from_value(p.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            serde_json::to_value(v).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))
+        }
         other => Err(RpcError::invalid(format!("unknown shim op `{other}`"))),
     }
 }
@@ -482,6 +506,42 @@ pub struct ShimCall {
     /// `Namespace.Method`.
     pub method: String,
     /// Arguments.
+    pub args: Vec<Value>,
+}
+
+/// `shim.register` push (Phase D, §7.2): register `method` with `args` and the shim's callback for plugin
+/// registration `handle`; the shim shares one Steam registration per method and arguments, its own included.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimRegister {
+    /// Request id (answered by `shim.result`).
+    pub id: u64,
+    /// The plugin registration's handle.
+    pub handle: u64,
+    /// The `Register*` method (`Namespace.Method`).
+    pub method: String,
+    /// Its arguments before the callback.
+    pub args: Vec<Value>,
+}
+
+/// `shim.unregister` push (Phase D, §7.2): the registration `handle` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimUnregister {
+    /// Request id (answered by `shim.result`).
+    pub id: u64,
+    /// The plugin registration's handle.
+    pub handle: u64,
+}
+
+/// `shim.callback` params (Phase D, §7.2): Steam called back a registration that `handles` share, with `args`
+/// serialised as `steam.store.get` results.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShimCallback {
+    /// The plugin registrations the callback is for.
+    pub handles: Vec<u64>,
+    /// The callback's arguments.
     pub args: Vec<Value>,
 }
 
@@ -582,6 +642,8 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
     match ev {
         push_names::SHIM_CALL => de::<ShimCall>(p),
         push_names::SHIM_STORE => de::<ShimStore>(p),
+        push_names::SHIM_REGISTER => de::<ShimRegister>(p),
+        push_names::SHIM_UNREGISTER => de::<ShimUnregister>(p),
         push_names::SHIM_INTERNAL => {
             let i: ShimInternal = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
             match (i.op, &i.text) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The lifecycle of SPEC §5.6 through the invokes a host sends (§5.2): activate, render (the first tree
 // answers it, later commits are pushed), ui.event, the modal, routes, surface.closed, backend.event,
-// deactivate, errors React does not catch and trees the runtime refuses. The tests run in order and share
+// steam.callback, deactivate, errors React does not catch and trees the runtime refuses. The tests run in order and share
 // one plugin.
 import { host, timers, turn, valid } from "./helpers.js";
 import assert from "node:assert/strict";
@@ -209,6 +209,47 @@ test("backend.event reaches the listeners of addEventListener until removeEventL
   decky.removeEventListener("progress", listener);
   await invoke("backend.event", { event: "progress", args: [100] });
   assert.deepEqual(got, [[50, "copying"], ["second", 50, "copying"], [100]]);
+});
+
+test("SteamClient's Register* methods: {unregister()} at once, steam.callback to the callback, an early one kept for its handle", async () => {
+  host.reset();
+  const SteamClient: any = decky.SteamClient;
+  let next = 7;
+  host.answers["steam.call"] = async (p) => {
+    if (p.method === "Apps.RegisterForGameActionStart") return Promise.reject(Object.assign(new Error("not on the list"), { code: "EPERM" }));
+    const handle = next++;
+    // Steam calls some callbacks at once, so one can reach the plugin before the reply that gives its handle.
+    if (handle === 8) await invoke("steam.callback", { method: p.method, handle, args: ["first"] });
+    return { handle };
+  };
+  host.answers["steam.unregister"] = () => ({});
+  const seen: unknown[] = [];
+  const errors: unknown[] = [];
+  const log = console.error;
+  console.error = (e: unknown) => void errors.push(e);
+  const a = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: unknown) => void seen.push(["a", n]));
+  const b = SteamClient.Downloads.RegisterForDownloadItems((...args: unknown[]) => void seen.push(["b", ...args]));
+  const refused = SteamClient.Apps.RegisterForGameActionStart(() => seen.push("never"));
+  assert.equal(typeof a.unregister, "function", "the handle object comes back at once, as Steam's does");
+  await turn();
+  console.error = log;
+  assert.deepEqual(errors.map((e: any) => e.code), ["EPERM"], "a name off the list is refused, and the refusal logged");
+  refused.unregister();
+  assert.deepEqual(host.calls.slice(0, 3).map((c) => c.params), [
+    { method: "GameSessions.RegisterForAppLifetimeNotifications", args: [] },
+    { method: "Downloads.RegisterForDownloadItems", args: [] },
+    { method: "Apps.RegisterForGameActionStart", args: [] },
+  ], "the callback stays in the plugin");
+  await invoke("steam.callback", { method: "GameSessions.RegisterForAppLifetimeNotifications", handle: 7, args: [{ unAppID: 570, bRunning: true }] });
+  await invoke("steam.callback", { method: "Downloads.RegisterForDownloadItems", handle: 8, args: [true, []] });
+  await invoke("steam.callback", { method: "Downloads.RegisterForDownloadItems", handle: 99, args: [] });
+  assert.deepEqual(seen, [["b", "first"], ["a", { unAppID: 570, bRunning: true }], ["b", true, []]]);
+  a.unregister();
+  a.unregister();
+  await invoke("steam.callback", { method: "GameSessions.RegisterForAppLifetimeNotifications", handle: 7, args: [{}] });
+  assert.equal(seen.length, 3, "nothing after unregister");
+  assert.deepEqual(host.calls.filter((c) => c.method === "steam.unregister").map((c) => c.params), [{ handle: 7 }], "unregistered once");
+  b.unregister();
 });
 
 test("deactivate unmounts everything and calls onDismount; an unknown invoke is EINVAL", async () => {

@@ -438,6 +438,7 @@ impl Harness {
             .state()
             .update(|d| {
                 d.set_consent(&m.id, &m.version, granted);
+                d.file.consented_api.insert(m.id.clone(), bathys_proto::HOST_API_VERSION_STR.into());
                 d.set_enabled(&m.id, enabled);
                 Ok(())
             })

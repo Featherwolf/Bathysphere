@@ -237,6 +237,7 @@ describe("every broker method of SPEC §5.3", () => {
     ["steam.call", () => host.steam.call("Apps.GetResolutionOverrideForApp", 440, "x"), "steam.call", { method: "Apps.GetResolutionOverrideForApp", args: [440, "x"] }, ["1280x800"], ["1280x800"]],
     ["steam.call no args", () => host.steam.call("System.GetSystemInfo"), "steam.call", { method: "System.GetSystemInfo", args: [] }, { a: 1 }, { a: 1 }],
     ["steam.store.get", () => host.steam.store.get("appStore", "allApps.length"), "steam.store.get", { store: "appStore", path: "allApps.length" }, 5, 5],
+    ["steam.unregister", () => host.steam.unregister(3), "steam.unregister", { handle: 3 }, {}, undefined],
     ["ui.refresh", () => host.ui.refresh("panel", "main", 3), "ui.refresh", { surface: "panel", id: "main", inst: 3 }, {}, undefined],
     ["ui.refresh ref", () => host.ui.refresh({ surface: "quickAccessTab", id: "qam", inst: 0 }), "ui.refresh", { surface: "quickAccessTab", id: "qam", inst: 0 }, {}, undefined],
     ["ui.refresh route", () => host.ui.refresh("route", "big", 2), "ui.refresh", { surface: "route", id: "big", inst: 2 }, {}, undefined],

@@ -525,6 +525,8 @@
       log,
     };
     if (boot.steamLanguage !== undefined) bridge.steamLanguage = boot.steamLanguage;
+    if (boot.utcOffsetMin !== undefined) bridge.utcOffsetMin = boot.utcOffsetMin;
+    if (boot.utcOffsets !== undefined) bridge.utcOffsets = deepFreeze(boot.utcOffsets);
     ObjectFreeze(bridge);
 
     function defineGlobal(name, value) {

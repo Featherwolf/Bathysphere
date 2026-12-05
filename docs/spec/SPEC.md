@@ -515,7 +515,7 @@ Phase H, §11) and extends `system.info`, `system.performance` and `system.batte
 | `system.battery` | `system.chargeLimit.get/set`, `system.chargeBehaviour.get/set` | L0 (steamos-manager, Hw1 provider) | set ≤ 1 per 10 s and needs an open surface; behaviour `auto` or `inhibit-charge-awake` only and leased; host confirm before the first non-auto behaviour and the first limit below 80 (§4) |
 | `display.looks` | `display.look.set/clear` | L0 (gamescope) | only the plugin's own looks assets, parsed and re-serialised by hostd; suspended while host UI is shown (§5.3) |
 | `clipboard.write` | `clipboard.write` | L1 | user-initiated only (§5.3); text ≤ 64 KiB |
-| `steam.shim` | `steam.call`, `steam.store.get` | L2 | only methods and store members on the host's plugin-callable allowlist (§7.2), each also needing its entry's permission; 10 calls/s and 2 in flight |
+| `steam.shim` | `steam.call`, `steam.store.get`, `steam.unregister` | L2 | only methods and store members on the host's plugin-callable allowlist (§7.2), each also needing its entry's permission; 10 calls/s and 2 in flight; (Phase D) a write only as manifest `steamWrites` allow |
 | `steam.apps.launchOptions` | `steam.apps.launchOptions.get/set` | L2 (get falls back to L0 localconfig.vdf) | reads the full launch options of every Steam game; writes only manifest-declared vars (from the host's launch-variable allowlist) and args; never non-Steam shortcuts; the host parses and rewrites with its own parser; refused while the app runs; read back after write |
 | `steam.gamefiles.read` | `steam.gamefiles.find/stat/read/fileVersion` | L0 | the app's install dir and compatdata pfx only, never the prefix's `drive_c/users/` or registry files; regular files; openat2 RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS; read ≤ 256 KiB; find depth ≤ 10 and ≤ 20,000 entries, 1 in flight; PE version parsed by the host |
 | `steam.shortcuts.read` | none of its own: adds the shortcut field to steam.apps.details results and shortcuts to steam.apps.list | L0 (shortcuts.vdf) | exe, startDir and launchOptions of every non-Steam shortcut |
@@ -1234,6 +1234,7 @@ systemd.user.units {} -> [{unit, load, active, file}]
 clipboard.write {text} -> {}
 steam.call {method:"Namespace.Method", args?:[..]} -> any   (L2: plugin-callable allowlist, §7.2, + arity check)
 steam.store.get {store, path} -> any                         (L2: read-only, allowlisted store members)
+steam.unregister {handle} -> {}                              (Phase D, §7.2: ends a registration)
 ui.refresh {surface, id, inst} -> {}                         (host calls render again and pushes)
 ui.confirm {title, body, lines?, ok, cancel?, destructive?} -> bool
 ui.details {title, body, lines?} -> {}
@@ -2152,8 +2153,9 @@ decided separately (§7.2).
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
   {hostVersion, api}` (`arity` ≤ 1,000 entries; a function whose `length` is 0, as CEF's native bindings report, is
-  no evidence and never listed), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store` and
-  `shim.internal`), `shim.event {name, payload}`, `l3.health {point, ok, reason?}`, and for the L3 renderer
+  no evidence and never listed), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store`, `shim.internal`,
+  `shim.register` and `shim.unregister`), `shim.event {name, payload}`, (Phase D) `shim.callback {handles, args}` (a
+  Steam callback of the plugin registrations `handles`, §7.2), `l3.health {point, ok, reason?}`, and for the L3 renderer
   `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer` (shapes as in
   §8.2), `copy.done {plugin} -> {}` (as §8.2, but only for a plugin of the latest `l3.mounts`, else `EPERM`, and at
   most 4 per second per injection), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded image) and
@@ -2171,7 +2173,7 @@ decided separately (§7.2).
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
   unregistered after it or after 2 s, and `launchOptions.set {appid, text} -> {}`; any other `op` → `EINVAL`),
-  `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
+  (Phase D) `shim.register {id, handle, method, args} -> {}` and `shim.unregister {id, handle} -> {}` (§7.2), `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
   `quickAccessTab` or `contextMenu`; `icon` an `asset:` path the shim fetches with `media.get`), `dialog.open`,
   `dialog.closed`, `modal.open`, `modal.closed`.
 - Loading shim-l3: once per injection, in its own task, once L3 is on and the shim's `hello` names the build

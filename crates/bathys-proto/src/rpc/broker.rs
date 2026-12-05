@@ -102,6 +102,12 @@ pub mod limits {
     pub const STEAM_CALL_TIMEOUT_MS: u64 = 5000;
     /// `steam.call` args: at most 16.
     pub const STEAM_CALL_MAX_ARGS: usize = 16;
+    /// (Phase D, §7.2) A plugin holds at most this many registrations at a time (`EQUOTA`) …
+    pub const STEAM_REGISTRATIONS_MAX: usize = 64;
+    /// … and gets at most this many `steam.callback` invokes a second (more are dropped).
+    pub const STEAM_CALLBACKS_PER_SECOND: usize = 10;
+    /// A write runs within this long of a user activation of the plugin when none of its surfaces is open (§7.2).
+    pub const STEAM_WRITE_ACTIVATION_MS: u64 = 2000;
     /// Serialising in Steam: results ≤ 256 KiB …
     pub const STEAM_RESULT_MAX_BYTES: usize = 256 * 1024;
     /// … at most 20,000 values visited …
@@ -1511,6 +1517,17 @@ impl Validate for SteamCallParams {
     }
 }
 
+/// `steam.unregister` params (Phase D, §7.2): the handle a registration's `steam.call` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamUnregisterParams {
+    /// The registration's handle.
+    #[serde(deserialize_with = "crate::strict::safe_int")]
+    pub handle: u64,
+}
+
+impl Validate for SteamUnregisterParams {}
+
 /// `steam.store.get` params (read-only, allowlisted members).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2024,6 +2041,8 @@ pub mod methods {
     SteamCall = "steam.call": SteamCallParams => Value;
     /// `steam.store.get {store, path} -> any`
     SteamStoreGet = "steam.store.get": SteamStoreGetParams => Value;
+    /// `steam.unregister {handle} -> {}` (Phase D)
+    SteamUnregister = "steam.unregister": SteamUnregisterParams => Empty;
     /// `ui.refresh {surface, id, inst} -> {}`
     UiRefresh = "ui.refresh": UiRefreshParams => Empty;
     /// `ui.confirm {title, body, lines?, ok, cancel?, destructive?} -> bool`
