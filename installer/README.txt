@@ -3,6 +3,8 @@ Bathysphere test release
 
 This folder installs Bathysphere for your user. It needs no password.
 It does not change your system. Everything goes into your home folder.
+Only the optional root helper (step 4) needs your password and changes
+the system.
 
 Do these steps in Desktop Mode, in Konsole (or any terminal).
 
@@ -73,7 +75,26 @@ Then check your device:
     bathys doctor --profile v1
 
 
-4. Uninstall
+4. Root actions (optional)
+--------------------------
+
+A few plugins have actions that need root, such as turning on network
+time. They need Bathysphere's root helper, which you install once, with
+your password. In this folder:
+
+    sudo bash install-helper.sh
+
+If your user has no password yet (a new Steam Deck has none), set one
+first with: passwd
+
+Then each action asks an administrator in Bathysphere Home, once, to
+allow it with their password. To update the helper, run the same command
+in the folder of a newer release. To remove it with every approval:
+
+    sudo bash uninstall-helper.sh
+
+
+5. Uninstall
 ------------
 
 Close Steam first. Then, in this folder:
@@ -89,14 +110,15 @@ It removes everything Bathysphere made, also your plugins and their data.
   --keep-data   keep your plugins, their data and the settings
   --dry-run     only show what it would remove; change nothing
 
-It never removes your reports in ~/bathysphere-reports.
+It never removes your reports in ~/bathysphere-reports. It does not
+remove the root helper; it tells you when that is still installed.
 
 If Steam is open, Steam does not let uninstall.sh remove the shortcut.
 Then uninstall.sh removes everything else, tells you how to remove the
 "Bathysphere" shortcut in Steam yourself, and ends with exit code 2.
 
 
-5. Check that nothing is left
+6. Check that nothing is left
 -----------------------------
 
 In this folder:
@@ -120,5 +142,8 @@ You see the exit code of the last command with: echo $?
                        3 wrong options
   bathys-verify-clean  0 nothing left, 1 something is left, 2 wrong options,
                        3 it could not check (the message says why)
+  install-helper.sh    0 installed, 1 failed, 2 wrong options
+  uninstall-helper.sh  0 removed, 1 failed or something is left,
+                       2 wrong options
 
 If something goes wrong, copy the whole message and send it to us.

@@ -2,11 +2,14 @@
 #
 # The files the release builder copies from installer/ into bathysphere-<ver>-x86_64/.
 # One path per line, relative to installer/; each goes to the same relative path in the
-# tarball. Lines starting with # are comments. install.sh, uninstall.sh and bathys-verify-clean
-# are mode 0755 in the tarball; the others are 0644. install.sh needs every file listed here.
+# tarball. Lines starting with # are comments. install.sh, uninstall.sh, bathys-verify-clean,
+# install-helper.sh and uninstall-helper.sh are mode 0755 in the tarball; the others are 0644.
+# install.sh needs every file listed here but the helper's two scripts.
 install.sh
 uninstall.sh
 bathys-verify-clean
+install-helper.sh
+uninstall-helper.sh
 README.txt
 lib/common.sh
 lib/verify.sh
