@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! End to end, a Decky-style fork (`tests/fixtures/e2e/decky`, see `tests/e2e_support`): its frontend is written
 //! against @decky/api and @decky/ui and built with `bathys-plugin build --decky`, its backend is a Python `main.py`
-//! with a `plugin.json`. hostd installs it from the `.bpk` with its consent lines (the fork, the backend), and runs it
-//! with the real runtime and sandbox, the backend in the native sandbox with the repository's bridge.
+//! with a `plugin.json`. hostd installs it from the `.bpk` with its consent lines (the fork, the backend, what it
+//! reads in Steam, its Steam write by the reviewed reason, its page), and runs it with the real runtime and sandbox,
+//! the backend in the native sandbox with the repository's bridge, and a fake shim link for Steam (§7.2).
 //!
 //! The Quick Access tab's frontend calls its backend on mount and shows the reply (a tree pushed after the render
 //! reply); the backend's event reaches the frontend; a 9 MiB reply arrives in part lines; the backend fetches a
 //! URL from a local TLS site under its declared network permission, through `files/`, and is refused an undeclared
-//! host before anything is sent. A press that calls `Navigation.Navigate` with its route's path opens the route
-//! page where it was pressed (`route.open`), and the page draws with the path's `:appid` (§5.6).
+//! host before anything is sent. The plugin registers for app lifetime notifications when it starts. A press runs
+//! its reviewed Steam write, and arguments the write's rules do not allow never reach the shim. A press that calls
+//! `Navigation.Navigate` with its route's path opens the route page where it was pressed (`route.open`), and the
+//! page draws with the path's `:appid` (§5.6). With the tab and the page closed and no press for 2 s, a game's
+//! start reaches the plugin's callback, and the write the plugin makes from it is refused (`EPERM`). Disabling the
+//! plugin ends its registration.
 
 mod e2e_support;
 mod harness;
@@ -17,7 +22,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use bathys_hostd::steam::shim::{FakeShimLink, ShimRequest};
 use bathys_hostd::types::ClientKind;
+use bathys_proto::shim::ShimCallback;
 use e2e_support::{build_fork, install, Pushes, TlsSite};
 use harness::Client;
 
@@ -51,8 +58,34 @@ async fn press(c: &mut Client, inst: &Value, tree: &Value, label: &str) {
     c.request("ui.event", p).await.unwrap_or_else(|e| panic!("press {label}: {e:?}"));
 }
 
+/// The requests of `kind` the shim got, once there are `n` (within 30 s).
+async fn shim_got(link: &FakeShimLink, n: usize, kind: fn(&ShimRequest) -> bool) -> Vec<ShimRequest> {
+    for _ in 0..600 {
+        let got: Vec<ShimRequest> = link.requests().into_iter().filter(kind).collect();
+        if got.len() >= n {
+            return got;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the shim did not get {n} such requests: {:?}", link.requests());
+}
+
+/// The plugin's log messages, once one is `want` (within 30 s).
+async fn logged(c: &mut Client, want: &str) -> Vec<String> {
+    for _ in 0..600 {
+        let v = c.request("plugin.logs", json!({"id": ID, "lines": 500})).await.unwrap();
+        let msgs: Vec<String> =
+            v.as_array().unwrap().iter().filter_map(|e| e["msg"].as_str().map(str::to_owned)).collect();
+        if msgs.iter().any(|m| m == want) {
+            return msgs;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the plugin did not log {want:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
+async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_work() {
     if !harness::backends_usable() {
         return;
     }
@@ -63,12 +96,35 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
         assert!(fork.dir.join(f).is_file(), "the package holds {f}");
     }
     let site = TlsSite::start(&["api.example.com"], "hello from the site").await;
-    let h = e2e_support::backend_host(Some(site.egress(&["api.example.com"]))).start().await;
+    let link = FakeShimLink::connected();
+    link.respond(|_| Ok(Value::Null));
+    let shim = link.clone();
+    let h = e2e_support::backend_host(Some(site.egress(&["api.example.com"])))
+        .configure(move |c| c.steam.link_override = Some(shim))
+        .start()
+        .await;
     let mut home = h.connect(ClientKind::Home).await;
     home.request("settings.set", json!({"key": "developerMode", "value": true})).await.unwrap();
     let req = install(&mut home, &fork).await;
-    let ids: Vec<&str> = req["lines"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["source.local", "fork.local", "prompt.can", "backend", "files.plugin", "network", "routes"]);
+    let lines = req["lines"].as_array().unwrap();
+    let ids: Vec<&str> = lines.iter().map(|l| l["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [
+            "source.local",
+            "fork.local",
+            "prompt.can",
+            "backend",
+            "files.plugin",
+            "network",
+            "steam.apps.read",
+            "steam.shim",
+            "steam.writes",
+            "routes"
+        ]
+    );
+    assert_eq!(lines[8]["values"], json!({"changes": ["Change the resolution a game runs at"]}));
+    assert_eq!(lines[9]["values"], json!({"pages": ["Board"]}));
 
     // On mount the frontend calls its backend: the reply comes in a tree pushed after the render reply.
     let r = home
@@ -80,6 +136,13 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
     if line(&tree, "greeting: ") != "greeting: hello the frontend from E2E Decky" {
         tree = wait(&mut pushes, &mut home, "greeting: ", "hello the frontend from E2E Decky").await;
     }
+
+    // The plugin registered for app lifetime notifications when it started.
+    let is_register = |r: &ShimRequest| matches!(r, ShimRequest::Register { .. });
+    let ShimRequest::Register { handle, method, args } = shim_got(&link, 1, is_register).await.remove(0) else {
+        unreachable!()
+    };
+    assert_eq!((method.as_str(), args), ("GameSessions.RegisterForAppLifetimeNotifications", vec![]));
 
     // The backend's event reaches the frontend's listener.
     press(&mut home, &inst, &tree, "Tick").await;
@@ -105,6 +168,16 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
     assert!(line(&t, "fetched: ").contains("EPERM"), "{}", line(&t, "fetched: "));
     assert_eq!(site.hits().len(), 1);
 
+    // A press runs the reviewed Steam write; arguments its rules do not allow never reach the shim.
+    press(&mut home, &inst, &tree, "Deck").await;
+    tree = wait(&mut pushes, &mut home, "resolution: ", "1280x800").await;
+    let is_call = |r: &ShimRequest| matches!(r, ShimRequest::Call { .. });
+    let write =
+        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(570), json!("1280x800")] };
+    assert_eq!(shim_got(&link, 1, is_call).await, std::slice::from_ref(&write));
+    press(&mut home, &inst, &tree, "Bad").await;
+    tree = wait(&mut pushes, &mut home, "resolution: ", "refused: EINVAL").await;
+
     // Navigation.Navigate after a press opens the declared route here, and its page draws with the path's params.
     press(&mut home, &inst, &tree, "Board").await;
     let open = home.push_named("route.open", PUSH).await.expect("route.open");
@@ -114,5 +187,23 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
         .await
         .unwrap();
     assert_eq!(line(&r["tree"], "board: "), "board: 570", "{}", r["tree"]);
+
+    // With the tab and the page closed and no press for 2 s, a game's start reaches the plugin's callback, and the
+    // write the plugin makes from it is refused.
+    for (surface, id, inst) in [("route", "board", &r["inst"]), ("quickAccessTab", "main", &inst)] {
+        home.request("surface.close", json!({"plugin": ID, "surface": surface, "id": id, "inst": inst})).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let started = json!([{"unAppID": 570, "nInstanceID": 7, "bRunning": true}]);
+    let cb = ShimCallback { handles: vec![handle], args: serde_json::from_value(started).unwrap() };
+    h.ctx().svc().steam.steam_callback(cb).await;
+    let logs = logged(&mut home, "resolution: refused: EPERM").await;
+    assert!(logs.iter().any(|m| m == "app: 570 running"), "{logs:?}");
+    assert_eq!(link.requests().into_iter().filter(is_call).collect::<Vec<_>>(), [write]);
+
+    // Disabling the plugin ends its registration.
+    home.request("plugin.disable", json!({"id": ID})).await.unwrap();
+    let is_unregister = |r: &ShimRequest| matches!(r, ShimRequest::Unregister { .. });
+    assert_eq!(shim_got(&link, 1, is_unregister).await, [ShimRequest::Unregister { handle }]);
     h.shutdown().await;
 }

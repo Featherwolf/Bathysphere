@@ -1727,8 +1727,9 @@ strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; i
 (esbuild's "No matching export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
 minimal `Event`, `EventTarget` and `CustomEvent`, `localStorage` (each item the `storage` key of its name, holding its
 string; read before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
-`net.fetch`), `SteamClient`, and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s
-members) throw `ENOTSUP`.
+`net.fetch`), `SteamClient`, `open` (an `http:` or `https:` URL through `Navigation.NavigateToExternalWeb`, anything
+else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), and `Intl`,
+`Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s members) throw `ENOTSUP`.
 
 - **Renderer**: a react-reconciler host config whose instances are plain records, Decky components being host types
   of their own name; every update renders in a microtask of the turn that caused it (no Scheduler timers). After
@@ -3506,17 +3507,18 @@ and the helper's hardened units (§2, §9.4, §12). Served from step C3, pages: 
 every path with the `routes` line, the catalog offers versions with them and `update.check` counts them (§8.2,
 §9.1); `ui.navigate` opens a declared route (`route.open`, the route ctx's `params`) or a page of the reviewed list
 of Steam pages, after a user activation (§5.2, §5.3, §5.6); shim-l3's route point with the `route.switch` lookup in
-both anchor packs (§7.3), Home's and the overlay's route pages (§8.3) and the stand-ins' `useParams` (§5.6). Served
-from step C3, Steam: the plugin-callable list's `kind`, `plugins` and `args`, checked by bathys-proto and read by
-every tool, and its first ten reviewed entries (§7.2); hostd admits `steamWrites` on every path with each write's
-reviewed reason, which every consent renderer shows, refuses a write the list does not hold, counts `steamWrites`
-in `update.check` (§8.2) and in the catalog (§9.1), records the API of each consent (`consentedApi`, §2), runs
-writes after a press or from an open surface (§5.3), and serves registrations, `steam.callback` and
-`steam.unregister` through the shim (§7.1, §7.2); `init` gains `utcOffsets`, and the Decky stand-ins' `SteamClient`
-registrations and local `Date` follow them (§5.2, §5.6).
+both anchor packs (§7.3), Home's and the overlay's route pages (§8.3) and the stand-ins' `useParams` and
+`window.open` (§5.6). Served from step C3, Steam: the plugin-callable list's `kind`, `plugins` and `args`, checked by
+bathys-proto and read by every tool, and its first ten reviewed entries (§7.2); hostd admits `steamWrites` on every
+path with each write's reviewed reason, which every consent renderer shows, refuses a write the list does not hold,
+counts `steamWrites` in `update.check` (§8.2) and in the catalog (§9.1), records the API of each consent
+(`consentedApi`, §2), runs writes after a press or from an open surface (§5.3), and serves registrations,
+`steam.callback` and `steam.unregister` through the shim (§7.1, §7.2); `init` gains `utcOffsets`, and the Decky
+stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
 it leaves out, §5.6), `bin/` programs and C extensions (it and `pack --no-build` still refuse compiled files,
 §3.1); each consent line's FAQ text in Home and the overlay (§4.1); the one Bathysphere Quick Access tab (§7.3:
-shim-l3 still adds a tab per contribution); and route pages in the web UI (from it a route opens in Home, §5.6).
+shim-l3 still adds a tab per contribution); route pages in the web UI (from it a route opens in Home, §5.6); and
+`Navigation.NavigateBack`, which does nothing (§5.6: B goes back).

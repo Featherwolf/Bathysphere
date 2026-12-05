@@ -13,9 +13,9 @@
 //! in-page fake Steam), the L3 doubles below ([`SHIM_L3_HOST_DOUBLE`]: the same contract plus the
 //! handler's shim-l3 port; [`SHIM_L3_DOUBLE`]: shim-l3.js evaluating to its start function), and,
 //! when `packages/shim` has been built (`dist/shim.js` and the test page
-//! `.test-out/fake-page.js`), the real shim bundle against the shim package's fake Steam. Every
-//! wait is bounded (each CDP step and each test), so a stuck Chromium fails the test instead of
-//! hanging the run.
+//! `.test-out/fake-page.js`), the real shim bundle against the shim package's fake Steam, with a
+//! plugin in the native runtime whose registration (§7.2) goes through it. Every wait is bounded
+//! (each CDP step and each test), so a stuck Chromium fails the test instead of hanging the run.
 //! Skipped with a message when Chromium is not installed (`BATHYS_TEST_CHROMIUM` overrides
 //! `/opt/pw-browsers/chromium`).
 
@@ -324,6 +324,33 @@ async fn the_real_shim_bundle() {
     tokio::time::timeout(TEST_TIME, the_real_shim_bundle_body()).await.expect("the test finishes");
 }
 
+/// A plugin, run in the native runtime, that registers for app lifetime notifications on its command (§7.2) and logs
+/// its handle and each callback.
+const REGISTERING: &str = r#"
+const b = globalThis.__bathys;
+b.onInvoke(async (m, p) => {
+  if (m === "steam.callback") b.log("info", "CALLBACK " + JSON.stringify(p));
+  if (m === "command") {
+    const r = await b.call("steam.call", { method: "GameSessions.RegisterForAppLifetimeNotifications" });
+    b.log("info", "HANDLE " + r.handle);
+  }
+  return {};
+});
+"#;
+
+/// The plugin's first log message that starts with `prefix`, without it (within 10 s).
+async fn logged(h: &Harness, id: &bathys_hostd::types::PluginId, prefix: &str) -> String {
+    let mut c = h.connect(bathys_hostd::types::ClientKind::Cli).await;
+    for _ in 0..200 {
+        let v = c.request("plugin.logs", json!({"id": id, "lines": 500})).await.unwrap();
+        if let Some(m) = v.as_array().unwrap().iter().find_map(|e| e["msg"].as_str()?.strip_prefix(prefix)) {
+            return m.to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the plugin did not log {prefix:?}");
+}
+
 async fn the_real_shim_bundle_body() {
     let shim_pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim");
     let (bundle, fake_page) = (shim_pkg.join("dist/shim.js"), shim_pkg.join(".test-out/fake-page.js"));
@@ -342,7 +369,12 @@ async fn the_real_shim_bundle_body() {
     m.insert("/fake-page.js".to_owned(), ("text/javascript", std::fs::read(&fake_page).unwrap()));
     let site = serve(Arc::new(Mutex::new(m))).await;
     let Some(chrome) = chromium(site).await else { return };
-    let h = host(chrome.port, bundle).await;
+    let h = host_with(chrome.port, bundle, |c| {
+        let native = bathys_hostd::launcher::NativeLauncher::new(harness::runtime_bin(), &c.paths);
+        c.supervisor.launcher = Arc::new(native.expect("native launcher"));
+        c.steam.callable = bathys_hostd::steam::compiled_callable();
+    })
+    .await;
     let ctx = h.ctx().clone();
     let svc = ctx.svc().steam.clone();
     ctx.set_setting("layers.l2", &json!(true)).unwrap();
@@ -379,6 +411,24 @@ async fn the_real_shim_bundle_body() {
     })
     .await;
     assert_eq!(a, AppId(620));
+
+    // A plugin's registration (§7.2) shares the shim's own in Steam, and Steam's callback comes back to the plugin.
+    let in_steam = driver.eval("window.__fakeSteam.registrations()").await;
+    let extra = json!({"api": "^1.2", "permissions": ["steam.shim", "steam.apps.read"],
+                       "contributes": {"commands": [{"id": "register", "title": "Register"}]}});
+    let m = harness::manifest("io.example.steam.registering", extra);
+    let id = h.install_dir(&h.write_plugin("registering", &m, REGISTERING, &[])).await;
+    let mut home = h.connect(bathys_hostd::types::ClientKind::Home).await;
+    home.request("command.run", json!({"plugin": id, "id": "register"})).await.unwrap();
+    let handle: u64 = logged(&h, &id, "HANDLE ").await.parse().unwrap();
+    assert_eq!(driver.eval("window.__fakeSteam.registrations()").await, in_steam, "one Steam registration");
+    driver.eval("window.__fakeSteam.lifetime(620, 2, true), true").await;
+    let got: Value = serde_json::from_str(&logged(&h, &id, "CALLBACK ").await).unwrap();
+    let args = json!([{"unAppID": 620, "nInstanceID": 2, "bRunning": true}]);
+    assert_eq!(
+        got,
+        json!({"method": "GameSessions.RegisterForAppLifetimeNotifications", "handle": handle, "args": args})
+    );
     let health = svc.health().await;
     assert_eq!(health.cdp.dropped, 0, "the real shim sends nothing hostd drops");
     h.shutdown().await;
