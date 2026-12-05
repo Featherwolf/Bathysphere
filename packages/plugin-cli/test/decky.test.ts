@@ -107,6 +107,13 @@ test("a fork's backend is packed: its plugin.json, the .py files beside the mani
     assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "SPEC §5.6: a backend's other files are not packed yet");
     const diagnostics = JSON.parse(r.stdout).diagnostics as { code: string; file?: string }[];
     assert.deepEqual(diagnostics.filter((d) => d.code === "package.backend-folder-left-out").map((d) => d.file), ["defaults"]);
+    // pack takes that dist/ as it is, and pack --decky builds the fork and packs it in one go.
+    for (const args of [["pack", "--no-build"], ["pack", "--decky"]]) {
+      const pk = cli([...args, "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
+      assert.equal(pk.code, 0, pk.stdout + pk.stderr);
+      const files = (JSON.parse(pk.stdout).files as string[]).filter((f) => !f.endsWith("/"));
+      assert.deepEqual(files, ["LICENSE", "README.md", "helpers.py", "main.js", "main.py", "manifest.json", "plugin.json", "py_modules/dep/__init__.py"], args.join(" "));
+    }
   } finally {
     p.cleanup();
   }
