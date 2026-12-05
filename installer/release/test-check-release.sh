@@ -128,8 +128,24 @@ if [ -e /usr/lib/x86_64-linux-gnu/libz.so.1 ] || [ -e /usr/lib/libz.so.1 ]; then
   if [ -n "$zb" ]; then
     cp "$zb" "$d/x/$TOP/bin/bathys-overlay"; chmod 0755 "$d/x/$TOP/bin/bathys-overlay"; payload "$d"; pack "$d"
     expect "an overlay that needs another library fails" 1 "outside the allowed set" "$d" --glibc-ceiling 9.99
+    d="$(new helperlibs)"; unpack "$d"
+    cp "$zb" "$d/x/$TOP/bin/bathys-helper"; chmod 0755 "$d/x/$TOP/bin/bathys-helper"; payload "$d"; pack "$d"
+    expect "a helper that needs another library fails" 1 "bin/bathys-helper needs libraries outside the allowed set" "$d" --glibc-ceiling 9.99
   fi
 fi
+
+# The root helper links Linux-PAM 1.4 or later: a symbol of a newer version fails.
+d="$(new helperpam)"; unpack "$d"; sed -i 's/LIBPAM_1\.4/LIBPAM_1.9/g' "$d/x/$TOP/bin/bathys-helper"
+grep -qaF LIBPAM_1.9 "$d/x/$TOP/bin/bathys-helper" || { echo "FAIL: bin/bathys-helper names no LIBPAM_1.4 to change"; FAILED=$((FAILED + 1)); }
+payload "$d"; pack "$d"
+expect "a helper that needs a newer Linux-PAM fails" 1 "bin/bathys-helper needs LIBPAM_1.9" "$d"
+
+d="$(new nohelper)"; unpack "$d"; rm "$d/x/$TOP/bin/bathys-helper"; payload "$d"; pack "$d"
+expect "a missing bin/bathys-helper fails" 1 "missing bin/bathys-helper" "$d"
+
+d="$(new helperscript)"; unpack "$d"; pack "$d"
+tar -xzOf "$REL/$SRC_TGZ" "${TOP%-x86_64}/installer/dist-files" | grep -vx install-helper.sh >"$d/dist-files"
+expect "dist-files without install-helper.sh fails" 1 "dist-files does not list install-helper.sh" "$d" --dist-files "$d/dist-files"
 
 d="$(new notices)"; unpack "$d"; n="$d/x/$TOP/LICENSES/THIRD-PARTY-NOTICES.txt"
 victim="$(grep -aoE '/cargo/registry/src/[^/]+/tokio-[0-9][^/]*/' "$d/x/$TOP/bin/bathys-hostd" | awk -F/ 'NR == 1 { print $6 }' | sed -E 's/-([0-9])/ \1/')" || true

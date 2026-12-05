@@ -134,6 +134,15 @@ for era in webpack vite; do
 done
 [ "$(tar -tzf "$(tarball "$O1")" | grep -c '/share/bathysphere/l3/..*')" = 2 ] || v=1
 verdict $v "a full build ships both anchor packs, and nothing else, in share/bathysphere/l3/"
+# zig links only the libraries in the folders it is given: bathys-helper gets one that holds the
+# build machine's libpam.so.0 and nothing else.
+if grep -qx 'overlay zig' "$TGT/bathys-release/artifacts/BUILD-ID"; then
+  pamdir="$(tr '\0' '\n' <"$LOGS/env.bathys-helper" | sed -n 's/^CARGO_ENCODED_RUSTFLAGS=//p' | tr '\037' '\n' | sed -n 's/^-Lnative=//p')"
+  v=0; { [ -n "$pamdir" ] && [ "$(ls -A "$pamdir")" = libpam.so.0 ] && [ -f "$pamdir/libpam.so.0" ]; } || v=1
+  verdict $v "zig links bathys-helper with the build machine's libpam.so.0, alone in its folder"
+else
+  echo "skip: no cargo-zigbuild (the libpam folder of zig builds)"
+fi
 
 # --- 2. the wasm C build works offline with that environment ------------------------------------
 if [ "${BATHYS_TEST_NO_CARGO:-0}" != 1 ]; then

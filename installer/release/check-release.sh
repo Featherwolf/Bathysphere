@@ -10,7 +10,8 @@
 #
 # DIR holds bathysphere-<ver>-x86_64.tar.gz, bathysphere-<ver>-src.tar.gz and SHA256SUMS.
 #   --version        expected version (default: from the tarball name)
-#   --glibc-ceiling  highest GLIBC_ symbol version bin/bathys-overlay may need (default 2.40)
+#   --glibc-ceiling  highest GLIBC_ symbol version bin/bathys-overlay and bin/bathys-helper may
+#                    need (default 2.40)
 #   --dist-files     the installer's file list (default: installer/dist-files in the src tarball)
 #   --forbid         a further string no shipped file may contain (build-machine paths, e-mail)
 #   --strings-allowlist FILE  reviewed code literals that contain a forbidden string
@@ -220,7 +221,8 @@ need_file() { # <path> <mode string>
   m="$(mode_of "$1")"
   if [ -z "$m" ]; then fail "missing $1"; elif [ "$m" != "$2" ]; then fail "$1 has mode $m, want $2"; fi
 }
-for f in install.sh uninstall.sh bathys-verify-clean bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay; do
+for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall-helper.sh bin/bathys bin/bathys-hostd \
+  bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper; do
   need_file "$f" -rwxr-xr-x
 done
 for f in README.txt VERSION PAYLOAD.sha256 share/bathysphere/runtime.wasm share/bathysphere/media.wasm \
@@ -239,7 +241,7 @@ only() { # <dir> <label> <allowed names...>: the directory holds nothing else
   done
   [ -z "$extra" ] || fail "$label holds unexpected entries:$extra"
 }
-only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay
+only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay bathys-helper
 only share "share/" bathysphere
 only share/bathysphere "share/bathysphere/" runtime.wasm media.wasm web shim l3 media-groups.json root.json
 only share/bathysphere/shim "share/bathysphere/shim/" shim.js shim-l3.js
@@ -271,7 +273,7 @@ want_lic="$( (cd "$S/LICENSES" && ls -- *.txt; echo THIRD-PARTY-NOTICES.txt) | s
 have_lic="$( (cd "$R/LICENSES" && ls -A) | sort | paste -sd ' ' -)" || true
 if [ "$want_lic" = "$have_lic" ]; then ok "LICENSES/: $have_lic"; else fail "LICENSES/ holds '$have_lic', want '$want_lic'"; fi
 for f in "$S"/LICENSES/*.txt; do cmp -s "$f" "$R/LICENSES/$(basename "$f")" || fail "LICENSES/$(basename "$f") differs from the source"; done
-for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay; do
+for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper; do
   [ "$(od -An -tx1 -N4 "$R/$f" 2>/dev/null | tr -d ' ')" = 7f454c46 ] || fail "$f is not an ELF file"
 done
 for f in runtime.wasm media.wasm; do
@@ -301,7 +303,9 @@ if [ -f "$DIST_FILES" ]; then
       fail "$line is not in the source tarball's installer/"
     fi
   done <"$DIST_FILES"
-  for f in install.sh uninstall.sh bathys-verify-clean README.txt; do [ -n "${listed[$f]+x}" ] || fail "dist-files does not list $f"; done
+  for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall-helper.sh README.txt; do
+    [ -n "${listed[$f]+x}" ] || fail "dist-files does not list $f"
+  done
   # Nothing else in the tarball: the generated files plus what dist-files lists.
   extra="$(cd "$R" && find . -type f | sed 's|^\./||' | sort | while IFS= read -r f; do
     case "$f" in VERSION | PAYLOAD.sha256 | SOURCE-NOTE | bin/* | share/* | LICENSES/*) continue ;; esac
@@ -335,33 +339,39 @@ for b in bathys bathys-hostd bathys-sandbox; do
   needed="$(readelf -dW "$f" 2>/dev/null | awk '/\(NEEDED\)/ { print $NF }' | tr -d '[]' | paste -sd ' ' -)"
   if [ -n "$needed" ]; then fail "bin/$b needs shared libraries: $needed"; else ok "bin/$b is static (no PT_INTERP, no NEEDED)"; fi
 done
-f="$R/bin/bathys-overlay"
-if [ -f "$f" ]; then
+# The glibc binaries: Home and the overlay also load the device's libudev, the root helper links
+# Linux-PAM 1.4 or later (SPEC §2), so its symbols may need LIBPAM_ versions up to 1.4.
+for bl in bathys-overlay:libudev.so.1 bathys-helper:libpam.so.0; do
+  b="${bl%:*}"
+  f="$R/bin/$b"
+  [ -f "$f" ] || continue
   interp="$(readelf -lW "$f" | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')" || true
-  [ "$interp" = /lib64/ld-linux-x86-64.so.2 ] || fail "bin/bathys-overlay's interpreter is '$interp', want /lib64/ld-linux-x86-64.so.2"
+  [ "$interp" = /lib64/ld-linux-x86-64.so.2 ] || fail "bin/$b's interpreter is '$interp', want /lib64/ld-linux-x86-64.so.2"
   needed="$(readelf -dW "$f" | awk '/\(NEEDED\)/ { print $NF }' | tr -d '[]' | sort | paste -sd ' ' -)"
   bad=""
   for l in $needed; do
     case "$l" in
-      libc.so.6 | libm.so.6 | libgcc_s.so.1 | ld-linux-x86-64.so.2 | libudev.so.1 | libdl.so.2 | libpthread.so.0 | librt.so.1) ;;
+      libc.so.6 | libm.so.6 | libgcc_s.so.1 | ld-linux-x86-64.so.2 | libdl.so.2 | libpthread.so.0 | librt.so.1 | "${bl#*:}") ;;
       *) bad="$bad $l" ;;
     esac
   done
-  if [ -z "$bad" ]; then ok "bin/bathys-overlay needs only: $needed"; else fail "bin/bathys-overlay needs libraries outside the allowed set:$bad"; fi
+  if [ -z "$bad" ]; then ok "bin/$b needs only: $needed"; else fail "bin/$b needs libraries outside the allowed set:$bad"; fi
   vers="$(readelf -VW "$f" | grep -oE 'Name: GLIBC_[0-9A-Z_.]+' | sed 's/Name: GLIBC_//' | sort -u)" || true
-  if grep -qv '^[0-9.]*$' <<<"$vers"; then fail "bin/bathys-overlay needs GLIBC_$(grep -v '^[0-9.]*$' <<<"$vers" | head -1)"; fi
+  if grep -qv '^[0-9.]*$' <<<"$vers"; then fail "bin/$b needs GLIBC_$(grep -v '^[0-9.]*$' <<<"$vers" | head -1)"; fi
   top="$(grep '^[0-9.]*$' <<<"$vers" | sort -V | tail -1)" || true
   if [ -z "$top" ]; then
-    fail "bin/bathys-overlay has no GLIBC_ version needs (not a glibc binary?)"
+    fail "bin/$b has no GLIBC_ version needs (not a glibc binary?)"
   elif ver_le "$top" "$CEILING"; then
-    ok "bin/bathys-overlay needs at most GLIBC_$top (ceiling $CEILING)"
+    ok "bin/$b needs at most GLIBC_$top (ceiling $CEILING)"
   else
-    fail "bin/bathys-overlay needs GLIBC_$top, above the ceiling $CEILING: $(readelf -W --dyn-syms "$f" | grep -oE '[A-Za-z0-9_]+@GLIBC_[0-9.]+' | awk -F@GLIBC_ -v c="$CEILING" '{ print $2, $1 }' | sort -V | tail -3 | paste -sd ';' -)"
+    fail "bin/$b needs GLIBC_$top, above the ceiling $CEILING: $(readelf -W --dyn-syms "$f" | grep -oE '[A-Za-z0-9_]+@GLIBC_[0-9.]+' | awk -F@GLIBC_ -v c="$CEILING" '{ print $2, $1 }' | sort -V | tail -3 | paste -sd ';' -)"
   fi
-fi
+  pam="$(readelf -VW "$f" | grep -oE 'Name: LIBPAM_[0-9.]+' | sed 's/Name: LIBPAM_//' | sort -V | tail -1)" || true
+  if [ -n "$pam" ] && ! ver_le "$pam" 1.4; then fail "bin/$b needs LIBPAM_$pam, but it must run with Linux-PAM 1.4"; fi
+done
 # The string checks below read raw bytes, so no section may be compressed (SHF_COMPRESSED, flag
 # C in readelf, or the old GNU .zdebug_* sections): a build path in it would not be seen.
-for b in bathys bathys-hostd bathys-sandbox bathys-overlay; do
+for b in bathys bathys-hostd bathys-sandbox bathys-overlay bathys-helper; do
   f="$R/bin/$b"
   [ -f "$f" ] || continue
   z="$(readelf -SW "$f" 2>/dev/null | sed -nE 's/^ *\[ *[0-9]+\] *//p' |
@@ -411,7 +421,7 @@ N="$R/LICENSES/THIRD-PARTY-NOTICES.txt"
 if [ -f "$N" ]; then
   grep -oE '^Rust crate: [^ ]+ [^ ]+' "$N" | sed 's/^Rust crate: //' | sort -u >"$TMP/notice.crates"
   # Crates whose source paths (panic locations) are in the compiled files.
-  for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay share/bathysphere/runtime.wasm share/bathysphere/media.wasm; do
+  for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper share/bathysphere/runtime.wasm share/bathysphere/media.wasm; do
     [ -f "$R/$f" ] && grep -aoE '/cargo/registry/src/[^/]+/[A-Za-z0-9_.+-]+/' "$R/$f" | cut -d/ -f6
   done | sort -u | sed -nE 's/^(.+)-([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?)$/\1 \2/p' >"$TMP/shipped.crates"
   missing="$(comm -13 "$TMP/notice.crates" "$TMP/shipped.crates" | paste -sd ',' -)"
