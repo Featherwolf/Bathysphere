@@ -261,6 +261,11 @@ export interface Manifest {
   userUnits?: string[];
   /** Phase H: exact absolute paths for `fs.system.*` (requires `fs.system.read`), e.g. `/proc/cmdline`. */
   systemRead?: string[];
+  /**
+   * Phase D: reviewed Steam writes `host.steam.call` may make (requires `steam.shim`, §7.2): each after a user action
+   * or from an open surface, or with `background` at any time. Consent shows each by its reviewed reason.
+   */
+  steamWrites?: { method: string; background?: boolean }[];
   settings?: SettingDefinition[];
   /** Reserved; absent or `"sandboxed"`. */
   tier?: "sandboxed";

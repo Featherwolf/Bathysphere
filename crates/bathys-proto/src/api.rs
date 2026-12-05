@@ -576,6 +576,8 @@ pub mod push_names {
     pub const HARDWARE_CHANGED: &str = "hardware.changed";
     /// `consent.resolved {consentId, accepted}` (the consent's outcome)
     pub const CONSENT_RESOLVED: &str = "consent.resolved";
+    /// `route.open {plugin, id}` (Phase D: the target connection only, §5.6)
+    pub const ROUTE_OPEN: &str = "route.open";
 
     /// The pushes listed in §8.2, in order.
     pub const ALL: &[&str] = &[
@@ -592,6 +594,7 @@ pub mod push_names {
         DOCTOR_PROGRESS,
         HARDWARE_CHANGED,
         CONSENT_RESOLVED,
+        ROUTE_OPEN,
     ];
 
     /// May a client of this class receive push `ev` at all? (`dialog.*` and `modal.*` also go
@@ -1130,6 +1133,8 @@ pub enum L3Point {
     ContextMenu,
     /// Media (video, galleries) in Steam.
     Media,
+    /// Full pages in Steam's main window (Phase D, `contributes.routes`).
+    Route,
 }
 
 /// One point's status.
@@ -2579,6 +2584,16 @@ pub struct ConsentResolvedPush {
     pub accepted: bool,
 }
 
+/// `route.open` push (Phase D, §5.6): open the plugin's route `id` full-screen (in Steam, on the shim).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteOpenPush {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// The `contributes.routes` id.
+    pub id: String,
+}
+
 /// `hardware.changed` push (that knob's `hardware.state` entry changed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2651,6 +2666,7 @@ pub fn check_push(p: &Push) -> Result<(), String> {
         }
         n::DOCTOR_PROGRESS => de::<DoctorProgressPush>(&p.p),
         n::HARDWARE_CHANGED => de::<HardwareChangedPush>(&p.p),
+        n::ROUTE_OPEN => de::<RouteOpenPush>(&p.p),
         other => Err(format!("unknown push `{other}`")),
     }
 }
@@ -3174,6 +3190,10 @@ pub struct StateFile {
     pub granted: BTreeMap<PluginId, Vec<Permission>>,
     /// The version whose consent fields each plugin's consent covers (§4).
     pub consented: BTreeMap<PluginId, String>,
+    /// The host API version that asked each plugin's last consent (Phase D; absent for a consent before 1.2.0,
+    /// which gets no Steam writes or registrations, §7.2).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub consented_api: BTreeMap<PluginId, String>,
     /// Remembered `ui.openUrl` approvals: plugin → hosts (§5.3).
     pub open_url_approvals: BTreeMap<PluginId, Vec<String>>,
     /// Home's shortcut appid (§8.3).

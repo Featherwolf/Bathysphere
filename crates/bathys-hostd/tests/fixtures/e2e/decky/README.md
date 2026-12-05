@@ -2,4 +2,4 @@
 # E2E Decky
 
 The end-to-end test fork of bathys-hostd (`tests/e2e_decky.rs`): a Decky-style React frontend built with
-`bathys-plugin build --decky` and its Python backend.
+`bathys-plugin build --decky` and its Python backend, with a route page its Quick Access tab opens.

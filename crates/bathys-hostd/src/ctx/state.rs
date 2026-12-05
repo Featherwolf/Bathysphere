@@ -100,6 +100,7 @@ impl StateDoc {
         self.set_enabled(id, false);
         self.file.granted.remove(id);
         self.file.consented.remove(id);
+        self.file.consented_api.remove(id);
         self.file.open_url_approvals.remove(id);
         self.file.plugin_settings.remove(id);
         self.file.hardware_confirms.remove(id);

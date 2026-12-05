@@ -248,7 +248,9 @@ mod tests {
             "launchOptions": {"vars": [{"name": "DXVK_HUD", "values": "fps|full"}], "args": ["-novid"]},
             "homeRead": ["Documents/notes"], "envRead": ["LANG"], "userUnits": ["x.service"], "systemRead": ["/sys/class/power_supply"],
             "hardware": [], "instructions": [{"id": "i1", "title": "Install helper", "admin": true, "runsCode": true}],
-            "backend": false, "programs": [], "actions": [], "steamWrites": [], "routes": [],
+            "backend": false, "programs": [], "actions": [],
+            "steamWrites": [{"method": "Apps.SetAppResolutionOverride", "reason": "Change the resolution a game runs at", "background": false}],
+            "routes": [],
             "lines": [
                 {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
                 {"id": "source.replaces", "values": {"source": "the catalog"}},
@@ -258,8 +260,10 @@ mod tests {
                 {"id": "network.when", "values": {"hosts": ["api.example.com"], "setting": "Use \"weather\"\u{1b}"}},
                 {"id": "media.group", "values": {"group": "steam", "hosts": ["cdn.akamai.steamstatic.com"]}},
                 {"id": "launch.vars", "values": {"vars": ["DXVK_HUD=fps|full"]}},
+                {"id": "steam.writes", "values": {"changes": ["Change the resolution a game runs at"]}},
                 {"id": "fs.home.read", "values": {"paths": ["~/Documents/notes"]}},
                 {"id": "instructions.admin", "values": {"titles": ["Install helper"]}},
+                {"id": "routes", "values": {"pages": ["Board\u{1b}"]}},
                 {"id": "keep.data", "values": {}}
             ],
             "replacesSource": true
@@ -288,8 +292,10 @@ mod tests {
             "  Connect only while \"Use \\u{22}weather\\u{22}\\u{1b}\" is on: api.example.com  (#network.when)\n",
             "  Show pictures and videos from steam: cdn.akamai.steamstatic.com  (#media.group)\n",
             "  Set these launch options: DXVK_HUD=fps|full  (#launch.vars)\n",
+            "  Make these changes in Steam: Change the resolution a game runs at  (#steam.writes)\n",
             "  Read these files in your home folder: ~/Documents/notes  (#fs.home.read)\n",
             "  Show admin steps you run yourself: Install helper  (#instructions.admin)\n",
+            "  Add these pages to Steam: Board\\u{1b}  (#routes)\n",
             "  Keep this plugin's data, approvals and hardware rules  (#keep.data)\n",
             &format!("What each (#...) means: {FAQ}#...\nConsent is all or nothing.\n"),
         ] {

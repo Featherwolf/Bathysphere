@@ -25,6 +25,7 @@
             "hello",
             "shim.result",
             "shim.event",
+            "shim.callback",
             "l3.health",
             "surface.open",
             "surface.close",
@@ -187,6 +188,41 @@
           "if": {
             "properties": {
               "op": {
+                "const": "shim.callback"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "handles": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {}
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "handles",
+                  "args"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
                 "const": "l3.health"
               }
             }
@@ -202,7 +238,8 @@
                       "gamePage",
                       "quickAccessTab",
                       "contextMenu",
-                      "media"
+                      "media",
+                      "route"
                     ]
                   },
                   "ok": {
@@ -415,12 +452,15 @@
             "shim.call",
             "shim.store",
             "shim.internal",
+            "shim.register",
+            "shim.unregister",
             "surface.tree",
             "l3.mounts",
             "dialog.open",
             "dialog.closed",
             "modal.open",
-            "modal.closed"
+            "modal.closed",
+            "route.open"
           ]
         },
         "p": {
@@ -552,6 +592,81 @@
           "if": {
             "properties": {
               "ev": {
+                "const": "shim.register"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "handle": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {}
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "handle",
+                  "method",
+                  "args"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "shim.unregister"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "handle": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "handle"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
                 "const": "l3.mounts"
               }
             }
@@ -577,7 +692,8 @@
                           "enum": [
                             "gamePage",
                             "quickAccessTab",
-                            "contextMenu"
+                            "contextMenu",
+                            "route"
                           ]
                         },
                         "id": {

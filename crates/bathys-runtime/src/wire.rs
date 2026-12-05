@@ -75,6 +75,12 @@ pub struct Incoming<'a> {
     /// memory cap in MiB.
     #[serde(default, rename = "memoryLimitMb")]
     pub memory_limit_mb: Option<u32>,
+    /// `init` (Phase D): the device's UTC offset now, in minutes.
+    #[serde(default, rename = "utcOffsetMin")]
+    pub utc_offset_min: Option<i32>,
+    /// `init` (Phase D): `[from, minutes]` pairs, the offset from each time on (passed to the plugin untouched).
+    #[serde(borrow, default, rename = "utcOffsets")]
+    pub utc_offsets: Option<&'a RawValue>,
 }
 
 /// `e` of a failed `result`: any code string is accepted (unknown codes reach the plugin as-is).

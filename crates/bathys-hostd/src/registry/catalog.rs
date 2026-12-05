@@ -9,10 +9,9 @@
 //!   the target metadata against the manifest, §9.2) and asks for consent; `{source: "file"}`
 //!   needs `developerMode` and always shows the full prompt with the package's SHA-256.
 //! - `update.check` lists newer offered versions of catalog-installed plugins; `needsConsent`
-//!   is computed from the catalog data (permissions, network, media, backend and programs)
-//!   because the other consent fields are only known once the package is downloaded:
-//!   `update.apply` computes the exact change from the manifest and asks for consent whenever it
-//!   is needed.
+//!   is computed from the catalog data (permissions, network, media, backend, programs, actions, steamWrites and
+//!   routes) because the other consent fields are only known once the package is downloaded: `update.apply`
+//!   computes the exact change from the manifest and asks for consent whenever it is needed.
 //! - Revocations are applied at start (cached catalog) and after every refresh.
 
 use std::sync::Arc;
@@ -163,6 +162,8 @@ impl RegistryCore {
             || v.backend != g.backend.is_some()
             || v.programs != g.programs
             || v.actions != g.actions
+            || v.steam_writes != g.steam_writes
+            || v.routes != g.contributes.routes
     }
 
     pub(super) async fn update_check(&self) -> RpcResult<Vec<UpdateInfo>> {

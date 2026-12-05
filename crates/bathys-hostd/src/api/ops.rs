@@ -316,9 +316,6 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         .map(|r| {
             let m = &r.ctx.manifest;
             let rt = svc.supervisor.status(&r.ctx.id);
-            // A version with actions, writes or routes is never run yet (`consent::refuse_phase_d`): none of its
-            // surfaces works.
-            let refused = crate::consent::refuse_phase_d(m).is_err();
             PluginEntry {
                 id: r.ctx.id.clone(),
                 name: m.name.clone(),
@@ -337,11 +334,7 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
                         surface: s.kind,
                         id: s.id.to_owned(),
                         title: s.title.to_owned(),
-                        status: if refused {
-                            SurfaceStatus::Unavailable
-                        } else {
-                            SurfaceStatus::from_layer_state(layer_state(s.kind.layer()))
-                        },
+                        status: SurfaceStatus::from_layer_state(layer_state(s.kind.layer())),
                     })
                     .collect(),
                 late_replies: rt.late_replies,

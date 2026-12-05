@@ -27,10 +27,10 @@ use bathys_proto::api::{
     DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, MenuRunParams, PointHealth, RestartTracker,
     SteamHealth, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
 };
-use bathys_proto::callable::L2Contract;
+use bathys_proto::callable::{scrub_result, Kind, L2Contract};
 use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::{self as b, limits, methods, CurrentApp, GamefilesRoot};
-use bathys_proto::rpc::HostEvent;
+use bathys_proto::rpc::{HostEvent, SteamCallbackParams};
 use bathys_proto::shim::{
     op_names, push_names, HelloParams, L3HealthParams, L3Mount, L3Mounts, MountPoint, ShimEventParams,
 };
@@ -44,13 +44,14 @@ use crate::steam::cdp::{
 };
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
-use crate::steam::shim::ShimLink;
+use crate::steam::shim::{ShimLink, ShimRequest};
 use crate::steam::{
-    artwork, callable, flag, l3, launchopts, restart, session, SteamConfig, SteamHealthReport, SteamService,
+    artwork, callable, flag, l3, launchopts, registrations, restart, session, SteamConfig, SteamHealthReport,
+    SteamService,
 };
 use crate::types::{
-    internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission, PluginCtx,
-    PluginId, RpcResult, RpcResultExt, SurfaceKind,
+    internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission, PluginId,
+    RpcResult, RpcResultExt, SurfaceKind,
 };
 use crate::Component;
 use bathys_proto::manifest::MediaGroups;
@@ -96,6 +97,7 @@ struct State {
     last_call: Option<(PluginId, Instant)>,
     call_seq: u64,
     l3: L3State,
+    regs: registrations::Registrations,
 }
 
 /// The Steam service.
@@ -254,6 +256,7 @@ impl SteamSvc {
                 last_call: None,
                 call_seq: 0,
                 l3: L3State::default(),
+                regs: registrations::Registrations::default(),
             }),
             ctx,
             cfg,
@@ -766,6 +769,11 @@ impl Svc {
         let svc = self.ctx.svc();
         let de = |p: Value| -> RpcResult<_> { Ok(p) };
         match op {
+            op_names::SHIM_CALLBACK => {
+                let cb = serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
+                self.callback(cb).await;
+                Ok(json!({}))
+            }
             op_names::SHIM_EVENT => {
                 let e: ShimEventParams =
                     serde_json::from_value(de(p)?).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
@@ -1039,7 +1047,8 @@ impl Svc {
         lock(&self.st).contract.clone()
     }
 
-    async fn shim_call(&self, plugin: &Arc<PluginCtx>, method: &str, p: &Value) -> RpcResult<Value> {
+    async fn shim_call(&self, call: &CallCtx, method: &str, p: &Value) -> RpcResult<Value> {
+        let plugin = &call.plugin;
         let suspended = self.suspended(&plugin.id);
         let t = self.cfg.timing.call_timeout;
         // Only a request that reaches the shim can take Steam down: the crash breaker blames
@@ -1048,11 +1057,83 @@ impl Svc {
         if method == "steam.call" {
             let cp = b::parse_params::<methods::SteamCall>(p)?;
             let contract = self.contract();
-            callable::steam_call(&self.cfg.callable, contract.as_deref(), &link, plugin, suspended, cp, t).await
+            let svc = self.ctx.svc();
+            let user_action = || {
+                svc.supervisor.has_open_surface(&plugin.id)
+                    || svc.broker.has_activation(&plugin.id, method, limits::STEAM_WRITE_ACTIVATION_MS)
+            };
+            let consented = self.ctx.state().read(|d| d.file.consented_api.contains_key(&plugin.id));
+            let s = callable::Standing { suspended, consented, user_action: &user_action };
+            match callable::check(&self.cfg.callable, contract.as_deref(), plugin, s, &cp)?.kind {
+                Kind::Register => self.register(call, &link, cp, t).await,
+                _ => callable::steam_call(&link, cp, t).await,
+            }
+        } else if method == "steam.unregister" {
+            let up = b::parse_params::<methods::SteamUnregister>(p)?;
+            let ended = lock(&self.st).regs.remove(&plugin.id, up.handle);
+            if ended {
+                self.unregister_in_shim(vec![up.handle]);
+            }
+            Ok(json!({}))
         } else {
             let sp = b::parse_params::<methods::SteamStoreGet>(p)?;
             callable::store_get(&self.cfg.callable, &link, plugin, suspended, sp, t).await
         }
+    }
+
+    /// `steam.call` of a registration (§7.2): a new handle for the calling run, registered in the shim.
+    async fn register(
+        &self,
+        call: &CallCtx,
+        link: &BlameLink<'_>,
+        cp: b::SteamCallParams,
+        t: Duration,
+    ) -> RpcResult<Value> {
+        let (method, args) = (cp.method, cp.args.unwrap_or_default());
+        let reg = registrations::Reg {
+            plugin: call.plugin.id.clone(),
+            run: call.run,
+            method: method.clone(),
+            args: args.clone(),
+        };
+        let handle = lock(&self.st).regs.add(reg)?;
+        match link.request(ShimRequest::Register { handle, method, args }, t).await {
+            Ok(_) => Ok(json!({ "handle": handle })),
+            Err(e) => {
+                lock(&self.st).regs.remove(&call.plugin.id, handle);
+                Err(e)
+            }
+        }
+    }
+
+    /// Tell the shim the registrations `handles` ended (it unregisters from Steam what no one shares any more).
+    fn unregister_in_shim(&self, handles: Vec<u64>) {
+        let (Some(me), false) = (self.me.upgrade(), handles.is_empty()) else { return };
+        tokio::spawn(async move {
+            for handle in handles {
+                let _ = me.link.request(ShimRequest::Unregister { handle }, me.cfg.timing.internal_timeout).await;
+            }
+        });
+    }
+
+    /// Deliver a `shim.callback` (§7.2): to each registration's run, within its plugin's rate; a handle whose run
+    /// ended meanwhile ends too.
+    async fn callback(&self, cb: bathys_proto::shim::ShimCallback) {
+        let mut args = Value::Array(cb.args);
+        if scrub_result(&mut args).is_err() {
+            return;
+        }
+        let Value::Array(args) = args else { return };
+        let out = lock(&self.st).regs.deliveries(&cb.handles, Instant::now());
+        let sup = self.ctx.svc().supervisor.clone();
+        let mut gone = Vec::new();
+        for (handle, r) in out {
+            let p = SteamCallbackParams { method: r.method, handle, args: args.clone() };
+            if !sup.steam_callback(&r.plugin, r.run, p) && lock(&self.st).regs.remove(&r.plugin, handle) {
+                gone.push(handle);
+            }
+        }
+        self.unregister_in_shim(gone);
     }
 
     async fn call(&self, call: &CallCtx, method: &str, p: &Value) -> RpcResult<Value> {
@@ -1142,7 +1223,7 @@ impl Svc {
                 let ap = b::parse_params::<methods::SteamArtworkReset>(p)?;
                 artwork::reset(&self.steam, self.ctx.paths(), plugin, &ap, &home).await.map(|()| json!({}))
             }
-            "steam.call" | "steam.store.get" => self.shim_call(plugin, method, p).await,
+            "steam.call" | "steam.store.get" | "steam.unregister" => self.shim_call(call, method, p).await,
             "fs.home.read" | "fs.home.stat" => {
                 let (path, max, enc) = if method == "fs.home.stat" {
                     (b::parse_params::<methods::FsHomeStat>(p)?.path, None, Default::default())
@@ -1273,6 +1354,16 @@ impl LinkEvents for Svc {
             (st.tracker.set_source(Source::L2, &scan, &home), before)
         };
         self.emit_changes(changes, before);
+        // §7.2: the new injection registers every live plugin registration again.
+        if let Some(me) = self.me.upgrade() {
+            let regs = lock(&self.st).regs.all();
+            tokio::spawn(async move {
+                for (handle, r) in regs {
+                    let req = ShimRequest::Register { handle, method: r.method, args: r.args };
+                    let _ = me.link.request(req, me.cfg.timing.internal_timeout).await;
+                }
+            });
+        }
         self.refresh_locale_and_build().await;
         self.refresh_l2_health();
         self.refresh_l3().await;
@@ -1423,6 +1514,10 @@ impl SteamService for SteamSvc {
         self.inner.recompute_home();
     }
 
+    fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
+        self.inner.mounted(plugin, MountPoint::Route, id)
+    }
+
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {
         if !url.starts_with("steam://") || !url.bytes().all(|b| (0x21..0x7f).contains(&b)) {
             return Err(rpc_err(ErrorCode::Einval, "only steam:// URLs of printable ASCII go to Steam"));
@@ -1455,6 +1550,15 @@ impl SteamService for SteamSvc {
             }
         }
         r
+    }
+
+    fn run_ended(&self, plugin: &PluginId, run: crate::types::RunId) {
+        let gone = lock(&self.inner.st).regs.end_run(plugin, run);
+        self.inner.unregister_in_shim(gone);
+    }
+
+    async fn steam_callback(&self, cb: bathys_proto::shim::ShimCallback) {
+        self.inner.callback(cb).await;
     }
 
     async fn health(&self) -> SteamHealthReport {

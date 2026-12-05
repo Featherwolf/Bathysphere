@@ -123,6 +123,7 @@ pub const METHODS: &[MethodSpec] = &[
     m("clipboard.write", Some(P::ClipboardWrite)),
     m("steam.call", Some(P::SteamShim)),
     m("steam.store.get", Some(P::SteamShim)),
+    m("steam.unregister", Some(P::SteamShim)),
     m("ui.refresh", None),
     m("ui.confirm", None),
     m("ui.details", None),

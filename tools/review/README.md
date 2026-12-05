@@ -146,10 +146,10 @@ mutations of them.
   `system.sensors.read`) count as used when declared and one of those methods is called, but such a call
   never makes them look needed. `steam.call` and `steam.store.get` targets are checked against the
   plugin-callable list hostd compiles in, `crates/bathys-steam/plugin-callable.json` (found by walking up,
-  `BATHYS_PLUGIN_CALLABLE`, else the wasm's `tables`, else a built-in copy; v1.1 ships it empty, so every
-  target is unlisted and answers `EPERM`) and
-  `never-list.json`: never-listed and host-internal targets are high, write targets medium, other unlisted
-  ones low, computed ones medium. `broker.unknown-method` names the method first (plugin-cli parses it);
+  `BATHYS_PLUGIN_CALLABLE`, else the wasm's `tables`, else a built-in copy) and
+  `never-list.json`: never-listed targets, registrations that report input and unlisted host-internal ones
+  are high, unlisted writes and registrations medium, other unlisted ones low, computed ones medium. A
+  `steamWrites` method that is not a reviewed write on the list is high: hostd refuses the package. `broker.unknown-method` names the method first (plugin-cli parses it);
 - network: `net.fetch` URLs are resolved through constants, templates, concatenation and helpers; the host
   is checked against the hosts the plugin may contact (§5.4: `network` hosts and media hostnames, exact, no
   subdomains; members of `@steam-media` are fetched by hostd for images only, so `net.fetch` to one is

@@ -10,6 +10,8 @@ import { Health } from "../src/health";
 import { Host, type Port } from "../src/host";
 import { parseBoot, startL3 } from "../src/l3";
 import { isSteamMedia, Media, type BlobApi } from "../src/media";
+import { historyOf, pagePath } from "../src/points/route";
+import { parseMounts } from "../src/surfaces";
 import { HOST_LINE_SECRET, HOST_LINE_SETTING, placeholderTree, preprocess } from "../src/render/preprocess";
 
 test("preprocess: secret fields and settings become host lines, code loses Copy, text fields are indexed by the renderer's stop ids", () => {
@@ -201,4 +203,15 @@ test("host: requests resolve with v and reject with HostError; pushes are dispat
   assert.equal(h.isClosed(), true);
   assert.equal(h.send("l3.health", {}), false);
   await assert.rejects(h.request("x", {}), /closed/);
+});
+
+test("route: l3.mounts carry route mounts, a page's path, react-router's history in a context value", () => {
+  const m = { plugin: "io.example.a", pluginName: "A", point: "route", id: "board", title: "Board", icon: "asset:icon.png" };
+  assert.deepEqual(parseMounts({ points: [m] }), [m]);
+  assert.equal(parseMounts({ points: [{ ...m, point: "page" }] }), null);
+  assert.equal(pagePath(m), "/bathysphere/io.example.a/board");
+  const h = { location: { pathname: "/library/home" }, push() {}, goBack() {}, listen: () => () => {} };
+  assert.equal(historyOf({ history: h, location: h.location, match: null }), h);
+  assert.equal(historyOf(h), h);
+  for (const no of [null, { location: { pathname: "/" } }, { history: { ...h, goBack: undefined } }, { ...h, location: {} }]) assert.equal(historyOf(no), null);
 });

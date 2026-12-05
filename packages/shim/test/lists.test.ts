@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The §7.2 lists: the shipped plugin-callable.json is empty for goal 1 (D-PLUGIN-CALLABLE) and
-// byte-equal to hostd's crates/bathys-steam/plugin-callable.json; the rules every entry must meet
-// (read-only contract methods with a known arity and a valid permission, none on the never-list)
-// are checked on the test fixture these unit tests are built with
-// (test/plugin-callable.fixture.json); host-internal.json lists only contract methods and core
-// stores, and every contract method the shim's own code calls; the never-list data agrees with
-// bathys-proto and the spec.
+// The §7.2 lists: the shipped plugin-callable.json is byte-equal to hostd's
+// crates/bathys-steam/plugin-callable.json; the rules every entry must meet (a contract method with a
+// known arity whose name says its kind, a write's or registration's argument rules, the plugins it
+// unblocks, a valid permission, none on the never-list) are checked on it and on the test fixture these
+// unit tests are built with (test/plugin-callable.fixture.json); host-internal.json lists only contract
+// methods and core stores, and every contract method the shim's own code calls; the never-list data
+// agrees with bathys-proto and the spec.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CONTRACT } from "../src/contract.generated";
 import { L3_OPS } from "../src/l3port";
-import { HOST_INTERNAL, isPluginCallable, isReadOnlyName, methodNever, NEVER, neverKey, PLUGIN_CALLABLE, STORE_PATH } from "../src/lists";
+import { argsAllowed, HOST_INTERNAL, isPluginCallable, isReadOnlyName, kindOf, methodNever, NEVER, neverKey, PLUGIN_CALLABLE, STORE_PATH, type PluginCallable } from "../src/lists";
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = join(pkg, "..", "..");
@@ -39,6 +39,7 @@ test("never-list.json matches bathys-proto's callable.rs", () => {
   assert.deepEqual(NEVER.words, rustList(src, "NEVER_WORDS"));
   assert.deepEqual(NEVER.namespaces, rustList(src, "NEVER_NAMESPACES"));
   assert.deepEqual(NEVER.writesIn, rustList(src, "NEVER_WRITES_IN"));
+  assert.deepEqual(NEVER.registerWords, rustList(src, "NEVER_REGISTER_WORDS"));
   assert.deepEqual(NEVER.methods, rustList(src, "NEVER_METHODS"));
   assert.deepEqual(NEVER.methodPrefixes, rustList(src, "NEVER_METHOD_PREFIXES"));
   assert.deepEqual(NEVER.systemPowerWords, rustList(src, "SYSTEM_POWER_WORDS"));
@@ -55,33 +56,36 @@ test("never-list.json matches SPEC §7.2", () => {
   for (const n of NEVER.writesIn) assert.ok(s.includes(`writes in \`${n}.*\``), n);
   for (const m of NEVER.methods) assert.ok(s.includes(`\`${m}\``), m);
   for (const p of NEVER.methodPrefixes) assert.ok(s.includes(`\`${p}*\``), p);
+  for (const w of NEVER.registerWords) assert.ok(s.includes(`\`${w}\``), w);
   assert.ok(s.includes("`^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`"));
   assert.ok(s.includes(`\`stores\` never lists \`${NEVER.neverStore}\``));
 });
 
-test("plugin-callable rules (on the test fixture): read-only contract methods with a known arity, none on the never-list", () => {
+/** The §7.2 entry rules a list's every entry meets. */
+function checkList(list: PluginCallable) {
   const perms = permissions();
   assert.ok(perms.has("steam.apps.read") && perms.has("system.info"), "permission names parsed");
-  assert.equal(PLUGIN_CALLABLE.schema, "bathysphere.plugin-callable/1");
-  const names = Object.keys(PLUGIN_CALLABLE.methods);
+  assert.equal(list.schema, "bathysphere.plugin-callable/1");
+  const names = Object.keys(list.methods);
   assert.ok(names.length > 0);
   for (const name of names) {
-    const e = PLUGIN_CALLABLE.methods[name]!;
+    const e = list.methods[name]!;
     assert.ok(Object.prototype.hasOwnProperty.call(methods, name), `${name} is in the contract`);
-    assert.notEqual(methods[name], null, `${name} has a known arity`);
-    assert.ok(isReadOnlyName(name), `${name} has a read-only name`);
-    assert.ok(!/^[A-Za-z]+\.Register/.test(name), `${name} takes no callback`);
+    const arity = methods[name];
+    assert.ok(arity, `${name} has a known arity`);
+    assert.equal(kindOf(name), e.kind, `${name}'s name says it is a ${e.kind}`);
     assert.equal(methodNever(name), undefined, `${name} is not on the never-list`);
-    assert.ok(isPluginCallable(name));
-    assert.deepEqual(Object.keys(e).sort(), ["permission", "reason", "since"]);
+    assert.deepEqual(Object.keys(e).sort(), e.kind === "read" ? ["kind", "permission", "plugins", "reason", "since"] : ["args", "kind", "permission", "plugins", "reason", "since"]);
+    if (e.kind !== "read") assert.equal(e.args!.length + Number(e.kind === "register"), arity.max, `${name}: a rule for each argument but a registration's callback`);
+    assert.ok(e.plugins.length > 0 && new Set(e.plugins).size === e.plugins.length, `${name} names the plugins it unblocks`);
     assert.ok(perms.has(e.permission), `${name}: ${e.permission} is a §3.3 permission`);
     assert.notEqual(e.permission, "steam.shim", `${name}: permission names the data, not steam.shim`);
     if (/shortcut/i.test(name)) assert.equal(e.permission, "steam.shortcuts.read");
     assert.ok(e.reason.trim().length > 0 && [...e.reason].length <= 500);
     assert.match(e.since, /^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4}))?$/);
-    assert.ok(!Object.prototype.hasOwnProperty.call(HOST_INTERNAL.methods, name), `${name} is not host-internal`);
+    if (Object.prototype.hasOwnProperty.call(HOST_INTERNAL.methods, name)) assert.equal(e.kind, "register", `${name}: host-internal, listed only as a shared registration`);
   }
-  for (const [store, members] of Object.entries(PLUGIN_CALLABLE.stores)) {
+  for (const [store, members] of Object.entries(list.stores)) {
     assert.ok(stores.includes(store), `${store} is a core store`);
     assert.notEqual(store, NEVER.neverStore);
     assert.ok(Object.keys(members).length > 0, `${store} lists members`);
@@ -92,9 +96,21 @@ test("plugin-callable rules (on the test fixture): read-only contract methods wi
         assert.ok(!NEVER.forbiddenSegments.includes(seg));
       }
       assert.ok(perms.has(e.permission) && e.permission !== "steam.shim");
+      assert.equal(e.kind, "read");
       if (/shortcut/i.test(path)) assert.equal(e.permission, "steam.shortcuts.read");
     }
   }
+}
+
+test("plugin-callable rules, on the test fixture: each kind's name rule, argument rules, plugins, none on the never-list", () => {
+  checkList(PLUGIN_CALLABLE);
+  assert.ok(isPluginCallable("Apps.SetAppResolutionOverride", "write") && !isPluginCallable("Apps.SetAppResolutionOverride", "read"));
+  assert.ok(isPluginCallable("GameSessions.RegisterForAppLifetimeNotifications", "register"), "a host-internal registration, shared");
+  assert.ok(argsAllowed("Apps.SetAppResolutionOverride", [570, "1280x800"]) && argsAllowed("Apps.GetPlaytime", [570]));
+  for (const args of [[570, "1280x800; rm"], [0, "Native"], [1.5, "Native"], ["570", "Native"], [570, "Native", 1], [570, 1280]]) {
+    assert.ok(!argsAllowed("Apps.SetAppResolutionOverride", args), JSON.stringify(args));
+  }
+  assert.ok(!argsAllowed("Downloads.RegisterForDownloadItems", [1]), "a registration's rules cover its arguments before the callback");
 });
 
 test("the never rules refuse what §7.2 names", () => {
@@ -118,8 +134,10 @@ test("the never rules refuse what §7.2 names", () => {
     "Settings.SetSetting",
     "User.StartLogin",
     "Downloads.SuspendLanPeerContent",
-    "Apps.RegisterForAppDetails",
-    "GameSessions.RegisterForAppLifetimeNotifications",
+    "Input.RegisterForControllerInputMessages",
+    "Input.RegisterForConfigSelectionChanges",
+    "Apps.RegisterForGameKeyboardMessages",
+    "System.RegisterForOnSuspendRequest",
     "Apps.GetCachedPassword",
     "Friends.GetWalletBalance",
     "Apps.BIsMachineThing",
@@ -134,13 +152,12 @@ test("the never rules refuse what §7.2 names", () => {
   assert.ok(callable.length > 20, `${callable.length} candidates remain`);
 });
 
-test("host-internal.json: contract methods and core stores only, none plugin-callable", () => {
+test("host-internal.json: contract methods and core stores only, plugin-callable only as a listed registration", () => {
   assert.equal(HOST_INTERNAL.schema, "bathysphere.shim-host-internal/1");
   for (const name of Object.keys(HOST_INTERNAL.methods)) {
     assert.ok(Object.prototype.hasOwnProperty.call(methods, name), `${name} is in the contract`);
     assert.notEqual(methods[name], null, `${name} has a known arity`);
-    assert.ok(!Object.prototype.hasOwnProperty.call(PLUGIN_CALLABLE.methods, name));
-    assert.notEqual(methodNever(name), undefined, `${name}: plugins cannot name host-internal methods`);
+    if (!/\.Register/.test(name)) assert.notEqual(methodNever(name), undefined, `${name}: plugins cannot name host-internal writes`);
   }
   for (const store of Object.keys(HOST_INTERNAL.stores)) {
     assert.ok(stores.includes(store), `${store} is a core store`);
@@ -176,20 +193,17 @@ test("every contract method the shim's code names is on host-internal.json", () 
   for (const m of Object.keys(HOST_INTERNAL.methods)) assert.ok(named.has(m), `${m} is listed but unused`);
 });
 
-test("the shipped plugin-callable.json is empty (goal 1) and byte-equal to hostd's crates/bathys-steam/plugin-callable.json", () => {
+test("the shipped plugin-callable.json keeps the rules and is byte-equal to hostd's crates/bathys-steam/plugin-callable.json", () => {
   const shim = read("packages/shim/src/plugin-callable.json");
   assert.equal(shim, read("crates/bathys-steam/plugin-callable.json"), "hostd's file is the authority; the shim's copy equals it byte for byte");
-  const list = JSON.parse(shim) as { schema: string; methods: object; stores: object };
-  assert.equal(list.schema, "bathysphere.plugin-callable/1");
-  assert.deepEqual(Object.keys(list.methods), [], "no method is reviewed for goal 1");
-  assert.deepEqual(Object.keys(list.stores), [], "no store member is reviewed for goal 1");
+  checkList(JSON.parse(shim) as PluginCallable);
   // The fixture the tests are built with is another file.
-  assert.notDeepEqual(PLUGIN_CALLABLE.methods, {}, "the unit tests run with test/plugin-callable.fixture.json");
+  assert.ok(Object.prototype.hasOwnProperty.call(PLUGIN_CALLABLE.methods, "Apps.GetPlaytime"), "the unit tests run with test/plugin-callable.fixture.json");
 });
 
 test("shim-l3's port sends exactly bathys-proto's shim ops other than the L2 shim's own", () => {
   // schemas/gen/proto-tables.json is generated from bathys-proto (shim::op_names::ALL)
   const tables = JSON.parse(read("schemas/gen/proto-tables.json")) as { shim: { ops: string[] } };
-  const l2 = ["hello", "shim.result", "shim.event"];
+  const l2 = ["hello", "shim.result", "shim.event", "shim.callback"];
   assert.deepEqual([...L3_OPS], tables.shim.ops.filter((op) => !l2.includes(op)));
 });

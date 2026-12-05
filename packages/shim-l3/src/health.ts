@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // @layer L3
 // `l3.health {point, ok, reason?}` (§7.1, §7.3): one entry per point, sent when it changes.
-// Points: `resolver`, `gamePage`, `quickAccessTab`, `contextMenu`, `media`. hostd pauses a point
+// Points: `resolver`, `gamePage`, `quickAccessTab`, `contextMenu`, `media`, `route`. hostd pauses a point
 // that reports ok:false (its mounts leave `l3.mounts`, its surfaces fall back to L1); a failed
 // resolver pauses every point. A point that failed stays failed for this injection.
 import type { Host } from "./host";
 import { clip } from "./util";
 
-export type HealthPoint = "resolver" | "gamePage" | "quickAccessTab" | "contextMenu" | "media";
-export const HEALTH_POINTS: readonly HealthPoint[] = ["resolver", "gamePage", "quickAccessTab", "contextMenu", "media"];
+export type HealthPoint = "resolver" | "gamePage" | "quickAccessTab" | "contextMenu" | "media" | "route";
+export const HEALTH_POINTS: readonly HealthPoint[] = ["resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route"];
 
 export interface PointState {
   ok: boolean;

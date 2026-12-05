@@ -262,6 +262,21 @@ pub trait Supervisor: Component {
     /// there is none (the caller answers `EINVAL`, or `EBUSY` for hardware confirms).
     fn dialog_target(&self, plugin: &PluginId, which: DialogTarget) -> Option<ConnId>;
 
+    /// Where the plugin's route `id` opens for `ui.navigate` (§5.6): the renderer it was last used on
+    /// ([`Supervisor::dialog_target`]) when that is Home, the overlay, or Steam with the route mounted there; else
+    /// every Home and overlay connection (the web UI draws no pages). Errors: `EINVAL` (no renderer shows the
+    /// plugin), `EBUSY` (no window can show the page).
+    fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
+        let _ = (plugin, id);
+        Err(crate::types::rpc_err(crate::types::ErrorCode::Einval, "no renderer shows the plugin"))
+    }
+
+    /// `ui.navigate` opened the plugin's route `id` with `params`: they become the ctx `params` of its instance, which
+    /// renders again when they change (§5.2).
+    fn set_route_params(&self, plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
+        let _ = (plugin, id, params);
+    }
+
     /// `ui.refresh`: the instance must be open (`EINVAL`); render again and push. The 4/s per
     /// instance limit is the broker's (`ERATE`).
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()>;
@@ -309,6 +324,18 @@ pub trait Supervisor: Component {
 
     /// The user enabled a suspended plugin again: clear the crash history and the suspension.
     async fn clear_suspension(&self, plugin: &PluginId);
+
+    /// Send `steam.callback` (§7.2) to the plugin's run `run` when it is ready (else the callback is dropped: it
+    /// never starts or keeps a sandbox, §4). `false` when `run` is not the plugin's run any more.
+    fn steam_callback(
+        &self,
+        plugin: &PluginId,
+        run: crate::types::RunId,
+        p: bathys_proto::rpc::SteamCallbackParams,
+    ) -> bool {
+        let _ = (plugin, run, p);
+        false
+    }
 }
 
 /// Build M1's supervisor.

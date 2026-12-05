@@ -277,11 +277,14 @@ describe("§7.2 host-internal names", () => {
     );
   });
 
-  test("plugins cannot name them", () => {
-    // bathys_proto `method_never` checks the `User.*` write rule first.
-    assert.equal(methodNever("User.RegisterForPrepareForSystemSuspendProgress"), "writes in `User.*` are never callable");
-    assert.equal(methodNever("Apps.RegisterForAppDetails"), "host-internal; plugins cannot name it");
-    assert.equal(methodNever("GameSessions.RegisterForAppLifetimeNotifications"), "host-internal; plugins cannot name it");
+  test("plugins name the methods only as listed registrations; never the store members", () => {
+    // Phase D: a reviewed entry may list a host-internal registration, which the shim shares; the list decides.
+    for (const m of ["User.RegisterForPrepareForSystemSuspendProgress", "Apps.RegisterForAppDetails", "GameSessions.RegisterForAppLifetimeNotifications"]) {
+      assert.equal(methodNever(m), undefined, m);
+    }
+    assert.equal(methodNever("User.SetSomething"), "writes in `User.*` are never callable");
+    assert.equal(methodNever("Input.RegisterForControllerInputMessages"), "registrations that report input, keyboard or text entry are never callable");
+    assert.equal(methodNever("Apps.RegisterForGameKeyboardMessages"), "registrations that report input, keyboard or text entry are never callable");
     assert.equal(methodNever("System.RegisterForOnSuspendRequest"), "System power, format and reboot methods are never callable");
     assert.equal(memberNever("SteamUIStore", "MainRunningAppID"), "host-internal; plugins cannot name it");
     assert.equal(memberNever("g_PopupManager", "window.location.pathname"), "host-internal; plugins cannot name it");

@@ -86,6 +86,19 @@ fn init_v11_fields_are_accepted() {
     h.shutdown();
 }
 
+/// Phase D (§5.6): `utcOffsetMin` and `utcOffsets` reach the plugin, for the local `Date` methods of the Decky stand-ins.
+#[test]
+fn init_utc_offsets_reach_the_plugin() {
+    let mut h = Host::spawn(plugin("__bathys.onInvoke(() => [__bathys.utcOffsetMin, __bathys.utcOffsets]);"));
+    let mut init = serde_json::to_value(init_msg(&default_manifest(), json!({}))).unwrap();
+    init["utcOffsetMin"] = json!(-210);
+    init["utcOffsets"] = json!([[0, -210], [1_000, -150]]);
+    h.send_json(&init);
+    h.wait_ready();
+    assert_eq!(h.invoke_ok("x", json!({})), json!([-210, [[0, -210], [1_000, -150]]]));
+    h.shutdown();
+}
+
 #[test]
 fn calls_and_results_pair_by_id() {
     let mut h = harness(

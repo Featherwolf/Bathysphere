@@ -4,8 +4,8 @@
 // `start(this.l3port(), boot)` on the shim's handler), check the boot object hostd passed
 // (`{clstamp, bundler, pack}`: the anchor packs that apply to the running build), resolve the
 // chosen pack over the live page, report `l3.health` per point, and run the points that passed:
-// the game-page section, the Quick Access tab and library context-menu entries, all drawn by the
-// in-Steam renderer. Everything is torn down when the port closes (the shim stopped): roots
+// the game-page section, the Quick Access tab, library context-menu entries and route pages, all
+// drawn by the in-Steam renderer. Everything is torn down when the port closes (the shim stopped): roots
 // unmounted, wrappers restored, observers and timers stopped.
 import { inputContractProblem } from "./constants";
 import { Health } from "./health";
@@ -15,6 +15,7 @@ import { choosePack, type Era } from "./pack";
 import { ContextMenuPoint } from "./points/contextmenu";
 import { GamePagePoint } from "./points/gamepage";
 import { QamPoint } from "./points/qam";
+import { RoutePoint } from "./points/route";
 import { SteamReact } from "./react";
 import { ViteRegistry, type ViteEnv } from "./registry/vite";
 import { Slicer, type ModuleSystem } from "./registry/types";
@@ -81,6 +82,7 @@ export class L3 {
   gamePage: GamePagePoint | null = null;
   qam: QamPoint | null = null;
   menu: ContextMenuPoint | null = null;
+  route: RoutePoint | null = null;
   private stopped = false;
   private mountsSeen: unknown = null;
   /**
@@ -97,7 +99,10 @@ export class L3 {
     this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
     const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
-    this.media = new Media(host, blobApi(win), (plugin) => this.surfaces.refreshPlugin(plugin));
+    this.media = new Media(host, blobApi(win), (plugin) => {
+      this.surfaces.refreshPlugin(plugin);
+      this.route?.refresh(plugin);
+    });
     this.surfaces = new Surfaces({
       host,
       media: this.media,
@@ -106,6 +111,7 @@ export class L3 {
       textEntry: (field, done) => this.textEntry(field, done),
     });
     host.on("l3.mounts", (p) => this.onMounts(p));
+    host.on("route.open", (p) => this.route?.open(p));
     host.onClose(() => this.stop());
   }
 
@@ -179,10 +185,12 @@ export class L3 {
     if (kit) {
       this.gamePage = new GamePagePoint({ ...common, kit, surfaces: this.surfaces });
       this.qam = new QamPoint({ ...common, kit, surfaces: this.surfaces, media: this.media });
+      this.route = new RoutePoint({ ...common, kit, surfaces: this.surfaces, media: this.media });
       this.gamePage.start();
       this.qam.start();
+      this.route.start();
     } else {
-      for (const p of ["gamePage", "quickAccessTab"] as const) this.health.set(p, false, "renderer.focusable is not usable");
+      for (const p of ["gamePage", "quickAccessTab", "route"] as const) this.health.set(p, false, "renderer.focusable is not usable");
     }
     this.menu = new ContextMenuPoint({ ...common, host: this.host });
     this.menu.start();
@@ -237,6 +245,7 @@ export class L3 {
     this.gamePage?.setMounts(mounts);
     this.qam?.setMounts(mounts);
     this.menu?.setMounts(mounts);
+    this.route?.setMounts(mounts);
   }
 
   stop(): void {
@@ -245,6 +254,7 @@ export class L3 {
     this.gamePage?.stop();
     this.qam?.stop();
     this.menu?.stop();
+    this.route?.stop();
     this.surfaces.closeAll();
     this.media.destroy();
   }

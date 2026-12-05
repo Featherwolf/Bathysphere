@@ -128,6 +128,27 @@ fn host_to_runtime_spec_examples() {
         v["utcOffsetMin"] = min.clone();
         assert_eq!(host(v).is_ok(), ok, "utcOffsetMin {min}");
     }
+    // utcOffsets: the offset from each `from` on, rising, within the range (Phase D).
+    let many = json!((0..33).map(|i| [i, 60]).collect::<Vec<_>>());
+    for (offsets, ok) in [
+        (json!([[1_700_000_000_000i64, 60], [1_711_846_800_000i64, 120]]), true),
+        (json!([[-5, -570]]), true),
+        (json!([]), false),
+        (json!([[2, 60], [1, 120]]), false),
+        (json!([[1, 60], [1, 120]]), false),
+        (json!([[1, 841]]), false),
+        (json!([[1.5, 60]]), false),
+        (json!([[1, 60, 2]]), false),
+        (json!([{"from": 1, "min": 60}]), false),
+        (many, false),
+    ] {
+        let mut v = base.clone();
+        v["utcOffsets"] = offsets.clone();
+        assert_eq!(host(v.clone()).is_ok(), ok, "utcOffsets {offsets}");
+        if ok {
+            round_trip_host(v);
+        }
+    }
     round_trip_host(json!({"t": "timer", "id": 12}));
     round_trip_host(json!({"t": "shutdown"}));
     // Phase D: a large backend.call result arrives in parts of at most 768 KiB.
@@ -235,7 +256,13 @@ fn typed_invokes() {
     ok("render", json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {}}));
     ok("render", json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {"appid": 570}}));
     ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
+    // A route's ctx also carries the parameters of the path that opened it (Phase D).
+    let route = json!({"surface": "route", "id": "game", "inst": 5, "ctx": {"params": {"appid": "570"}}});
+    assert_eq!(ok("render", route.clone()).params(), route);
     for bad in [
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": {"appid": 570}}}),
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": null}}),
+        json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {"params": {"appid": "570"}}}),
         json!({"surface": "modal", "id": "m:1", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "inst": 1, "ctx": app}),

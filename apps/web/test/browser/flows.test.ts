@@ -244,6 +244,8 @@ describe("consent stays on the handheld", () => {
       const summary = await o.page.getByTestId("consent-summary").innerText();
       assert.match(summary, /Connect to these servers: api\.weather\.example/);
       assert.match(summary, /Run in the background whenever Game Mode starts/);
+      assert.match(summary, /Make these changes in Steam: Change the resolution a game runs at/, "a Steam write by its reviewed reason");
+      assert.match(summary, /Add these pages to Steam: Forecast board/);
       // Each line links to its section of the consent FAQ (§4.1), in a tab of its own.
       const lines = o.page.getByTestId("consent-summary").locator("li");
       assert.equal(await lines.locator("a").count(), await lines.count());

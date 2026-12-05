@@ -60,7 +60,7 @@ export interface ProtoTables {
   /** bathys-proto `caps::WIDENS`: permissions that widen other methods' results (§3.3). */
   widens?: { permission: string; methods: string[]; adds: string }[];
   /** The plugin-callable list hostd compiles in (§7.2). */
-  pluginCallable?: { schema: string; methods: Record<string, { permission: string }>; stores: Record<string, Record<string, { permission: string }>> } | null;
+  pluginCallable?: { schema: string; methods: Record<string, { permission: string; kind: "read" | "write" | "register" }>; stores: Record<string, Record<string, { permission: string }>> } | null;
   /** Shim events that never reach plugins. */
   hostInternalEvents?: string[];
 }

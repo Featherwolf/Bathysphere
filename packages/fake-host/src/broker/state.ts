@@ -103,6 +103,9 @@ export class BrokerState {
   contract: Record<string, number>;
   steamCalls: Record<string, unknown>;
   stores: Record<string, unknown>;
+  /** Live registrations (`steam.call` of a `register` entry) by handle; `FakeHost.steamCallback` calls them back. */
+  readonly registrations = new Map<number, { method: string; args: unknown[] }>();
+  lastRegistration = 0;
   readonly device: Required<Omit<DeviceFixtures, "knobs" | "leases" | "readBack" | "provider" | "battery">> & {
     provider: DeviceFixtures["provider"];
     battery: DeviceFixtures["battery"];
