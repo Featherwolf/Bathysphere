@@ -51,6 +51,8 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 
 # --- M2 broker (src/broker/**) ---
 base64 = "0.22"
+# Root actions (SPEC §12): the reviewed types, shared with the root helper.
+bathys-helper = { path = "../bathys-helper" }
 # Media worker client (SPEC §5.1): re-encodes every plugin-supplied raster image.
 bathys-media = { path = "../bathys-media", default-features = false, features = ["client"] }
 brotli-decompressor = "5"

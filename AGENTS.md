@@ -129,18 +129,18 @@ Done:
 - Steps B and B2: host API 1.2.0, the consent catalogue and its FAQ (#19).
 - Fixes: #17, #18 and #20–#22.
 - Step C1: Python backends end to end, each in its own native sandbox (#24).
+- Step C2: root actions through the helper, Home's approval prompt and approvals, and
+  tools/review's action-type check (#27).
 
 In progress: nothing. The next step is the first one under Next.
 
 Next:
-- C2, root actions: hostd's helper client, the approval dialog with its "everyone" choice, the
-  installer, tools/review's action-type check, and update.check asking consent for new actions.
 - C3, pages and Steam: routes (the L3 mount, and Home at L1), the reviewed list of Steam pages
   `ui.navigate` may open (§5.6), `steamWrites`, `steam.callback`, `utcOffsetMin` and the
   Register* handles.
 - Packaging: the release job builds the pinned CPython 3.14, plus the helper's install and
   uninstall scripts; then re-measure the backends' seccomp allowlist on it. Needed before testing
-  on a device.
+  on a device. Root actions can't be tried on a device without the helper's scripts.
 - Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
   (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
   libraries loaded through ctypes.

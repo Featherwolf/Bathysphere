@@ -307,6 +307,7 @@ dependencies = [
 name = "bathys-helper"
 version = "0.1.0"
 dependencies = [
+ "bathys-helper",
  "hex",
  "libc",
  "regex",
@@ -326,6 +327,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bathys-doctor",
+ "bathys-helper",
  "bathys-media",
  "bathys-proto",
  "bathys-sandbox",
@@ -416,6 +418,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "x11rb 0.14.0",
+ "zeroize",
 ]
 
 [[package]]
