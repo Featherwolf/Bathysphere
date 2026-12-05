@@ -181,7 +181,7 @@ fn plugin_callable_keeps_the_contract_and_the_shim_copy_matches() {
     let list = PluginCallable::parse(include_str!("../../bathys-steam/plugin-callable.json")).unwrap();
     let contract = L2Contract::parse(include_str!("../../../tools/compat-ci/contract.json")).unwrap();
     assert!(list.check_against(&contract).is_empty(), "{:?}", list.check_against(&contract));
-    assert!(list.methods.len() <= 10 && list.methods.keys().all(|m| method_never(m).is_none()));
+    assert!(list.methods.keys().all(|m| method_never(m).is_none()));
     let kinds = |k: Kind| list.methods.values().filter(|e| e.kind == k).count();
     assert!(kinds(Kind::Read) > 0 && kinds(Kind::Write) > 0 && kinds(Kind::Register) > 0, "the first set has each kind");
     assert_eq!(

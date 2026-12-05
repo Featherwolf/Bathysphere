@@ -1020,9 +1020,9 @@ impl App {
                 let page = Screen::Route(r.plugin, r.id);
                 if known && *self.screen() != page {
                     self.push(page);
-                    if self.mode() == Mode::Overlay && !self.shown {
-                        self.act("overlay.show", json!({}), "Showing the overlay", Refresh::None);
-                    }
+                }
+                if known && self.mode() == Mode::Overlay && !self.shown {
+                    self.act("overlay.show", json!({}), "Showing the overlay", Refresh::None);
                 }
             }
             n::ROUTE_CLOSE => {

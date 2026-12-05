@@ -107,7 +107,7 @@ test("plugin-callable rules, on the test fixture: each kind's name rule, argumen
   assert.ok(isPluginCallable("Apps.SetAppResolutionOverride", "write") && !isPluginCallable("Apps.SetAppResolutionOverride", "read"));
   assert.ok(isPluginCallable("GameSessions.RegisterForAppLifetimeNotifications", "register"), "a host-internal registration, shared");
   assert.ok(argsAllowed("Apps.SetAppResolutionOverride", [570, "1280x800"]) && argsAllowed("Apps.GetPlaytime", [570]));
-  for (const args of [[570, "1280x800; rm"], [0, "Native"], [1.5, "Native"], ["570", "Native"], [570, "Native", 1], [570, 1280]]) {
+  for (const args of [[570, "1280x800; rm"], [570, "12800x800"], [0, "Native"], [4294967296, "Native"], [1.5, "Native"], ["570", "Native"], [570, "Native", 1], [570, 1280]]) {
     assert.ok(!argsAllowed("Apps.SetAppResolutionOverride", args), JSON.stringify(args));
   }
   assert.ok(!argsAllowed("Downloads.RegisterForDownloadItems", [1]), "a registration's rules cover its arguments before the callback");

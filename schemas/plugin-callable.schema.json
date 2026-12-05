@@ -103,7 +103,8 @@
                     "integer",
                     "number",
                     "string",
-                    "boolean"
+                    "boolean",
+                    "appid"
                   ]
                 },
                 "enum": {
@@ -265,7 +266,8 @@
                       "integer",
                       "number",
                       "string",
-                      "boolean"
+                      "boolean",
+                      "appid"
                     ]
                   },
                   "enum": {

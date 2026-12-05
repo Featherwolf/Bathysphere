@@ -664,6 +664,7 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
             }
         }
         push_names::L3_MOUNTS => de::<L3Mounts>(p),
+        push_names::SIDE_MENUS_CLOSE => de::<Empty>(p),
         other if push_names::ALL.contains(&other) => api::check_push(&api::Push { ev: other.to_owned(), p: p.clone() }),
         other => Err(format!("unknown shim push `{other}`")),
     }
@@ -790,6 +791,8 @@ mod tests {
         )
         .is_err());
         assert!(check_host_push("modal.closed", &json!({"plugin": id, "modalId": "m:1"})).is_ok());
+        assert!(check_host_push("sideMenus.close", &json!({})).is_ok());
+        assert!(check_host_push("sideMenus.close", &json!({"x": 1})).is_err());
         assert!(check_host_push("nope", &json!({})).is_err());
         assert_eq!(host_message_limit(Some("surface.tree"), false), MAX_TREE_PUSH_BYTES);
         assert_eq!(host_message_limit(None, true), MAX_MEDIA_RESPONSE_BYTES);

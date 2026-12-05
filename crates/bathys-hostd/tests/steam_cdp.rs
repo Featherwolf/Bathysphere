@@ -5,9 +5,9 @@
 //! another origin. hostd checks the listener's owner in `/proc`, probes that the DevTools
 //! endpoint refuses foreign origins, injects with `Runtime` methods only (a per-injection binding
 //! name and nonce), answers the shim's ops, routes `shim.event`s, counts bad payloads, follows
-//! reloads with a fresh injection (removing the old binding), and trips the crash breaker:
-//! `layers.l3` off after the second early reload, `layers.l2` off after the third, the plugin
-//! whose `steam.call` was last sent suspended.
+//! reloads with a fresh injection (removing the old binding) that registers live registrations again, and trips the
+//! crash breaker: `layers.l3` off after the second early reload, `layers.l2` off after the third, the plugin whose
+//! request was last sent (here its registration, sent again) suspended and its registration ended.
 //!
 //! The tests use `tests/fixtures/steam/shim-double.js` (the bundle's injection contract with an
 //! in-page fake Steam), the L3 doubles below ([`SHIM_L3_HOST_DOUBLE`]: the same contract plus the
@@ -48,7 +48,9 @@ fn fixture(name: &str) -> PathBuf {
 
 const CALLABLE: &str = r#"{"schema": "bathysphere.plugin-callable/1",
     "methods": {"Apps.GetPlaytime": {"reason": "Playtime next to plugin content.", "since": "1.1", "permission": "steam.apps.read",
-        "kind": "read", "plugins": ["SDH-PlayTime"]}},
+        "kind": "read", "plugins": ["SDH-PlayTime"]},
+        "GameSessions.RegisterForAppLifetimeNotifications": {"reason": "Games starting and stopping.", "since": "1.2",
+        "permission": "steam.apps.read", "kind": "register", "plugins": ["PowerTools"], "args": []}},
     "stores": {}}"#;
 
 async fn host(cdp_port: u16, shim: PathBuf) -> Harness {
@@ -236,6 +238,11 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::Eperm, "not plugin-callable");
+    ctx.state().update(|d| Ok(d.file.consented_api.insert(call.plugin.id.clone(), "1.2.0".into()))).unwrap();
+    let lifetime = json!({"method": "GameSessions.RegisterForAppLifetimeNotifications"});
+    let handle = broker.call(&call, "steam.call", &lifetime).await.unwrap()["handle"].clone();
+    let registers = "window.__double.state.received.filter((m) => m.ev === 'shim.register').map((m) => m.p.handle)";
+    assert_eq!(page.eval(registers).await, json!([handle]));
 
     // Shim events.
     let mut sub = ctx.subscribe("test");
@@ -293,9 +300,9 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
     assert!(ctx.settings().layers.l3, "one early reload trips nothing");
     assert!(svc.running_apps().is_empty() || svc.running_apps() == vec![AppId(620)]);
 
-    // A call in this injection, then reload 2: layers.l3 off, the caller suspended.
-    let v = broker.call(&call, "steam.call", &json!({"method": "Apps.GetPlaytime", "args": [620]})).await.unwrap();
-    assert_eq!(v, json!(42));
+    // The registration again in this injection (its plugin's only request here), then reload 2: layers.l3 off, its
+    // plugin suspended and the registration ended.
+    page.until(&format!("{registers}.length === 1"), "the registration sent again").await;
     page.eval_lossy("location.reload(), true").await;
     let suspended = next_event(&mut sub, "the suspension", |e| match e {
         Event::ShimCallsSuspended { plugin } => Some(plugin.clone()),
@@ -309,6 +316,8 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
     wait_layer(&ctx, false, &[LayerState::Ok]).await;
     let e = broker.call(&call, "steam.call", &json!({"method": "Apps.GetPlaytime", "args": [620]})).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Eperm, "suspended plugins are refused");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(page.eval(registers).await, json!([]), "not registered again");
 
     // Reload 3: layers.l2 off, no more injections.
     page.eval_lossy("location.reload(), true").await;
@@ -457,6 +466,8 @@ async fn l3_host(
 ) -> (Harness, tempfile::TempDir) {
     let (dir, shim, l3) = l3_doubles();
     let h = host_with(chrome_port, shim, move |c| {
+        let native = bathys_hostd::launcher::NativeLauncher::new(harness::runtime_bin(), &c.paths);
+        c.supervisor.launcher = Arc::new(native.expect("native launcher"));
         c.steam.l3_packs_dir = packs;
         c.steam.developer_l3_dir = dev;
         c.steam.shim_l3_js = bundle.unwrap_or(l3);
@@ -468,9 +479,11 @@ async fn l3_host(
     std::fs::write(root.join("steamui/changelist.txt"), "11272995\n").unwrap();
     let m = harness::manifest(
         "io.example.steam.l3",
-        json!({"contributes": {"gamePageSections": [{"id": "notes", "title": "Notes"}], "quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
+        json!({"api": "^1.2", "contributes": {"gamePageSections": [{"id": "notes", "title": "Notes"}],
+            "quickAccessTabs": [{"id": "tab", "title": "Tab"}], "routes": [{"id": "page", "title": "Page", "path": "/page"}]}}),
     );
-    let pdir = h.write_plugin("l3", &m, "export default {};", &[]);
+    let js = r#"globalThis.__bathys.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [] } : {}));"#;
+    let pdir = h.write_plugin("l3", &m, js, &[]);
     h.install_dir(&pdir).await;
     (h, dir)
 }
@@ -538,16 +551,42 @@ async fn l3_pack_shim_l3_health_and_mounts_body() {
     let mut points: Vec<(&str, &str)> =
         last.iter().map(|m| (m["point"].as_str().unwrap(), m["id"].as_str().unwrap())).collect();
     points.sort_unstable();
-    assert_eq!(points, [("gamePage", "notes"), ("quickAccessTab", "tab")], "{last:?}");
+    assert_eq!(points, [("gamePage", "notes"), ("quickAccessTab", "tab"), ("route", "page")], "{last:?}");
     assert!(last.iter().all(|m| m["plugin"] == "io.example.steam.l3" && m["pluginName"] == "Test Plugin"));
+
+    // Used last in Steam with its route mounted, the plugin's page opens there (§5.6); with the route point paused,
+    // in Home or the overlay, and none is open.
+    let plugin = bathys_hostd::types::PluginId::new("io.example.steam.l3").unwrap();
+    let id = step("request", page.eval("window.__double.request('surface.open', {plugin: 'io.example.steam.l3', surface: 'quickAccessTab', id: 'tab', ctx: {}})")).await;
+    let resp = step("answer", page.until(&format!("window.__double.state.responses[{id}]"), "the tab")).await;
+    assert_eq!(resp["ok"], true, "{resp}");
+    let shim = ctx.clients().list().into_iter().find(|c| c.is_shim()).unwrap().conn;
+    assert_eq!(ctx.svc().supervisor.route_targets(&plugin, "page").unwrap(), [shim]);
+    step("report", page.eval("window.__l3.report('route', false, 'no switch'), true")).await;
+    let mut targets = Ok(vec![]);
+    for _ in 0..200 {
+        targets = ctx.svc().supervisor.route_targets(&plugin, "page");
+        if targets.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(targets.unwrap_err().code, ErrorCode::Ebusy);
 
     // The game-page self-test fails: that point pauses, L3 is degraded, the mounts shrink.
     step("report", page.eval("window.__l3.report('gamePage', false, 'slot not found'), true")).await;
     wait_layer(&ctx, true, &[LayerState::Degraded]).await;
-    let all = mounts(&page).await;
-    let last = all.last().unwrap().as_array().unwrap().clone();
-    let points: Vec<&str> = last.iter().map(|m| m["point"].as_str().unwrap()).collect();
-    assert_eq!(points, ["quickAccessTab"]);
+    let points = || async {
+        let last = mounts(&page).await.last().unwrap().as_array().unwrap().clone();
+        last.iter().map(|m| m["point"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    for _ in 0..200 {
+        if points().await == ["quickAccessTab"] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(points().await, ["quickAccessTab"]);
     // A surface on a paused or unmounted point is refused.
     let id = step("request", page.eval("window.__double.request('surface.open', {plugin: 'io.example.steam.l3', surface: 'gamePageSection', id: 'notes', ctx: {appid: 620}})")).await;
     let resp =

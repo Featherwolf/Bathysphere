@@ -267,8 +267,9 @@ fn typed_invokes() {
     assert_eq!(r.params(), json!({"surface": "gamePageSection", "id": "notes", "inst": 4, "ctx": app}));
     ok("render", json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {}}));
     ok("render", json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {"appid": 570}}));
-    ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
-    // A route's ctx also carries the parameters of the path that opened it (Phase D).
+    // A route's ctx also carries the parameters of the path that opened it (Phase D), `{}` when there are none.
+    let r = ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
+    assert_eq!(r.params()["ctx"], json!({"appid": 570, "params": {}}));
     let route = json!({"surface": "route", "id": "game", "inst": 5, "ctx": {"params": {"appid": "570"}}});
     assert_eq!(ok("render", route.clone()).params(), route);
     for bad in [

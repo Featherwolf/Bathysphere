@@ -13,7 +13,7 @@ export type Kind = "read" | "write" | "register";
 
 /** One argument's rule: its type and an `enum`, a range or an anchored `pattern` (a boolean has none). */
 export interface ArgRule {
-  type: "integer" | "number" | "string" | "boolean";
+  type: "integer" | "number" | "string" | "boolean" | "appid";
   enum?: unknown[];
   min?: number;
   max?: number;
@@ -127,7 +127,13 @@ export function argsAllowed(method: string, args: unknown[]): boolean {
     const r = rules[i];
     if (r === undefined) return false;
     const typed =
-      r.type === "integer" ? Number.isInteger(v) : r.type === "number" ? typeof v === "number" && Number.isFinite(v) : typeof v === r.type;
+      r.type === "appid"
+        ? Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 4294967295
+        : r.type === "integer"
+          ? Number.isInteger(v)
+          : r.type === "number"
+            ? typeof v === "number" && Number.isFinite(v)
+            : typeof v === r.type;
     return (
       typed &&
       (r.enum === undefined || r.enum.includes(v)) &&

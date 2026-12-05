@@ -51,7 +51,7 @@ function Content() {
       <PanelSectionRow><ButtonItem onClick={() => big(9 << 20).then((s) => setSize(`${s.length}`))}>Big</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://api.example.com/hello").then(setFetched)}>Fetch</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://denied.example.com/").then(setFetched)}>Denied</ButtonItem></PanelSectionRow>
-      <PanelSectionRow><ButtonItem onClick={() => setResolution(570, "1280x800")}>Deck</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => setResolution(620, "1280x800")}>Deck</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => setResolution(570, "1280x800; rm")}>Bad</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => Navigation.Navigate("/e2e-decky/board/570")}>Board</ButtonItem></PanelSectionRow>
     </PanelSection>

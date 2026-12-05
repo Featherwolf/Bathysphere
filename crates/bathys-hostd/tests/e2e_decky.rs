@@ -169,12 +169,13 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
     assert!(line(&t, "fetched: ").contains("EPERM"), "{}", line(&t, "fetched: "));
     assert_eq!(site.hits().len(), 1);
 
-    // A press runs the reviewed Steam write; arguments its rules do not allow never reach the shim.
+    // A press runs the reviewed Steam write on a game of the fake Steam; arguments its rules do not allow never reach
+    // the shim.
     press(&mut home, &inst, &tree, "Deck").await;
     tree = wait(&mut pushes, &mut home, "resolution: ", "1280x800").await;
     let is_call = |r: &ShimRequest| matches!(r, ShimRequest::Call { .. });
     let write =
-        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(570), json!("1280x800")] };
+        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(620), json!("1280x800")] };
     assert_eq!(shim_got(&link, 1, is_call).await, std::slice::from_ref(&write));
     press(&mut home, &inst, &tree, "Bad").await;
     tree = wait(&mut pushes, &mut home, "resolution: ", "refused: EINVAL").await;

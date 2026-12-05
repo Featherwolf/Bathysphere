@@ -3,7 +3,7 @@
 // the bundle's injection contract (SPEC §7.1): the binding name and the nonce are string
 // literals hostd replaces exactly once, and the script evaluates to the handler object whose
 // receive(m) takes one host message (a JSON text), with l3port(), l3State() and stop(). It says hello with a complete contract,
-// answers shim.internal launch-option requests and shim.call from an in-page table, and exposes
+// answers shim.internal launch-option requests, shim.call from an in-page table and shim.register, and exposes
 // test controls on window.__double (the real shim never does).
 (() => {
   const binding = "__BATHYS_SHIM_BINDING__";
@@ -61,6 +61,8 @@
           state.calls.push({ method: p.method, args: p.args });
           if (p.method === "Apps.GetPlaytime") return reply(p.id, 42);
           return fail(p.id, "EINTERNAL", "not in the double");
+        case "shim.register":
+          return reply(p.id, {});
         default:
           return undefined;
       }
