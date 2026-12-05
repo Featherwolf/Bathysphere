@@ -138,12 +138,11 @@ Done:
   ships the root helper with `install-helper.sh` and `uninstall-helper.sh`; the backends' seccomp
   allowlist was re-measured on that Python, and `bathys-plugin pack --decky` packs a fork (#28).
 
-In progress: nothing. The next step is the first one under Next.
+In progress: C3, pages and Steam, on branch `c3-pages-steam`: routes (the L3 mount, and Home at
+L1), the reviewed list of Steam pages `ui.navigate` may open (§5.6), `steamWrites`,
+`steam.callback`, `utcOffsetMin` and the Register* handles.
 
 Next:
-- C3, pages and Steam: routes (the L3 mount, and Home at L1), the reviewed list of Steam pages
-  `ui.navigate` may open (§5.6), `steamWrites`, `steam.callback`, `utcOffsetMin` and the
-  Register* handles.
 - Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
   hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
   Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python.
