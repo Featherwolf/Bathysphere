@@ -26,6 +26,8 @@ pub const READ_ONLY_COMMANDS: &[(&str, &str)] = &[
     ("bwrap", "--unshare-all"),
     ("rpm", "-q"),
     ("dpkg-query", "-W"),
+    ("journalctl", "--user"),
+    ("journalctl", "--system"),
 ];
 
 /// A finished command.
