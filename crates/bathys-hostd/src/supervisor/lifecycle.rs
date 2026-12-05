@@ -26,7 +26,7 @@ use bathys_proto::caps;
 use bathys_proto::manifest::MediaGroups;
 use bathys_proto::rpc::{
     event_names, is_bcp47, is_steam_language, ActivateParams, HostEvent, HostToRuntime, Invoke, LogLevel,
-    SettingsChangedParams,
+    SettingsChangedParams, SteamCallbackParams,
 };
 
 use super::backend::Backend;
@@ -91,6 +91,8 @@ pub struct Slot {
     pub modal_seq: u64,
     /// Connections that most recently sent a `ui.event`, command or `surface.open`, newest first.
     pub recent: VecDeque<ConnId>,
+    /// The path parameters `ui.navigate` last opened each route with (the route ctx `params`, §5.2).
+    pub route_params: HashMap<String, BTreeMap<String, String>>,
     /// Manifest events waiting for the sandbox to start.
     pub queued_events: VecDeque<HostEvent>,
 }
@@ -405,7 +407,8 @@ impl Core {
         }
     }
 
-    /// The `init` message for `plugin` (§5.2), with `memoryLimitMb`.
+    /// The `init` message for `plugin` (§5.2), with `memoryLimitMb`, and `utcOffsetMin` and `utcOffsets` from the time
+    /// zone `date`s are shown in (§5.6: they keep a Decky frontend's local times right, across daylight saving time).
     fn init_message(&self, plugin: &PluginCtx, locale: &Locale) -> HostToRuntime {
         let layers = self.ctx.layers_for(plugin.declared);
         let settings = self.ctx.plugin_settings(&plugin.manifest);
@@ -413,6 +416,9 @@ impl Core {
         if let HostToRuntime::Init(m) = &mut init {
             m.steam_language.clone_from(&locale.steam_language);
             m.memory_limit_mb = Some(self.config.memory_limit_mb);
+            let (now, offsets) = self.formatters.utc_offsets(jiff::Timestamp::now());
+            m.utc_offset_min = Some(now);
+            m.utc_offsets = offsets;
         }
         init
     }
@@ -564,6 +570,7 @@ impl Core {
             }
         }
         self.ctx.svc().broker.run_ended(&plugin, run.id);
+        self.ctx.svc().steam.run_ended(&plugin, run.id);
         if end.expected {
             self.ctx.emit(Event::PluginStateChanged { plugin });
         } else {
@@ -970,6 +977,18 @@ impl Core {
         Ok(())
     }
 
+    /// `steam.callback` to the plugin's ready run `run` (§7.2); `false` when `run` is gone.
+    pub fn steam_callback(self: &Arc<Self>, plugin: &PluginId, run: RunId, p: SteamCallbackParams) -> bool {
+        let Some(current) = self.lock().slots.get(plugin).and_then(|s| s.run.clone()).filter(|r| r.id == run) else {
+            return false;
+        };
+        if current.phase() == RunPhase::Ready {
+            let what = format!("steam.callback of `{}`", p.method);
+            self.send_logged(&current, &Invoke::SteamCallback(p), &what);
+        }
+        true
+    }
+
     fn settings_changed(self: &Arc<Self>, plugin: &PluginId, key: String, value: Value, settings: Map<String, Value>) {
         let Some(run) = self.lock().slots.get(plugin).and_then(Slot::ready_run) else { return };
         let inv = Invoke::SettingsChanged(SettingsChangedParams { key, value, settings });
@@ -1065,12 +1084,18 @@ impl Core {
 
     // --- component -------------------------------------------------------------------------
 
-    /// Start the bus listener and the ctx debouncer, and the `background: true` plugins.
+    /// Start the bus listener, the ctx debouncer and, unless the configuration fixes the time zone, the device's time
+    /// zone watch; and the `background: true` plugins.
     pub fn start(self: &Arc<Self>) {
         let sub = self.ctx.subscribe("supervisor");
         let listener = tokio::spawn(self.clone().listen(sub));
         let debouncer = tokio::spawn(self.clone().focus_debouncer());
-        self.tasks.lock().unwrap_or_else(|p| p.into_inner()).extend([listener, debouncer]);
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks.extend([listener, debouncer]);
+        if self.config.time_zone.is_none() {
+            tasks.push(tokio::spawn(self.clone().follow_zone()));
+        }
+        drop(tasks);
         if !self.ctx.safe_mode().on() {
             for rec in self.ctx.svc().registry.list() {
                 self.start_background(&rec.ctx.id);
@@ -1089,6 +1114,25 @@ impl Core {
         }
         for p in &plugins {
             self.logs.flush(p, self.ctx.now_ms());
+        }
+    }
+
+    /// Look the device's time zone up again every `zone_check`; when it changed, `date`s follow it and every run gets
+    /// its new offsets (`zone`, §5.2).
+    async fn follow_zone(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(self.config.timing.zone_check);
+        loop {
+            tick.tick().await;
+            jiff::tz::reset_system_time_zone_cache();
+            if !self.formatters.set_zone(jiff::tz::TimeZone::system()) {
+                continue;
+            }
+            let (utc_offset_min, utc_offsets) = self.formatters.utc_offsets(jiff::Timestamp::now());
+            let zone = HostToRuntime::Zone { utc_offset_min, utc_offsets };
+            let runs: Vec<_> = self.lock().slots.values().filter_map(|s| s.run.clone()).collect();
+            for run in runs {
+                run.send(&zone);
+            }
         }
     }
 

@@ -47,6 +47,7 @@ export class FakeSteam {
   readonly lifetime = new Set<Fn>();
   readonly suspendCbs = new Set<Fn>();
   readonly resumeCbs = new Set<Fn>();
+  readonly downloadCbs = new Set<Fn>();
   readonly detailsCbs = new Map<number, Set<Fn>>();
   readonly launchOptions = new Map<number, string>([[570, "-novid %command%"]]);
   detailsMode: "async" | "sync" | "never" | "noField" = "async";
@@ -83,7 +84,7 @@ export class FakeSteam {
 
   /** How many Steam callbacks the shim holds registered right now. */
   activeRegistrations(): number {
-    let n = this.lifetime.size + this.suspendCbs.size + this.resumeCbs.size;
+    let n = this.lifetime.size + this.suspendCbs.size + this.resumeCbs.size + this.downloadCbs.size;
     for (const s of this.detailsCbs.values()) n += s.size;
     return n;
   }
@@ -148,6 +149,12 @@ export class FakeSteam {
       "GameSessions.RegisterForAppLifetimeNotifications": (cb) => this.reg(this.lifetime, cb),
       "User.RegisterForPrepareForSystemSuspendProgress": (cb) => this.reg(this.suspendCbs, cb),
       "User.RegisterForResumeSuspendedGamesProgress": (cb) => this.reg(this.resumeCbs, cb),
+      // Calls back at once with the queue, inside the registering call, as Steam does.
+      "Downloads.RegisterForDownloadItems": (cb) => {
+        const h = this.reg(this.downloadCbs, cb);
+        (cb as Fn)(true, [{ appid: 570, strToken: "x" }]);
+        return h;
+      },
       "Apps.RegisterForAppDetails": (appid, cb) => {
         const id = appid as number;
         let set = this.detailsCbs.get(id);

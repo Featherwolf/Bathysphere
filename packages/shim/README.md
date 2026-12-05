@@ -77,8 +77,9 @@ Shim → host, `{nonce, id?, op, p}`:
 | op | p | when |
 |---|---|---|
 | `hello` | `{steamBuild, bundler, contract: {ok, missing, arity}}` (with `id`) | first message of every instance |
-| `shim.result` | `{id, ok: true, v}` or `{id, ok: false, e: {code, message}}` | answers `shim.call`, `shim.store`, `shim.internal` |
+| `shim.result` | `{id, ok: true, v}` or `{id, ok: false, e: {code, message}}` | answers `shim.call`, `shim.store`, `shim.internal`, `shim.register`, `shim.unregister` |
 | `shim.event` | `{name, payload}` | `app.started {appid}`, `app.stopped {appid}`, `gamePage.opened {appid}`, `gamePage.closed {appid}`, `steam.suspend {}`, `steam.resume {}` |
+| `shim.callback` | `{handles, args}` | Steam called back a registration that plugin `handles` share; `args` serialised as below, at most 10 a second per registration (the rest wait in order, at most 32, the oldest dropped first) |
 | L3 ops | §7.1 shapes | only from shim-l3 through its port (below) |
 
 - `hello.steamBuild` is the page's `CLSTAMP` (`""` when the page has none); hostd only cross-checks
@@ -92,11 +93,13 @@ Shim → host, `{nonce, id?, op, p}`:
 - The answer to `hello` (`{hostVersion, api}`) is recorded; nothing depends on it.
 
 Host → shim: responses `{id, ok, v|e}` (to `hello` and shim-l3 requests) and pushes `{ev, p}`.
-The shim handles three pushes and hands every other push to shim-l3:
+The shim handles five pushes and hands every other push to shim-l3:
 
 | push | the shim | errors |
 |---|---|---|
-| `shim.call {id, method, args}` | the method must be on the embedded plugin-callable allowlist and on no never rule, in the contract with a known arity, present on this Steam, and `args` (≤ 16, default `[]`) within the arity; a returned promise is awaited for 5 s | `EPERM`, `ENOTSUP`, `EINVAL`, `EINTERNAL` (Steam threw or rejected), `ETIMEDOUT`, `EQUOTA` |
+| `shim.call {id, method, args}` | the method must be a read or write on the embedded plugin-callable allowlist and on no never rule, in the contract with a known arity, present on this Steam, and `args` (≤ 16, default `[]`) within the arity and, for a write, its entry's argument rules; a returned promise is awaited for 5 s | `EPERM`, `ENOTSUP`, `EINVAL`, `EINTERNAL` (Steam threw or rejected), `ETIMEDOUT`, `EQUOTA` |
+| `shim.register {id, handle, method, args}` | a registration on the allowlist, checked as `shim.call` with the callback counted; `src/registry.ts` keeps one Steam registration per method and `args`, shared with the shim's own watchers (lifetime, suspend, resume), and adds `handle` to it (again: no error) → `{}` | `EPERM`, `ENOTSUP`, `EINVAL`, `EINTERNAL` (Steam refused) |
+| `shim.unregister {id, handle}` | removes `handle`; the Steam registration ends with its last handle and listener → `{}` | `EINVAL` |
 | `shim.store {id, store, path}` | the §5.3 path grammar, no `__proto__`/`prototype`/`constructor`, a core store with allowlisted members (never `securitystore`), no never-list word in any segment, a path equal to or under an allowlisted member; read own properties only | `EINVAL`, `EPERM`, `ENOTSUP` (store missing) |
 | `shim.internal {id, op, appid, text?}` | `launchOptions.get` → `{text}`: `Apps.RegisterForAppDetails`, `strLaunchOptions` of the first callback, unregistered after it or 2 s. `launchOptions.set` → `{}`: `Apps.SetAppLaunchOptions(appid, text)`, the shim's only write, made only on this request | `EINVAL`, `ETIMEDOUT` (no details in 2 s), `EINTERNAL` |
 
@@ -145,10 +148,13 @@ it); 256 KiB written or 20,000 values visited → `EQUOTA`.
 
 - `src/plugin-callable.json`: the shim's embedded copy of the §7.2 allowlist (hostd's is
   `crates/bathys-steam/plugin-callable.json`, compiled into hostd; the two must be equal, and a unit
-  test compares them once the crate's file exists). Read-only methods only, each in the contract
-  with a known arity, none on the never-list, each with the narrowest §3.3 permission.
+  test compares them once the crate's file exists). Reads, writes and registrations, each in the
+  contract with a known arity and named as its `kind` says, none on the never-list, each with the
+  narrowest §3.3 permission, the plugins it unblocks and, for a write or registration, its argument
+  rules.
 - `src/host-internal.json`: every contract method and store member the shim uses for hostd
-  (`notify` in compat-ci reads its `methods`). Plugins cannot name them. A unit test checks that
+  (`notify` in compat-ci reads its `methods`). Plugins cannot name them unless the allowlist lists one
+  (a registration, which the registry then shares). A unit test checks that
   every contract key in the shim's code is listed and every listed method is used.
 - `src/never-list.json`: the §7.2 never-list as data, checked against bathys-proto's `callable.rs`
   and the spec by a unit test.
@@ -171,7 +177,7 @@ timed out. `port.send(op, p)` (no id) and `port.request(op, p)` (id; resolves `v
 `{code, message}`) accept only the L3 ops of §7.1 (`l3.health`, `surface.open`, `surface.close`,
 `ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer`, `media.get`,
 `plugin.instructions`, `copy.done`); the shim adds the nonce. `port.onMessage(fn)` receives every
-host push that is not `shim.call`/`shim.store`/`shim.internal` (`surface.tree` and `modal.open` up
+host push that is not `shim.call`/`shim.store`/`shim.internal`/`shim.register`/`shim.unregister` (`surface.tree` and `modal.open` up
 to 4 MiB). `port.onClose(fn)` runs when the shim stops. The binding name and nonce authenticate
 nothing (§7.1): code in `SharedJSContext` that hooks the realm's intrinsics can read the nonce, and
 hostd treats everything from the binding as untrusted either way.

@@ -1109,6 +1109,8 @@ fn consent_draws_the_lines() {
         {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
         {"id": "prompt.can", "values": {"plugin": "Demo"}},
         {"id": "network.when", "values": {"hosts": ["sync.example.com"], "setting": "Sync\u{202e}"}},
+        {"id": "steam.writes.background", "values": {"changes": ["Change the resolution a game runs at"]}},
+        {"id": "routes", "values": {"pages": ["Board", "Notes"]}},
         {"id": "keep.data", "values": {}}
     ]);
     a.add_consent(serde_json::from_value(req).unwrap());
@@ -1118,6 +1120,8 @@ fn consent_draws_the_lines() {
         format!("From a file, not from the catalog. Fingerprint: {}", "ab".repeat(32)),
         "Demo can:".into(),
         "Connect only while “Sync\\u{202e}” is on: sync.example.com".into(),
+        "Make these changes in Steam while its panel is closed: Change the resolution a game runs at".into(),
+        "Add these pages to Steam: Board, Notes".into(),
         "Keep this plugin's data, approvals and hardware rules\n".into(),
         "Left off, the new copy starts fresh and can't read anything the old copy saved.".into(),
     ] {
@@ -1546,4 +1550,53 @@ fn a_setting_change_retries_the_plugins_refused_images() {
     assert!(a.toasts.iter().any(|t| t.title == "Saving the setting failed"));
     a.on_response(Pending::SettingChange(demo(), "Saving the setting".into()), Ok(json!({})));
     assert!(!a.media.failed(&path));
+}
+
+/// `route.open` (§5.6, §8.3): Home draws the route page full screen under the host bar (the
+/// plugin's name and "Bathysphere plugin", no rail), opens its `route` surface, and B returns to
+/// where the user was; a route the plugin does not declare opens nothing; the plugin page's
+/// Pages tab opens it too.
+#[test]
+fn route_open_draws_the_page_under_the_bar_and_b_returns() {
+    let (mut a, ctx) = app(false);
+    trusted(&mut a);
+    let mut list = plugins_json();
+    list[0]["contributes"]["routes"] = json!([{"id": "board", "title": "Board", "path": "/board"}]);
+    a.on_response(Pending::PluginsList, Ok(list));
+    for _ in 0..3 {
+        frame(&mut a, &ctx, &[]);
+    }
+    let before = a.focus.current().cloned();
+    let open = |a: &mut App, id: &str| {
+        a.on_push(bathys_proto::api::Push {
+            ev: "route.open".into(),
+            p: json!({"plugin": "io.example.demo", "id": id}),
+        })
+    };
+    open(&mut a, "nope");
+    assert!(matches!(a.screen(), Screen::Section(_)));
+    open(&mut a, "board");
+    frame(&mut a, &ctx, &[]);
+    assert!(matches!(a.screen(), Screen::Route(_, id) if id == "board"));
+    assert!(
+        a.sent.iter().any(|(op, p)| op == "surface.open"
+            && p["surface"] == "route"
+            && p["id"] == "board"
+            && p["ctx"] == json!({})),
+        "{:?}",
+        a.sent
+    );
+    let text = frame_text(&mut a, &ctx);
+    assert!(text.contains("Demo\n") && text.contains("Bathysphere plugin"), "{text}");
+    assert!(!text.contains("Updates"), "no rail on the page: {text}");
+    frame(&mut a, &ctx, &[Button::B]);
+    frame(&mut a, &ctx, &[]);
+    assert!(matches!(a.screen(), Screen::Section(_)));
+    assert_eq!(a.focus.current(), before.as_ref());
+    // From the plugin page: Pages, then the route.
+    a.open_plugin(&demo());
+    a.plugin_tab.insert(demo(), crate::app::PluginTab::Pages);
+    frame(&mut a, &ctx, &[]);
+    press(&mut a, &ctx, "route:io.example.demo:board");
+    assert!(matches!(a.screen(), Screen::Route(_, id) if id == "board"));
 }

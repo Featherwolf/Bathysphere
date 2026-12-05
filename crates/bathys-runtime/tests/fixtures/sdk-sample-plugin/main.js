@@ -3197,10 +3197,16 @@ var host = {
     },
     /**
      * Permission `steam.shim` (L2) plus the entry's own permission:
-     * `SteamClient.<Namespace>.<Method>(...args)` for read-only methods on the host's
-     * plugin-callable allowlist (§7.2). 10/s and 2 in flight with `store.get`; 5 s timeout.
+     * `SteamClient.<Namespace>.<Method>(...args)` for methods on the host's plugin-callable
+     * allowlist (§7.2). A write must be in the manifest's `steamWrites` and, unless declared
+     * `background`, runs only after a user action or from an open surface; a `Register*` method
+     * (pass no callback) returns `{ handle }`, and its calls arrive as `steam.callback` invokes, which
+     * only the Decky stand-ins handle so far (`definePlugin` has no hook for them yet).
+     * 10/s and 2 in flight with `store.get`; 5 s timeout.
      */
     call: async (method, ...args) => call("steam.call", { method: requireString("steam.call", "method", method), args }),
+    /** Ends a registration `call` made (a handle the plugin does not hold is no error). */
+    unregister: async (handle) => callVoid("steam.unregister", { handle: requireInteger("steam.unregister", "handle", handle, 1) }),
     /** Permission `steam.shim` (L2): read an allowlisted store member, e.g. `get("appStore", "allApps.length")`. */
     store: {
       get: async (store, path) => call("steam.store.get", {

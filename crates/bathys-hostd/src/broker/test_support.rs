@@ -41,6 +41,8 @@ pub(crate) struct FakeSupervisor {
     refreshes: AtomicUsize,
     delivered: Mutex<HashSet<String>>,
     data_urls: Mutex<HashMap<String, String>>,
+    /// The routes `ui.navigate` opened, with their parameters.
+    pub(crate) route_params: Mutex<Vec<(String, std::collections::BTreeMap<String, String>)>>,
 }
 
 impl FakeSupervisor {
@@ -117,6 +119,12 @@ impl Supervisor for FakeSupervisor {
     }
     fn dialog_target(&self, _plugin: &PluginId, _which: DialogTarget) -> Option<ConnId> {
         *self.target.lock().unwrap()
+    }
+    fn route_targets(&self, _plugin: &PluginId, _id: &str) -> RpcResult<Vec<ConnId>> {
+        self.target.lock().unwrap().map(|c| vec![c]).ok_or_else(|| rpc_err(ErrorCode::Einval, "nothing shown"))
+    }
+    fn set_route_params(&self, _plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
+        self.route_params.lock().unwrap().push((id.to_owned(), params));
     }
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()> {
         if !self.is_open(s) {

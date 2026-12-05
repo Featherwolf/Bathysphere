@@ -64,6 +64,7 @@ t["event"] = (p) => { events.push(p); return {}; };
 t["test.events"] = () => events;
 t["settings.changed"] = (p) => { events.push({ settings: p }); return {}; };
 t["command"] = (p) => { events.push({ command: p }); return {}; };
+t["steam.callback"] = (p) => { events.push({ callback: p }); return {}; };
 t["test.timers"] = ({ n, ms }) => { for (let i = 0; i < n; i++) setTimeout(() => console.log("timer", i), ms); return {}; };
 t["test.interval"] = ({ ms, max }) => { let n = 0; const id = setInterval(() => { n++; console.log("tick", n); if (n >= max) clearInterval(id); }, ms); return {}; };
 t["test.push"] = ({ surface, id, inst, tree }) => { __bathys.pushTree(surface, id, tree, inst); return {}; };

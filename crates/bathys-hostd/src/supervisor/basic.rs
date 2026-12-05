@@ -100,6 +100,14 @@ impl Supervisor for BasicSupervisor {
         self.core.dialog_target(plugin, which)
     }
 
+    fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
+        self.core.route_targets(plugin, id)
+    }
+
+    fn set_route_params(&self, plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
+        self.core.set_route_params(plugin, id, params)
+    }
+
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()> {
         self.core.refresh(s)
     }
@@ -136,6 +144,15 @@ impl Supervisor for BasicSupervisor {
 
     fn kernel(&self) -> KernelHealth {
         self.core.config.launcher.kernel()
+    }
+
+    fn steam_callback(
+        &self,
+        plugin: &PluginId,
+        run: crate::types::RunId,
+        p: bathys_proto::rpc::SteamCallbackParams,
+    ) -> bool {
+        self.core.steam_callback(plugin, run, p)
     }
 
     fn delivered_media(&self, plugin: &PluginId, reference: &str) -> bool {

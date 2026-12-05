@@ -5,7 +5,7 @@
  * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code
  * (RULES.md rule 9).
  */
-import { cloneElement, isValidElement, useSyncExternalStore } from "react";
+import { cloneElement, createContext, isValidElement, useContext, useSyncExternalStore } from "react";
 import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 
 const noop = () => {};
@@ -39,7 +39,7 @@ export const {
   gamepadDialogClasses, gamepadSliderClasses, gamepadTabbedPageClasses, getFocusNavController,
   getGamepadNavigationTrees, getReactRoot, libraryAssetImageClasses, mainMenuAppRunningClasses, openFilePicker,
   playSectionClasses, quickAccessControlsClasses, quickAccessMenuClasses, removeHookStubs, replacePatch,
-  scrollPanelClasses, showContextMenu, staticClasses, useParams, wrapReactType,
+  scrollPanelClasses, showContextMenu, staticClasses, wrapReactType,
 } = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
 
 type Modal = { id?: string; closed?: boolean; close(): Promise<unknown>; cancel(): void };
@@ -111,6 +111,10 @@ export const Navigation = new Proxy(
 /** decky-frontend-lib's older name for it. */
 export const Router = Navigation;
 
+/** The values of the route path's `:name` segments (§5.6): the route ctx's `params`. */
+export const RouteParams = createContext({} as Record<string, string>);
+export const useParams = <T = Record<string, string>>() => useContext(RouteParams) as T;
+
 /** Components added with `routerHook.addRoute`, by path: the `contributes.routes` entry with that path (§5.6). */
 export const routes = new Map<string, unknown>();
 export const routerHook = {
@@ -157,11 +161,65 @@ export const useQuickAccessVisible = (): boolean =>
     () => state.quickAccess,
   );
 
-/** SteamClient (§7.2): `steam.call`; the host answers EPERM for every method not on the plugin-callable list. */
-export const SteamClient = new Proxy({}, { get: (_, ns) => new Proxy({}, { get: (__, m) => (...args: unknown[]) => broker("steam.call", { method: `${String(ns)}.${String(m)}`, args }) }) }) as Record<
-  string,
-  Record<string, (...args: unknown[]) => Promise<any>>
->;
+/** The callbacks of live registrations by handle; those that came before their handle, while a registration is pending. */
+const registrations = new Map<number, (...args: unknown[]) => unknown>();
+const early = new Map<number, unknown[][]>();
+let pending = 0;
+
+/** Steam's older sleep and wake registrations, outside the L2 contract, and the listed entries that answer them (§5.6). */
+const OLDER: Record<string, string> = {
+  "System.RegisterForOnSuspendRequest": "User.RegisterForPrepareForSystemSuspendProgress",
+  "System.RegisterForOnResumeFromSuspend": "User.RegisterForResumeSuspendedGamesProgress",
+};
+
+/** A `Register*` method (§7.2): its callback (the function argument) stays here, and `{unregister()}` comes back at once. */
+function register(method: string, args: unknown[]) {
+  let callback = args.find((a) => typeof a === "function") as (...a: unknown[]) => unknown;
+  if (OLDER[method]) {
+    // Once a sleep or wake, without arguments: on the entry's first progress since one in state Invalid (0) or Complete (1).
+    const older = callback;
+    let first = true;
+    method = OLDER[method]!;
+    callback = (p: any) => {
+      if (first) older();
+      first = !(p?.state > 1);
+    };
+  }
+  let handle: number | undefined;
+  let ended = false;
+  pending++;
+  const done = broker("steam.call", { method, args: args.filter((a) => typeof a !== "function") }).then((r) => {
+    handle = r.handle as number;
+    if (ended) return broker("steam.unregister", { handle });
+    registrations.set(handle, callback);
+    return early.get(handle)?.forEach((a) => callback(...a));
+  });
+  bg(done.finally(() => --pending || early.clear()));
+  return {
+    unregister() {
+      ended = true;
+      if (handle !== undefined && registrations.delete(handle)) bg(broker("steam.unregister", { handle }));
+    },
+  };
+}
+
+/** `steam.callback` (§7.2): runs the registration's callback; one that beat its handle waits for it. */
+export async function steamCallback({ handle, args }: { handle: number; args: unknown[] }) {
+  const callback = registrations.get(handle);
+  if (callback) await callback(...args);
+  else if (pending) early.set(handle, [...(early.get(handle) ?? []), args]);
+}
+
+/**
+ * SteamClient (§7.2): `steam.call`, which the host refuses (EPERM) for every method not on the plugin-callable list;
+ * a `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
+ * entries that answer them.
+ */
+export const SteamClient = new Proxy({}, {
+  get: (_, ns) => new Proxy({}, {
+    get: (__, m) => (...args: unknown[]) => (/^Register/.test(String(m)) ? register : (method: string, a: unknown[]) => broker("steam.call", { method, args: a }))(`${String(ns)}.${String(m)}`, args),
+  }),
+}) as Record<string, Record<string, (...args: unknown[]) => any>>;
 
 /** The first ModalRoot or ConfirmModal in a modal. */
 const dialog = (i: Root | Inst): Inst | undefined => i.children.map((c) => (/^(ModalRoot|ConfirmModal)$/.test(c.type) ? c : dialog(c))).find(Boolean);

@@ -10,12 +10,15 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
 - `src/renderer.ts`: the react-reconciler 0.29.2 host config. Decky components are host types of their own
   name; after each commit the instances that changed become §6 nodes again and the tree is pushed.
 - `src/index.ts`: the stand-ins: every name the plugins of Decky's database import, the component map's host
-  types, the APIs as §5.6 maps them (`backend.call`, `toasts.show`, `net.fetch`, `ui.openUrl`, `steam.call`,
+  types, the APIs as §5.6 maps them (`backend.call`, `toasts.show`, `net.fetch`, `ui.openUrl`, `ui.navigate`,
+  `steam.call` and its registrations, Steam's older sleep and wake ones through the listed `User.*` entries,
   `ui.modal.open`), and ENOTSUP for what Bathysphere does not provide yet.
 - `src/globals.ts`: `window`, `SP_REACT`, `SP_REACTDOM`, `DFL`, `Event`, `EventTarget`, `CustomEvent`,
-  `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`.
+  `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`, `SteamClient`,
+  `open` on `Navigation`, a `Date` in the device's time zone (the runtime's latest offsets), and `Intl`, `Audio` and
+  `XMLHttpRequest` (ENOTSUP).
 - `src/loader.ts`: the invokes of §5.2: `activate`, `render`, `ui.event`, `surface.closed`, `backend.event`,
-  `deactivate`.
+  `steam.callback`, `deactivate`.
 
 The stand-ins are written from the names, signatures and behaviour Decky plugins rely on, never from Decky's
 code (RULES.md rule 9).

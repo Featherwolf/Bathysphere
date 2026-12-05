@@ -3,13 +3,17 @@
   "id": "io.github.featherwolf.e2e.decky",
   "name": "E2E Decky",
   "version": "1.0.0",
-  "description": "End-to-end test fork for bathys-hostd: a Decky-style React frontend and its Python backend.",
+  "description": "End-to-end test fork for bathys-hostd: a Decky-style React frontend, its Python backend, a page and Steam calls.",
   "authors": ["Featherwolf"],
   "license": "GPL-2.0-or-later",
   "api": "^1.2",
   "backend": "main.py",
   "upstream": { "repo": "https://github.com/featherwolf/e2e-decky", "commit": "0123456789abcdef0123456789abcdef01234567" },
-  "contributes": { "quickAccessTabs": [{ "id": "main", "title": "E2E Decky" }] },
-  "permissions": ["network", "files.plugin"],
-  "network": [{ "host": "api.example.com", "reason": "Fetch a greeting for the end-to-end test" }]
+  "contributes": {
+    "quickAccessTabs": [{ "id": "main", "title": "E2E Decky" }],
+    "routes": [{ "id": "board", "title": "Board", "path": "/e2e-decky/board/:appid" }]
+  },
+  "permissions": ["network", "files.plugin", "steam.shim", "steam.apps.read"],
+  "network": [{ "host": "api.example.com", "reason": "Fetch a greeting for the end-to-end test" }],
+  "steamWrites": [{ "method": "Apps.SetAppResolutionOverride" }]
 }

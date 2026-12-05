@@ -9,6 +9,8 @@ the L2 shim (`packages/shim`), and only while `layers.l3` is on and L3 is health
 - the **Quick Access tab**: Bathysphere tabs in Steam's Quick Access menu, added by one
   chain-safe wrapper;
 - **library context-menu entries** (`menu.run`);
+- **route pages**: a plugin's `contributes.routes` entry as a full page in Steam's main window,
+  at `/bathysphere/<plugin id>/<route id>`, under a bar the host draws;
 - **theme tokens** for the renderer, from Steam's own styles (semantic tokens only).
 
 Plugin trees are drawn inside Steam by `@bathysphere/renderer` (bundled) with Steam's own
@@ -137,6 +139,24 @@ and closes otherwise. On teardown the previous `type` is restored. Self-test: wh
 ("the Quick Access tabs host (qam.tabsHost) was not found in the menu's render") so its tabs fall back
 to L1 instead of the point staying healthy while drawing nothing.
 
+### Route pages (`route`)
+
+`route.open {plugin, id}` (hostd sends it for `ui.navigate`, SPEC §5.6) pushes
+`/bathysphere/<plugin>/<id>` on react-router's history, which is found in the contexts above
+Steam's top-level route switch (`route.switch`, live: the component that draws the first matching
+route's page in its `TopLevelTransitionSwitch` container): Steam navigates as it does to its own
+pages, and the switch draws nothing for a path it does not know. From timers and the history
+listener, never inside Steam's render, the point puts a host element in that container, with its
+own React root (`core.reactDomClient`) and every context above the container re-provided, so its
+Focusables join Steam's focus tree there; no router or render patching, no portal. The host draws a
+bar with the plugin's icon, its name and "Bathysphere plugin" outside the renderer, and the
+plugin's `route` surface fills the rest, clipped below it. Focus moves into the page when it opens;
+B, when the renderer does not use it, is left to Steam, whose root goes back, and the page closes
+with its location. Self-tests: one switch with a container and a router history when a page opens;
+within 3 s of a page's path, the nav-node capture and elementFromPoint at the bar's centre hitting
+the bar. A failure goes back from the open page and pauses the point; hostd then opens routes in
+Home.
+
 ### Library context menu (`contextMenu`)
 
 The library app context menu class (`contextMenu.libraryApp`, live) gets one chain-safe wrapper
@@ -160,7 +180,8 @@ whether blob URLs can be made.
 ### Health
 
 Points: `resolver` (boot, bundler/CLSTAMP match, pack choice, module system, `core.react`, the
-GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`.
+GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`,
+`route`.
 A report is sent when it changes; a failure is final for the injection.
 
 ## Deviations from SPEC v1.1 and needed changes elsewhere
@@ -200,6 +221,8 @@ A report is sent when it changes; a failure is final for the injection.
   Covered: health of every point, slot placement, focus in and out of the slot, A and the
   TextField modal, rebuild reattach, leaving the page, early-press replay, each failing self-test,
   Quick Access open/close/teardown, context menu, re-injection, boot and build mismatches.
+  `test/browser/route.test.ts`: a route page opened by `route.open` (router history, the switch's
+  container, the host bar, focus, A, B back) and its failing bar self-test.
   `test/browser/isolation.test.ts`: a lookup that fails (the Quick Access tabs host, the menu item
   class, the game page's overview) pauses only its point while the others report healthy and work;
   the slot never covers Play at 1280x800, 1920x1200 and 2560x1600 (a window taller than the page's

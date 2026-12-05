@@ -17,7 +17,7 @@
 //! health `l3.dataPack` names that pack.
 //!
 //! Mounts are the L3 contributions of enabled, runnable plugins: Quick Access tabs, game-page
-//! sections and library context-menu entries. A point whose self-test failed is paused: its
+//! sections, library context-menu entries and (Phase D) routes. A point whose self-test failed is paused: its
 //! mounts leave `l3.mounts`, the shim's open instances of it are closed, and its surfaces fall
 //! back to L1 ("paused on this Steam build"). A failed resolver pauses every point.
 
@@ -208,15 +208,22 @@ pub fn no_pack_reason(bundler: Bundler, clstamp: &str) -> String {
 }
 
 /// The §7.1 order of the points (health lists them in it).
-pub const POINT_ORDER: [L3Point; 5] =
-    [L3Point::Resolver, L3Point::GamePage, L3Point::QuickAccessTab, L3Point::ContextMenu, L3Point::Media];
+pub const POINT_ORDER: [L3Point; 6] = [
+    L3Point::Resolver,
+    L3Point::GamePage,
+    L3Point::QuickAccessTab,
+    L3Point::ContextMenu,
+    L3Point::Media,
+    L3Point::Route,
+];
 
-/// The mount point of a surface kind (panels are L1 only; routes have no L3 point yet, §7.3).
+/// The mount point of a surface kind (panels are L1 only).
 pub fn mount_point(kind: SurfaceKind) -> Option<MountPoint> {
     match kind {
         SurfaceKind::QuickAccessTab => Some(MountPoint::QuickAccessTab),
         SurfaceKind::GamePageSection => Some(MountPoint::GamePage),
-        SurfaceKind::Panel | SurfaceKind::Route => None,
+        SurfaceKind::Route => Some(MountPoint::Route),
+        SurfaceKind::Panel => None,
     }
 }
 
@@ -225,7 +232,7 @@ pub fn paused_points(points: &HashMap<L3Point, PointHealth>) -> HashSet<MountPoi
     let failed = |p: L3Point| points.get(&p).is_some_and(|h| !h.ok);
     let mut out = HashSet::new();
     if failed(L3Point::Resolver) {
-        out.extend([MountPoint::GamePage, MountPoint::QuickAccessTab, MountPoint::ContextMenu]);
+        out.extend([MountPoint::GamePage, MountPoint::QuickAccessTab, MountPoint::ContextMenu, MountPoint::Route]);
     }
     if failed(L3Point::GamePage) {
         out.insert(MountPoint::GamePage);
@@ -235,6 +242,9 @@ pub fn paused_points(points: &HashMap<L3Point, PointHealth>) -> HashSet<MountPoi
     }
     if failed(L3Point::ContextMenu) {
         out.insert(MountPoint::ContextMenu);
+    }
+    if failed(L3Point::Route) {
+        out.insert(MountPoint::Route);
     }
     out
 }
@@ -266,6 +276,9 @@ pub fn plugin_mounts(m: &Manifest, paused: &HashSet<MountPoint>) -> Vec<L3Mount>
             m.contributes.library_context_menu.iter().map(|e| mk(MountPoint::ContextMenu, &e.id, &e.label, None)),
         );
     }
+    if !paused.contains(&MountPoint::Route) {
+        out.extend(m.contributes.routes.iter().map(|r| mk(MountPoint::Route, &r.id, &r.title, None)));
+    }
     out
 }
 
@@ -286,6 +299,7 @@ pub fn points_state(points: &HashMap<L3Point, PointHealth>) -> Option<(bool, Opt
             L3Point::QuickAccessTab => "Quick Access tab",
             L3Point::ContextMenu => "context menu",
             L3Point::Media => "media",
+            L3Point::Route => "pages",
         })
         .collect();
     if failed.is_empty() {
@@ -448,13 +462,24 @@ mod tests {
     #[test]
     fn pauses_and_mounts() {
         let m = Manifest::parse(
-            r#"{"manifestVersion":1,"id":"io.example.l3.test","name":"L3 Test","version":"1.0.0","description":"d","api":"^1.1",
-                "contributes":{"quickAccessTabs":[{"id":"qam","title":"Tab"}],"gamePageSections":[{"id":"notes","title":"Notes"}],
-                "libraryContextMenu":[{"id":"open","label":"Open"}]}}"#,
+            r#"{"manifestVersion":1,"id":"io.example.l3.test","name":"L3 Test","version":"1.0.0","description":"d","api":"^1.2",
+                "icon":"assets/icon.png","contributes":{"quickAccessTabs":[{"id":"qam","title":"Tab"}],
+                "gamePageSections":[{"id":"notes","title":"Notes"}],"libraryContextMenu":[{"id":"open","label":"Open"}],
+                "routes":[{"id":"big","title":"Big","path":"/big"}]}}"#,
         )
         .unwrap();
-        assert_eq!(plugin_mounts(&m, &HashSet::new()).len(), 3);
-        assert_eq!(mount_point(SurfaceKind::Route), None, "shim-l3 has no route point yet");
+        let all = plugin_mounts(&m, &HashSet::new());
+        assert_eq!(all.len(), 4);
+        // A route's mount carries the plugin's name and icon for the bar the page has in Steam (§7.3).
+        let route = &all[3];
+        assert_eq!((route.point, route.id.as_str(), route.title.as_str()), (MountPoint::Route, "big", "Big"));
+        assert_eq!((route.plugin_name.as_str(), route.icon.as_deref()), ("L3 Test", Some("asset:assets/icon.png")));
+        assert_eq!(mount_point(SurfaceKind::Route), Some(MountPoint::Route));
+        let route_failed =
+            HashMap::from([(L3Point::Route, PointHealth { point: L3Point::Route, ok: false, reason: None })]);
+        assert_eq!(paused_points(&route_failed), [MountPoint::Route].into_iter().collect());
+        assert_eq!(plugin_mounts(&m, &paused_points(&route_failed)).len(), 3);
+        assert_eq!(points_state(&route_failed), Some((true, Some("paused on this Steam build: pages".into()))));
         let mut points = HashMap::new();
         assert_eq!(points_state(&points), None);
         points.insert(
@@ -465,10 +490,13 @@ mod tests {
         let paused = paused_points(&points);
         assert_eq!(paused, [MountPoint::QuickAccessTab].into_iter().collect());
         let mounts = plugin_mounts(&m, &paused);
-        assert_eq!(mounts.iter().map(|x| x.point).collect::<Vec<_>>(), [MountPoint::GamePage, MountPoint::ContextMenu]);
+        assert_eq!(
+            mounts.iter().map(|x| x.point).collect::<Vec<_>>(),
+            [MountPoint::GamePage, MountPoint::ContextMenu, MountPoint::Route]
+        );
         assert_eq!(points_state(&points), Some((true, Some("paused on this Steam build: Quick Access tab".into()))));
         points.insert(L3Point::Resolver, PointHealth { point: L3Point::Resolver, ok: false, reason: None });
-        assert_eq!(paused_points(&points).len(), 3);
+        assert_eq!(paused_points(&points).len(), 4, "a failed resolver pauses every point, routes included");
         assert!(!points_state(&points).unwrap().0);
     }
 }

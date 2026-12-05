@@ -397,6 +397,7 @@
       ]
     },
     "steam.store.get": 42,
+    "steam.unregister": {},
     "ui.refresh": {},
     "ui.confirm": true,
     "ui.details": {},

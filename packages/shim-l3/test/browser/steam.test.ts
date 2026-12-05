@@ -58,7 +58,7 @@ test("the resolver resolves the pack on the webpack registry and every point rep
   await start();
   const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
   assert.equal(res["ok"], true, JSON.stringify(res));
-  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media"]) {
+  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media", "route"]) {
     const h = await host.until(() => host.lastHealth(p), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
   }

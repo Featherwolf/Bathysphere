@@ -18,13 +18,13 @@ import { get, isObject, Log } from "./util";
 export interface Mount {
   plugin: string;
   pluginName: string;
-  point: "gamePage" | "quickAccessTab" | "contextMenu";
+  point: "gamePage" | "quickAccessTab" | "contextMenu" | "route";
   id: string;
   title: string;
   icon?: string;
 }
 
-export type SurfaceKind = "gamePageSection" | "quickAccessTab";
+export type SurfaceKind = "gamePageSection" | "quickAccessTab" | "route";
 
 /** Parse an `l3.mounts` push strictly; null when it is not one. */
 export function parseMounts(p: unknown): Mount[] | null {
@@ -34,7 +34,7 @@ export function parseMounts(p: unknown): Mount[] | null {
     if (!isObject(m)) return null;
     const { plugin, pluginName, point, id, title, icon } = m as Record<string, unknown>;
     if (typeof plugin !== "string" || typeof pluginName !== "string" || typeof id !== "string" || typeof title !== "string") return null;
-    if (point !== "gamePage" && point !== "quickAccessTab" && point !== "contextMenu") return null;
+    if (point !== "gamePage" && point !== "quickAccessTab" && point !== "contextMenu" && point !== "route") return null;
     if (icon !== undefined && typeof icon !== "string") return null;
     if (Object.keys(m).some((k) => !["plugin", "pluginName", "point", "id", "title", "icon"].includes(k))) return null;
     out.push(icon === undefined ? { plugin, pluginName, point, id, title } : { plugin, pluginName, point, id, title, icon });
@@ -52,7 +52,7 @@ export interface SurfaceDeps {
   writeClipboard?(doc: Document, text: string): Promise<boolean>;
 }
 
-/** One surface instance (a game-page section for one app, or a Quick Access tab). */
+/** One surface instance (a game-page section for one app, a Quick Access tab, or a route page). */
 export class SurfaceInstance {
   readonly bridge: RendererBridge;
   inst: number | null = null;

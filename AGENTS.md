@@ -40,6 +40,9 @@ The owner is Featherwolf. These hold alongside RULES.md:
   `docs/consent-faq.md`, generated from `crates/bathys-proto/consent-lines.json`, explains each
   one and will be published on the website.
 - Catalog plugins may use any OSI-approved open-source licence (rule 7).
+- Must work fully: EnhancedGV, CSS Loader, Audio Loader and Lossless Scaling (decky-lsfg-vk), and
+  plugins that bring in other services, such as music players and YouTube videos. The roadmap
+  has their steps.
 - One reviewer per change. Security-critical code also gets an adversarial review: the sandbox,
   broker, consent, egress, store signatures, hardware guards and the root helper (rule 16).
 
@@ -137,22 +140,52 @@ Done:
 - Packaging: the release builds the pinned CPython 3.14.10 and ships it with the Decky bridge, and
   ships the root helper with `install-helper.sh` and `uninstall-helper.sh`; the backends' seccomp
   allowlist was re-measured on that Python, and `bathys-plugin pack --decky` packs a fork (#28).
+- Step C3, pages and Steam: routes as full pages in Steam (shim-l3's route point) and in Home,
+  `ui.navigate` with the reviewed list of Steam pages, `steamWrites` and the plugin-callable list's
+  first reviewed writes and registrations with `steam.callback` and the stand-ins' Register* handles,
+  and `init.utcOffsets` for the stand-ins' local `Date` (#29).
 
 In progress: nothing. The next step is the first one under Next.
 
-Next:
-- C3, pages and Steam: routes (the L3 mount, and Home at L1), the reviewed list of Steam pages
-  `ui.navigate` may open (§5.6), `steamWrites`, `steam.callback`, `utcOffsetMin` and the
-  Register* handles.
+Next, in the order the owner agreed:
 - Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
   hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
-  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python.
+  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python. It starts with the first
+  downloadable version: the owner tries EnhancedGV on it, then names more plugins to test. #29's
+  route pages in Steam were checked against Steam's UI code only: B going back, the focus hand-off,
+  the bar's self-test and the page's size on the webpack stable and the Vite beta, and whether a page
+  opened from the Quick Access menu should close Steam's side menu, which stays open over it.
+- Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
+  After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
+  2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound
+  files in place of Steam's UI sounds, and audio the host plays for plugins (`Audio` throws `ENOTSUP`,
+  §5.6), which Audio Loader's menu music and the corpus's other audio plugins share. Their
+  forks then hand these to the host instead of reaching into Steam: CSS Loader's backend drives
+  Steam's debugger (127.0.0.1:8080) and serves 127.0.0.1:35821; Audio Loader patches Steam's
+  `GamepadUIAudio` module. Both call `Navigation.NavigateBack()` on their pages, which does nothing
+  yet (B goes back; 16 corpus plugins call it).
+- Lossless Scaling (decky-lsfg-vk). It copies a bundled Vulkan layer to `~/.local/lib` and
+  `~/.local/share/vulkan/implicit_layer.d`, writes `~/.config/lsfg-vk/conf.toml` and a `~/lsfg`
+  script, finds `Lossless.dll` in the Steam library, and asks for `~/lsfg %command%` as launch
+  options. The sandbox reaches none of that. It needs the host to install a reviewed layer and turn
+  it on per game through declared launch-option vars (§3.2), not a wrapper script.
+- Media and services: plugins that play or fetch video from
+  outside Steam's media hosts (YouTube in SDH-GameThemeMusic and gameview-music-deck), use
+  WebSockets, control media players or audio devices over D-Bus or PipeWire (MusicControl's MPRIS,
+  the volume and output plugins), or run local servers. Measure each group, then build host seams
+  for them; what stays out is a genuine incompatibility with a stated reason.
 - Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
   (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
-  libraries loaded through ctypes.
+  libraries loaded through ctypes. #29 ranks the next plugin-callable entries by the plugins that
+  call them (`Apps.RegisterForAppDetails` first) and lists the corpus's calls outside Steam's
+  contract (`System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend`).
 - Later: the developer approval process, the plugin template and developer documentation (#28:
   how to build C extensions for CPython 3.14 and glibc 2.40, since the release ships no pip), and
-  a CI job that builds the pinned Python and runs the backend tests on it.
+  a CI job that builds the pinned Python and runs the backend tests on it. From #29: §7.3's single
+  Bathysphere Quick Access tab, fake-host's `ui.navigate` (the activation, `route.open`, Steam
+  pages), a `steam.callback` hook in the SDK's `definePlugin`, and a way for a plugin whose consent
+  came before host API 1.2.0 to be asked again (its writes and registrations are `EPERM` until an
+  update or a reinstall).
 
 Decisions waiting for the owner are listed under "Your calls" in each pull request, along with
 #8's CPU limit and media worker.
