@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! `bathys doctor` (SPEC §10.1): runs bathys-doctor's read-only probes on this device, prints
-//! the summary and the guided steps, optionally walks the steps (`--steps`), and with `--report`
+//! the summary and the guided steps, optionally walks the steps (`--steps`), with `--report`
 //! writes the archive `bathys-report-<kit>-<profile>-<UTC>-<6 hex>.tar.gz` into the reports
-//! directory. Nothing leaves the device: the tester sends the archive themselves.
+//! directory, and with `--logs` adds the logs a report needs after the summary, redacted.
+//! Nothing leaves the device: the tester sends the archive or the text themselves.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -35,26 +36,27 @@ fn yes_no(out: &mut dyn Write, q: &str) -> bool {
     matches!(l.trim(), "y" | "Y" | "yes")
 }
 
-/// hostd's view: reachable, and `layers.l2` (from hostd, else from `state.json`).
-fn hostd_view(paths: &bathys_proto::Paths) -> (bool, Option<bool>) {
+/// hostd's view: reachable, `layers.l2` (from hostd, else from `state.json`) and its `health`.
+fn hostd_view(paths: &bathys_proto::Paths) -> (bool, Option<bool>, Option<Value>) {
     let from_hostd = runtime().ok().and_then(|rt| {
         rt.block_on(async {
             let mut c =
                 tokio::time::timeout(Duration::from_secs(3), Client::connect(&paths.socket_path())).await.ok()?.ok()?;
             let s = c.call(bathys_proto::api::op_names::SETTINGS_GET, json!({})).await.ok();
+            let h = c.call(bathys_proto::api::op_names::HEALTH, json!({})).await.ok();
             c.close().await;
-            Some(s.and_then(|v| v["layers.l2"].as_bool()))
+            Some((s.and_then(|v| v["layers.l2"].as_bool()), h))
         })
     });
     match from_hostd {
-        Some(l2) => (true, l2),
+        Some((l2, h)) => (true, l2, h),
         None => {
             let l2 = std::fs::read(paths.state_file())
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .and_then(|v| v["settings"]["layers"]["l2"].as_bool())
                 .or((!paths.state_file().exists()).then_some(false));
-            (false, l2)
+            (false, l2, None)
         }
     }
 }
@@ -64,10 +66,10 @@ pub fn run(a: &Args) -> Result<Done, Fail> {
     if a.words.len() != 1 {
         return Err(Fail::new(
             EXIT_USAGE,
-            "usage: bathys doctor [--profile v0|v1|v2] [--consent a,b] [--alias A] [--only ID,ID] [--steps] [--report]",
+            "usage: bathys doctor [--profile v0|v1|v2] [--consent a,b] [--alias A] [--only ID,ID] [--steps] [--report] [--logs]",
         ));
     }
-    a.only(&["profile", "consent", "alias", "only", "steps", "report"])?;
+    a.only(&["profile", "consent", "alias", "only", "steps", "report", "logs"])?;
     let profile = a.opt("profile").unwrap_or("v1").to_owned();
     let consent: BTreeMap<String, bool> =
         a.list("consent").unwrap_or_default().into_iter().map(|c| (c, true)).collect();
@@ -93,7 +95,7 @@ pub fn run(a: &Args) -> Result<Done, Fail> {
             return Err(Fail::new(EXIT_REFUSED, "not started"));
         }
     }
-    let (hostd_reachable, l2_on) = hostd_view(&paths);
+    let (hostd_reachable, l2_on, health) = hostd_view(&paths);
     let binaries = BinaryConfig {
         sandbox_exec: paths.bin("bathys-sandbox"),
         runtime_wasm: paths.runtime_wasm.clone(),
@@ -109,7 +111,13 @@ pub fn run(a: &Args) -> Result<Done, Fail> {
         hostd_reachable: Some(hostd_reachable),
     };
     let bus = Arc::new(ZbusBus::connect(None, None, true, true));
-    let cfg = DoctorConfig { env, bus, binaries, reports_dir: paths.reports_dir.clone(), allow_root: a.allow_root };
+    let cfg = DoctorConfig {
+        env: env.clone(),
+        bus,
+        binaries,
+        reports_dir: paths.reports_dir.clone(),
+        allow_root: a.allow_root,
+    };
     let _ = writeln!(out, "Checking...");
     let _ = out.flush();
     let mut col = bathys_doctor::collect(&cfg, &opts).map_err(fail)?;
@@ -184,11 +192,16 @@ pub fn run(a: &Args) -> Result<Done, Fail> {
             text.push_str("\nNo report written.\n");
         }
     }
+    let logs = a.flag("logs").then(|| {
+        let games = run.report.consent.get("includeGameNames").copied().unwrap_or(false);
+        bathys_doctor::logs::logs(&env, &paths.logs_dir(), health, games)
+    });
+    text.push_str(logs.as_deref().unwrap_or_default());
     let report: Value = serde_json::from_str(&run.report_json()).unwrap_or(Value::Null);
     let guided: Vec<Value> =
         steps.iter().map(|g| json!({"item": g.item, "step": g.step.id, "say": g.step.say})).collect();
     Ok(Done {
         text,
-        json: json!({"report": report, "archive": archive, "answered": answered, "guidedSteps": guided, "redaction": run.redaction}),
+        json: json!({"report": report, "archive": archive, "answered": answered, "guidedSteps": guided, "redaction": run.redaction, "logs": logs}),
     })
 }
