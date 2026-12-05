@@ -1109,6 +1109,7 @@ fn consent_draws_the_lines() {
         {"id": "source.local", "values": {"sha256": "ab".repeat(32)}},
         {"id": "prompt.can", "values": {"plugin": "Demo"}},
         {"id": "network.when", "values": {"hosts": ["sync.example.com"], "setting": "Sync\u{202e}"}},
+        {"id": "steam.writes.background", "values": {"changes": ["Change the resolution a game runs at"]}},
         {"id": "keep.data", "values": {}}
     ]);
     a.add_consent(serde_json::from_value(req).unwrap());
@@ -1118,6 +1119,7 @@ fn consent_draws_the_lines() {
         format!("From a file, not from the catalog. Fingerprint: {}", "ab".repeat(32)),
         "Demo can:".into(),
         "Connect only while “Sync\\u{202e}” is on: sync.example.com".into(),
+        "Make these changes in Steam while its panel is closed: Change the resolution a game runs at".into(),
         "Keep this plugin's data, approvals and hardware rules\n".into(),
         "Left off, the new copy starts fresh and can't read anything the old copy saved.".into(),
     ] {

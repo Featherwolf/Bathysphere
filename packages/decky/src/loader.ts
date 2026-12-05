@@ -6,11 +6,11 @@
  * `main`) or the component `routerHook.addRoute` gave a declared route, and its first tree answers
  * `render`, later ones are pushed; `surface.closed` unmounts it (a modal's runs its cancel handler first);
  * `deactivate` unmounts everything and calls `onDismount`; `backend.event` reaches the listeners of
- * `addEventListener`.
+ * `addEventListener`, and `steam.callback` the callback of a `SteamClient` registration.
  */
 import "./globals.js";
 import { createElement } from "react";
-import { listeners, routes, serverAPI, state } from "./index.js";
+import { listeners, routes, serverAPI, state, steamCallback } from "./index.js";
 import { bg, bridge, broker, fail, handlers, mount, unmount, type Root } from "./renderer.js";
 
 type Ref = { surface: string; id: string; inst: number };
@@ -75,6 +75,10 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     },
     "backend.event"(p) {
       listeners.get(p.event)?.forEach((l) => l(...p.args));
+      return {};
+    },
+    async "steam.callback"(p) {
+      await steamCallback(p);
       return {};
     },
     async deactivate() {

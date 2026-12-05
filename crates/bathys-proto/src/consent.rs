@@ -196,8 +196,10 @@ fn event_words(e: &str) -> &str {
 
 /// The lines of the consent prompt for `m` (§4.1), which hostd sends as `ConsentRequest.lines`, in the catalogue's
 /// order: `source.*` and `fork.*`, `prompt.can`, a line for each thing the plugin may do (a hardware permission followed
-/// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). The Phase D
-/// fields hostd still refuses (`steamWrites`, `contributes.routes`) get theirs with the steps that serve them.
+/// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). A Steam
+/// write is listed by its reviewed `reason` (`c.steam_write_reasons`), under `steam.writes.background` when it may run
+/// in the background. The Phase D field hostd still refuses (`contributes.routes`) gets its line with the step that
+/// serves it.
 pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> Vec<ConsentLine> {
     let label = |key: &str| m.settings.iter().find(|s| s.key() == key).map_or(key, |s| s.label()).to_owned();
     let gate = |host: &str| m.network.iter().find(|n| n.host == host).map(|n| n.when.as_deref());
@@ -229,6 +231,15 @@ pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTree
                 [("actions", list(m.actions.iter().map(|a| c.action_descriptions.get(&a.id).map_or("", String::as_str))))],
             )),
             "actions.repeat" if !m.actions.is_empty() => out.push(ConsentLine::new(id, [])),
+            "steam.writes" | "steam.writes.background" => {
+                let background = id == "steam.writes.background";
+                let changes: Vec<&str> = (m.steam_writes.iter().filter(|w| w.background == background))
+                    .map(|w| c.steam_write_reasons.get(&w.method).map_or("", String::as_str))
+                    .collect();
+                if !changes.is_empty() {
+                    out.push(ConsentLine::new(id, [("changes", list(changes))]));
+                }
+            }
             "network" => {
                 let hosts: Vec<&str> = m.network.iter().filter(|n| n.when.is_none()).map(|n| n.host.as_str()).collect();
                 if !hosts.is_empty() {
@@ -416,6 +427,25 @@ mod tests {
             ]
         );
         assert_eq!(shown(&fork, &local)[2], "Says it is based on https://github.com/a/b (not checked)");
+        // Steam writes, by their reviewed reasons; those that may run in the background on a line of their own.
+        fork.permissions = vec![Permission::SteamShim];
+        fork.steam_writes = ["Apps.SetAppResolutionOverride", "Apps.SetThirdPartyControllerConfiguration", "Apps.SetAppHidden"]
+            .iter()
+            .enumerate()
+            .map(|(i, m)| crate::manifest::SteamWrite { method: (*m).into(), background: i == 1 })
+            .collect();
+        let mut c = ConsentContext::default();
+        c.steam_write_reasons.insert("Apps.SetAppResolutionOverride".into(), "Change the resolution a game runs at".into());
+        c.steam_write_reasons.insert("Apps.SetThirdPartyControllerConfiguration".into(), "Change a game's controller setting".into());
+        c.steam_write_reasons.insert("Apps.SetAppHidden".into(), "Hide a game".into());
+        assert_eq!(
+            shown(&fork, &c)[4..],
+            [
+                "Use some of Steam's own functions",
+                "Make these changes in Steam: Change the resolution a game runs at, Hide a game",
+                "Make these changes in Steam while its panel is closed: Change a game's controller setting"
+            ]
+        );
     }
 
     #[test]

@@ -114,9 +114,10 @@ fn not_yet(r: Result<Value, bathys_hostd::types::RpcError>) {
 /// A Decky fork's `backend`, `programs` and `upstream` are admitted on every path (a local file,
 /// the catalog, an update) with their §4.1 lines, and an update that adds a backend needs
 /// consent. Root actions are admitted with their lines when their type and params pass (§12), and
-/// the catalog offers them. Until hostd serves Steam writes and routes, a package that uses
-/// `steamWrites` or `contributes.routes` is refused on every path that admits it or would enable
-/// or run it, so no prompt shows one, none of it runs, and no surface of it is listed as working.
+/// the catalog offers them. Reviewed Steam writes are admitted with their reasons (§7.2), and one the
+/// plugin-callable list does not hold is refused. Until hostd serves routes, a package that uses
+/// `contributes.routes` is refused on every path that admits it or would enable or run it, so no
+/// prompt shows one, none of it runs, and no surface of it is listed as working.
 #[tokio::test]
 async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     let h = Harness::start().await;
@@ -160,16 +161,18 @@ async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_ev
     let path = pkg("local-c", &mk("io.example.api.local", "1.0.0", action("time.unknown", json!({}))));
     assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Enotsup);
     let route = json!({"routes": [{"id": "big", "title": "Big", "path": "/big"}]});
-    for (i, extra) in [
-        json!({"permissions": ["steam.shim"], "steamWrites": [{"method": "Apps.SetAppHidden"}]}),
-        json!({"contributes": route}),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let dir = pkg(&format!("local-{}", i + 1), &mk("io.example.api.local", "1.0.0", extra));
-        not_yet(home.request("install.start", json!({"source": "file", "path": dir})).await);
-    }
+    let write = |m: &str| json!({"permissions": ["steam.shim"], "steamWrites": [{"method": m}]});
+    let path = pkg("local-w", &mk("io.example.api.local", "1.0.0", write("Apps.SetAppResolutionOverride")));
+    let v = home.request("install.start", json!({"source": "file", "path": path})).await.unwrap();
+    assert_eq!(ids(&v), ["source.local", "prompt.can", "steam.shim", "steam.writes"]);
+    assert_eq!(v["lines"][3]["values"]["changes"], json!(["Change the resolution a game runs at"]));
+    assert_eq!(v["steamWrites"], json!([{"method": "Apps.SetAppResolutionOverride", "reason": "Change the resolution a game runs at", "background": false}]));
+    home.request("consent.answer", json!({"consentId": v["consentId"], "accept": false})).await.unwrap();
+    let path = pkg("local-1", &mk("io.example.api.local", "1.0.0", write("Apps.SetAppHidden")));
+    let e = assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Enotsup);
+    assert!(e.message.contains("not a reviewed Steam write"), "{e:?}");
+    let dir = pkg("local-2", &mk("io.example.api.local", "1.0.0", json!({"contributes": route})));
+    not_yet(home.request("install.start", json!({"source": "file", "path": dir})).await);
 
     // The catalog offers a fork with a backend, and an update that adds one needs consent; so does
     // one that adds root actions. A target does not show routes: that version is offered, and
@@ -213,12 +216,11 @@ async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_ev
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.version().to_string(), "2.0.0");
     assert!(home.request("consent.pending", json!({})).await.unwrap().as_array().unwrap().is_empty());
 
-    // Nor does a prompt name a write or a route, even when the consent record is lost
-    // and every field counts as changed.
+    // Nor does a prompt name a route, even when the consent record is lost and every field counts as changed.
     h.ctx().state().update(|d| Ok(d.file.consented.remove(&pid))).unwrap();
     let dir = pkg("file-2", &mk(id, "2.1.0", json!({})));
     let v = home.request("install.start", json!({"source": "file", "path": dir})).await.unwrap();
-    assert_eq!(v["update"]["changed"], json!(ConsentField::ALL[..13]));
+    assert_eq!(v["update"]["changed"], json!(ConsentField::ALL[..14]));
 
     // Versions put on disk past consent (by a later hostd): never run, enabled, or switched to,
     // even where no prompt would be needed (both versions use the same fields), and no surface
@@ -267,6 +269,35 @@ async fn an_update_that_changes_only_programs_needs_consent() {
         let ups = home.request("update.check", json!({})).await.unwrap();
         assert_eq!(ups, json!([{"id": id, "from": "1.0.0", "to": format!("1.{n}.0"), "needsConsent": true}]));
     }
+    h.shutdown().await;
+}
+
+/// §8.2: `update.check` counts `steamWrites`, so an update that only adds a Steam write needs consent; the
+/// accepted consent records this host's API (§7.2: what a consent from before 1.2.0 covers no write).
+#[tokio::test]
+async fn an_update_that_adds_only_a_steam_write_needs_consent() {
+    let h = Harness::start().await;
+    let mut home = h.connect(ClientKind::Home).await;
+    set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
+    let id = "io.example.api.writes";
+    let add = |v: &str, writes: Value| {
+        let m = manifest(id, json!({"version": v, "api": "^1.2", "permissions": ["steam.shim"], "steamWrites": writes}));
+        h.store.add_catalog_package(&h.write_plugin(v, &m, "export {}", &[])).unwrap()
+    };
+    let first = add("1.0.0", json!([]));
+    h.store.set_catalog(snapshot(&[&first], json!({"revoked": []}), 1));
+    let v = home.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
+    home.request("consent.answer", json!({"consentId": v["consentId"], "accept": true})).await.unwrap();
+    let pid = PluginId::new(id).unwrap();
+    assert_eq!(h.ctx().state().read(|d| d.file.consented_api.get(&pid).cloned()).as_deref(), Some("1.2.0"));
+    let next = add("1.1.0", json!([{"method": "Apps.SetAppResolutionOverride", "background": true}]));
+    h.store.set_catalog(snapshot(&[&first, &next], json!({"revoked": []}), 2));
+    let ups = home.request("update.check", json!({})).await.unwrap();
+    assert_eq!(ups, json!([{"id": id, "from": "1.0.0", "to": "1.1.0", "needsConsent": true}]));
+    let v = home.request("update.apply", json!({"id": id})).await.unwrap();
+    assert_eq!(v["consent"]["update"]["changed"], json!(["steamWrites"]));
+    let ids: Vec<&str> = v["consent"]["lines"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["prompt.can", "steam.shim", "steam.writes.background"]);
     h.shutdown().await;
 }
 

@@ -657,6 +657,7 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   await host.clipboard.write("copied");
   await host.steam.call("Apps.GetResolutionOverrideForApp", 570);
   await host.steam.call("System.GetSystemInfo");
+  await host.steam.unregister(1);
   await host.steam.store.get("appStore", "allApps.length");
   await host.ui.refresh(parent);
   await host.ui.confirm({ title: "Delete all notes?", body: "This cannot be undone.", lines: ["2 notes"], ok: "Delete", cancel: "Keep", destructive: true });

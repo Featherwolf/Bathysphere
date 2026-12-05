@@ -306,15 +306,28 @@ fn allowlists_and_doctor_documents_same_verdict() {
     let builtin = serde_json::to_value(MediaGroups::builtin()).unwrap();
     assert!(groups.is_valid(&builtin), "{}", schema_errors(&groups, &builtin));
     let callable = validator(&reg, "plugin-callable.schema.json");
+    let read = |reason: &str, permission: &str| json!({"reason": reason, "since": "1.1", "permission": permission, "kind": "read", "plugins": ["a"]});
     let list = json!({"schema": "bathysphere.plugin-callable/1",
-                      "methods": {"Apps.GetFriendAchievementsForApp": {"reason": "show progress", "since": "1.1", "permission": "steam.apps.read"}},
-                      "stores": {"appStore": {"m_mapApps": {"reason": "library", "since": "1.1", "permission": "steam.apps.read"}}}});
+                      "methods": {"Apps.GetFriendAchievementsForApp": read("show progress", "steam.apps.read"),
+                                  "Apps.SetAppResolutionOverride": {"reason": "Change a game's resolution", "since": "1.2", "permission": "steam.apps.read",
+                                      "kind": "write", "plugins": ["moondeck"], "args": [{"type": "integer", "min": 1, "max": 4294967295u64}, {"type": "string", "enum": ["Native"]}]}},
+                      "stores": {"appStore": {"m_mapApps": read("library", "steam.apps.read")}}});
     assert!(PluginCallable::from_value(list.clone()).is_ok());
     assert!(callable.is_valid(&list), "{}", schema_errors(&callable, &list));
+    let mut no_kind = read("x", "steam.apps.read");
+    no_kind.as_object_mut().unwrap().remove("kind");
+    // The never-list and each kind's name rule are bathys-proto's alone (the schema's `rust_only`).
+    for value in [json!({"Apps.SetAppLaunchOptions": read("x", "steam.apps.read")}), json!({"Apps.SetAppHidden": read("x", "steam.apps.read")})] {
+        let mut bad = list.clone();
+        bad["methods"] = value;
+        assert!(PluginCallable::from_value(bad.clone()).is_err() && callable.is_valid(&bad), "{bad}");
+    }
     for (path, value) in [
-        ("/methods", json!({"Apps.SetAppLaunchOptions": {"reason": "x", "since": "1.1", "permission": "steam.apps.read"}})),
-        ("/methods", json!({"User.GetLoginUsers": {"reason": "x", "since": "1.1", "permission": "steam.user.read"}})),
-        ("/stores", json!({"securitystore": {"x": {"reason": "x", "since": "1.1", "permission": "steam.apps.read"}}})),
+        ("/methods", json!({"User.GetLoginUsers": read("x", "steam.user.read")})),
+        ("/methods", json!({"Apps.GetX": no_kind})),
+        ("/methods/Apps.GetFriendAchievementsForApp/plugins", json!([])),
+        ("/methods/Apps.SetAppResolutionOverride/args/1", json!({"type": "string", "enum": ["Native"], "x": 1})),
+        ("/stores", json!({"securitystore": {"x": read("x", "steam.apps.read")}})),
     ] {
         let mut bad = list.clone();
         *bad.pointer_mut(path).unwrap() = value;

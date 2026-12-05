@@ -128,6 +128,27 @@ fn host_to_runtime_spec_examples() {
         v["utcOffsetMin"] = min.clone();
         assert_eq!(host(v).is_ok(), ok, "utcOffsetMin {min}");
     }
+    // utcOffsets: the offset from each `from` on, rising, within the range (Phase D).
+    let many = json!((0..33).map(|i| [i, 60]).collect::<Vec<_>>());
+    for (offsets, ok) in [
+        (json!([[1_700_000_000_000i64, 60], [1_711_846_800_000i64, 120]]), true),
+        (json!([[-5, -570]]), true),
+        (json!([]), false),
+        (json!([[2, 60], [1, 120]]), false),
+        (json!([[1, 60], [1, 120]]), false),
+        (json!([[1, 841]]), false),
+        (json!([[1.5, 60]]), false),
+        (json!([[1, 60, 2]]), false),
+        (json!([{"from": 1, "min": 60}]), false),
+        (many, false),
+    ] {
+        let mut v = base.clone();
+        v["utcOffsets"] = offsets.clone();
+        assert_eq!(host(v.clone()).is_ok(), ok, "utcOffsets {offsets}");
+        if ok {
+            round_trip_host(v);
+        }
+    }
     round_trip_host(json!({"t": "timer", "id": 12}));
     round_trip_host(json!({"t": "shutdown"}));
     // Phase D: a large backend.call result arrives in parts of at most 768 KiB.

@@ -263,6 +263,10 @@ pub struct BootInfo<'a> {
     pub api: &'a str,
     /// `init.steamLanguage`.
     pub steam_language: Option<&'a str>,
+    /// `init.utcOffsetMin`.
+    pub utc_offset_min: Option<i32>,
+    /// Raw `init.utcOffsets` JSON.
+    pub utc_offsets: Option<&'a str>,
 }
 
 struct Hooks {
@@ -538,6 +542,12 @@ impl Engine {
             set("steamLanguage", string(l)?)?;
         }
         let num = |n: f64| Value::new_number(ctx.clone(), n);
+        if let Some(m) = info.utc_offset_min {
+            set("utcOffsetMin", num(m.into()))?;
+        }
+        if let Some(o) = info.utc_offsets {
+            set("utcOffsets", parse("utcOffsets", o)?)?;
+        }
         set("maxLineBytes", num(MAX_LINE_BYTES as f64))?;
         set("maxTimerMs", num(MAX_TIMER_MS as f64))?;
         set("maxActiveTimers", num(MAX_ACTIVE_TIMERS as f64))?;

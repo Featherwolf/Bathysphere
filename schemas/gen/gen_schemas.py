@@ -490,7 +490,9 @@ def runtime_protocol_schema():
                      "locale": {"type": "string", "minLength": 1}, "steamLanguage": {"type": "string", "pattern": r"^[a-z]+$"},
                      "layers": obj({k: BOOL for k in ["l0", "l1", "l2", "l3"]}, ["l0", "l1", "l2", "l3"]), "settings": {"type": "object"},
                      "memoryLimitMb": {"type": "integer", "minimum": T["runtime"]["memoryLimitMb"]["min"], "maximum": T["runtime"]["memoryLimitMb"]["max"]},
-                     "utcOffsetMin": {"type": "integer", "minimum": -720, "maximum": 840}},
+                     "utcOffsetMin": {"type": "integer", "minimum": -720, "maximum": 840},
+                     "utcOffsets": arr({"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer", "minimum": -720, "maximum": 840}],
+                                        "minItems": 2, "maxItems": 2}, 1, 32)},
                     ["t", "manifest", "api", "locale", "layers", "settings"]),
         "result": outcome({"t": {"const": "result"}, "id": sid}, ["t", "id"]),
         "invoke": obj({"t": {"const": "invoke"}, "id": sid, "m": enum(*T["invokeMethods"]), "p": {"type": "object"}}, ["t", "id", "m"]),
@@ -621,8 +623,9 @@ def hostd_api_schema():
 def catalog_schema():
     source = {"anyOf": [HOST, {"type": "string", "pattern": r"^@[a-z0-9-]+$"}]}
     robustness = enum("outsideSteam", "stableApi", "mayPause")
-    # Phase D: the manifest's `backend` (as a bool), `programs`, `actions` and `upstream` (§9.1).
+    # Phase D: the manifest's `backend` (as a bool), `programs`, `actions`, `steamWrites` and `upstream` (§9.1).
     fork = {"backend": BOOL, "programs": arr(STR), "actions": arr(obj({"id": STR, "title": STR, "type": STR, "params": {"type": "object"}}, ["id", "title", "type", "params"])),
+            "steamWrites": arr(obj({"method": STR, "background": BOOL}, ["method"])),
             "upstream": obj({"repo": STR, "commit": STR}, ["repo", "commit"])}
     version = obj(
         {"version": {"type": "string", "pattern": SEMVER}, "api": STR, "robustness": robustness, "permissions": arr(enum(*PERMISSIONS)),
@@ -662,9 +665,14 @@ def catalog_schema():
 
 def allowlist_schemas():
     c = T["callable"]
+    # Phase D (§7.2): `kind`, the `plugins` it unblocks, and a write's or registration's `args` rules.
+    arg = obj({"type": enum("integer", "number", "string", "boolean"), "enum": arr({"type": ["integer", "number", "string", "boolean"]}, 1, 64),
+               "min": {"type": "number"}, "max": {"type": "number"}, "pattern": {"type": "string", "maxLength": 256, "allOf": [{"pattern": r"^\^"}, {"pattern": r"\$$"}]}}, ["type"])
     entry = obj({"reason": text(1, 500), "since": {"type": "string", "pattern": r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4}))?$"},
-                 "permission": enum(*[p for p in PERMISSIONS if p != "steam.shim"])}, ["reason", "since", "permission"])
-    method = r"^[A-Za-z][A-Za-z0-9_]{0,127}\.(?:" + "|".join(c["readPrefixes"]) + r")[A-Z][A-Za-z0-9_]*$"
+                 "permission": enum(*[p for p in PERMISSIONS if p != "steam.shim"]), "kind": enum("read", "write", "register"),
+                 "plugins": arr({"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}, 1, 128, unique=True), "args": arr(arg)},
+                ["reason", "since", "permission", "kind", "plugins"])
+    method = r"^[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z][A-Za-z0-9_]{0,127}$"
     member = r"^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*){0,7}$"
     never = "(" + "|".join("".join(f"[{ch.lower()}{ch.upper()}]" for ch in w) for w in c["neverWords"]) + ")"
     callable_s = schema(
@@ -677,7 +685,7 @@ def allowlist_schemas():
             "stores": {"type": "object", "propertyNames": {"enum": [s for s in c["coreStores"] if s != "securitystore"]},
                        "additionalProperties": {"type": "object", "minProperties": 1, "propertyNames": {"allOf": [{"pattern": member}, {"not": {"pattern": never}}]}, "additionalProperties": entry}},
         }, ["schema", "methods", "stores"]),
-        rust_only=["never-listed namespaces, methods and prefixes (bathys_proto::callable::method_never); contract membership with a known arity; shortcut data needs steam.shortcuts.read"],
+        rust_only=["never-listed namespaces, methods and prefixes (bathys_proto::callable::method_never); each kind's name rule, a store member a read, `args` for a write or registration only, one value rule per argument; contract membership with a known arity that `args` covers; shortcut data needs steam.shortcuts.read"],
     )
     vars_s = schema(
         "launch-vars.schema.json",

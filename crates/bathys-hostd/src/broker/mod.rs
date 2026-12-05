@@ -191,6 +191,10 @@ pub trait Broker: Component {
     /// state that belongs to that run.
     fn run_ended(&self, plugin: &PluginId, run: RunId);
 
+    /// Has the plugin a user activation that counts for `method` within `window_ms` (§5.3)? Peeks, never
+    /// consumes it (a Steam write runs after one, §7.2).
+    fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool;
+
     /// A host Copy button (an instructions card or a `code` node) was used: `clipboard.write`
     /// is refused for the next 60 s (§5.3). Called by whoever performs the host copy.
     fn note_host_copy(&self) {}
@@ -514,6 +518,10 @@ impl Broker for CoreBroker {
 
     fn run_ended(&self, plugin: &PluginId, run: RunId) {
         self.sh.limits.run_ended(plugin, run);
+    }
+
+    fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
+        self.sh.limits.has_activation(plugin, method, window_ms)
     }
 
     fn note_host_copy(&self) {

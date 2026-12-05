@@ -3174,6 +3174,10 @@ pub struct StateFile {
     pub granted: BTreeMap<PluginId, Vec<Permission>>,
     /// The version whose consent fields each plugin's consent covers (§4).
     pub consented: BTreeMap<PluginId, String>,
+    /// The host API version that asked each plugin's last consent (Phase D; absent for a consent before 1.2.0,
+    /// which gets no Steam writes or registrations, §7.2).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub consented_api: BTreeMap<PluginId, String>,
     /// Remembered `ui.openUrl` approvals: plugin → hosts (§5.3).
     pub open_url_approvals: BTreeMap<PluginId, Vec<String>>,
     /// Home's shortcut appid (§8.3).

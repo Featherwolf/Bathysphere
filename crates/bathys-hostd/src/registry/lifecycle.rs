@@ -52,6 +52,7 @@ struct Saved {
     enabled: bool,
     granted: Option<Vec<Permission>>,
     consented: Option<String>,
+    consented_api: Option<String>,
     approvals: Option<Vec<String>>,
 }
 
@@ -61,6 +62,7 @@ impl Saved {
             enabled: d.is_enabled(id),
             granted: d.file.granted.get(id).cloned(),
             consented: d.file.consented.get(id).cloned(),
+            consented_api: d.file.consented_api.get(id).cloned(),
             approvals: d.file.open_url_approvals.get(id).cloned(),
         }
     }
@@ -69,6 +71,7 @@ impl Saved {
         d.set_enabled(id, self.enabled);
         put(&mut d.file.granted, id, self.granted);
         put(&mut d.file.consented, id, self.consented);
+        put(&mut d.file.consented_api, id, self.consented_api);
         put(&mut d.file.open_url_approvals, id, self.approvals);
     }
 }
@@ -415,6 +418,7 @@ impl RegistryCore {
     pub(super) async fn switch_to(&self, m: &Arc<Manifest>, sw: Switch, prune: bool) -> RpcResult<()> {
         consent::refuse_phase_d(m)?;
         crate::broker::actions::descriptions(m)?;
+        consent::steam_write_reasons(m)?;
         let id = &m.id;
         let existing = self.get(id);
         if existing.is_some() {
@@ -440,6 +444,10 @@ impl RegistryCore {
                 m.permissions.iter().copied().filter(|p| old.contains(p)).collect()
             };
             d.set_consent(id, &m.version, granted);
+            // §7.2: a consent this host asked; one given before 1.2.0 gets no Steam writes or registrations.
+            if sw.grant_all {
+                d.file.consented_api.insert(id.clone(), bathys_proto::HOST_API_VERSION_STR.to_owned());
+            }
             if sw.new_install {
                 d.set_enabled(id, true);
             }

@@ -50,6 +50,7 @@ pub mod l3;
 pub mod launchopts;
 pub mod listener;
 pub mod pe;
+pub mod registrations;
 pub mod restart;
 pub mod service;
 pub mod session;
@@ -351,6 +352,13 @@ pub trait SteamService: Component {
 
     /// The Steam parts of `health`.
     async fn health(&self) -> SteamHealthReport;
+
+    /// The plugin's sandbox run `run` ended: its Steam registrations end (§7.2).
+    fn run_ended(&self, plugin: &crate::types::PluginId, run: crate::types::RunId);
+
+    /// A `shim.callback` of the current injection (the CDP link's, or a test link's): Steam called back the
+    /// registrations `handles` with `args` (§7.2).
+    async fn steam_callback(&self, cb: bathys_proto::shim::ShimCallback);
 
     /// Hand a `steam://` URL to Steam (L0) through bathys-steam's launcher, which starts the
     /// Steam client of the root in use (native or Flatpak). Used by the `ui.openUrl` sheet

@@ -407,6 +407,8 @@ pub const MEMORY_LIMIT_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=4096;
 pub const RUNTIME_RESERVED_MB: u32 = 8;
 /// The accepted `init.utcOffsetMin` range (Phase D, §5.6): UTC−12:00 to UTC+14:00.
 pub const UTC_OFFSET_MIN_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
+/// `init.utcOffsets` has at most this many entries.
+pub const MAX_UTC_OFFSETS: usize = 32;
 
 /// The `init` message: first line the host writes (§5.2).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -434,6 +436,12 @@ pub struct InitMsg {
     /// runtime's local `Date` methods (the sandbox has no time zone); absent means UTC.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utc_offset_min: Option<i32>,
+    /// The device's UTC offsets around `init` (Phase D), so local times stay right across a change of the offset
+    /// (daylight saving time): `[from, min]`, the offset in minutes from Unix ms `from` until the next entry's, oldest
+    /// first, at most [`MAX_UTC_OFFSETS`]; the first also covers earlier times. hostd lists a year before `init` and
+    /// every change up to a year after it, and leaves it out when the offset does not change in that time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utc_offsets: Option<Vec<(i64, i32)>>,
 }
 
 impl InitMsg {
@@ -494,6 +502,7 @@ impl HostToRuntime {
             settings,
             memory_limit_mb: None,
             utc_offset_min: None,
+            utc_offsets: None,
         }))
     }
 
@@ -553,7 +562,18 @@ impl HostToRuntime {
         let (e, kind) = Env::new(v, "t")?;
         Ok(match kind {
             "init" => {
-                e.only(&["t", "manifest", "api", "locale", "steamLanguage", "layers", "settings", "memoryLimitMb", "utcOffsetMin"])?;
+                e.only(&[
+                    "t",
+                    "manifest",
+                    "api",
+                    "locale",
+                    "steamLanguage",
+                    "layers",
+                    "settings",
+                    "memoryLimitMb",
+                    "utcOffsetMin",
+                    "utcOffsets",
+                ])?;
                 let manifest: Manifest = e.typed("manifest")?;
                 let locale = e.string("locale")?;
                 if !is_bcp47(&locale) {
@@ -588,6 +608,27 @@ impl HostToRuntime {
                         _ => return Err("`init` message: `utcOffsetMin` must be an integer from -720 to 840".into()),
                     },
                 };
+                let utc_offsets = match v.get("utcOffsets") {
+                    None => None,
+                    Some(o) => {
+                        let offsets: Option<Vec<(i64, i32)>> = serde_json::from_value(o.clone()).ok();
+                        match offsets {
+                            Some(o)
+                                if (1..=MAX_UTC_OFFSETS).contains(&o.len())
+                                    && o.iter().all(|(_, m)| UTC_OFFSET_MIN_RANGE.contains(m))
+                                    && o.windows(2).all(|w| w[0].0 < w[1].0) =>
+                            {
+                                Some(o)
+                            }
+                            _ => {
+                                return Err(
+                                    "`init` message: `utcOffsets` must be 1 to 32 `[from, min]` pairs, `from` rising, `min` from -720 to 840"
+                                        .into(),
+                                )
+                            }
+                        }
+                    }
+                };
                 HostToRuntime::Init(Box::new(InitMsg {
                     manifest,
                     api: e.string("api")?,
@@ -597,6 +638,7 @@ impl HostToRuntime {
                     settings,
                     memory_limit_mb,
                     utc_offset_min,
+                    utc_offsets,
                 }))
             }
             "result" => {
@@ -640,6 +682,7 @@ fn serialize_envelope<S: Serializer>(m: Map<String, Value>, s: S) -> Result<S::O
         "settings",
         "memoryLimitMb",
         "utcOffsetMin",
+        "utcOffsets",
         "ok",
         "v",
         "e",
