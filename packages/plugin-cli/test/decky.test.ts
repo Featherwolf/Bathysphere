@@ -5,7 +5,7 @@
 // host's §6 checks. fake-host runs no backend, so `backend.call` is answered EPERM: the calls are
 // checked as they reach the host, and the plugins show the failure.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FakeHost, find, findAll, ManualClock } from "@bathysphere/fake-host";
@@ -107,6 +107,19 @@ test("a fork's backend is packed: its plugin.json, the .py files beside the mani
     assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "SPEC §5.6: a backend's other files are not packed yet");
     const diagnostics = JSON.parse(r.stdout).diagnostics as { code: string; file?: string }[];
     assert.deepEqual(diagnostics.filter((d) => d.code === "package.backend-folder-left-out").map((d) => d.file), ["defaults"]);
+    // pack takes that dist/ as it is, and pack --decky builds the fork and packs it in one go.
+    for (const args of [["pack", "--no-build"], ["pack", "--decky"]]) {
+      const pk = cli([...args, "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
+      assert.equal(pk.code, 0, pk.stdout + pk.stderr);
+      const files = (JSON.parse(pk.stdout).files as string[]).filter((f) => !f.endsWith("/"));
+      assert.deepEqual(files, ["LICENSE", "README.md", "helpers.py", "main.js", "main.py", "manifest.json", "plugin.json", "py_modules/dep/__init__.py"], args.join(" "));
+    }
+    // But no compiled file, a C extension included: pack refuses it as build does (SPEC §5.6).
+    writeFileSync(join(p.dir, "dist/py_modules/dep/_speedups.cpython-314-x86_64-linux-gnu.so"), "\x7fELF");
+    const so = cli(["pack", "--no-build", "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
+    assert.equal(so.code, 1, so.stdout + so.stderr);
+    const refused = (JSON.parse(so.stdout).diagnostics as { code: string; file?: string }[]).filter((d) => d.code === "package.executable");
+    assert.deepEqual(refused.map((d) => d.file), ["py_modules/dep/_speedups.cpython-314-x86_64-linux-gnu.so"]);
   } finally {
     p.cleanup();
   }

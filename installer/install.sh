@@ -95,12 +95,13 @@ bs_i_payload() {
 		[ -f "$bs_f" ] || bs_die 1 "The release has no $bs_f. Download the release again."
 	done
 	bs_odd=$(printf '%s\n' "$bs_found" | grep -v -e '^bin/' -e '^share/' -e '^lib/' -e '^LICENSES/' | grep -v -x -e install.sh \
-		-e uninstall.sh -e bathys-verify-clean -e README.txt -e VERSION -e SOURCE-NOTE)
+		-e uninstall.sh -e bathys-verify-clean -e README.txt -e VERSION -e SOURCE-NOTE -e install-helper.sh -e uninstall-helper.sh)
 	if [ -n "$bs_odd" ]; then
 		bs_say "Note: the release holds files this installer does not use:"
 		printf '%s\n' "$bs_odd" | sed 's/^/  /'
 	fi
-	BS_I_FILES_REL=$(printf '%s\n' "$bs_found" | grep -e '^bin/' -e '^share/')
+	# The root helper is installed apart, with install-helper.sh.
+	BS_I_FILES_REL=$(printf '%s\n' "$bs_found" | grep -e '^bin/' -e '^share/' | grep -v -x bin/bathys-helper)
 	BS_I_DIRS_REL=$(find bin share -type d -print | sort)
 	BS_I_LIB_REL=$(printf '%s\n' "$bs_found" | grep -e '^lib/')
 }
@@ -140,7 +141,7 @@ bs_i_plan() {
 	IFS=$NL
 	set -f
 	for bs_r in $BS_I_FILES_REL; do
-		case $bs_r in bin/*) bs_m=755 ;; *) bs_m=644 ;; esac
+		case $bs_r in bin/* | share/bathysphere/python/bin/*) bs_m=755 ;; *) bs_m=644 ;; esac
 		bs_i_file "$bs_r" "$BS_PREFIX/$bs_r" "$bs_m"
 	done
 	for bs_r in $BS_I_LIB_REL; do

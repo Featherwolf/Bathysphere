@@ -41,7 +41,8 @@
 #   7. Removes $XDG_STATE_HOME/bathysphere last, because it holds the manifest: when install.sh
 #      made its parents too, the topmost of them that holds nothing else is renamed to the
 #      staging name and removed from there. --keep-data keeps the data, state and cache folders.
-#   8. Runs the bathys-verify-clean checks and prints the result.
+#   8. Runs the bathys-verify-clean checks and prints the result. While the root helper is
+#      installed (install-helper.sh), it says so: that one is removed apart, with root.
 # Killed at any point, it can simply be run again: until the manifest is gone, every recorded
 # path is still known, and after that only the staging folder (a fixed name) can be left.
 # It refuses entries outside your home and runtime folders, relative ones and ones with . or ..
@@ -638,6 +639,11 @@ main() {
 	[ "$BS_OPT_KEEP" = 0 ] || BS_VC_STRICT=0
 	bs_verify "$BS_VC_STRICT"
 	bs_verify_print text
+	if bs_h_installed; then
+		bs_say ""
+		bs_say "The root helper is still installed. It is removed apart, with root: in the release folder, run"
+		bs_say "  sudo bash uninstall-helper.sh"
+	fi
 	# What counts is whether a Bathysphere shortcut is still in a shortcuts file (say, Steam
 	# refused, but the entry was gone already).
 	if [ "$BS_VC_FAIL" -gt "$BS_VC_FAIL_NOSC" ]; then

@@ -3,10 +3,12 @@
 //
 // notices.mjs: writes LICENSES/THIRD-PARTY-NOTICES.txt for a release (installer/release/README.md).
 //
-//   node notices.mjs --src DIR --artifacts FILE --allowlist FILE --texts DIR --version VER --out FILE
+//   node notices.mjs --src DIR --artifacts FILE --allowlist FILE --texts DIR --version VER
+//                    --python-sources FILE --python-licences DIR --out FILE
 //
 // --src is the staged source tree build-release.sh built from (Cargo.lock, node_modules, the npm
-// dist/ outputs). The file lists, for every shipped file:
+// dist/ outputs); --python-sources is python-sources.tsv and --python-licences the licences/
+// folder build-python.sh made. The file lists, for every shipped file:
 //   - every Rust crate linked into it: `cargo tree -e normal,no-proc-macro` for the artifact's
 //     package and target (artifacts.tsv), so dev, build and proc-macro dependencies are left out;
 //   - the C and assembly code compiled in by those crates (NATIVE below; an unknown crate that
@@ -14,7 +16,9 @@
 //   - the toolchain libraries linked in (Rust's standard library, musl, wasi-libc, libunwind);
 //   - every npm package bundled into web/ and the shims, found by running esbuild over the same
 //     entry points with a metafile (devDependencies that only build or test are not bundled, so
-//     they do not appear).
+//     they do not appear);
+//   - CPython and the libraries built into share/bathysphere/python/ (python-sources.tsv), with
+//     every licence file build-python.sh copied from their sources.
 // Licence texts are the files found in each package (LICENSE*, LICENCE*, COPYING*, NOTICE*,
 // COPYRIGHT*, PATENTS*, UNLICENSE*, and Cargo's license-file). Identical texts are printed once.
 // A package whose licence requires its text but ships none fails the build, unless the allowlist
@@ -66,7 +70,7 @@ const WORKSPACE_BUNDLES = {
 };
 
 // SPDX ids whose terms do not require shipping the licence text with a binary or bundle.
-const NO_TEXT_NEEDED = new Set(["Unlicense", "CC0-1.0", "0BSD", "MIT-0", "BSL-1.0", "Zlib", "WTFPL", "CC-PDDC"]);
+const NO_TEXT_NEEDED = new Set(["Unlicense", "CC0-1.0", "0BSD", "MIT-0", "BSL-1.0", "Zlib", "WTFPL", "CC-PDDC", "blessing"]);
 
 const LICENCE_FILE = /^(licen[cs]e|copying|copyright|notice|patents|unlicense)([-._ ].*)?$/i;
 const SKIP_DIRS = new Set(["test", "tests", "testdata", "testing", "googletest", "fuzz", "benches", "bench", "examples", "docs", "doc", ".git", "node_modules", "target"]);
@@ -87,7 +91,7 @@ function args() {
     if (!k.startsWith("--") || i + 1 >= v.length) die(`bad argument ${k}`);
     a[k.slice(2)] = v[++i];
   }
-  for (const k of ["src", "artifacts", "allowlist", "texts", "version", "out"]) if (!a[k]) die(`--${k} is required`);
+  for (const k of ["src", "artifacts", "allowlist", "texts", "version", "python-sources", "python-licences", "out"]) if (!a[k]) die(`--${k} is required`);
   if (a["overlay-linker"] && !["zig", "host"].includes(a["overlay-linker"])) die("--overlay-linker is zig or host");
   if (a["overlay-linker"] === "zig" && !a["zig-license"]) die("--overlay-linker zig needs --zig-license");
   return a;
@@ -382,7 +386,7 @@ const tool = [
     files: [["COPYRIGHT (musl 1.2.5)", vendored("musl-COPYRIGHT.txt")]],
   },
   {
-    name: `LLVM libunwind (statically linked; the copy in the Rust toolchain's x86_64-unknown-linux-musl target${zig ? ", and zig's copy in bin/bathys-overlay" : ""})`,
+    name: `LLVM libunwind (statically linked; the copy in the Rust toolchain's x86_64-unknown-linux-musl target${zig ? `, and zig's copy in ${gnu.join(" and ")}` : ""})`,
     licence: "Apache-2.0 WITH LLVM-exception OR NCSA OR MIT",
     users: unwindUsers,
     files: [["libunwind/LICENSE.TXT (LLVM 22.1.0)", vendored("llvm-libunwind-LICENSE.txt")]],
@@ -406,7 +410,7 @@ if (zig) {
   const zt = readText(A["zig-license"]);
   if (!zt) die(`${A["zig-license"]} is not a readable licence text`);
   tool.push({
-    name: `Zig ${A["zig-version"] || ""}`.trim() + "'s compiler_rt and C start-up code (statically linked into bin/bathys-overlay by zig, the linker)",
+    name: `Zig ${A["zig-version"] || ""}`.trim() + `'s compiler_rt and C start-up code (statically linked into ${gnu.join(" and ")} by zig, the linker)`,
     licence: "MIT",
     users: gnu,
     files: [["zig's LICENSE", zt]],
@@ -517,6 +521,36 @@ for (const p of [...npm.values()].sort((a, b) => (a.name < b.name ? -1 : a.name 
   npmEntries.push(e);
 }
 
+// --- Python ----------------------------------------------------------------------------------
+
+const PY_NOTES = {
+  cpython: [
+    "The interpreter and its standard library. Doc/license.rst also lists the software CPython incorporates (libmpdec, expat, mimalloc and others) with their licences; Modules/_hacl/LICENSE is the notice of HACL*, whose hash functions it uses.",
+    "The interpreter uses the device's glibc at run time. It is linked with the build machine's C start-up files: glibc's (LGPL-2.1-or-later, with glibc's exception that allows linking them into any program) and GCC's crtbegin, crtend and libgcc (GPL-3.0-or-later with the GCC Runtime Library Exception).",
+  ],
+  sqlite: ["SQLite is in the public domain: its authors give a blessing instead of a licence, so there is no text."],
+};
+const filesIn = (d) => (existsSync(d) ? readdirSync(d).sort() : []).flatMap((n) => (statSync(join(d, n)).isDirectory() ? filesIn(join(d, n)) : [join(d, n)]));
+const pyEntries = [];
+for (const raw of readFileSync(A["python-sources"], "utf8").split("\n")) {
+  const line = raw.replace(/#.*/, "").trim();
+  if (!line) continue;
+  const [name, version, sha256, licence, , url] = line.split(/\s+/);
+  if (!url) die(`${A["python-sources"]}: bad line: ${raw}`);
+  const e = { name, version, licence, source: `${url} (SHA-256 ${sha256})`, users: ["share/bathysphere/python/"], texts: [], notes: PY_NOTES[name] || [] };
+  const dir = join(A["python-licences"], name);
+  for (const f of filesIn(dir)) {
+    const t = readText(f);
+    if (!t) die(`${f} is not a readable licence text`);
+    const rel = relative(dir, f).split(sep).join("/");
+    const tt = textId(t, `${name} ${version}: ${rel}`);
+    tt.users.add(`python ${name}`);
+    e.texts.push(`[${tt.id}] ${rel}`);
+  }
+  if (e.texts.length === 0 && needsText(licence)) problems.push(`python ${name} ${version} (${licence}) has no licence text in ${dir}`);
+  pyEntries.push(e);
+}
+
 for (const [k, { used }] of allow) if (!used) warn(`allowlist entry ${k} matched nothing (remove it if the gap is gone)`);
 if (problems.length) die(`licence problems:\n  ${problems.join("\n  ")}\n(fix the package, or list the gap in ${A.allowlist} with a comment saying why)`);
 
@@ -550,20 +584,22 @@ L.push("shipped files contain it (In:) and which texts below apply (Texts:). Ide
 L.push("printed once. Source links point to the exact published versions.");
 L.push("");
 L.push("bin/bathys-overlay also uses libraries of the device at run time (glibc, libgcc_s, libudev,");
-L.push("libGL or libEGL, libX11). They are not part of this release.");
+L.push("libGL or libEGL, libX11), bin/bathys-helper uses glibc, libgcc_s and Linux-PAM (libpam), and");
+L.push("share/bathysphere/python/ uses glibc. They are not part of this release.");
 L.push("");
 L.push("Contents");
 L.push("  1. Toolchain libraries linked in");
 L.push("  2. Rust crates");
 L.push("  3. npm packages bundled into the web UI and the Steam shims");
-L.push("  4. Licence texts");
+L.push("  4. CPython and the libraries built into it");
+L.push("  5. Licence texts");
 L.push("");
 const counts = (arr) => {
   const c = new Map();
   for (const e of arr) c.set(e.licence, (c.get(e.licence) || 0) + 1);
   return [...c].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([l, n]) => `${n} x ${l}`);
 };
-L.push(`Summary: ${rustEntries.length} Rust crates, ${npmEntries.length} npm packages, ${tool.length} toolchain libraries, ${texts.size} distinct licence texts.`);
+L.push(`Summary: ${rustEntries.length} Rust crates, ${npmEntries.length} npm packages, ${tool.length} toolchain libraries, CPython and ${pyEntries.length - 1} libraries built into it, ${texts.size} distinct licence texts.`);
 L.push("");
 L.push("1. Toolchain libraries linked in");
 rule();
@@ -586,7 +622,11 @@ L.push("3. npm packages bundled into the web UI and the Steam shims");
 rule();
 L.push("");
 for (const e of npmEntries) entry("npm package", e);
-L.push("4. Licence texts");
+L.push("4. CPython and the libraries built into it");
+rule();
+L.push("");
+for (const e of pyEntries) entry("Library", e);
+L.push("5. Licence texts");
 rule();
 L.push("");
 for (const t of [...texts.values()]) {

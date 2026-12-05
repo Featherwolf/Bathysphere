@@ -10,7 +10,8 @@
 #
 # DIR holds bathysphere-<ver>-x86_64.tar.gz, bathysphere-<ver>-src.tar.gz and SHA256SUMS.
 #   --version        expected version (default: from the tarball name)
-#   --glibc-ceiling  highest GLIBC_ symbol version bin/bathys-overlay may need (default 2.40)
+#   --glibc-ceiling  highest GLIBC_ symbol version bin/bathys-overlay and bin/bathys-helper may
+#                    need (default 2.40)
 #   --dist-files     the installer's file list (default: installer/dist-files in the src tarball)
 #   --forbid         a further string no shipped file may contain (build-machine paths, e-mail)
 #   --strings-allowlist FILE  reviewed code literals that contain a forbidden string
@@ -220,7 +221,8 @@ need_file() { # <path> <mode string>
   m="$(mode_of "$1")"
   if [ -z "$m" ]; then fail "missing $1"; elif [ "$m" != "$2" ]; then fail "$1 has mode $m, want $2"; fi
 }
-for f in install.sh uninstall.sh bathys-verify-clean bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay; do
+for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall-helper.sh bin/bathys bin/bathys-hostd \
+  bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper; do
   need_file "$f" -rwxr-xr-x
 done
 for f in README.txt VERSION PAYLOAD.sha256 share/bathysphere/runtime.wasm share/bathysphere/media.wasm \
@@ -239,10 +241,30 @@ only() { # <dir> <label> <allowed names...>: the directory holds nothing else
   done
   [ -z "$extra" ] || fail "$label holds unexpected entries:$extra"
 }
-only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay
+only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay bathys-helper
 only share "share/" bathysphere
-only share/bathysphere "share/bathysphere/" runtime.wasm media.wasm web shim l3 media-groups.json root.json
+only share/bathysphere "share/bathysphere/" runtime.wasm media.wasm web shim l3 python decky media-groups.json root.json
 only share/bathysphere/shim "share/bathysphere/shim/" shim.js shim-l3.js
+# The pinned Python (SPEC §5.5): the interpreter python/bin/python3.N, its stdlib
+# python/lib/python3N.zip and the empty python/lib/python3.N/lib-dynload/, nothing else; and the
+# Decky bridge in decky/, compiled for that Python.
+PY=""
+pybin="$(cd "$R/share/bathysphere/python/bin" 2>/dev/null && ls -A)" || true
+if [[ "$pybin" =~ ^python3\.([0-9]+)$ ]]; then
+  n="${BASH_REMATCH[1]}"
+  PY="share/bathysphere/python/bin/$pybin"
+  need_file "$PY" -rwxr-xr-x
+  need_file "share/bathysphere/python/lib/python3$n.zip" -rw-r--r--
+  only share/bathysphere/python "share/bathysphere/python/" bin lib
+  only share/bathysphere/python/lib "share/bathysphere/python/lib/" "python3$n.zip" "python3.$n"
+  only "share/bathysphere/python/lib/python3.$n" "share/bathysphere/python/lib/python3.$n/" lib-dynload
+  only "share/bathysphere/python/lib/python3.$n/lib-dynload" "share/bathysphere/python/lib/python3.$n/lib-dynload/"
+  [ -d "$R/share/bathysphere/python/lib/python3.$n/lib-dynload" ] || fail "missing share/bathysphere/python/lib/python3.$n/lib-dynload/"
+  need_file "share/bathysphere/decky/__pycache__/decky.cpython-3$n.pyc" -rw-r--r--
+else
+  fail "share/bathysphere/python/bin/ must hold one python3.N, not '$pybin'"
+fi
+need_file share/bathysphere/decky/bridge.py -rw-r--r--
 # L3 anchor packs (SPEC §7.3): exactly steamui-webpack.json and steamui-vite.json, each a
 # bathysphere.l3-anchors/1 pack whose id is its file name, the same bytes as
 # packages/shim-l3/anchors/{webpack,vite}.json in the source tarball. Without them L3 (the
@@ -271,7 +293,7 @@ want_lic="$( (cd "$S/LICENSES" && ls -- *.txt; echo THIRD-PARTY-NOTICES.txt) | s
 have_lic="$( (cd "$R/LICENSES" && ls -A) | sort | paste -sd ' ' -)" || true
 if [ "$want_lic" = "$have_lic" ]; then ok "LICENSES/: $have_lic"; else fail "LICENSES/ holds '$have_lic', want '$want_lic'"; fi
 for f in "$S"/LICENSES/*.txt; do cmp -s "$f" "$R/LICENSES/$(basename "$f")" || fail "LICENSES/$(basename "$f") differs from the source"; done
-for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay; do
+for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper; do
   [ "$(od -An -tx1 -N4 "$R/$f" 2>/dev/null | tr -d ' ')" = 7f454c46 ] || fail "$f is not an ELF file"
 done
 for f in runtime.wasm media.wasm; do
@@ -301,7 +323,9 @@ if [ -f "$DIST_FILES" ]; then
       fail "$line is not in the source tarball's installer/"
     fi
   done <"$DIST_FILES"
-  for f in install.sh uninstall.sh bathys-verify-clean README.txt; do [ -n "${listed[$f]+x}" ] || fail "dist-files does not list $f"; done
+  for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall-helper.sh README.txt; do
+    [ -n "${listed[$f]+x}" ] || fail "dist-files does not list $f"
+  done
   # Nothing else in the tarball: the generated files plus what dist-files lists.
   extra="$(cd "$R" && find . -type f | sed 's|^\./||' | sort | while IFS= read -r f; do
     case "$f" in VERSION | PAYLOAD.sha256 | SOURCE-NOTE | bin/* | share/* | LICENSES/*) continue ;; esac
@@ -335,39 +359,73 @@ for b in bathys bathys-hostd bathys-sandbox; do
   needed="$(readelf -dW "$f" 2>/dev/null | awk '/\(NEEDED\)/ { print $NF }' | tr -d '[]' | paste -sd ' ' -)"
   if [ -n "$needed" ]; then fail "bin/$b needs shared libraries: $needed"; else ok "bin/$b is static (no PT_INTERP, no NEEDED)"; fi
 done
-f="$R/bin/bathys-overlay"
-if [ -f "$f" ]; then
+# A glibc ELF file: a program (in a bin/ folder) has glibc's loader as its interpreter and a library
+# none; it needs only the libraries named after its path and no GLIBC_ version above the ceiling.
+# The root helper links Linux-PAM 1.4 or later (SPEC §2), so no LIBPAM_ version above 1.4 either.
+gnu_elf() { # <path in the release> <allowed NEEDED...>
+  local rel="$1" f="$R/$1" interp needed bad="" l vers top pam
+  shift
   interp="$(readelf -lW "$f" | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')" || true
-  [ "$interp" = /lib64/ld-linux-x86-64.so.2 ] || fail "bin/bathys-overlay's interpreter is '$interp', want /lib64/ld-linux-x86-64.so.2"
+  case "$rel" in
+    bin/* | */bin/*) [ "$interp" = /lib64/ld-linux-x86-64.so.2 ] || fail "$rel's interpreter is '$interp', want /lib64/ld-linux-x86-64.so.2" ;;
+    *) [ -z "$interp" ] || fail "$rel is a program outside a bin/ folder (interpreter $interp)" ;;
+  esac
   needed="$(readelf -dW "$f" | awk '/\(NEEDED\)/ { print $NF }' | tr -d '[]' | sort | paste -sd ' ' -)"
-  bad=""
   for l in $needed; do
-    case "$l" in
-      libc.so.6 | libm.so.6 | libgcc_s.so.1 | ld-linux-x86-64.so.2 | libudev.so.1 | libdl.so.2 | libpthread.so.0 | librt.so.1) ;;
-      *) bad="$bad $l" ;;
-    esac
+    case " $* " in *" $l "*) ;; *) bad="$bad $l" ;; esac
   done
-  if [ -z "$bad" ]; then ok "bin/bathys-overlay needs only: $needed"; else fail "bin/bathys-overlay needs libraries outside the allowed set:$bad"; fi
+  if [ -z "$bad" ]; then ok "$rel needs only: $needed"; else fail "$rel needs libraries outside the allowed set:$bad"; fi
   vers="$(readelf -VW "$f" | grep -oE 'Name: GLIBC_[0-9A-Z_.]+' | sed 's/Name: GLIBC_//' | sort -u)" || true
-  if grep -qv '^[0-9.]*$' <<<"$vers"; then fail "bin/bathys-overlay needs GLIBC_$(grep -v '^[0-9.]*$' <<<"$vers" | head -1)"; fi
+  if grep -qv '^[0-9.]*$' <<<"$vers"; then fail "$rel needs GLIBC_$(grep -v '^[0-9.]*$' <<<"$vers" | head -1)"; fi
   top="$(grep '^[0-9.]*$' <<<"$vers" | sort -V | tail -1)" || true
   if [ -z "$top" ]; then
-    fail "bin/bathys-overlay has no GLIBC_ version needs (not a glibc binary?)"
+    fail "$rel has no GLIBC_ version needs (not a glibc binary?)"
   elif ver_le "$top" "$CEILING"; then
-    ok "bin/bathys-overlay needs at most GLIBC_$top (ceiling $CEILING)"
+    ok "$rel needs at most GLIBC_$top (ceiling $CEILING)"
   else
-    fail "bin/bathys-overlay needs GLIBC_$top, above the ceiling $CEILING: $(readelf -W --dyn-syms "$f" | grep -oE '[A-Za-z0-9_]+@GLIBC_[0-9.]+' | awk -F@GLIBC_ -v c="$CEILING" '{ print $2, $1 }' | sort -V | tail -3 | paste -sd ';' -)"
+    fail "$rel needs GLIBC_$top, above the ceiling $CEILING: $(readelf -W --dyn-syms "$f" | grep -oE '[A-Za-z0-9_]+@GLIBC_[0-9.]+' | awk -F@GLIBC_ -v c="$CEILING" '{ print $2, $1 }' | sort -V | tail -3 | paste -sd ';' -)"
   fi
-fi
+  pam="$(readelf -VW "$f" | grep -oE 'Name: LIBPAM_[0-9.]+' | sed 's/Name: LIBPAM_//' | sort -V | tail -1)" || true
+  if [ -n "$pam" ] && ! ver_le "$pam" 1.4; then fail "$rel needs LIBPAM_$pam, but it must run with Linux-PAM 1.4"; fi
+}
+# Home and the overlay also load the device's libudev, the root helper its Linux-PAM.
+for bl in bathys-overlay:libudev.so.1 bathys-helper:libpam.so.0; do
+  [ ! -f "$R/bin/${bl%:*}" ] ||
+    gnu_elf "bin/${bl%:*}" "${bl#*:}" libc.so.6 libm.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1
+done
+# Every ELF file of the pinned Python, against glibc's own libraries only.
+PYELF="$(cd "$R" && find share/bathysphere/python -type f 2>/dev/null | sort | while IFS= read -r f; do
+  [ "$(od -An -tx1 -N4 "$f" | tr -d ' ')" != 7f454c46 ] || printf '%s\n' "$f"
+done)" || true
+[ -z "$PY" ] || grep -qxF "$PY" <<<"$PYELF" || fail "$PY is not an ELF file"
+for f in $PYELF; do
+  gnu_elf "$f" libc.so.6 libm.so.6 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1
+done
 # The string checks below read raw bytes, so no section may be compressed (SHF_COMPRESSED, flag
 # C in readelf, or the old GNU .zdebug_* sections): a build path in it would not be seen.
-for b in bathys bathys-hostd bathys-sandbox bathys-overlay; do
-  f="$R/bin/$b"
+for b in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper $PYELF; do
+  f="$R/$b"
   [ -f "$f" ] || continue
   z="$(readelf -SW "$f" 2>/dev/null | sed -nE 's/^ *\[ *[0-9]+\] *//p' |
     awk '(NF == 10 && $7 ~ /C/) || $1 ~ /^\.zdebug/ { print $1 }' | paste -sd ' ' -)" || true
-  if [ -n "$z" ]; then fail "bin/$b has compressed sections, which the string checks cannot read: $z"; fi
+  if [ -n "$z" ]; then fail "$b has compressed sections, which the string checks cannot read: $z"; fi
 done
+# The interpreter runs from wherever the release is: without a warning, with every sys.path entry
+# inside python/, the modules backends need built in, and its stdlib zip stored, not compressed
+# (the string checks below read raw bytes).
+if [ -n "$PY" ]; then
+  if (cd / && env -i "$R/$PY" -I -S -c '
+import sys, zipfile, ctypes, sqlite3, ssl, hashlib, zlib, bz2, lzma, decimal
+assert all(p.startswith(sys.prefix + "/") for p in sys.path), sys.path
+assert all(i.compress_type == zipfile.ZIP_STORED for i in zipfile.ZipFile(sys.path[0]).infolist()), "a compressed zip"
+print(sys.version.split()[0])') >"$TMP/py.out" 2>"$TMP/py.err" && [ ! -s "$TMP/py.err" ]; then
+    ok "$PY $(cat "$TMP/py.out") runs from the release with ctypes, sqlite3, ssl, hashlib, zlib, bz2, lzma and decimal, its stdlib a stored zip"
+  elif [ "$(uname -m)" = x86_64 ]; then
+    fail "$PY does not run as it must from the release: $(cat "$TMP/py.err" "$TMP/py.out" | tail -3 | paste -sd ' ' -)"
+  else
+    warn "$PY cannot run on this $(uname -m) machine: not tried"
+  fi
+fi
 
 # --- strings: build-machine paths and personal data -------------------------------------------
 # Every occurrence of a forbidden string fails, except code literals listed in the reviewed
@@ -411,7 +469,7 @@ N="$R/LICENSES/THIRD-PARTY-NOTICES.txt"
 if [ -f "$N" ]; then
   grep -oE '^Rust crate: [^ ]+ [^ ]+' "$N" | sed 's/^Rust crate: //' | sort -u >"$TMP/notice.crates"
   # Crates whose source paths (panic locations) are in the compiled files.
-  for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay share/bathysphere/runtime.wasm share/bathysphere/media.wasm; do
+  for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay bin/bathys-helper share/bathysphere/runtime.wasm share/bathysphere/media.wasm; do
     [ -f "$R/$f" ] && grep -aoE '/cargo/registry/src/[^/]+/[A-Za-z0-9_.+-]+/' "$R/$f" | cut -d/ -f6
   done | sort -u | sed -nE 's/^(.+)-([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?)$/\1 \2/p' >"$TMP/shipped.crates"
   missing="$(comm -13 "$TMP/notice.crates" "$TMP/shipped.crates" | paste -sd ',' -)"
@@ -425,6 +483,17 @@ if [ -f "$N" ]; then
   grep -q '^Library: musl libc' "$N" || fail "THIRD-PARTY-NOTICES.txt does not cover musl libc"
   grep -q '^Library: wasi-libc' "$N" || fail "THIRD-PARTY-NOTICES.txt does not cover wasi-libc"
   grep -q '^npm package: ' "$N" || fail "THIRD-PARTY-NOTICES.txt lists no npm package"
+  # CPython and every library python-sources.tsv (in the source tarball) pins.
+  if [ -f "$S/installer/release/python-sources.tsv" ]; then
+    while read -r name ver _; do
+      case "$name" in '' | '#'*) continue ;; esac
+      grep -qx "Library: $name $ver" "$N" || fail "THIRD-PARTY-NOTICES.txt does not cover $name $ver (python-sources.tsv)"
+    done <"$S/installer/release/python-sources.tsv"
+  elif [ $DIRTY -eq 1 ]; then
+    warn "no installer/release/python-sources.tsv in the source tarball (dirty build): the Python's notices are not checked"
+  else
+    fail "no installer/release/python-sources.tsv in the source tarball"
+  fi
 fi
 
 # --- result ---------------------------------------------------------------------------------------

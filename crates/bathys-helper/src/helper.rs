@@ -284,7 +284,7 @@ impl<S: Logind + Auth + Clock + Runner> Helper<S> {
         let failed = |code, message: String| (Outcome::Failed, no(code, message));
         // hostd checked the type and params at install against its own copy of the types, so a type
         // this copy lacks, or a sha256 from another copy, means this helper is out of date.
-        let out_of_date = || refused("ENOTSUP", "the root helper is out of date".into());
+        let out_of_date = || refused("ENOTSUP", "the root helper is out of date: sudo bash install-helper.sh".into());
         let ty = self.types.iter().find(|t| t.id == r.ty).cloned().ok_or_else(out_of_date)?;
         let sha256 = ty.sha256(&r.params);
         if r.sha256.as_ref().is_some_and(|s| *s != sha256) {
@@ -682,7 +682,7 @@ pub mod tests {
     #[test]
     fn a_type_or_a_sha256_the_helper_does_not_have_means_it_is_out_of_date() {
         let mut t = setup();
-        let out_of_date = Err(no("ENOTSUP", "the root helper is out of date"));
+        let out_of_date = Err(no("ENOTSUP", "the root helper is out of date: sudo bash install-helper.sh"));
         assert_eq!(t.request("say", "test.shout", json!({ "word": "hello" }), None, None), out_of_date);
         // The sha256 of a newer test.say, also for a word only the newer one allows.
         let newer = parse(&list(&[&with("params", r#"{"word":{"enum":["hello","bye","hullo"]}}"#)])).unwrap().remove(0);
