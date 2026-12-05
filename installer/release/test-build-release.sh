@@ -10,8 +10,9 @@
 # record the environment they were given; every other cargo command, npm, notices.mjs and
 # check-release.sh (which reads the commit from a real doctor report) run for real. It checks
 # what build-release.sh gives cargo, what --skip-build accepts, build-info.txt, the clean-up after
-# a failed check, the names of a test build, and that a clean build at a new commit fails the
-# check because the copied binaries name the commit they were built from.
+# a failed check, the names of a test build, that a clean build at a new commit fails the check
+# because the copied binaries name the commit they were built from, and that build-python.sh's
+# builds get nothing from the caller's environment.
 #
 # One case compiles rquickjs-sys for wasm32-wasip1 offline with the environment build-release.sh
 # gave cargo (BATHYS_TEST_NO_CARGO=1 skips it). BATHYS_TEST_RELEASE_DIR picks the release scripts
@@ -222,6 +223,19 @@ verdict $v "a clean build gives cargo the new commit"
 v=0; { [ $RC -eq 1 ] && logs_say "$WORK/b9.log" "names commit '$FIX_SHORT', not ${NEW_HEAD:0:12} of the source tarball" &&
   logs_say "$WORK/b9.log" "ok:   source tarball: identical to git archive of $NEW_HEAD" && [ -z "$(ls -A "$O9")" ]; } || v=1
 verdict $v "binaries of another commit fail the check of a clean build (and nothing is written)"
+
+# --- 7. the Python's builds get nothing from the caller's environment ---------------------------
+# build-release.sh exports CFLAGS for cargo, and configure, make and OpenSSL's Configure would take
+# it. A stand-in make, the first build step after the sources (from the cache) are unpacked,
+# records what it was given.
+mkdir -p "$WORK/pycache" "$WORK/pymake"
+ln -s "${BATHYS_RELEASE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bathysphere-release}/sources" "$WORK/pycache/sources"
+printf '#!/bin/sh\nenv >"%s"\nexit 1\n' "$WORK/make.env" >"$WORK/pymake/make"
+chmod 0755 "$WORK/pymake/make"
+rc=0
+CFLAGS=-DBATHYS_POISON BATHYS_RELEASE_CACHE="$WORK/pycache" PATH="$WORK/pymake:$PATH" "$REL/build-python.sh" >"$WORK/py.log" 2>&1 || rc=$?
+v=0; { [ $rc -ne 0 ] && [ -s "$WORK/make.env" ] && ! grep -q BATHYS_POISON "$WORK/make.env"; } || v=1
+verdict $v "build-python.sh's builds do not see the caller's CFLAGS"
 
 echo
 echo "$PASS passed, $FAILED failed"

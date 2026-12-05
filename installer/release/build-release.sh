@@ -307,7 +307,7 @@ build_all() {
   py="$("$HERE/build-python.sh")" || die "build-python.sh failed"
   cp -R -- "$py/python" "$share/python"
   local -a pyexe=("$share"/python/bin/python3.*)
-  [ ${#pyexe[@]} -eq 1 ] && [ -x "${pyexe[0]}" ] || die "$py/python/bin holds no single python3.N"
+  if [ ${#pyexe[@]} -ne 1 ] || [ ! -x "${pyexe[0]}" ]; then die "$py/python/bin holds no single python3.N"; fi
   mkdir -p "$share/decky"
   cp -- "$SRC"/packages/decky/python/*.py "$share/decky/"
   env -i PYTHONHASHSEED=0 "${pyexe[0]}" -P -S -m compileall -q --invalidation-mode unchecked-hash -d /app/decky \

@@ -1572,8 +1572,8 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   ABI. The release build compiles it from source (`installer/release/build-python.sh`, its sources pinned by version
   and SHA-256 in `python-sources.tsv`) into `$prefix/share/bathysphere/python/`: `bin/python3.14`, with every
   stdlib extension module built in and OpenSSL, SQLite, libffi, zlib, bzip2 and liblzma linked statically, their
-  symbols hidden so a plugin's C extension that brings its own copy keeps it, which needs nothing but glibc, no
-  newer than the release's glibc ceiling (§9.4), and reads nothing outside `python/`; the standard library in
+  symbols hidden so a plugin's C extension that brings its own copy keeps it, which needs nothing from outside
+  `python/` but glibc, no newer than the release's glibc ceiling (§9.4); the standard library in
   `lib/python314.zip`, each module's source and its `.pyc` (unchecked hash, so no file time can make it stale),
   stored uncompressed; and an empty `lib/python3.14/lib-dynload/`, which CPython looks for to find its own folder.
   It has `ctypes`, `sqlite3` (with FTS4, FTS5 and R*Tree), `ssl`, `hashlib`, `zlib`, `bz2`, `lzma` and `decimal`. It
