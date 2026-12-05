@@ -40,6 +40,9 @@ The owner is Featherwolf. These hold alongside RULES.md:
   `docs/consent-faq.md`, generated from `crates/bathys-proto/consent-lines.json`, explains each
   one and will be published on the website.
 - Catalog plugins may use any OSI-approved open-source licence (rule 7).
+- Must work fully: EnhancedGV, CSS Loader, Audio Loader and Lossless Scaling (decky-lsfg-vk), and
+  plugins that bring in other services, such as music players and YouTube videos. The roadmap
+  has their steps.
 - One reviewer per change. Security-critical code also gets an adversarial review: the sandbox,
   broker, consent, egress, store signatures, hardware guards and the root helper (rule 16).
 
@@ -154,6 +157,16 @@ Next:
   forks then hand these to the host instead of reaching into Steam: CSS Loader's backend drives
   Steam's debugger (127.0.0.1:8080) and serves 127.0.0.1:35821; Audio Loader patches Steam's
   `GamepadUIAudio` module.
+- Lossless Scaling (decky-lsfg-vk). It copies a bundled Vulkan layer to `~/.local/lib` and
+  `~/.local/share/vulkan/implicit_layer.d`, writes `~/.config/lsfg-vk/conf.toml` and a `~/lsfg`
+  script, finds `Lossless.dll` in the Steam library, and asks for `~/lsfg %command%` as launch
+  options. The sandbox reaches none of that. It needs the host to install a reviewed layer and turn
+  it on per game through declared launch-option vars (§3.2), not a wrapper script.
+- Media and services: plugins that play audio (`Audio` throws `ENOTSUP`), play or fetch video from
+  outside Steam's media hosts (YouTube in SDH-GameThemeMusic and gameview-music-deck), use
+  WebSockets, control media players or audio devices over D-Bus or PipeWire (MusicControl's MPRIS,
+  the volume and output plugins), or run local servers. Measure each group, then build host seams
+  for them; what stays out is a genuine incompatibility with a stated reason.
 - Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
   (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
   libraries loaded through ctypes.
