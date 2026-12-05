@@ -1136,13 +1136,12 @@ For `surface: "modal"` it is left out: the modal id names the instance.
 `ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus: Steam shows the page and menu of
 every game in the library, and one never installed on this device has no manifest, so a Steam appid hostd does not
 know there has `name` `""` and `installed` false (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
-quick access tabs,
-routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while Steam's route is still
-that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while Home has focus,
-the running game is the one that ran before Home, if it still runs. A route's ctx is `{appid?, params}` (Phase D):
-`params` maps each `:name` segment of its `path` to the value the last `ui.navigate` to it gave (§5.6; `{}` until
-then). When the ctx of an open panel, quick access tab or route instance changes, hostd sends `render` again with
-the new ctx (debounced 250 ms for `appid`) and pushes the result.
+quick access tabs, routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while
+Steam's route is still that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while
+Home has focus, the running game is the one that ran before Home, if it still runs. A route's ctx is
+`{appid?, params}` (Phase D): `params` maps each `:name` segment of its `path` to the value the last `ui.navigate` to
+it gave (§5.6; `{}` until then). When the ctx of an open panel, quick access tab or route instance changes, hostd
+sends `render` again with the new ctx (debounced 250 ms for `appid`) and pushes the result.
 Replies: `render` replies with the tree; every other invoke replies `{}`. A handler that throws or rejects
 is answered `e: {code, message}` with `code` the error's `code` when it is one of the codes above, else
 `EPLUGIN`. `render` and `activate` time out after 5 s and `deactivate` after 2 s (a plugin that needs longer to
@@ -3038,7 +3037,8 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake. Phase D's first
   device test is `docs/device-test.md`: a release of the release workflow (§9.4) with the EnhancedGV fork on
   Bazzite, then SteamOS and CachyOS, for what no CI run can check (the root helper under a real systemd, the L3
-  points and route pages in Steam, the §10.2 budgets), ending with `bathys doctor --logs` (§10.1).
+  points in Steam, the §10.2 budgets; route pages wait for a plugin that has them), ending with
+  `bathys doctor --logs` (§10.1).
 
 ### 10.1 Device probe kits and doctor report
 Three staged kits and an `overlay` profile, each a filter over the checklist:
