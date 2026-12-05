@@ -283,7 +283,8 @@ How it is built:
   FTS4, FTS5 and R*Tree, like python.org's builds.
 - CPython: `MODULE_BUILDTYPE=static` (every stdlib extension module built in, so no `.so` to
   install or bind), `--disable-test-modules`, `--without-system-libmpdec` (decimal uses the libmpdec
-  CPython 3.14 bundles), `--with-openssl`, `py_cv_module_<name>=n/a` for the modules whose library
+  2.5.1 CPython 3.14 bundles, deprecated and due to go in 3.16, when mpdecimal joins
+  `python-sources.tsv`), `--with-openssl`, `py_cv_module_<name>=n/a` for the modules whose library
   is not pinned, and pkg-config limited to the pinned libraries, so nothing of the build machine's
   is linked in. `-Wl,--exclude-libs,ALL` keeps the libraries' symbols out of the interpreter's
   dynamic symbol table, which exports only Python's own API: a plugin's C extension that brings its
@@ -301,6 +302,9 @@ How it is built:
   are inside the interpreter; their `__file__` names `lib/python3.14/<name>.py`, which does not
   exist.
 - The interpreter is stripped (`--strip-all` keeps the dynamic symbols C extensions link against).
+- The builds get nothing from the caller's environment but `PATH`, `HOME` and `TMPDIR`:
+  configure, make and OpenSSL's Configure would take `CFLAGS` and the like from it, and
+  `build-release.sh` exports `CFLAGS` for cargo.
 
 On 4 vCPUs with the sources cached, a clean build takes 3 min 18 s (7 min of CPU). `python/` is
 40.7 MB, 14.0 MB gzipped: `python3.14` 18.8 MB, with 92 built-in modules, needing `libc.so.6` and

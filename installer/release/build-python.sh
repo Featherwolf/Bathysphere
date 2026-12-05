@@ -90,6 +90,12 @@ for name in "${!SHA[@]}"; do
   mkdir "$W/src/$name"
   tar -xf "$(fetch "$name")" -C "$W/src/$name" --strip-components=1 --no-same-owner
 done
+# The builds get nothing from the caller's environment but PATH, HOME and TMPDIR: configure,
+# make and OpenSSL's Configure take CFLAGS, CC and the like from it (build-release.sh exports
+# CFLAGS for cargo), which would change the interpreter and put the caller's paths in it.
+for v in $(compgen -e); do
+  case "$v" in PATH | HOME | TMPDIR | LC_ALL | TZ) ;; *) unset "$v" ;; esac
+done
 # Reproducible: the build date is the CPython release's, build paths are written as /build.
 SOURCE_DATE_EPOCH="$(stat -c %Y "$W/src/cpython/Include/patchlevel.h")"
 export SOURCE_DATE_EPOCH

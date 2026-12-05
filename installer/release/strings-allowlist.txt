@@ -11,9 +11,12 @@
 # bathys-doctor (linked into bathys and bathys-hostd) turns /home/<user> and /var/home/<user> into ~
 # in reports (src/env.rs and src/redact.rs: format!("/var/home/{}") and format!("/home/{}")), and
 # bathys-proto's report check refuses a report that still names a home folder (src/doctor.rs:
-# s.find("/home/")).
-bin/bathys                  3 /home/
-bin/bathys-hostd            3 /home/
+# s.find("/home/")): 3. The doctor also compiles in its own source, whose words are never personal
+# (src/redact.rs, SELF_SOURCES), and its tests there name home folders: 24 in src/binaries.rs, 2 in
+# src/facts/stack.rs. bathys-hostd also makes a backend's /etc/passwd line (bathys-sandbox
+# src/native.rs: "::/home/{user}").
+bin/bathys                  29 /home/
+bin/bathys-hostd            30 /home/
 
 # bathys-doctor's checklist (checklist.json, compiled in) tells the tester to run
 # ~/.steam/root/ubuntu12_32/steam, Steam's own path; twice in each binary.
