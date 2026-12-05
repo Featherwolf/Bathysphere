@@ -425,6 +425,7 @@ pub fn native_allowlist(programs: bool) -> Vec<Allowed> {
         let p: &[(&'static str, i64, &'static str)] = &[
             ("vfork", libc::SYS_vfork, "measured: subprocess"),
             ("wait4", libc::SYS_wait4, "measured: subprocess"),
+            ("waitid", libc::SYS_waitid, "measured: asyncio's child watcher (Python 3.14 waits with waitid)"),
             ("close_range", libc::SYS_close_range, "measured: subprocess's children (posix_spawn fails without it)"),
             ("setsid", libc::SYS_setsid, "measured: subprocess's start_new_session"),
             ("kill", libc::SYS_kill, "§5.1: signals within the sandbox (Popen.kill)"),
@@ -682,7 +683,7 @@ mod tests {
     #[test]
     fn native_process_creation_needs_programs() {
         let names = |p| native_allowlist(p).into_iter().map(|a| a.name).collect::<Vec<_>>();
-        for call in ["vfork", "wait4", "close_range", "setsid", "kill", "tkill", "tgkill"] {
+        for call in ["vfork", "wait4", "waitid", "close_range", "setsid", "kill", "tkill", "tgkill"] {
             assert!(!names(false).contains(&call) && names(true).contains(&call), "{call}");
         }
         let clone = |p| (native_allowlist(p).into_iter().find(|a| a.name == "clone").unwrap().rules)();

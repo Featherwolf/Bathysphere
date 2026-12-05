@@ -378,7 +378,7 @@ fn declared_programs_run_with_their_libraries_and_nothing_else_executes() {
             libc::SYS_tgkill,
             libc::SYS_close_range,
             r#"
-import ctypes, errno, os, subprocess, threading, decky
+import asyncio, ctypes, errno, os, subprocess, threading, decky
 def run(argv, **kw):
     try:
         return subprocess.run(argv, capture_output=True, **kw).returncode
@@ -389,9 +389,12 @@ def fork():
     if pid == 0:
         os._exit(7)
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-def test(p):
+async def asyncio_run():  # without pidfd_open, a thread waits for the child (Python 3.14: waitid)
+    return await (await asyncio.create_subprocess_exec("/usr/bin/true")).wait()
+async def test(p):
     libc, tid = ctypes.CDLL(None), threading.get_native_id()
     return {
+        "asyncio": await asyncio_run(),
         "true": run(["/usr/bin/true"]),
         "by_name": run(["true"]),
         "closure": run(["/usr/bin/ls", "--version"]),
@@ -410,7 +413,7 @@ def test(p):
         ),
     );
     let want = json!({
-        "true": 0, "by_name": 0, "closure": 0, "package_program": 0, "session": 0, "group": 0,
+        "asyncio": 0, "true": 0, "by_name": 0, "closure": 0, "package_program": 0, "session": 0, "group": 0,
         "undeclared": "ENOENT", "bound_not_executable": "EACCES", "signal_self": "ok", "fork": 7, "tkill": 0,
         "tgkill": 0, "close_range": 0,
     });
