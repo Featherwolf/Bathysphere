@@ -13,7 +13,7 @@ installs. It runs on a maintainer machine or in CI, never on the device.
 | `licence-allowlist.txt` | Reviewed licence gaps: crates that ship no licence file, and where their text comes from. |
 | `strings-allowlist.txt` | Reviewed code literals that contain `/home/` or `/root/` (counted per file). |
 | `notices/` | Upstream licence texts: toolchain libraries (musl, wasi-libc, libunwind) and crates that ship none. |
-| `test-check-release.sh` | Breaks copies of a built release in 35 ways and checks that `check-release.sh` catches each. |
+| `test-check-release.sh` | Breaks copies of a built release in 39 ways and checks that `check-release.sh` catches each. |
 | `test-build-release.sh` | Runs `build-release.sh` in a scratch clone with a stand-in `cargo build` (copies a real build's artifacts) and checks what it does. |
 
 ## Cutting a pre-release
@@ -196,8 +196,9 @@ about five minutes, without compiling the workspace: cargo gets `BATHYS_COMMIT`,
 named `-dirty`, `build-info.txt` names the C compilers and, after `--skip-build`, the rustc that
 built the artifacts, rquickjs-sys builds offline with the script's environment, `--skip-build`
 refuses a changed recipe or a new commit, a full build ships exactly the two anchor packs and
-refuses a source pack of another schema, a failed check leaves nothing behind, and binaries built
-from another commit fail the check of a clean build.
+refuses a source pack of another schema, zig links bathys-helper with a folder that holds only the
+build machine's `libpam.so.0`, a failed check leaves nothing behind, and binaries built from
+another commit fail the check of a clean build.
 
 ## Files that are not shipped yet
 
@@ -314,6 +315,7 @@ and about 4 GB in the target dir.
 | `bin/bathys-hostd` | 41.6 MB |
 | `bin/bathys-sandbox` | 19.5 MB |
 | `bin/bathys-overlay` | 13.5 MB |
+| `bin/bathys-helper` | 5.0 MB (shipped since the packaging step, built with zig) |
 | `bin/bathys` | 9.9 MB |
 | `share/bathysphere/media.wasm`, `runtime.wasm` | 2.8 MB, 1.4 MB |
 | `share/bathysphere/shim/shim-l3.js`, `shim.js`, `web/` | 433 KB, 95 KB, 262 KB |
