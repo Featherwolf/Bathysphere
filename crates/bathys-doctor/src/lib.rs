@@ -14,6 +14,7 @@
 //! - [`redact`]: kit v0's privacy pass over every file of the archive; then [`privacy_problems`]
 //!   checks the result again and the archive is refused if anything is left (fail closed).
 //! - [`archive`]: `bathys-report-<kit>-<profile>-<UTC>-<6 hex>.tar.gz` (≤ 25 MiB).
+//! - [`logs`]: `bathys doctor --logs`, the logs a device report needs, through the same privacy pass.
 //!
 //! Flow: [`collect`] runs the probes ([`DoctorConfig`], [`RunOptions`]) and returns a
 //! [`Collected`]; the caller may then ask the guided steps and add answers; then
@@ -36,6 +37,7 @@ pub mod env;
 pub mod facts;
 pub mod fsx;
 pub mod install_manifest;
+pub mod logs;
 pub mod redact;
 pub mod results;
 

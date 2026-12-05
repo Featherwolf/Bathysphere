@@ -1144,3 +1144,65 @@ fn planted_personal_data_never_reaches_the_archive() {
         drop(dir);
     }
 }
+
+/// `bathys doctor --logs`: hostd's health without its appid, the last 200 lines of hostd's log, the
+/// plugins' logs only with includeGameNames, and this boot's journal of hostd's unit and the root
+/// helper, all through the archive's redaction; a line the privacy check still flags is left out.
+#[test]
+fn logs_are_redacted_and_plugin_logs_need_consent() {
+    let mut fx = fixtures::bazzite_ally();
+    let logs = "~/.local/state/bathysphere/logs";
+    let mut hostd: Vec<String> = (1..=250).map(|i| format!("hostd line {i:04}")).collect();
+    hostd.push("sandbox at /var/home/allyuser/.local/lib/bathysphere/bin/bathys-sandbox".into());
+    hostd.push(format!("peer {} of {}", fixtures::LAN_IP, fixtures::PERSONA));
+    hostd.push("read /home/someone-else/notes.txt".into());
+    fx.file(&format!("{logs}/hostd.log"), hostd.join("\n") + "\n");
+    fx.file(&format!("{logs}/hostd.log.1"), "rotated line\n");
+    fx.file(
+        &format!("{logs}/io.github.featherwolf.enhancedgv.log"),
+        "{\"msg\":\"get_all(1145360) timed out: Hades II\"}\n",
+    );
+    fx.rule(
+        "journalctl --user -u bathysphere-hostd.service -b -n 50",
+        0,
+        "Dec 05 ally-of-zorblax systemd[900]: Started bathysphere-hostd.service.\n",
+    );
+    fx.rule(
+        "journalctl --system -u bathysphere-helper.service -u bathysphere-helper.socket -b -n 100",
+        0,
+        "Dec 05 ally-of-zorblax bathys-helper[77]: {\"exe\":\"/var/home/allyuser/.local/lib/bathysphere/bin/bathys-hostd\",\"outcome\":\"ran\"}\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    fx.build(&root);
+    let (env, runner) = Fixture::env(&mut fx, &root);
+    let at = Path::new("/var/home/allyuser/.local/state/bathysphere/logs");
+    let health = json!({"layers": {"l3": {"state": "ok"}}, "focusAppid": 1145360, "l3": {"points": [{"point": "gamePage", "ok": true}]}});
+    let out = bathys_doctor::logs::logs(&env, at, Some(health), false);
+    for want in [
+        "== Logs ==",
+        "\"gamePage\"",
+        "hostd line 0054",
+        "sandbox at ~/.local/lib/bathysphere/bin/bathys-sandbox",
+        "peer [ip] of [persona]",
+        "[left out by the privacy check]",
+        "the plugins' logs are left out",
+        "[host] systemd[900]: Started bathysphere-hostd.service.",
+        "\"exe\":\"~/.local/lib/bathysphere/bin/bathys-hostd\",\"outcome\":\"ran\"",
+    ] {
+        assert!(out.contains(want), "{want} missing:\n{out}");
+    }
+    for gone in ["hostd line 0053", "rotated line", "1145360", "Hades II", "someone-else"] {
+        assert!(!out.contains(gone), "{gone} in:\n{out}");
+    }
+    for bad in &fx.forbidden {
+        assert!(!out.to_lowercase().contains(&bad.to_lowercase()), "{bad} in:\n{out}");
+    }
+    assert_eq!(runner.calls().iter().filter(|c| c[0] == "journalctl").count(), 2);
+    let out = bathys_doctor::logs::logs(&env, at, None, true);
+    assert!(out.contains("hostd did not answer"), "{out}");
+    assert!(
+        out.contains("-- io.github.featherwolf.enhancedgv's log, last 100 lines\n{\"msg\":\"get_all(1145360) timed out: Hades II\"}"),
+        "{out}"
+    );
+}
