@@ -176,9 +176,10 @@ reads it fails when it runs.
 ### pack `[dir]` `[--decky]` `[--out file.bpk]` `[--no-build]`
 
 Builds (`--decky` as for `build`; or, with `--no-build`, takes `dist/` as it is after the same
-checks, refusing files outside the §3.1 layout, which with a manifest `backend` takes any file the
-backend uses), then writes `<id>-<version>.bpk`: a gzip-compressed POSIX ustar archive in the
-layout bathys-store's own writer uses:
+checks, refusing compiled files as `build` does (`package.executable`) and files outside the §3.1
+layout, which with a manifest `backend` takes any other file the backend uses), then writes
+`<id>-<version>.bpk`: a gzip-compressed POSIX ustar archive in the layout bathys-store's own writer
+uses:
 
 - entries sorted by path bytes, every directory listed explicitly as `name/` before its children;
 - ustar headers (`ustar\0`, `00`), mode 0644 for files and 0755 for directories, uid/gid 0, empty

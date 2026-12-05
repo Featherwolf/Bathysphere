@@ -1693,7 +1693,7 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 A fork's frontend is its unchanged source built by `bathys-plugin build --decky` (and `pack --decky`) into the
 package's one `main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside
 its manifest and `py_modules/`, as they are, and warns of each other folder, which it leaves out; `pack --no-build`
-takes any file of such a package): esbuild, production React 18.3 with
+takes any file of such a package but a compiled one): esbuild, production React 18.3 with
 react-reconciler, `react` and `react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib`
 and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error`
 write to the console) and `scheduler` to its microtask scheduler, the plugin's own tsconfig JSX settings,
@@ -3404,5 +3404,5 @@ and the helper's hardened units (§2, §9.4, §12). A package with
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
-it leaves out, §5.6), `bin/` programs and C extensions (it still refuses compiled files, §3.1); and each consent
-line's FAQ text in Home and the overlay (§4.1).
+it leaves out, §5.6), `bin/` programs and C extensions (it and `pack --no-build` still refuse compiled files,
+§3.1); and each consent line's FAQ text in Home and the overlay (§4.1).

@@ -44,6 +44,10 @@ export LC_ALL=C TZ=UTC
 # so devices run 2.41; the ceiling is the lower of the two so it holds either way. CachyOS is a
 # rolling release with a newer glibc. README.md has the details.
 GLIBC_CEILING=2.40
+# The zig toolchain that links them, pinned like rustc (rust-toolchain.toml): zig links code of its
+# own into both, and bathys-helper runs as root. README.md says how to install these versions.
+CARGO_ZIGBUILD_VERSION=0.24.1
+ZIG_VERSION=0.17.1
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -214,6 +218,16 @@ build_all() {
   avail_kb="$(df -Pk "$TARGET_DIR" | awk 'NR == 2 { print $4 }')"
   [ "$avail_kb" -ge $((min_gb * 1024 * 1024)) ] ||
     die "only $((avail_kb / 1024 / 1024)) GB free on the target dir's disk; a release build needs at least $min_gb GB (BATHYS_RELEASE_MIN_FREE_GB)"
+  if [ "$OVERLAY_MODE" = zig ]; then
+    # Only the pinned versions, and cargo-zigbuild links with the zig checked here: on its own it
+    # would take python3 -m ziglang before a zig on PATH.
+    ZIG_EXE="$(zig_cmd env | sed -n 's/^ *\.zig_exe = "\(.*\)",$/\1/p')"
+    local have
+    have="cargo-zigbuild $(cargo-zigbuild --version | awk '{print $2}') and zig $("$ZIG_EXE" version)"
+    [ "$have" = "cargo-zigbuild $CARGO_ZIGBUILD_VERSION and zig $ZIG_VERSION" ] ||
+      die "$have are installed, but the release pins cargo-zigbuild $CARGO_ZIGBUILD_VERSION and zig $ZIG_VERSION: install those (README.md), or set BATHYS_RELEASE_NO_ZIG=1"
+    export CARGO_ZIGBUILD_ZIG_COMMAND="$ZIG_EXE" CARGO_ZIGBUILD_ZIG_COMMAND_ARGS=
+  fi
 
   step "npm: install (npm ci) and build the web UI and the shims"
   (
@@ -333,12 +347,8 @@ build_all() {
   local -a zigargs=(--overlay-linker host)
   if [ "$OVERLAY_MODE" = zig ]; then
     # zig links its compiler_rt and libunwind into the glibc binaries: its LICENSE sits next to zig.
-    local zenv zexe
-    zenv="$(zig_cmd env)"
-    zexe="$(printf '%s\n' "$zenv" | sed -n 's/^ *\.zig_exe = "\(.*\)",$/\1/p')"
-    [ -f "$(dirname "$zexe")/LICENSE" ] || die "zig's LICENSE is not next to $zexe"
-    zigargs=(--overlay-linker zig --zig-license "$(dirname "$zexe")/LICENSE"
-      --zig-version "$(printf '%s\n' "$zenv" | sed -n 's/^ *\.version = "\(.*\)",$/\1/p')")
+    [ -f "$(dirname "$ZIG_EXE")/LICENSE" ] || die "zig's LICENSE is not next to $ZIG_EXE"
+    zigargs=(--overlay-linker zig --zig-license "$(dirname "$ZIG_EXE")/LICENSE" --zig-version "$ZIG_VERSION")
   fi
   node "$HERE/notices.mjs" --src "$SRC" --artifacts "$HERE/artifacts.tsv" --allowlist "$HERE/licence-allowlist.txt" \
     --texts "$HERE/notices" --version "$VERSION" "${zigargs[@]}" --python-sources "$HERE/python-sources.tsv" \
@@ -378,7 +388,7 @@ toolchain() {
   echo "cargo $(cd "$SRC" && cargo --version)"
   echo "node $(node --version), npm $(npm --version)"
   if [ "$OVERLAY_MODE" = zig ]; then
-    echo "bathys-overlay, bathys-helper: cargo-zigbuild $(cargo-zigbuild --version 2>/dev/null | awk '{print $2}'), zig $(zig_cmd version 2>/dev/null | head -1), $GNU_TARGET.$GLIBC_CEILING"
+    echo "bathys-overlay, bathys-helper: cargo-zigbuild $(cargo-zigbuild --version 2>/dev/null | awk '{print $2}'), zig $("$ZIG_EXE" version), $GNU_TARGET.$GLIBC_CEILING"
   else
     echo "bathys-overlay, bathys-helper: host glibc, $(ldd --version 2>/dev/null | head -1)"
   fi

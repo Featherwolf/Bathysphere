@@ -84,8 +84,17 @@ and bathys-helper against the host glibc even if cargo-zigbuild is installed),
 - `pkg-config` and `libudev-dev`, for bathys-overlay; `libpam.so.0` (Linux-PAM, Debian/Ubuntu
   `libpam0g`, on every system), for bathys-helper.
 - Node 22 and npm (the build runs `npm ci` in the staged source).
-- cargo-zigbuild and zig (preferred, see below): `cargo install --locked cargo-zigbuild` and
-  `pip install ziglang` (or zig on `PATH`).
+- cargo-zigbuild 0.24.1 and zig 0.17.1 (preferred, see below; `build-release.sh` refuses other
+  versions): `cargo install --locked cargo-zigbuild --version 0.24.1`, and zig from PyPI's x86_64
+  Linux wheel, checked against its SHA-256 (on Ubuntu 24.04 in a virtual environment whose `bin/`
+  is on `PATH`):
+
+  ```
+  echo 'ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54' |
+    python3 -m pip install --require-hashes -r /dev/stdin
+  ```
+
+  (or zig 0.17.1 from ziglang.org on `PATH`, its minisign signature checked).
 - GNU tar (1.28 or later), gzip, sha256sum, binutils (`readelf`), git.
 - For the Python: a C compiler as `cc` (gcc) with glibc no newer than the ceiling (Ubuntu 24.04 has
   2.39), make, perl (OpenSSL's build), pkg-config, curl, xz and strip.
@@ -215,13 +224,14 @@ with git under `--publish`).
 
 `test-build-release.sh <target dir>/bathys-release/artifacts` tests `build-release.sh` itself in
 about five minutes, without compiling the workspace: cargo gets `BATHYS_COMMIT`, a test build is
-named `-dirty`, `build-info.txt` names the C compilers and, after `--skip-build`, the rustc that
-built the artifacts, rquickjs-sys builds offline with the script's environment, `--skip-build`
-refuses a changed recipe or a new commit, a full build ships exactly the two anchor packs and
-refuses a source pack of another schema, zig links bathys-helper with a folder that holds only the
-build machine's `libpam.so.0`, a failed check leaves nothing behind, binaries built from another
-commit fail the check of a clean build, and `build-python.sh`'s builds do not see the caller's
-`CFLAGS`.
+named `-dirty`, `build-info.txt` names the C compilers (the Python's too) and, after
+`--skip-build`, the rustc that built the artifacts, rquickjs-sys builds offline with the script's
+environment, `--skip-build` refuses a changed recipe or a new commit, a full build ships exactly the
+two anchor packs and refuses a source pack of another schema, zig links bathys-helper with a folder
+that holds only the build machine's `libpam.so.0`, cargo-zigbuild is given the zig that was
+checked, a cargo-zigbuild or zig of another version than the pins stops the build, a failed check
+leaves nothing behind, binaries built from another commit fail the check of a clean build, and
+`build-python.sh`'s builds do not see the caller's `CFLAGS`.
 
 ## Files that are not shipped yet
 
@@ -266,6 +276,15 @@ Linux-PAM versions its symbols: the helper needs `LIBPAM_1.0` and `LIBPAM_1.4`
 (`pam_start_confdir`), so it runs with Linux-PAM 1.4 or later whichever version built it, and
 `check-release.sh` fails a helper that needs a later one. The zig build needs `libc.so.6`,
 `libm.so.6`, `libpam.so.0` and `ld-linux-x86-64.so.2`, and at most `GLIBC_2.39`.
+
+zig links code of its own into both, and bathys-helper runs as root, so the zig toolchain is pinned
+like rustc: `CARGO_ZIGBUILD_VERSION` and `ZIG_VERSION` at the top of `build-release.sh`. With
+cargo-zigbuild installed, a build with another version of it or of zig stops before it compiles
+anything (`BATHYS_RELEASE_NO_ZIG=1` builds against the host glibc instead), and cargo-zigbuild is
+given the zig that was checked (`CARGO_ZIGBUILD_ZIG_COMMAND`, which cargo-zigbuild 0.24.1 takes
+before `python3 -m ziglang` and a zig on `PATH`). To move a pin, change it there and in "Build
+machine" (with the new wheel's SHA-256 from PyPI), and check that cargo-zigbuild still takes
+`CARGO_ZIGBUILD_ZIG_COMMAND`.
 
 The Python is always built with the host's C compiler against the host's glibc, as the Rust
 binaries are without cargo-zigbuild: built on Ubuntu 24.04 (glibc 2.39) it needs at most
@@ -385,15 +404,19 @@ crates.io, which MPL-2.0 section 3.2 asks for.
 ## Reproducibility
 
 The binary tarball is meant to be byte for byte reproducible from the same commit with the same
-toolchain (rustc, cargo-zigbuild and zig, node and the npm lockfile, GNU tar, gzip):
+toolchain (rustc, cargo-zigbuild and zig, the C compiler, linker and C library that build the
+Python, node and the npm lockfile, GNU tar, gzip):
 
 - `SOURCE_DATE_EPOCH` is the commit time; tar sorts names, sets owner 0, one mtime and fixed modes;
   `gzip -n` drops the name and time; `PAYLOAD.sha256` and the notices are sorted.
 - Build paths are remapped to fixed names, so the checkout and target directories do not matter.
-- Different toolchains give different binaries. `build-info.txt` records what built the
-  artifacts: rustc, cargo, node and npm, cargo-zigbuild and zig, and the C compilers that end up
-  in the binaries (musl-gcc for ring and AWS-LC, clang and wasi-libc for QuickJS and libwebp), with
-  their Debian packages where dpkg knows them. It goes into the pre-release description.
+- Different toolchains give different binaries. `rust-toolchain.toml` pins rustc,
+  `build-release.sh` cargo-zigbuild and zig, and `python-sources.tsv` the Python's sources.
+  `build-info.txt` records what built the artifacts: rustc, cargo, node and npm, cargo-zigbuild and
+  zig, the C compilers that end up in the binaries (musl-gcc for ring and AWS-LC, clang and
+  wasi-libc for QuickJS and libwebp) with their Debian packages where dpkg knows them, and in its
+  `python:` lines the `cc`, `ld` and C library that built the Python. It goes into the pre-release
+  description.
 - The binaries carry the commit (`BATHYS_COMMIT`, 12 hex digits), so builds of two commits always
   differ.
 - The source tarball comes from `git archive`, whose output can change between git versions;
@@ -403,7 +426,8 @@ Tested on 2026-11-28 (rustc 1.97.0, cargo-zigbuild 0.24.1, zig 0.17.1, node 22.2
 gzip 1.12): two builds of the same tree, one incremental in one target directory and one from
 scratch in another, gave byte-identical binaries and wasm modules and the same SHA-256 for
 `bathysphere-0.1.0-x86_64.tar.gz`. A full build from scratch takes about 10 minutes on 4 cores
-and about 4 GB in the target dir.
+and about 4 GB in the target dir. That was before the release shipped the Python, whose builds
+were compared on their own (see "The pinned Python").
 
 ## Sizes (0.1.0)
 
