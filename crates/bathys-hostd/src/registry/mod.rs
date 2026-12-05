@@ -24,8 +24,8 @@
 //!   user is told (a `toast` push); a revoked previous version cannot be rolled back to (`EPERM`).
 //! - **Safe mode**: nothing is runnable ([`Registry::runnable`] is `EPERM`).
 //! - **Fail closed**: an installed version whose manifest cannot be read, or whose current
-//!   consent record is missing, does not run; a version with root actions, Steam writes or routes
-//!   gets no prompt, is never made current, enabled or run (`ENOTSUP`,
+//!   consent record is missing, does not run; a version with Steam writes gets no prompt, is never
+//!   made current, enabled or run (`ENOTSUP`,
 //!   [`crate::consent::refuse_phase_d`]).
 //!
 //! Tests: unit tests against [`fake_store::FakeStore`] and a temp `BATHYS_HOME`; integration

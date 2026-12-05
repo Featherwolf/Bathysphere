@@ -621,8 +621,9 @@ def hostd_api_schema():
 def catalog_schema():
     source = {"anyOf": [HOST, {"type": "string", "pattern": r"^@[a-z0-9-]+$"}]}
     robustness = enum("outsideSteam", "stableApi", "mayPause")
-    # Phase D: the manifest's `backend` (as a bool), `programs`, `actions` and `upstream` (§9.1).
+    # Phase D: the manifest's `backend` (as a bool), `programs`, `actions`, `routes` and `upstream` (§9.1).
     fork = {"backend": BOOL, "programs": arr(STR), "actions": arr(obj({"id": STR, "title": STR, "type": STR, "params": {"type": "object"}}, ["id", "title", "type", "params"])),
+            "routes": arr(obj({"id": STR, "title": STR, "path": STR}, ["id", "title", "path"])),
             "upstream": obj({"repo": STR, "commit": STR}, ["repo", "commit"])}
     version = obj(
         {"version": {"type": "string", "pattern": SEMVER}, "api": STR, "robustness": robustness, "permissions": arr(enum(*PERMISSIONS)),
@@ -706,7 +707,7 @@ def shim_schema():
         "hello": obj({"steamBuild": STR, "bundler": enum("webpack", "vite"), "contract": obj({"ok": BOOL, "missing": arr(STR), "arity": arr(arity, 0, sh["maxArityEntries"])}, ["ok", "missing", "arity"])}, ["steamBuild", "bundler", "contract"]),
         "shim.result": {"type": "object", "required": ["id", "ok"]},
         "shim.event": obj({"name": enum(*sh["events"]), "payload": {"type": "object"}}, ["name", "payload"]),
-        "l3.health": obj({"point": enum("resolver", "gamePage", "quickAccessTab", "contextMenu", "media"), "ok": BOOL, "reason": STR}, ["point", "ok"]),
+        "l3.health": obj({"point": enum("resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route"), "ok": BOOL, "reason": STR}, ["point", "ok"]),
         "media.get": obj({"plugin": pid, "url": STR}, ["plugin", "url"]),
         "plugin.instructions": obj({"plugin": pid}, ["plugin"]),
     }
@@ -714,7 +715,7 @@ def shim_schema():
         op_params[o] = {"$ref": BASE + f"hostd-api.schema.json#/$defs/params/properties/{o}"}
     message = dict(obj({"nonce": {"type": "string", "pattern": HEX64}, "id": SAFE_INT, "op": enum(*sh["ops"]), "p": {"type": "object"}}, ["nonce", "op"]),
                    allOf=[{"if": {"properties": {"op": {"const": o}}}, "then": {"properties": {"p": op_params[o]}}} for o in sh["ops"]])
-    mount = obj({"plugin": pid, "pluginName": STR, "point": enum("gamePage", "quickAccessTab", "contextMenu"), "id": STR, "title": STR, "icon": {"type": "string", "pattern": r"^asset:"}},
+    mount = obj({"plugin": pid, "pluginName": STR, "point": enum("gamePage", "quickAccessTab", "contextMenu", "route"), "id": STR, "title": STR, "icon": {"type": "string", "pattern": r"^asset:"}},
                 ["plugin", "pluginName", "point", "id", "title"])
     push_params = {
         "shim.call": obj({"id": SAFE_INT, "method": STR, "args": arr(ANY, 0, 16)}, ["id", "method", "args"]),

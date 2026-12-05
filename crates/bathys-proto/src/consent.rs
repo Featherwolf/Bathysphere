@@ -196,8 +196,8 @@ fn event_words(e: &str) -> &str {
 
 /// The lines of the consent prompt for `m` (§4.1), which hostd sends as `ConsentRequest.lines`, in the catalogue's
 /// order: `source.*` and `fork.*`, `prompt.can`, a line for each thing the plugin may do (a hardware permission followed
-/// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). The Phase D
-/// fields hostd still refuses (`steamWrites`, `contributes.routes`) get theirs with the steps that serve them.
+/// by this device's envelope from `hw`, else `hw.none`), and `keep.data` when the source changes (`c`). `steamWrites`,
+/// which hostd still refuses, gets its lines with the step that serves it.
 pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> Vec<ConsentLine> {
     let label = |key: &str| m.settings.iter().find(|s| s.key() == key).map_or(key, |s| s.label()).to_owned();
     let gate = |host: &str| m.network.iter().find(|n| n.host == host).map(|n| n.when.as_deref());
@@ -229,6 +229,9 @@ pub fn prompt(m: &Manifest, c: &ConsentContext, groups: &MediaGroups, hw: &BTree
                 [("actions", list(m.actions.iter().map(|a| c.action_descriptions.get(&a.id).map_or("", String::as_str))))],
             )),
             "actions.repeat" if !m.actions.is_empty() => out.push(ConsentLine::new(id, [])),
+            "routes" if !m.contributes.routes.is_empty() => {
+                out.push(ConsentLine::new(id, [("pages", list(m.contributes.routes.iter().map(|r| r.title.as_str())))]))
+            }
             "network" => {
                 let hosts: Vec<&str> = m.network.iter().filter(|n| n.when.is_none()).map(|n| n.host.as_str()).collect();
                 if !hosts.is_empty() {
@@ -449,6 +452,21 @@ mod tests {
         }
         assert_eq!(jargon("Rooted in plain words"), None, "whole words only");
         assert_eq!(placeholders("Set {min} to {max} W"), Some(vec!["min", "max"]));
+    }
+
+    /// `contributes.routes` gets the `routes` line, naming each page by its title, after the permissions before it in
+    /// the catalogue.
+    #[test]
+    fn routes_are_listed_by_title() {
+        let m = Manifest::parse(
+            r#"{"manifestVersion":1,"id":"io.example.consent.pages","name":"Pages","version":"1.0.0","description":"d",
+            "api":"^1.2","permissions":["storage"],"contributes":{"routes":[{"id":"big","title":"Big view","path":"/pages"},
+            {"id":"game","title":"Per game","path":"/pages/:appid"}]}}"#,
+        )
+        .unwrap();
+        let lines = prompt(&m, &ConsentContext::default(), &MediaGroups::builtin(), &BTreeMap::new());
+        assert_eq!(lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["prompt.can", "storage", "routes"]);
+        assert_eq!(lines[2].text(str::to_owned), "Add these pages to Steam: Big view, Per game");
     }
 
     #[test]

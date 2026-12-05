@@ -68,7 +68,7 @@ use bathys_proto::manifest::LaunchVarAllowlist;
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
-use crate::types::{AppCtx, AppId, CallCtx, ConnId, FocusCtx, Locale, RpcResult};
+use crate::types::{AppCtx, AppId, CallCtx, ConnId, FocusCtx, Locale, PluginId, RpcResult};
 use crate::Component;
 
 /// The plugin-callable allowlist compiled into hostd (§7.2): `crates/bathys-steam/plugin-callable.json`,
@@ -359,6 +359,12 @@ pub trait SteamService: Component {
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {
         let _ = url;
         Err(crate::types::not_supported("steam:// URLs"))
+    }
+
+    /// Is the plugin's route `id` mounted in Steam (in the latest `l3.mounts` push, §7.3), so that shim-l3 opens it?
+    fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
+        let _ = (plugin, id);
+        false
     }
 }
 

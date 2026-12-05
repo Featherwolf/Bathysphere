@@ -91,6 +91,8 @@ pub struct Slot {
     pub modal_seq: u64,
     /// Connections that most recently sent a `ui.event`, command or `surface.open`, newest first.
     pub recent: VecDeque<ConnId>,
+    /// The path parameters `ui.navigate` last opened each route with (the route ctx `params`, §5.2).
+    pub route_params: HashMap<String, BTreeMap<String, String>>,
     /// Manifest events waiting for the sandbox to start.
     pub queued_events: VecDeque<HostEvent>,
 }

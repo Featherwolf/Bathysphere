@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::layers::{LayerSet, Robustness};
-use crate::manifest::{ActionDecl, Manifest, Permission, PluginId, Upstream};
+use crate::manifest::{ActionDecl, Manifest, Permission, PluginId, RouteDef, Upstream};
 
 /// TUF target name of the catalog index.
 pub const CATALOG_TARGET: &str = "index/catalog.json";
@@ -129,6 +129,9 @@ pub struct CatalogVersion {
     /// The manifest's `actions` (Phase D).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionDecl>,
+    /// The manifest's `contributes.routes` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteDef>,
     /// The manifest's `upstream` (Phase D).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<Upstream>,
@@ -606,6 +609,9 @@ pub struct TargetCustom {
     /// The manifest's `actions` (Phase D).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionDecl>,
+    /// The manifest's `contributes.routes` (Phase D).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteDef>,
     /// The manifest's `upstream` (Phase D).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<Upstream>,
@@ -642,6 +648,7 @@ impl TargetCustom {
             backend: m.backend.is_some(),
             programs: m.programs.clone(),
             actions: m.actions.clone(),
+            routes: m.contributes.routes.clone(),
             upstream: m.upstream.clone(),
             source_commit: source_commit.into(),
             review,
@@ -681,7 +688,7 @@ impl TargetCustom {
 
     /// §9.2: the package manifest's id and version must match this metadata. The other fields
     /// the store shows before download (api, permissions, network, robustness, layers, and Phase
-    /// D's backend, programs, actions and upstream) must match too, so a consent prompt never shows
+    /// D's backend, programs, actions, routes and upstream) must match too, so a consent prompt never shows
     /// less than the package asks for.
     pub fn verify_manifest(&self, m: &Manifest) -> Result<(), StoreError> {
         fn same_set<T: Ord + Clone>(a: &[T], b: &[T]) -> bool {
@@ -721,6 +728,9 @@ impl TargetCustom {
         if self.actions != m.actions {
             return Err(StoreError::Mismatch { field: "actions" });
         }
+        if self.routes != m.contributes.routes {
+            return Err(StoreError::Mismatch { field: "routes" });
+        }
         if self.upstream != m.upstream {
             return Err(StoreError::Mismatch { field: "upstream" });
         }
@@ -744,6 +754,7 @@ impl TargetCustom {
             backend: self.backend,
             programs: self.programs.clone(),
             actions: self.actions.clone(),
+            routes: self.routes.clone(),
             upstream: self.upstream.clone(),
         }
     }

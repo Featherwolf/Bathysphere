@@ -37,8 +37,8 @@ use bathys_proto::api::{
 };
 use bathys_proto::rpc::broker::Opened;
 use bathys_proto::rpc::{
-    CommandParams, Invoke, LogLevel, MenuParams, RenderParams, SurfaceClosedParams, UiEventParams as InvokeUiEvent,
-    SHIM_TREES_PER_SECOND, TREES_PER_SECOND,
+    CommandParams, Invoke, LogLevel, MenuParams, RenderParams, RouteCtx, SurfaceClosedParams,
+    UiEventParams as InvokeUiEvent, SHIM_TREES_PER_SECOND, TREES_PER_SECOND,
 };
 use bathys_proto::ui::NodeType;
 
@@ -799,10 +799,16 @@ impl Core {
             let mut st = self.lock();
             for (plugin, slot) in st.slots.iter_mut() {
                 for i in slot.instances.values_mut() {
-                    if i.kind.has_app_ctx() || i.opening.is_some() || i.ctx == RenderCtx::Focus(ctx) {
+                    let next = match &i.ctx {
+                        RenderCtx::Route(r) => {
+                            RenderCtx::Route(RouteCtx { appid: ctx.appid, params: r.params.clone() })
+                        }
+                        _ => RenderCtx::Focus(ctx),
+                    };
+                    if i.kind.has_app_ctx() || i.opening.is_some() || i.ctx == next {
                         continue;
                     }
-                    i.ctx = RenderCtx::Focus(ctx);
+                    i.ctx = next;
                     todo.push((plugin.clone(), i.inst));
                 }
             }
@@ -907,12 +913,20 @@ impl Core {
         }
         let meta = self.conn_meta(conn).ok_or_else(|| rpc_err(ErrorCode::Einval, "connection is gone"))?;
         let steam = self.ctx.svc().steam.clone();
-        let (ctx, appid) = if p.surface.has_app_ctx() {
-            let appid =
-                p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a game-page section needs `ctx.appid`"))?;
-            (RenderCtx::App(steam.app_ctx(appid).await?), Some(appid))
-        } else {
-            (RenderCtx::Focus(steam.focus_ctx()), None)
+        let (ctx, appid) = match p.surface {
+            SurfaceKind::GamePageSection => {
+                let appid =
+                    p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a game-page section needs `ctx.appid`"))?;
+                (RenderCtx::App(steam.app_ctx(appid).await?), Some(appid))
+            }
+            SurfaceKind::Route => {
+                let params = self.lock().slots.get(&p.plugin).and_then(|s| s.route_params.get(&p.id).cloned());
+                (
+                    RenderCtx::Route(RouteCtx { appid: steam.focus_ctx().appid, params: params.unwrap_or_default() }),
+                    None,
+                )
+            }
+            _ => (RenderCtx::Focus(steam.focus_ctx()), None),
         };
         let key = SurfaceKey { plugin: p.plugin.clone(), surface: p.surface, id: p.id.clone(), appid };
         let shim = meta.class == Class::Shim;
@@ -1285,6 +1299,51 @@ impl Core {
                 .map(|(c, _)| *c);
         }
         None
+    }
+
+    /// [`super::Supervisor::route_targets`].
+    pub fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
+        let conn = self
+            .dialog_target(plugin, DialogTarget::AnyRenderer)
+            .ok_or_else(|| rpc_err(ErrorCode::Einval, "a page opens where the plugin is shown: none of it is open"))?;
+        if !self.conn_meta(conn).is_some_and(|m| m.class == Class::Shim)
+            || self.ctx.svc().steam.route_mounted(plugin, id)
+        {
+            return Ok(vec![conn]);
+        }
+        let homes: Vec<ConnId> = (self.ctx.clients().list().into_iter())
+            .filter(|c| c.renderer() == Some(crate::types::Renderer::Home))
+            .map(|c| c.conn)
+            .collect();
+        match homes.is_empty() {
+            true => {
+                Err(rpc_err(ErrorCode::Ebusy, "this page can't open in Steam now: open Bathysphere Home to see it"))
+            }
+            false => Ok(homes),
+        }
+    }
+
+    /// [`super::Supervisor::set_route_params`].
+    pub fn set_route_params(self: &Arc<Self>, plugin: &PluginId, id: &str, params: BTreeMap<String, String>) {
+        let mut todo = None;
+        {
+            let mut st = self.lock();
+            let slot = st.slot(plugin);
+            slot.route_params.insert(id.to_owned(), params.clone());
+            for i in slot.instances.values_mut().filter(|i| i.kind == SurfaceKind::Route && i.id == id) {
+                if let RenderCtx::Route(r) = &mut i.ctx {
+                    if r.params != params && i.opening.is_none() {
+                        r.params = params.clone();
+                        todo = Some(i.inst);
+                    }
+                }
+            }
+        }
+        if let Some(inst) = todo {
+            let core = self.clone();
+            let plugin = plugin.clone();
+            tokio::spawn(async move { core.rerender(&plugin, Target::Inst(inst), false).await });
+        }
     }
 
     /// `ui.refresh`.

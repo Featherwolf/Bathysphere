@@ -431,12 +431,11 @@ impl CoreBroker {
             )
         };
         if let Some(window) = window {
-            // §5.6: a `ui.navigate` path that opens nothing is answered here. None opens yet: no
-            // route can exist (Phase D is refused) and hostd has no reviewed list of Steam pages yet.
-            if method == "ui.navigate" {
+            // §5.6: a `ui.navigate` path that opens nothing is answered here.
+            if method == "ui.navigate" && ui::navigation(call, &p).is_none() {
                 return Ok(serde_json::json!({}));
             }
-            self.before_activation(call, method)?;
+            self.before_activation(call, method, &p)?;
             if !self.sh.limits.has_activation(plugin, method, window) {
                 return Err(no_activation(window));
             }
@@ -458,10 +457,11 @@ impl CoreBroker {
 
     /// Checks that come before an activation is consumed, so a call refused for another reason
     /// does not use up the user's action.
-    fn before_activation(&self, call: &CallCtx, method: &str) -> RpcResult<()> {
+    fn before_activation(&self, call: &CallCtx, method: &str, p: &Value) -> RpcResult<()> {
         match method {
             "clipboard.write" => clipboard::check_lockout(&self.sh),
             "ui.openUrl" => ui::check_open_surface(&self.sh, call),
+            "ui.navigate" => ui::check_navigation(&self.sh, call, p),
             _ => Ok(()),
         }
     }
@@ -642,9 +642,9 @@ mod tests {
     }
 
     /// Phase D methods for a package without Phase D fields: after their params, `backend.call`
-    /// and `actions.run` are `EPERM` (§3.3), and every `ui.navigate` path opens nothing, so it is
-    /// `{}` and keeps the user's action (§5.3 step 4). With manifest `backend`, `backend.call` is
-    /// admitted (`{}`) for the supervisor to carry out.
+    /// and `actions.run` are `EPERM` (§3.3), and a `ui.navigate` path that is no Steam page on the
+    /// reviewed list opens nothing, so it is `{}` and keeps the user's action (§5.3 step 4). With
+    /// manifest `backend`, `backend.call` is admitted (`{}`) for the supervisor to carry out.
     #[tokio::test(start_paused = true)]
     async fn phase_d_methods_without_phase_d_fields() {
         let d = tempfile::tempdir().unwrap();
@@ -667,7 +667,7 @@ mod tests {
             &call.plugin.id,
             UserActivation::UiEvent { node_type: "button".into(), prop: "onClick".into() },
         );
-        for path in ["/library/app/570", "/bathysphere/io.example.dispatch.test/main", "/notes/570", ""] {
+        for path in ["/library/app/570/achievements", "/bathysphere/io.example.dispatch.test/main", "/notes/570", ""] {
             assert_eq!(b.call(&call, "ui.navigate", &json!({ "path": path })).await.unwrap(), json!({}), "{path}");
         }
         assert!(sh.limits.has_activation(&call.plugin.id, "ui.navigate", 2000), "nothing opened, nothing spent");

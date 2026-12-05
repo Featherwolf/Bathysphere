@@ -32,7 +32,7 @@ use crate::ui::HandlerId;
 
 pub use codec::{decode_line, encode_line, json_nesting_depth, CodecError, LineReader, LineSplitter, MAX_JSON_DEPTH, MAX_LINE_BYTES};
 
-crate::strict::object_only!(RpcError, FocusCtx, AppCtx);
+crate::strict::object_only!(RpcError, FocusCtx, AppCtx, RouteCtx);
 
 /// Largest message id (and `inst`): 2^53 − 1.
 pub const MAX_MESSAGE_ID: u64 = MAX_SAFE_INTEGER;
@@ -944,13 +944,28 @@ pub struct AppCtx {
     pub installed: bool,
 }
 
-/// The `ctx` of a `render`: [`AppCtx`] for game-page sections, [`FocusCtx`] otherwise.
+/// `ctx` of a route (§5.2, Phase D): the focus ctx and `params`, the values the `ui.navigate` path that opened it gave
+/// the `:name` segments of the route's path (left out when there are none).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct RouteCtx {
+    /// The focused app, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub appid: Option<AppId>,
+    /// The path's parameters by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
+/// The `ctx` of a `render`: [`AppCtx`] for game-page sections, [`RouteCtx`] for routes, [`FocusCtx`] otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderCtx {
     /// Game-page section.
     App(AppCtx),
     /// Panel or Quick Access tab.
     Focus(FocusCtx),
+    /// Route (Phase D).
+    Route(RouteCtx),
 }
 
 impl Serialize for RenderCtx {
@@ -958,6 +973,7 @@ impl Serialize for RenderCtx {
         match self {
             RenderCtx::App(c) => c.serialize(s),
             RenderCtx::Focus(c) => c.serialize(s),
+            RenderCtx::Route(c) => c.serialize(s),
         }
     }
 }
@@ -995,10 +1011,11 @@ impl<'de> Deserialize<'de> for RenderParams {
             ctx: Value,
         }
         let r = Raw::deserialize(d)?;
-        let ctx = if r.surface.has_app_ctx() {
-            RenderCtx::App(serde_json::from_value(r.ctx).map_err(serde::de::Error::custom)?)
-        } else {
-            RenderCtx::Focus(serde_json::from_value(r.ctx).map_err(serde::de::Error::custom)?)
+        let e = serde::de::Error::custom;
+        let ctx = match r.surface {
+            SurfaceKind::GamePageSection => RenderCtx::App(serde_json::from_value(r.ctx).map_err(e)?),
+            SurfaceKind::Route => RenderCtx::Route(serde_json::from_value(r.ctx).map_err(e)?),
+            _ => RenderCtx::Focus(serde_json::from_value(r.ctx).map_err(e)?),
         };
         Ok(RenderParams { surface: r.surface, id: r.id, inst: r.inst, ctx })
     }
