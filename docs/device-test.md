@@ -1,0 +1,246 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# Device test: Bathysphere with EnhancedGV
+
+For someone at the device, step by step: a Bazzite handheld first, then SteamOS 3.7 or later, then
+CachyOS (the differences are under "Per system"). It takes about an hour. It covers what only a device
+can test: the root helper under a real systemd, EnhancedGV's content on the game page, plugin pages in
+Steam, the Bathysphere Quick Access tab, Steam's side menus, and the budgets of SPEC §10.2. It ends with
+one report to paste back.
+
+You need the device with its network, your password on it (a new Steam Deck has none: set one with
+`passwd`), and the draft pre-release that the release workflow made (`installer/release/README.md`,
+"The release workflow"). Commands go into a terminal (Konsole) in Desktop Mode unless a step says Game
+Mode. If the terminal runs fish (CachyOS), type `bash` first.
+
+## 1. Download
+
+In Desktop Mode, in the browser, signed in to GitHub: Featherwolf/Bathysphere, Releases, the draft
+"Bathysphere <version>". Download into `~/Downloads`:
+
+- `bathysphere-<version>-x86_64.tar.gz`
+- `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
+- `io.github.featherwolf.enhancedgv-<its version>.bpk`, the EnhancedGV fork (the draft's notes say when
+  it is missing)
+- `SHA256SUMS`
+
+## 2. Check the SHA-256
+
+```sh
+cd ~/Downloads
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+Every file you downloaded says `OK`. Compare the line of the `x86_64` tarball with the one on the
+workflow run's summary page (Actions, "release", the run that made the draft). If anything differs or
+fails, stop: do not unpack it.
+
+## 3. Install
+
+Close Steam first (Steam menu, Exit), so the installer can add the Bathysphere shortcut to it.
+
+```sh
+cd ~/Downloads
+tar -xzf bathysphere-*-x86_64.tar.gz
+cd bathysphere-*-x86_64/
+bash install.sh
+alias bathys=~/.local/lib/bathysphere/bin/bathys
+bathys status
+```
+
+Look for: `install.sh` ends without an error and says it added the shortcut; `bathys status` says hostd
+runs. `README.txt` in this folder has more on each step and on uninstalling.
+
+## 4. The root helper
+
+In the same folder:
+
+```sh
+sudo bash install-helper.sh
+systemctl status bathysphere-helper.socket --no-pager | grep Active:
+```
+
+Look for: exit 0, and `Active: active (listening)`. On Bazzite (SELinux) also:
+
+```sh
+getenforce
+sudo ls -Z /var/lib/bathysphere-helper/bathys-helper
+sudo ausearch -m avc,user_avc -ts boot 2>&1 | grep -i -e bathys -e 'not found'
+```
+
+Look for: `Enforcing`, a label with `bin_t`, and no output from the last line (no SELinux denial).
+Run that line again after 4a and 4b.
+
+### 4a. PAM and systemd-run
+
+No plugin in this release declares a root action yet, so this asks the helper directly, as hostd would,
+with the reviewed type `time.ntp-on` ("Set the clock automatically from the internet", which most
+devices already do). It asks once without a password, once with yours (the helper checks it with PAM
+and runs `timedatectl set-ntp true` as a transient system service), lists the approval and forgets it.
+The type's entry comes from the release's own source. Run it in Konsole on the device, not over SSH: the
+helper answers only the active local session.
+
+```sh
+tar -xzOf ~/Downloads/bathysphere-*-src.tar.gz --wildcards '*/crates/bathys-helper/action-types.json' >/tmp/action-types.json
+read -rsp 'Password: ' BATHYS_PW; echo; export BATHYS_PW
+python3 - /tmp/action-types.json <<'EOF'
+import hashlib, json, os, socket, sys
+t = next(t for t in json.load(open(sys.argv[1]))["types"] if t["id"] == "time.ntp-on")
+sha = hashlib.sha256(json.dumps({"params": {}, "type": t}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+def ask(op, p):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/bathysphere-helper.sock")
+    s.sendall((json.dumps({"op": op, "p": p}) + "\n").encode())
+    print(op, "->", s.makefile().readline().strip())
+p = {"plugin": "io.github.featherwolf.devicetest", "pluginName": "Device test", "local": True,
+     "action": "ntp-on", "title": "Network time", "type": "time.ntp-on", "params": {}}
+ask("run", p)
+ask("run", dict(p, password=os.environ["BATHYS_PW"], sha256=sha))
+ask("list", {"plugin": p["plugin"]})
+ask("forget", {"plugin": p["plugin"]})
+EOF
+unset BATHYS_PW
+```
+
+Look for, in this order: `EPERM` "approval needed"; `"ok":true` with `"code":0`; one approval whose
+`runs` has `"outcome":"ran"`; `"ok":true`. Anything else (`wrong password` with the right one,
+`EINTERNAL`, `only an admin can approve this`, `session not active`) is a finding: copy the line.
+
+### 4b. Does the helper need CAP_SYS_ADMIN?
+
+SPEC §12 gives the helper's service `CAP_SYS_ADMIN` for starting units through `systemd-run`. This
+takes it away for one try:
+
+```sh
+sudo mkdir -p /etc/systemd/system/bathysphere-helper.service.d
+printf '[Service]\nCapabilityBoundingSet=\nCapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE\n' |
+  sudo tee /etc/systemd/system/bathysphere-helper.service.d/no-sys-admin.conf
+sudo systemctl daemon-reload
+sudo systemctl stop bathysphere-helper.service
+```
+
+Run the commands of 4a again and note the four lines. Then put it back, and check that it is back:
+
+```sh
+sudo rm -r /etc/systemd/system/bathysphere-helper.service.d
+sudo systemctl daemon-reload
+sudo systemctl stop bathysphere-helper.service
+systemctl show bathysphere-helper.service -p CapabilityBoundingSet
+```
+
+The last line names `cap_sys_admin` again.
+
+## 5. EnhancedGV and the in-Steam layers
+
+```sh
+bathys settings set developerMode on
+bathys settings set layers.l2 on
+bathys settings set layers.l3 on
+bathys install --file ~/Downloads/io.github.featherwolf.enhancedgv-*.bpk
+bathys plugins
+```
+
+`layers.l2` shows the debug-port notice: read it and type `on`. `install` shows the consent prompt:
+read it and type `allow`. Look for: the prompt names the hosts EnhancedGV reaches (Steam's store) and
+says it is a fork of EnhancedGV; `bathys plugins` lists EnhancedGV, enabled.
+
+## 6. Game Mode
+
+Return to Game Mode (the desktop's "Return to Gaming Mode"). Steam starts with its debug port on, and
+Bathysphere joins it. Give it a minute after the library appears.
+
+## 7. What to look at
+
+Note for each one what you saw, also when it works. A screenshot (Steam + R1) helps when something looks
+wrong; send it only if it shows nothing private.
+
+1. **Home**: Library, Non-Steam, "Bathysphere": it opens, the D-pad and B work, and EnhancedGV is listed.
+2. **EnhancedGV on the game page**: open a game's page in the Library. Below Play: EnhancedGV's section
+   (trailers and screenshots, description, features, reviews, Steam Deck compatibility, update history).
+   Look for: it appears within a second or two; the D-pad moves into it and through it; a trailer plays;
+   scrolling keeps the focused item in view; it never covers Play. Then leave the page and come back,
+   open two other games (one not installed), and open a game while another one runs.
+3. **Plugin pages**: when a plugin opens a full page (not a dialog): focus starts inside the page; B goes
+   back to where you were; the bar at the top shows the plugin's icon, its name and "Bathysphere plugin";
+   the page fills the screen below the bar, not under Steam's top bar or past the bottom edge, also after
+   scrolling.
+4. **The Bathysphere Quick Access tab**: press the Quick Access button (...). One tab with Bathysphere's
+   icon lists the plugins (EnhancedGV). A on one opens its panel with focus inside; B goes back to the
+   list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky installed:
+   Decky's tab and plugins are all still there.
+5. **Side menus**: when a page opens from Quick Access or from Steam's main menu, that menu closes.
+6. **Mode switches**: go to Desktop Mode and back to Game Mode. Items 2 and 4 come back.
+
+## 8. Budgets (SPEC §10.2)
+
+- The report of step 9 measures, in the real sandbox: a plugin's cold start (HS7, p95 at most 500 ms),
+  the plugin scope's memory limit (HS8) and image decode time (HS9).
+- EnhancedGV's idle memory, in Game Mode with its Quick Access panel open. Leaving Game Mode restarts
+  Bathysphere, so read it from there: over SSH from a computer (on the device first `sudo systemctl
+  start sshd`), or from Konsole added to Steam as a non-Steam game, with `sleep 30;` in front of the
+  command: start it, go back to Steam, open the panel and wait.
+
+  ```sh
+  systemctl --user status 'bathys-sandbox-*.scope' --no-pager --lines=0
+  ```
+
+  Each scope is one sandbox: EnhancedGV's frontend, its Python backend (the one running `python3.14`)
+  and, while images load, the image worker (`media.wasm`). Note the frontend's and the backend's
+  `Memory:` values: the budget is 40 MiB for the two together (the values include file cache, so they are
+  at most what the budget counts). The rest of that output names your home folder: do not paste it.
+- Panel open (150 ms), a call from the frontend to the backend (10 ms) and re-rendering after a press
+  (50 ms): no device kit measures these yet. Note whether the panel and the game-page section appear at
+  once, and whether presses answer at once.
+
+## 9. The report to paste back
+
+In Game Mode over SSH if you have it (the health in the report then describes Game Mode), else from
+Desktop Mode right after Game Mode (Bathysphere's logs keep what happened there). It takes a few minutes:
+
+```sh
+~/.local/lib/bathysphere/bin/bathys doctor --profile v1 --consent includeGameNames --logs --yes >~/bathysphere-report.txt
+```
+
+`--logs` adds, after the doctor's summary, hostd's health (layers, L3 points, the anchor pack in use),
+the end of hostd's log, the plugins' logs, and this boot's journal of hostd and the root helper. Like the
+doctor's report, it leaves out or replaces names, Steam IDs, network addresses, serial numbers and your
+user name. `includeGameNames` keeps EnhancedGV's log, which names the games you opened; leave it out if
+you do not want them in the report.
+
+Open `~/bathysphere-report.txt` in a text editor and read it. Then paste back, in one message:
+
+```
+Device and system: (for example "ROG Ally, Bazzite 43"; the report's summary names both)
+Release: <version>
+2. SHA-256: OK / what failed
+3. install.sh: OK / the message
+4. Helper: install-helper.sh exit code; the Active: line; Bazzite: getenforce, the label, the denials
+4a. the four lines
+4b. the four lines without CAP_SYS_ADMIN; the CapabilityBoundingSet line after
+5. EnhancedGV install: OK / the message
+7.1 to 7.6: what you saw
+8. the two Memory: values; how fast the panel, the game page and presses felt
+then the whole of ~/bathysphere-report.txt
+```
+
+Nothing is sent anywhere by Bathysphere; you send this yourself.
+
+## 10. When you are done with the device
+
+Keep Bathysphere installed for the next round, or remove it, Steam closed, from the release folder:
+
+```sh
+bash uninstall.sh
+sudo bash uninstall-helper.sh
+bash bathys-verify-clean
+```
+
+The last command ends with "Nothing left."
+
+## Per system
+
+- **Bazzite**: the home folder is `/var/home/<user>`; SELinux is on, hence the checks in step 4. "Return
+  to Game Mode" is on the desktop.
+- **SteamOS 3.7 or later**: `passwd` first if the deck user has no password; no SELinux (skip its
+  three lines in step 4).
+- **CachyOS**: the terminal runs fish, so type `bash` before the commands (always `bash install.sh`); no
+  SELinux.

@@ -2902,7 +2902,14 @@ Goal 1 needs no catalog. Plugins install as developer-mode local packages: a tru
 ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's
 install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python and the Decky bridge (§5.5),
 LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
-Testers compare the checksum with a value sent over a separate channel. The musl binaries (`bathys`,
+Testers compare the checksum with a value sent over a separate channel. The owner makes the pre-release with the release
+workflow (`.github/workflows/release.yml`, started by hand with a version and a ref of the EnhancedGV fork): CI
+builds and checks the release of the commit it runs on, packs the fork from its private repository with that
+commit's `bathys-plugin` (read with a read-only token kept as a repository secret, in a job with no write access
+whose steps that install and pack the fork never see the token; without the secret there is no fork package), and
+makes a draft pre-release of that commit with both tarballs, the fork's `.bpk` and a `SHA256SUMS` over all three.
+Only the job that makes the draft can write, and nothing is tagged until the owner publishes it.
+`docs/device-test.md` is the checklist for the device. The musl binaries (`bathys`,
 `bathys-hostd`, `bathys-sandbox`) are linked without symbol tables; runtime.wasm and media.wasm keep their wasm
 name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`, so a clean build downloads nothing for the Rust and npm
 builds; the Python's sources are downloaded once, each checked against its pinned SHA-256, and kept with the built
@@ -3009,7 +3016,10 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   against `schemas/fixtures/ui-trees/delivered/` and `delivered-invalid/` (§6.4); media.wasm fuzzed with
   malformed images (no trap escapes the sandbox, 2 s bound holds, no state crosses images).
 - Device tests: the checklist (`schemas/tester-checklist.schema.json`, `bathys-tester-checklist/1`) is the source of truth. CI
-  validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake.
+  validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake. Phase D's first
+  device test is `docs/device-test.md`: a release of the release workflow (§9.4) with the EnhancedGV fork on
+  Bazzite, then SteamOS and CachyOS, for what no CI run can check (the root helper under a real systemd, the L3
+  points and route pages in Steam, the §10.2 budgets), ending with `bathys doctor --logs` (§10.1).
 
 ### 10.1 Device probe kits and doctor report
 Three staged kits and an `overlay` profile, each a filter over the checklist:
