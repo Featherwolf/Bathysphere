@@ -12,9 +12,9 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use bathys_proto::api::{
-    ConsentRequest, DialogOpenPush, HardwareStateResult, Health, HelloResult, LogEntry, MaybeConsent, ModalOpenPush,
-    PluginEntry, Push, RemoteDevice, RemotePairStart, StoreCatalogResult, SurfaceOpenResult, SurfaceTreePush,
-    ToastPush, UpdateInfo,
+    ActionApproval, ConsentRequest, DialogKind, DialogOpenPush, HardwareStateResult, Health, HelloResult, LogEntry,
+    MaybeConsent, ModalOpenPush, PluginEntry, Push, RemoteDevice, RemotePairStart, StoreCatalogResult,
+    SurfaceOpenResult, SurfaceTreePush, ToastPush, UpdateInfo,
 };
 use bathys_proto::doctor::DoctorStatus;
 use bathys_proto::manifest::{Manifest, PluginId, Surface, SurfaceKind};
@@ -35,6 +35,9 @@ use crate::window::OverlayWindow;
 
 /// How long consent prompts and confirms ignore input after they appear (§4).
 pub const INPUT_DELAY: f64 = 1.0;
+/// The approval password's length limit: the field's buffer never grows (no stale copies) and
+/// is zeroed when the prompt goes. The `dialog.answer` request sent to hostd is not.
+pub const MAX_PASSWORD: usize = 256;
 /// How long the host's own toasts stay (plugin toasts stay for their `durationMs`).
 pub const TOAST_SECS: f64 = 5.0;
 
@@ -214,6 +217,20 @@ pub struct DialogState {
     pub opened: f64,
 }
 
+/// A root-action approval prompt (`dialog.open` kind `action`, Home only, §12).
+pub struct ActionPrompt {
+    /// The push.
+    pub d: DialogOpenPush,
+    /// When it came to the front (input is ignored for 1 s).
+    pub opened: f64,
+    /// Typed on Home's own keyboard only; zeroed when the prompt is dropped.
+    pub password: zeroize::Zeroizing<String>,
+    /// "Also allow it for everyone else on this device".
+    pub everyone: bool,
+    /// The keyboard's shift.
+    pub shift: bool,
+}
+
 /// A pending consent prompt.
 #[derive(Debug, Clone)]
 pub struct ConsentState {
@@ -390,6 +407,8 @@ pub enum Pending {
     PluginSettings(PluginId),
     /// `plugin.logs`.
     Logs(PluginId),
+    /// `actions.list {plugin}`.
+    Approvals(PluginId),
     /// `surface.open`.
     SurfaceOpen(SurfaceId),
     /// `install.start`, `update.apply`, `plugin.rollback`: may return a consent.
@@ -425,6 +444,8 @@ pub enum Refresh {
     Hardware,
     /// `remote.devices`.
     Devices,
+    /// `actions.list` of the plugin on screen.
+    Approvals,
 }
 
 /// Tester run state.
@@ -501,6 +522,9 @@ pub struct App {
     pub(crate) surfaces: HashMap<SurfaceId, SurfaceInst>,
     pub(crate) modals: Vec<ModalState>,
     pub(crate) dialogs: Vec<DialogState>,
+    /// Approval prompts, the first one shown.
+    pub(crate) prompts: Vec<ActionPrompt>,
+    pub(crate) approvals: HashMap<PluginId, Vec<ActionApproval>>,
     pub(crate) consents: VecDeque<ConsentState>,
     pub(crate) popup: Option<Popup>,
     pub(crate) viewer: Option<Viewer>,
@@ -592,6 +616,8 @@ impl App {
             surfaces: HashMap::new(),
             modals: Vec::new(),
             dialogs: Vec::new(),
+            prompts: Vec::new(),
+            approvals: HashMap::new(),
             consents: VecDeque::new(),
             popup: None,
             viewer: None,
@@ -683,6 +709,7 @@ impl App {
         self.surfaces.clear();
         self.modals.clear();
         self.dialogs.clear();
+        self.prompts.clear();
         self.consents.clear();
         self.media.retry_failed();
     }
@@ -814,6 +841,11 @@ impl App {
                     self.logs.insert(id, l);
                 }
             }
+            Pending::Approvals(id) => {
+                if let Ok(l) = serde_json::from_value::<Vec<ActionApproval>>(v) {
+                    self.approvals.insert(id, l);
+                }
+            }
             Pending::SurfaceOpen(sid) => match serde_json::from_value::<SurfaceOpenResult>(v) {
                 Ok(r) => {
                     let name = self.plugin_name(&sid.plugin);
@@ -886,6 +918,11 @@ impl App {
                 }
                 Refresh::Devices => {
                     self.req("remote.devices", json!({}), Pending::Devices);
+                }
+                Refresh::Approvals => {
+                    if let Screen::Plugin(id) = self.screen().clone() {
+                        self.req("actions.list", json!({ "plugin": id }), Pending::Approvals(id));
+                    }
                 }
             },
         }
@@ -971,18 +1008,25 @@ impl App {
                     self.want_shown = Some(s);
                 }
             }
-            n::DIALOG_OPEN => {
-                // The action dialog (§12, Home's approval prompt) is not drawn yet: like a push
-                // this renderer cannot read, it is not shown.
-                let d = serde_json::from_value::<DialogOpenPush>(p.p).ok();
-                if let Some(d) = d.filter(|d| d.kind != bathys_proto::api::DialogKind::Action) {
+            n::DIALOG_OPEN => match serde_json::from_value::<DialogOpenPush>(p.p) {
+                // The approval prompt is Home's alone (§12).
+                Ok(d) if d.kind == DialogKind::Action => {
+                    if self.mode() == Mode::Home && !self.prompts.iter().any(|x| x.d.dialog_id == d.dialog_id) {
+                        let (password, everyone, shift) =
+                            (zeroize::Zeroizing::new(String::with_capacity(MAX_PASSWORD)), false, false);
+                        self.prompts.push(ActionPrompt { d, opened: self.now, password, everyone, shift });
+                    }
+                }
+                Ok(d) => {
                     self.dialogs.retain(|x| x.d.dialog_id != d.dialog_id);
                     self.dialogs.push(DialogState { d, opened: self.now });
                 }
-            }
+                Err(_) => {}
+            },
             n::DIALOG_CLOSED => {
                 if let Some(id) = p.p.get("dialogId").and_then(Value::as_str) {
                     self.dialogs.retain(|x| x.d.dialog_id != id);
+                    self.close_prompt(id);
                 }
             }
             n::MODAL_OPEN => {
@@ -1290,6 +1334,13 @@ impl App {
             }
             return;
         }
+        if let Some(p) = self.prompts.first() {
+            // B on the approval prompt is "Don't allow" once the input delay is over.
+            if self.now - p.opened >= INPUT_DELAY {
+                self.answer_prompt(false);
+            }
+            return;
+        }
         if self.viewer.take().is_some() {
             return;
         }
@@ -1303,8 +1354,7 @@ impl App {
             if self.now - d.opened < INPUT_DELAY && needs_delay(&d.d) {
                 return;
             }
-            let value =
-                if d.d.kind == bathys_proto::api::DialogKind::Details { Value::Null } else { Value::Bool(false) };
+            let value = if d.d.kind == DialogKind::Details { Value::Null } else { Value::Bool(false) };
             self.answer_dialog(&d.d.dialog_id, value);
             return;
         }
@@ -1334,6 +1384,28 @@ impl App {
         self.act("dialog.answer", json!({ "dialogId": id, "value": value }), "Answering", Refresh::None);
     }
 
+    /// Drop prompt `id` (its password is zeroed); the next one starts its own input delay.
+    pub(crate) fn close_prompt(&mut self, id: &str) {
+        let front = self.prompts.first().is_some_and(|p| p.d.dialog_id == id);
+        self.prompts.retain(|p| p.d.dialog_id != id);
+        if let Some(p) = self.prompts.first_mut().filter(|_| front) {
+            p.opened = self.now;
+        }
+    }
+
+    /// Answer the shown approval prompt: Allow sends the password, never an empty one (§12).
+    pub(crate) fn answer_prompt(&mut self, allow: bool) {
+        let Some(p) = self.prompts.first() else { return };
+        if allow && p.password.is_empty() {
+            return;
+        }
+        let value =
+            if allow { json!({ "password": p.password.as_str(), "everyone": p.everyone }) } else { Value::Null };
+        let id = p.d.dialog_id.clone();
+        self.close_prompt(&id);
+        self.act("dialog.answer", json!({ "dialogId": id, "value": value }), "Answering", Refresh::None);
+    }
+
     pub(crate) fn answer_consent(&mut self, id: &str, accept: bool) {
         let keep = self.consents.iter().find(|c| c.req.consent_id == id).map(|c| (c.keep_data, c.req.replaces_source));
         let mut p = json!({ "consentId": id, "accept": accept });
@@ -1353,6 +1425,9 @@ impl App {
         if let Some(c) = self.consents.front() {
             return self.now - c.opened < INPUT_DELAY;
         }
+        if let Some(p) = self.prompts.first() {
+            return self.now - p.opened < INPUT_DELAY;
+        }
         if let Some(d) = &self.local_dialog {
             if d.delay && self.now - d.opened < INPUT_DELAY {
                 return true;
@@ -1364,6 +1439,12 @@ impl App {
             }
         }
         false
+    }
+
+    /// Is an approval prompt up, or was one drawn last frame? Keys and focus moves on its
+    /// keyboard would spell the password: they are never logged then.
+    fn prompted(&self) -> bool {
+        !self.prompts.is_empty() || self.focus.top_layer() == layer::APPROVAL
     }
 
     fn collect_keys(&mut self, ctx: &egui::Context) {
@@ -1403,8 +1484,11 @@ impl App {
                 true
             });
         });
+        let log = !self.prompted();
         for e in events {
-            tracing::debug!("key {e:?}");
+            if log {
+                tracing::debug!("key {e:?}");
+            }
             self.input.push(e);
         }
         if let Some(rx) = &self.pad {
@@ -1485,7 +1569,19 @@ impl App {
             return;
         }
         self.media.begin_frame();
+        if !self.prompts.is_empty() {
+            // Nothing typed reaches a plugin while the approval prompt is up: its text field
+            // stops taking input, and text, pastes and keys go nowhere but Home's buttons (§12).
+            self.editing = None;
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
         self.collect_keys(ctx);
+        if !self.prompts.is_empty() {
+            ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { .. }))
+            });
+        }
         let now_i = Instant::now();
         let mut actions = self.input.actions(now_i);
         let delayed = self.input_delayed();
@@ -1494,7 +1590,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.focus.block_pointer(delayed);
-        if !actions.is_empty() {
+        if !actions.is_empty() && !self.prompted() {
             tracing::debug!("actions {actions:?} focus {:?}", self.focus.current());
         }
         self.focus_at_frame_start = self.focus.current().cloned();
@@ -1522,7 +1618,7 @@ impl App {
         self.draw(ctx);
         self.apply_tree_actions(ctx);
         self.focus.end_frame();
-        if self.focus.current() != self.focus_at_frame_start.as_ref() {
+        if self.focus.current() != self.focus_at_frame_start.as_ref() && !self.prompted() {
             tracing::debug!("focus -> {}", self.focus.current().map(|k| k.0.as_str()).unwrap_or("-"));
         }
         self.close_unseen();
@@ -1651,8 +1747,8 @@ pub const HOSTD_NEVER_SECS: f64 = 15.0;
 /// Dialog kinds that ignore input for 1 s (§4 hardware confirms; §5.3 openUrl confirm).
 pub fn needs_delay(d: &DialogOpenPush) -> bool {
     match d.kind {
-        bathys_proto::api::DialogKind::Hardware => true,
-        bathys_proto::api::DialogKind::OpenUrl => d.confirm == Some(true),
+        DialogKind::Hardware => true,
+        DialogKind::OpenUrl => d.confirm == Some(true),
         _ => false,
     }
 }

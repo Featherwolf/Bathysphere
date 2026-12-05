@@ -115,7 +115,7 @@ fn over(sh: &Shared, plugin: &PluginId) -> Option<String> {
     sh.ctx.svc().supervisor.is_open(&r).then_some(m)
 }
 
-fn dialog(plugin: &PluginCtx, kind: DialogKind, title: String) -> DialogOpenPush {
+pub(super) fn dialog(plugin: &PluginCtx, kind: DialogKind, title: String) -> DialogOpenPush {
     DialogOpenPush {
         dialog_id: String::new(),
         plugin: plugin.id.clone(),
@@ -287,7 +287,7 @@ struct OpenDialog {
     kind: DialogKind,
     opened: Instant,
     delayed: bool,
-    tx: Option<oneshot::Sender<Option<bool>>>,
+    tx: Option<oneshot::Sender<Option<DialogValue>>>,
 }
 
 #[derive(Debug, Default)]
@@ -335,9 +335,9 @@ impl HostDialogs {
         self.table.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Remove dialog `id` (if still open), resolve its waiter with `answer` (or as cancelled),
+    /// Remove dialog `id` (if still open), resolve its waiter with `answer` (`None`: cancelled),
     /// and push `dialog.closed` to its connection when `push_closed`.
-    fn finish(&self, id: &str, answer: Option<Option<bool>>, push_closed: bool) {
+    fn finish(&self, id: &str, answer: Option<DialogValue>, push_closed: bool) {
         let d = {
             let mut t = self.lock();
             let Some(d) = t.by_id.remove(id) else { return };
@@ -353,7 +353,7 @@ impl HostDialogs {
         };
         let mut d = d;
         if let Some(tx) = d.tx.take() {
-            let _ = tx.send(answer.unwrap_or_else(|| cancelled(d.kind)));
+            let _ = tx.send(answer);
         }
         if let Some(sh) = self.shared.upgrade() {
             sh.limits.dialog_closed(&d.plugin);
@@ -390,11 +390,10 @@ impl HostDialogs {
             self.finish(&id, None, true);
         }
     }
-}
 
-#[async_trait]
-impl Dialogs for HostDialogs {
-    async fn show(&self, target: ConnId, mut dialog: DialogOpenPush) -> RpcResult<Option<bool>> {
+    /// Push `dialog.open` and wait: the answer, or `None` when the dialog closed unanswered. An
+    /// action dialog (Home's approval prompt, §12) answers `Some(Bool(false))` for "Don't allow".
+    pub(crate) async fn open(&self, target: ConnId, mut dialog: DialogOpenPush) -> RpcResult<Option<DialogValue>> {
         let info = self
             .ctx
             .clients()
@@ -406,11 +405,14 @@ impl Dialogs for HostDialogs {
         if dialog.kind == DialogKind::Hardware && !info.is_home_or_overlay() {
             return Err(rpc_err(ErrorCode::Einval, "hardware confirms are drawn only in Home or the overlay"));
         }
+        if dialog.kind == DialogKind::Action && info.renderer() != Some(Renderer::Home) {
+            return Err(rpc_err(ErrorCode::Einval, "approvals are drawn only in Home"));
+        }
         let id =
             util::random::try_hex(16).map_err(|_| crate::types::internal("the OS random source is unavailable"))?;
         dialog.dialog_id = id.clone();
-        let delayed =
-            dialog.kind == DialogKind::Hardware || (dialog.kind == DialogKind::OpenUrl && dialog.confirm == Some(true));
+        let delayed = matches!(dialog.kind, DialogKind::Hardware | DialogKind::Action)
+            || (dialog.kind == DialogKind::OpenUrl && dialog.confirm == Some(true));
         let (tx, rx) = oneshot::channel();
         {
             let mut t = self.lock();
@@ -439,9 +441,20 @@ impl Dialogs for HostDialogs {
             drop(pending);
             return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
         }
-        let answer = rx.await.unwrap_or_else(|_| cancelled(dialog.kind));
+        let answer = rx.await.unwrap_or_default();
         drop(pending);
         Ok(answer)
+    }
+}
+
+#[async_trait]
+impl Dialogs for HostDialogs {
+    async fn show(&self, target: ConnId, dialog: DialogOpenPush) -> RpcResult<Option<bool>> {
+        let kind = dialog.kind;
+        Ok(match self.open(target, dialog).await? {
+            Some(DialogValue::Bool(b)) => Some(b),
+            _ => cancelled(kind),
+        })
     }
 
     fn answer(&self, from: ConnId, p: &DialogAnswerParams) -> RpcResult<()> {
@@ -456,16 +469,21 @@ impl Dialogs for HostDialogs {
                 (DialogKind::Details, Some(_)) => {
                     return Err(rpc_err(ErrorCode::Einval, "a details dialog is answered with null"))
                 }
-                (_, Some(DialogValue::Bool(true))) if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY => {
+                (DialogKind::Action, None) => Some(DialogValue::Bool(false)),
+                (_, Some(DialogValue::Bool(true) | DialogValue::Approval(_)))
+                    if d.delayed && d.opened.elapsed() < CONFIRM_INPUT_DELAY =>
+                {
                     return Err(rpc_err(ErrorCode::Einval, "answered before the 1 s input delay ended"));
                 }
-                (_, Some(DialogValue::Bool(b))) => Some(*b),
-                // Null, or the action dialog's `{password, everyone}` (hostd opens none yet), never
-                // answers a yes-or-no dialog.
+                (DialogKind::Action, Some(v @ DialogValue::Approval(_))) => Some(v.clone()),
+                (DialogKind::Action, _) => {
+                    return Err(rpc_err(ErrorCode::Einval, "an approval is answered with {password, everyone} or null"))
+                }
+                (_, Some(v @ DialogValue::Bool(_))) => Some(v.clone()),
                 _ => return Err(rpc_err(ErrorCode::Einval, "this dialog is answered with true or false")),
             }
         };
-        self.finish(&p.dialog_id, Some(answer), false);
+        self.finish(&p.dialog_id, answer, false);
         Ok(())
     }
 

@@ -21,13 +21,13 @@ or the `bathys-review` bin. `bathys-review --help` lists every option. Exit code
 ## What SPEC version it checks
 
 The checker follows SPEC v1.2 (host API 1.2.0) with Phase H (§11): 27 permissions (§3.3), 89 broker methods
-(§5.3), the v1.1 and Phase D manifest fields (`backend`, `programs`, `actions` by shape, `steamWrites`,
+(§5.3), the v1.1 and Phase D manifest fields (`backend`, `programs`, `actions` with their types and params, `steamWrites`,
 `upstream`, `contributes.routes`) and the Phase A/B UI nodes (§6.2). Every table lives once in `src/spec.ts` (methods
 with their permission, permissions with their layer, events, activation windows, UI node types, launch
-variables, media groups, package limits, asset types, robustness labels); the other tables are derived from
+variables, media groups, root action types, package limits, asset types, robustness labels); the other tables are derived from
 those lists. `test/spec-tables.test.ts` compares them with `schemas/gen/proto-tables.json` and with the Rust
 and JSON sources they come from (`caps.rs`, `parse.rs`, `instructions.rs`, `allowlists.rs`, `callable.rs`,
-the runtime prelude, the bathys-store limits, `crates/bathys-steam/plugin-callable.json` and the shim's
+the runtime prelude, the bathys-store limits, `crates/bathys-steam/plugin-callable.json`, `crates/bathys-helper/action-types.json` and the shim's
 `never-list.json`), so
 a change on either side fails a test. The tables are compiled in, not read at run time (bathys-store's
 differential test compiles `src/` into a scratch directory).

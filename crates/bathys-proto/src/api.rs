@@ -3194,6 +3194,9 @@ pub struct StateFile {
     /// `plugin.enable` on the enabled plugin lifts it.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub shim_calls_suspended: BTreeSet<PluginId>,
+    /// Plugins whose root-action approvals the helper has not forgotten yet (§12 Re-asked).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending_forgets: BTreeSet<PluginId>,
 }
 
 /// Hardware confirms a plugin has accepted (§4 "Hardware confirms"), as `state.json` keeps them:

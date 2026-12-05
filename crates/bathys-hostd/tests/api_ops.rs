@@ -113,13 +113,12 @@ fn not_yet(r: Result<Value, bathys_hostd::types::RpcError>) {
 
 /// A Decky fork's `backend`, `programs` and `upstream` are admitted on every path (a local file,
 /// the catalog, an update) with their §4.1 lines, and an update that adds a backend needs
-/// consent. Until hostd serves root actions, Steam writes and routes, a package that uses
-/// `actions`, `steamWrites` or `contributes.routes` is refused on every path that admits it or
-/// would enable or run it, so no prompt shows one, none of it runs, and no surface of it is
-/// listed as working; the catalog does not offer it where its target shows it. The approvals of
-/// root actions are not served either.
+/// consent. Root actions are admitted with their lines when their type and params pass (§12), and
+/// the catalog offers them. Until hostd serves Steam writes and routes, a package that uses
+/// `steamWrites` or `contributes.routes` is refused on every path that admits it or would enable
+/// or run it, so no prompt shows one, none of it runs, and no surface of it is listed as working.
 #[tokio::test]
-async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
+async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     let h = Harness::start().await;
     let mut home = h.connect(ClientKind::Home).await;
     set(&mut home, "developerMode", json!(true)).await;
@@ -144,9 +143,24 @@ async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     assert_eq!(ids(&v), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
     assert_eq!((&v["backend"], &v["upstream"]["checked"]), (&json!(true), &json!(false)));
     home.request("consent.answer", json!({"consentId": v["consentId"], "accept": false})).await.unwrap();
+    let action = |ty: &str, params: Value| json!({"actions": [{"id": "ntp-on", "title": "Clock", "type": ty, "params": params}]});
+    let v = home
+        .request(
+            "install.start",
+            json!({"source": "file", "path": pkg("local-a", &mk("io.example.api.local", "1.0.0", action("time.ntp-on", json!({}))))}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&v), ["source.local", "prompt.can", "actions", "actions.repeat"]);
+    assert_eq!(v["lines"][2]["values"]["actions"], json!(["Clock (Set the clock automatically from the internet)"]));
+    assert_eq!(v["actions"][0]["description"], "Clock (Set the clock automatically from the internet)");
+    home.request("consent.answer", json!({"consentId": v["consentId"], "accept": false})).await.unwrap();
+    let path = pkg("local-b", &mk("io.example.api.local", "1.0.0", action("time.ntp-on", json!({"n": 1}))));
+    assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Einval);
+    let path = pkg("local-c", &mk("io.example.api.local", "1.0.0", action("time.unknown", json!({}))));
+    assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Enotsup);
     let route = json!({"routes": [{"id": "big", "title": "Big", "path": "/big"}]});
     for (i, extra) in [
-        json!({"actions": [{"id": "ntp-on", "title": "Clock", "type": "time.ntp-on", "params": {}}]}),
         json!({"permissions": ["steam.shim"], "steamWrites": [{"method": "Apps.SetAppHidden"}]}),
         json!({"contributes": route}),
     ]
@@ -157,14 +171,15 @@ async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
         not_yet(home.request("install.start", json!({"source": "file", "path": dir})).await);
     }
 
-    // The catalog offers a fork with a backend, and an update that adds one needs consent. It does
-    // not offer a version whose target shows root actions. A target does not show routes: that
-    // version is offered, and refused when it installs or updates.
+    // The catalog offers a fork with a backend, and an update that adds one needs consent; so does
+    // one that adds root actions. A target does not show routes: that version is offered, and
+    // refused when it installs or updates.
     let id = "io.example.api.phased";
     let plain = h.store.add_catalog_package(&pkg("cat-1", &mk(id, "1.0.0", json!({})))).unwrap();
     let forked = json!({"backend": "main.py", "upstream": upstream});
     let backed = h.store.add_catalog_package(&pkg("cat-2", &mk(id, "2.0.0", forked))).unwrap();
-    let actions = json!({"actions": [{"id": "ntp-on", "title": "Clock", "type": "time.ntp-on", "params": {}}]});
+    let actions = json!({"backend": "main.py", "upstream": upstream,
+                         "actions": [{"id": "ntp-on", "title": "Clock", "type": "time.ntp-on", "params": {}}]});
     let acting = h.store.add_catalog_package(&pkg("cat-3", &mk(id, "3.0.0", actions))).unwrap();
     let routed = h.store.add_catalog_package(&pkg("cat-4", &mk(id, "4.0.0", json!({"contributes": route})))).unwrap();
     h.store.set_catalog(snapshot(&[&routed], json!({"revoked": []}), 1));
@@ -173,7 +188,7 @@ async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     let v = home.request("install.start", json!({"source": "catalog", "id": id})).await.unwrap();
     assert_eq!(v["plugin"]["version"], "1.0.0");
     home.request("consent.answer", json!({"consentId": v["consentId"], "accept": true})).await.unwrap();
-    h.store.set_catalog(snapshot(&[&plain, &backed, &acting], json!({"revoked": []}), 3));
+    h.store.set_catalog(snapshot(&[&plain, &backed], json!({"revoked": []}), 3));
     assert_eq!(
         home.request("update.check", json!({})).await.unwrap(),
         json!([{"id": id, "from": "1.0.0", "to": "2.0.0", "needsConsent": true}])
@@ -184,17 +199,26 @@ async fn forks_are_admitted_and_the_rest_of_phase_d_is_refused_on_every_path() {
     home.request("consent.answer", json!({"consentId": v["consent"]["consentId"], "accept": true})).await.unwrap();
     let pid = PluginId::new(id).unwrap();
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.version().to_string(), "2.0.0");
-    h.store.set_catalog(snapshot(&[&plain, &backed, &acting, &routed], json!({"revoked": []}), 4));
+    h.store.set_catalog(snapshot(&[&plain, &backed, &acting], json!({"revoked": []}), 4));
+    assert_eq!(
+        home.request("update.check", json!({})).await.unwrap(),
+        json!([{"id": id, "from": "2.0.0", "to": "3.0.0", "needsConsent": true}])
+    );
+    let v = home.request("update.apply", json!({"id": id})).await.unwrap();
+    assert_eq!(v["consent"]["update"]["changed"], json!(["actions"]), "only the actions differ");
+    assert_eq!(ids(&v["consent"]), ["fork.catalog", "prompt.can", "backend", "actions", "actions.repeat"]);
+    home.request("consent.answer", json!({"consentId": v["consent"]["consentId"], "accept": false})).await.unwrap();
+    h.store.set_catalog(snapshot(&[&plain, &backed, &routed], json!({"revoked": []}), 5));
     not_yet(home.request("update.apply", json!({"id": id})).await);
     assert_eq!(h.ctx().svc().registry.get(&pid).unwrap().ctx.version().to_string(), "2.0.0");
     assert!(home.request("consent.pending", json!({})).await.unwrap().as_array().unwrap().is_empty());
 
-    // Nor does a prompt name an action, a write or a route, even when the consent record is lost
+    // Nor does a prompt name a write or a route, even when the consent record is lost
     // and every field counts as changed.
     h.ctx().state().update(|d| Ok(d.file.consented.remove(&pid))).unwrap();
     let dir = pkg("file-2", &mk(id, "2.1.0", json!({})));
     let v = home.request("install.start", json!({"source": "file", "path": dir})).await.unwrap();
-    assert_eq!(v["update"]["changed"], json!(ConsentField::ALL[..12]));
+    assert_eq!(v["update"]["changed"], json!(ConsentField::ALL[..13]));
 
     // Versions put on disk past consent (by a later hostd): never run, enabled, or switched to,
     // even where no prompt would be needed (both versions use the same fields), and no surface
