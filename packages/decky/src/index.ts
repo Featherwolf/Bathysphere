@@ -5,7 +5,7 @@
  * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code
  * (RULES.md rule 9).
  */
-import { cloneElement, isValidElement, useSyncExternalStore } from "react";
+import { cloneElement, createContext, isValidElement, useContext, useSyncExternalStore } from "react";
 import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 
 const noop = () => {};
@@ -39,7 +39,7 @@ export const {
   gamepadDialogClasses, gamepadSliderClasses, gamepadTabbedPageClasses, getFocusNavController,
   getGamepadNavigationTrees, getReactRoot, libraryAssetImageClasses, mainMenuAppRunningClasses, openFilePicker,
   playSectionClasses, quickAccessControlsClasses, quickAccessMenuClasses, removeHookStubs, replacePatch,
-  scrollPanelClasses, showContextMenu, staticClasses, useParams, wrapReactType,
+  scrollPanelClasses, showContextMenu, staticClasses, wrapReactType,
 } = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
 
 type Modal = { id?: string; closed?: boolean; close(): Promise<unknown>; cancel(): void };
@@ -110,6 +110,10 @@ export const Navigation = new Proxy(
 );
 /** decky-frontend-lib's older name for it. */
 export const Router = Navigation;
+
+/** The values of the route path's `:name` segments (§5.6): the route ctx's `params`. */
+export const RouteParams = createContext({} as Record<string, string>);
+export const useParams = <T = Record<string, string>>() => useContext(RouteParams) as T;
 
 /** Components added with `routerHook.addRoute`, by path: the `contributes.routes` entry with that path (§5.6). */
 export const routes = new Map<string, unknown>();

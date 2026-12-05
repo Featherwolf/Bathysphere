@@ -75,6 +75,12 @@ test("route page: route.open opens the page in Steam's switch under the host bar
   await host.until(async () => (await where()) === "/routes/library/home", "back at the library");
   await host.until(() => host.value<boolean>(`!document.querySelector("[data-bathysphere-l3-route]")`), "the page gone");
   await host.until(() => host.ops("surface.close").find((m) => m.p["surface"] === "route"), "surface.close");
+  // A page whose mount goes away (the plugin was disabled) closes, and Steam goes back from it.
+  await host.push("route.open", { plugin: PLUGIN, id: "board" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-route]")`), "the page again");
+  await host.push("l3.mounts", MOUNTS);
+  await host.until(async () => (await where()) === "/routes/library/home", "back when the mount went away");
+  await host.until(() => host.value<boolean>(`!document.querySelector("[data-bathysphere-l3-route]")`), "the page gone again");
   assert.ok(host.health("route").every((h) => h["ok"] === true), JSON.stringify(host.health("route")));
   assert.deepEqual(pageErrors, []);
 });

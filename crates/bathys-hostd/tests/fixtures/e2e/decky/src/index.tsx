@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The frontend of bathys-hostd's end-to-end test fork (tests/e2e_decky.rs), written against @decky/api and
 // @decky/ui as a Decky plugin is and built with `bathys-plugin build --decky`: it calls its backend on mount,
-// shows the events the backend emits, a large reply's length and what the backend fetched.
-import { addEventListener, callable, definePlugin, removeEventListener } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
+// shows the events the backend emits, a large reply's length and what the backend fetched, and opens its route.
+import { addEventListener, callable, definePlugin, removeEventListener, routerHook } from "@decky/api";
+import { ButtonItem, Navigation, PanelSection, PanelSectionRow, useParams } from "@decky/ui";
 import { useEffect, useState } from "react";
 
 const hello = callable<[string], string>("hello");
@@ -31,8 +31,21 @@ function Content() {
       <PanelSectionRow><ButtonItem onClick={() => big(9 << 20).then((s) => setSize(`${s.length}`))}>Big</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://api.example.com/hello").then(setFetched)}>Fetch</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://denied.example.com/").then(setFetched)}>Denied</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => Navigation.Navigate("/e2e-decky/board/570")}>Board</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 }
 
-export default definePlugin(() => ({ name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, icon: <span /> }));
+function Board() {
+  const { appid } = useParams<{ appid: string }>();
+  return (
+    <PanelSection title="Board">
+      <PanelSectionRow><div>{`board: ${appid}`}</div></PanelSectionRow>
+    </PanelSection>
+  );
+}
+
+export default definePlugin(() => {
+  routerHook.addRoute("/e2e-decky/board/:appid", Board);
+  return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, icon: <span /> };
+});

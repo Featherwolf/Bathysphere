@@ -260,6 +260,7 @@ mod tests {
                 {"id": "launch.vars", "values": {"vars": ["DXVK_HUD=fps|full"]}},
                 {"id": "fs.home.read", "values": {"paths": ["~/Documents/notes"]}},
                 {"id": "instructions.admin", "values": {"titles": ["Install helper"]}},
+                {"id": "routes", "values": {"pages": ["Board\u{1b}"]}},
                 {"id": "keep.data", "values": {}}
             ],
             "replacesSource": true
@@ -290,6 +291,7 @@ mod tests {
             "  Set these launch options: DXVK_HUD=fps|full  (#launch.vars)\n",
             "  Read these files in your home folder: ~/Documents/notes  (#fs.home.read)\n",
             "  Show admin steps you run yourself: Install helper  (#instructions.admin)\n",
+            "  Add these pages to Steam: Board\\u{1b}  (#routes)\n",
             "  Keep this plugin's data, approvals and hardware rules  (#keep.data)\n",
             &format!("What each (#...) means: {FAQ}#...\nConsent is all or nothing.\n"),
         ] {

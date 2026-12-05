@@ -53,7 +53,8 @@ function Log() {
 function Page() {
   const [boom, setBoom] = useState(false);
   if (boom || crash) throw new Error("boom");
-  return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"), h(Log));
+  const params = JSON.stringify(decky.useParams());
+  return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.Field, { label: "Params" }, params), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"), h(Log));
 }
 
 start((serverAPI) => {
@@ -144,6 +145,16 @@ test("a route draws the component routerHook.addRoute gave its path; useQuickAcc
   assert.equal(cleanups, 1, "closing the tab unmounted its content");
   assert.equal(find(lastPush(2), (n) => n.type === "field").value, "false");
   await assert.rejects(invoke("render", { surface: "panel", id: "main", inst: 3, ctx: {} }), { code: "EINVAL" });
+});
+
+test("useParams gives a route the values of its path's :name segments; other params draw it again", async () => {
+  const page = { ...route, inst: 7 };
+  const params = (t: any) => find(t, (n) => n.type === "field" && n.label === "Params").value;
+  assert.equal(params(valid(await invoke("render", { ...page, ctx: { params: { appid: "570" } } }))), JSON.stringify({ appid: "570" }));
+  assert.equal(params(valid(await invoke("render", { ...page, ctx: { params: { appid: "440" } } }))), JSON.stringify({ appid: "440" }));
+  await turn();
+  assert.equal(host.pushes.filter((x) => x.inst === page.inst).length, 0, "the new tree answers the render, it is not pushed as well");
+  await invoke("surface.closed", page);
 });
 
 test("an error React does not catch fails the render with EPLUGIN, or drops the push and the host renders again", async () => {

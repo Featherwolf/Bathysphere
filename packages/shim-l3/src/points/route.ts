@@ -188,8 +188,12 @@ export class RoutePoint {
     }
     const m = this.mounts.find((x) => pagePath(x) === this.path());
     if (!m) {
+      // the location left the page, or the page's mount went away while it was open: then go back
+      const gone = !!this.page && pagePath(this.page.mount) === this.path();
       this.since = 0;
-      return this.teardown();
+      this.teardown();
+      if (gone) safely(() => Reflect.apply(get(this.history, "goBack") as AnyFn, this.history, []));
+      return;
     }
     const now = this.d.clock.now();
     if (!this.page || pagePath(this.page.mount) !== pagePath(m)) {
