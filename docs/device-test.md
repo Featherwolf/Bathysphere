@@ -3,9 +3,9 @@
 
 For someone at the device, step by step: a Bazzite handheld first, then SteamOS 3.7 or later, then
 CachyOS (the differences are under "Per system"). It takes about an hour. It covers what only a device
-can test: the root helper under a real systemd, EnhancedGV's content on the game page, plugin pages in
-Steam, the Bathysphere Quick Access tab, Steam's side menus, and the budgets of SPEC §10.2. It ends with
-one report to paste back.
+can test: the root helper under a real systemd, EnhancedGV's content on the game page and its dialogs,
+the Bathysphere Quick Access tab, and the budgets of SPEC §10.2. Plugin pages in Steam and Steam's side
+menus need a plugin with pages, so they wait for a later round. It ends with one report to paste back.
 
 You need the device with its network, your password on it (a new Steam Deck has none: set one with
 `passwd`), and the draft pre-release that the release workflow made (`installer/release/README.md`,
@@ -141,7 +141,8 @@ bathys plugins
 
 `layers.l2` shows the debug-port notice: read it and type `on`. `install` shows the consent prompt:
 read it and type `allow`. Look for: the prompt names the hosts EnhancedGV reaches (Steam's store) and
-says it is a fork of EnhancedGV; `bathys plugins` lists EnhancedGV, enabled.
+says it is based on github.com/Featherwolf/EnhancedGV; `bathys plugins` lists EnhancedGV, enabled (its
+state is `stopped` until one of its panels or sections opens).
 
 ## 6. Game Mode
 
@@ -159,15 +160,18 @@ wrong; send it only if it shows nothing private.
    Look for: it appears within a second or two; the D-pad moves into it and through it; a trailer plays;
    scrolling keeps the focused item in view; it never covers Play. Then leave the page and come back,
    open two other games (one not installed), and open a game while another one runs.
-3. **Plugin pages**: when a plugin opens a full page (not a dialog): focus starts inside the page; B goes
-   back to where you were; the bar at the top shows the plugin's icon, its name and "Bathysphere plugin";
-   the page fills the screen below the bar, not under Steam's top bar or past the bottom edge, also after
-   scrolling.
+3. **Plugin dialogs and pages**: EnhancedGV opens dialogs, not full pages: "Open store view" in its
+   Quick Access panel, and a review or a news item on the game page. Look for: the dialog opens over
+   Steam with focus inside, the D-pad scrolls it, and B closes it with focus back where you pressed. A full
+   page (a plugin with pages, in a later round): focus starts inside the page; B goes back to where you
+   were; the bar at the top shows the plugin's icon, its name and "Bathysphere plugin"; the page fills the
+   screen below the bar, not under Steam's top bar or past the bottom edge, also after scrolling.
 4. **The Bathysphere Quick Access tab**: press the Quick Access button (...). One tab with Bathysphere's
    icon lists the plugins (EnhancedGV). A on one opens its panel with focus inside; B goes back to the
    list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky installed:
    Decky's tab and plugins are all still there.
-5. **Side menus**: when a page opens from Quick Access or from Steam's main menu, that menu closes.
+5. **Side menus** (with a plugin that has pages, in a later round): when a page opens from Quick Access or
+   from Steam's main menu, that menu closes.
 6. **Mode switches**: go to Desktop Mode and back to Game Mode. Items 2 and 4 come back.
 
 ## 8. Budgets (SPEC §10.2)
@@ -185,8 +189,8 @@ wrong; send it only if it shows nothing private.
 
   Each scope is one sandbox: EnhancedGV's frontend, its Python backend (the one running `python3.14`)
   and, while images load, the image worker (`media.wasm`). Note the frontend's and the backend's
-  `Memory:` values: the budget is 40 MiB for the two together (the values include file cache, so they are
-  at most what the budget counts). The rest of that output names your home folder: do not paste it.
+  `Memory:` values: the budget is 40 MiB for the two together (the values include file cache, so they can
+  be more than the budget counts). The rest of that output names your home folder: do not paste it.
 - Panel open (150 ms), a call from the frontend to the backend (10 ms) and re-rendering after a press
   (50 ms): no device kit measures these yet. Note whether the panel and the game-page section appear at
   once, and whether presses answer at once.
