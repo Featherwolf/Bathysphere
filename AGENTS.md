@@ -143,7 +143,9 @@ Done:
 - Step C3, pages and Steam: routes as full pages in Steam (shim-l3's route point) and in Home,
   `ui.navigate` with the reviewed list of Steam pages, `steamWrites` and the plugin-callable list's
   first reviewed writes and registrations with `steam.callback` and the stand-ins' Register* handles,
-  and `init.utcOffsets` for the stand-ins' local `Date` (#29).
+  and `init.utcOffsets` for the stand-ins' local `Date`; then, from the owner's answers, one
+  Bathysphere Quick Access tab, Steam's side menus closing, `Navigation.NavigateBack` and
+  `CloseSideMenus`, and the anchor packs verified on the newest beta (#29).
 
 In progress: nothing. The next step is the first one under Next.
 
@@ -153,8 +155,8 @@ Next, in the order the owner agreed:
   Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python. It starts with the first
   downloadable version: the owner tries EnhancedGV on it, then names more plugins to test. #29's
   route pages in Steam were checked against Steam's UI code only: B going back, the focus hand-off,
-  the bar's self-test and the page's size on the webpack stable and the Vite beta, and whether a page
-  opened from the Quick Access menu should close Steam's side menu, which stays open over it.
+  the bar's self-test and the page's size on the webpack stable and the Vite beta, Steam's side menus
+  closing as a page opens, and the Bathysphere Quick Access tab's list, B back to it and its focus.
 - Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
   After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
   2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound
@@ -162,8 +164,7 @@ Next, in the order the owner agreed:
   §5.6), which Audio Loader's menu music and the corpus's other audio plugins share. Their
   forks then hand these to the host instead of reaching into Steam: CSS Loader's backend drives
   Steam's debugger (127.0.0.1:8080) and serves 127.0.0.1:35821; Audio Loader patches Steam's
-  `GamepadUIAudio` module. Both call `Navigation.NavigateBack()` on their pages, which does nothing
-  yet (B goes back; 16 corpus plugins call it).
+  `GamepadUIAudio` module.
 - Lossless Scaling (decky-lsfg-vk). It copies a bundled Vulkan layer to `~/.local/lib` and
   `~/.local/share/vulkan/implicit_layer.d`, writes `~/.config/lsfg-vk/conf.toml` and a `~/lsfg`
   script, finds `Lossless.dll` in the Steam library, and asks for `~/lsfg %command%` as launch
@@ -181,9 +182,9 @@ Next, in the order the owner agreed:
   contract (`System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend`).
 - Later: the developer approval process, the plugin template and developer documentation (#28:
   how to build C extensions for CPython 3.14 and glibc 2.40, since the release ships no pip), and
-  a CI job that builds the pinned Python and runs the backend tests on it. From #29: §7.3's single
-  Bathysphere Quick Access tab, fake-host's `ui.navigate` (the activation, `route.open`, Steam
-  pages), a `steam.callback` hook in the SDK's `definePlugin`, and a way for a plugin whose consent
+  a CI job that builds the pinned Python and runs the backend tests on it. From #29: fake-host's
+  `ui.navigate` (the activation, `route.open`, Steam pages, `back` and `closeSideMenus`), a
+  `steam.callback` hook in the SDK's `definePlugin`, and a way for a plugin whose consent
   came before host API 1.2.0 to be asked again (its writes and registrations are `EPERM` until an
   update or a reinstall).
 

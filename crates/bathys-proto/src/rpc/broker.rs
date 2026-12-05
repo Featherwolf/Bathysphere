@@ -1718,15 +1718,30 @@ pub struct Opened {
     pub opened: bool,
 }
 
-/// `ui.navigate` params (Phase D, §5.6): a declared route's path or a reviewed Steam page.
+/// `ui.navigate` params (Phase D, §5.6): exactly one of a path (a declared route's or a reviewed Steam page's),
+/// `back: true` (close the plugin's open route page) and `closeSideMenus: true` (close Steam's side menus).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NavigateParams {
     /// The path the frontend navigates to.
-    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub path: Option<String>,
+    /// Close the plugin's open route page, as B does (`Navigation.NavigateBack`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub back: Option<bool>,
+    /// Close Steam's side menus (`Navigation.CloseSideMenus`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub close_side_menus: Option<bool>,
 }
 
-impl Validate for NavigateParams {}
+impl Validate for NavigateParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        match (&self.path, self.back, self.close_side_menus) {
+            (Some(_), None, None) | (None, Some(true), None) | (None, None, Some(true)) => Ok(()),
+            _ => Err(RpcError::invalid("exactly one of `path`, `back: true` and `closeSideMenus: true`")),
+        }
+    }
+}
 
 /// `backend.call` params (Phase D, §5.5), also the backend's `decky.call` invoke:
 /// `{method, args?}` (`callable`) or `{method, kwargs}` (`callPluginMethod`), within the inline
@@ -2057,7 +2072,7 @@ pub mod methods {
     UiModalClose = "ui.modal.close": ModalId => Empty;
     /// `ui.openUrl {url} -> {opened}`
     UiOpenUrl = "ui.openUrl": OpenUrlParams => Opened;
-    /// `ui.navigate {path} -> {}` (Phase D)
+    /// `ui.navigate {path?, back?, closeSideMenus?} -> {}` (Phase D)
     UiNavigate = "ui.navigate": NavigateParams => Empty;
     /// `backend.call {method, args?} | {method, kwargs} -> any` (Phase D)
     BackendCall = "backend.call": BackendCallParams => Value;

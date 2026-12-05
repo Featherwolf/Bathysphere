@@ -95,12 +95,15 @@ export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) 
 }
 
 /**
- * `Navigate` asks the host for a declared route or a reviewed Steam page; any other method does nothing (§5.6).
- * Router's data reads as no game running.
+ * `Navigate` asks the host for a declared route or a reviewed Steam page, `NavigateBack` closes the plugin's open
+ * page and `CloseSideMenus` Steam's side menus; any other method does nothing (§5.6). Router's data reads as no game
+ * running.
  */
 export const Navigation = new Proxy(
   {
     Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
+    NavigateBack: () => bg(broker("ui.navigate", { back: true })),
+    CloseSideMenus: () => bg(broker("ui.navigate", { closeSideMenus: true })),
     NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: `${url}` })),
     RunningApps: [],
     MainRunningApp: undefined,

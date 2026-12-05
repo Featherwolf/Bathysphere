@@ -24,7 +24,7 @@ const FAKE = readFileSync(join(PKG, ".test-out/fake-steam.js"), "utf8");
 const ORIGIN = "https://steamloopback.host";
 const CLSTAMP = "11272995";
 const PLUGIN = "io.github.alice.notes";
-const QAM_KEY = `bathysphere-l3:${PLUGIN}:qam`;
+const QAM_KEY = "bathysphere-l3";
 const MOUNTS = {
   points: [
     { plugin: PLUGIN, pluginName: "Notes", point: "gamePage", id: "notes", title: "Notes" },
@@ -148,6 +148,10 @@ test("vite: the game-page slot, the Quick Access tab and the context menu work o
 
   // Quick Access: found on the live page (the renderer is not exported), wrapped chain-safely
   await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  const entry = `bathysphere:${QAM_KEY}:${PLUGIN}:qam`;
+  await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="${entry}"]')`), "the plugin in the Bathysphere tab");
+  assert.equal(await host.fake(`focusLabel(${JSON.stringify(entry)})`), true);
+  await host.fake(`press("A")`);
   await host.until(() => host.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "qam surface.open");
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tab's tree");
   await host.fake("qam(false)");

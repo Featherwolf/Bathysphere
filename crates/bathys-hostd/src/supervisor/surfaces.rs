@@ -1320,6 +1320,18 @@ impl Core {
         }
     }
 
+    /// [`super::Supervisor::route_pages`].
+    pub fn route_pages(&self, plugin: &PluginId) -> Vec<(ConnId, String)> {
+        let st = self.lock();
+        let pages = st
+            .slots
+            .get(plugin)
+            .into_iter()
+            .flat_map(|s| s.instances.values())
+            .filter(|i| i.kind == SurfaceKind::Route);
+        pages.flat_map(|i| i.shown.conns.keys().map(|c| (*c, i.id.clone()))).collect()
+    }
+
     /// [`super::Supervisor::set_route_params`].
     pub fn set_route_params(self: &Arc<Self>, plugin: &PluginId, id: &str, params: BTreeMap<String, String>) {
         let mut todo = None;

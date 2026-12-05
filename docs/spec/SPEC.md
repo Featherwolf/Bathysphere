@@ -1254,7 +1254,7 @@ ui.confirm {title, body, lines?, ok, cancel?, destructive?} -> bool
 ui.details {title, body, lines?} -> {}
 ui.modal.open {surface, id, inst, tree} -> {modalId} ; ui.modal.close {modalId} -> {}
 ui.openUrl {url} -> {opened}
-ui.navigate {path} -> {}                                     (Phase D, §5.6)
+ui.navigate {path?, back?, closeSideMenus?} -> {}            (Phase D, §5.6: exactly one; `back` and `closeSideMenus` true)
 backend.call {method, args?} | {method, kwargs} -> any        (Phase D, §5.5)
 actions.run {id} -> {code, stdout, stderr, truncated}         (Phase D, §12)
 ```
@@ -1553,6 +1553,12 @@ Per method:
   window can show the page. It is then pushed as `route.open {plugin, id}` (§8.2) to where the plugin was last used,
   if that is Home, the overlay, or Steam with the route mounted, else to every Home and overlay connection (the
   web UI draws no pages). A Steam page is handed to Steam as its `steam://` URL, as the openUrl sheet does.
+  `{back: true}` needs no activation: each open route page of the plugin closes as B closes it, a `route.close
+  {plugin, id}` push to the connection showing it (§8.2), and with none open nothing happens. `{closeSideMenus:
+  true}` closes Steam's side menus (§7.3) when the plugin was last used in Steam (its dialog target is shim-l3): it
+  needs a user activation of the plugin within 2 s, which it does not consume, so a `Navigate` can follow (else
+  `EPERM`), and pushes `sideMenus.close {}` to the shim; anywhere else it does nothing, and so does shim-l3 while its
+  route point is paused.
 - `backend.call` (Phase D): §5.5; `args` and `kwargs` exclude each other, and the params keep to the inline
   payload rule (`EQUOTA`).
 - `actions.run` (Phase D): §12; `id` is an action id (`EINVAL`), `stdout` and `stderr` are at most 64 KiB each.
@@ -1799,9 +1805,15 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
     declared route's path opens that route (§7.3), even where a Steam page has the same path; else a Steam page on
     the reviewed list below (a game's page, its store page, the library, the store, the settings pages) opens at L0
     through its `steam://` URL without more consent; either needs a user activation of the plugin within 2 s, which it
-    consumes (§5.3; else `EPERM`); any other path does nothing and needs none. `Router` is `Navigation`,
-    whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore` are undefined
-    (no game running);
+    consumes (§5.3; else `EPERM`); any other path does nothing and needs none. `Navigation.NavigateBack()` →
+    `ui.navigate {back: true}`: the plugin's open route page closes as B closes it, in Steam (shim-l3 goes back from
+    it), Home or the overlay; with none open it does nothing (16 corpus plugins call it, mostly from a back button on
+    their pages, CSS Loader and Audio Loader among them). `Navigation.CloseSideMenus()` → `ui.navigate
+    {closeSideMenus: true}`: Steam's side menus close within 2 s of a user activation of the plugin, which stays for
+    a `Navigate` after it; without one, while the route point is paused, or where the plugin was last used on L1, it
+    does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). `Router` is
+    `Navigation`, whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore`
+    are undefined (no game running);
   - a path matches a route's `path`, or a pattern of the list below, when it has as many `/`-separated segments, each
     equal to the pattern's, or any non-empty value for a `:name` segment (bathys-proto's `navigate`). A route opens
     with those values as its ctx `params` (§5.2), which `useParams()` returns (`{}` outside a route); a route already
@@ -2251,7 +2263,9 @@ decided separately (§7.2).
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
   `quickAccessTab`, `contextMenu` or (Phase D) `route`; `icon` an `asset:` path the shim fetches with `media.get`,
   for a route the plugin's icon), `dialog.open`, `dialog.closed`, `modal.open`, `modal.closed`, (Phase D)
-  `route.open {plugin, id}` (§5.6: open that mounted route in Steam's main window, §7.3).
+  `route.open {plugin, id}` (§5.6: open that mounted route in Steam's main window, §7.3), `route.close {plugin, id}`
+  (§5.6: go back from that page if Steam's main window shows it) and `sideMenus.close {}` (§5.6: close Steam's side
+  menus, §7.3).
 - Loading shim-l3: once per injection, in its own task, once L3 is on and the shim's `hello` names the build
   hostd read. hostd evaluates `shim-l3.js` (`returnByValue: false`) to its start function and calls
   `start(this.l3port(), boot)` on the shim's handler (`Runtime.callFunctionOn`, `returnByValue: true`), with
@@ -2439,20 +2453,29 @@ decided separately (§7.2).
   render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
   and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin
   can neither cover nor style it. Focus moves into the page when it opens; B, when the tree does not use it, is
-  left to Steam, whose root goes back, as from its own pages, and the page closes with its location. The point
-  needs the lookups in `points.route.lookups` (a pack without the point pauses it); self-tests: one switch with
-  a container element and a router history above it when a page opens, and within 3 s of the page's path the
-  nav-node capture (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A
-  failure goes back from the open page and pauses the point; while paused, and on L1, the page opens in Home
-  (§8.3). Opening a page leaves Steam's side menus as they are. The game-page
+  left to Steam, whose root goes back, as from its own pages, and the page closes with its location;
+  `route.close {plugin, id}` (§7.1, the plugin's `Navigation.NavigateBack`, §5.6) goes back the same way while the
+  location is that page's path. Steam's side menus (the main menu and Quick Access) close when a page opens and on
+  `sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through one reviewed Steam internal: the
+  `CloseSideMenus` method of `window.SteamUIStore`, used only once that live value has the shape of the pack's
+  `route.sideMenus` (a live class lookup: `CloseSideMenus`, `OpenPowerMenu` and
+  `BWindowInstanceSupportsKeyboard`). The point needs the lookups in `points.route.lookups` (a pack without the
+  point pauses it); self-tests: `SteamUIStore` matching `route.sideMenus` at start, one switch with a container
+  element and a router history above it when a page opens, and within 3 s of the page's path the nav-node capture
+  (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A failure goes back
+  from the open page and pauses the point, which then ignores `route.open` and `sideMenus.close`; while paused,
+  and on L1, the page opens in Home (§8.3). The game-page
   section also draws what a fork's `/library/app/:appid` patch adds (§5.6), in that plugin's sub-slot.
-- The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed, adds one tab per enabled
-  `quickAccessTabs` contribution, renders the same tree as on L1, and restores the original on unmount. Phase D
-  replaces those tabs with one Bathysphere tab that lists every plugin with an enabled contribution, as Decky's tab
-  does; choosing one shows its tree there, and that is its tab's open state. Its text fields are Steam's TextField
-  so the on-screen keyboard works. A tab is open while Steam's Quick Access menu is shown with that tab selected:
-  shim-l3 sends `surface.close` when the menu hides or another tab is selected, and `surface.open` when the tab is
-  shown again.
+- The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed and, while any
+  `quickAccessTabs` contribution is enabled, adds one Bathysphere tab (Phase D; v1.1 added one tab per
+  contribution), and restores the original on unmount. The tab's title, "Bathysphere", and its icon are the host's.
+  Its panel lists every enabled contribution by its plugin's icon and name (`<name>: <title>` for a plugin with
+  several), as Decky's tab does; A on one shows its tree there under the plugin's name, in the renderer's own root,
+  the same tree as on L1, and moves focus into it; B that the tree leaves unused goes back to the list, with focus
+  on that plugin. Its text fields are Steam's TextField so the on-screen keyboard works. A plugin's tab is open
+  while Steam's Quick Access menu is shown with the Bathysphere tab selected and that plugin chosen: shim-l3 sends
+  `surface.close` when the menu hides, another tab is selected or B goes back to the list, and `surface.open` when
+  the tab is shown again with the plugin still chosen. The point's self-test and `l3.health` are as before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this
@@ -2679,7 +2702,8 @@ result changed), `consent.resolved {consentId, accepted:bool}` (sent when a pend
 or withdrawn: declined, replaced by a newer request for the same plugin, expired, or its plugin uninstalled or
 revoked; `accepted` is true only when the change was accepted and applied; to trusted clients and to the
 connection whose `install.start`, `update.apply` or `plugin.rollback` created it), `route.open {plugin, id}` (Phase D:
-open the plugin's route full-screen, §5.6, §8.3; only to the connection the page opens on).
+open the plugin's route full-screen, §5.6, §8.3; only to the connection the page opens on), `route.close {plugin, id}`
+(Phase D: close that page as B does, §5.6; only to the connections showing it).
 
 ### 8.3 Overlay and Home (bathys-overlay)
 Native egui app, two modes, both clients over the unix socket (`home` or `overlay`, trusted).
@@ -2744,7 +2768,8 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
 - Route pages (Phase D, §5.6, §7.3): on `route.open {plugin, id}` for a route the plugin declares, Home and the
   overlay (which shows itself when hidden) draw the page full-screen: the plugin's `route` surface under a bar with
   the plugin's icon, its name and "Bathysphere plugin", in place of the header and the rail. B returns to where the
-  user was and closes the surface. A plugin page lists its routes under Pages; choosing one opens the same page.
+  user was and closes the surface, and so does `route.close {plugin, id}` while that page is on top (§5.6). A plugin
+  page lists its routes under Pages; choosing one opens the same page.
 - Rendering: GL with a required software fallback; no dependency on gamescope's WSI layer. Sizes and scale
   follow the gamescope root window in overlay mode (Deck 1280×800, OXP3 1920×1200) and the window in Home.
 - In overlay mode it sets on its X11 window: `STEAM_OVERLAY=1`, `STEAM_INPUT_FOCUS=1` while shown (0 when hidden),
@@ -3538,11 +3563,17 @@ registration in the shim, and go with their handle or run (§4, §7.2); hostd lo
 minute and sends a change to running runtimes as the `zone` line, which the stand-ins' `Date` follows (§5.2, §5.6);
 the three `User.*` power registrations need `system.info`, whose FAQ text names sleep, wake and shutdown (§4.1,
 §7.2); and the stand-ins answer Steam's older `System.RegisterForOnSuspendRequest` and
-`System.RegisterForOnResumeFromSuspend` through them (§5.6).
+`System.RegisterForOnResumeFromSuspend` through them (§5.6). Also from those answers: `ui.navigate` gains `back`
+and `closeSideMenus`, part of host API 1.2.0 (§5.3), for the stand-ins' `Navigation.NavigateBack`, which closes the
+plugin's open route page in Steam, Home or the overlay (`route.close`, §7.1, §8.2, §8.3), and
+`Navigation.CloseSideMenus` (`sideMenus.close`, §5.6); Steam's side menus close when a route page opens in Steam,
+through `SteamUIStore.CloseSideMenus` and the `route.sideMenus` lookup, and shim-l3 adds one Bathysphere Quick
+Access tab that lists the plugins' panels in place of a tab per contribution (§7.3); both anchor packs are now
+version 4, and the Vite pack is verified on the public beta of 2026-12-03 (CLSTAMP 11299077) as well (SteamTracking
+holds no webpack build newer than the webpack pack's verified one).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
 it leaves out, §5.6), `bin/` programs and C extensions (it and `pack --no-build` still refuse compiled files,
-§3.1); each consent line's FAQ text in Home and the overlay (§4.1); the one Bathysphere Quick Access tab (§7.3:
-shim-l3 still adds a tab per contribution); route pages in the web UI (from it a route opens in Home, §5.6); and
-`Navigation.NavigateBack`, which does nothing (§5.6: B goes back).
+§3.1); each consent line's FAQ text in Home and the overlay (§4.1); and route pages in the web UI (from it a route
+opens in Home, §5.6).

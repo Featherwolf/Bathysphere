@@ -44,7 +44,9 @@ export const MOUNTS = {
     { plugin: PLUGIN, pluginName: "Notes", point: "contextMenu", id: "pin", title: "Pin note" },
   ],
 };
-export const QAM_KEY = `bathysphere-l3:${PLUGIN}:qam`;
+/** The one Bathysphere tab, and the plugin's entry in its list. */
+export const QAM_KEY = "bathysphere-l3";
+export const QAM_ENTRY = `bathysphere:bathysphere-l3:${PLUGIN}:qam`;
 
 /** Open the fake page at `path` on `context` with a Hostd on a new CDP session. */
 export async function openFakeSteam(context: BrowserContext, path = "/routes/library/home", errors: string[] = []): Promise<{ page: Page; host: Hostd; errors: string[] }> {

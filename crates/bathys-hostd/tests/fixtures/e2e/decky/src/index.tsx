@@ -63,6 +63,7 @@ function Board() {
   return (
     <PanelSection title="Board">
       <PanelSectionRow><div>{`board: ${appid}`}</div></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => Navigation.NavigateBack()}>Back</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 }

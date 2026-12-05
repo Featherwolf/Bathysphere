@@ -104,6 +104,10 @@ impl Supervisor for BasicSupervisor {
         self.core.route_targets(plugin, id)
     }
 
+    fn route_pages(&self, plugin: &PluginId) -> Vec<(ConnId, String)> {
+        self.core.route_pages(plugin)
+    }
+
     fn set_route_params(&self, plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
         self.core.set_route_params(plugin, id, params)
     }

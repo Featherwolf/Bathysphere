@@ -578,6 +578,8 @@ pub mod push_names {
     pub const CONSENT_RESOLVED: &str = "consent.resolved";
     /// `route.open {plugin, id}` (Phase D: the target connection only, §5.6)
     pub const ROUTE_OPEN: &str = "route.open";
+    /// `route.close {plugin, id}` (Phase D: the connections showing the page, §5.6)
+    pub const ROUTE_CLOSE: &str = "route.close";
 
     /// The pushes listed in §8.2, in order.
     pub const ALL: &[&str] = &[
@@ -595,6 +597,7 @@ pub mod push_names {
         HARDWARE_CHANGED,
         CONSENT_RESOLVED,
         ROUTE_OPEN,
+        ROUTE_CLOSE,
     ];
 
     /// May a client of this class receive push `ev` at all? (`dialog.*` and `modal.*` also go
@@ -2584,7 +2587,8 @@ pub struct ConsentResolvedPush {
     pub accepted: bool,
 }
 
-/// `route.open` push (Phase D, §5.6): open the plugin's route `id` full-screen (in Steam, on the shim).
+/// `route.open` push (Phase D, §5.6): open the plugin's route `id` full-screen (in Steam, on the shim); also the
+/// `route.close` push, which closes that page where it is open, as B does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteOpenPush {
@@ -2666,7 +2670,7 @@ pub fn check_push(p: &Push) -> Result<(), String> {
         }
         n::DOCTOR_PROGRESS => de::<DoctorProgressPush>(&p.p),
         n::HARDWARE_CHANGED => de::<HardwareChangedPush>(&p.p),
-        n::ROUTE_OPEN => de::<RouteOpenPush>(&p.p),
+        n::ROUTE_OPEN | n::ROUTE_CLOSE => de::<RouteOpenPush>(&p.p),
         other => Err(format!("unknown push `{other}`")),
     }
 }

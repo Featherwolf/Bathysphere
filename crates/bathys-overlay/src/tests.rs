@@ -1599,4 +1599,15 @@ fn route_open_draws_the_page_under_the_bar_and_b_returns() {
     frame(&mut a, &ctx, &[]);
     press(&mut a, &ctx, "route:io.example.demo:board");
     assert!(matches!(a.screen(), Screen::Route(_, id) if id == "board"));
+    // `route.close` (the plugin's `Navigation.NavigateBack`) closes it as B does; another route's does nothing.
+    let close = |a: &mut App, id: &str| {
+        a.on_push(bathys_proto::api::Push {
+            ev: "route.close".into(),
+            p: json!({"plugin": "io.example.demo", "id": id}),
+        })
+    };
+    close(&mut a, "other");
+    assert!(matches!(a.screen(), Screen::Route(..)));
+    close(&mut a, "board");
+    assert!(matches!(a.screen(), Screen::Plugin(_)));
 }

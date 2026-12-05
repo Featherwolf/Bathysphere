@@ -12,8 +12,8 @@
 //! 2. `caps::authorize` (unknown method `EINVAL`, permission or layer `EPERM`);
 //! 3. `rpc::broker::normalize_params` (strict params, `EINVAL`/`EQUOTA`);
 //! 4. for `caps::ACTIVATION_WINDOWS` methods, their own pre-checks (`clipboard.write`
-//!    lockout, `ui.openUrl` open surface; a `ui.navigate` path that opens nothing is answered
-//!    `{}`), then the user activation is peeked, not consumed (`EPERM`; such a refusal counts
+//!    lockout, `ui.openUrl` open surface; only a `ui.navigate` path that opens something needs
+//!    one), then the user activation is peeked, not consumed (`EPERM`; such a refusal counts
 //!    towards no rate limit);
 //! 5. the per-method rate and in-flight limits of `caps::RATE_LIMITS` /
 //!    `caps::IN_FLIGHT_LIMITS`, counted (`ERATE`; `ui.refresh` per surface instance); a call
@@ -427,7 +427,9 @@ impl CoreBroker {
         });
         // The activation is peeked before the rate limits and consumed after them: a call
         // refused for want of one does not count, and one refused by a rate limit keeps it.
-        let window = caps::activation_window_ms(method);
+        // §5.6: only a `ui.navigate` path that opens something spends one (`closeSideMenus` peeks at it itself).
+        let window = caps::activation_window_ms(method)
+            .filter(|_| method != "ui.navigate" || ui::navigation(call, &p).is_some());
         let no_activation = |window: u64| {
             rpc_err(
                 ErrorCode::Eperm,
@@ -435,10 +437,6 @@ impl CoreBroker {
             )
         };
         if let Some(window) = window {
-            // §5.6: a `ui.navigate` path that opens nothing is answered here.
-            if method == "ui.navigate" && ui::navigation(call, &p).is_none() {
-                return Ok(serde_json::json!({}));
-            }
             self.before_activation(call, method, &p)?;
             if !self.sh.limits.has_activation(plugin, method, window) {
                 return Err(no_activation(window));

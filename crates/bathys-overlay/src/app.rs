@@ -1025,6 +1025,13 @@ impl App {
                     }
                 }
             }
+            n::ROUTE_CLOSE => {
+                // `ui.navigate {back: true}` (§5.6): the page closes as B closes it.
+                let Ok(r) = serde_json::from_value::<bathys_proto::api::RouteOpenPush>(p.p) else { return };
+                if *self.screen() == Screen::Route(r.plugin, r.id) {
+                    self.pop();
+                }
+            }
             n::DIALOG_OPEN => match serde_json::from_value::<DialogOpenPush>(p.p) {
                 // The approval prompt is Home's alone (§12).
                 Ok(d) if d.kind == DialogKind::Action => {

@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-webpack",
-  "version": 3,
+  "version": 4,
   "appliesTo": {
     "bundler": "webpack"
   },
@@ -16,7 +16,7 @@
   ],
   "points": {
     "quickAccessTab": {
-      "description": "Bathysphere tabs in Steam's Quick Access menu (goal 1). Falls back to the L1 panel.",
+      "description": "One Bathysphere tab in Steam's Quick Access menu, listing the plugins' panels (goal 1). Falls back to the L1 panel.",
       "lookups": [
         "core.react",
         "core.reactDom",
@@ -51,7 +51,7 @@
       ]
     },
     "route": {
-      "description": "A plugin's route as a full page in Steam's main window at /bathysphere/<plugin id>/<route id>, in its own root on a host-owned element under a host bar; B goes back as on Steam's pages. Falls back to Home.",
+      "description": "A plugin's route as a full page in Steam's main window at /bathysphere/<plugin id>/<route id>, in its own root on a host-owned element under a host bar; B goes back as on Steam's pages, and Steam's side menus close when a page opens. Falls back to Home.",
       "lookups": [
         "core.react",
         "core.reactDom",
@@ -62,7 +62,8 @@
         "renderer.modalRoot",
         "renderer.showModal",
         "renderer.textField",
-        "route.switch"
+        "route.switch",
+        "route.sideMenus"
       ]
     },
     "libraryContextMenu": {
@@ -299,7 +300,7 @@
     },
     {
       "id": "qam.tabsHost",
-      "description": "The Quick Access menu body that receives the tab list as `tabs` (with activeTab and onFocusNavDeactivated). The wrapper finds this element in the renderer's output and adds one tab per enabled quickAccessTabs contribution.",
+      "description": "The Quick Access menu body that receives the tab list as `tabs` (with activeTab and onFocusNavDeactivated). The wrapper finds this element in the renderer's output and adds the Bathysphere tab.",
       "kind": "component",
       "eras": [
         "webpack",
@@ -428,6 +429,25 @@
           "noTransitionZoom",
           "navKey",
           "childrenClasses"
+        ]
+      }
+    },
+    {
+      "id": "route.sideMenus",
+      "description": "SteamUIStore's class (window.SteamUIStore): its CloseSideMenus closes the main window's side menus (the main menu and Quick Access), as Steam's own navigation does. The route point closes them when a page opens and for the stand-ins' Navigation.CloseSideMenus; it checks the live SteamUIStore against this shape when it starts, and pauses if it does not match (SPEC 7.3).",
+      "kind": "export",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "type": "class",
+        "members": [
+          "CloseSideMenus",
+          "OpenPowerMenu",
+          "BWindowInstanceSupportsKeyboard"
         ]
       }
     },
