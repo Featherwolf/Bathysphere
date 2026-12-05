@@ -438,9 +438,10 @@ impl ArgRule {
         self.ty.holds(v)
             && self.one_of.as_ref().is_none_or(|e| e.contains(v))
             && self.min.as_ref().zip(self.max.as_ref()).is_none_or(|(lo, hi)| within(lo, hi))
-            && self.pattern.as_ref().is_none_or(|p| {
-                crate::manifest::compile_values(p).is_ok_and(|re| v.as_str().is_some_and(|s| re.is_match(s)))
-            })
+            && self
+                .pattern
+                .as_ref()
+                .is_none_or(|p| crate::manifest::compile_values(p).is_ok_and(|re| v.as_str().is_some_and(|s| re.is_match(s))))
     }
 }
 
@@ -849,8 +850,13 @@ mod tests {
         for p in NEVER_METHOD_PREFIXES {
             assert!(s.contains(&format!("`{p}*`")), "{p}");
         }
-        for w in NEVER_WORDS {
+        for w in NEVER_WORDS.iter().chain(&NEVER_REGISTER_WORDS) {
             assert!(s.contains(&format!("`{w}`")), "{w}");
+        }
+        // The spec names every shipped entry.
+        let shipped = PluginCallable::parse(include_str!("../../bathys-steam/plugin-callable.json")).unwrap();
+        for m in shipped.methods.keys() {
+            assert!(s.contains(&format!("`{m}")), "{m}");
         }
         let words = &s[s.find("case-insensitively,").unwrap()..s.find("`stores` never lists").unwrap()];
         assert_eq!(words.matches('`').count() / 2, NEVER_WORDS.len(), "never-list word count");
@@ -970,7 +976,8 @@ mod tests {
             json!({"reason": "", "since": "v1", "permission": "steam.shim", "kind": "read", "plugins": []});
         bad["methods"]["Auth.GetRefreshInfo"] = read("x", "steam.apps.read");
         bad["stores"]["securitystore"] = json!({"x": read("x", "steam.apps.read")});
-        bad["stores"]["friendStore"] = json!({"m_strAccountName": read("x", "steam.user.read"), "a.__proto__": read("x", "steam.apps.read")});
+        bad["stores"]["friendStore"] =
+            json!({"m_strAccountName": read("x", "steam.user.read"), "a.__proto__": read("x", "steam.apps.read")});
         bad["stores"]["windowStore"] = json!({});
         bad["stores"]["appStore"]["allApps"] = write.clone();
         // The never-list holds for writes and registrations: writes in `User.*`, launch options,
@@ -1113,11 +1120,7 @@ mod tests {
         let at: Vec<String> = l.check_against(&c).into_iter().map(|i| i.at).collect();
         assert_eq!(
             at,
-            [
-                "methods.Apps.GetNope",
-                "methods.Apps.SetAppResolutionOverride",
-                "methods.GameSessions.RegisterForAppLifetimeNotifications"
-            ]
+            ["methods.Apps.GetNope", "methods.Apps.SetAppResolutionOverride", "methods.GameSessions.RegisterForAppLifetimeNotifications"]
         );
     }
 
@@ -1193,10 +1196,10 @@ mod tests {
         assert_eq!(code(check_store_get(&l, all, "friendStore", "x")), ErrorCode::Eperm);
         assert_eq!(code(check_store_get(&l, |p| p == Permission::SteamShim, "appStore", "m_mapApps")), ErrorCode::Eperm);
         let mut l2 = l.clone();
-        l2.stores.get_mut("appStore").unwrap().insert(
-            "m_mapApps.m_shortcutInfo".into(),
-            serde_json::from_value(read("x", "steam.shortcuts.read")).unwrap(),
-        );
+        l2.stores
+            .get_mut("appStore")
+            .unwrap()
+            .insert("m_mapApps.m_shortcutInfo".into(), serde_json::from_value(read("x", "steam.shortcuts.read")).unwrap());
         let e = check_store_get(&l2, all, "appStore", "m_mapApps.m_shortcutInfo.exe").unwrap();
         assert_eq!(e.permission, Permission::SteamShortcutsRead, "most specific entry");
         assert_eq!(
@@ -1233,7 +1236,10 @@ mod tests {
         assert_eq!(method_never("Overlay.RegisterForTextEntryFinished"), Some(NeverReason::Input));
         assert_eq!(method_never("UI.RegisterForUIModeChanged"), None);
         assert_eq!(method_never("Input.GetConfigForAppAndController"), None, "the input rule is the registrations'");
-        assert_eq!([Kind::of("Apps.GetX"), Kind::of("Apps.RegisterForX"), Kind::of("Apps.SetX")], [Kind::Read, Kind::Register, Kind::Write]);
+        assert_eq!(
+            [Kind::of("Apps.GetX"), Kind::of("Apps.RegisterForX"), Kind::of("Apps.SetX")],
+            [Kind::Read, Kind::Register, Kind::Write]
+        );
     }
 
     #[test]

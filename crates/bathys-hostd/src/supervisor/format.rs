@@ -248,7 +248,11 @@ mod tests {
         let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
         let zone = |posix: &str| Formatters::new(Some(TimeZone::posix(posix).unwrap()));
         assert_eq!(Formatters::new(Some(TimeZone::UTC)).utc_offsets(at("2026-12-05T12:00:00Z")), (0, None));
-        assert_eq!(zone("IST-5:30").utc_offsets(at("2026-12-05T12:00:00Z")), (330, None), "a half-hour zone without changes");
+        assert_eq!(
+            zone("IST-5:30").utc_offsets(at("2026-12-05T12:00:00Z")),
+            (330, None),
+            "a half-hour zone without changes"
+        );
         // Berlin in winter: +60 now, +120 from the last Sunday of March 2027, +60 again from the last of October.
         let (now, offsets) = zone("CET-1CEST,M3.5.0,M10.5.0/3").utc_offsets(at("2026-12-05T12:00:00Z"));
         assert_eq!(now, 60);

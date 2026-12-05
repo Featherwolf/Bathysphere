@@ -402,9 +402,17 @@ mod tests {
             .unwrap()
             .iter()
             .any(|m| m["name"] == "storage.get" && m["permission"] == "storage"));
+        let shipped: Value = serde_json::from_str(include_str!(
+            "../../../../crates/bathys-steam/plugin-callable.json"
+        ))
+        .unwrap();
         assert_eq!(
-            t["pluginCallable"],
-            json!({"schema": "bathysphere.plugin-callable/1", "methods": {}, "stores": {}})
+            t["pluginCallable"], shipped,
+            "the list hostd compiles in, reviewed writes and registrations included"
+        );
+        assert_eq!(
+            t["pluginCallable"]["methods"]["Apps.SetAppResolutionOverride"]["kind"],
+            "write"
         );
         assert!(t["widens"]
             .as_array()

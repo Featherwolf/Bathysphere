@@ -28,7 +28,7 @@ import {
   urlProblem, urlsInCommand,
 } from "./instructions.js";
 import { analyzeValues, VALUES_SIZE_LIMIT } from "./rust-regex.js";
-import { isReadName, neverCallable } from "./callable.js";
+import { callableAllowlist, isReadName, neverCallable } from "./callable.js";
 import { findProtoWasm, protoText, protoValidate } from "./proto-wasm.js";
 import { CREDENTIAL_PROMPT_RE, LOGIN_PROMPT_RE, LURE_RE } from "./text-scan.js";
 import type { InstructionSummary, ManifestSummary, NetworkEntry, RawFinding, Severity } from "./types.js";
@@ -966,6 +966,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     const why = typeof s !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(s) ? "must be a Namespace.Method name"
       : isReadName(name) || name.startsWith("Register") ? `"${s}" is a read or a registration, not a write (§7.2)`
       : neverCallable(s)?.severity === "high" ? `"${s}" is on the §7.2 never-list: ${neverCallable(s)!.why}`
+      : callableAllowlist().methods[s]?.kind !== "write" ? `"${s}" is not a reviewed write on the plugin-callable list, so hostd refuses the package (§7.2)`
       : dup("steamWrites", i, "method", s) ? `method "${s}" listed twice` : null;
     if (why) add("high", "manifest.steamWrites", `${ip}/method`, `steamWrites[${i}] method ${why}`, String(s));
   });

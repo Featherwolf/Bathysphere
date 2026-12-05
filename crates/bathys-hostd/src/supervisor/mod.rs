@@ -312,7 +312,12 @@ pub trait Supervisor: Component {
 
     /// Send `steam.callback` (§7.2) to the plugin's run `run` when it is ready (else the callback is dropped: it
     /// never starts or keeps a sandbox, §4). `false` when `run` is not the plugin's run any more.
-    fn steam_callback(&self, plugin: &PluginId, run: crate::types::RunId, p: bathys_proto::rpc::SteamCallbackParams) -> bool {
+    fn steam_callback(
+        &self,
+        plugin: &PluginId,
+        run: crate::types::RunId,
+        p: bathys_proto::rpc::SteamCallbackParams,
+    ) -> bool {
         let _ = (plugin, run, p);
         false
     }

@@ -274,6 +274,7 @@ export function consentFor(entry: CatalogEntry, consentId: string, update?: { fr
     ];
     c.events = ["app.started"];
     c.background = true;
+    c.steamWrites = [{ method: "Apps.SetAppResolutionOverride", reason: "Change the resolution a game runs at", background: false }];
   }
   if (entry.id === GALLERY) {
     c.media = { images: ["@steam-media"], video: ["@steam-media"], groups: { "@steam-media": STEAM_MEDIA } };
@@ -290,6 +291,7 @@ export function consentFor(entry: CatalogEntry, consentId: string, update?: { fr
   if (plain.length) line("network", { hosts: plain });
   for (const n of c.network.filter((n) => n.when)) line("network.when", { hosts: [n.host], setting: "Sync" });
   for (const [group, hosts] of Object.entries(c.media.groups)) line("media.group", { group, hosts });
+  if (c.steamWrites.length) line("steam.writes", { changes: c.steamWrites.map((w) => w.reason) });
   for (const p of v.permissions.filter((p) => p !== "network")) {
     line(p);
     if (p === "system.performance") {

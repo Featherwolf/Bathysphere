@@ -352,7 +352,7 @@ describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWr
   const route = (p: string, id = "r") => ({ id, title: "R", path: p });
   const n = (k: number, f: (i: number) => unknown) => Array.from({ length: k }, (_, i) => f(i));
   const cases: [Record<string, unknown>, string[]][] = [
-    [{ backend: "main.py", programs: ["/usr/bin/ffprobe", "bin/x"], actions: [action], permissions: ["steam.shim"], steamWrites: [{ method: "Apps.SetAppHidden", background: true }],
+    [{ backend: "main.py", programs: ["/usr/bin/ffprobe", "bin/x"], actions: [action], permissions: ["steam.shim"], steamWrites: [{ method: "Apps.SetAppResolutionOverride", background: true }],
       upstream: { repo: "https://github.com/a/b", commit: "0".repeat(40) }, contributes: { routes: [route("/notes/:appid")] } }, []],
     [{ backend: "lib/main.py", programs: "bin/x", actions: [1], permissions: ["steam.shim"], steamWrites: [1], upstream: "x" },
       ["manifest.path-missing@/backend", "manifest.programs@/programs", "manifest.actions@/actions/0", "manifest.steamWrites@/steamWrites/0", "manifest.upstream@/upstream"]],
@@ -362,7 +362,10 @@ describe("manifest Phase D (host API 1.2.0): backend, programs, actions, steamWr
       ["manifest.actions@/actions", "manifest.actions@/actions/1/extra", ...["1/id", "2/id", "2/title", "2/params"].map((p) => `manifest.actions@/actions/${p}`)]],
     [{ permissions: ["steam.shim"], steamWrites: [{ method: "Apps.GetX" }, { method: "Apps.RegisterForX" }, { method: "Apps.AddShortcut" }, { method: "Apps.SetX", background: 1, x: 1 }, { method: "Apps.SetX" },
       ...n(28, (i) => ({ method: `Apps.Set${i}` }))] },
-      ["manifest.steamWrites@/steamWrites", ...[0, 1, 2].map((i) => `manifest.steamWrites@/steamWrites/${i}/method`), "manifest.steamWrites@/steamWrites/3/x", "manifest.steamWrites@/steamWrites/3/background", "manifest.steamWrites@/steamWrites/4/method"]],
+      // A write no reviewed plugin-callable entry lists is refused too (hostd refuses the package, §7.2).
+      ["manifest.steamWrites@/steamWrites", ...[0, 1, 2].map((i) => `manifest.steamWrites@/steamWrites/${i}/method`), "manifest.steamWrites@/steamWrites/3/x", "manifest.steamWrites@/steamWrites/3/background",
+        ...Array.from({ length: 30 }, (_, i) => `manifest.steamWrites@/steamWrites/${i + 3}/method`)]],
+    [{ permissions: ["steam.shim"], steamWrites: [{ method: "Apps.SetAppResolutionOverride" }] }, []],
     [{ upstream: { repo: "http://github.com/a/b", commit: "0".repeat(40), x: 1 } }, ["manifest.upstream@/upstream/x", "manifest.upstream@/upstream/repo"]],
     [{ contributes: { routes: [route("/bathysphere/x"), route("/:id", "s"), route("/a/../b", "t"), route("/ok", "u"), route("/ok", "v")] } },
       [0, 1, 2, 4].map((i) => `manifest.route-path@/contributes/routes/${i}/path`)],

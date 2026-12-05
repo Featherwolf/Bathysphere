@@ -166,10 +166,14 @@ async fn forks_and_actions_are_admitted_and_the_rest_of_phase_d_is_refused_on_ev
     let v = home.request("install.start", json!({"source": "file", "path": path})).await.unwrap();
     assert_eq!(ids(&v), ["source.local", "prompt.can", "steam.shim", "steam.writes"]);
     assert_eq!(v["lines"][3]["values"]["changes"], json!(["Change the resolution a game runs at"]));
-    assert_eq!(v["steamWrites"], json!([{"method": "Apps.SetAppResolutionOverride", "reason": "Change the resolution a game runs at", "background": false}]));
+    assert_eq!(
+        v["steamWrites"],
+        json!([{"method": "Apps.SetAppResolutionOverride", "reason": "Change the resolution a game runs at", "background": false}])
+    );
     home.request("consent.answer", json!({"consentId": v["consentId"], "accept": false})).await.unwrap();
     let path = pkg("local-1", &mk("io.example.api.local", "1.0.0", write("Apps.SetAppHidden")));
-    let e = assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Enotsup);
+    let e =
+        assert_code(home.request("install.start", json!({"source": "file", "path": path})).await, ErrorCode::Enotsup);
     assert!(e.message.contains("not a reviewed Steam write"), "{e:?}");
     let dir = pkg("local-2", &mk("io.example.api.local", "1.0.0", json!({"contributes": route})));
     not_yet(home.request("install.start", json!({"source": "file", "path": dir})).await);
@@ -281,7 +285,8 @@ async fn an_update_that_adds_only_a_steam_write_needs_consent() {
     set(&mut home, "catalogUrl", json!("https://catalog.example")).await;
     let id = "io.example.api.writes";
     let add = |v: &str, writes: Value| {
-        let m = manifest(id, json!({"version": v, "api": "^1.2", "permissions": ["steam.shim"], "steamWrites": writes}));
+        let m =
+            manifest(id, json!({"version": v, "api": "^1.2", "permissions": ["steam.shim"], "steamWrites": writes}));
         h.store.add_catalog_package(&h.write_plugin(v, &m, "export {}", &[])).unwrap()
     };
     let first = add("1.0.0", json!([]));

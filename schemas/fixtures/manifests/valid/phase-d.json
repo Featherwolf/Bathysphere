@@ -23,7 +23,7 @@
   ],
   "steamWrites": [
     {
-      "method": "Apps.SetAppHidden",
+      "method": "Apps.SetAppResolutionOverride",
       "background": true
     }
   ],

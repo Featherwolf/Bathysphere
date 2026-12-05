@@ -45,7 +45,7 @@ async fn press(c: &mut Client, inst: &Value, tree: &Value, label: &str) {
 /// The requests of `kind` the shim got, once there are `n` (within 30 s).
 async fn shim_got(link: &FakeShimLink, n: usize, kind: fn(&ShimRequest) -> bool) -> Vec<ShimRequest> {
     for _ in 0..600 {
-        let got: Vec<ShimRequest> = link.requests().into_iter().filter(|r| kind(r)).collect();
+        let got: Vec<ShimRequest> = link.requests().into_iter().filter(&kind).collect();
         if got.len() >= n {
             return got;
         }
@@ -78,22 +78,38 @@ async fn a_decky_fork_registers_for_a_steam_callback_and_runs_a_reviewed_write_a
         .unwrap();
     let (inst, tree) = (r["inst"].clone(), r["tree"].clone());
     let is_register = |r: &ShimRequest| matches!(r, ShimRequest::Register { .. });
-    let ShimRequest::Register { handle, method, args } = shim_got(&link, 1, is_register).await.remove(0) else { unreachable!() };
+    let ShimRequest::Register { handle, method, args } = shim_got(&link, 1, is_register).await.remove(0) else {
+        unreachable!()
+    };
     assert_eq!((method.as_str(), args), ("GameSessions.RegisterForAppLifetimeNotifications", vec![]));
     let n = json!([{"unAppID": 570, "nInstanceID": 7, "bRunning": true}]);
-    h.ctx().svc().steam.steam_callback(ShimCallback { handles: vec![handle], args: serde_json::from_value(n).unwrap() }).await;
+    h.ctx()
+        .svc()
+        .steam
+        .steam_callback(ShimCallback { handles: vec![handle], args: serde_json::from_value(n).unwrap() })
+        .await;
     let mut pushes = Pushes::new();
-    let tree = if line(&tree, "app: ") == "app: 570 running" { tree } else { wait(&mut pushes, &mut home, "app: 570 running").await };
+    let tree = if line(&tree, "app: ") == "app: 570 running" {
+        tree
+    } else {
+        wait(&mut pushes, &mut home, "app: 570 running").await
+    };
 
     // A press runs the reviewed write; arguments its rules do not allow never reach the shim.
     press(&mut home, &inst, &tree, "Deck").await;
     let tree = wait(&mut pushes, &mut home, "resolution: 1280x800").await;
     let is_call = |r: &ShimRequest| matches!(r, ShimRequest::Call { .. });
     let calls = shim_got(&link, 1, is_call).await;
-    assert_eq!(calls, [ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(570), json!("1280x800")] }]);
+    assert_eq!(
+        calls,
+        [ShimRequest::Call {
+            method: "Apps.SetAppResolutionOverride".into(),
+            args: vec![json!(570), json!("1280x800")]
+        }]
+    );
     press(&mut home, &inst, &tree, "Bad").await;
     wait(&mut pushes, &mut home, "resolution: refused: EINVAL").await;
-    assert_eq!(link.requests().into_iter().filter(|r| is_call(r)).count(), 1);
+    assert_eq!(link.requests().into_iter().filter(is_call).count(), 1);
 
     // Closing the tab unregisters.
     home.request("surface.close", json!({"plugin": ID, "surface": "quickAccessTab", "id": "main", "inst": inst}))

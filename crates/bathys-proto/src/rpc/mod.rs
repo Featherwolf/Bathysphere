@@ -620,12 +620,10 @@ impl HostToRuntime {
                             {
                                 Some(o)
                             }
-                            _ => {
-                                return Err(
-                                    "`init` message: `utcOffsets` must be 1 to 32 `[from, min]` pairs, `from` rising, `min` from -720 to 840"
-                                        .into(),
-                                )
-                            }
+                            _ => return Err(
+                                "`init` message: `utcOffsets` must be 1 to 32 `[from, min]` pairs, `from` rising, `min` from -720 to 840"
+                                    .into(),
+                            ),
                         }
                     }
                 };

@@ -43,8 +43,11 @@ b.onInvoke(async (m, p) => {
 
 fn plugin(h: &Harness, id: &str, extra: Value) -> std::path::PathBuf {
     let commands = ["register", "unregister", "write"].map(|c| json!({"id": c, "title": c}));
-    let mut m = manifest(id, json!({"api": "^1.2", "permissions": ["steam.shim", "steam.apps.read"],
-        "contributes": {"commands": commands, "panels": [{"id": "main", "title": "Main"}]}}));
+    let mut m = manifest(
+        id,
+        json!({"api": "^1.2", "permissions": ["steam.shim", "steam.apps.read"],
+        "contributes": {"commands": commands, "panels": [{"id": "main", "title": "Main"}]}}),
+    );
     m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     h.write_plugin(id, &m, MAIN, &[])
 }
@@ -55,7 +58,12 @@ async fn lines(h: &Harness, id: &PluginId, prefix: &str, n: usize) -> Vec<String
     let mut got = Vec::new();
     for _ in 0..200 {
         let v = c.request("plugin.logs", json!({"id": id, "lines": 500})).await.unwrap();
-        got = v.as_array().unwrap().iter().filter_map(|e| e["msg"].as_str()?.strip_prefix(prefix).map(str::to_owned)).collect();
+        got = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["msg"].as_str()?.strip_prefix(prefix).map(str::to_owned))
+            .collect();
         if got.len() >= n {
             return got;
         }
@@ -69,11 +77,17 @@ async fn run(home: &mut harness::Client, id: &PluginId, command: &str) {
 }
 
 fn registered(link: &FakeShimLink) -> Vec<u64> {
-    link.requests().into_iter().filter_map(|r| if let ShimRequest::Register { handle, .. } = r { Some(handle) } else { None }).collect()
+    link.requests()
+        .into_iter()
+        .filter_map(|r| if let ShimRequest::Register { handle, .. } = r { Some(handle) } else { None })
+        .collect()
 }
 
 fn unregistered(link: &FakeShimLink) -> Vec<u64> {
-    link.requests().into_iter().filter_map(|r| if let ShimRequest::Unregister { handle } = r { Some(handle) } else { None }).collect()
+    link.requests()
+        .into_iter()
+        .filter_map(|r| if let ShimRequest::Unregister { handle } = r { Some(handle) } else { None })
+        .collect()
 }
 
 async fn host(link: Arc<FakeShimLink>) -> Harness {
@@ -101,7 +115,9 @@ async fn callbacks_reach_the_plugins_that_registered_within_their_rate_until_the
     // The shim sends a callback for the handles that share it: each plugin gets it with its own handle.
     let steam = h.ctx().svc().steam.clone();
     let args = json!([{"unAppID": 570, "nInstanceID": 1, "bRunning": true, "strToken": "x"}]);
-    steam.steam_callback(ShimCallback { handles: vec![ha, hb, 9999], args: serde_json::from_value(args).unwrap() }).await;
+    steam
+        .steam_callback(ShimCallback { handles: vec![ha, hb, 9999], args: serde_json::from_value(args).unwrap() })
+        .await;
     let got = lines(&h, &a, "CALLBACK ", 1).await;
     let want = json!({"method": "GameSessions.RegisterForAppLifetimeNotifications", "handle": ha,
                       "args": [{"unAppID": 570, "nInstanceID": 1, "bRunning": true}]});
@@ -151,12 +167,20 @@ async fn writes_run_only_as_steam_writes_allow_and_a_consent_before_1_2_covers_n
     run(&mut home, &p, "write").await;
     assert_eq!(lines(&h, &p, "STEP write ", 1).await, [r#"{"err":"EPERM"}"#]);
     // From its open panel, after a press.
-    let r = home.request("surface.open", json!({"plugin": p, "surface": "panel", "id": "main", "ctx": {}})).await.unwrap();
+    let r =
+        home.request("surface.open", json!({"plugin": p, "surface": "panel", "id": "main", "ctx": {}})).await.unwrap();
     let p2 = json!({"plugin": p, "surface": "panel", "id": "main", "inst": r["inst"], "handler": "h:1"});
     home.request("ui.event", p2).await.unwrap();
     assert_eq!(lines(&h, &p, "STEP write ", 2).await[1], r#"{"ok":null}"#);
-    let calls: Vec<ShimRequest> = link.requests().into_iter().filter(|r| matches!(r, ShimRequest::Call { .. })).collect();
-    assert_eq!(calls, [ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(570), json!("1280x800")] }]);
+    let calls: Vec<ShimRequest> =
+        link.requests().into_iter().filter(|r| matches!(r, ShimRequest::Call { .. })).collect();
+    assert_eq!(
+        calls,
+        [ShimRequest::Call {
+            method: "Apps.SetAppResolutionOverride".into(),
+            args: vec![json!(570), json!("1280x800")]
+        }]
+    );
     // A write declared for the background runs without either.
     let background = json!({"steamWrites": [{"method": "Apps.SetAppResolutionOverride", "background": true}]});
     let bg = h.install_dir(&plugin(&h, "io.example.write.bg", background)).await;

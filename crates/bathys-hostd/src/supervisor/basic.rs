@@ -138,7 +138,12 @@ impl Supervisor for BasicSupervisor {
         self.core.config.launcher.kernel()
     }
 
-    fn steam_callback(&self, plugin: &PluginId, run: crate::types::RunId, p: bathys_proto::rpc::SteamCallbackParams) -> bool {
+    fn steam_callback(
+        &self,
+        plugin: &PluginId,
+        run: crate::types::RunId,
+        p: bathys_proto::rpc::SteamCallbackParams,
+    ) -> bool {
         self.core.steam_callback(plugin, run, p)
     }
 

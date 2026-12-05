@@ -43,24 +43,27 @@ test("the plugin-callable methods are bathys-proto's export (schemas/gen/proto-t
   const perms = (l: { methods: Record<string, { permission: string }> }) => Object.fromEntries(Object.entries(l.methods).map(([k, v]) => [k, v.permission]));
   assert.deepEqual(PLUGIN_CALLABLE, perms(exported));
   assert.deepEqual(PLUGIN_CALLABLE, perms(compiled));
-  // v1.1 ships an empty list (D-PLUGIN-CALLABLE): every SteamClient read is a manual port.
-  assert.deepEqual(PLUGIN_CALLABLE, {});
   assert.equal(steamMapping("Apps.GetPlaytime").confidence, "none");
   assert.match(steamMapping("Apps.GetPlaytime").mapping, /not on the plugin-callable allowlist/);
-  // The runtime's default copy (used only for type checking) is the empty list too.
-  assert.deepEqual(sorted(CALLABLE), sorted(Object.keys(PLUGIN_CALLABLE)));
+  assert.match(steamMapping("Apps.SetAppResolutionOverride").mapping, /steamWrites/);
+  assert.equal(steamMapping("Downloads.RegisterForDownloadItems").confidence, "none", "a converted plugin gets no callbacks");
+  // The runtime's default copy (used only for type checking) holds the list's reads and writes.
+  const kinds = (JSON.parse(readFileSync(crate, "utf8")) as { methods: Record<string, { kind: string }> }).methods;
+  assert.deepEqual(sorted(CALLABLE), sorted(Object.keys(PLUGIN_CALLABLE).filter((k) => kinds[k]!.kind !== "register")));
 });
 
 test("loadPluginCallable reads a list and callableModule writes the plugin's src/decky/callable.ts from it", () => {
   const dir = workDir("callable");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "plugin-callable.json");
-  writeFileSync(file, JSON.stringify({ schema: "bathysphere.plugin-callable/1", methods: { "System.GetOSType": { permission: "system.info", reason: "r", since: "1.1" } }, stores: {} }));
+  const entry = (permission: string, kind: string) => ({ permission, reason: "r", since: "1.2", kind, plugins: ["p"] });
+  const methods = { "System.GetOSType": entry("system.info", "read"), "Apps.RegisterForGameActionStart": entry("steam.apps.read", "register") };
+  writeFileSync(file, JSON.stringify({ schema: "bathysphere.plugin-callable/1", methods, stores: {} }));
   const list = loadPluginCallable([join(dir, "missing.json"), file]);
-  assert.deepEqual(list.methods, { "System.GetOSType": { permission: "system.info" } });
+  assert.deepEqual(list.methods, { "System.GetOSType": { permission: "system.info", kind: "read" }, "Apps.RegisterForGameActionStart": { permission: "steam.apps.read", kind: "register" } });
   const mod = callableModule(list);
   assert.match(mod, /^\/\/ SPDX-License-Identifier: MIT\n/);
-  assert.match(mod, /new Set<string>\(\["System.GetOSType"\]\)/);
+  assert.match(mod, /new Set<string>\(\["System.GetOSType"\]\)/, "a registration is not called through steam.call");
   writeFileSync(file, "{}");
   assert.deepEqual(loadPluginCallable([file]), { schema: "bathysphere.plugin-callable/1", methods: {}, stores: {} }, "not a list: nothing is callable");
 });
