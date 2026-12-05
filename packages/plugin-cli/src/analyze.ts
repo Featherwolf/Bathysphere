@@ -4,7 +4,7 @@
  *
  * 1. the manifest: JSON syntax and duplicate keys, bathys-proto's validator (wasm, every §3.2
  *    rule) and `schemas/manifest.schema.json`;
- * 2. the package files (with a `backend`, also its `plugin.json`, `.py` files and `py_modules/`):
+ * 2. the package files (with a `backend`, also its `plugin.json`, `package.json`, `.py` files and `py_modules/`):
  *    names, symlinks, asset types and magic bytes, i18n tables, the 20 MiB asset limit, case
  *    clashes, and every package path the manifest names (`main`, icons, LUTs, `backend`) against
  *    the files the package will hold (bathys-proto's `check_package_paths`);

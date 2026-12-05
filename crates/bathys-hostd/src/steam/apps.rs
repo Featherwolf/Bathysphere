@@ -275,8 +275,16 @@ pub async fn details(steam: &Steam, appid: AppId, with_shortcut_fields: bool, ho
 
 /// The §5.2 app ctx.
 pub async fn app_ctx(steam: &Steam, appid: AppId, home: &HomeIds) -> RpcResult<AppCtx> {
-    let k = lookup(steam, appid, home).await?;
-    Ok(AppCtx { appid, name: k.name().to_owned(), is_shortcut: k.is_shortcut(), installed: k.installed() })
+    match lookup(steam, appid, home).await {
+        Ok(k) => {
+            Ok(AppCtx { appid, name: k.name().to_owned(), is_shortcut: k.is_shortcut(), installed: k.installed() })
+        }
+        // Steam shows the page and menu of every game in the library; one never installed here has no manifest.
+        Err(e) if e.code == ErrorCode::Enoent && !bathys_steam::shortcuts::is_shortcut_appid(appid.0) => {
+            Ok(AppCtx { appid, name: String::new(), is_shortcut: false, installed: false })
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// `steam.user.current`: `null` when nobody is logged in (or Steam is absent).

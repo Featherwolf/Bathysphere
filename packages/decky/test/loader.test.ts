@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The lifecycle of SPEC §5.6 through the invokes a host sends (§5.2): activate, render (the first tree
-// answers it, later commits are pushed), ui.event, the modal, routes, surface.closed, backend.event,
+// answers it, later commits are pushed), ui.event, the modal, routes, game-page sections, surface.closed, backend.event,
 // steam.callback, deactivate, errors React does not catch and trees the runtime refuses. The tests run in order and share
 // one plugin.
 import { host, timers, turn, valid } from "./helpers.js";
@@ -57,11 +57,14 @@ function Page() {
   return h(decky.PanelSection, { title: "Page" }, h(decky.Field, { label: "Tab open" }, `${decky.useQuickAccessVisible()}`), h(decky.Field, { label: "Params" }, params), h(decky.ButtonItem, { onClick: () => setBoom(true) }, "Break"), h(Log));
 }
 
+/** A game-page section: what a fork's game-page patch added, drawn from the section's ctx. */
+const Store = ({ appid, name }: { appid: number; name: string }) => h(decky.PanelSection, { title: `${name} (${appid})` });
+
 start((serverAPI) => {
   api = serverAPI;
   decky.routerHook.addRoute("/decky-test/page", Page);
   decky.addEventListener("progress", (...args: unknown[]) => got.push(args));
-  return { name: "Decky Test", content: h(Content), onDismount: () => void dismounted++ };
+  return { name: "Decky Test", content: h(Content), gamePageSections: { store: Store }, onDismount: () => void dismounted++ };
 });
 
 test("activate runs the definePlugin callback with a ServerAPI", async () => {
@@ -155,6 +158,14 @@ test("useParams gives a route the values of its path's :name segments; other par
   await turn();
   assert.equal(host.pushes.filter((x) => x.inst === page.inst).length, 0, "the new tree answers the render, it is not pushed as well");
   await invoke("surface.closed", page);
+});
+
+test("a game-page section draws the component of its id in definePlugin's gamePageSections, its ctx as props", async () => {
+  const section = { surface: "gamePageSection", id: "store", inst: 8 };
+  const tree = valid(await invoke("render", { ...section, ctx: { appid: 570, name: "Dota 2", isShortcut: false, installed: true } }));
+  assert.equal(tree.children[0].title, "Dota 2 (570)");
+  await invoke("surface.closed", section);
+  await assert.rejects(invoke("render", { surface: "gamePageSection", id: "notes", inst: 9, ctx: { appid: 570 } }), { code: "EINVAL" });
 });
 
 test("an error React does not catch fails the render with EPLUGIN, or drops the push and the host renders again", async () => {

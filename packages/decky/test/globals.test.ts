@@ -85,6 +85,15 @@ test("window.open: a web page opens through ui.openUrl, anything else (a steam:/
   ]);
 });
 
+test("navigator's language is the init locale; requestAnimationFrame is a timer that cancelAnimationFrame stops", async () => {
+  assert.deepEqual([g.navigator.language, g.navigator.languages], ["pt-BR", ["pt-BR"]]);
+  const seen: unknown[] = [];
+  g.requestAnimationFrame((t: unknown) => seen.push(typeof t));
+  g.cancelAnimationFrame(g.requestAnimationFrame(() => seen.push("cancelled")));
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual(seen, ["number"]);
+});
+
 test("Date keeps the device's time zone (init.utcOffsets): east, west, on the half hour and across a change", () => {
   const at = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T12:30Z, a Saturday
   const fields = (d: Date) => [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getTimezoneOffset()];

@@ -1133,7 +1133,10 @@ connection that has it open, and sends `surface.closed` only after the last conn
 away. `inst` is carried in `render`, `ui.event`, `surface.closed`, `tree`, `ui.refresh` and `ui.modal.open`, and
 in the §8.2 `surface.open` result, `surface.close`, `surface.tree`, `ui.event`, `ui.setting` and `link.open`.
 For `surface: "modal"` it is left out: the modal id names the instance.
-`ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus. For panels, quick access tabs,
+`ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus: Steam shows the page and menu of
+every game in the library, and one never installed on this device has no manifest, so a Steam appid hostd does not
+know there has `name` `""` and `installed` false (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
+quick access tabs,
 routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while Steam's route is still
 that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while Home has focus,
 the running game is the one that ran before Home, if it still runs. A route's ctx is `{appid?, params}` (Phase D):
@@ -1727,8 +1730,9 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 ### 5.6 Decky frontends (Phase D)
 
 A fork's frontend is its unchanged source built by `bathys-plugin build --decky` (and `pack --decky`) into the
-package's one `main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside
-its manifest and `py_modules/`, as they are, and warns of each other folder, which it leaves out; `pack --no-build`
+package's one `main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json` and `package.json`, from
+which backends read their version as from a Decky package (4 corpus plugins, EnhancedGV among them), the `.py` files
+beside its manifest and `py_modules/`, as they are, and warns of each other folder, which it leaves out; `pack --no-build`
 takes any file of such a package but a compiled one): esbuild, production React 18.3 with
 react-reconciler, `react` and `react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib`
 and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error`
@@ -1741,8 +1745,11 @@ strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; i
 minimal `Event`, `EventTarget` and `CustomEvent`, `localStorage` (each item the `storage` key of its name, holding its
 string; read before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
 `net.fetch`), `SteamClient`, `open` (an `http:` or `https:` URL through `Navigation.NavigateToExternalWeb`, anything
-else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), and `Intl`,
-`Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s members) throw `ENOTSUP`.
+else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
+`language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
+language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
+corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s members) throw
+`ENOTSUP`.
 
 - **Renderer**: a react-reconciler host config whose instances are plain records, Decky components being host types
   of their own name; every update renders in a microtask of the turn that caused it (no Scheduler timers). After
@@ -1750,8 +1757,12 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
   the tree is pushed (`__bathys.pushTree`); the first tree answers `render`. hostd validates every tree (§6.3), so
   the renderer skips the SDK's own §6 pass. A keyed element's host instance id is the §6 `key` of the first
   focusable node it draws (else its first node), unique in the tree and kept while React keeps the element; a
-  `video` always gets one. A ref holds an element whose DOM methods do nothing (the host owns focus and layout,
-  §6.6). `activate` runs the `definePlugin` callback (with a `ServerAPI` for decky-frontend-lib plugins); `render`
+  `video` always gets one. A ref holds an element shown in place (`isConnected`, an `offsetParent`, an empty box)
+  whose DOM methods do nothing, which holds no other element (`querySelector` finds none, `contains` is false) and,
+  as a video, has enough data (`readyState` 4), in a document with no element focused and the plugin's window as its
+  view: the host owns focus, layout and playback (§6.6), so a plugin's own visibility and stall checks see its
+  element shown and playing (EnhancedGV's gallery). `activate` runs the `definePlugin` callback (with a `ServerAPI`
+  for decky-frontend-lib plugins); `render`
   of a new instance mounts its `content`; `surface.closed` unmounts it; `deactivate` unmounts everything and calls
   `onDismount`. An error React does not catch, or a tree the runtime refuses (`pushTree` throws), fails that
   `render` with `EPLUGIN`, so the host draws its error card; after the first tree the push is dropped and
@@ -1767,7 +1778,8 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
     `row` (`flow-children` `horizontal`, `row` or `right`) or `column`; a `Focusable` with `onActivate`, `onClick`,
     `onOKButton`, `onSecondaryButton` or `onOptionsButton` around no focusable node → `card`;
   - `ButtonItem`, `DialogButton` (`Primary`, `Secondary`) → `button`, `label` and `description` as text beside
-    it; a click-like event;
+    it, or, around an image (a thumbnail, as in EnhancedGV's gallery strip), a `card` with what it holds; a
+    click-like event;
   - `ToggleField`, `Toggle`, `DialogCheckbox` → `toggle`; a boolean;
   - `SliderField` → `slider` (`notchLabels` → `notches`, the first 32; `showValue`/`editableValue` →
     `valueLabel`); a number;
@@ -1778,7 +1790,9 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
   - `Spinner`, `SteamSpinner` → `progress` with `value: null`; `ProgressBar*` → `progress`; `Marquee` → `text`
     with `wrap: false`;
   - text elements (`div`, `span`, `p`, `h1`–`h6`, `strong`, `br`, `li`) → one `text` per block, in pieces of at
-    most 4 KiB; `img` → `image` (§6.4);
+    most 4 KiB; `img` → `image` (§6.4); any element with `dangerouslySetInnerHTML` → `richText` with its HTML (its
+    first 256 KiB), which hostd sanitises (§6.4), and its readable stops make a `Focusable` around it no `card`
+    (9 corpus plugins, EnhancedGV's descriptions, reviews and news among them);
   - `showModal` (`ConfirmModal`, `ModalRoot`) → a second React root opened with `ui.modal.open`, which gives the
     element `closeModal` and returns `{Close, Update}`; a plugin has one modal (§5.3), so another `showModal`
     closes the first; when the host closes it (B, or its surface closing), its first `ModalRoot`'s or
@@ -1850,9 +1864,14 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
   - `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
   - `definePlugin`'s `content` is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
-  - `routerHook.addRoute(path, …)` → the route of the `contributes.routes` entry with that `path`;
-    `routerHook.addPatch("/library/app/:appid", …)` → the game-page section: the stand-in runs the patch on a
-    host-made skeleton of the page and draws what it added (§7.3; to be built and measured); a library
+  - `definePlugin`'s `gamePageSections` (named as the SDK's, §6) maps `contributes.gamePageSections` ids to
+    components, each drawn in its section with the section's ctx (`{appid, name, isShortcut, installed}`, §5.2) as
+    props: Steam's page in its sub-slot (§7.3) and the game's page on L1. This is where a fork's game-page content
+    goes, since what a `/library/app/:appid` patch, `afterPatch` or a global component would put into Steam's page
+    cannot run (rules 2 and 10): `routerHook.addPatch("/library/app/:appid", …)` is accepted and not run (decided
+    in D1 with EnhancedGV's fork, whose store panel moved there; a stand-in that runs such patches on a host-made
+    skeleton of the page, for forks that keep theirs, waits for the corpus measurement);
+  - `routerHook.addRoute(path, …)` → the route of the `contributes.routes` entry with that `path`; a library
     context-menu patch → a `contributes.libraryContextMenu` entry, which the porting report asks for;
   - `SteamClient` and the §7 stores → `steam.call` and `steam.store.get`, only for entries of the
     plugin-callable list (§7.2); any other name rejects with `EPERM`. `SteamClient.<Ns>.<Register…>(callback, …)`
@@ -2473,8 +2492,8 @@ decided separately (§7.2).
   element and a router history above it when a page opens, and within 3 s of the page's path the nav-node capture
   (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A failure goes back
   from the open page and pauses the point, which then ignores `route.open` and `sideMenus.close`; while paused,
-  and on L1, the page opens in Home (§8.3). The game-page
-  section also draws what a fork's `/library/app/:appid` patch adds (§5.6), in that plugin's sub-slot.
+  and on L1, the page opens in Home (§8.3). A fork's
+  game-page content is a section like any other plugin's, drawn in its sub-slot (`gamePageSections`, §5.6).
 - The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed and, while any
   `quickAccessTabs` contribution is enabled, adds one Bathysphere tab (Phase D; v1.1 added one tab per
   contribution), and restores the original on unmount. The tab's title, "Bathysphere", and its icon are the host's.
@@ -2675,7 +2694,7 @@ Result shapes:
   `doctor.status`: `state` `"running"|"waiting"|"done"|"error"`; `results` `[{id, status}]` (§10.1 statuses);
   `step` the human step being waited for `{id, say, options}` with `options` `[{value, label}]` (1–8 entries).
   `doctor.answer`: `answer` is one of that step's option values; `note` ≤ 1,000 chars.
-- `command.run`: without `ctx` hostd uses the focus ctx (§5.2); a given `ctx.appid` must be a known app; an
+- `command.run`: without `ctx` hostd uses the focus ctx (§5.2); a given `ctx.appid` must have an app ctx (§5.2); an
   unknown command → `ENOENT`. `menu.run` needs `ctx.appid` (else `EINVAL`) and gets the full app ctx.
 - `remote.pair.start`: `fingerprint` is the SHA-256 of the LAN certificate (§8.5) as colon-separated hex.
 - `plugin.logs`: `lines` default 200, at most 2,000; entries `ts` Unix ms, `level`, `msg`. `remote.*` times
@@ -3581,6 +3600,12 @@ through `SteamUIStore.CloseSideMenus` and the `route.sideMenus` lookup, and shim
 Access tab that lists the plugins' panels in place of a tab per contribution (§7.3); both anchor packs are now
 version 4, and the Vite pack is verified on the public beta of 2026-12-03 (CLSTAMP 11299077) as well (SteamTracking
 holds no webpack build newer than the webpack pack's verified one).
+From step D1, measured on EnhancedGV's fork under hostd with the real network: a fork's game-page content is a
+component of `definePlugin`'s `gamePageSections`, drawn in its section with the section's ctx (§5.6, §7.3); a game
+never installed on the device has an app ctx without a name (§5.2, §8.2); the stand-ins' globals gain `navigator`'s
+languages and `requestAnimationFrame`, a ref's element reads as shown, empty and, as a video, playing, HTML set with
+`dangerouslySetInnerHTML` is `richText`, and a button around an image is a `card` (§5.6); and `build` copies a
+backend's `package.json` (§5.6).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
