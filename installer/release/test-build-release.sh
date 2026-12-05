@@ -47,6 +47,9 @@ git clone -q --no-hardlinks "$REPO" "$CLONE"
 cp -a "$REPO/installer" "$CLONE/"
 rm -rf "$CLONE/installer/release"
 cp -a "$UNDER_TEST" "$CLONE/installer/release"
+# The clone has an installer-only change also when everything is committed, so its builds are
+# test builds (-dirty) that --skip-build may repack, and section 5 commits that change.
+echo "<!-- changed by test-build-release.sh -->" >>"$CLONE/installer/README.md"
 REL="$CLONE/installer/release"
 TGT="$WORK/tgt"
 LOGS="$WORK/cargo-calls"
