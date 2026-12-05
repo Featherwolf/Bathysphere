@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | prefix | `$BATHYS_PREFIX`, else `~/.local/lib/bathysphere` | same (falls back to `<dir>/prefix` without `HOME`) |
 //! | runtime module | `$BATHYS_RUNTIME_WASM`, else `$prefix/share/bathysphere/runtime.wasm` | same |
-//! | Python interpreter | `$BATHYS_PYTHON`, else `$prefix/share/bathysphere/python/bin/python3` | same |
+//! | Python interpreter | `$BATHYS_PYTHON`, else `$prefix/share/bathysphere/python/bin/python3.14` | same |
 //! | data | `$XDG_DATA_HOME/bathysphere` (default `~/.local/share/bathysphere`) | `<dir>/data` |
 //! | state | `$XDG_STATE_HOME/bathysphere` (default `~/.local/state/bathysphere`) | `<dir>/state` |
 //! | runtime dir | `$XDG_RUNTIME_DIR/bathysphere` (fallback `/run/user/<uid>/bathysphere`) | `<dir>/run` |
@@ -33,7 +33,8 @@ pub const ENV_RUNTIME_WASM: &str = "BATHYS_RUNTIME_WASM";
 /// Python interpreter override (tests and development, §5.5).
 pub const ENV_PYTHON: &str = "BATHYS_PYTHON";
 /// The pinned interpreter below the prefix (§2, §5.5).
-const PYTHON: &str = "share/bathysphere/python/bin/python3";
+/// Named `python3.N`: the sandbox finds the stdlib by that name (§5.1).
+const PYTHON: &str = "share/bathysphere/python/bin/python3.14";
 
 /// Loopback HTTP + WebSocket port for the web UI and the shim.
 pub const TCP_PORT: u16 = 33771;
@@ -531,8 +532,8 @@ mod tests {
     fn python_override() {
         let base = [("HOME", "/home/deck"), ("XDG_RUNTIME_DIR", "/r")];
         let p = Paths::from_vars(vars(&base)).unwrap();
-        assert_eq!(p.python, Path::new("/home/deck/.local/lib/bathysphere/share/bathysphere/python/bin/python3"));
-        assert_eq!(Paths::under(Path::new("/t")).python, Path::new("/t/prefix/share/bathysphere/python/bin/python3"));
+        assert_eq!(p.python, Path::new("/home/deck/.local/lib/bathysphere/share/bathysphere/python/bin/python3.14"));
+        assert_eq!(Paths::under(Path::new("/t")).python, Path::new("/t/prefix/share/bathysphere/python/bin/python3.14"));
         let p = Paths::from_vars(vars(&[base[0], base[1], ("BATHYS_PYTHON", "/usr/bin/python3.12")])).unwrap();
         assert_eq!(p.python, Path::new("/usr/bin/python3.12"));
         assert!(matches!(

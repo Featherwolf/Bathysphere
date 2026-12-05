@@ -312,11 +312,12 @@ pub fn command_line(l: &Layout, token_fd: Option<RawFd>) -> Vec<OsString> {
     v
 }
 
-/// The interpreter: its canonical path, its stdlib, its loader and the library closure of it and
-/// of the stdlib's extension modules.
+/// The interpreter: its canonical path, its stdlib (`lib/python3.N` and the release's zip
+/// `lib/python3N.zip`, §5.5, whichever exist), its loader and the library closure of it and of the
+/// stdlib's extension modules.
 struct Interpreter {
     path: PathBuf,
-    stdlib: PathBuf,
+    stdlib: Vec<PathBuf>,
     loader: Option<PathBuf>,
     libs: BTreeSet<PathBuf>,
 }
@@ -324,23 +325,24 @@ struct Interpreter {
 fn interpreter(python: &Path) -> Result<Interpreter, String> {
     let path = python.canonicalize().map_err(|e| format!("{}: {e}", python.display()))?;
     let version = path.file_name().and_then(OsStr::to_str).and_then(|n| n.strip_prefix("python3."));
-    let stdlib = match (version, path.parent().and_then(Path::parent)) {
+    let (dir, zip) = match (version, path.parent().and_then(Path::parent)) {
         (Some(v), Some(prefix)) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
-            prefix.join("lib").join(format!("python3.{v}"))
+            (prefix.join(format!("lib/python3.{v}")), prefix.join(format!("lib/python3{v}.zip")))
         }
         _ => return Err(format!("{} is not a python3.N binary", path.display())),
     };
-    if !stdlib.join("os.py").is_file() {
-        return Err(format!("{} has no stdlib at {}", path.display(), stdlib.display()));
+    if !dir.join("os.py").is_file() && !zip.is_file() {
+        return Err(format!("{} has no stdlib at {} or {}", path.display(), dir.display(), zip.display()));
     }
     let loader = crate::elf::file_interpreter(&path)?;
     let mut libs: BTreeSet<PathBuf> = crate::elf::needed_binds(&path)?.into_iter().collect();
     // Extension modules whose libraries cannot all be found would not import anyway.
-    if let (Some(loader), Ok(dir)) = (&loader, std::fs::read_dir(stdlib.join("lib-dynload"))) {
-        for m in dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "so")) {
+    if let (Some(loader), Ok(d)) = (&loader, std::fs::read_dir(dir.join("lib-dynload"))) {
+        for m in d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "so")) {
             libs.extend(crate::elf::list(loader, &m).unwrap_or_default());
         }
     }
+    let stdlib = [dir, zip].into_iter().filter(|p| p.exists()).collect();
     Ok(Interpreter { path, stdlib, loader, libs })
 }
 
@@ -601,7 +603,9 @@ fn plan(s: &BackendSpec, opts: &SpawnOptions, bwrap: &Path) -> Result<(Layout, V
         l.ro(lib, lib);
     }
     l.ro(&py.path, &py.path);
-    l.ro(&py.stdlib, &py.stdlib);
+    for s in &py.stdlib {
+        l.ro(s, s);
+    }
     l.exec.push(py.path.clone());
     l.ro(&s.package, &s.plugin_dir_inside());
     for (host, inside) in s.decky_dirs() {
@@ -1003,6 +1007,16 @@ mod tests {
         std::fs::create_dir_all(d.path().join("lib/python3.12")).unwrap();
         std::fs::write(d.path().join("lib/python3.12/os.py"), "").unwrap();
         assert!(err("bin/python3").contains("not an ELF file"), "past both checks: {}", err("bin/python3"));
+        // The release's layout (§5.5): the stdlib in a zip, beside lib/python3.N/lib-dynload; both are bound.
+        std::fs::remove_file(d.path().join("lib/python3.12/os.py")).unwrap();
+        std::fs::create_dir(d.path().join("lib/python3.12/lib-dynload")).unwrap();
+        std::fs::write(d.path().join("lib/python312.zip"), "").unwrap();
+        std::fs::copy("/usr/bin/true", d.path().join("bin/python3.12")).unwrap();
+        let lib = d.path().canonicalize().unwrap().join("lib");
+        assert_eq!(
+            interpreter(&d.path().join("bin/python3")).unwrap().stdlib,
+            [lib.join("python3.12"), lib.join("python312.zip")]
+        );
     }
 
     #[test]

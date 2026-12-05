@@ -17,7 +17,9 @@
 #
 # Test hooks (inert unless set; only installer/test/ sets them):
 #   BATHYS_INSTALLER_TEST_KILL_AT=<n>    the script kills itself with SIGKILL at its n-th step
-#   BATHYS_INSTALLER_TEST_SYSROOT=<dir>  read /proc/sys, /sys and /etc below <dir>
+#   BATHYS_INSTALLER_TEST_SYSROOT=<dir>  read /proc/sys, /sys and /etc below <dir>; the root
+#                                        helper's scripts read and write /etc, /var/lib and /run
+#                                        below it
 
 BS_UNIT_NAME=bathysphere-hostd.service
 BS_FLAG_NAME=.cef-enable-remote-debugging
@@ -321,10 +323,14 @@ bs_env() {
 # ---------------------------------------------------------------------------------------------
 
 bs_sysd() {
+	bs_systemctl --user "$@"
+}
+
+bs_systemctl() {
 	if [ -n "$BS_TIMEOUT" ]; then
-		timeout 60 systemctl --user "$@"
+		timeout 60 systemctl "$@"
 	else
-		systemctl --user "$@"
+		systemctl "$@"
 	fi
 }
 
@@ -910,5 +916,93 @@ bs_reports_fp() {
 		} 2>&1 | cksum
 	else
 		echo none
+	fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# The root helper (SPEC §2, §12): install-helper.sh and uninstall-helper.sh, which run as root,
+# write only these paths; uninstall.sh only looks at them.
+# ---------------------------------------------------------------------------------------------
+
+BS_H_SOCKET_NAME=bathysphere-helper.socket
+BS_H_SERVICE_NAME=bathysphere-helper.service
+
+bs_h_paths() {
+	BS_H_DIR="$BS_SYSROOT/var/lib/bathysphere-helper"
+	BS_H_BIN="$BS_H_DIR/bathys-helper"
+	BS_H_SOCKET="$BS_SYSROOT/etc/systemd/system/$BS_H_SOCKET_NAME"
+	BS_H_SERVICE="$BS_SYSROOT/etc/systemd/system/$BS_H_SERVICE_NAME"
+	BS_H_LINK="$BS_SYSROOT/etc/systemd/system/sockets.target.wants/$BS_H_SOCKET_NAME"
+	BS_H_PAM="$BS_SYSROOT/etc/pam.d/bathysphere-helper"
+	BS_H_SOCK="$BS_SYSROOT/run/bathysphere-helper.sock"
+}
+
+# Is anything of the helper's there?
+bs_h_installed() {
+	bs_h_paths
+	for bs_hp in "$BS_H_DIR" "$BS_H_SOCKET" "$BS_H_SERVICE" "$BS_H_PAM"; do
+		bs_there "$bs_hp" && return 0
+	done
+	return 1
+}
+
+# Only root runs the helper's scripts ($1 is the script's name).
+bs_h_root() {
+	[ "$(id -u 2>/dev/null)" = 0 ] || bs_die 1 "Run it as root: sudo bash $1"
+}
+
+# What is at $1, never following a symbolic link (in BS_HK): "none"; find's letter for its type
+# (f, d, l, s...) when root owns it; "other" when someone else does.
+bs_h_kind() {
+	BS_HK=none
+	bs_there "$1" || return 0
+	BS_HK=$(find "$1" -prune -user 0 -printf %y 2>/dev/null)
+	[ -n "$BS_HK" ] || BS_HK=other
+}
+
+# Is every folder from / down to $1 a real folder (not a symbolic link) that root owns and that
+# group and others cannot write to? The scripts write only in such folders.
+bs_h_safe() {
+	bs_hd=$BS_SYSROOT
+	bs_hr=${1#/}
+	while :; do
+		[ -n "$(find "${bs_hd:-/}" -prune -user 0 -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)" ] || return 1
+		[ -n "$bs_hr" ] || return 0
+		bs_hd="$bs_hd/${bs_hr%%/*}"
+		case $bs_hr in */*) bs_hr=${bs_hr#*/} ;; *) bs_hr= ;; esac
+	done
+}
+
+# Stop and disable the helper, then remove its socket unit, service unit, PAM file and program
+# and their .bathys-new copies: only regular files root owns, and the program only in a real
+# folder of root's. Anything else at those paths is left and added to BS_H_LEFT.
+bs_h_remove() {
+	bs_step
+	bs_systemctl disable --now "$BS_H_SOCKET_NAME" >/dev/null 2>&1
+	bs_step
+	bs_systemctl stop "$BS_H_SERVICE_NAME" >/dev/null 2>&1
+	bs_h_kind "$BS_H_DIR"
+	bs_hb=
+	[ "$BS_HK" != d ] || bs_hb=$BS_H_BIN
+	for bs_hp in "$BS_H_SOCKET" "$BS_H_SERVICE" "$BS_H_PAM" "$bs_hb"; do
+		[ -n "$bs_hp" ] || continue
+		bs_tmpname "$bs_hp"
+		for bs_hq in "$bs_hp" "$BS_TN"; do
+			bs_h_kind "$bs_hq"
+			case $BS_HK in
+			none) ;;
+			f)
+				bs_step
+				rm -f -- "$bs_hq" || BS_H_LEFT="$BS_H_LEFT  ${bs_hq#"$BS_SYSROOT"}$NL"
+				;;
+			*) BS_H_LEFT="$BS_H_LEFT  ${bs_hq#"$BS_SYSROOT"}$NL" ;;
+			esac
+		done
+	done
+	bs_step
+	bs_systemctl daemon-reload >/dev/null 2>&1
+	bs_systemctl reset-failed "$BS_H_SOCKET_NAME" "$BS_H_SERVICE_NAME" >/dev/null 2>&1
+	if bs_there "$BS_H_LINK"; then
+		BS_H_LEFT="$BS_H_LEFT  ${BS_H_LINK#"$BS_SYSROOT"}$NL"
 	fi
 }

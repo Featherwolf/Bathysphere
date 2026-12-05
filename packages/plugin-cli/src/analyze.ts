@@ -63,7 +63,7 @@ function manifestMain(text: string): string {
 }
 
 /** Does the manifest name a `backend` (a Decky fork's Python backend, SPEC §3.2)? */
-function hasBackend(text: string): boolean {
+export function hasBackend(text: string): boolean {
   try {
     return typeof (JSON.parse(text) as { backend?: unknown }).backend === "string";
   } catch {

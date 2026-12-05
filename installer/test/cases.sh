@@ -14,7 +14,8 @@ kill_uninstall kill_bare manifest_forms corrupt hostile keep_data dry_run steam_
 steam_at_install systemd_down manager_env home_checks platform xdg_custom usage decky artwork
 installed_copy flags warnings accounts backup_kept linked_config symlink_targets shell_options
 runtime_dir cli_interrupted reports_link newline_entry novdf steam_elsewhere type_change cdpath
-verify_leftovers slow_hostd kill_backup home_present backup_recorded source_note every_root"
+verify_leftovers slow_hostd kill_backup home_present backup_recorded source_note every_root helper
+helper_user helper_planted helper_kill helper_fail helper_selinux"
 
 TL='~'
 
@@ -37,9 +38,13 @@ c_fresh() {
 	for f in bin/bathys bin/bathys-hostd bin/bathys-sandbox bin/bathys-overlay; do
 		t_mode "$T_PREFIX/$f" 755
 	done
+	t_gone "$T_PREFIX/bin/bathys-helper"
 	t_mode "$T_PREFIX/share/bathysphere/runtime.wasm" 644
 	t_mode "$T_PREFIX/share/bathysphere/web/assets/app 1.js" 644
 	t_there "$T_PREFIX/share/bathysphere/l3"
+	t_mode "$T_PREFIX/share/bathysphere/python/bin/python3.14" 755
+	t_mode "$T_PREFIX/share/bathysphere/python/lib/python314.zip" 644
+	MF has "$T_MANIFEST" "$T_PREFIX/share/bathysphere/python/lib/python3.14/lib-dynload" || t_fail "the empty lib-dynload is not recorded"
 	t_mode "$T_UNINST" 755
 	t_there "$T_PREFIX/share/bathysphere/installer/lib/manifest.awk"
 	t_check_unit "$T_UNIT"
@@ -142,6 +147,10 @@ c_upgrade() {
 	t_gone "$T_PREFIX/share/bathysphere/web/old"
 	t_there "$T_PREFIX/share/bathysphere/web/assets/app 2.js"
 	grep -q 'l3 v2' "$T_PREFIX/share/bathysphere/shim/shim-l3.js" || t_fail "shim-l3.js was not replaced"
+	# A new Python version replaces the old one, its empty folder too.
+	t_gone "$T_PREFIX/share/bathysphere/python/lib/python3.14"
+	t_gone "$T_PREFIX/share/bathysphere/python/bin/python3.14"
+	t_mode "$T_PREFIX/share/bathysphere/python/bin/python3.15" 755
 	grep -q 0.2.0 "$T_PREFIX/share/bathysphere/installer/VERSION" || t_fail "the installed uninstall copy is old"
 	for p in "$T_PREFIX/share/bathysphere/web/assets/app 1.js" "$T_PREFIX/share/bathysphere/web/old" "$T_PREFIX/share/bathysphere/web/old/gone.css"; do
 		if MF has "$T_MANIFEST" "$p"; then
@@ -1747,4 +1756,322 @@ c_every_root() {
 	cmp -s "$W/native.before" "$W/native.after" || t_fail "native Steam's folder changed"
 	t_run "$REL1/bathys-verify-clean"
 	t_rc 0 "verify-clean"
+}
+
+# The root helper's scripts run as root in a user namespace (W_ROOT) and write below the world's
+# root SR: the files, their text and modes, what systemd is asked, a second run that changes
+# nothing, an update that keeps the approvals, uninstall.sh's note, and an uninstall that leaves
+# the root as it was.
+c_helper() {
+	t_new_world
+	t_sysroot
+	t_snap before
+	W_ROOT=1
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper"
+	t_out "Installed the root helper."
+	t_mode "$T_HDIR" 700
+	t_mode "$T_HBIN" 700
+	cmp -s "$REL1/bin/bathys-helper" "$T_HBIN" || t_fail "the helper is not the release's"
+	t_check_helper
+	[ -L "$T_HLINK" ] || t_fail "the socket is not enabled"
+	[ -S "$T_HSOCK" ] || t_fail "the socket does not listen"
+	t_mode "$T_HSOCK" 666
+	for t_p in "$T_HBIN" "$T_HSERVICE" "$T_HSOCKET" "$T_HPAM"; do
+		t_gone "${t_p%/*}/.${t_p##*/}.bathys-new"
+	done
+	grep -v '^--user' "$S/calls" >"$W/syscalls"
+	printf '%s\n' show-environment daemon-reload 'stop bathysphere-helper.service' 'enable bathysphere-helper.socket' \
+		'restart bathysphere-helper.socket' >"$W/syscalls.expected"
+	cmp -s "$W/syscalls.expected" "$W/syscalls" || t_fail "systemd was asked: $(paste -sd ',' "$W/syscalls")"
+	t_snap first
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper again"
+	t_out "Updated the root helper."
+	t_snap second
+	t_same first second "a second install"
+	printf '{"1000":{}}' >"$T_HDIR/approvals.json"
+	printf '{"at":1}\n' >"$T_HDIR/runs.log"
+	chmod 600 "$T_HDIR/approvals.json" "$T_HDIR/runs.log"
+	t_run "$REL2/install-helper.sh"
+	t_rc 0 "update the helper"
+	cmp -s "$REL2/bin/bathys-helper" "$T_HBIN" || t_fail "the update did not replace the helper"
+	grep -q -x '{"1000":{}}' "$T_HDIR/approvals.json" || t_fail "the update lost the approvals"
+	t_there "$T_HDIR/runs.log"
+	W_ROOT=
+	t_run "$REL1/uninstall.sh"
+	t_out "The root helper is still installed."
+	t_out "sudo bash uninstall-helper.sh"
+	W_ROOT=1
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper"
+	t_out "The root helper is removed, with its approvals and its log."
+	t_snap after
+	t_same before after "install, update and uninstall of the helper"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper again"
+	t_out "The root helper is not installed."
+	W_ROOT=
+	t_run "$REL1/uninstall.sh"
+	t_no_out "root helper"
+}
+
+# Not as root: both scripts refuse and change nothing; usage works without root.
+c_helper_user() {
+	t_new_world
+	t_sysroot
+	t_snap before
+	for t_s in install-helper.sh uninstall-helper.sh; do
+		t_run "$REL1/$t_s"
+		t_rc 1 "$t_s as a user"
+		t_out "Run it as root: sudo bash $t_s"
+		t_run "$REL1/$t_s" --bogus
+		t_rc 2 "$t_s --bogus"
+		t_out "Usage: sudo bash $t_s"
+		t_run "$REL1/$t_s" --help
+		t_rc 0 "$t_s --help"
+	done
+	W_ROOT=1
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper"
+	W_ROOT=
+	t_snap installed
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 1 "uninstall-helper.sh as a user"
+	t_snap after
+	t_same installed after "uninstall-helper.sh as a user"
+	W_ROOT=1
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper"
+	t_snap end
+	t_same before end "the helper's scripts as a user"
+}
+
+# Something planted at a path the scripts write: install-helper.sh changes nothing, never
+# follows a link (also not a link at a .bathys-new name, which it replaces), and
+# uninstall-helper.sh leaves what is not root's file and says so.
+c_helper_planted() {
+	t_new_world
+	t_sysroot
+	W_ROOT=1
+	for t_p in "$T_HDIR" "$T_HBIN" "$T_HSERVICE" "$T_HSOCKET" "$T_HPAM"; do
+		for t_what in link folder file; do
+			[ "$t_p:$t_what" != "$T_HDIR:folder" ] || continue
+			# A file root does not own (a hard link to it): only when run.sh runs as root.
+			if [ "$t_what" = file ] && { [ ! -f "$T/notmine/file" ] || [ "$t_p" = "$T_HDIR" ]; }; then
+				continue
+			fi
+			[ "$t_p" != "$T_HBIN" ] || mkdir -m 700 "$T_HDIR"
+			case $t_what in
+			link) ln -s "$O/victim" "$t_p" ;;
+			folder) mkdir "$t_p" ;;
+			*) ln "$T/notmine/file" "$t_p" ;;
+			esac
+			t_snap before
+			t_run "$REL1/install-helper.sh"
+			t_rc 1 "install-helper.sh with a $t_what at $t_p"
+			t_out "Nothing was changed."
+			t_snap after
+			t_same before after "install-helper.sh with a $t_what at $t_p"
+			rm -rf "$t_p" "$T_HDIR"
+		done
+	done
+	printf 'data\n' >"$T_HDIR"
+	t_run "$REL1/install-helper.sh"
+	t_rc 1 "install-helper.sh with a file at the helper's folder"
+	rm -f "$T_HDIR"
+	t_snap before
+	mkdir -m 700 "$T_HDIR"
+	for t_p in "$T_HBIN" "$T_HSERVICE" "$T_HSOCKET" "$T_HPAM"; do
+		ln -s "$O/victim" "${t_p%/*}/.${t_p##*/}.bathys-new"
+	done
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install-helper.sh with links at the .bathys-new names"
+	t_check_helper
+	grep -q -x victim "$O/victim" || t_fail "the victim file was written to"
+	rm "$T_HPAM"
+	ln -s "$O/victim" "$T_HPAM"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 1 "uninstall-helper.sh with a link at the PAM file"
+	t_out "/etc/pam.d/bathysphere-helper"
+	t_gone "$T_HDIR"
+	t_gone "$T_HSOCKET"
+	t_gone "$T_HSOCK"
+	grep -q -x victim "$O/victim" || t_fail "the victim file was changed"
+	rm "$T_HPAM"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall-helper.sh once the link is gone"
+	t_snap after
+	t_same before after "planted links at the .bathys-new names"
+	if [ -f "$T/notmine/file" ]; then
+		t_run "$REL1/install-helper.sh"
+		t_rc 0 "install the helper"
+		rm "$T_HSERVICE"
+		ln "$T/notmine/file" "$T_HSERVICE"
+		t_run "$REL1/uninstall-helper.sh"
+		t_rc 1 "uninstall-helper.sh with a file root does not own"
+		t_out "/etc/systemd/system/bathysphere-helper.service"
+		grep -q -x 'not root' "$T/notmine/file" || t_fail "the file of another owner was changed"
+		rm "$T_HSERVICE"
+		t_run "$REL1/uninstall-helper.sh"
+		t_rc 0 "uninstall the helper"
+	fi
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper"
+	mv "$T_HDIR" "$O/helper"
+	ln -s "$O/helper" "$T_HDIR"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 1 "uninstall-helper.sh with a link at the helper's folder"
+	t_out "/var/lib/bathysphere-helper"
+	t_there "$O/helper/bathys-helper"
+	rm -r "$T_HDIR" "$O/helper"
+	# A folder on the way that is a link, or that others can write to.
+	t_snap before
+	mv "$SR/etc/pam.d" "$O/pam.d"
+	ln -s "$O/pam.d" "$SR/etc/pam.d"
+	t_run "$REL1/install-helper.sh"
+	t_rc 1 "install-helper.sh with /etc/pam.d a link"
+	t_out "/etc/pam.d is not a folder only root can change"
+	[ -z "$(ls -A "$O/pam.d")" ] || t_fail "something was written through the linked /etc/pam.d"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 1 "uninstall-helper.sh with /etc/pam.d a link"
+	rm "$SR/etc/pam.d"
+	mv "$O/pam.d" "$SR/etc/pam.d"
+	chmod 775 "$SR/var/lib"
+	t_run "$REL1/install-helper.sh"
+	t_rc 1 "install-helper.sh with /var/lib writable by its group"
+	t_out "/var/lib is not a folder only root can change"
+	chmod 755 "$SR/var/lib"
+	t_snap after
+	t_same before after "unsafe folders on the way"
+}
+
+# install-helper.sh killed at each step, then run again or not, then uninstall-helper.sh; and
+# uninstall-helper.sh killed at each step, then run again: the root ends as it was.
+c_helper_kill() {
+	t_new_world
+	t_sysroot
+	t_snap before
+	W_ROOT=1
+	t_k=1
+	while [ "$t_k" -lt 100 ]; do
+		W_KILL=$t_k
+		t_run "$REL1/install-helper.sh"
+		W_KILL=
+		[ "$RC" != 0 ] || break
+		if [ "$RC" != 137 ]; then
+			t_fail "install-helper.sh killed at step $t_k: exit $RC"
+			t_show
+			break
+		fi
+		if [ $((t_k % 2)) = 0 ]; then
+			t_run "$REL1/install-helper.sh"
+			t_rc 0 "install-helper.sh after a kill at step $t_k"
+			t_check_helper
+		fi
+		t_run "$REL1/uninstall-helper.sh"
+		t_rc 0 "uninstall-helper.sh after a kill at step $t_k"
+		t_snap "k$t_k"
+		t_same before "k$t_k" "install-helper.sh killed at step $t_k"
+		t_k=$((t_k + 1))
+	done
+	[ "$t_k" -gt 10 ] || t_fail "only $t_k install-helper.sh steps"
+	t_say "      (install-helper.sh has $((t_k - 1)) steps)"
+	t_k=1
+	while [ "$t_k" -lt 100 ]; do
+		t_run "$REL1/install-helper.sh"
+		t_rc 0 "install the helper"
+		W_KILL=$t_k
+		t_run "$REL1/uninstall-helper.sh"
+		W_KILL=
+		t_done=0
+		if [ "$RC" = 0 ]; then
+			t_done=1
+		elif [ "$RC" != 137 ]; then
+			t_fail "uninstall-helper.sh killed at step $t_k: exit $RC"
+			t_show
+			break
+		fi
+		t_run "$REL1/uninstall-helper.sh"
+		t_rc 0 "uninstall-helper.sh after a kill at step $t_k"
+		t_snap "u$t_k"
+		t_same before "u$t_k" "uninstall-helper.sh killed at step $t_k"
+		[ "$t_done" = 0 ] || break
+		t_k=$((t_k + 1))
+	done
+	t_say "      (uninstall-helper.sh has $((t_k - 1)) steps)"
+}
+
+# A failure fails closed: systemd not answering or a damaged program changes nothing; a systemd
+# step that fails after the files are in place removes them again, keeping the approvals.
+c_helper_fail() {
+	t_new_world
+	t_sysroot
+	t_snap before
+	W_ROOT=1
+	for t_c in daemon-reload stop enable restart; do
+		: >"$S/fail-$t_c"
+		t_run "$REL1/install-helper.sh"
+		t_rc 1 "install-helper.sh when systemctl $t_c fails"
+		t_out "The helper's files were removed again"
+		rm -f "$S/fail-$t_c"
+		t_snap "f$t_c"
+		t_same before "f$t_c" "install-helper.sh when systemctl $t_c fails"
+	done
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper"
+	printf '{}' >"$T_HDIR/approvals.json"
+	chmod 600 "$T_HDIR/approvals.json"
+	: >"$S/fail-restart"
+	t_run "$REL2/install-helper.sh"
+	t_rc 1 "an update when systemctl restart fails"
+	rm -f "$S/fail-restart"
+	t_gone "$T_HBIN"
+	t_gone "$T_HSOCKET"
+	t_gone "$T_HLINK"
+	t_there "$T_HDIR/approvals.json"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper"
+	: >"$S/fail-restart"
+	: >"$S/fail-disable"
+	t_run "$REL1/install-helper.sh"
+	t_rc 1 "install-helper.sh when systemctl restart and disable fail"
+	t_out "but these are left"
+	t_out "/etc/systemd/system/sockets.target.wants/bathysphere-helper.socket"
+	rm -f "$S/fail-restart" "$S/fail-disable"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper"
+	: >"$S/down"
+	t_run "$REL1/install-helper.sh"
+	t_rc 1 "install-helper.sh while systemd does not answer"
+	t_out "systemd does not answer"
+	rm -f "$S/down"
+	t_copy_release "$REL1" "$W/rel"
+	printf 'changed\n' >>"$W/rel/bin/bathys-helper"
+	t_run "$W/rel/install-helper.sh"
+	t_rc 1 "install-helper.sh with a changed program"
+	t_out "does not match PAYLOAD.sha256"
+	t_snap after
+	t_same before after "failed installs"
+}
+
+# With SELinux, the program gets the label of programs (bin_t) before it is renamed into place.
+c_helper_selinux() {
+	t_new_world
+	t_sysroot
+	mkdir -p "$W/bin" "$SR/sys/fs/selinux"
+	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/chcon.log"\n' "$W" >"$W/bin/chcon"
+	chmod 755 "$W/bin/chcon"
+	W_PATH="$W/bin:$T_FAKEPATH"
+	W_ROOT=1
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper without SELinux"
+	t_gone "$W/chcon.log"
+	: >"$SR/sys/fs/selinux/enforce"
+	t_run "$REL1/install-helper.sh"
+	t_rc 0 "install the helper with SELinux"
+	[ "$(cat "$W/chcon.log" 2>/dev/null)" = "-t bin_t -- $T_HDIR/.bathys-helper.bathys-new" ] ||
+		t_fail "chcon was not run on the new program: $(cat "$W/chcon.log" 2>/dev/null)"
+	t_run "$REL1/uninstall-helper.sh"
+	t_rc 0 "uninstall the helper"
 }

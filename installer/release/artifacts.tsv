@@ -8,6 +8,7 @@
 # Columns (tab or spaces): shipped path, cargo package, binary name, target, cargo profile.
 # The target "gnu" means x86_64-unknown-linux-gnu at the glibc ceiling (cargo-zigbuild) or the host
 # glibc (plain cargo, gated by check-release.sh). Other targets are passed to cargo as they are.
+# bathys-helper (the root helper, SPEC §12) is installed apart, by install-helper.sh.
 #
 # media.wasm uses --release (opt-level 3), as crates/bathys-media/README.md says: about 25 % faster
 # per image than release-wasm, and the 2 s budget is per image. runtime.wasm uses release-wasm, as
@@ -16,5 +17,6 @@ bin/bathys                      bathys-cli      bathys          x86_64-unknown-l
 bin/bathys-hostd                bathys-hostd    bathys-hostd    x86_64-unknown-linux-musl  release
 bin/bathys-sandbox              bathys-sandbox  bathys-sandbox  x86_64-unknown-linux-musl  release
 bin/bathys-overlay              bathys-overlay  bathys-overlay  gnu                        release
+bin/bathys-helper               bathys-helper   bathys-helper   gnu                        release
 share/bathysphere/runtime.wasm  bathys-runtime  bathys-runtime  wasm32-wasip1              release-wasm
 share/bathysphere/media.wasm    bathys-media    bathys-media    wasm32-wasip1              release

@@ -147,7 +147,7 @@ Rules for all code:
 | install prefix (user-level) | `~/.local/lib/bathysphere/` (`bin/`, `share/`); `BATHYS_PREFIX` overrides |
 | runtime module | `$prefix/share/bathysphere/runtime.wasm` (`BATHYS_RUNTIME_WASM` overrides) |
 | media module | `$prefix/share/bathysphere/media.wasm` (§5.1) |
-| Python runtime | `$prefix/share/bathysphere/python/`: the pinned CPython build (§5.5), run as `python/bin/python3`; `BATHYS_PYTHON` (absolute) names another interpreter, for tests and development |
+| Python runtime | `$prefix/share/bathysphere/python/`: the pinned CPython build (§5.5), run as `python/bin/python3.14`, its standard library `python/lib/python314.zip`; `BATHYS_PYTHON` (absolute) names another interpreter, for tests and development |
 | Decky bridge | `$prefix/share/bathysphere/decky/`: the backend bridge and the `decky` stand-ins, with precompiled `.pyc` (§5.5) |
 | web UI assets | `$prefix/share/bathysphere/web/` |
 | shim bundles | `$prefix/share/bathysphere/shim/shim.js`, `shim-l3.js` |
@@ -157,7 +157,7 @@ Rules for all code:
 | data | `$XDG_DATA_HOME/bathysphere/` (default `~/.local/share/bathysphere/`) |
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
-| root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper`, `approvals.json`, `runs.log`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/etc/systemd/system/bathysphere-helper.socket` and `.service`, `/etc/pam.d/bathysphere-helper` (§12) |
+| root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper` (0700), `approvals.json`, `runs.log` and `runs.log.1`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/etc/systemd/system/bathysphere-helper.socket` (enabled: systemd links it into `sockets.target.wants/`) and `.service`, `/etc/pam.d/bathysphere-helper` (§12); written only by `install-helper.sh` and removed by `uninstall-helper.sh` (§9.4) |
 | state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
@@ -190,8 +190,9 @@ environment or its children (overlay, systemd-run, bwrap). hostd is restarted on
 The installer is POSIX sh and is run as `bash install.sh` (CachyOS defaults to fish). Binaries are static
 `x86_64-unknown-linux-musl`, so one tarball serves SteamOS and CachyOS, except `bathys-overlay` (Home and overlay),
 which links glibc (built against the oldest supported glibc, SteamOS's) because it loads GL drivers and libudev at
-run time, and `bathys-helper`, which links glibc and `libpam.so.0` (Linux-PAM 1.4 or later) the same way because
-PAM loads its modules with `dlopen`.
+run time, `bathys-helper`, which links glibc and `libpam.so.0` (Linux-PAM 1.4 or later) the same way because
+PAM loads its modules with `dlopen`, and the Python (§5.5), which needs glibc alone, within the same ceiling, because
+plugins' C extensions are built for glibc.
 
 All env/paths resolve through `bathys_proto::paths` so tests can point everything at a temp dir with
 `BATHYS_HOME=<dir>` (data, state and runtime dirs become `<dir>/data/`, `<dir>/state/`, `<dir>/run/`; the
@@ -967,7 +968,8 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     `--exec` are its Landlock rules (below), `--programs` allows process creation, `--fsize` sets `RLIMIT_FSIZE`
     (a backend's launch passes §5.5's quota left at start), and after `--` come the program and its arguments. A
     program that cannot be executed ends the exec with 72 and `BATHYS-ERROR load <message>`.
-  - Binds: read-only the exec, the interpreter, its stdlib (`<prefix>/lib/python3.N`), the library closure of the
+  - Binds: read-only the exec, the interpreter, its stdlib (`<prefix>/lib/python3.N` and the release's zip
+    `<prefix>/lib/python3N.zip`, whichever exist, §5.5), the library closure of the
     interpreter, of its stdlib's extension modules and of each declared program, each declared program (`/usr/bin/…`
     at its path, `bin/…` in the package), `/app/decky` (the bridge), with `files.plugin` the plugin's `files/` dir at
     `/app/files` (where the bridge reads what `saveTo` saved, §5.5), the package at Decky's path, the declared
@@ -1002,10 +1004,10 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     `AF_UNIX` and `SOCK_STREAM` (flag bits allowed), `sendto` only with a null address, and `prlimit64`, `getpgid`,
     `getsid` and `setpgid` only with pid 0; never `sendmsg` or `recvmsg`. A measurement never adds a never-list call
     other than `execve` and `socketpair`. Process creation (a `clone` that makes no thread, `vfork`, `wait4`,
-    `setsid`, and `kill`, `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not empty. Every
-    other syscall, never-list included, fails with `EPERM` instead of killing the process (CPython and programs probe
-    calls they can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native` counts `EPERM` as
-    blocked and also tries a datagram `sendto` to a path and a `socketpair` of another type.
+    `waitid`, `setsid`, and `kill`, `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not
+    empty. Every other syscall, never-list included, fails with `EPERM` instead of killing the process (CPython and
+    programs probe calls they can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native`
+    counts `EPERM` as blocked and also tries a datagram `sendto` to a path and a `socketpair` of another type.
   - Without declared programs, the bridge adds a filter before any plugin code runs that answers `execve`,
     `execveat`, `fork`, `vfork` and non-thread `clone` with `ENOENT`, so a plugin probing for a program finds
     it not installed. Like the sandbox's filter, it answers `clone3` with `ENOSYS`, so threads start with `clone`;
@@ -1565,10 +1567,20 @@ A package with `backend` (§3.2) runs that file, unchanged, in a native sandbox 
 sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 
 - **Interpreter**: CPython 3.14, the version Decky Loader bundles (its builds use 3.14.8), so plugins' C
-  extensions load: a pinned build in `$prefix/share/bathysphere/python/`, built from source by the release job
-  with `ctypes`, `sqlite3`, `ssl` and a precompiled stdlib; never the system's, whose version changes with OS
-  updates and breaks C extensions built for one ABI. Changing its version is a host change, and §10.2's budgets
-  are measured on it.
+  extensions load. Every 3.14.x keeps that ABI, so the release pins the newest 3.14 bugfix release (3.14.10) for its
+  fixes; never the system's Python, whose version changes with OS updates and breaks C extensions built for one
+  ABI. The release build compiles it from source (`installer/release/build-python.sh`, its sources pinned by version
+  and SHA-256 in `python-sources.tsv`) into `$prefix/share/bathysphere/python/`: `bin/python3.14`, with every
+  stdlib extension module built in and OpenSSL, SQLite, libffi, zlib, bzip2 and liblzma linked statically, their
+  symbols hidden so a plugin's C extension that brings its own copy keeps it, which needs nothing from outside
+  `python/` but glibc, no newer than the release's glibc ceiling (§9.4); the standard library in
+  `lib/python314.zip`, each module's source and its `.pyc` (unchecked hash, so no file time can make it stale),
+  stored uncompressed; and an empty `lib/python3.14/lib-dynload/`, which CPython looks for to find its own folder.
+  It has `ctypes`, `sqlite3` (with FTS4, FTS5 and R*Tree), `ssl`, `hashlib`, `zlib`, `bz2`, `lzma` and `decimal`. It
+  leaves out what a backend cannot use: tkinter, turtle, idlelib, the test suite, and ensurepip and with it pip
+  (plugins bring their dependencies in `py_modules/`); and the modules whose library is not pinned: curses,
+  readline, `dbm.gnu`, `dbm.ndbm` (`dbm` uses `dbm.sqlite3`), `_uuid` (`uuid` works without it) and
+  `compression.zstd`. Changing its version is a host change, and §10.2's budgets are measured on it.
 - **Bridge**: `bathys-sandbox --native` (§5.1) execs `python -I -S -B -X utf8 /app/decky/bridge.py`, which runs
   the plugin's `backend` in `DECKY_PLUGIN_DIR` with `sys.path` the standard library, then the stand-ins, then the
   package's directory and `py_modules/`, and provides `decky` and the legacy `decky_plugin` (constants, `logger`,
@@ -1678,9 +1690,10 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 
 ### 5.6 Decky frontends (Phase D)
 
-A fork's frontend is its unchanged source built by `bathys-plugin build --decky` into the package's one `main.js`
-(§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside its manifest and
-`py_modules/`, as they are, and warns of each other folder, which it leaves out): esbuild, production React 18.3 with
+A fork's frontend is its unchanged source built by `bathys-plugin build --decky` (and `pack --decky`) into the
+package's one `main.js` (§3.1; with a `backend`, `build` also copies the fork's `plugin.json`, the `.py` files beside
+its manifest and `py_modules/`, as they are, and warns of each other folder, which it leaves out; `pack --no-build`
+takes any file of such a package but a compiled one): esbuild, production React 18.3 with
 react-reconciler, `react` and `react/jsx-runtime` resolved to React, `@decky/ui`, `@decky/api`, `decky-frontend-lib`
 and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose `log`, `debug`, `warn` and `error`
 write to the console) and `scheduler` to its microtask scheduler, the plugin's own tsconfig JSX settings,
@@ -2731,17 +2744,38 @@ Phase D (RULES.md rules 7 and 8):
 Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets
 `developerMode`, then `bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere
 ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's
-install-helper.sh and uninstall-helper.sh, bin/, share/, LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact
-source, as GPL-2.0-or-later requires) and `SHA256SUMS`. Testers compare the checksum with a value sent over a
-separate channel. The musl binaries (`bathys`, `bathys-hostd`, `bathys-sandbox`) are linked without symbol
-tables; runtime.wasm and media.wasm keep their wasm name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`,
-so a clean build downloads nothing. The root helper (§12) is optional and installed apart, once, with root:
-`sudo bash install-helper.sh` from the release folder writes the §2 helper paths and enables its socket, and
-`sudo bash uninstall-helper.sh` removes them with every approval (`uninstall.sh` says so while the helper is
-installed); without it root actions answer `ENOTSUP`. `install.sh` never uses sudo, writes only under `$HOME`
-and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating it; when the
-release folder holds `SOURCE-NOTE` (a test build from a dirty tree), it shows its first line, without control
-characters, before it installs anything. hostd appends to the install manifest every path it creates outside
+install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python and the Decky bridge (§5.5),
+LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
+Testers compare the checksum with a value sent over a separate channel. The musl binaries (`bathys`,
+`bathys-hostd`, `bathys-sandbox`) are linked without symbol tables; runtime.wasm and media.wasm keep their wasm
+name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`, so a clean build downloads nothing for the Rust and npm
+builds; the Python's sources are downloaded once, each checked against its pinned SHA-256, and kept with the built
+interpreter in a cache outside the repository (`~/.cache/bathysphere-release`), keyed by the build script, the
+pins and the C toolchain. The release check runs every ELF file of the Python against the glibc ceiling and runs
+the interpreter. The root helper (§12) is optional and installed apart, with root:
+`sudo bash install-helper.sh` from the release folder writes the §2 helper paths (the program is the release's
+`bin/bathys-helper`, which `install.sh` does not copy), reloads systemd, stops a running helper and enables and
+restarts the socket; run again from a newer release, it updates the helper and keeps its approvals and log.
+`sudo bash uninstall-helper.sh` stops and disables the socket and the service and removes every helper path,
+`approvals.json` and the `runs.log` files included (`uninstall.sh` says so while the helper is installed). Both
+run only as root and only while systemd answers, and change nothing until every check passed: each folder from `/`
+down to `/var/lib`, `/etc/systemd/system` and `/etc/pam.d` (for the uninstall also `/run`) is a real folder that root
+owns and only root can write to, and each path they write holds nothing or a regular file root owns (the helper's
+folder: a folder root owns; the socket: a socket root owns), never a symbolic link, which they never follow, or
+something of another owner: `install-helper.sh` then refuses, `uninstall-helper.sh` leaves it, lists it and exits 1.
+`install-helper.sh` writes each file to `.<name>.bathys-new` next to its path (a new file only root can read), gives
+it root as owner and its mode (0700 the program, 0644 the units and the PAM file), checks the copied program against
+`PAYLOAD.sha256`, labels it `bin_t` where SELinux is on (Bazzite: `/var/lib` is labelled as data, which systemd may
+not run), and then renames each into place, the socket unit last. When a later step fails, it removes the
+helper's files again (`approvals.json` and `runs.log` stay), so the helper is installed completely or not at all.
+Killed at any point, either script can be run again. They guard root against what is at those paths, not against
+a program running as the user, which can change the release folder before `sudo` runs (§8.1). Without the helper
+root actions answer `ENOTSUP`. `install.sh` never uses sudo, writes only under `$HOME`
+and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating it, the
+release's empty folders and its `share/` programs (`share/bathysphere/python/bin/`, mode 0755) included,
+so uninstall and verify-clean handle the Python like any other file; when the release folder holds
+`SOURCE-NOTE` (a test build from a dirty tree), it shows its first line, without control characters,
+before it installs anything. hostd appends to the install manifest every path it creates outside
 its data, state, cache and run dirs (the debug flag while `debugFlag.owner` is `bathysphere`), and the Home
 shortcut entry (`{shortcut: <appid>}`) when Home reports its appid in `hello`. `bathys home add` and `bathys
 home remove` record, before they write, what the write creates in a Steam folder that no entry records yet: a
@@ -3173,8 +3207,9 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   10 s per action, every attempt counting, a prompt or a refusal too (`ERATE`), and one action per plugin at a time
   (`EBUSY`). hostd checks that the installed
   manifest declares the action and asks the helper, which checks the action against its own copy of the type
-  (`ENOTSUP` "the root helper is out of date" for a type it lacks or a sent SHA-256 other than its own: the helper
-  is installed once, hostd updates with each release), then checks the program and every path the type names: each
+  (`ENOTSUP` "the root helper is out of date: sudo bash install-helper.sh" for a type it lacks or a sent SHA-256
+  other than its own: hostd updates with each release, the helper only when that is run again, §9.4), then checks
+  the program and every path the type names: each
   with every parent owned by root, not writable by group or others, and opened without following symlinks
   (`openat2` `RESOLVE_NO_SYMLINKS`; else `EPERM` naming it). It runs the command as a transient system service
   (`systemd-run --wait --pipe --collect --expand-environment=no`, systemd 254 or later) as
@@ -3234,14 +3269,25 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   each approval's last 20 runs, and a revocation notice lists the root actions the plugin ran.
 - **Helper**: `bathys-helper` (`crates/bathys-helper`, GPL-2.0-or-later) is root-owned in
   `/var/lib/bathysphere-helper/` (§2; SteamOS's `/usr` is read-only and replaced by updates), started by
-  `bathysphere-helper.socket` (`/run/bathysphere-helper.sock`, open to every local uid, `Accept=no`), serves one
-  request at a time and exits after 60 s idle, but not while it remembers a wrong password or a lockout. It answers
-  only the uid of logind seat0's active session (never uid 0; Remote false, Class `user`, State `active`, checked
-  on every request before reading it, as in §11.7; else `EBUSY` "session not active"), reads nothing from the
+  `bathysphere-helper.socket` (`ListenStream=/run/bathysphere-helper.sock`, `SocketMode=0666`: open to every local
+  uid, `Accept=no`, `WantedBy=sockets.target`), serves one request at a time and exits after 60 s idle, but not while
+  it remembers a wrong password or a lockout. `bathysphere-helper.service` runs it as hardened as its work allows:
+  `CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE` (PAM's audit record,
+  `/etc/shadow` where it is mode 0, starting units through `systemd-run`, the requester's `/proc/<pid>/exe`),
+  `NoNewPrivileges=yes`, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/bathysphere-helper`, `ProtectHome=yes`,
+  `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivateNetwork=yes`, `ProtectKernelTunables=yes`,
+  `ProtectKernelModules=yes`, `ProtectKernelLogs=yes`, `ProtectControlGroups=yes`, `ProtectClock=yes`,
+  `ProtectHostname=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` (the system bus, systemd and the journal; the
+  kernel's audit), `RestrictNamespaces=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`,
+  `MemoryDenyWriteExecute=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`,
+  `SystemCallErrorNumber=EPERM` and `UMask=0077`. None of it limits the actions, which run in units of their own
+  (Running), so it contains the helper's mistakes, not the helper. It answers only the uid of logind seat0's active
+  session (never uid 0; Remote false, Class `user`, State `active`, checked on every request before reading it, as
+  in §11.7; else `EBUSY` "session not active"), reads nothing from the
   catalog, plugin packages or the user's files, and runs nothing but approved actions. It remembers each wrong
   password (`EPERM` "wrong password") for 15 minutes, in memory only; with 5 remembered it refuses approvals
-  (`ERATE`) for 15 minutes or until the next boot, and a right password forgets them. It is installed and removed
-  apart, once, with root (§9.4).
+  (`ERATE`) for 15 minutes or until the next boot, and a right password forgets them. It is installed, updated and
+  removed apart, with root (`install-helper.sh`, `uninstall-helper.sh`, §9.4); an update stops a running helper.
 - **Requests**: one per connection, a JSON line `{"op": "run"|"list"|"forget", "p": {…}}` of at most 64 KiB that
   arrives within 5 s, answered by one line `{"ok": true, "v": …}` or `{"ok": false, "e": {code, message}}` written
   within 10 s. A request that breaks these rules, §3.2's id rules or its type's parameter rules is `EINVAL`, and an
@@ -3350,10 +3396,13 @@ pace, `ENOTSUP` and health's reason where a backend cannot run); `update.check` 
 path with their §4.1 lines and serves `actions.run`, Home's approval prompt and `actions.list`/`actions.forget`
 through the helper, forgetting a plugin's approvals on uninstall, a source switch without `keepData` and a
 revocation (§12); a backend's `init` carries its actions' command lines (§5.5); tools/review checks each action
-against the types; the catalog offers versions with `actions`, and `update.check` counts them (§8.2). A package with
+against the types; the catalog offers versions with `actions`, and `update.check` counts them (§8.2). Served from
+the packaging step: the release ships the pinned CPython 3.14 with the Decky bridge (§2, §5.5, §9.4), and
+`bathys-helper` with `install-helper.sh` and `uninstall-helper.sh`, which install, update and remove it as root,
+and the helper's hardened units (§2, §9.4, §12). A package with
 `steamWrites` or `contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
-it leaves out, §5.6), `bin/` programs and C extensions (it still refuses compiled files, §3.1); and each consent
-line's FAQ text in Home and the overlay (§4.1).
+it leaves out, §5.6), `bin/` programs and C extensions (it and `pack --no-build` still refuse compiled files,
+§3.1); and each consent line's FAQ text in Home and the overlay (§4.1).

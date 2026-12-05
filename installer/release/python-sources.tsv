@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The pinned sources of the release's Python (SPEC §5.5): CPython and the libraries linked into it
+# statically. build-python.sh checks each download against its SHA-256 before it uses it, and
+# notices.mjs copies the licence files named here into THIRD-PARTY-NOTICES.txt. This file is the
+# only place a version or a hash is written; README.md says how each was checked.
+#
+# Columns (tab or spaces): name, version, SHA-256 of the file, licence (SPDX), licence files in the
+# source (comma-separated, "-" for none), URL.
+cpython  3.14.10  de414a57119abef52784d8993e341d53aed635fc2b05c2607d9f98a2c5b72032  PSF-2.0       LICENSE,Doc/license.rst  https://www.python.org/ftp/python/3.14.10/Python-3.14.10.tar.xz
+openssl  3.5.10   809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  Apache-2.0    LICENSE.txt              https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+sqlite   3.54.1   926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e  blessing      -                        https://sqlite.org/2026/sqlite-autoconf-3540100.tar.gz
+libffi   3.8.2    a699fda2b090c4b46cb79cf60c4dacfce480eb05742c0de66acf3af174a47f92  MIT           LICENSE                  https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz
+zlib     1.4      02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  Zlib          LICENSE                  https://zlib.net/fossils/zlib-1.4.tar.gz
+bzip2    1.0.8    ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269  bzip2-1.0.6   LICENSE                  https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+xz       5.8.5    7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789  0BSD          COPYING,COPYING.0BSD     https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz

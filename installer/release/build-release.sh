@@ -23,9 +23,11 @@
 # source and the built artifacts live in <target dir>/bathys-release/. The binaries carry the
 # first 12 hex digits of the commit (BATHYS_COMMIT, shown in doctor reports).
 #
-# Environment: CARGO_TARGET_DIR (see above), BATHYS_RELEASE_NO_ZIG=1 (build bathys-overlay against
-# the host glibc even when cargo-zigbuild is installed), BATHYS_RELEASE_MIN_FREE_GB (default 6:
-# refuse to build with less free disk space than this).
+# Environment: CARGO_TARGET_DIR (see above), BATHYS_RELEASE_NO_ZIG=1 (build bathys-overlay and
+# bathys-helper against the host glibc even when cargo-zigbuild is installed),
+# BATHYS_RELEASE_MIN_FREE_GB (default 6: refuse to build with less free disk space than this),
+# BATHYS_RELEASE_CACHE (default ~/.cache/bathysphere-release: build-python.sh's downloads and built
+# interpreters).
 
 # The whole script is one compound command, so bash reads all of it before it runs anything and
 # an edit to this file during a long build cannot change the running build.
@@ -34,13 +36,18 @@ set -euo pipefail
 umask 022
 export LC_ALL=C TZ=UTC
 
-# The glibc ceiling for bathys-overlay: the oldest glibc of a supported device, SteamOS 3.7.
+# The glibc ceiling for bathys-overlay and bathys-helper: the oldest glibc of a supported device,
+# SteamOS 3.7.
 # Valve's package mirror for SteamOS 3.7 (https://steamdeck-packages.steamos.cloud/archlinux-mirror/)
 # has glibc 2.40+r16 in core-3.7 and 2.41+r47 in holo-3.7 (read from the core-3.7.db and
 # holo-3.7.db repository databases on 2026-11-28). holo comes before core in SteamOS's pacman.conf,
 # so devices run 2.41; the ceiling is the lower of the two so it holds either way. CachyOS is a
 # rolling release with a newer glibc. README.md has the details.
 GLIBC_CEILING=2.40
+# The zig toolchain that links them, pinned like rustc (rust-toolchain.toml): zig links code of its
+# own into both, and bathys-helper runs as root. README.md says how to install these versions.
+CARGO_ZIGBUILD_VERSION=0.24.1
+ZIG_VERSION=0.17.1
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -123,6 +130,7 @@ ARTS="$WORK/artifacts"
 OUT="$(abspath "${OUT:-$REPO/out/release}")"
 NEW="$OUT/.new"
 mkdir -p "$WORK"
+export BATHYS_RELEASE_CACHE="${BATHYS_RELEASE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bathysphere-release}"
 
 NAME="bathysphere-$VERSION"
 BIN_TOP="$NAME-x86_64"
@@ -210,6 +218,16 @@ build_all() {
   avail_kb="$(df -Pk "$TARGET_DIR" | awk 'NR == 2 { print $4 }')"
   [ "$avail_kb" -ge $((min_gb * 1024 * 1024)) ] ||
     die "only $((avail_kb / 1024 / 1024)) GB free on the target dir's disk; a release build needs at least $min_gb GB (BATHYS_RELEASE_MIN_FREE_GB)"
+  if [ "$OVERLAY_MODE" = zig ]; then
+    # Only the pinned versions, and cargo-zigbuild links with the zig checked here: on its own it
+    # would take python3 -m ziglang before a zig on PATH.
+    ZIG_EXE="$(zig_cmd env | sed -n 's/^ *\.zig_exe = "\(.*\)",$/\1/p')"
+    local have
+    have="cargo-zigbuild $(cargo-zigbuild --version | awk '{print $2}') and zig $("$ZIG_EXE" version)"
+    [ "$have" = "cargo-zigbuild $CARGO_ZIGBUILD_VERSION and zig $ZIG_VERSION" ] ||
+      die "$have are installed, but the release pins cargo-zigbuild $CARGO_ZIGBUILD_VERSION and zig $ZIG_VERSION: install those (README.md), or set BATHYS_RELEASE_NO_ZIG=1"
+    export CARGO_ZIGBUILD_ZIG_COMMAND="$ZIG_EXE" CARGO_ZIGBUILD_ZIG_COMMAND_ARGS=
+  fi
 
   step "npm: install (npm ci) and build the web UI and the shims"
   (
@@ -253,12 +271,25 @@ build_all() {
   # are the ones rquickjs-sys ships. /usr is that same toolchain, so the build stays offline.
   export WASI_SDK=/usr
 
-  local shipped pkg bin target profile tgt cmd dir file
+  # zig links only the libraries in the folders it is given, and bathys-helper links the build
+  # machine's libpam.so.0 (its symbols are versioned, so the helper needs only the Linux-PAM
+  # version check-release.sh allows): a folder that holds nothing but that library.
+  local pamdir="$WORK/libpam" pam
+  if [ "$OVERLAY_MODE" = zig ]; then
+    pam="$(cc -print-file-name=libpam.so.0)"
+    [ -f "$pam" ] || die "libpam.so.0 is not installed (bathys-helper links it; Debian and Ubuntu: libpam0g)"
+    rm -rf "$pamdir"
+    mkdir -p "$pamdir"
+    ln -s "$(readlink -f "$pam")" "$pamdir/libpam.so.0"
+  fi
+
+  local shipped pkg bin target profile tgt cmd dir file flags
   while read -r shipped pkg bin target profile; do
+    flags="$CARGO_ENCODED_RUSTFLAGS"
     case "$target" in
       gnu)
         if [ "$OVERLAY_MODE" = zig ]; then
-          cmd=(cargo zigbuild); tgt="$GNU_TARGET.$GLIBC_CEILING"
+          cmd=(cargo zigbuild); tgt="$GNU_TARGET.$GLIBC_CEILING"; flags+=$'\x1f'"-Lnative=$pamdir"
         else
           cmd=(cargo build); tgt="$GNU_TARGET"
         fi
@@ -266,7 +297,7 @@ build_all() {
       *) cmd=(cargo build); tgt="$target"; dir="$target" ;;
     esac
     step "cargo: $pkg ($bin) for $tgt, profile $profile"
-    (cd "$SRC" && "${cmd[@]}" --locked --profile "$profile" --target "$tgt" -p "$pkg" --bin "$bin")
+    (cd "$SRC" && CARGO_ENCODED_RUSTFLAGS="$flags" "${cmd[@]}" --locked --profile "$profile" --target "$tgt" -p "$pkg" --bin "$bin")
     case "$target" in wasm32-*) file="$bin.wasm" ;; *) file="$bin" ;; esac
     file="$TARGET_DIR/$dir/$profile/$file"
     [ -f "$file" ] || die "cargo did not produce $file"
@@ -298,20 +329,30 @@ build_all() {
   done
   # media-groups.json and root.json are not shipped: there is no source for them yet (README.md).
 
+  # The pinned Python (SPEC §5.5), built or taken from the cache, and the Decky bridge with its own
+  # .pyc (unchecked hash, so the file times install.sh gives do not matter).
+  step "Python (build-python.sh) and the Decky bridge"
+  local py
+  py="$("$HERE/build-python.sh")" || die "build-python.sh failed"
+  cp -R -- "$py/python" "$share/python"
+  local -a pyexe=("$share"/python/bin/python3.*)
+  if [ ${#pyexe[@]} -ne 1 ] || [ ! -x "${pyexe[0]}" ]; then die "$py/python/bin holds no single python3.N"; fi
+  mkdir -p "$share/decky"
+  cp -- "$SRC"/packages/decky/python/*.py "$share/decky/"
+  env -i PYTHONHASHSEED=0 "${pyexe[0]}" -P -S -m compileall -q --invalidation-mode unchecked-hash -d /app/decky \
+    "$share/decky" || die "cannot compile the Decky bridge"
+
   step "third-party notices"
   mkdir -p "$ARTS.new/LICENSES"
   local -a zigargs=(--overlay-linker host)
   if [ "$OVERLAY_MODE" = zig ]; then
-    # zig links its compiler_rt and libunwind into bathys-overlay: its LICENSE sits next to zig.
-    local zenv zexe
-    zenv="$(zig_cmd env)"
-    zexe="$(printf '%s\n' "$zenv" | sed -n 's/^ *\.zig_exe = "\(.*\)",$/\1/p')"
-    [ -f "$(dirname "$zexe")/LICENSE" ] || die "zig's LICENSE is not next to $zexe"
-    zigargs=(--overlay-linker zig --zig-license "$(dirname "$zexe")/LICENSE"
-      --zig-version "$(printf '%s\n' "$zenv" | sed -n 's/^ *\.version = "\(.*\)",$/\1/p')")
+    # zig links its compiler_rt and libunwind into the glibc binaries: its LICENSE sits next to zig.
+    [ -f "$(dirname "$ZIG_EXE")/LICENSE" ] || die "zig's LICENSE is not next to $ZIG_EXE"
+    zigargs=(--overlay-linker zig --zig-license "$(dirname "$ZIG_EXE")/LICENSE" --zig-version "$ZIG_VERSION")
   fi
   node "$HERE/notices.mjs" --src "$SRC" --artifacts "$HERE/artifacts.tsv" --allowlist "$HERE/licence-allowlist.txt" \
-    --texts "$HERE/notices" --version "$VERSION" "${zigargs[@]}" --out "$ARTS.new/LICENSES/THIRD-PARTY-NOTICES.txt"
+    --texts "$HERE/notices" --version "$VERSION" "${zigargs[@]}" --python-sources "$HERE/python-sources.tsv" \
+    --python-licences "$py/licences" --out "$ARTS.new/LICENSES/THIRD-PARTY-NOTICES.txt"
 
   {
     printf 'version %s\n' "$VERSION"
@@ -319,7 +360,7 @@ build_all() {
     printf 'source %s\n' "$SOURCE_ID"
     printf 'overlay %s\n' "$OVERLAY_MODE"
   } >"$ARTS.new/BUILD-ID"
-  toolchain >"$ARTS.new/TOOLCHAIN"
+  { toolchain; cat "$py/build-info"; } >"$ARTS.new/TOOLCHAIN"
   rm -rf "$ARTS"
   mv "$ARTS.new" "$ARTS"
 }
@@ -347,10 +388,11 @@ toolchain() {
   echo "cargo $(cd "$SRC" && cargo --version)"
   echo "node $(node --version), npm $(npm --version)"
   if [ "$OVERLAY_MODE" = zig ]; then
-    echo "bathys-overlay: cargo-zigbuild $(cargo-zigbuild --version 2>/dev/null | awk '{print $2}'), zig $(zig_cmd version 2>/dev/null | head -1), $GNU_TARGET.$GLIBC_CEILING"
+    echo "bathys-overlay, bathys-helper: cargo-zigbuild $(cargo-zigbuild --version 2>/dev/null | awk '{print $2}'), zig $("$ZIG_EXE" version), $GNU_TARGET.$GLIBC_CEILING"
   else
-    echo "bathys-overlay: host glibc, $(ldd --version 2>/dev/null | head -1)"
+    echo "bathys-overlay, bathys-helper: host glibc, $(ldd --version 2>/dev/null | head -1)"
   fi
+  echo "libpam.so.0 (bathys-helper links it):$(pkg_of "$(readlink -f "$(cc -print-file-name=libpam.so.0)")")"
   tool_line "cc" cc
   tool_line "musl-gcc" musl-gcc
   tool_line "clang (wasm32)" clang
@@ -407,10 +449,10 @@ while IFS= read -r line || [ -n "$line" ]; do
   cp -- "$INST/$line" "$TOP/$line"
   if [ -x "$INST/$line" ]; then chmod 0755 "$TOP/$line"; else chmod 0644 "$TOP/$line"; fi
 done <"$DIST_FILES"
-for f in install.sh uninstall.sh bathys-verify-clean README.txt; do
+for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall-helper.sh README.txt; do
   [ -n "${listed[$f]+x}" ] || die "dist-files does not list $f"
 done
-chmod 0755 "$TOP/install.sh" "$TOP/uninstall.sh" "$TOP/bathys-verify-clean"
+chmod 0755 "$TOP/install.sh" "$TOP/uninstall.sh" "$TOP/bathys-verify-clean" "$TOP/install-helper.sh" "$TOP/uninstall-helper.sh"
 chmod 0644 "$TOP/README.txt"
 
 printf '%s\n' "$VERSION" >"$TOP/VERSION"
@@ -437,7 +479,7 @@ fi
 find "$TOP" -type d -exec chmod 0755 {} +
 find "$TOP/share" "$TOP/LICENSES" "$TOP/VERSION" -type f -exec chmod 0644 {} +
 [ ! -f "$TOP/SOURCE-NOTE" ] || chmod 0644 "$TOP/SOURCE-NOTE"
-chmod 0755 "$TOP"/bin/*
+chmod 0755 "$TOP"/bin/* "$TOP"/share/bathysphere/python/bin/*
 if find "$TOP" ! -type f ! -type d | grep -q .; then die "the payload holds something that is not a file or a directory"; fi
 if find "$TOP" -name '*[[:space:]]*' | grep -q .; then die "a payload path contains white space"; fi
 
@@ -469,7 +511,8 @@ tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mtime="@$SDE"
 
 # --- check -------------------------------------------------------------------------------------
 step "check-release.sh"
-forbid=(--forbid "$REPO" --forbid "$SRC" --forbid "$TARGET_DIR" --forbid "$CARGO_HOME_DIR" --forbid "$RUSTUP_HOME_DIR")
+forbid=(--forbid "$REPO" --forbid "$SRC" --forbid "$TARGET_DIR" --forbid "$CARGO_HOME_DIR" --forbid "$RUSTUP_HOME_DIR"
+  --forbid "$BATHYS_RELEASE_CACHE")
 [ -n "${HOME:-}" ] && [ "$HOME" != / ] && forbid+=(--forbid "$HOME/")
 email="$(git -C "$REPO" config user.email 2>/dev/null || true)"
 [ -n "$email" ] && forbid+=(--forbid "$email")
