@@ -249,7 +249,10 @@ pub fn steam_write_reasons(m: &Manifest) -> RpcResult<BTreeMap<String, String>> 
             Some(e) => Ok((w.method.clone(), e.reason.clone())),
             None => Err(rpc_err(
                 ErrorCode::Enotsup,
-                format!("{} changes `{}` in Steam, which is not a reviewed Steam write of this Bathysphere", m.name, w.method),
+                format!(
+                    "{} changes `{}` in Steam, which is not a reviewed Steam write of this Bathysphere",
+                    m.name, w.method
+                ),
             )),
         })
         .collect()
@@ -350,17 +353,28 @@ mod tests {
         let r = build(&fork, true).unwrap();
         assert_eq!(ids(&r), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
         assert!(!r.upstream.unwrap().checked);
-        let writes = |w: &str| Manifest::parse(&format!(r#"{base},"permissions":["steam.shim"],"steamWrites":[{w}]}}"#)).unwrap();
+        let writes = |w: &str| {
+            Manifest::parse(&format!(r#"{base},"permissions":["steam.shim"],"steamWrites":[{w}]}}"#)).unwrap()
+        };
         let r = build(&writes(r#"{"method":"Apps.SetAppResolutionOverride","background":true}"#), false).unwrap();
         assert_eq!(ids(&r), ["prompt.can", "steam.shim", "steam.writes.background"]);
-        assert_eq!(r.lines[2].text(str::to_owned), "Make these changes in Steam while its panel is closed: Change the resolution a game runs at");
-        assert_eq!((r.steam_writes[0].reason.as_str(), r.steam_writes[0].background), ("Change the resolution a game runs at", true));
+        assert_eq!(
+            r.lines[2].text(str::to_owned),
+            "Make these changes in Steam while its panel is closed: Change the resolution a game runs at"
+        );
+        assert_eq!(
+            (r.steam_writes[0].reason.as_str(), r.steam_writes[0].background),
+            ("Change the resolution a game runs at", true)
+        );
         for method in ["Apps.SetAppHidden", "Apps.SetThirdPartyControllerConfiguration"] {
             let e = build(&writes(&format!(r#"{{"method":"{method}"}}"#)), false).unwrap_err();
             assert_eq!(e.code, ErrorCode::Enotsup, "{method}: not a reviewed write");
             assert!(e.message.contains(method), "{e:?}");
         }
-        let m = Manifest::parse(&format!(r#"{base},"contributes":{{"routes":[{{"id":"big","title":"Big","path":"/notes/:appid"}}]}}}}"#)).unwrap();
+        let m = Manifest::parse(&format!(
+            r#"{base},"contributes":{{"routes":[{{"id":"big","title":"Big","path":"/notes/:appid"}}]}}}}"#
+        ))
+        .unwrap();
         let e = build(&m, false).unwrap_err();
         assert_eq!(e.code, ErrorCode::Enotsup);
         assert!(e.message.contains("`contributes.routes`, which this Bathysphere can't run yet"), "{e:?}");

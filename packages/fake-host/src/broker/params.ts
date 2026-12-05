@@ -486,6 +486,7 @@ const SPECS: Record<string, MethodParams> = {
     if (!isSteamMethodName(p.method as string)) fail("`method` must be `Namespace.Method`");
     if (((p.args as unknown[] | undefined) ?? []).length > 16) fail("at most 16 args");
   }),
+  "steam.unregister": M({ handle: u64 }),
   "steam.store.get": M({ store: str, path: str }, (p) => {
     const e = checkStorePathSyntax(p.path as string);
     if (e) fail(e);

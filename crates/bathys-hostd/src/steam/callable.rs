@@ -56,14 +56,23 @@ pub struct Standing<'a> {
 /// `steam.call`'s checks (§5.3, §7.2), in order: the crash breaker's suspension, a write's or registration's
 /// consent and a write's manifest `steamWrites` (`EPERM`), [`check_call`], and a write's open surface or user action
 /// unless it may run in the background (`EPERM`). Returns the entry.
-pub fn check<'a>(list: &'a PluginCallable, contract: Option<&L2Contract>, plugin: &PluginCtx, s: Standing, p: &SteamCallParams) -> RpcResult<&'a Entry> {
+pub fn check<'a>(
+    list: &'a PluginCallable,
+    contract: Option<&L2Contract>,
+    plugin: &PluginCtx,
+    s: Standing,
+    p: &SteamCallParams,
+) -> RpcResult<&'a Entry> {
     if s.suspended {
         return Err(suspended_err());
     }
     let declared = plugin.manifest.steam_writes.iter().find(|w| w.method == p.method);
     if let Some(e) = list.methods.get(&p.method).filter(|e| e.kind != Kind::Read) {
         if !s.consented {
-            return Err(rpc_err(ErrorCode::Eperm, "Steam writes and registrations need the plugin's consent again (it was given before Bathysphere 1.2)"));
+            return Err(rpc_err(
+                ErrorCode::Eperm,
+                "Steam writes and registrations need the plugin's consent again (it was given before Bathysphere 1.2)",
+            ));
         }
         if e.kind == Kind::Write && declared.is_none() {
             return Err(rpc_err(ErrorCode::Eperm, format!("`{}` is not in the manifest's steamWrites", p.method)));
@@ -71,7 +80,10 @@ pub fn check<'a>(list: &'a PluginCallable, contract: Option<&L2Contract>, plugin
     }
     let entry = check_call(list, contract, |perm| plugin.has(perm), &p.method, p.args.as_deref().unwrap_or_default())?;
     if entry.kind == Kind::Write && !declared.is_some_and(|w| w.background) && !(s.user_action)() {
-        return Err(rpc_err(ErrorCode::Eperm, "a Steam write runs while the plugin is open or right after you press one of its buttons"));
+        return Err(rpc_err(
+            ErrorCode::Eperm,
+            "a Steam write runs while the plugin is open or right after you press one of its buttons",
+        ));
     }
     Ok(entry)
 }
@@ -107,7 +119,6 @@ pub async fn store_get(
     scrub_result(&mut v)?;
     Ok(v)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -195,7 +206,8 @@ mod tests {
         // Missing on this build (hello): ENOTSUP.
         let hello = ShimContract { ok: false, missing: vec!["Apps.GetPlaytime".into()], arity: vec![] };
         let eff = effective_contract(&base, &hello);
-        let e = call(&list, Some(&eff), &link, &all, standing(false), "Apps.GetPlaytime", args.clone()).await.unwrap_err();
+        let e =
+            call(&list, Some(&eff), &link, &all, standing(false), "Apps.GetPlaytime", args.clone()).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Enotsup);
         // Suspended by the crash breaker: EPERM before anything else.
         let e = c(&all, standing(true), "Apps.GetPlaytime", args.clone()).await.unwrap_err();
@@ -217,11 +229,21 @@ mod tests {
         link.respond(|_| Ok(Value::Null));
         let p = plugin(&[Permission::SteamShim, Permission::SteamAppsRead]);
         let s = |consented, user_action| Standing { suspended: false, consented, user_action };
-        let c = |s, m: &'static str, a: Value| call(&list, Some(&base), &link, &p, s, m, serde_json::from_value(a).unwrap());
+        let c = |s, m: &'static str, a: Value| {
+            call(&list, Some(&base), &link, &p, s, m, serde_json::from_value(a).unwrap())
+        };
         let res = "Apps.SetAppResolutionOverride";
         assert_eq!(c(s(true, YES), res, json!([570, "1280x800"])).await.unwrap(), Value::Null);
-        assert_eq!(c(s(true, NO), res, json!([570, "1280x800"])).await.unwrap_err().code, ErrorCode::Eperm, "no user action");
-        assert_eq!(c(s(false, YES), res, json!([570, "1280x800"])).await.unwrap_err().code, ErrorCode::Eperm, "consent before 1.2.0");
+        assert_eq!(
+            c(s(true, NO), res, json!([570, "1280x800"])).await.unwrap_err().code,
+            ErrorCode::Eperm,
+            "no user action"
+        );
+        assert_eq!(
+            c(s(false, YES), res, json!([570, "1280x800"])).await.unwrap_err().code,
+            ErrorCode::Eperm,
+            "consent before 1.2.0"
+        );
         for args in [json!([570, "1280x800; reboot"]), json!([0, "Native"]), json!([570]), json!(["570", "Native"])] {
             assert_eq!(c(s(true, YES), res, args.clone()).await.unwrap_err().code, ErrorCode::Einval, "{args}");
         }
@@ -235,7 +257,9 @@ mod tests {
                 "api":"^1.2","permissions":["steam.shim","steam.apps.read"]}"#,
             &[Permission::SteamShim, Permission::SteamAppsRead],
         );
-        let e = call(&list, Some(&base), &link, &other, s(true, YES), res, vec![json!(570), json!("Native")]).await.unwrap_err();
+        let e = call(&list, Some(&base), &link, &other, s(true, YES), res, vec![json!(570), json!("Native")])
+            .await
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::Eperm);
         assert!(e.message.contains("steamWrites"), "{e:?}");
         // A registration: a consent this host asked; reads do not need it.

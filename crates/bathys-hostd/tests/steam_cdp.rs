@@ -47,7 +47,8 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 const CALLABLE: &str = r#"{"schema": "bathysphere.plugin-callable/1",
-    "methods": {"Apps.GetPlaytime": {"reason": "Playtime next to plugin content.", "since": "1.1", "permission": "steam.apps.read"}},
+    "methods": {"Apps.GetPlaytime": {"reason": "Playtime next to plugin content.", "since": "1.1", "permission": "steam.apps.read",
+        "kind": "read", "plugins": ["SDH-PlayTime"]}},
     "stores": {}}"#;
 
 async fn host(cdp_port: u16, shim: PathBuf) -> Harness {

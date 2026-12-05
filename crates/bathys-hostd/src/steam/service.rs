@@ -50,8 +50,8 @@ use crate::steam::{
     SteamService,
 };
 use crate::types::{
-    internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission,
-    PluginId, RpcResult, RpcResultExt, SurfaceKind,
+    internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission, PluginId,
+    RpcResult, RpcResultExt, SurfaceKind,
 };
 use crate::Component;
 use bathys_proto::manifest::MediaGroups;
@@ -1082,9 +1082,20 @@ impl Svc {
     }
 
     /// `steam.call` of a registration (§7.2): a new handle for the calling run, registered in the shim.
-    async fn register(&self, call: &CallCtx, link: &BlameLink<'_>, cp: b::SteamCallParams, t: Duration) -> RpcResult<Value> {
+    async fn register(
+        &self,
+        call: &CallCtx,
+        link: &BlameLink<'_>,
+        cp: b::SteamCallParams,
+        t: Duration,
+    ) -> RpcResult<Value> {
         let (method, args) = (cp.method, cp.args.unwrap_or_default());
-        let reg = registrations::Reg { plugin: call.plugin.id.clone(), run: call.run, method: method.clone(), args: args.clone() };
+        let reg = registrations::Reg {
+            plugin: call.plugin.id.clone(),
+            run: call.run,
+            method: method.clone(),
+            args: args.clone(),
+        };
         let handle = lock(&self.st).regs.add(reg)?;
         match link.request(ShimRequest::Register { handle, method, args }, t).await {
             Ok(_) => Ok(json!({ "handle": handle })),

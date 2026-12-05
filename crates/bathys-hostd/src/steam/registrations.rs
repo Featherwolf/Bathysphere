@@ -41,7 +41,10 @@ impl Registrations {
     /// A new handle for `reg`; `EQUOTA` when its plugin holds [`STEAM_REGISTRATIONS_MAX`] already.
     pub fn add(&mut self, reg: Reg) -> RpcResult<u64> {
         if self.regs.values().filter(|r| r.plugin == reg.plugin).count() >= STEAM_REGISTRATIONS_MAX {
-            return Err(rpc_err(ErrorCode::Equota, format!("a plugin holds at most {STEAM_REGISTRATIONS_MAX} registrations")));
+            return Err(rpc_err(
+                ErrorCode::Equota,
+                format!("a plugin holds at most {STEAM_REGISTRATIONS_MAX} registrations"),
+            ));
         }
         self.last += 1;
         self.regs.insert(self.last, reg);
@@ -55,7 +58,8 @@ impl Registrations {
 
     /// End every handle of `plugin`'s run `run`; returns them.
     pub fn end_run(&mut self, plugin: &PluginId, run: RunId) -> Vec<u64> {
-        let gone: Vec<u64> = self.regs.iter().filter(|(_, r)| &r.plugin == plugin && r.run == run).map(|(h, _)| *h).collect();
+        let gone: Vec<u64> =
+            self.regs.iter().filter(|(_, r)| &r.plugin == plugin && r.run == run).map(|(h, _)| *h).collect();
         self.sent.remove(plugin);
         gone.into_iter().filter(|h| self.regs.remove(h).is_some()).collect()
     }
@@ -90,7 +94,12 @@ mod tests {
     use serde_json::json;
 
     fn reg(plugin: &str, run: u64) -> Reg {
-        Reg { plugin: PluginId::new(plugin).unwrap(), run: RunId(run), method: "Apps.RegisterForX".into(), args: vec![json!(1)] }
+        Reg {
+            plugin: PluginId::new(plugin).unwrap(),
+            run: RunId(run),
+            method: "Apps.RegisterForX".into(),
+            args: vec![json!(1)],
+        }
     }
 
     #[test]

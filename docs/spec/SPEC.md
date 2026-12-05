@@ -158,7 +158,7 @@ Rules for all code:
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
 | root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper` (0700), `approvals.json`, `runs.log` and `runs.log.1`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/etc/systemd/system/bathysphere-helper.socket` (enabled: systemd links it into `sockets.target.wants/`) and `.service`, `/etc/pam.d/bathysphere-helper` (§12); written only by `install-helper.sh` and removed by `uninstall-helper.sh` (§9.4) |
-| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
+| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `consentedApi` (the host API version that asked each plugin's last accepted consent, Phase D, §7.2; left out when empty), `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
 | media cache | `$XDG_CACHE_HOME/bathysphere/media/<id>/` (default `~/.cache/…`): re-encoded images, at most 100 MiB per plugin, least recently used evicted first, deleted on uninstall |
@@ -472,7 +472,8 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     (§7.2) the plugin calls, `method` a unique `Namespace.Method` name of a write (neither a read by the §7.2 name
     rule nor `Register*`) that is not on the §7.2 never-list; `background: true` lets that write run without a user
     action or open surface. hostd's consent shows each write with its entry's reviewed `reason`, and a package that
-    names a write the plugin-callable list does not hold is refused (§7.2).
+    names a write the plugin-callable list does not hold as a write is refused with `ENOTSUP` naming it, on every path
+    that admits a package (a local file, the catalog, an update; §7.2).
   - `upstream`: `{"repo", "commit"}`, the Decky plugin this package is a fork of: `repo` an `https://` URL
     ≤ 512 chars, `commit` 40 lowercase hex (§9.3).
   - `contributes.routes`: at most 8 `{"id", "title", "path"}`, full pages in Steam (§7.3); `path` is the route
@@ -573,8 +574,9 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   (`events.subscribe`) never start a stopped sandbox. A sandbox stops after 60 s with no open surface, modal or
   host dialog, no pending broker call or invoke, and no `background` (Phase D: pending broker calls, `backend.call`
   included, no longer count, nor do pending `backend.event` and `steam.callback` invokes, which only the plugin's own
-  backend and registrations cause and which hostd sends only while the sandbox runs for another reason; the stop ends
-  both sandboxes and fails them with `ETIMEDOUT`). Timers do not keep a sandbox running; plugins that need a
+  backend and registrations cause and which hostd sends only while the sandbox runs for another reason, dropping them
+  otherwise; the stop ends both sandboxes and fails them with `ETIMEDOUT`, and the end of a run ends its Steam
+  registrations, §7.2). Timers do not keep a sandbox running; plugins that need a
   periodic job set `background: true`. Crash → restart with backoff 1 s, 5 s, 30 s; 5 crashes in 10 minutes → plugin
   is suspended and the user is told. While a restart waits, each open
   instance shows a host card "<name> stopped unexpectedly and restarts in <n> s."; at suspension it shows "<name>
@@ -1074,7 +1076,12 @@ Runtime → host:
 `steamLanguage` is Steam's own language name (`english`, `brazilian`, …), from Steam's `registry.vdf` (L0); it
 is left out when unknown. `memoryLimitMb` (16–4096; hostd always sends it, absent means 64) is the sandbox's
 linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. `utcOffsetMin` (Phase D, §5.6;
-−720 to 840, absent means UTC) is the device's current UTC offset in minutes. Buffers the runtime builds
+−720 to 840, absent means UTC) is the device's current UTC offset in minutes, from the time zone hostd formats
+`date` props in (§6.2). `utcOffsets` (Phase D; 1 to 32 `[from, min]` pairs, `from` in ms since the epoch and rising,
+`min` in the same range) is the offset from each `from` on: the offset a year before the start, then every change of
+the zone up to a year after it, so local times stay right across daylight saving time while the sandbox runs (a
+run that lasts longer than a year keeps the last offset); hostd leaves it out when the zone has no change in that
+time. The runtime passes both to the plugin as `__bathys.utcOffsetMin` and `__bathys.utcOffsets`. Buffers the runtime builds
 outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, including
 the URL parser's own) count against the sandbox's linear memory. When one cannot be allocated, the runtime
 ends with its out-of-memory exit (5, `BATHYS-CRASH oom`), not a trap. Message ids are integers 0..2^53−1,
@@ -1165,7 +1172,7 @@ The runtime installs this bridge before evaluating `/plugin/<manifest.main>` (de
 ```ts
 globalThis.__bathys = {
   version: 1, api,
-  manifest, layers, locale, steamLanguage?,  // from init; api is the host API version ("1.1.0"), steamLanguage only when known
+  manifest, layers, locale, steamLanguage?, utcOffsetMin?, utcOffsets?,  // from init; api is the host API version ("1.1.0"), the rest only when init has them
   call(method: string, params?: unknown): Promise<unknown>,       // rejects with Error{code,message}
   onInvoke(handler: (method: string, params: any) => unknown | Promise<unknown>): void,
   pushTree(surface: string, id: string, tree: unknown, inst?: number): void,  // surface may be "modal" with id = modalId (no inst)
@@ -1232,7 +1239,7 @@ display.look.set {id} -> {} ; display.look.clear {} -> {}
 session.env.read {source:"session"|"steam"} -> {NAME: value}
 systemd.user.units {} -> [{unit, load, active, file}]
 clipboard.write {text} -> {}
-steam.call {method:"Namespace.Method", args?:[..]} -> any   (L2: plugin-callable allowlist, §7.2, + arity check)
+steam.call {method:"Namespace.Method", args?:[..]} -> any   (L2: plugin-callable allowlist, §7.2, + arity check; a registration -> {handle})
 steam.store.get {store, path} -> any                         (L2: read-only, allowlisted store members)
 steam.unregister {handle} -> {}                              (Phase D, §7.2: ends a registration)
 ui.refresh {surface, id, inst} -> {}                         (host calls render again and pushes)
@@ -1481,7 +1488,16 @@ Per method:
   `permission` (else `EPERM`), and it must be in the contract of the running build (else `ENOTSUP`); `args` ≤ 16
   JSON values (default `[]`), count checked against the contract arity (`EINVAL`); 5 s timeout (`ETIMEDOUT`);
   Steam threw → `EINTERNAL`. The result is serialised in Steam by the rules of `steam.store.get` below
-  (`undefined` → `null`).
+  (`undefined` → `null`). Phase D, in this order: a write or a registration needs a consent asked by a host of API
+  1.2.0 or later, and a write the manifest's `steamWrites` (else `EPERM`); then the checks above, where a
+  registration's arguments are those before its callback (the shim adds the callback, which counts toward the
+  arity), and each argument of a write or registration must keep to its entry's rule (else `EINVAL`); last, a
+  write needs an open surface of the plugin or a user activation of it in the last 2 s (§5.3 above: a `ui.event`;
+  a command or menu run does not count), which it does not consume, unless its `steamWrites` entry has
+  `background: true` (else `EPERM`). A write returns Steam's result; a registration returns `{handle}` and its
+  callbacks come as `steam.callback` invokes (§7.2).
+- `steam.unregister` (Phase D): ends the plugin's registration `handle`; a handle it does not hold is no error
+  (`{}`).
 - `steam.store.get`: `store` one of the §7 stores that has entries in the allowlist; `path` a string
   `^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*){0,7}$`. `path` must equal an allowlisted member path or
   extend it (else `EPERM`), and the plugin must hold that entry's `permission`. Every segment, and every key met
@@ -1719,8 +1735,12 @@ members) throw `ENOTSUP`.
   of a new instance mounts its `content`; `surface.closed` unmounts it; `deactivate` unmounts everything and calls
   `onDismount`. An error React does not catch, or a tree the runtime refuses (`pushTree` throws), fails that
   `render` with `EPLUGIN`, so the host draws its error card; after the first tree the push is dropped and
-  `ui.refresh` called, whose `render` fails the same way. A modal that fails closes. `init` gains `utcOffsetMin`,
-  the device's current UTC offset, for the local `Date` methods (the sandbox has no time zone).
+  `ui.refresh` called, whose `render` fails the same way. A modal that fails closes. `init` gains `utcOffsetMin`
+  and `utcOffsets`, the device's UTC offsets (§5.2), for the local `Date` methods (the sandbox has no time zone):
+  the globals module's `Date` keeps them in its local getters and setters, `getTimezoneOffset`, a constructor or
+  `Date.parse` given local fields or a date and time without a zone, `toString`, `toDateString`, `toTimeString` and
+  the `toLocale…String` methods (which format as the engine does, without `Intl`); `Date.now`, the UTC methods and
+  `toISOString` are unchanged.
 - **Components** (→ §6 node; what the Decky prop receives back):
   - `PanelSection` → `section`; `PanelSectionRow` → its children; `Focusable`, and a `div` holding controls →
     `row` (`flow-children` `horizontal`, `row` or `right`) or `column`; a `Focusable` with `onActivate`, `onClick`,
@@ -1777,7 +1797,10 @@ members) throw `ENOTSUP`.
     host-made skeleton of the page and draws what it added (§7.3; to be built and measured); a library
     context-menu patch → a `contributes.libraryContextMenu` entry, which the porting report asks for;
   - `SteamClient` and the §7 stores → `steam.call` and `steam.store.get`, only for entries of the
-    plugin-callable list (§7.2), reviewed `Register*` callbacks included; any other name throws `EPERM`.
+    plugin-callable list (§7.2); any other name rejects with `EPERM`. `SteamClient.<Ns>.<Register…>(callback, …)`
+    sends the arguments but the callback (a function argument) and returns `{unregister()}` at once, as Steam does;
+    each `steam.callback` runs the callback of its handle, one that came before its handle waits for it, and
+    `unregister()` sends `steam.unregister` (a refused registration's `EPERM` is logged);
     Decided by phase 3's measurements on the corpus: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
     them (10 calls/s, 2 in flight): a blocking `steam.call` in the runtime, or snapshots the stand-in keeps fresh;
     until then the stand-in defines no store globals, since a defined one breaks plugins that test for it;
@@ -2200,22 +2223,33 @@ decided separately (§7.2).
 ### 7.2 Plugin-callable allowlist
 
 - `steam.call` and `steam.store.get` accept only entries of `crates/bathys-steam/plugin-callable.json`
-  (`{"schema": "bathysphere.plugin-callable/1", "methods": {"<Ns.Method>": {"reason", "since", "permission"}},
-  "stores": {"<store>": {"<member path>": {"reason", "since", "permission"}}}}`). `permission` is the narrowest
+  (`{"schema": "bathysphere.plugin-callable/1", "methods": {"<Ns.Method>": {"reason", "since", "permission", "kind",
+  "plugins", "args"?}}, "stores": {"<store>": {"<member path>": {"reason", "since", "permission", "kind",
+  "plugins"}}}}`). `permission` is the narrowest
   §3.3 permission whose data the entry returns (`steam.apps.read` at minimum); a call needs `steam.shim` and that
   permission. hostd enforces the list and each entry's permission (the file is compiled into hostd); the shim
   bundle embeds a byte-for-byte copy (`packages/shim/src/plugin-callable.json`, kept equal by a test) only as a
   second check. Every tool reads hostd's file, directly or as `pluginCallable` in
   `schemas/gen/proto-tables.json` (tools/review, the codemod, the wasm validator); no other copy exists. v1.1
-  ships the list empty (`methods` and `stores` are `{}`), so `steam.call` and `steam.store.get` answer `EPERM`
-  to every name. The list is curated by the host, reviewed by a maintainer, and separate from the stability
-  contract generated by compat-ci. A method must be both in the contract and on this list.
-- In v1.1 it holds read-only methods only: every method name after the namespace matches
-  `^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`, has a known arity in the contract, and takes no callback (no
-  `Register*`). Phase D also allows writes (any other name) and registrations (`Register*`), each reviewed. The
-  list's format and bathys-proto's checks of it gain them, with the entry fields below, together with the first
-  reviewed write or registration; until then the list holds reads only, so no `steamWrites` entry (§3.2) has a
-  reviewed `reason` and hostd refuses its package at consent.
+  shipped the list empty; host API 1.2.0 ships the entries below. The list is curated by the host, reviewed by a
+  maintainer, and separate from the stability contract generated by compat-ci. A method must be both in the
+  contract and on this list.
+- Every entry's `kind` is what its name says: `read` (the name after the namespace matches
+  `^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`; every store member is one), `register` (it starts with `Register`) or `write`
+  (any other name). Every method has a known arity in the contract. `plugins` names, as Decky's plugin database
+  does, the 1 to 128 Decky plugins the entry unblocks (each `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, unique; RULES.md
+  rule 12). A write's and a registration's `args` hold one rule for each argument: a write's for each of its most
+  arguments in the contract, a registration's for each before its callback, the last; a read has none. A rule is
+  `{"type"}` (`integer`, `number`, `string` or `boolean`) with exactly one value rule, none for a boolean: `enum`
+  (1 to 64 unique values of the type), `min` and `max` (numbers of the type, `min` ≤ `max`) or `pattern` (a §3.2
+  `values` pattern, matched whole). bathys-proto refuses a list that breaks any of these, with the never-list.
+- The entries of host API 1.2.0, chosen from the corpus (§10.2) by how many plugins call them, are the reads
+  `InstallFolder.GetInstallFolders` and `Settings.GetCurrentLanguage`, the write
+  `Apps.SetAppResolutionOverride(appid, "Default" | "Native" | "<w>x<h>")`, and the registrations
+  `Apps.RegisterForGameActionStart`, `Apps.RegisterForGameActionEnd`, `Downloads.RegisterForDownloadItems`,
+  `GameSessions.RegisterForAppLifetimeNotifications`, `User.RegisterForPrepareForSystemSuspendProgress`,
+  `User.RegisterForResumeSuspendedGamesProgress` and `User.RegisterForShutdownStart`, each with no argument but
+  its callback, all with `permission` `steam.apps.read`.
 - Never on it: `Console.*`, `Auth.*`, writes in `User.*`, `User.GetLoginUsers`, `Messaging.*`, `WebChat.*`,
   `Browser.OpenDevTools`, `URL.ExecuteSteamURL`, System power, format, reboot and OS-branch methods, writes in
   `Updates.*`, `Parental.*`, writes in `FamilySharing.*`, writes in `InstallFolder.*`, `Apps.AddShortcut`,
@@ -2231,24 +2265,32 @@ decided separately (§7.2).
   injects input, or changes network, proxy, Wi-Fi or Bluetooth settings; any method that invites, messages or
   grants another user anything, publishes, uploads or deletes anything, or resolves cloud saves; any that shows
   Steam-styled UI with plugin text or passes bytes, markup, URLs or paths that Steam parses; and any registration
-  that reports input, keyboard or text entry.
+  that reports input, keyboard or text entry: by name, a `Register*` method in `Input.*` or whose name contains,
+  ASCII case-insensitively, `Input`, `Keyboard`, `Mouse`, `Touch` or `Text`.
 - Adding an entry (Phase D; RULES.md rule 10): a host change in this repository, one function or store member at a
   time, with the Decky plugins that use it (from the corpus, §10.2) and those it unblocks (rule 12). A maintainer
-  reviews every entry (RULES.md rule 16). An entry adds `kind` (`read`, `write` or `register`), `plugins` (those it
-  unblocks) and, for a write, `args` (each argument's JSON type, `integer`, `number`, `string` or `boolean`, with a
-  value rule: an enum, a range or an anchored regex; another value → `EINVAL`) to `reason`, `since` and
-  `permission`. `permission` is a §3.3 permission whose consent words cover what the entry reads or name the change
-  it makes, or one the same change adds to §3.3. A write runs only if the manifest's `steamWrites` lists it, and
-  only from a user action of the plugin (an activation, §5.3) or while a surface of the plugin is open, unless its
-  entry has `background: true` (else `EPERM`). A plugin whose `steam.shim` was granted before 1.2.0 gets writes and
-  registrations only after new consent. Entries ship with hostd, so a plugin that needs one declares an `api` range
-  of that release; on a Steam build whose contract lacks it the call is `ENOTSUP`, and compat-ci reports the build.
-- Registrations (Phase D): the shim registers a reviewed `Register*` method once per injection and arguments,
-  shared with a host-internal registration of it, and sends each callback's arguments, serialised as
-  `steam.store.get` results (§5.3), as the invoke `steam.callback {method, handle, args}` (`handle` an integer
-  that names the registration) only to the plugins that registered with those arguments, at most 10 per second
-  per plugin (more are dropped). The handle's `unregister()`
-  ends one plugin's delivery; stopping its sandbox ends all of them.
+  reviews every entry (RULES.md rule 16). A write's `reason` names the change in plain words, as the consent line
+  shows it (§4.1 `steam.writes`). `permission` is a §3.3 permission whose consent words cover what the entry reads
+  or name the change it makes, or one the same change adds to §3.3. A write runs only if the manifest's
+  `steamWrites` lists it, and only from a user action of the plugin (an activation, §5.3) or while a surface of the
+  plugin is open, unless that `steamWrites` entry has `background: true` (else `EPERM`). A plugin whose last
+  consent was asked by a host before 1.2.0 (no `consentedApi` in `state.json`, §2) gets writes and registrations
+  only after new consent: `EPERM` until an update or reinstall asks again. Entries ship with hostd, so a plugin that
+  needs one declares an `api` range of that release; on a Steam build whose contract lacks it the call is
+  `ENOTSUP`, and compat-ci reports the build.
+- Registrations (Phase D): `steam.call` of a `register` entry gives the calling run a new handle (an integer, never
+  reused while hostd runs; at most 64 live per plugin, else `EQUOTA`) and pushes `shim.register {id, handle, method,
+  args}` (§7.1). The shim registers a method once per injection and arguments, shared with a host-internal
+  registration of it, and keeps every handle that shares it; Steam may call back inside the registering call. Each
+  callback goes to hostd once as `shim.callback {handles, args}`, the arguments serialised as `steam.store.get`
+  results (§5.3; at most 10 a second per registration, the rest dropped, so a busy one costs Steam little). hostd
+  sends it, its keys checked against the never-list again, as the invoke `steam.callback {method, handle, args}` to
+  the run of each handle, at most 10 per second per plugin (more are dropped), and only while that run is ready
+  (§4: never starting or keeping a sandbox). A callback can reach the plugin before the `steam.call` that registered
+  returns; the plugin matches it by `handle`. `steam.unregister {handle}` ends one; the end of a run (a stop, a
+  crash, a disable, an uninstall) ends all of that run's, and hostd pushes `shim.unregister {id, handle}` for each
+  so the shim unregisters from Steam what no one shares any more. A new injection registers every live handle
+  again. The Decky stand-ins return Steam's `{unregister()}` at once and call the callback (§5.6).
 - The never-list stays in Phase D, except that these may be reviewed out one function at a time, each shown in
   consent through `steamWrites` (§4): writes in `Downloads.*` and `InstallFolder.*`, System suspend, and writes in
   `Settings.*` other than account and security settings. Writes in `Updates.*` and `FamilySharing.*` stay never, as
@@ -2256,7 +2298,8 @@ decided separately (§7.2).
   typed broker methods of §5.3 write launch options), and accounts and credentials. Other writes a plugin needs may
   also become typed broker methods (§5.3).
 - Host-internal: `packages/shim/src/host-internal.json` lists every contract method and store member the shim
-  uses for hostd; plugins cannot name them unless a reviewed entry also lists one (Phase D). In v1.1:
+  uses for hostd; plugins cannot name them unless a reviewed entry also lists one (Phase D: only a registration,
+  which the shim then shares). In v1.1:
   `Apps.SetAppLaunchOptions` (`steam.apps.launchOptions.set`,
   the shim's only write), `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
   after the first callback or 2 s), `GameSessions.RegisterForAppLifetimeNotifications` (`app.started`,
@@ -2505,8 +2548,8 @@ Result shapes:
   `hardware`'s lines as the text of the §4.1 lines the prompt shows under each permission (this device's `hw.*`
   lines; `system.profiles`: its own line).
 - `update.check`: `needsConsent` is advisory, from the catalog's data (permissions, network, media; Phase D also
-  `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those (whether
-  there is a `backend`; `programs` as listed, in order; `actions` as listed).
+  `backend`, `programs`, `actions` and `steamWrites`): true when the update adds a permission or changes one of
+  those (whether there is a `backend`; `programs`, `actions` and `steamWrites` as listed, in order).
   `update.apply` computes the exact change from the downloaded manifest; when it needs consent (§4), hostd creates
   a ConsentRequest, pushes it as `consent.request` and returns it as `consent`; the update installs when it is
   accepted. `plugin.rollback` does the same when the rollback target's consent fields differ (§4).
@@ -2682,8 +2725,8 @@ to their `host`), `media` is the manifest's. Revocation ranges compare by semver
 `revocations.json` is strict: unknown members and repeated member names refuse the file; `reason` is 1–300 chars; a
 provider `name` is a Hw1 `ProviderName` (the pattern in `schemas/hw1.xml`) and `versions` a semver range;
 `providers` may be absent. The catalog never carries provider binaries, device profiles, steamos-manager files,
-udev or tmpfiles rules. Phase D adds `backend?` (`true` when the manifest has one), `programs?`, `actions?` and
-`upstream?` (the manifest's, each left out when empty or absent) to each `catalog.json` version and to the target
+udev or tmpfiles rules. Phase D adds `backend?` (`true` when the manifest has one), `programs?`, `actions?`,
+`steamWrites?` and `upstream?` (the manifest's, each left out when empty or absent) to each `catalog.json` version and to the target
 custom metadata, so the store shows them before install and the client checks them (§9.2). Target custom metadata
 for a `.bpk`: `{id, version, api, permissions, network, robustness, layers, sourceCommit, review:{reportTarget,
 approvedBy, date}, rollout:{percent, since}}`. Roles: root 3-of-5 offline keys;
@@ -2694,8 +2737,8 @@ TUF.
 ### 9.2 Client (bathys-store)
 Uses the `tough` crate. `refresh()` → verify and cache metadata in `state/tuf/`; `catalog()`; `download(id, version)` → bytes
 verified by TUF length+hashes; then `Package::open` checks (§3.1) and `Manifest` validation; the manifest's id, version,
-api, permissions, network hosts, layers and robustness (Phase D: also `backend`, `programs`, `actions` and
-`upstream`) must match the target custom metadata. Staged rollout: version is
+api, permissions, network hosts, layers and robustness (Phase D: also `backend`, `programs`, `actions`,
+`steamWrites` and `upstream`) must match the target custom metadata. Staged rollout: version is
 offered if `u16::from_be_bytes(sha256(seed ‖ id ‖ version)[..2]) % 100 < percent`, where `seed` is the 32 bytes decoded
 from `rollout.installSeed`, `id` its UTF-8 bytes, `version` the canonical semver string, `‖` plain concatenation with no
 separators; `percent` ≥ 100 always offers, 0 never.
@@ -3401,8 +3444,14 @@ revocation (§12); a backend's `init` carries its actions' command lines (§5.5)
 against the types; the catalog offers versions with `actions`, and `update.check` counts them (§8.2). Served from
 the packaging step: the release ships the pinned CPython 3.14 with the Decky bridge (§2, §5.5, §9.4), and
 `bathys-helper` with `install-helper.sh` and `uninstall-helper.sh`, which install, update and remove it as root,
-and the helper's hardened units (§2, §9.4, §12). A package with
-`steamWrites` or `contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
+and the helper's hardened units (§2, §9.4, §12). Served from step C3: the plugin-callable list's `kind`, `plugins`
+and `args`, checked by bathys-proto and read by every tool, and its first ten reviewed entries (§7.2); hostd admits
+`steamWrites` on every path with each write's reviewed reason, which every consent renderer shows, refuses a write
+the list does not hold, counts `steamWrites` in `update.check` (§8.2) and in the catalog (§9.1), records the API
+of each consent (`consentedApi`, §2), runs writes after a press or from an open surface (§5.3), and serves
+registrations, `steam.callback` and `steam.unregister` through the shim (§7.1, §7.2); `init` gains `utcOffsets`,
+and the Decky stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6). A package with
+`contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

@@ -317,7 +317,9 @@ fn allowlists_and_doctor_documents_same_verdict() {
     let mut no_kind = read("x", "steam.apps.read");
     no_kind.as_object_mut().unwrap().remove("kind");
     // The never-list and each kind's name rule are bathys-proto's alone (the schema's `rust_only`).
-    for value in [json!({"Apps.SetAppLaunchOptions": read("x", "steam.apps.read")}), json!({"Apps.SetAppHidden": read("x", "steam.apps.read")})] {
+    for value in
+        [json!({"Apps.SetAppLaunchOptions": read("x", "steam.apps.read")}), json!({"Apps.SetAppHidden": read("x", "steam.apps.read")})]
+    {
         let mut bad = list.clone();
         bad["methods"] = value;
         assert!(PluginCallable::from_value(bad.clone()).is_err() && callable.is_valid(&bad), "{bad}");
