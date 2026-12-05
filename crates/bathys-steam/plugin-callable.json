@@ -120,7 +120,7 @@
     "User.RegisterForPrepareForSystemSuspendProgress": {
       "reason": "Tells a plugin that Steam is putting the device to sleep, so it can pause or save its work.",
       "since": "1.2",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "kind": "register",
       "plugins": [
         "bash-shortcuts",
@@ -135,7 +135,7 @@
     "User.RegisterForResumeSuspendedGamesProgress": {
       "reason": "Tells a plugin that the device woke up and Steam resumes its games.",
       "since": "1.2",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "kind": "register",
       "plugins": [
         "DiscordStatus",
@@ -147,7 +147,7 @@
     "User.RegisterForShutdownStart": {
       "reason": "Tells a plugin that Steam is shutting down, so it can save its state.",
       "since": "1.2",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "kind": "register",
       "plugins": [
         "bash-shortcuts",

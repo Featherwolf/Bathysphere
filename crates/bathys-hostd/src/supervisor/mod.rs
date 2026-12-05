@@ -130,6 +130,8 @@ pub struct Timing {
     pub cpu_window: Duration,
     /// A backend's Decky folders are summed this often (§5.5: 10 s).
     pub quota_check: Duration,
+    /// The device's time zone is looked up again this often (§5.2: a minute), unless `time_zone` fixes it.
+    pub zone_check: Duration,
 }
 
 impl Default for Timing {
@@ -151,6 +153,7 @@ impl Default for Timing {
             cpu_check: bathys_sandbox::cpu::CPU_CHECK_INTERVAL,
             cpu_window: bathys_sandbox::cpu::CPU_WINDOW,
             quota_check: Duration::from_secs(10),
+            zone_check: Duration::from_secs(60),
         }
     }
 }

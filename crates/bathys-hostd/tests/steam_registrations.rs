@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Steam writes and registrations (§7.2) as plugins running in the native `bathys-runtime` see them, with hostd's
 //! shim link replaced by a fake one: a registration's handle, `steam.callback` only to the plugins that registered
-//! and at most 10 a second each, `steam.unregister`, the end of a sandbox ending its registrations, a consent from
-//! before 1.2.0 covering neither registrations nor writes, and a write only as `steamWrites` allow: after a press or
-//! from an open surface, in the background when declared, with its arguments' rules. Needs
-//! `cargo build -p bathys-runtime`.
+//! and at most 10 a second each (the rest in order later), `steam.unregister`, the end of a sandbox ending its
+//! registrations, a consent from before 1.2.0 covering neither registrations nor writes, and a write only as
+//! `steamWrites` allow: after a press or from an open surface, in the background when declared, with its arguments'
+//! rules. Needs `cargo build -p bathys-runtime`.
 
 mod harness;
 
@@ -124,14 +124,19 @@ async fn callbacks_reach_the_plugins_that_registered_within_their_rate_until_the
     assert_eq!(serde_json::from_str::<Value>(&got[0]).unwrap(), want, "never-list keys are left out");
     assert_eq!(lines(&h, &b, "CALLBACK ", 1).await.len(), 1);
 
-    // At most 10 a second per plugin; more are dropped.
+    // At most 10 a second per plugin; the rest wait, in order.
     tokio::time::sleep(Duration::from_millis(1100)).await;
     for i in 0..15 {
         steam.steam_callback(ShimCallback { handles: vec![ha], args: vec![json!(i)] }).await;
     }
     assert_eq!(lines(&h, &a, "CALLBACK ", 11).await.len(), 11);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(lines(&h, &a, "CALLBACK ", 12).await.len(), 11, "10 of the 15 sent within a second");
+    assert_eq!(lines(&h, &a, "CALLBACK ", 0).await.len(), 11, "10 of the 15 sent within a second");
+    let args: Vec<Value> = lines(&h, &a, "CALLBACK ", 16).await[1..]
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["args"][0].clone())
+        .collect();
+    assert_eq!(args, (0..15).map(|i| json!(i)).collect::<Vec<_>>(), "the other 5 a second later");
 
     // Unregistering ends one plugin's delivery.
     run(&mut home, &a, "unregister").await;
@@ -140,7 +145,7 @@ async fn callbacks_reach_the_plugins_that_registered_within_their_rate_until_the
     tokio::time::sleep(Duration::from_millis(1100)).await;
     steam.steam_callback(ShimCallback { handles: vec![ha, hb], args: vec![json!("late")] }).await;
     assert_eq!(lines(&h, &b, "CALLBACK ", 2).await.len(), 2);
-    assert_eq!(lines(&h, &a, "CALLBACK ", 12).await.len(), 11, "nothing after unregister");
+    assert_eq!(lines(&h, &a, "CALLBACK ", 17).await.len(), 16, "nothing after unregister");
     assert!(lines(&h, &quiet, "CALLBACK ", 1).await.is_empty(), "only to the plugins that registered");
 
     // Stopping its sandbox ends the others' (disable stops it).

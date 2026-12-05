@@ -142,6 +142,7 @@ fn runtime_protocol_same_verdict() {
         json!({"t": "timer", "id": 1}),
         json!({"t": "shutdown"}),
         json!({"t": "part", "id": 10, "data": "[1,"}),
+        json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": [[0, 60], [1, 120]]}),
     ] {
         assert!(decode_line::<HostToRuntime>(m.to_string().as_bytes()).is_ok(), "Rust: {m}");
         assert!(host.is_valid(&m), "schema: {m}: {}", schema_errors(&host, &m));
@@ -152,6 +153,9 @@ fn runtime_protocol_same_verdict() {
     for (k, v) in [("utcOffsetMin", json!(841)), ("utcOffsetMin", json!(1.5))] {
         let mut bad = init.clone();
         bad[k] = v;
+        assert!(decode_line::<HostToRuntime>(bad.to_string().as_bytes()).is_err() && !host.is_valid(&bad), "{bad}");
+    }
+    for bad in [json!({"t": "zone"}), json!({"t": "zone", "utcOffsetMin": 60, "utcOffsets": []})] {
         assert!(decode_line::<HostToRuntime>(bad.to_string().as_bytes()).is_err() && !host.is_valid(&bad), "{bad}");
     }
     // The native backend's lines (§5.5).

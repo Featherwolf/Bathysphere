@@ -119,7 +119,7 @@
     "User.RegisterForPrepareForSystemSuspendProgress": {
       "args": [],
       "kind": "register",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "plugins": [
         "bash-shortcuts",
         "decky-translator",
@@ -134,7 +134,7 @@
     "User.RegisterForResumeSuspendedGamesProgress": {
       "args": [],
       "kind": "register",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "plugins": [
         "DiscordStatus",
         "HueSync",
@@ -146,7 +146,7 @@
     "User.RegisterForShutdownStart": {
       "args": [],
       "kind": "register",
-      "permission": "steam.apps.read",
+      "permission": "system.info",
       "plugins": [
         "bash-shortcuts",
         "DeckSP",

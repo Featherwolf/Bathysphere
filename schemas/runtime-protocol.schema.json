@@ -269,6 +269,44 @@
         "data"
       ]
     },
+    "host.zone": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "zone"
+        },
+        "utcOffsetMin": {
+          "type": "integer",
+          "minimum": -720,
+          "maximum": 840
+        },
+        "utcOffsets": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer",
+                "minimum": -720,
+                "maximum": 840
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "utcOffsetMin"
+      ]
+    },
     "runtime.ready": {
       "type": "object",
       "properties": {
@@ -4116,6 +4154,9 @@
         },
         {
           "$ref": "#/$defs/host.part"
+        },
+        {
+          "$ref": "#/$defs/host.zone"
         }
       ]
     },

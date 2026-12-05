@@ -359,7 +359,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 ## See your device model, system and battery level
 
-**What it allows:** Lets the plugin see your device model, system version, battery and charger state, and power controls.
+**What it allows:** Lets the plugin see your device model, system version, battery and charger state and power controls, and know when the device goes to sleep, wakes up or Steam shuts down.
 
 **Why a plugin might need it:** For example, to offer settings that suit your device.
 

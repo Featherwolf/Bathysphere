@@ -577,7 +577,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   included, no longer count, nor do pending `backend.event` and `steam.callback` invokes, which only the plugin's own
   backend and registrations cause and which hostd sends only while the sandbox runs for another reason, dropping them
   otherwise; the stop ends both sandboxes and fails them with `ETIMEDOUT`, and the end of a run ends its Steam
-  registrations, §7.2). Timers do not keep a sandbox running; plugins that need a
+  registrations and drops their callbacks still waiting for the plugin's rate, which never keep a sandbox running
+  either, §7.2). Timers do not keep a sandbox running; plugins that need a
   periodic job set `background: true`. Crash → restart with backoff 1 s, 5 s, 30 s; 5 crashes in 10 minutes → plugin
   is suspended and the user is told. While a restart waits, each open
   instance shows a host card "<name> stopped unexpectedly and restarts in <n> s."; at suspension it shows "<name>
@@ -1063,6 +1064,7 @@ Host → runtime:
 {"t":"timer","id":12}                                            a timer the runtime set has fired
 {"t":"shutdown"}
 {"t":"part","id":7,"data":"..."}                                 (Phase D) a piece of a large backend.call result (§5.5)
+{"t":"zone","utcOffsetMin":-300}                                 (Phase D) the device's time zone changed; utcOffsets as in init
 ```
 Runtime → host:
 ```
@@ -1082,8 +1084,11 @@ linear-memory cap (§5.1); the runtime caps the QuickJS heap at it minus 8 MiB. 
 `min` in the same range) is the offset from each `from` on: the offset a year before the start, then every change of
 the zone up to a year after it, so local times stay right across daylight saving time while the sandbox runs (a
 run that lasts longer than a year keeps the last offset); hostd leaves it out when the zone has no change in that
-time. The runtime passes both to the plugin as `__bathys.utcOffsetMin` and `__bathys.utcOffsets`. Buffers the runtime builds
-outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, including
+time. `zone` (Phase D) carries the two again, as `init` would now: hostd looks the device's time zone up again every
+minute (`TZ`, else `/etc/localtime`; not when its configuration fixes one) and, when it or its rules changed, sends
+`zone` to every running runtime and shows `date` props (§6.2) in it from then on. The runtime passes both to the
+plugin as `__bathys.utcOffsetMin` and `__bathys.utcOffsets`, `init`'s and then the latest `zone`'s. Buffers the
+runtime builds outside the QuickJS heap (`atob`, `btoa`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, including
 the URL parser's own) count against the sandbox's linear memory. When one cannot be allocated, the runtime
 ends with its out-of-memory exit (5, `BATHYS-CRASH oom`), not a trap. Message ids are integers 0..2^53−1,
 unique per direction while pending. A line nests at most 128 arrays and objects, envelope included; deeper is
@@ -1098,9 +1103,9 @@ plugin (`console.*` included), drops the rest and records one "n lines dropped" 
 `msg` is cut to 4 KiB; each plugin's log file is capped at 1 MiB with one rotation (≤ 2 MiB per plugin).
 `tree`: hostd forwards at most 10 trees/s per surface instance to Home, the overlay and web clients, and at
 most 4/s to shim-l3; a newer tree replaces one still queued (latest wins), and dropped pushes are not errors.
-Before `ready` (sent once `main.js` has evaluated, top-level `await` included) the runtime handles `result`
-and `timer` lines and keeps up to 64 invokes (4 MiB) in order, answering any more with `EINTERNAL`; calls it
-makes meanwhile go out at once, so hostd answers calls from the first line on. `layers` is fixed for the run:
+Before `ready` (sent once `main.js` has evaluated, top-level `await` included) the runtime handles `result`,
+`part`, `timer` and `zone` lines and keeps up to 64 invokes (4 MiB) in order, answering any more with `EINTERNAL`;
+calls it makes meanwhile go out at once, so hostd answers calls from the first line on. `layers` is fixed for the run:
 a layer is true when the plugin declares it, it is switched on and its health is ok or degraded at start.
 `timer.set` arms a host-side one-shot timer (re-arms an armed id) that hostd answers with `timer`;
 `setInterval` re-arms after each callback. The runtime exits 0 after `shutdown` or end of input, else 2 usage,
@@ -1174,7 +1179,7 @@ The runtime installs this bridge before evaluating `/plugin/<manifest.main>` (de
 ```ts
 globalThis.__bathys = {
   version: 1, api,
-  manifest, layers, locale, steamLanguage?, utcOffsetMin?, utcOffsets?,  // from init; api is the host API version ("1.1.0"), the rest only when init has them
+  manifest, layers, locale, steamLanguage?, utcOffsetMin, utcOffsets,  // from init; api is the host API version ("1.1.0"), steamLanguage only when init has it; the offsets init's, then the latest zone's (undefined when absent)
   call(method: string, params?: unknown): Promise<unknown>,       // rejects with Error{code,message}
   onInvoke(handler: (method: string, params: any) => unknown | Promise<unknown>): void,
   pushTree(surface: string, id: string, tree: unknown, inst?: number): void,  // surface may be "modal" with id = modalId (no inst)
@@ -1744,7 +1749,8 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
   `render` with `EPLUGIN`, so the host draws its error card; after the first tree the push is dropped and
   `ui.refresh` called, whose `render` fails the same way. A modal that fails closes. `init` gains `utcOffsetMin`
   and `utcOffsets`, the device's UTC offsets (§5.2), for the local `Date` methods (the sandbox has no time zone):
-  the globals module's `Date` keeps them in its local getters and setters, `getTimezoneOffset`, a constructor or
+  the globals module's `Date` reads the runtime's latest (a `zone` line replaces them when the device's time zone
+  changes) in its local getters and setters, `getTimezoneOffset`, a constructor or
   `Date.parse` given local fields or a date and time without a zone, `toString`, `toDateString`, `toTimeString` and
   the `toLocale…String` methods (which format as the engine does, without `Intl`); `Date.now`, the UTC methods and
   `toISOString` are unchanged.
@@ -1838,7 +1844,14 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
     plugin-callable list (§7.2); any other name rejects with `EPERM`. `SteamClient.<Ns>.<Register…>(callback, …)`
     sends the arguments but the callback (a function argument) and returns `{unregister()}` at once, as Steam does;
     each `steam.callback` runs the callback of its handle, one that came before its handle waits for it, and
-    `unregister()` sends `steam.unregister` (a refused registration's `EPERM` is logged);
+    `unregister()` sends `steam.unregister` (a refused registration's `EPERM` is logged). Steam's older
+    `System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend` (6 and 11 corpus plugins; not
+    in the L2 contract, and off the list) register the listed `User.RegisterForPrepareForSystemSuspendProgress` and
+    `User.RegisterForResumeSuspendedGamesProgress` instead, so a fork needs `steam.shim` and `system.info`, and run the
+    callback once a sleep or wake without arguments (no caller reads any): on the entry's first progress since one in
+    state Invalid (0) or Complete (1). Unlike Steam's, the sleep one comes when Steam starts preparing the sleep, the
+    wake one when Steam starts resuming its games after waking, both through hostd while the plugin runs, so Steam
+    does not wait for them;
     Decided by phase 3's measurements on the corpus: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
     them (10 calls/s, 2 in flight): a blocking `steam.call` in the runtime, or snapshots the stand-in keeps fresh;
     until then the stand-in defines no store globals, since a defined one breaks plugins that test for it;
@@ -2266,9 +2279,9 @@ decided separately (§7.2).
   (`{"schema": "bathysphere.plugin-callable/1", "methods": {"<Ns.Method>": {"reason", "since", "permission", "kind",
   "plugins", "args"?}}, "stores": {"<store>": {"<member path>": {"reason", "since", "permission", "kind",
   "plugins"}}}}`). `permission` is the narrowest
-  §3.3 permission whose data the entry returns (`steam.apps.read` at minimum); a call needs `steam.shim` and that
-  permission. hostd enforces the list and each entry's permission (the file is compiled into hostd); the shim
-  bundle embeds a byte-for-byte copy (`packages/shim/src/plugin-callable.json`, kept equal by a test) only as a
+  §3.3 permission whose data the entry returns (`steam.apps.read` for Steam's own data, `system.info` for the
+  device's); a call needs `steam.shim` and that permission. hostd enforces the list and each entry's permission (the
+  file is compiled into hostd); the shim bundle embeds a byte-for-byte copy (`packages/shim/src/plugin-callable.json`, kept equal by a test) only as a
   second check. Every tool reads hostd's file, directly or as `pluginCallable` in
   `schemas/gen/proto-tables.json` (tools/review, the codemod, the wasm validator); no other copy exists. v1.1
   shipped the list empty; host API 1.2.0 ships the entries below. The list is curated by the host, reviewed by a
@@ -2289,7 +2302,8 @@ decided separately (§7.2).
   `Apps.RegisterForGameActionStart`, `Apps.RegisterForGameActionEnd`, `Downloads.RegisterForDownloadItems`,
   `GameSessions.RegisterForAppLifetimeNotifications`, `User.RegisterForPrepareForSystemSuspendProgress`,
   `User.RegisterForResumeSuspendedGamesProgress` and `User.RegisterForShutdownStart`, each with no argument but
-  its callback, all with `permission` `steam.apps.read`.
+  its callback. The three `User.*` registrations, which tell when the device sleeps, wakes or Steam shuts down, have
+  `permission` `system.info` (its consent words cover the device's power, §4.1); the other seven `steam.apps.read`.
 - Never on it: `Console.*`, `Auth.*`, writes in `User.*`, `User.GetLoginUsers`, `Messaging.*`, `WebChat.*`,
   `Browser.OpenDevTools`, `URL.ExecuteSteamURL`, System power, format, reboot and OS-branch methods, writes in
   `Updates.*`, `Parental.*`, writes in `FamilySharing.*`, writes in `InstallFolder.*`, `Apps.AddShortcut`,
@@ -2323,14 +2337,18 @@ decided separately (§7.2).
   args}` (§7.1). The shim registers a method once per injection and arguments, shared with a host-internal
   registration of it, and keeps every handle that shares it; Steam may call back inside the registering call. Each
   callback goes to hostd once as `shim.callback {handles, args}`, the arguments serialised as `steam.store.get`
-  results (§5.3; at most 10 a second per registration, the rest dropped, so a busy one costs Steam little). hostd
-  sends it, its keys checked against the never-list again, as the invoke `steam.callback {method, handle, args}` to
-  the run of each handle, at most 10 per second per plugin (more are dropped), and only while that run is ready
-  (§4: never starting or keeping a sandbox). A callback can reach the plugin before the `steam.call` that registered
+  results (§5.3; at most 10 a second per registration, so a busy one costs Steam little; the rest wait in order, at
+  most 32, the oldest dropped first, and go to the handles still there). hostd sends it, its keys checked against the
+  never-list again, as the invoke `steam.callback {method, handle, args}` to the run of each handle, at most 10 per
+  second per plugin; the rest wait in order, at most 32 per plugin, the oldest dropped first, and a handle's go with
+  it (`steam.unregister`, the end of its run). A callback reaches a run only while it is ready (§4: waiting ones
+  never start or keep a sandbox). A callback can reach the plugin before the `steam.call` that registered
   returns; the plugin matches it by `handle`. `steam.unregister {handle}` ends one; the end of a run (a stop, a
   crash, a disable, an uninstall) ends all of that run's, and hostd pushes `shim.unregister {id, handle}` for each
   so the shim unregisters from Steam what no one shares any more. A new injection registers every live handle
-  again. The Decky stand-ins return Steam's `{unregister()}` at once and call the callback (§5.6).
+  again. The Decky stand-ins return Steam's `{unregister()}` at once and call the callback (§5.6); they answer
+  Steam's older `System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend`, which are not in the
+  L2 contract and stay off this list, through the suspend and resume entries.
 - The never-list stays in Phase D, except that these may be reviewed out one function at a time, each shown in
   consent through `steamWrites` (§4): writes in `Downloads.*` and `InstallFolder.*`, System suspend, and writes in
   `Settings.*` other than account and security settings. Writes in `Updates.*` and `FamilySharing.*` stay never, as
@@ -3514,7 +3532,13 @@ path with each write's reviewed reason, which every consent renderer shows, refu
 counts `steamWrites` in `update.check` (§8.2) and in the catalog (§9.1), records the API of each consent
 (`consentedApi`, §2), runs writes after a press or from an open surface (§5.3), and serves registrations,
 `steam.callback` and `steam.unregister` through the shim (§7.1, §7.2); `init` gains `utcOffsets`, and the Decky
-stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6).
+stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6). Then, from the owner's answers to
+C3's calls: callbacks over the rate wait in order instead of being dropped, at most 32 per plugin in hostd and per
+registration in the shim, and go with their handle or run (§4, §7.2); hostd looks the device's time zone up every
+minute and sends a change to running runtimes as the `zone` line, which the stand-ins' `Date` follows (§5.2, §5.6);
+the three `User.*` power registrations need `system.info`, whose FAQ text names sleep, wake and shutdown (§4.1,
+§7.2); and the stand-ins answer Steam's older `System.RegisterForOnSuspendRequest` and
+`System.RegisterForOnResumeFromSuspend` through them (§5.6).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

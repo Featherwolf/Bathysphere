@@ -270,7 +270,7 @@ impl RunShared {
         true
     }
 
-    fn send(&self, msg: &HostToRuntime) -> bool {
+    pub(super) fn send(&self, msg: &HostToRuntime) -> bool {
         match encode_line(msg) {
             Ok(line) => self.send_line(line),
             Err(e) => {

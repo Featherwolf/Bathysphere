@@ -208,7 +208,13 @@ export class Shim {
       },
     });
     this.yielder = makeYield(env);
-    this.registry = new Registry(adapter, (fn) => this.guard(fn), () => env.now(), (handles, args) => this.callback(handles, args));
+    this.registry = new Registry(
+      adapter,
+      (fn) => this.guard(fn),
+      () => env.now(),
+      (fn, ms) => void env.setTimeout(fn, ms),
+      (handles, args) => this.callback(handles, args),
+    );
     this.running = new RunningApps(adapter, env, {
       started: (appid) => this.event("app.started", { appid }),
       stopped: (appid) => this.event("app.stopped", { appid }),

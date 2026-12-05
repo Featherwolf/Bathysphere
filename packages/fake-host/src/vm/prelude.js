@@ -456,6 +456,9 @@
       onInvoke,
       pushTree,
       log,
+      // The device's UTC offsets (§5.2): the fake host sends none, in init or a `zone` line.
+      utcOffsetMin: undefined,
+      utcOffsets: undefined,
     };
     if (boot.steamLanguage !== undefined) bridge.steamLanguage = boot.steamLanguage;
     ObjectFreeze(bridge);

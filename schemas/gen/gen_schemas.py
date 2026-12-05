@@ -485,20 +485,22 @@ def runtime_protocol_schema():
     sid = SAFE_INT
     tree = {"$ref": BASE + "ui-tree.schema.json"}
     part = obj({"t": {"const": "part"}, "id": sid, "data": {"type": "string", "maxLength": T["runtime"]["maxInlineBytes"]}}, ["t", "id", "data"])
+    utc = {"utcOffsetMin": {"type": "integer", "minimum": -720, "maximum": 840},
+           "utcOffsets": arr({"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer", "minimum": -720, "maximum": 840}],
+                              "minItems": 2, "maxItems": 2}, 1, 32)}
     host_msgs = {
         "init": obj({"t": {"const": "init"}, "manifest": {"$ref": BASE + "manifest.schema.json"}, "api": {"const": T["hostApiVersion"]},
                      "locale": {"type": "string", "minLength": 1}, "steamLanguage": {"type": "string", "pattern": r"^[a-z]+$"},
                      "layers": obj({k: BOOL for k in ["l0", "l1", "l2", "l3"]}, ["l0", "l1", "l2", "l3"]), "settings": {"type": "object"},
                      "memoryLimitMb": {"type": "integer", "minimum": T["runtime"]["memoryLimitMb"]["min"], "maximum": T["runtime"]["memoryLimitMb"]["max"]},
-                     "utcOffsetMin": {"type": "integer", "minimum": -720, "maximum": 840},
-                     "utcOffsets": arr({"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer", "minimum": -720, "maximum": 840}],
-                                        "minItems": 2, "maxItems": 2}, 1, 32)},
+                     **utc},
                     ["t", "manifest", "api", "locale", "layers", "settings"]),
         "result": outcome({"t": {"const": "result"}, "id": sid}, ["t", "id"]),
         "invoke": obj({"t": {"const": "invoke"}, "id": sid, "m": enum(*T["invokeMethods"]), "p": {"type": "object"}}, ["t", "id", "m"]),
         "timer": obj({"t": {"const": "timer"}, "id": sid}, ["t", "id"]),
         "shutdown": obj({"t": {"const": "shutdown"}}, ["t"]),
         "part": part,
+        "zone": obj({"t": {"const": "zone"}, **utc}, ["t", "utcOffsetMin"]),
     }
     runtime_msgs = {
         "ready": obj({"t": {"const": "ready"}}, ["t"]),

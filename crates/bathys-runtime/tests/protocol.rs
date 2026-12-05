@@ -55,7 +55,7 @@ fn bridge_shape_matches_spec() {
     assert_eq!(
         v,
         json!({
-            "keys": ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "version"],
+            "keys": ["api", "call", "layers", "locale", "log", "manifest", "onInvoke", "pushTree", "utcOffsetMin", "utcOffsets", "version"],
             "version": 1,
             "locale": "en",
             "api": bathys_proto::HOST_API_VERSION_STR,
@@ -96,6 +96,11 @@ fn init_utc_offsets_reach_the_plugin() {
     h.send_json(&init);
     h.wait_ready();
     assert_eq!(h.invoke_ok("x", json!({})), json!([-210, [[0, -210], [1_000, -150]]]));
+    // The device's time zone changed: `zone` replaces both, frozen as init's are.
+    h.send(&HostToRuntime::Zone { utc_offset_min: 60, utc_offsets: Some(vec![(0, 60), (2_000, 120)]) });
+    assert_eq!(h.invoke_ok("x", json!({})), json!([60, [[0, 60], [2_000, 120]]]));
+    h.send(&HostToRuntime::Zone { utc_offset_min: 330, utc_offsets: None });
+    assert_eq!(h.invoke_ok("x", json!({})), json!([330, null]));
     h.shutdown();
 }
 

@@ -166,9 +166,25 @@ const registrations = new Map<number, (...args: unknown[]) => unknown>();
 const early = new Map<number, unknown[][]>();
 let pending = 0;
 
+/** Steam's older sleep and wake registrations, outside the L2 contract, and the listed entries that answer them (§5.6). */
+const OLDER: Record<string, string> = {
+  "System.RegisterForOnSuspendRequest": "User.RegisterForPrepareForSystemSuspendProgress",
+  "System.RegisterForOnResumeFromSuspend": "User.RegisterForResumeSuspendedGamesProgress",
+};
+
 /** A `Register*` method (§7.2): its callback (the function argument) stays here, and `{unregister()}` comes back at once. */
 function register(method: string, args: unknown[]) {
-  const callback = args.find((a) => typeof a === "function") as (...a: unknown[]) => unknown;
+  let callback = args.find((a) => typeof a === "function") as (...a: unknown[]) => unknown;
+  if (OLDER[method]) {
+    // Once a sleep or wake, without arguments: on the entry's first progress since one in state Invalid (0) or Complete (1).
+    const older = callback;
+    let first = true;
+    method = OLDER[method]!;
+    callback = (p: any) => {
+      if (first) older();
+      first = !(p?.state > 1);
+    };
+  }
   let handle: number | undefined;
   let ended = false;
   pending++;
@@ -196,7 +212,8 @@ export async function steamCallback({ handle, args }: { handle: number; args: un
 
 /**
  * SteamClient (§7.2): `steam.call`, which the host refuses (EPERM) for every method not on the plugin-callable list;
- * a `Register*` method registers its callback (an EPERM is logged).
+ * a `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
+ * entries that answer them.
  */
 export const SteamClient = new Proxy({}, {
   get: (_, ns) => new Proxy({}, {

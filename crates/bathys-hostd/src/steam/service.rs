@@ -1116,24 +1116,39 @@ impl Svc {
         });
     }
 
-    /// Deliver a `shim.callback` (§7.2): to each registration's run, within its plugin's rate; a handle whose run
-    /// ended meanwhile ends too.
+    /// Queue a `shim.callback` for each registration it names (§7.2), and deliver what is due.
     async fn callback(&self, cb: bathys_proto::shim::ShimCallback) {
         let mut args = Value::Array(cb.args);
         if scrub_result(&mut args).is_err() {
             return;
         }
         let Value::Array(args) = args else { return };
-        let out = lock(&self.st).regs.deliveries(&cb.handles, Instant::now());
+        lock(&self.st).regs.push(&cb.handles, &args);
+        self.deliver();
+    }
+
+    /// Deliver the callbacks due, each to its registration's run (a handle whose run ended meanwhile ends too), and
+    /// wake up for the ones still waiting.
+    fn deliver(&self) {
+        let (out, wake) = lock(&self.st).regs.due(Instant::now());
         let sup = self.ctx.svc().supervisor.clone();
         let mut gone = Vec::new();
-        for (handle, r) in out {
-            let p = SteamCallbackParams { method: r.method, handle, args: args.clone() };
+        for (handle, r, args) in out {
+            let p = SteamCallbackParams { method: r.method, handle, args };
             if !sup.steam_callback(&r.plugin, r.run, p) && lock(&self.st).regs.remove(&r.plugin, handle) {
                 gone.push(handle);
             }
         }
         self.unregister_in_shim(gone);
+        if let Some(at) = wake {
+            let me = self.me.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep_until(at).await;
+                if let Some(me) = me.upgrade() {
+                    me.deliver();
+                }
+            });
+        }
     }
 
     async fn call(&self, call: &CallCtx, method: &str, p: &Value) -> RpcResult<Value> {
