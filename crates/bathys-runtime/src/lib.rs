@@ -10,10 +10,11 @@
 //! ## Lifecycle
 //!
 //! 1. Read the first line: it must be `init` (`manifest`, `api`, `locale`, `layers`, `settings`,
-//!    optionally v1.1 `steamLanguage` and the runtime's `memoryLimitMb`).
+//!    optionally v1.1 `steamLanguage` and the runtime's `memoryLimitMb`, and Phase D `utcOffsetMin` and
+//!    `utcOffsets`).
 //! 2. Compile `prelude.js` and `/plugin/<manifest.main>` (module), install `__bathys` and the web
 //!    globals, evaluate `main.js`. Until its evaluation settles (top-level `await` is allowed),
-//!    `result` and `timer` messages are processed and `invoke`s are queued.
+//!    `result`, `part`, `timer` and (Phase D) `zone` messages are processed and `invoke`s are queued.
 //! 3. Write `{"t":"ready"}` (and a `debug` log line with start-up figures), then loop:
 //!    run pending jobs → flush output → block reading the next line.
 //! 4. `shutdown` or end of input: flush and exit 0.
@@ -276,8 +277,15 @@ fn run_inner<R: BufRead>(opts: &Options, reader: &mut LineReader<R>, out: &Rc<Re
     let layers = init.layers.map(|r| r.get()).unwrap_or("{}");
     let api = init.api.as_deref().unwrap_or(bathys_proto::HOST_API_VERSION_STR);
     let locale = init.locale.as_deref().unwrap_or("en");
-    let info =
-        BootInfo { manifest: manifest_raw.get(), layers, locale, api, steam_language: init.steam_language.as_deref() };
+    let info = BootInfo {
+        manifest: manifest_raw.get(),
+        layers,
+        locale,
+        api,
+        steam_language: init.steam_language.as_deref(),
+        utc_offset_min: init.utc_offset_min,
+        utc_offsets: init.utc_offsets.map(|r| r.get()),
+    };
 
     // 2. compile, install, evaluate
     let source = read_main(&opts.plugin_dir, &main)?;

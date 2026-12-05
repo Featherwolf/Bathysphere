@@ -63,7 +63,7 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["session.env.read", "session.env.read"],
   ["systemd.user.units", "systemd.user.read"],
   ["clipboard.write", "clipboard.write"],
-  ["steam.call", "steam.shim"], ["steam.store.get", "steam.shim"],
+  ["steam.call", "steam.shim"], ["steam.store.get", "steam.shim"], ["steam.unregister", "steam.shim"],
   ["ui.refresh", null], ["ui.confirm", null], ["ui.details", null], ["ui.modal.open", null], ["ui.modal.close", null],
   ["ui.openUrl", "ui.openUrl"],
   // Phase D: no permission; `backend.call` needs manifest `backend` and `actions.run` a declared action (§3.3).
@@ -312,10 +312,10 @@ export const HOST_INTERNAL_EVENTS: ReadonlySet<string> = new Set(["gamePage.clos
 /**
  * Members of the frozen `__bathys` bridge: exactly what the runtime prelude installs
  * (crates/bathys-runtime/src/js/prelude.js: version, api, manifest, layers, locale, call, onInvoke,
- * pushTree, log, plus steamLanguage when init carries it). SPEC §5.2 and the SDK's BathysBridge type
- * do not list `api`; the runtime provides it, so using it is not probing.
+ * pushTree, log, plus steamLanguage, utcOffsetMin and utcOffsets when init carries them). SPEC §5.2 and
+ * the SDK's BathysBridge type do not list `api`; the runtime provides it, so using it is not probing.
  */
-export const BRIDGE_MEMBERS = new Set(["version", "api", "manifest", "layers", "locale", "steamLanguage", "call", "onInvoke", "pushTree", "log"]);
+export const BRIDGE_MEMBERS = new Set(["version", "api", "manifest", "layers", "locale", "steamLanguage", "utcOffsetMin", "utcOffsets", "call", "onInvoke", "pushTree", "log"]);
 
 /** §6.1 node types (bathys-proto ui/mod.rs node_types!): v1, then Phase A, then Phase B. */
 export const UI_NODE_TYPES = new Set([

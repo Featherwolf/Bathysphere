@@ -148,6 +148,70 @@ test("shim.call: EPERM, ENOTSUP, EINVAL, EINTERNAL, ETIMEDOUT, EQUOTA", async ()
   assert.equal(r.sent.length, n);
 });
 
+test("shim.call of a write: only a listed write, with the arguments its rules allow", async () => {
+  const r = rig();
+  assert.deepEqual(await r.ask("shim.call", { id: 1, method: "Apps.SetAppResolutionOverride", args: [570, "1280x800"] }), { id: 1, ok: true, v: null });
+  assert.deepEqual(r.fake.callsOf("Apps.SetAppResolutionOverride"), [[570, "1280x800"]]);
+  assert.equal(errCode(await r.ask("shim.call", { id: 2, method: "Apps.SetAppResolutionOverride", args: [570, "1280x800; rm"] })), "EINVAL");
+  assert.equal(errCode(await r.ask("shim.call", { id: 3, method: "Apps.SetAppResolutionOverride", args: ["570", "Native"] })), "EINVAL");
+  assert.equal(errCode(await r.ask("shim.call", { id: 4, method: "Apps.SetAppHidden", args: [570, true] })), "EPERM", "not listed");
+  assert.equal(errCode(await r.ask("shim.call", { id: 5, method: "Downloads.RegisterForDownloadItems", args: [] })), "EPERM", "a registration is shim.register's");
+  assert.equal(r.fake.callsOf("Apps.SetAppResolutionOverride").length, 1);
+});
+
+test("shim.register: one Steam registration per method and args, shared with the shim's own; callbacks to every handle; unregistered with the last", async () => {
+  const r = rig();
+  const callbacks = () => r.msgs().filter((m) => m.op === "shim.callback").map((m) => m.p);
+  const lifetime = "GameSessions.RegisterForAppLifetimeNotifications";
+  assert.equal(r.fake.lifetime.size, 1, "the shim's own");
+  assert.deepEqual(await r.ask("shim.register", { id: 1, handle: 7, method: lifetime, args: [] }), { id: 1, ok: true, v: {} });
+  assert.deepEqual(await r.ask("shim.register", { id: 2, handle: 8, method: lifetime, args: [] }), { id: 2, ok: true, v: {} });
+  assert.deepEqual(await r.ask("shim.register", { id: 3, handle: 7, method: lifetime, args: [] }), { id: 3, ok: true, v: {} }, "again: no error");
+  assert.equal(r.fake.lifetime.size, 1, "still one Steam registration");
+  r.fake.notifyLifetime(570, 1, true);
+  await until(() => callbacks().length === 1);
+  assert.deepEqual(callbacks(), [{ handles: [7, 8], args: [{ unAppID: 570, nInstanceID: 1, bRunning: true }] }]);
+  assert.ok(r.events("app.started").length === 1, "the shim's own listener too");
+  // A callback inside the registering call reaches the new handle; never-list keys are left out.
+  assert.deepEqual(await r.ask("shim.register", { id: 4, handle: 9, method: "Downloads.RegisterForDownloadItems", args: [] }), { id: 4, ok: true, v: {} });
+  await until(() => callbacks().length === 2);
+  assert.deepEqual(callbacks()[1], { handles: [9], args: [true, [{ appid: 570 }]] });
+  for (const [p, want] of [
+    [{ id: 5, handle: 10, method: "Apps.RegisterForAppDetails", args: [570] }, "EPERM"],
+    [{ id: 6, handle: 10, method: "Downloads.RegisterForDownloadItems", args: [1] }, "EINVAL"],
+    [{ id: 7, handle: 10, method: "Apps.SetAppResolutionOverride", args: [570, "Native"] }, "EPERM"],
+    [{ id: 8, method: lifetime, args: [] }, "EINVAL"],
+  ] as const) {
+    assert.equal(errCode(await r.ask("shim.register", p)), want, JSON.stringify(p));
+  }
+  // At most 10 a second of one registration go to plugins; the rest wait, in order, at most 32 (the oldest dropped).
+  const apps = (from: number) => callbacks().slice(from).map((c) => (c.args as { unAppID: number }[])[0]!.unAppID);
+  for (let i = 0; i < 12; i++) r.fake.notifyLifetime(600 + i, 1, true);
+  await until(() => callbacks().length === 11);
+  await flush();
+  assert.equal(callbacks().length, 11, "with the first, 10 within the second");
+  r.clock.advance(1000);
+  await until(() => callbacks().length === 14);
+  assert.deepEqual(apps(11), [609, 610, 611]);
+  r.clock.advance(1000);
+  for (let i = 0; i < 50; i++) r.fake.notifyLifetime(1000 + i, 1, true);
+  await until(() => callbacks().length === 24);
+  r.clock.advance(4000);
+  await until(() => callbacks().length === 56);
+  assert.deepEqual(apps(24).slice(0, 2), [1018, 1019], "1010 to 1017 dropped");
+  assert.equal(apps(24).at(-1), 1049);
+  // The shim's registration stays until its own listener leaves too; the download one ends with its handle.
+  for (const [id, handle] of [[11, 7], [12, 8], [13, 9], [14, 99]] as const) {
+    assert.deepEqual(await r.ask("shim.unregister", { id, handle }), { id, ok: true, v: {} });
+  }
+  assert.deepEqual([r.fake.lifetime.size, r.fake.downloadCbs.size], [1, 0]);
+  r.fake.notifyLifetime(800, 1, true);
+  await flush();
+  assert.equal(callbacks().length, 56, "no handle left");
+  r.handler.stop();
+  assert.equal(r.fake.activeRegistrations(), 0);
+});
+
 test("shim.store: allowlisted own members, MobX accessors, the never-list and path rules", async () => {
   const r = rig();
   r.fake.running = [570, 3000000001];

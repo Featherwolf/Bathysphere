@@ -32,7 +32,7 @@ use tokio::time::Instant;
 
 use bathys_proto::api::{ConsentContext, ConsentRequest};
 use bathys_proto::consent::{self, ConsentLine};
-use bathys_proto::manifest::{ConsentChange, ConsentField, MediaGroups};
+use bathys_proto::manifest::{ConsentChange, MediaGroups};
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
@@ -227,20 +227,25 @@ fn hardware_texts(m: &Manifest, hw: &BTreeMap<Permission, Vec<ConsentLine>>) -> 
         .collect()
 }
 
-/// Refuse a manifest that uses a Phase D field this hostd cannot serve yet (`ENOTSUP`): Steam writes and
-/// routes. The registry calls it wherever a package is admitted, updated, enabled or run, so none of them exists
-/// and no prompt shows one (fail closed).
-pub fn refuse_phase_d(m: &Manifest) -> RpcResult<()> {
-    let used = [("steamWrites", !m.steam_writes.is_empty()), ("contributes.routes", !m.contributes.routes.is_empty())];
-    match used.into_iter().find(|(_, u)| *u) {
-        Some((field, _)) => {
-            Err(rpc_err(ErrorCode::Enotsup, format!("{} uses `{field}`, which this Bathysphere can't run yet", m.name)))
-        }
-        None => Ok(()),
-    }
+/// The reviewed `reason` of each of `m`'s Steam writes (§7.2), from the plugin-callable list hostd compiles in. A
+/// write the list does not hold as a write refuses the package (`ENOTSUP`): this Bathysphere cannot run it.
+pub fn steam_write_reasons(m: &Manifest) -> RpcResult<BTreeMap<String, String>> {
+    let list = crate::steam::compiled_callable();
+    (m.steam_writes.iter())
+        .map(|w| match list.methods.get(&w.method).filter(|e| e.kind == bathys_proto::callable::Kind::Write) {
+            Some(e) => Ok((w.method.clone(), e.reason.clone())),
+            None => Err(rpc_err(
+                ErrorCode::Enotsup,
+                format!(
+                    "{} changes `{}` in Steam, which is not a reviewed Steam write of this Bathysphere",
+                    m.name, w.method
+                ),
+            )),
+        })
+        .collect()
 }
 
-/// Build the `ConsentRequest` the prompt shows for `m` (§4, §8.2); [`refuse_phase_d`] first.
+/// Build the `ConsentRequest` the prompt shows for `m` (§4, §8.2).
 pub fn build_request(
     ctx: &HostCtx,
     groups: &MediaGroups,
@@ -248,26 +253,20 @@ pub fn build_request(
     m: &Manifest,
     o: RequestOptions,
 ) -> RpcResult<ConsentRequest> {
-    refuse_phase_d(m)?;
     let action_descriptions = crate::broker::actions::descriptions(m)?;
+    let steam_write_reasons = steam_write_reasons(m)?;
     let hw = ctx.svc().hardware.consent_envelope();
     let icon = icon_path(m, &consent_id);
-    let mut update = o.update;
-    // Writes and routes are refused above, so `changed` never names them, even when every field counts as changed
-    // because the consented version is gone (§8.2).
-    if let Some((_, change)) = &mut update {
-        change.changed.retain(|f| ConsentField::ALL[..13].contains(f));
-    }
     let mut c = ConsentContext {
         consent_id,
         local: o.local,
         sha256: if o.local { o.sha256 } else { None },
         icon,
-        update,
+        update: o.update,
         replaces_source: o.replaces_source,
         hardware_lines: hardware_texts(m, &hw),
         action_descriptions,
-        // No write to describe: they are refused above.
+        steam_write_reasons,
         ..ConsentContext::default()
     };
     c.lines = consent::prompt(m, &c, groups, &hw);
@@ -309,10 +308,11 @@ mod tests {
         }
     }
 
-    /// A backend, its programs and the Decky plugin a package forks are asked for with their §4.1 lines, the fork as
-    /// checked only from the catalog. Steam writes and routes get no prompt yet: `ENOTSUP` naming the field.
+    /// A backend, its programs, its pages and the Decky plugin a package forks are asked for with their §4.1 lines,
+    /// the fork as checked only from the catalog. Steam writes are asked for by their reviewed reasons, and a write the
+    /// plugin-callable list does not hold is refused (`ENOTSUP`).
     #[tokio::test]
-    async fn backends_are_asked_for_and_the_rest_of_phase_d_is_refused() {
+    async fn backends_routes_and_writes_are_asked_for() {
         let d = tempfile::tempdir().unwrap();
         let ctx = crate::testing::ctx(d.path());
         let base = r#"{"manifestVersion":1,"id":"io.example.consent.d","name":"D","version":"1.0.0","description":"d","api":"^1.2""#;
@@ -333,14 +333,28 @@ mod tests {
         let r = build(&fork, true).unwrap();
         assert_eq!(ids(&r), ["source.local", "fork.local", "prompt.can", "backend", "programs"]);
         assert!(!r.upstream.unwrap().checked);
-        for (field, extra) in [
-            ("steamWrites", r#""permissions":["steam.shim"],"steamWrites":[{"method":"Apps.SetAppHidden"}]"#),
-            ("contributes.routes", r#""contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}"#),
-        ] {
-            let m = Manifest::parse(&format!("{base},{extra}}}")).unwrap();
-            let e = build(&m, false).unwrap_err();
-            assert_eq!(e.code, ErrorCode::Enotsup, "{field}");
-            assert!(e.message.contains(&format!("`{field}`, which this Bathysphere can't run yet")), "{e:?}");
+        let pages = r#","contributes":{"routes":[{"id":"big","title":"Big","path":"/notes/:appid"}]}}"#;
+        let r = build(&Manifest::parse(&format!("{base}{pages}")).unwrap(), false).unwrap();
+        assert_eq!(ids(&r), ["prompt.can", "routes"]);
+        assert_eq!(r.lines[1].text(str::to_owned), "Add these pages to Steam: Big");
+        assert_eq!(r.routes.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["Big"]);
+        let writes = |w: &str| {
+            Manifest::parse(&format!(r#"{base},"permissions":["steam.shim"],"steamWrites":[{w}]}}"#)).unwrap()
+        };
+        let r = build(&writes(r#"{"method":"Apps.SetAppResolutionOverride","background":true}"#), false).unwrap();
+        assert_eq!(ids(&r), ["prompt.can", "steam.shim", "steam.writes.background"]);
+        assert_eq!(
+            r.lines[2].text(str::to_owned),
+            "Make these changes in Steam while its panel is closed: Change the resolution a game runs at"
+        );
+        assert_eq!(
+            (r.steam_writes[0].reason.as_str(), r.steam_writes[0].background),
+            ("Change the resolution a game runs at", true)
+        );
+        for method in ["Apps.SetAppHidden", "Apps.SetThirdPartyControllerConfiguration"] {
+            let e = build(&writes(&format!(r#"{{"method":"{method}"}}"#)), false).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Enotsup, "{method}: not a reviewed write");
+            assert!(e.message.contains(method), "{e:?}");
         }
     }
 

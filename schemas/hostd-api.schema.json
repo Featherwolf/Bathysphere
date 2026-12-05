@@ -2056,7 +2056,9 @@
             "modal.closed",
             "doctor.progress",
             "hardware.changed",
-            "consent.resolved"
+            "consent.resolved",
+            "route.open",
+            "route.close"
           ]
         },
         "p": {
@@ -2602,6 +2604,72 @@
                 "required": [
                   "consentId",
                   "accepted"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "route.open"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "route.close"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "id": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "id"
                 ]
               }
             }

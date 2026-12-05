@@ -174,10 +174,16 @@ fn plugin_callable() -> Value {
 }
 
 #[test]
-fn plugin_callable_is_empty_for_v1_1_and_the_shim_copy_matches() {
-    // Goal 1 ships no plugin-callable entries (D-PLUGIN-CALLABLE); the shim embeds a byte-equal copy.
-    let list = plugin_callable();
-    assert_eq!(list, json!({"schema": bathys_proto::callable::SCHEMA, "methods": {}, "stores": {}}));
+fn plugin_callable_keeps_the_contract_and_the_shim_copy_matches() {
+    // The reviewed entries (§7.2): each kind's name rule and the never-list (the loader), the L2 contract's arity
+    // that their `args` cover; the shim embeds a byte-equal copy.
+    use bathys_proto::callable::{method_never, Kind, L2Contract, PluginCallable};
+    let list = PluginCallable::parse(include_str!("../../bathys-steam/plugin-callable.json")).unwrap();
+    let contract = L2Contract::parse(include_str!("../../../tools/compat-ci/contract.json")).unwrap();
+    assert!(list.check_against(&contract).is_empty(), "{:?}", list.check_against(&contract));
+    assert!(list.methods.keys().all(|m| method_never(m).is_none()));
+    let kinds = |k: Kind| list.methods.values().filter(|e| e.kind == k).count();
+    assert!(kinds(Kind::Read) > 0 && kinds(Kind::Write) > 0 && kinds(Kind::Register) > 0, "the first set has each kind");
     assert_eq!(
         include_str!("../../bathys-steam/plugin-callable.json"),
         include_str!("../../../packages/shim/src/plugin-callable.json"),

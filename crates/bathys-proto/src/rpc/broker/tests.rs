@@ -298,6 +298,17 @@ fn phase_d_methods() {
     ok("ui.navigate", json!({"path": "/bathysphere/io.github.alice.notes/big"}));
     ok("ui.navigate", json!({"path": "anything"}));
     bad("ui.navigate", json!({}));
+    ok("ui.navigate", json!({"back": true}));
+    ok("ui.navigate", json!({"closeSideMenus": true}));
+    for p in [
+        json!({"back": false}),
+        json!({"closeSideMenus": false}),
+        json!({"path": "/x", "back": true}),
+        json!({"back": true, "closeSideMenus": true}),
+        json!({"back": null}),
+    ] {
+        bad("ui.navigate", p);
+    }
     ok("backend.call", json!({"method": "get"}));
     ok("backend.call", json!({"method": "get", "args": [1, null, {"a": null}]}));
     ok("backend.call", json!({"method": "set", "kwargs": {"key": "x", "value": null}}));

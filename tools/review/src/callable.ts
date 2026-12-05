@@ -3,22 +3,38 @@
 // never-list by name (bathys-proto crates/bathys-proto/src/callable.rs). The allowlist is the one
 // hostd compiles in, crates/bathys-steam/plugin-callable.json: it is read from that file when the
 // repository is around (BATHYS_PLUGIN_CALLABLE overrides the path), else from bathys-proto's wasm
-// (`tables`, the same file compiled in), else the copy below is used (v1.1 ships an empty list, so
-// every steam.call and steam.store.get answers EPERM). test/spec-tables.test.ts keeps the copy
-// equal to the file and the never-list equal to packages/shim/src/never-list.json.
+// (`tables`, the same file compiled in), else the copy below is used. test/spec-tables.test.ts keeps
+// the copy equal to the file and the never-list equal to packages/shim/src/never-list.json.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findProtoWasm, protoTables } from "./proto-wasm.js";
 
+/** What a method does (§7.2): its name rule, and what `steam.call` of it does. */
+export type Kind = "read" | "write" | "register";
+
 export interface CallableAllowlist {
-  methods: Record<string, { permission: string }>;
+  methods: Record<string, { permission: string; kind: Kind }>;
   stores: Record<string, Record<string, { permission: string }>>;
 }
 
-/** The v1.1 allowlist (crates/bathys-steam/plugin-callable.json, schema bathysphere.plugin-callable/1): empty (D-PLUGIN-CALLABLE). */
-export const BUILTIN_CALLABLE: CallableAllowlist = { methods: {}, stores: {} };
+/** The shipped allowlist (crates/bathys-steam/plugin-callable.json, schema bathysphere.plugin-callable/1), permissions and kinds. */
+export const BUILTIN_CALLABLE: CallableAllowlist = {
+  methods: {
+    "Apps.RegisterForGameActionEnd": { permission: "steam.apps.read", kind: "register" },
+    "Apps.RegisterForGameActionStart": { permission: "steam.apps.read", kind: "register" },
+    "Apps.SetAppResolutionOverride": { permission: "steam.apps.read", kind: "write" },
+    "Downloads.RegisterForDownloadItems": { permission: "steam.apps.read", kind: "register" },
+    "GameSessions.RegisterForAppLifetimeNotifications": { permission: "steam.apps.read", kind: "register" },
+    "InstallFolder.GetInstallFolders": { permission: "steam.apps.read", kind: "read" },
+    "Settings.GetCurrentLanguage": { permission: "steam.apps.read", kind: "read" },
+    "User.RegisterForPrepareForSystemSuspendProgress": { permission: "system.info", kind: "register" },
+    "User.RegisterForResumeSuspendedGamesProgress": { permission: "system.info", kind: "register" },
+    "User.RegisterForShutdownStart": { permission: "system.info", kind: "register" },
+  },
+  stores: {},
+};
 
 export const NEVER_WORDS = ["Secret", "Token", "Password", "Credential", "SteamGuard", "Cookie", "AuthSession", "AccountName", "Login", "Email", "Phone", "Wallet", "Payment", "Purchase", "Machine"];
 export const NEVER_NAMESPACES = ["Console", "Auth", "Messaging", "WebChat", "Parental"];
@@ -29,6 +45,8 @@ export const NEVER_METHODS = [
 export const NEVER_METHOD_PREFIXES = ["Apps.SetShortcut", "RemotePlay.Install"];
 /** Namespaces whose writes are never callable (callable.rs NEVER_WRITES_IN, never-list.json writesIn). */
 export const NEVER_WRITES_IN = ["User", "Updates", "FamilySharing", "InstallFolder", "Downloads", "Settings"];
+/** A registration whose name has one of these, or in `Input`, reports input (callable.rs NEVER_REGISTER_WORDS). */
+export const NEVER_REGISTER_WORDS = ["Input", "Keyboard", "Mouse", "Touch", "Text"];
 export const SYSTEM_POWER_WORDS = ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"];
 /** A method whose name contains this (any namespace, ASCII case-insensitively) is an OS-branch method. */
 export const OS_BRANCH_WORD = "OSBranch";
@@ -53,12 +71,16 @@ export function isHostInternalMember(store: string, p: string): boolean {
 
 let cached: { file: string | null; list: CallableAllowlist } | null = null;
 
-type RawAllowlist = { schema?: string; methods?: Record<string, { permission?: string }>; stores?: Record<string, Record<string, { permission?: string }>> };
+export type RawAllowlist = { schema?: string; methods?: Record<string, { permission?: string; kind?: string }>; stores?: Record<string, Record<string, { permission?: string }>> };
 
-function fromRaw(j: RawAllowlist | null | undefined): CallableAllowlist | null {
+/** A list's permissions and kinds (a method's kind by its name when the entry has none). */
+export function fromRaw(j: RawAllowlist | null | undefined): CallableAllowlist | null {
   if (!j || j.schema !== "bathysphere.plugin-callable/1") return null;
   const methods: CallableAllowlist["methods"] = {};
-  for (const [k, v] of Object.entries(j.methods ?? {})) if (typeof v?.permission === "string") methods[k] = { permission: v.permission };
+  for (const [k, v] of Object.entries(j.methods ?? {})) {
+    const kind = ["read", "write", "register"].includes(v?.kind ?? "") ? (v!.kind as Kind) : kindOf(k);
+    if (typeof v?.permission === "string") methods[k] = { permission: v.permission, kind };
+  }
   const stores: CallableAllowlist["stores"] = {};
   for (const [s, members] of Object.entries(j.stores ?? {})) {
     stores[s] = {};
@@ -110,9 +132,16 @@ const containsCi = (hay: string, needle: string) => hay.toLowerCase().includes(n
 /** A read by the §7.2 name rule (callable.rs `is_read_only_name`), for the part of a method after the namespace. */
 export const isReadName = (name: string) => READ_PREFIXES.some((p) => name.startsWith(p) && /[A-Z]/.test(name[p.length] ?? ""));
 
+/** The kind a `Namespace.Method` name says it is (callable.rs `Kind::of`). */
+export function kindOf(method: string): Kind {
+  const name = method.slice(method.indexOf(".") + 1);
+  return isReadName(name) ? "read" : method.includes(".") && name.startsWith("Register") ? "register" : "write";
+}
+
 /**
  * Why a `steam.call` method can never be called by a plugin, or null: high for the never-list,
- * host-internal methods and credential-like names (probing), medium for writes (the read-only rule).
+ * host-internal methods no entry lists and credential-like names (probing), medium for writes and
+ * registrations no entry lists (a listed write still needs the manifest's `steamWrites`).
  * The order and the case rules are bathys-proto callable.rs `method_never`: a name without a dot
  * has no namespace (proto: not on the never-list; the allowlist refuses it), namespaces and listed
  * methods compare exactly, the word rules (System power words, OSBranch, LaunchOption, NEVER_WORDS)
@@ -125,14 +154,17 @@ export function neverCallable(method: string): { severity: "high" | "medium"; wh
   const ns = method.slice(0, dot), name = method.slice(dot + 1);
   if (NEVER_NAMESPACES.includes(ns)) return high(`in the never-listed ${ns} namespace`);
   if (NEVER_METHODS.includes(method) || NEVER_METHOD_PREFIXES.some((p) => method.startsWith(p))) return high("on the §7.2 never-list");
-  if (NEVER_WRITES_IN.includes(ns) && !isReadName(name)) return high(`a write in the ${ns} namespace, whose writes are never-listed`);
+  const kind = kindOf(method);
+  if (NEVER_WRITES_IN.includes(ns) && kind === "write") return high(`a write in the ${ns} namespace, whose writes are never-listed`);
+  if (kind === "register" && (ns === "Input" || NEVER_REGISTER_WORDS.some((x) => containsCi(name, x)))) return high("a registration that reports input, keyboard or text entry");
   if (ns === "System" && SYSTEM_POWER_WORDS.some((x) => containsCi(name, x))) return high("a power, format or reboot method");
   if (containsCi(method, OS_BRANCH_WORD)) return high("an OS-branch method");
   if (containsCi(method, "LaunchOption")) return high("a launch-option method (only hostd reads and writes launch options)");
-  if (HOST_INTERNAL_METHODS.includes(method)) return high("a host-internal method the shim uses only for hostd");
+  const listed = callableAllowlist().methods[method]?.kind === kind;
+  if (HOST_INTERNAL_METHODS.includes(method) && !listed) return high("a host-internal method the shim uses only for hostd");
   const w = NEVER_WORDS.find((x) => containsCi(method, x));
   if (w) return high(`named like credential or account data ("${w}")`);
-  if (!isReadName(name)) return { severity: "medium", why: "not a read (callable methods start with Get, Is, Has, BIs, BHas or BCan); it would change Steam's state" };
+  if (kind !== "read" && !listed) return { severity: "medium", why: `a ${kind} no reviewed entry lists; it would change Steam's state or report it` };
   return null;
 }
 

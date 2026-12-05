@@ -3,8 +3,9 @@
  * The browser globals Decky frontends expect (SPEC §5.6), set before the plugin's modules run: `window`
  * (`globalThis`, an EventTarget like a browser's), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event`,
  * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
- * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, and `Intl`, `Audio` and
- * `XMLHttpRequest`, which throw ENOTSUP.
+ * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
+ * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `Date` in the device's time
+ * zone, and `Intl`, `Audio` and `XMLHttpRequest`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
@@ -70,6 +71,79 @@ const localStorage = {
   },
 };
 
+const UTCDate = Date;
+const MINUTE = 60_000;
+const FIELDS = ["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"];
+
+/**
+ * `Date` whose local methods keep the device's time zone (§5.6), which the sandbox lacks: `offsets` gives the runtime's
+ * latest `utcOffsets` (§5.2), the UTC offset in minutes from each time (ms since the epoch) on. `now`, the UTC methods
+ * and `toISOString` are Date's.
+ */
+export function localDate(offsets: () => readonly (readonly [number, number])[]): DateConstructor {
+  const off = (t: number) => {
+    const o = offsets();
+    let min = o[0]?.[1] ?? 0;
+    for (const [from, m] of o) if (from <= t) min = m;
+    return min * MINUTE;
+  };
+  /** The UTC time of a local one. */
+  const utc = (local: number) => local - off(local - off(local));
+  /** A Date whose UTC fields are the local ones. */
+  const wall = (d: Date) => new UTCDate(d.getTime() + off(d.getTime()));
+  /** A Date the engine's own local methods show in the device's time zone. */
+  const shown = (d: Date) => {
+    const w = wall(d).getTime();
+    return new UTCDate(w + UTCDate.prototype.getTimezoneOffset.call(new UTCDate(w)) * MINUTE);
+  };
+  const zone = (t: number) => {
+    const m = off(t) / MINUTE;
+    const pad = (n: number) => `${Math.floor(n)}`.padStart(2, "0");
+    return `GMT${m < 0 ? "-" : "+"}${pad(Math.abs(m) / 60)}${pad(Math.abs(m) % 60)}`;
+  };
+  class LocalDate extends UTCDate {
+    constructor(...a: any[]) {
+      if (a.length > 1) super(utc((UTCDate.UTC as any)(...a)));
+      else if (typeof a[0] === "string") super(LocalDate.parse(a[0]));
+      else super(...(a as []));
+    }
+    /** A date and time without a zone is local; a date alone (ISO) is UTC, as Date reads it. */
+    static override parse(s: string) {
+      const t = UTCDate.parse(s);
+      const local = t - UTCDate.prototype.getTimezoneOffset.call(new UTCDate(t)) * MINUTE;
+      return /Z$|GMT|UTC|[+-]\d\d:?\d\d$|^\d{4}(-\d\d){0,2}$/i.test(`${s}`.trim()) ? t : utc(local);
+    }
+    override getTimezoneOffset() {
+      const t = this.getTime();
+      return t === t ? (0 - off(t)) / MINUTE : NaN;
+    }
+    override toString() {
+      return UTCDate.prototype.toString.call(shown(this)).replace(/GMT.*/, zone(this.getTime()));
+    }
+    override toTimeString() {
+      return UTCDate.prototype.toTimeString.call(shown(this)).replace(/GMT.*/, zone(this.getTime()));
+    }
+  }
+  const p = LocalDate.prototype as any;
+  for (const f of FIELDS) {
+    p[`get${f}`] = function (this: Date) {
+      return (wall(this) as any)[`getUTC${f}`]();
+    };
+    if (f !== "Day")
+      p[`set${f}`] = function (this: Date, ...a: number[]) {
+        const w = wall(this) as any;
+        w[`setUTC${f}`](...a);
+        return this.setTime(utc(w.getTime()));
+      };
+  }
+  for (const f of ["toDateString", "toLocaleString", "toLocaleDateString", "toLocaleTimeString"])
+    p[f] = function (this: Date, ...a: unknown[]) {
+      return (UTCDate.prototype as any)[f].apply(shown(this), a);
+    };
+  // Called without `new`, Date gives the time now as a string.
+  return new Proxy(LocalDate, { apply: () => new LocalDate().toString() }) as unknown as DateConstructor;
+}
+
 /** Reads `localStorage` from `storage.*` (when the manifest asks for `storage`). */
 export async function loadLocalStorage() {
   if (!bridge().manifest.permissions?.includes("storage")) return;
@@ -78,7 +152,9 @@ export async function loadLocalStorage() {
 
 const g = globalThis as any;
 const win = new EventTarget();
+const b = bridge();
 Object.assign(g, {
+  Date: localDate(() => (Array.isArray(b.utcOffsets) ? b.utcOffsets : [[0, Number(b.utcOffsetMin) || 0]])),
   window: g,
   SP_REACT: React,
   SP_REACTDOM: { createPortal: DFL.createPortal },
@@ -89,6 +165,7 @@ Object.assign(g, {
   localStorage,
   fetch: DFL.fetchNoCors,
   SteamClient: DFL.SteamClient,
+  open: (url: unknown) => void DFL.Navigation[/^https?:/i.test(`${url}`) ? "NavigateToExternalWeb" : "Navigate"](url),
   Intl: new Proxy({}, { get: (_, name) => unsupported(`Intl.${String(name)}`) }),
   Audio: unsupported("Audio"),
   XMLHttpRequest: unsupported("XMLHttpRequest"),

@@ -6,9 +6,11 @@ the L2 shim (`packages/shim`), and only while `layers.l3` is on and L3 is health
 
 - the **game-page section**: one host container before the visible page anchor, one sub-slot per
   plugin (each with its own error boundary), inside Steam's focus tree;
-- the **Quick Access tab**: Bathysphere tabs in Steam's Quick Access menu, added by one
-  chain-safe wrapper;
+- the **Quick Access tab**: one Bathysphere tab in Steam's Quick Access menu, added by one
+  chain-safe wrapper, that lists the plugins with a Quick Access panel;
 - **library context-menu entries** (`menu.run`);
+- **route pages**: a plugin's `contributes.routes` entry as a full page in Steam's main window,
+  at `/bathysphere/<plugin id>/<route id>`, under a bar the host draws;
 - **theme tokens** for the renderer, from Steam's own styles (semantic tokens only).
 
 Plugin trees are drawn inside Steam by `@bathysphere/renderer` (bundled) with Steam's own
@@ -58,7 +60,8 @@ Ops used (§7.1, shapes as §8.2): `l3.health`, `surface.open {plugin, surface:
 `media.get {plugin, url}` -> `{mime, data}`, `plugin.instructions`, `copy.done {plugin}` -> `{}`
 (sent before the text of a host Copy button is written, so hostd refuses plugins'
 `clipboard.write` for the next 60 s). Pushes handled: `l3.mounts`,
-`surface.tree` (surfaces and modals), `modal.open`, `modal.closed`, `dialog.open`, `dialog.closed`.
+`surface.tree` (surfaces and modals), `modal.open`, `modal.closed`, `dialog.open`, `dialog.closed`,
+`route.open`, `route.close` and `sideMenus.close`.
 
 ## The anchor pack at runtime (both bundler eras)
 
@@ -129,13 +132,41 @@ none of its lookups failed.
 
 One wrapper on the Quick Access renderer's memo `type` (`qam.browserView`/`qam.embedded`;
 on Vite they are not exported, so the type is found on the live page with the same matcher). The
-wrapper calls the previous `type` (chain-safe: another mod's wrapper stays in the chain) and adds
-one tab per mount to the tabs host's `tabs` prop (`qam.tabsHost` matcher), key
-`bathysphere-l3:<plugin>:<id>`. The surface opens while the tab is selected and the menu visible,
-and closes otherwise. On teardown the previous `type` is restored. Self-test: when the menu renders
-3 times in a row, with our tabs to add, and the tabs host is not in its output, the point pauses
-("the Quick Access tabs host (qam.tabsHost) was not found in the menu's render") so its tabs fall back
-to L1 instead of the point staying healthy while drawing nothing.
+wrapper calls the previous `type` (chain-safe: another mod's wrapper stays in the chain) and, while
+any plugin has a Quick Access mount, adds one tab to the tabs host's `tabs` prop (`qam.tabsHost`
+matcher), key `bathysphere-l3`, titled "Bathysphere" with an icon the host draws. Its panel lists
+the plugins with a Quick Access mount (icon and name; a plugin with several tabs shows each as
+`<name>: <title>`). A on one shows its panel there, under its name, in the renderer's own root as
+on the other points, and moves focus into it; B that the plugin's tree leaves unused goes back to
+the list, with focus on that plugin. The chosen plugin's surface is open while the Bathysphere tab
+is selected and the menu visible, and closes otherwise (and on B); it opens again when the tab is
+shown again. On teardown the previous `type` is restored. Self-test: when the menu renders 3 times
+in a row, with our tab to add, and the tabs host is not in its output, the point pauses ("the Quick
+Access tabs host (qam.tabsHost) was not found in the menu's render") so its panels fall back to L1
+instead of the point staying healthy while drawing nothing.
+
+### Route pages (`route`)
+
+`route.open {plugin, id}` (hostd sends it for `ui.navigate`, SPEC §5.6) pushes
+`/bathysphere/<plugin>/<id>` on react-router's history, which is found in the contexts above
+Steam's top-level route switch (`route.switch`, live: the component that draws the first matching
+route's page in its `TopLevelTransitionSwitch` container): Steam navigates as it does to its own
+pages, and the switch draws nothing for a path it does not know. From timers and the history
+listener, never inside Steam's render, the point puts a host element in that container, with its
+own React root (`core.reactDomClient`) and every context above the container re-provided, so its
+Focusables join Steam's focus tree there; no router or render patching, no portal. The host draws a
+bar with the plugin's icon, its name and "Bathysphere plugin" outside the renderer, and the
+plugin's `route` surface fills the rest, clipped below it. Focus moves into the page when it opens;
+B, when the renderer does not use it, is left to Steam, whose root goes back, and the page closes
+with its location; `route.close {plugin, id}` (the plugin's `Navigation.NavigateBack`) goes back
+the same way while Steam shows that page. Steam's side menus close when a page opens and on
+`sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through
+`SteamUIStore.CloseSideMenus` (`route.sideMenus`, live: the class `window.SteamUIStore` is an
+instance of). Self-tests: at start, `window.SteamUIStore` has `route.sideMenus`'s shape; one switch
+with a container and a router history when a page opens; within 3 s of a page's path, the nav-node
+capture and elementFromPoint at the bar's centre hitting the bar. A failure goes back from the open
+page and pauses the point (a paused point ignores `route.open` and `sideMenus.close`); hostd then
+opens routes in Home.
 
 ### Library context menu (`contextMenu`)
 
@@ -160,7 +191,8 @@ whether blob URLs can be made.
 ### Health
 
 Points: `resolver` (boot, bundler/CLSTAMP match, pack choice, module system, `core.react`, the
-GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`.
+GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`,
+`route`.
 A report is sent when it changes; a failure is final for the injection.
 
 ## Deviations from SPEC v1.1 and needed changes elsewhere
@@ -199,7 +231,13 @@ A report is sent when it changes; a failure is final for the injection.
   page with real ES module chunks; the real L2 shim and shim-l3 injected over CDP as hostd does.
   Covered: health of every point, slot placement, focus in and out of the slot, A and the
   TextField modal, rebuild reattach, leaving the page, early-press replay, each failing self-test,
-  Quick Access open/close/teardown, context menu, re-injection, boot and build mismatches.
+  the Bathysphere Quick Access tab (one tab, its list, A into a plugin's panel, B back to the list,
+  open/close with the tab and the menu, teardown), context menu, re-injection, boot and build
+  mismatches.
+  `test/browser/route.test.ts`: a route page opened by `route.open` (router history, the switch's
+  container, the host bar, focus, A, B back), Steam's side menus closing when it opens and on
+  `sideMenus.close`, `route.close`, and its failing self-tests (a covered bar, a `SteamUIStore`
+  without `route.sideMenus`'s shape).
   `test/browser/isolation.test.ts`: a lookup that fails (the Quick Access tabs host, the menu item
   class, the game page's overview) pauses only its point while the others report healthy and work;
   the slot never covers Play at 1280x800, 1920x1200 and 2560x1600 (a window taller than the page's

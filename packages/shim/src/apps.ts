@@ -7,7 +7,8 @@
 // running when the shim was injected) the running set is reconciled with SteamUIStore's running
 // appids. hostd removes Home's shortcut (§8.3) and dedupes against its own running set.
 import type { Adapter } from "./adapter";
-import { isBag, items, member, num, register } from "./probe";
+import { isBag, items, member, num } from "./probe";
+import type { Registry } from "./registry";
 import { toAppId } from "./wire";
 
 export interface Timers {
@@ -51,12 +52,8 @@ export class RunningApps {
   ) {}
 
   /** Register for notifications and report what already runs. False when Steam lacks the seam. */
-  start(guard: <A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => void): boolean {
-    this.dispose = register(
-      this.adapter,
-      "GameSessions.RegisterForAppLifetimeNotifications",
-      guard((n: unknown) => this.onNotification(n)),
-    );
+  start(registry: Registry): boolean {
+    this.dispose = registry.listen("GameSessions.RegisterForAppLifetimeNotifications", (n: unknown) => this.onNotification(n));
     this.reconcile();
     return this.dispose !== null;
   }

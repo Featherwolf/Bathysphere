@@ -5,13 +5,17 @@
 //
 // Shim → host (one JSON object per binding call, ≤ 1 MiB): `{nonce, id?, op, p}` with op
 //   hello {steamBuild, bundler, contract}              (id; answered {hostVersion, api})
-//   shim.result {id, ok, v|e}                           (answers shim.call, shim.store, shim.internal)
+//   shim.result {id, ok, v|e}                           (answers shim.call, shim.store, shim.internal,
+//                                                        shim.register, shim.unregister)
 //   shim.event {name, payload}                          (app.started, app.stopped, gamePage.opened,
 //                                                        gamePage.closed, steam.suspend, steam.resume)
+//   shim.callback {handles, args}                       a callback of plugin registrations (Phase D)
 // Host → shim: responses `{id, ok, v|e}` and pushes `{ev, p}`; the L2 pushes are
 //   shim.call {id, method, args}     plugin steam.call, embedded plugin-callable allowlist checked again
 //   shim.store {id, store, path}     plugin steam.store.get, same
 //   shim.internal {id, op, appid, text?}  launchOptions.get / launchOptions.set (§7.2 host-internal)
+//   shim.register {id, handle, method, args}  a plugin registration (Phase D), shared per method and
+//                                    args with the shim's own (registry.ts); shim.unregister {id, handle}
 // Everything else goes to shim-l3 through its port (l3port.ts).
 //
 // The handler hostd holds (its objectId from the evaluation that created it) is the only way in:
@@ -37,6 +41,7 @@ import { RunningApps } from "./apps";
 import { ShimError, toShimError } from "./errors";
 import { readLaunchOptions, writeLaunchOptions } from "./launch-options";
 import {
+  argsAllowed,
   hasStoreEntries,
   isForbiddenSegment,
   isPluginCallable,
@@ -49,6 +54,7 @@ import {
 import { PortState, type L3Port } from "./l3port";
 import { PowerWatch } from "./power";
 import { isBag } from "./probe";
+import { Registry } from "./registry";
 import { RouteWatch } from "./route";
 import { isMobxObservable, readOwn, serialize } from "./serialize";
 import {
@@ -72,7 +78,7 @@ export const CALL_TIMEOUT_MS = 5000;
 /** At most this many arguments to steam.call (§5.3). */
 export const MAX_ARGS = 16;
 
-const L2_PUSHES = ["shim.call", "shim.store", "shim.internal"];
+const L2_PUSHES = ["shim.call", "shim.store", "shim.internal", "shim.register", "shim.unregister"];
 const STORES: readonly string[] = CONTRACT.STORES;
 
 /** Where shim-l3 stands in this injection (`l3State()`). */
@@ -172,6 +178,9 @@ export class Shim {
   private readonly running: RunningApps;
   private readonly route: RouteWatch;
   private readonly power: PowerWatch;
+  private readonly registry: Registry;
+  /** Plugin callbacks go out in order, one serialised at a time. */
+  private callbacks: Promise<void> = Promise.resolve();
   private port: PortState | null = null;
   private portGiven = false;
   private readonly cancels = new Set<() => void>();
@@ -199,6 +208,13 @@ export class Shim {
       },
     });
     this.yielder = makeYield(env);
+    this.registry = new Registry(
+      adapter,
+      (fn) => this.guard(fn),
+      () => env.now(),
+      (fn, ms) => void env.setTimeout(fn, ms),
+      (handles, args) => this.callback(handles, args),
+    );
     this.running = new RunningApps(adapter, env, {
       started: (appid) => this.event("app.started", { appid }),
       stopped: (appid) => this.event("app.stopped", { appid }),
@@ -211,7 +227,7 @@ export class Shim {
       (appid) => this.event("gamePage.closed", { appid }),
       (fn) => this.guard(fn),
     );
-    this.power = new PowerWatch(adapter, (name) => this.event(name, {}));
+    this.power = new PowerWatch((name) => this.event(name, {}));
   }
 
   get stopped(): boolean {
@@ -232,17 +248,16 @@ export class Shim {
 
   start(): void {
     this.hello();
-    const g = <A extends unknown[]>(fn: (...a: A) => void) => this.guard(fn);
-    this.running.start(g);
+    this.running.start(this.registry);
     this.route.start();
-    this.power.start(g);
+    this.power.start(this.registry);
   }
 
   /** Stop for good: unregister from Steam, stop watching, close the shim-l3 port. */
   stop(): void {
     if (this.dead) return;
     this.dead = true;
-    for (const fn of [() => this.running.stop(), () => this.route.stop(), () => this.power.stop()]) {
+    for (const fn of [() => this.running.stop(), () => this.route.stop(), () => this.power.stop(), () => this.registry.stop()]) {
       try {
         fn();
       } catch {
@@ -297,6 +312,14 @@ export class Shim {
 
   event(name: string, payload: Record<string, unknown>): void {
     this.op("shim.event", { name, payload });
+  }
+
+  /** `shim.callback` (§7.2): Steam's arguments serialised as a steam.store.get result, once for every handle. */
+  private callback(handles: number[], args: unknown[]): void {
+    this.callbacks = this.callbacks.then(async () => {
+      const text = await serialize(args, this.serializeOpts()).catch(() => null);
+      if (text !== null) this.out(`{"nonce":${jsonString(this.nonce)},"op":"shim.callback","p":{"handles":${JSON.stringify(handles)},"args":${text}}}`);
+    });
   }
 
   private result(id: number, vText: string): void {
@@ -367,7 +390,8 @@ export class Shim {
       this.fail(id, new ShimError("EINVAL", "message larger than 1 MiB"));
       return;
     }
-    const run = ev === "shim.call" ? this.onCall(p) : ev === "shim.store" ? this.onStore(p) : this.onInternal(p);
+    const on = { "shim.call": this.onCall, "shim.store": this.onStore, "shim.internal": this.onInternal, "shim.register": this.onRegister, "shim.unregister": this.onUnregister };
+    const run = on[ev as keyof typeof on].call(this, p);
     run.then(
       (text) => {
         if (!this.dead) this.result(id, text);
@@ -431,14 +455,8 @@ export class Shim {
     const method = p.method;
     const args = p.args === undefined ? [] : p.args;
     if (!Array.isArray(args) || args.length > MAX_ARGS) throw new ShimError("EINVAL", "args must be an array of at most 16 values");
-    if (!isPluginCallable(method)) throw new ShimError("EPERM", "not plugin-callable");
-    const arity = this.adapter.arity(method);
-    if (arity === undefined) throw new ShimError("ENOTSUP", "not in this Steam build's contract");
-    if (arity === null) throw new ShimError("ENOTSUP", "no known arity on this Steam build");
-    if (!this.adapter.has(method)) throw new ShimError("ENOTSUP", "missing on this Steam build");
-    if (args.length < arity.min || args.length > arity.max) {
-      throw new ShimError("EINVAL", arity.min === arity.max ? `takes ${arity.min} args` : `takes ${arity.min} to ${arity.max} args`);
-    }
+    if (!isPluginCallable(method, "read") && !isPluginCallable(method, "write")) throw new ShimError("EPERM", "not plugin-callable");
+    this.checkArgs(method, args, 0);
     let r = this.adapter.call(method, ...args);
     let then: unknown;
     try {
@@ -448,6 +466,33 @@ export class Shim {
     }
     if (typeof then === "function") r = await this.within(r as PromiseLike<unknown>);
     return serialize(r, this.serializeOpts());
+  }
+
+  /** The contract's arity (`callback`: the shim adds one argument) and the entry's argument rules. */
+  private checkArgs(method: string, args: unknown[], callback: number): void {
+    const arity = this.adapter.arity(method);
+    if (arity === undefined) throw new ShimError("ENOTSUP", "not in this Steam build's contract");
+    if (arity === null) throw new ShimError("ENOTSUP", "no known arity on this Steam build");
+    if (!this.adapter.has(method)) throw new ShimError("ENOTSUP", "missing on this Steam build");
+    const [min, max] = [arity.min - callback, arity.max - callback];
+    if (args.length < min || args.length > max) throw new ShimError("EINVAL", min === max ? `takes ${min} args` : `takes ${min} to ${max} args`);
+    if (!argsAllowed(method, args)) throw new ShimError("EINVAL", "an argument its entry does not allow");
+  }
+
+  private async onRegister(p: JsonObject): Promise<string> {
+    if (!hasOnly(p, ["id", "handle", "method", "args"], ["id", "handle", "method", "args"]) || !isId(p.handle) || typeof p.method !== "string" || !Array.isArray(p.args)) {
+      throw new ShimError("EINVAL", "shim.register takes {id, handle, method, args}");
+    }
+    if (!isPluginCallable(p.method, "register")) throw new ShimError("EPERM", "not a plugin-callable registration");
+    this.checkArgs(p.method, p.args, 1);
+    if (!this.registry.add(p.handle, p.method, p.args)) throw new ShimError("EINTERNAL", "Steam refused the registration");
+    return "{}";
+  }
+
+  private async onUnregister(p: JsonObject): Promise<string> {
+    if (!hasOnly(p, ["id", "handle"], ["id", "handle"]) || !isId(p.handle)) throw new ShimError("EINVAL", "shim.unregister takes {id, handle}");
+    this.registry.remove(p.handle);
+    return "{}";
   }
 
   private async onStore(p: JsonObject): Promise<string> {

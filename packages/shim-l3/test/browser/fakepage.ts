@@ -17,6 +17,7 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .GamepadMode .DialogButton { background: #3d4450; color: #fff; }
 .BasicUI .gpfocus { outline: 2px solid #fff; }
 .page-scroll { height: 800px; width: 860px; overflow: auto; }
+.TopLevelTransitionSwitch { position: relative; height: 800px; width: 860px; }
 ._fakeAppDetailsRoot { padding: 12px; }
 .header { height: 160px; background: #1b2838; display: flex; align-items: flex-end; padding: 12px; }
 .play-row { display: flex; gap: 12px; }
@@ -43,7 +44,9 @@ export const MOUNTS = {
     { plugin: PLUGIN, pluginName: "Notes", point: "contextMenu", id: "pin", title: "Pin note" },
   ],
 };
-export const QAM_KEY = `bathysphere-l3:${PLUGIN}:qam`;
+/** The one Bathysphere tab, and the plugin's entry in its list. */
+export const QAM_KEY = "bathysphere-l3";
+export const QAM_ENTRY = `bathysphere:bathysphere-l3:${PLUGIN}:qam`;
 
 /** Open the fake page at `path` on `context` with a Hostd on a new CDP session. */
 export async function openFakeSteam(context: BrowserContext, path = "/routes/library/home", errors: string[] = []): Promise<{ page: Page; host: Hostd; errors: string[] }> {

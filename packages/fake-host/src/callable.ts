@@ -12,6 +12,7 @@ export const NEVER_WORDS = PROTO_TABLES.callable.neverWords;
 export const CORE_STORES = PROTO_TABLES.callable.coreStores;
 const NEVER_NAMESPACES = ["Console", "Auth", "Messaging", "WebChat", "Parental"];
 const NEVER_WRITES_IN = ["User", "Updates", "FamilySharing", "InstallFolder", "Downloads", "Settings"];
+const NEVER_REGISTER_WORDS = ["Input", "Keyboard", "Mouse", "Touch", "Text"];
 const NEVER_METHODS = [
   "User.GetLoginUsers",
   "Browser.OpenDevTools",
@@ -25,7 +26,7 @@ const NEVER_METHODS = [
 ];
 const NEVER_METHOD_PREFIXES = ["Apps.SetShortcut", "RemotePlay.Install"];
 const SYSTEM_POWER_WORDS = ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"];
-/** `bathys_proto::callable::HOST_INTERNAL_METHODS`: the shim uses them for hostd; plugins cannot name them. */
+/** `bathys_proto::callable::HOST_INTERNAL_METHODS`: the shim uses them for hostd; plugins name one only as a listed registration. */
 export const HOST_INTERNAL_METHODS: readonly string[] = [
   "Apps.SetAppLaunchOptions",
   "Apps.RegisterForAppDetails",
@@ -66,6 +67,13 @@ export function isReadOnlyName(method: string): boolean {
   return READ_PREFIXES.some((p) => m.startsWith(p) && /^[A-Z]/.test(m.slice(p.length)));
 }
 
+/** What a method does (§7.2), as its name says: a read, a `Register*` registration, else a write. */
+export type Kind = "read" | "write" | "register";
+
+export function kindOf(method: string): Kind {
+  return isReadOnlyName(method) ? "read" : /^[^.]+\.Register/.test(method) ? "register" : "write";
+}
+
 /** Why a method is never callable, or `undefined`. */
 export function methodNever(method: string): string | undefined {
   const dot = method.indexOf(".");
@@ -76,11 +84,13 @@ export function methodNever(method: string): string | undefined {
   if (NEVER_METHODS.includes(method)) return `\`${method}\` is never callable`;
   const prefix = NEVER_METHOD_PREFIXES.find((p) => method.startsWith(p));
   if (prefix) return `\`${prefix}*\` is never callable`;
-  if (NEVER_WRITES_IN.includes(ns) && !isReadOnlyName(method)) return `writes in \`${ns}.*\` are never callable`;
+  if (NEVER_WRITES_IN.includes(ns) && kindOf(method) === "write") return `writes in \`${ns}.*\` are never callable`;
+  if (kindOf(method) === "register" && (ns === "Input" || NEVER_REGISTER_WORDS.some((w) => containsCi(m, w)))) {
+    return "registrations that report input, keyboard or text entry are never callable";
+  }
   if (ns === "System" && SYSTEM_POWER_WORDS.some((w) => containsCi(m, w))) return "System power, format and reboot methods are never callable";
   if (containsCi(method, "OSBranch")) return "OS-branch methods are never callable";
   if (containsCi(method, "LaunchOption")) return "launch options are read only by the host";
-  if (HOST_INTERNAL_METHODS.includes(method)) return "host-internal; plugins cannot name it";
   const w = neverWord(method);
   return w ? `names containing \`${w}\` are never callable` : undefined;
 }
@@ -110,10 +120,38 @@ export function memberNever(store: string, path: string): string | undefined {
   return undefined;
 }
 
-/** `bathysphere.plugin-callable/1`. */
+/** One argument's rule (§7.2): its type and an `enum`, a range or an anchored `pattern` (a boolean has none). */
+export interface ArgRule {
+  type: "integer" | "number" | "string" | "boolean" | "appid";
+  enum?: unknown[];
+  min?: number;
+  max?: number;
+  pattern?: string;
+}
+
+/** Does `v` keep to `rule`? */
+export function argAllowed(rule: ArgRule, v: unknown): boolean {
+  const typed =
+    rule.type === "appid"
+      ? Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 4294967295
+      : rule.type === "integer"
+        ? Number.isInteger(v)
+        : rule.type === "number"
+          ? Number.isFinite(v)
+          : typeof v === rule.type;
+  return (
+    typed &&
+    (rule.enum === undefined || rule.enum.includes(v)) &&
+    (rule.min === undefined || (v as number) >= rule.min) &&
+    (rule.max === undefined || (v as number) <= rule.max) &&
+    (rule.pattern === undefined || new RegExp(`^(?:${rule.pattern})$`).test(v as string))
+  );
+}
+
+/** `bathysphere.plugin-callable/1`. `kind` defaults to what the name says; `args` rules a write's or registration's arguments. */
 export interface PluginCallable {
   schema?: string;
-  methods: Record<string, { reason?: string; since?: string; permission: string }>;
+  methods: Record<string, { reason?: string; since?: string; permission: string; kind?: Kind; plugins?: string[]; args?: ArgRule[] }>;
   stores: Record<string, Record<string, { reason?: string; since?: string; permission: string }>>;
 }
 

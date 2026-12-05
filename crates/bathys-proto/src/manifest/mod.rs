@@ -949,12 +949,13 @@ pub struct ActionDecl {
 }
 
 /// A plugin-callable write the plugin calls (`steamWrites[]`, Phase D, §7.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SteamWrite {
     /// `Namespace.Method`.
     pub method: String,
     /// The write may run without a user action or an open surface.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
 }
 

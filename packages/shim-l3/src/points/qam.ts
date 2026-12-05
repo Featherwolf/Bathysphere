@@ -4,15 +4,19 @@
 // renderer (the pack's `qam.browserView` and `qam.embedded`; Decky's TabsHook patches the same
 // components). The wrapper calls whatever is installed (Steam's renderer, or another tool's
 // wrapper), finds the tabs host in the output (`qam.tabsHost`, the element receiving `tabs`,
-// `activeTab`, `onFocusNavDeactivated`), and adds one tab per enabled `quickAccessTabs` mount,
-// shaped like Steam's own entries (`key`, `title`, `tab`, `panel`; `qam.tabPanel` reads them).
-// The panel renders inside Steam's own tree, so its Focusable joins the menu's focus tree
-// natively; text fields open Steam's TextField (bridge.ts). On unmount the original is restored,
-// or, when something wrapped on top of us since, our wrapper turns into a pass-through.
+// `activeTab`, `onFocusNavDeactivated`), and adds one Bathysphere tab while any `quickAccessTabs`
+// mount is enabled, shaped like Steam's own entries (`key`, `title`, `tab`, `panel`; `qam.tabPanel`
+// reads them). Its title and icon are the host's. Its panel lists the plugins with a Quick Access
+// panel; choosing one shows that panel in its place (in the renderer's own root, as before), and B
+// that the plugin's tree leaves unused goes back to the list. The panel renders inside Steam's own
+// tree, so its Focusables join the menu's focus tree natively; text fields open Steam's TextField
+// (bridge.ts). On unmount the original is restored, or, when something wrapped on top of us since,
+// our wrapper turns into a pass-through.
 //
-// A tab is open while the menu is shown with that tab selected: `surface.open` then, and
-// `surface.close` when the menu hides or another tab is selected. The wrapper only records what it
-// saw during Steam's render; opening and closing happen in a later task, never during the render.
+// A plugin's panel is open while the menu is shown with the Bathysphere tab selected and that
+// plugin chosen: `surface.open` then, and `surface.close` when the menu hides, another tab is
+// selected or B goes back to the list. The wrapper only records what it saw during Steam's render;
+// opening and closing happen in a later task, never during the render.
 import { componentFunctions, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import type { Media } from "../media";
@@ -24,7 +28,9 @@ import type { Mount, SurfaceInstance, Surfaces } from "../surfaces";
 import { rootFiberOfDoc } from "./gamepage";
 import { get, isBag, isObject, safely, type Clock, type Log } from "../util";
 
-const TAB_PREFIX = "bathysphere-l3:";
+/** The Bathysphere tab's key and title (the host's, never a plugin's). */
+export const TAB_KEY = "bathysphere-l3";
+export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
 
 export interface QamDeps {
@@ -47,11 +53,11 @@ interface Wrap {
   fn: AnyFn & { [WRAPPED]?: { live: boolean } };
 }
 
+/** One plugin's Quick Access panel in the Bathysphere tab's list. */
 interface Tab {
   mount: Mount;
   key: string;
   surface: SurfaceInstance | null;
-  panel: El;
   icon: string | null;
 }
 
@@ -81,13 +87,20 @@ export class QamPoint {
   private wraps: Wrap[] = [];
   private tabs = new Map<string, Tab>();
   private mounts: Mount[] = [];
+  /** The list entry whose panel is shown in the tab, or null for the list. */
+  private chosen: string | null = null;
+  /** The entry to focus when the list is drawn again (B went back from it). */
+  private refocus: string | null = null;
+  /** Focus moves into the chosen panel once it is drawn (A chose it). */
+  private focusPanel = false;
+  private listEl: HTMLElement | null = null;
   private stopped = false;
   private failedReason: string | null = null;
   private pending: { visible: boolean; active: unknown } | null = null;
   private flushTimer: unknown = null;
   private scanTimer: unknown = null;
   private sawTabsHost = false;
-  /** Consecutive menu renders, with our tabs to add, in which the tabs host was not found. */
+  /** Consecutive menu renders, with our tab to add, in which the tabs host was not found. */
   private missedHost = 0;
   readonly stats = { renders: 0, decorated: 0, opens: 0, closes: 0 };
 
@@ -214,49 +227,95 @@ export class QamPoint {
     }
     for (const m of this.mounts) {
       const k = tabKey(m);
-      if (this.tabs.has(k)) continue;
-      const tab: Tab = { mount: m, key: k, surface: null, panel: null, icon: null };
-      tab.panel = this.d.R.h(this.panelComponent, { tabKey: k, key: k });
-      this.tabs.set(k, tab);
+      if (!this.tabs.has(k)) this.tabs.set(k, { mount: m, key: k, surface: null, icon: null });
     }
+    if (this.chosen && !this.tabs.has(this.chosen)) this.chosen = null;
+    this.notify();
   }
 
-  private readonly subs = new Map<string, Set<() => void>>();
+  private readonly subs = new Set<() => void>();
 
-  private notify(key: string): void {
-    for (const f of this.subs.get(key) ?? []) safely(f);
+  private notify(): void {
+    for (const f of this.subs) safely(f);
   }
+
+  /** A plugin's media arrived: draw the list's icons again. */
+  refresh(plugin: string): void {
+    if ([...this.tabs.values()].some((t) => t.mount.plugin === plugin)) this.notify();
+  }
+
+  /** Show `key`'s panel in the tab, or the list (null); the surfaces follow after this render. */
+  private choose(key: string | null): void {
+    this.refocus = key ? null : this.chosen;
+    this.focusPanel = key !== null;
+    this.chosen = key;
+    this.notify();
+    if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
+  }
+
+  /** The tab's panel element (one per menu render; a Steam component that reads this point). */
+  private readonly panel = (): El => this.d.R.h(this.panelComponent, { key: TAB_KEY });
 
   /**
-   * The tab panel: a Steam Focusable with the tab's renderer. Surfaces are created and closed
-   * outside Steam's render (flush); the panel only reads them and re-renders when told.
+   * The tab's panel: the list of plugins, or the chosen plugin's renderer in a Steam Focusable.
+   * Surfaces are created and closed outside Steam's render (flush); the panel only reads them and
+   * re-renders when told.
    */
-  private readonly panelComponent = (props: { tabKey: string }): El => {
-    const R = this.d.R;
+  private readonly panelComponent = (): El => {
+    const { R, kit } = this.d;
     const useState = R.hook<(i: unknown) => [unknown, (f: (n: number) => number) => void]>("useState");
-    const useEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useEffect");
+    const useEffect = R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect");
     const [, force] = useState(0);
     useEffect(() => {
-      const set = this.subs.get(props.tabKey) ?? new Set<() => void>();
       const f = (): void => force((n) => n + 1);
-      set.add(f);
-      this.subs.set(props.tabKey, set);
-      // a surface made before this panel subscribed: draw it now
-      if (this.tabs.get(props.tabKey)?.surface) f();
-      // the panel is on screen: make sure the tab's surface is open (after this commit)
+      this.subs.add(f);
+      // the panel is on screen: make sure the chosen panel's surface is open (after this commit)
       this.d.clock.setTimeout(() => this.flush(), 0);
-      return () => set.delete(f);
-    }, [props.tabKey]);
-    const s = this.tabs.get(props.tabKey)?.surface ?? null;
-    if (!s) return null;
+      return () => this.subs.delete(f);
+    }, []);
+    useEffect(() => {
+      // back from a plugin's panel: focus its entry in the list (Steam's focus follows DOM focus)
+      const at = !this.chosen && this.refocus ? [...this.tabs.keys()].indexOf(this.refocus) : -1;
+      if (at < 0) return;
+      this.refocus = null;
+      this.d.clock.setTimeout(() => (this.listEl?.querySelectorAll(".bathysphere-l3-qam-entry")[at] as HTMLElement | undefined)?.focus(), 0);
+    });
+    const t = this.chosen ? this.tabs.get(this.chosen) : undefined;
+    if (t) {
+      const s = t.surface;
+      const focus = (el: Element | null): void => {
+        if (el && this.focusPanel) (el as HTMLElement).focus();
+        if (el) this.focusPanel = false;
+      };
+      return R.h(
+        "div",
+        { className: "bathysphere-l3-qam" },
+        R.h("div", { className: "bathysphere-l3-qam-title" }, this.icon(t, 20), t.mount.pluginName),
+        s
+          ? R.h(
+              kit.Boundary,
+              { key: t.key, onError: (e: unknown) => this.d.clock.setTimeout(() => s.pause(`error boundary: ${String((e as Error)?.message ?? e)}`), 0) },
+              R.h(kit.SlotFocus, { bridge: s.bridge, className: "bathysphere-l3-qam-slot", onBack: () => this.choose(null), onNode: focus }),
+            )
+          : null,
+      );
+    }
+    const several = (p: string): boolean => this.mounts.filter((m) => m.plugin === p).length > 1;
     return R.h(
-      this.d.kit.Boundary,
-      { onError: (e: unknown) => this.d.clock.setTimeout(() => s.pause(`error boundary: ${String((e as Error)?.message ?? e)}`), 0) },
-      R.h(this.d.kit.SlotFocus, { bridge: s.bridge, className: "bathysphere-l3-qam" }),
+      "div",
+      { className: "bathysphere-l3-qam-list", ref: (el: HTMLElement | null) => (this.listEl = el) },
+      [...this.tabs.values()].map((x) =>
+        R.h(
+          this.d.res.value("renderer.focusable"),
+          { key: x.key, className: "bathysphere-l3-qam-entry", focusable: true, onActivate: () => this.choose(x.key), "data-label": `bathysphere:${x.key}` },
+          this.icon(x, 24),
+          several(x.mount.plugin) ? `${x.mount.pluginName}: ${x.mount.title}` : x.mount.pluginName,
+        ),
+      ),
     );
   };
 
-  /** Inside Steam's render: add our tabs to the tabs host's list (no side effects beyond that). */
+  /** Inside Steam's render: add the Bathysphere tab to the tabs host's list (no side effects beyond that). */
   decorate(out: unknown, props: unknown): unknown {
     this.stats.renders++;
     if (!this.tabs.size) return out;
@@ -268,9 +327,9 @@ export class QamPoint {
       return matches ? matches(get(x, "type")) || componentFunctions(get(x, "type")).some((f) => matches(f)) : true;
     });
     if (!el) {
-      // Self-test (§7.3): the menu rendered and our tabs had nowhere to go. A few renders in a
+      // Self-test (§7.3): the menu rendered and our tab had nowhere to go. A few renders in a
       // row without the tabs host means this build's menu is not what the pack describes: pause
-      // the point (outside Steam's render) so its tabs fall back to L1, rather than stay "healthy"
+      // the point (outside Steam's render) so its panels fall back to L1, rather than stay "healthy"
       // while drawing nothing.
       if (++this.missedHost >= QAM_HOST_MISSES && !this.stopped) {
         this.d.clock.setTimeout(() => this.fail("the Quick Access tabs host (qam.tabsHost) was not found in the menu's render"), 0);
@@ -281,10 +340,7 @@ export class QamPoint {
     this.sawTabsHost = true;
     const p = get(el, "props") as Record<string, unknown>;
     const list = p["tabs"] as unknown[];
-    for (const t of this.tabs.values()) {
-      if (list.some((x) => get(x, "key") === t.key)) continue;
-      list.push({ key: t.key, title: t.mount.title, tab: this.iconFor(t), panel: t.panel, bathysphere: true });
-    }
+    if (!list.some((x) => get(x, "key") === TAB_KEY)) list.push({ key: TAB_KEY, title: TAB_TITLE, tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
     this.stats.decorated++;
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
@@ -292,7 +348,20 @@ export class QamPoint {
     return out;
   }
 
-  private iconFor(t: Tab): El {
+  /** The Bathysphere tab's icon, drawn by the host: a sphere with a porthole. */
+  private tabIcon(): El {
+    const { R } = this.d;
+    return R.h(
+      "svg",
+      { className: "bathysphere-l3-tab-icon", viewBox: "0 0 24 24", width: 24, height: 24, fill: "none", stroke: "currentColor", strokeWidth: 2 },
+      R.h("circle", { cx: 12, cy: 13, r: 8 }),
+      R.h("circle", { cx: 12, cy: 13, r: 3 }),
+      R.h("path", { d: "M12 5V2" }),
+    );
+  }
+
+  /** A plugin's icon in the list (fetched with media.get; drawn when it arrives). */
+  private icon(t: Tab, size: number): El {
     const ref = t.mount.icon;
     if (!ref) return null;
     if (!t.icon) {
@@ -300,10 +369,10 @@ export class QamPoint {
       t.icon = ref;
     }
     const url = this.d.media.resolve(t.mount.plugin, ref);
-    return url ? this.d.R.h("img", { src: url, alt: "", className: "bathysphere-l3-tab-icon", width: 24, height: 24 }) : null;
+    return url ? this.d.R.h("img", { src: url, alt: "", className: "bathysphere-l3-tab-icon", width: size, height: size }) : null;
   }
 
-  /** After the render: open the selected tab's surface, close the others. */
+  /** After the render: open the chosen plugin's surface while the tab is shown, close the others. */
   private flush(): void {
     this.flushTimer = null;
     const st = this.pending ?? this.lastSeen;
@@ -312,7 +381,7 @@ export class QamPoint {
     this.lastSeen = st;
     const doc = mainDocument(this.d.root);
     for (const t of this.tabs.values()) {
-      const shown = st.visible && st.active === t.key;
+      const shown = st.visible && st.active === TAB_KEY && this.chosen === t.key;
       const s = t.surface;
       if (shown) {
         if (!s || (!s.open && !s.paused)) {
@@ -322,14 +391,14 @@ export class QamPoint {
           t.surface = fresh;
           this.stats.opens++;
           void fresh.start();
-          this.notify(t.key);
+          this.notify();
         }
         t.surface?.bridge.setVisible(true);
       } else if (s) {
         if (s.open) this.stats.closes++;
         s.close();
         t.surface = null;
-        this.notify(t.key);
+        this.notify();
       }
     }
   }
@@ -373,9 +442,9 @@ export class QamPoint {
   }
 
   /** For tests. */
-  get debug(): { wraps: number; tabs: string[]; open: string[] } {
-    return { wraps: this.wraps.length, tabs: [...this.tabs.keys()], open: [...this.tabs.values()].filter((t) => t.surface?.open).map((t) => t.key) };
+  get debug(): { wraps: number; tabs: string[]; open: string[]; chosen: string | null } {
+    return { wraps: this.wraps.length, tabs: [...this.tabs.keys()], open: [...this.tabs.values()].filter((t) => t.surface?.open).map((t) => t.key), chosen: this.chosen };
   }
 }
 
-const tabKey = (m: Mount): string => `${TAB_PREFIX}${m.plugin}:${m.id}`;
+const tabKey = (m: Mount): string => `${TAB_KEY}:${m.plugin}:${m.id}`;

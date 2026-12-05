@@ -102,6 +102,14 @@ pub mod limits {
     pub const STEAM_CALL_TIMEOUT_MS: u64 = 5000;
     /// `steam.call` args: at most 16.
     pub const STEAM_CALL_MAX_ARGS: usize = 16;
+    /// (Phase D, §7.2) A plugin holds at most this many registrations at a time (`EQUOTA`) …
+    pub const STEAM_REGISTRATIONS_MAX: usize = 64;
+    /// … and gets at most this many `steam.callback` invokes a second (more wait, in order) …
+    pub const STEAM_CALLBACKS_PER_SECOND: usize = 10;
+    /// … with at most this many waiting, the oldest dropped when more come; the shim keeps as many per registration.
+    pub const STEAM_CALLBACKS_QUEUED: usize = 32;
+    /// A write runs within this long of a user activation of the plugin when none of its surfaces is open (§7.2).
+    pub const STEAM_WRITE_ACTIVATION_MS: u64 = 2000;
     /// Serialising in Steam: results ≤ 256 KiB …
     pub const STEAM_RESULT_MAX_BYTES: usize = 256 * 1024;
     /// … at most 20,000 values visited …
@@ -1511,6 +1519,17 @@ impl Validate for SteamCallParams {
     }
 }
 
+/// `steam.unregister` params (Phase D, §7.2): the handle a registration's `steam.call` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamUnregisterParams {
+    /// The registration's handle.
+    #[serde(deserialize_with = "crate::strict::safe_int")]
+    pub handle: u64,
+}
+
+impl Validate for SteamUnregisterParams {}
+
 /// `steam.store.get` params (read-only, allowlisted members).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1699,15 +1718,30 @@ pub struct Opened {
     pub opened: bool,
 }
 
-/// `ui.navigate` params (Phase D, §5.6): a declared route's path or a reviewed Steam page.
+/// `ui.navigate` params (Phase D, §5.6): exactly one of a path (a declared route's or a reviewed Steam page's),
+/// `back: true` (close the plugin's open route page) and `closeSideMenus: true` (close Steam's side menus).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NavigateParams {
     /// The path the frontend navigates to.
-    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub path: Option<String>,
+    /// Close the plugin's open route page, as B does (`Navigation.NavigateBack`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub back: Option<bool>,
+    /// Close Steam's side menus (`Navigation.CloseSideMenus`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub close_side_menus: Option<bool>,
 }
 
-impl Validate for NavigateParams {}
+impl Validate for NavigateParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        match (&self.path, self.back, self.close_side_menus) {
+            (Some(_), None, None) | (None, Some(true), None) | (None, None, Some(true)) => Ok(()),
+            _ => Err(RpcError::invalid("exactly one of `path`, `back: true` and `closeSideMenus: true`")),
+        }
+    }
+}
 
 /// `backend.call` params (Phase D, §5.5), also the backend's `decky.call` invoke:
 /// `{method, args?}` (`callable`) or `{method, kwargs}` (`callPluginMethod`), within the inline
@@ -2024,6 +2058,8 @@ pub mod methods {
     SteamCall = "steam.call": SteamCallParams => Value;
     /// `steam.store.get {store, path} -> any`
     SteamStoreGet = "steam.store.get": SteamStoreGetParams => Value;
+    /// `steam.unregister {handle} -> {}` (Phase D)
+    SteamUnregister = "steam.unregister": SteamUnregisterParams => Empty;
     /// `ui.refresh {surface, id, inst} -> {}`
     UiRefresh = "ui.refresh": UiRefreshParams => Empty;
     /// `ui.confirm {title, body, lines?, ok, cancel?, destructive?} -> bool`
@@ -2036,7 +2072,7 @@ pub mod methods {
     UiModalClose = "ui.modal.close": ModalId => Empty;
     /// `ui.openUrl {url} -> {opened}`
     UiOpenUrl = "ui.openUrl": OpenUrlParams => Opened;
-    /// `ui.navigate {path} -> {}` (Phase D)
+    /// `ui.navigate {path?, back?, closeSideMenus?} -> {}` (Phase D)
     UiNavigate = "ui.navigate": NavigateParams => Empty;
     /// `backend.call {method, args?} | {method, kwargs} -> any` (Phase D)
     BackendCall = "backend.call": BackendCallParams => Value;

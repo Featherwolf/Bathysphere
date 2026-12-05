@@ -34,8 +34,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Duration, Instant};
 
 use bathys_proto::api::{
-    push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, DialogValue, Push,
+    push_names, DialogAnswerParams, DialogClosedPush, DialogKind, DialogOpenPush, DialogValue, Push, RouteOpenPush,
 };
+use bathys_proto::navigate::{self, Navigation};
 use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
 
 use super::{Dialogs, Shared};
@@ -98,6 +99,68 @@ impl SteamUrls for RecordingSteamUrls {
 /// consumes the activation).
 pub(super) fn check_open_surface(sh: &Shared, call: &CallCtx) -> RpcResult<()> {
     target(sh, &call.plugin.id).map(|_| ())
+}
+
+/// What a `ui.navigate` call opens (§5.6): one of the plugin's routes, a reviewed Steam page, or nothing.
+pub(super) fn navigation<'a>(call: &'a CallCtx, p: &Value) -> Option<Navigation<'a>> {
+    navigate::navigate(&call.plugin.manifest, p.get("path")?.as_str()?)
+}
+
+/// Before `ui.navigate` consumes the activation: a route needs somewhere to open ([`crate::supervisor::Supervisor::route_targets`]).
+pub(super) fn check_navigation(sh: &Shared, call: &CallCtx, p: &Value) -> RpcResult<()> {
+    match navigation(call, p) {
+        Some(Navigation::Route(r, _)) => sh.ctx.svc().supervisor.route_targets(&call.plugin.id, &r.id).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+/// `ui.navigate` (§5.6), activation consumed: a route opens full-screen where the plugin was last used (a
+/// `route.open` push), a reviewed Steam page through its `steam://` URL (L0).
+async fn navigate_to(sh: &Shared, call: &CallCtx, p: &Value) -> RpcResult<()> {
+    let plugin = &call.plugin.id;
+    match navigation(call, p) {
+        Some(Navigation::Route(r, params)) => {
+            let sup = &sh.ctx.svc().supervisor;
+            let conns = sup.route_targets(plugin, &r.id)?;
+            sup.set_route_params(plugin, &r.id, params);
+            let push = Push::new(push_names::ROUTE_OPEN, &RouteOpenPush { plugin: plugin.clone(), id: r.id.clone() });
+            for conn in conns {
+                sh.ctx.clients().send(conn, &push);
+            }
+            Ok(())
+        }
+        Some(Navigation::SteamPage(url)) => sh.cfg.steam_urls.open(&sh.ctx, &url).await,
+        None => Ok(()),
+    }
+}
+
+/// `ui.navigate {back: true}` (§5.6): every open page of the plugin closes, as B closes it (a `route.close` push to
+/// the connection showing it); with none open, nothing happens.
+fn navigate_back(sh: &Shared, plugin: &PluginId) {
+    for (conn, id) in sh.ctx.svc().supervisor.route_pages(plugin) {
+        let push = Push::new(push_names::ROUTE_CLOSE, &RouteOpenPush { plugin: plugin.clone(), id });
+        sh.ctx.clients().send(conn, &push);
+    }
+}
+
+/// `ui.navigate {closeSideMenus: true}` (§5.6, §7.3): where the plugin was last used in Steam, shim-l3 closes
+/// Steam's side menus (a `sideMenus.close` push) once per user action of the plugin in the last 2 s, whether a
+/// `Navigate` used it up or not ([`super::limits::Limiter::take_side_menus`]; `EPERM` without one); anywhere else
+/// nothing happens.
+fn close_side_menus(sh: &Shared, plugin: &PluginId) -> RpcResult<()> {
+    let Some(conn) = sh.ctx.svc().supervisor.dialog_target(plugin, DialogTarget::AnyRenderer) else { return Ok(()) };
+    if sh.ctx.clients().info(conn).and_then(|c| c.renderer()) != Some(Renderer::ShimL3) {
+        return Ok(());
+    }
+    let window = bathys_proto::caps::activation_window_ms(methods::UiNavigate::NAME).unwrap_or_default();
+    if !sh.limits.take_side_menus(plugin, window) {
+        return Err(rpc_err(
+            ErrorCode::Eperm,
+            "closing Steam's side menus needs a user action of the plugin in the last 2 s, once each",
+        ));
+    }
+    sh.ctx.clients().send(conn, &Push::new(bathys_proto::shim::push_names::SIDE_MENUS_CLOSE, &b::Empty {}));
+    Ok(())
 }
 
 fn target(sh: &Shared, plugin: &PluginId) -> RpcResult<ConnId> {
@@ -191,6 +254,17 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
             let conn = target(sh, &plugin.id)?;
             let opened = open_url_flow(sh, plugin, conn, &p.url).await?;
             b::result_value::<methods::UiOpenUrl>(&Opened { opened })
+        }
+        methods::UiNavigate::NAME => {
+            let q = b::parse_params::<methods::UiNavigate>(&p)?;
+            if q.back.is_some() {
+                navigate_back(sh, &plugin.id);
+            } else if q.close_side_menus.is_some() {
+                close_side_menus(sh, &plugin.id)?;
+            } else {
+                navigate_to(sh, call, &p).await?;
+            }
+            b::result_value::<methods::UiNavigate>(&b::Empty {})
         }
         other => Err(rpc_err(ErrorCode::Einval, format!("unknown method `{other}`"))),
     }
@@ -539,6 +613,93 @@ mod tests {
         ] {
             assert_eq!(sheet_url(bad).unwrap_err().code, ErrorCode::Einval, "{bad}");
         }
+    }
+
+    /// §5.6: `ui.navigate` opens a declared route, even where a Steam page has the same path, on the renderer the
+    /// plugin was last used on (a `route.open` push) with the path's parameters, and a reviewed Steam page through its
+    /// `steam://` URL. Either needs an activation of the last 2 s and spends it; a route with nowhere to open keeps it;
+    /// any other path does nothing and needs none.
+    #[tokio::test(start_paused = true)]
+    async fn navigate_opens_routes_and_reviewed_steam_pages() {
+        let env = Env::started().await;
+        let home = env.connect(ClientKind::Home);
+        let c = env.call_ctx(
+            &M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#).replace(
+                r#""contributes":{"#,
+                r#""contributes":{"routes":[{"id":"game","title":"Game","path":"/notes/:appid"},
+                {"id":"mine","title":"Mine","path":"/library/home"}],"#,
+            ),
+            &[],
+        );
+        let nav = |path: &str| call(&env, &c, "ui.navigate", json!({ "path": path }));
+        let broker = env.ctx.svc().broker.clone();
+        let act = || broker.record_activation(&c.plugin.id, click());
+        // A route with nowhere to open (no renderer shows the plugin) is refused before the activation is looked at,
+        // and keeps it.
+        assert_eq!(nav("/notes/570").await.unwrap_err().code, ErrorCode::Einval);
+        env.sup.set_target(Some(home.conn));
+        // No activation: EPERM for a route and a Steam page; a path that opens nothing needs none.
+        assert_eq!(nav("/notes/570").await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(nav("/library/app/570").await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(nav("/zoo").await.unwrap(), json!({}));
+        act();
+        env.sup.set_target(None);
+        assert_eq!(nav("/notes/570").await.unwrap_err().code, ErrorCode::Einval);
+        env.sup.set_target(Some(home.conn));
+        assert_eq!(nav("/notes/570").await.unwrap(), json!({}), "the press was kept");
+        assert_eq!(home.pushes(), [("route.open".to_owned(), json!({"plugin": c.plugin.id, "id": "game"}))]);
+        let params = std::collections::BTreeMap::from([("appid".to_owned(), "570".to_owned())]);
+        assert_eq!(*env.sup.route_params.lock().unwrap(), [("game".to_owned(), params)]);
+        // Spent: the next one needs another press. The declared `/library/home` wins over Steam's library.
+        assert_eq!(nav("/library/home").await.unwrap_err().code, ErrorCode::Eperm);
+        act();
+        nav("/library/home").await.unwrap();
+        assert_eq!(home.pushes().last().unwrap().1["id"], "mine");
+        act();
+        nav("/library/app/570").await.unwrap();
+        act();
+        nav("/settings/internet").await.unwrap();
+        assert_eq!(env.urls.opened(), ["steam://nav/games/details/570", "steam://open/settings/network"]);
+        assert_eq!(home.pushes().len(), 2, "a Steam page is no route");
+    }
+
+    /// §5.6: `back` closes each open page of the plugin where it is shown (`route.close`), without a press, and does
+    /// nothing when none is open; `closeSideMenus` reaches shim-l3 only where the plugin was last used in Steam, once
+    /// per press of the last 2 s, which it leaves for a `Navigate` and may follow one that used it up (`EPERM`
+    /// without one), and does nothing on L1.
+    #[tokio::test(start_paused = true)]
+    async fn navigate_back_and_close_side_menus() {
+        let env = Env::started().await;
+        let (home, shim) = (env.connect(ClientKind::Home), env.connect_shim());
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        let nav = |p: Value| call(&env, &c, "ui.navigate", p);
+        assert_eq!(nav(json!({"back": true})).await.unwrap(), json!({}));
+        *env.sup.route_pages.lock().unwrap() = vec![(home.conn, "board".into()), (shim.conn, "board".into())];
+        nav(json!({"back": true})).await.unwrap();
+        let close = ("route.close".to_owned(), json!({"plugin": c.plugin.id, "id": "board"}));
+        assert_eq!((home.pushes(), shim.pushes()), (vec![close.clone()], vec![close]));
+        let menus = json!({"closeSideMenus": true});
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        env.sup.set_target(Some(home.conn));
+        press();
+        assert_eq!(nav(menus.clone()).await.unwrap(), json!({}), "on L1 it does nothing");
+        env.sup.set_target(Some(shim.conn));
+        nav(menus.clone()).await.unwrap();
+        assert!(env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.navigate", 2000), "kept for a Navigate");
+        assert_eq!(nav(menus.clone()).await.unwrap_err().code, ErrorCode::Eperm, "once per press");
+        // A Navigate to a Steam page uses the press up, and a CloseSideMenus after it still closes the menus.
+        press();
+        nav(json!({"path": "/library/home"})).await.unwrap();
+        nav(menus.clone()).await.unwrap();
+        assert_eq!(env.urls.opened().len(), 1);
+        assert_eq!(
+            shim.pushes()[1..],
+            [("sideMenus.close".to_owned(), json!({})), ("sideMenus.close".to_owned(), json!({}))]
+        );
+        press();
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        assert_eq!(nav(menus).await.unwrap_err().code, ErrorCode::Eperm);
+        assert_eq!(shim.pushes().len(), 3);
     }
 
     #[tokio::test(start_paused = true)]

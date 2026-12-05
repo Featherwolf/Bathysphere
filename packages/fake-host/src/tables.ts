@@ -476,6 +476,10 @@ export const PROTO_TABLES = {
       "steam.shim"
     ],
     [
+      "steam.unregister",
+      "steam.shim"
+    ],
+    [
       "ui.refresh",
       null
     ],

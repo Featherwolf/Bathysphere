@@ -455,11 +455,12 @@ export interface SteamMapping {
   feature?: string;
 }
 
-/** Read-only methods on the plugin-callable allowlist (SPEC §7.2) and their permission: the list hostd compiles in,
- * loaded from bathys-proto's export (src/callable.ts); none in the first release (D-PLUGIN-CALLABLE). */
+/** Methods on the plugin-callable allowlist (SPEC §7.2) and their permission: the list hostd compiles in, loaded from
+ * bathys-proto's export (src/callable.ts). */
 export const PLUGIN_CALLABLE: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(loadPluginCallable().methods).map(([k, v]) => [k, v.permission]),
 );
+const LISTED_REGISTRATIONS = new Set(Object.entries(loadPluginCallable().methods).filter(([, v]) => v.kind === "register").map(([k]) => k));
 
 export const STEAM_CLIENT: Readonly<Record<string, SteamMapping>> = {
   "Apps.RegisterForAppDetails": { mapping: "host.steam.apps.details(appid) once, adapted to Steam's field names (unAppID, strDisplayName, iInstallFolder, …); later changes are not reported", confidence: "medium", permission: "steam.apps.read", feature: "steam-apps" },
@@ -479,8 +480,10 @@ export function steamMapping(method: string): SteamMapping {
   const m = STEAM_CLIENT[method];
   if (m) return m;
   const perm = PLUGIN_CALLABLE[method];
-  if (perm) return { mapping: `host.steam.call("${method}") through the plugin-callable allowlist (L2; permissions steam.shim and ${perm})`, confidence: "medium", permission: perm, feature: "steam-call" };
   const short = method.split(".").pop() ?? method;
+  if (perm && LISTED_REGISTRATIONS.has(method)) return { mapping: "a reviewed registration: its callbacks reach plugins built with `bathys-plugin build --decky` (SPEC §5.6), not converted ones", confidence: "none" };
+  if (perm && !/^(Get|Is|Has|BIs|BHas|BCan)[A-Z]/.test(short)) return { mapping: `host.steam.call("${method}", …), a reviewed write: declare it in the manifest's steamWrites (L2; permissions steam.shim and ${perm}; after a press or from an open surface)`, confidence: "medium", permission: perm, feature: "steam-call" };
+  if (perm) return { mapping: `host.steam.call("${method}") through the plugin-callable allowlist (L2; permissions steam.shim and ${perm})`, confidence: "medium", permission: perm, feature: "steam-call" };
   if (/^(Register|Unregister)/.test(short)) return { mapping: "no equivalent: Steam's callbacks do not reach plugins (the stand-in returns a no-op registration)", confidence: "none" };
   if (/^(Get|Is|Has|BIs|BHas|BCan)[A-Z]/.test(short)) return { mapping: "not on the plugin-callable allowlist (SPEC §7.2); read the data from a broker method (§5.3) or ask for an allowlist entry", confidence: "none" };
   return { mapping: "no equivalent: writes to Steam become typed broker methods only (SPEC §7.2); the stand-in rejects with ENOTSUP", confidence: "none" };

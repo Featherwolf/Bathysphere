@@ -132,7 +132,7 @@ describe("code nodes and tree references (§6.2 Phase A)", () => {
 });
 
 describe("steam.call and steam.store.get targets (§7.2)", () => {
-  it("records the entry permission of allowlisted targets (a fixture list: v1.1 ships an empty one)", () => {
+  it("records the entry permission of allowlisted targets (a fixture list), writes and registrations included", () => {
     const code = `host.steam.call("Apps.GetPlaytime", [10]); host.steam.store.get("SteamUIStore", "m_mainInstanceUIMode"); __bathys.call("steam.call", { method: "System.GetOSType" });`;
     const saved = process.env.BATHYS_PLUGIN_CALLABLE;
     process.env.BATHYS_PLUGIN_CALLABLE = path.join(FIXTURES, "plugin-callable.fixture.json");
@@ -140,12 +140,17 @@ describe("steam.call and steam.store.get targets (§7.2)", () => {
       const r = run(code);
       assert.deepEqual(r.impliedUses.map((u) => u.permission).sort(), ["steam.apps.read", "steam.apps.read", "system.info"]);
       assert.ok(!r.findings.some((f) => f.rule.startsWith("broker.callable")));
+      const w = run(`host.steam.call("Apps.SetAppResolutionOverride", 570, "Native"); host.steam.call("Apps.SetAppHidden", 570, true);`);
+      assert.deepEqual(w.impliedUses.map((u) => u.why), ["steam.call Apps.SetAppResolutionOverride"]);
+      assert.deepEqual(w.findings.filter((f) => f.rule.startsWith("broker.callable")).map((f) => `${f.rule}:${f.severity}`), ["broker.callable-forbidden:medium"], "an unlisted write");
     } finally {
       if (saved === undefined) delete process.env.BATHYS_PLUGIN_CALLABLE;
       else process.env.BATHYS_PLUGIN_CALLABLE = saved;
     }
-    // The shipped list is empty: the same calls are unlisted, so hostd answers EPERM.
-    assert.deepEqual(callableAllowlist(), { methods: {}, stores: {} });
+    // The shipped list has none of them: the same calls are unlisted, so hostd answers EPERM; its registrations are fine.
+    assert.ok(!Object.prototype.hasOwnProperty.call(callableAllowlist().methods, "Apps.GetPlaytime"));
+    assert.ok(!rules(`host.steam.call("GameSessions.RegisterForAppLifetimeNotifications");`).some((x) => x.startsWith("broker.callable")), "a listed host-internal registration");
+    assert.ok(rules(`host.steam.call("Input.RegisterForControllerInputMessages");`).includes("broker.callable-forbidden:high"), "input is never-listed");
     const shipped = run(code);
     assert.deepEqual(shipped.impliedUses.map((u) => u.permission), []);
     assert.ok(shipped.findings.some((f) => f.rule.startsWith("broker.callable")), shipped.findings.map((f) => f.rule).join());

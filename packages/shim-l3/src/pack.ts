@@ -390,8 +390,9 @@ export function choosePack(candidates: unknown[], bundler: Era, clstamp: string 
 }
 
 /** The §7.1 `l3.health` point of a pack point (themes are no L3 point in v1.1). */
-export const HEALTH_POINT: Record<string, "gamePage" | "quickAccessTab" | "contextMenu" | null> = {
+export const HEALTH_POINT: Record<string, "gamePage" | "quickAccessTab" | "contextMenu" | "route" | null> = {
   gamePageSection: "gamePage",
+  route: "route",
   quickAccessTab: "quickAccessTab",
   libraryContextMenu: "contextMenu",
   themes: null,
