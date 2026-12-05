@@ -40,6 +40,9 @@ c_fresh() {
 	t_mode "$T_PREFIX/share/bathysphere/runtime.wasm" 644
 	t_mode "$T_PREFIX/share/bathysphere/web/assets/app 1.js" 644
 	t_there "$T_PREFIX/share/bathysphere/l3"
+	t_mode "$T_PREFIX/share/bathysphere/python/bin/python3.14" 755
+	t_mode "$T_PREFIX/share/bathysphere/python/lib/python314.zip" 644
+	MF has "$T_MANIFEST" "$T_PREFIX/share/bathysphere/python/lib/python3.14/lib-dynload" || t_fail "the empty lib-dynload is not recorded"
 	t_mode "$T_UNINST" 755
 	t_there "$T_PREFIX/share/bathysphere/installer/lib/manifest.awk"
 	t_check_unit "$T_UNIT"
@@ -142,6 +145,10 @@ c_upgrade() {
 	t_gone "$T_PREFIX/share/bathysphere/web/old"
 	t_there "$T_PREFIX/share/bathysphere/web/assets/app 2.js"
 	grep -q 'l3 v2' "$T_PREFIX/share/bathysphere/shim/shim-l3.js" || t_fail "shim-l3.js was not replaced"
+	# A new Python version replaces the old one, its empty folder too.
+	t_gone "$T_PREFIX/share/bathysphere/python/lib/python3.14"
+	t_gone "$T_PREFIX/share/bathysphere/python/bin/python3.14"
+	t_mode "$T_PREFIX/share/bathysphere/python/bin/python3.15" 755
 	grep -q 0.2.0 "$T_PREFIX/share/bathysphere/installer/VERSION" || t_fail "the installed uninstall copy is old"
 	for p in "$T_PREFIX/share/bathysphere/web/assets/app 1.js" "$T_PREFIX/share/bathysphere/web/old" "$T_PREFIX/share/bathysphere/web/old/gone.css"; do
 		if MF has "$T_MANIFEST" "$p"; then
