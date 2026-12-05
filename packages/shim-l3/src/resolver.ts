@@ -243,8 +243,8 @@ export class Resolution {
   }
 
   /** The `l3.health` points (§7.1) and the pack points that feed them. */
-  healthPoints(): { point: "gamePage" | "quickAccessTab" | "contextMenu"; packPoint: string }[] {
-    const out: { point: "gamePage" | "quickAccessTab" | "contextMenu"; packPoint: string }[] = [];
+  healthPoints(): { point: "gamePage" | "quickAccessTab" | "contextMenu" | "route"; packPoint: string }[] {
+    const out: { point: "gamePage" | "quickAccessTab" | "contextMenu" | "route"; packPoint: string }[] = [];
     for (const name of Object.keys(this.pack.points)) {
       const hp = HEALTH_POINT[name];
       if (hp) out.push({ point: hp, packPoint: name });

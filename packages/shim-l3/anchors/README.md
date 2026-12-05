@@ -2,8 +2,8 @@
 # L3 anchor packs
 
 An anchor pack tells `packages/shim-l3` where the quarantined L3 points (SPEC §0, §7.3) find
-what they need inside Steam's UI code: the Quick Access tab, the game-page section, the library
-context menu and themes. Lookups are **data, not code**. shim-l3 resolves a pack at runtime over
+what they need inside Steam's UI code: the Quick Access tab, the game-page section, route pages,
+the library context menu and themes. Lookups are **data, not code**. shim-l3 resolves a pack at runtime over
 the live page; compat-ci (`tools/compat-ci`, `l3-check`) resolves the same pack statically over a
 build's files, every day, against the newest **public beta** client that SteamTracking extracts.
 When Valve changes something an L3 point depends on, CI goes red while the change is still in
@@ -34,7 +34,7 @@ CLSTAMP from `window.CLSTAMP` / `globalThis.CLSTAMP`). No matching pack: L3 is `
   "verified": [{"clstamp": "11272995", "commit": "<SteamTracking commit>", "date": "..."}],
   "points": {
     "gamePageSection": {"description": "...", "lookups": ["core.react", "gamePage.overview", "..."]},
-    "quickAccessTab": {...}, "libraryContextMenu": {...}, "themes": {...}
+    "quickAccessTab": {...}, "route": {...}, "libraryContextMenu": {...}, "themes": {...}
   },
   "lookups": [
     {"id": "gamePage.overview", "kind": "component", "eras": ["webpack", "vite"], "cardinality": "one",
@@ -59,6 +59,8 @@ CLSTAMP from `window.CLSTAMP` / `globalThis.CLSTAMP`). No matching pack: L3 is `
   what the next era's pack uses.
 - `cardinality` is always `"one"`: exactly one match, or the lookup fails. Zero matches is
   `missing`; several is `ambiguous`, never "take the first".
+- The four standard points are required. `route` (route pages) is optional: a pack without it
+  pauses the route point, and route pages open in Home.
 - `eras` says which bundler eras a lookup is written for. A lookup written for both may sit in both
   packs unchanged.
 

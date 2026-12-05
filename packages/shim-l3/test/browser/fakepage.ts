@@ -17,6 +17,7 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .GamepadMode .DialogButton { background: #3d4450; color: #fff; }
 .BasicUI .gpfocus { outline: 2px solid #fff; }
 .page-scroll { height: 800px; width: 860px; overflow: auto; }
+.TopLevelTransitionSwitch { position: relative; height: 800px; width: 860px; }
 ._fakeAppDetailsRoot { padding: 12px; }
 .header { height: 160px; background: #1b2838; display: flex; align-items: flex-end; padding: 12px; }
 .play-row { display: flex; gap: 12px; }
