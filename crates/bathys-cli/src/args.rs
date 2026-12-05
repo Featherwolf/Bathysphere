@@ -22,7 +22,8 @@ const VALUED: &[&str] = &[
 ];
 
 /// Flags (no value).
-const FLAGS: &[&str] = &["json", "yes", "allow-root", "purge", "keep-data", "report", "steps", "refresh", "help"];
+const FLAGS: &[&str] =
+    &["json", "yes", "allow-root", "purge", "keep-data", "report", "steps", "logs", "refresh", "help"];
 
 /// Parsed command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -165,7 +166,7 @@ Usage: bathys [--json] [--yes] <command> ...
   remote pair | remote devices | remote revoke <device-id>
   home add | home remove          Add or remove the Bathysphere Home shortcut in Steam
         [--account ID]            Steam account (when several use this device)
-  doctor [--profile v0|v1|v2] [--consent a,b] [--alias A] [--only ID,ID] [--steps] [--report]
+  doctor [--profile v0|v1|v2] [--consent a,b] [--alias A] [--only ID,ID] [--steps] [--report] [--logs]
   safe-mode on|off
   version
 

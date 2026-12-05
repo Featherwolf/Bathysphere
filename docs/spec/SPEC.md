@@ -3069,6 +3069,12 @@ Three staged kits and an `overlay` profile, each a filter over the checklist:
   in one of those words; a number in 10/8, 100.64/10, 169.254/16, 172.16/12 or 192.168/16 is always redacted),
   game names or appids (unless the tester turns on `includeGameNames`), tokens, or a
   screenshot the tester did not approve. Nothing is uploaded; the tester sends it by hand over a private channel.
+- Logs: `bathys doctor --logs` prints, after the summary (in `--json` as `logs`), the logs a device report needs,
+  through the archive's redaction: hostd's `health` without `focusAppid`, the last 200 lines of hostd's log, the
+  last 100 of each plugin's log only with `includeGameNames` (a plugin's log can name the games you opened), and
+  this boot's journal of `bathysphere-hostd.service` (50 lines) and of the root helper's two units (100 lines;
+  `journalctl --system`, which shows them to members of `wheel`, `adm` or `systemd-journal`). A line the privacy
+  check still flags is left out. It is the text a tester pastes back (`docs/device-test.md`).
 
 ### 10.2 Budgets and compatibility (Phase D)
 Each compatibility layer has a latency budget (RULES.md rule 11). `tests/budgets/` measures them in CI on the
