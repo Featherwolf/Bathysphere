@@ -1004,10 +1004,10 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     `AF_UNIX` and `SOCK_STREAM` (flag bits allowed), `sendto` only with a null address, and `prlimit64`, `getpgid`,
     `getsid` and `setpgid` only with pid 0; never `sendmsg` or `recvmsg`. A measurement never adds a never-list call
     other than `execve` and `socketpair`. Process creation (a `clone` that makes no thread, `vfork`, `wait4`,
-    `setsid`, and `kill`, `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not empty. Every
-    other syscall, never-list included, fails with `EPERM` instead of killing the process (CPython and programs probe
-    calls they can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native` counts `EPERM` as
-    blocked and also tries a datagram `sendto` to a path and a `socketpair` of another type.
+    `waitid`, `setsid`, and `kill`, `tkill` and `tgkill` within the sandbox) is allowed only when `programs` is not
+    empty. Every other syscall, never-list included, fails with `EPERM` instead of killing the process (CPython and
+    programs probe calls they can do without); `clone3` still fails with `ENOSYS`. `--selftest escape --native`
+    counts `EPERM` as blocked and also tries a datagram `sendto` to a path and a `socketpair` of another type.
   - Without declared programs, the bridge adds a filter before any plugin code runs that answers `execve`,
     `execveat`, `fork`, `vfork` and non-thread `clone` with `ENOENT`, so a plugin probing for a program finds
     it not installed. Like the sandbox's filter, it answers `clone3` with `ENOSYS`, so threads start with `clone`;
