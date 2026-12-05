@@ -145,15 +145,16 @@ In progress: C3, pages and Steam, on branch `c3-pages-steam`: routes (the L3 mou
 L1), the reviewed list of Steam pages `ui.navigate` may open (§5.6), `steamWrites`,
 `steam.callback`, `utcOffsetMin` and the Register* handles.
 
-Next:
+Next, in the order the owner agreed:
 - Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
   hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
   Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python. It starts with the first
   downloadable version: the owner tries EnhancedGV on it, then names more plugins to test.
-- Themes and sounds: CSS Loader and Audio Loader must work fully (the owner's requirement). After C3
-  their panels and pages work, but applying a theme or a sound pack needs host points (rules 2 and
-  10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound files
-  in place of Steam's UI sounds, and menu music the host plays (`Audio` throws `ENOTSUP`, §5.6). Their
+- Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
+  After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
+  2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound
+  files in place of Steam's UI sounds, and audio the host plays for plugins (`Audio` throws `ENOTSUP`,
+  §5.6), which Audio Loader's menu music and the corpus's other audio plugins share. Their
   forks then hand these to the host instead of reaching into Steam: CSS Loader's backend drives
   Steam's debugger (127.0.0.1:8080) and serves 127.0.0.1:35821; Audio Loader patches Steam's
   `GamepadUIAudio` module.
@@ -162,7 +163,7 @@ Next:
   script, finds `Lossless.dll` in the Steam library, and asks for `~/lsfg %command%` as launch
   options. The sandbox reaches none of that. It needs the host to install a reviewed layer and turn
   it on per game through declared launch-option vars (§3.2), not a wrapper script.
-- Media and services: plugins that play audio (`Audio` throws `ENOTSUP`), play or fetch video from
+- Media and services: plugins that play or fetch video from
   outside Steam's media hosts (YouTube in SDH-GameThemeMusic and gameview-music-deck), use
   WebSockets, control media players or audio devices over D-Bus or PipeWire (MusicControl's MPRIS,
   the volume and output plugins), or run local servers. Measure each group, then build host seams
