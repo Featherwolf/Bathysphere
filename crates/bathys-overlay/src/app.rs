@@ -112,6 +112,8 @@ pub enum Screen {
     StoreEntry(PluginId),
     /// The tester's Key test screen (§10.1 key-echo checks).
     KeyTest,
+    /// A plugin's route page (§8.3): full screen under the host bar.
+    Route(PluginId, String),
 }
 
 /// Tabs of a plugin page.
@@ -123,6 +125,8 @@ pub enum PluginTab {
     Game,
     /// Quick Access tabs.
     QuickAccess,
+    /// Route pages.
+    Pages,
     /// Commands.
     Commands,
     /// Settings form.
@@ -140,6 +144,7 @@ impl PluginTab {
             PluginTab::Panels => "Panels",
             PluginTab::Game => "This game",
             PluginTab::QuickAccess => "Quick Access",
+            PluginTab::Pages => "Pages",
             PluginTab::Commands => "Commands",
             PluginTab::Settings => "Settings",
             PluginTab::Instructions => "Run this yourself",
@@ -1006,6 +1011,18 @@ impl App {
             n::OVERLAY_VISIBILITY => {
                 if let Some(s) = p.p.get("shown").and_then(Value::as_bool) {
                     self.want_shown = Some(s);
+                }
+            }
+            n::ROUTE_OPEN => {
+                // `ui.navigate` opened a route here (§5.6): its page, over where the user was.
+                let Ok(r) = serde_json::from_value::<bathys_proto::api::RouteOpenPush>(p.p) else { return };
+                let known = self.plugin(&r.plugin).is_some_and(|p| p.contributes.routes.iter().any(|x| x.id == r.id));
+                let page = Screen::Route(r.plugin, r.id);
+                if known && *self.screen() != page {
+                    self.push(page);
+                    if self.mode() == Mode::Overlay && !self.shown {
+                        self.act("overlay.show", json!({}), "Showing the overlay", Refresh::None);
+                    }
                 }
             }
             n::DIALOG_OPEN => match serde_json::from_value::<DialogOpenPush>(p.p) {

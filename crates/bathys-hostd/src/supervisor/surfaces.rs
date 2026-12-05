@@ -1303,23 +1303,20 @@ impl Core {
 
     /// [`super::Supervisor::route_targets`].
     pub fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
+        use crate::types::Renderer::{Home, Overlay};
         let conn = self
             .dialog_target(plugin, DialogTarget::AnyRenderer)
             .ok_or_else(|| rpc_err(ErrorCode::Einval, "a page opens where the plugin is shown: none of it is open"))?;
-        if !self.conn_meta(conn).is_some_and(|m| m.class == Class::Shim)
-            || self.ctx.svc().steam.route_mounted(plugin, id)
-        {
+        let clients = self.ctx.clients().list();
+        let windows: Vec<ConnId> =
+            clients.iter().filter(|c| matches!(c.renderer(), Some(Home | Overlay))).map(|c| c.conn).collect();
+        let shim = self.conn_meta(conn).is_some_and(|m| m.class == Class::Shim);
+        if windows.contains(&conn) || (shim && self.ctx.svc().steam.route_mounted(plugin, id)) {
             return Ok(vec![conn]);
         }
-        let homes: Vec<ConnId> = (self.ctx.clients().list().into_iter())
-            .filter(|c| c.renderer() == Some(crate::types::Renderer::Home))
-            .map(|c| c.conn)
-            .collect();
-        match homes.is_empty() {
-            true => {
-                Err(rpc_err(ErrorCode::Ebusy, "this page can't open in Steam now: open Bathysphere Home to see it"))
-            }
-            false => Ok(homes),
+        match windows.is_empty() {
+            true => Err(rpc_err(ErrorCode::Ebusy, "this page can't open here now: open Bathysphere Home to see it")),
+            false => Ok(windows),
         }
     }
 

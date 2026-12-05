@@ -9,7 +9,10 @@
   "api": "^1.2",
   "backend": "main.py",
   "upstream": { "repo": "https://github.com/featherwolf/e2e-decky", "commit": "0123456789abcdef0123456789abcdef01234567" },
-  "contributes": { "quickAccessTabs": [{ "id": "main", "title": "E2E Decky" }] },
+  "contributes": {
+    "quickAccessTabs": [{ "id": "main", "title": "E2E Decky" }],
+    "routes": [{ "id": "board", "title": "Board", "path": "/e2e-decky/board/:appid" }]
+  },
   "permissions": ["network", "files.plugin"],
   "network": [{ "host": "api.example.com", "reason": "Fetch a greeting for the end-to-end test" }]
 }

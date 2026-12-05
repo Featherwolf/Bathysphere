@@ -3,23 +3,23 @@
  * The entry of a `bathys-plugin build --decky` bundle (SPEC §5.6). `start` answers the host's invokes
  * for the plugin a fork's `definePlugin` callback returns: `activate` runs the callback (with a ServerAPI,
  * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
- * `main`) or the component `routerHook.addRoute` gave a declared route, and its first tree answers
- * `render`, later ones are pushed; `surface.closed` unmounts it (a modal's runs its cancel handler first);
+ * `main`) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
+ * new render with other params draws again), and its first tree answers `render`, later ones are pushed; `surface.closed` unmounts it (a modal's runs its cancel handler first);
  * `deactivate` unmounts everything and calls `onDismount`; `backend.event` reaches the listeners of
  * `addEventListener`.
  */
 import "./globals.js";
 import { createElement } from "react";
-import { listeners, routes, serverAPI, state } from "./index.js";
-import { bg, bridge, broker, fail, handlers, mount, unmount, type Root } from "./renderer.js";
+import { listeners, RouteParams, routes, serverAPI, state } from "./index.js";
+import { bg, bridge, broker, fail, handlers, mount, unmount, update, type Root } from "./renderer.js";
 
-type Ref = { surface: string; id: string; inst: number };
+type Ref = { surface: string; id: string; inst: number; ctx?: { params?: Record<string, string> } };
 const ref = ({ surface, id, inst }: Ref): Ref => ({ surface, id, inst });
 
 export function start(definePlugin: (api: typeof serverAPI) => any) {
   let plugin: any;
   /** Open surface instances; `sent` once the host has a root's first tree. */
-  const roots = new Map<number, Root & { sent?: boolean }>();
+  const roots = new Map<number, Root & { sent?: boolean; params?: string }>();
   const quickAccess = (open: boolean) => {
     state.quickAccess = open;
     state.watchers.forEach((w) => w());
@@ -29,12 +29,12 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     roots.delete(inst);
     if (r) unmount(Object.assign(r, { sent: false }));
   };
-  const content = ({ surface, id }: Ref) => {
+  const content = ({ surface, id, ctx }: Ref) => {
     if (surface === "quickAccessTab" && id === "main") return plugin.content;
     const path = bridge().manifest.contributes?.routes?.find((r: { id: string }) => r.id === id)?.path;
     const component = surface === "route" && routes.get(path);
     if (!component) throw fail("EINVAL", `this plugin draws no ${surface} "${id}"`);
-    return createElement(component);
+    return createElement(RouteParams.Provider, { value: ctx?.params ?? {} }, createElement(component));
   };
   const invokes: Record<string, (p: any) => unknown> = {
     activate() {
@@ -54,7 +54,11 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
           bg(broker("ui.refresh", { surface, id, inst }));
         });
         roots.set(inst, r);
+      } else if (surface === "route" && JSON.stringify(p.ctx?.params ?? {}) !== r.params) {
+        r.sent = false;
+        update(r, content(p));
       }
+      if (surface === "route") r.params = JSON.stringify(p.ctx?.params ?? {});
       if (r.error !== undefined) throw fail("EPLUGIN", r.error instanceof Error ? r.error.message : `${r.error}`);
       r.sent = true;
       return r.tree;

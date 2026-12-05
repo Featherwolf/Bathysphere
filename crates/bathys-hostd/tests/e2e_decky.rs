@@ -7,7 +7,8 @@
 //! The Quick Access tab's frontend calls its backend on mount and shows the reply (a tree pushed after the render
 //! reply); the backend's event reaches the frontend; a 9 MiB reply arrives in part lines; the backend fetches a
 //! URL from a local TLS site under its declared network permission, through `files/`, and is refused an undeclared
-//! host before anything is sent.
+//! host before anything is sent. A press that calls `Navigation.Navigate` with its route's path opens the route
+//! page where it was pressed (`route.open`), and the page draws with the path's `:appid` (§5.6).
 
 mod e2e_support;
 mod harness;
@@ -67,7 +68,7 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
     home.request("settings.set", json!({"key": "developerMode", "value": true})).await.unwrap();
     let req = install(&mut home, &fork).await;
     let ids: Vec<&str> = req["lines"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["source.local", "fork.local", "prompt.can", "backend", "files.plugin", "network"]);
+    assert_eq!(ids, ["source.local", "fork.local", "prompt.can", "backend", "files.plugin", "network", "routes"]);
 
     // On mount the frontend calls its backend: the reply comes in a tree pushed after the render reply.
     let r = home
@@ -103,5 +104,15 @@ async fn a_decky_fork_installs_and_its_frontend_and_backend_work() {
     let t = wait(&mut pushes, &mut home, "fetched: ", "refused: ").await;
     assert!(line(&t, "fetched: ").contains("EPERM"), "{}", line(&t, "fetched: "));
     assert_eq!(site.hits().len(), 1);
+
+    // Navigation.Navigate after a press opens the declared route here, and its page draws with the path's params.
+    press(&mut home, &inst, &tree, "Board").await;
+    let open = home.push_named("route.open", PUSH).await.expect("route.open");
+    assert_eq!(open.p, json!({"plugin": ID, "id": "board"}));
+    let r = home
+        .request("surface.open", json!({"plugin": ID, "surface": "route", "id": "board", "ctx": {}}))
+        .await
+        .unwrap();
+    assert_eq!(line(&r["tree"], "board: "), "board: 570", "{}", r["tree"]);
     h.shutdown().await;
 }

@@ -478,7 +478,8 @@ wasm build, with a high `manifest.proto-unavailable` finding):
   - `contributes.routes`: at most 8 `{"id", "title", "path"}`, full pages in Steam (§7.3); `path` is the route
     the frontend registers (`routerHook.addRoute`), `^/[A-Za-z0-9/:._-]{1,127}$`, unique, with no `.` or `..`
     segment and a first segment that is neither a parameter (`:name`) nor `bathysphere` (§5.6 says which opens when a
-    route's path is also a Steam page's).
+    route's path is also a Steam page's). A `:name` segment matches one non-empty segment of the path
+    `ui.navigate` is given, and its value reaches the page as the route ctx's `params` (§5.2).
   ```
   "backend": "main.py",
   "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
@@ -763,7 +764,7 @@ or `hw.none` (`system.profiles` by none when its rules can run here). The debug-
 `notice.debugPort.web` when the origin check is false and `notice.debugPort.network` when port 8080 listens on a
 non-loopback address (§4 Shim). Each `actions` value is an
 action's title with its type's description and values in parentheses, `Title (description)` (host-written, as in
-`approval.admin`, §12). In
+`approval.admin`, §12). The `routes` line lists each route's title, in the manifest's order. In
 `hw.cpuLimits`, `{min}` is the lowest cap the plugin may set (`maxPerfPctMin`) and `{max}` the highest minimum speed
 while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are the values):
 
@@ -1121,9 +1122,10 @@ For `surface: "modal"` it is left out: the modal id names the instance.
 `ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus. For panels, quick access tabs,
 routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while Steam's route is still
 that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while Home has focus,
-the running game is the one that ran before Home, if it still runs. When the `{appid?}` ctx of an open panel,
-quick access tab or route instance changes, hostd sends `render` again with the new ctx (debounced 250 ms) and pushes
-the result.
+the running game is the one that ran before Home, if it still runs. A route's ctx is `{appid?, params}` (Phase D):
+`params` maps each `:name` segment of its `path` to the value the last `ui.navigate` to it gave (§5.6; `{}` until
+then). When the ctx of an open panel, quick access tab or route instance changes, hostd sends `render` again with
+the new ctx (debounced 250 ms for `appid`) and pushes the result.
 Replies: `render` replies with the tree; every other invoke replies `{}`. A handler that throws or rejects
 is answered `e: {code, message}` with `code` the error's `code` when it is one of the codes above, else
 `EPLUGIN`. `render` and `activate` time out after 5 s and `deactivate` after 2 s (a plugin that needs longer to
@@ -1524,7 +1526,11 @@ Per method:
   device or shim-l3 approves only that call. Resolves `{opened: true}` when the user pressed the open button,
   else `{opened: false}`.
 - `ui.navigate` (Phase D): §5.6; `path` any string. A path that opens a route or a Steam page needs a user
-  activation within 2 s, which it consumes.
+  activation within 2 s, which it consumes (else `EPERM`); one that opens nothing needs none and is `{}`. A route
+  is checked before the activation is consumed: `EINVAL` when no renderer shows the plugin, `EBUSY` when no
+  window can show the page. It is then pushed as `route.open {plugin, id}` (§8.2) to where the plugin was last used,
+  if that is Home, the overlay, or Steam with the route mounted, else to every Home and overlay connection (the
+  web UI draws no pages). A Steam page is handed to Steam as its `steam://` URL, as the openUrl sheet does.
 - `backend.call` (Phase D): §5.5; `args` and `kwargs` exclude each other, and the params keep to the inline
   payload rule (`EQUOTA`).
 - `actions.run` (Phase D): §12; `id` is an action id (`EINVAL`), `stdout` and `stderr` are at most 64 KiB each.
@@ -1772,10 +1778,11 @@ members) throw `ENOTSUP`.
     equal to the pattern's, or any non-empty value for a `:name` segment (bathys-proto's `navigate`). A route opens
     with those values as its ctx `params` (§5.2), which `useParams()` returns (`{}` outside a route); a route already
     open renders again when they change. It opens where the plugin was last used, the renderer of the press (the
-    dialog target, §5.3): Home, the overlay and the web UI get a `route.open {plugin, id}` push (§8.2) and draw the
-    page full-screen (§8.3); in Steam, shim-l3 gets it while the route is mounted there (§7.3), else every Home window
-    does, else the call fails with `EBUSY` ("open Bathysphere Home to see this page"); with no renderer showing the
-    plugin it is `EINVAL`. Both are checked before the activation is consumed (§5.3 step 4);
+    dialog target, §5.3): Home and the overlay get a `route.open {plugin, id}` push (§8.2) and draw the page
+    full-screen (§8.3); in Steam, shim-l3 gets it while the route is mounted there (§7.3); from the web UI, which
+    draws no pages, or from Steam while the route point is paused, every Home and overlay window does, else the call
+    fails with `EBUSY` ("open Bathysphere Home to see this page"); with no renderer showing the plugin it is
+    `EINVAL`. Both are checked before the activation is consumed (§5.3 step 4);
   - the reviewed list of Steam pages, from the corpus (§10.2; at Decky's plugin database `d2e3ba8`, 129 plugins): 31
     plugins pass paths to `Navigation.Navigate` and 17 to `Router.Navigate`; those that name a Steam page name a
     game's page (`/library/app/<appid>`, 8 plugins), the library (`/library` and `/library/home`, 2) and settings
@@ -1798,7 +1805,7 @@ members) throw `ENOTSUP`.
     `accessibility`, `notifications`, `friends`, `downloads`, `cloud`, `ingame`, `compatibility`, `gamerecording`,
     `home`, `library`, `store`, `developer` (not `security`, `family`, `account` or `internal`). Other Steam pages the
     corpus opens (a game's achievements, Steam's component zoo) open nothing;
-    `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
+  - `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
   - `definePlugin`'s `content` is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
   - `routerHook.addRoute(path, …)` → the route of the `contributes.routes` entry with that `path`;
@@ -2357,11 +2364,22 @@ decided separately (§7.2).
   Play; more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
   plugin's sub-slot.
 - Routes (Phase D): a `contributes.routes` entry is a full page in Steam's main window at
-  `/bathysphere/<plugin id>/<id>`, which the plugin opens with `Navigation.Navigate(<path>)` (§5.6); shim-l3
-  draws its tree (surface `route`) in its own React root on a host-owned element, like the game-page slot. It
-  needs the lookups in `points.route.lookups`; while paused, and on L1, the page opens in Home. A route page
-  carries a host-drawn bar the plugin cannot cover or style, with the plugin's icon and name and "Bathysphere
-  plugin". The game-page
+  `/bathysphere/<plugin id>/<id>`, which the plugin opens with `Navigation.Navigate(<path>)` (§5.6). On
+  `route.open {plugin, id}` shim-l3 pushes that path on react-router's history, found in the contexts above Steam's
+  top-level route switch (`route.switch`, a live component lookup: it draws the first matching route's page in a
+  container element, and nothing for a path it does not know): Steam navigates as it does to its own pages. While
+  the location is that path, shim-l3 draws the page from timers and the history listener, never inside Steam's
+  render: a host-owned element in the switch's container, with its own React root (`core.reactDomClient`) and
+  every context above the container re-provided, so its Focusables join Steam's focus tree there; no router or
+  render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
+  and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin
+  can neither cover nor style it. Focus moves into the page when it opens; B, when the tree does not use it, is
+  left to Steam, whose root goes back, as from its own pages, and the page closes with its location. The point
+  needs the lookups in `points.route.lookups` (a pack without the point pauses it); self-tests: one switch with
+  a container element and a router history above it when a page opens, and within 3 s of the page's path the
+  nav-node capture (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A
+  failure goes back from the open page and pauses the point; while paused, and on L1, the page opens in Home
+  (§8.3). Opening a page leaves Steam's side menus as they are. The game-page
   section also draws what a fork's `/library/app/:appid` patch adds (§5.6), in that plugin's sub-slot.
 - The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed, adds one tab per enabled
   `quickAccessTabs` contribution, renders the same tree as on L1, and restores the original on unmount. Phase D
@@ -2534,8 +2552,8 @@ Result shapes:
   `hardware`'s lines as the text of the §4.1 lines the prompt shows under each permission (this device's `hw.*`
   lines; `system.profiles`: its own line).
 - `update.check`: `needsConsent` is advisory, from the catalog's data (permissions, network, media; Phase D also
-  `backend`, `programs` and `actions`): true when the update adds a permission or changes one of those (whether
-  there is a `backend`; `programs` as listed, in order; `actions` as listed).
+  `backend`, `programs`, `actions` and `routes`): true when the update adds a permission or changes one of those
+  (whether there is a `backend`; `programs` as listed, in order; `actions` and `routes` as listed).
   `update.apply` computes the exact change from the downloaded manifest; when it needs consent (§4), hostd creates
   a ConsentRequest, pushes it as `consent.request` and returns it as `consent`; the update installs when it is
   accepted. `plugin.rollback` does the same when the rollback target's consent fields differ (§4).
@@ -2657,6 +2675,10 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   edited stops, no text, paste or key reaches a plugin, and Home logs no keys or focus moves (nor in the frame after
   it closes).
   Plugin panels and modals always carry the plugin's name bar (Phase D).
+- Route pages (Phase D, §5.6, §7.3): on `route.open {plugin, id}` for a route the plugin declares, Home and the
+  overlay (which shows itself when hidden) draw the page full-screen: the plugin's `route` surface under a bar with
+  the plugin's icon, its name and "Bathysphere plugin", in place of the header and the rail. B returns to where the
+  user was and closes the surface. A plugin page lists its routes under Pages; choosing one opens the same page.
 - Rendering: GL with a required software fallback; no dependency on gamescope's WSI layer. Sizes and scale
   follow the gamescope root window in overlay mode (Deck 1280×800, OXP3 1920×1200) and the window in Home.
 - In overlay mode it sets on its X11 window: `STEAM_OVERLAY=1`, `STEAM_INPUT_FOCUS=1` while shown (0 when hidden),
@@ -2712,9 +2734,10 @@ to their `host`), `media` is the manifest's. Revocation ranges compare by semver
 `revocations.json` is strict: unknown members and repeated member names refuse the file; `reason` is 1–300 chars; a
 provider `name` is a Hw1 `ProviderName` (the pattern in `schemas/hw1.xml`) and `versions` a semver range;
 `providers` may be absent. The catalog never carries provider binaries, device profiles, steamos-manager files,
-udev or tmpfiles rules. Phase D adds `backend?` (`true` when the manifest has one), `programs?`, `actions?` and
-`upstream?` (the manifest's, each left out when empty or absent) to each `catalog.json` version and to the target
-custom metadata, so the store shows them before install and the client checks them (§9.2). Target custom metadata
+udev or tmpfiles rules. Phase D adds `backend?` (`true` when the manifest has one), `programs?`, `actions?`,
+`routes?` (`contributes.routes`) and `upstream?` (the manifest's, each left out when empty or absent) to each
+`catalog.json` version and to the target custom metadata, so the store shows them before install and the client
+checks them (§9.2). Target custom metadata
 for a `.bpk`: `{id, version, api, permissions, network, robustness, layers, sourceCommit, review:{reportTarget,
 approvedBy, date}, rollout:{percent, since}}`. Roles: root 3-of-5 offline keys;
 targets and the `plugins` delegation signed in the release job after a maintainer's approval; snapshot and
@@ -2724,8 +2747,8 @@ TUF.
 ### 9.2 Client (bathys-store)
 Uses the `tough` crate. `refresh()` → verify and cache metadata in `state/tuf/`; `catalog()`; `download(id, version)` → bytes
 verified by TUF length+hashes; then `Package::open` checks (§3.1) and `Manifest` validation; the manifest's id, version,
-api, permissions, network hosts, layers and robustness (Phase D: also `backend`, `programs`, `actions` and
-`upstream`) must match the target custom metadata. Staged rollout: version is
+api, permissions, network hosts, layers and robustness (Phase D: also `backend`, `programs`, `actions`, `routes`
+and `upstream`) must match the target custom metadata. Staged rollout: version is
 offered if `u16::from_be_bytes(sha256(seed ‖ id ‖ version)[..2]) % 100 < percent`, where `seed` is the 32 bytes decoded
 from `rollout.installSeed`, `id` its UTF-8 bytes, `version` the canonical semver string, `‖` plain concatenation with no
 separators; `percent` ≥ 100 always offers, 0 never.
@@ -3431,10 +3454,15 @@ revocation (§12); a backend's `init` carries its actions' command lines (§5.5)
 against the types; the catalog offers versions with `actions`, and `update.check` counts them (§8.2). Served from
 the packaging step: the release ships the pinned CPython 3.14 with the Decky bridge (§2, §5.5, §9.4), and
 `bathys-helper` with `install-helper.sh` and `uninstall-helper.sh`, which install, update and remove it as root,
-and the helper's hardened units (§2, §9.4, §12). A package with
-`steamWrites` or `contributes.routes` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
+and the helper's hardened units (§2, §9.4, §12). Served from step C3 (pages): hostd admits `contributes.routes` on
+every path with the `routes` line, the catalog offers versions with them and `update.check` counts them (§8.2,
+§9.1); `ui.navigate` opens a declared route (`route.open`, the route ctx's `params`) or a page of the reviewed list
+of Steam pages, after a user activation (§5.2, §5.3, §5.6); shim-l3's route point with the `route.switch` lookup in
+both anchor packs (§7.3), Home's and the overlay's route pages (§8.3) and the stand-ins' `useParams` (§5.6). A
+package with `steamWrites` is still refused (`ENOTSUP`) wherever it would be admitted, enabled or run.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
 it leaves out, §5.6), `bin/` programs and C extensions (it and `pack --no-build` still refuse compiled files,
-§3.1); and each consent line's FAQ text in Home and the overlay (§4.1).
+§3.1); each consent line's FAQ text in Home and the overlay (§4.1); the one Bathysphere Quick Access tab (§7.3:
+shim-l3 still adds a tab per contribution); and route pages in the web UI (from it a route opens in Home, §5.6).
