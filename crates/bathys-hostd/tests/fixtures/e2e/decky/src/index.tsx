@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The frontend of bathys-hostd's end-to-end test fork (tests/e2e_decky.rs), written against @decky/api and
 // @decky/ui as a Decky plugin is and built with `bathys-plugin build --decky`: it calls its backend on mount,
-// shows the events the backend emits, a large reply's length and what the backend fetched, and opens its route.
+// shows the events the backend emits, a large reply's length and what the backend fetched, and opens its route; its
+// game-page section draws from the section's ctx.
 // Through SteamClient it follows games starting and stopping, sets a game's resolution when one starts (as
 // plugins with per-game settings do), and a press sets it too.
 import { addEventListener, callable, definePlugin, removeEventListener, routerHook } from "@decky/api";
@@ -68,11 +69,20 @@ function Board() {
   );
 }
 
+/** The game-page section (`gamePageSections`): what a fork's game-page patch would have added, from the section's ctx. */
+function Store({ appid, installed }: { appid: number; installed: boolean }) {
+  return (
+    <PanelSection title="Store">
+      <PanelSectionRow><div>{`store: ${appid} ${installed ? "installed" : "not installed"}`}</div></PanelSectionRow>
+    </PanelSection>
+  );
+}
+
 export default definePlugin(() => {
   routerHook.addRoute("/e2e-decky/board/:appid", Board);
   const games = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: { unAppID: number; bRunning: boolean }) => {
     note({ app: `${n.unAppID} ${n.bRunning ? "running" : "ended"}` });
     if (n.bRunning) setResolution(n.unAppID, "1280x800");
   });
-  return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, icon: <span />, onDismount: () => games.unregister() };
+  return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, gamePageSections: { store: Store }, icon: <span />, onDismount: () => games.unregister() };
 });

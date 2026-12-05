@@ -157,7 +157,7 @@ function decky(root: string, entry: string) {
 }
 
 /** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use; its XMLHttpRequest and Intl throw ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch"]);
+const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch", "navigator"]);
 
 type AnyNode = Node & Record<string, unknown>;
 

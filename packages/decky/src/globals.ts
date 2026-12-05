@@ -4,8 +4,9 @@
  * (`globalThis`, an EventTarget like a browser's), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event`,
  * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
- * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `Date` in the device's time
- * zone, and `Intl`, `Audio` and `XMLHttpRequest`, which throw ENOTSUP.
+ * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
+ * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
+ * time zone, and `Intl`, `Audio` and `XMLHttpRequest`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
@@ -166,6 +167,10 @@ Object.assign(g, {
   fetch: DFL.fetchNoCors,
   SteamClient: DFL.SteamClient,
   open: (url: unknown) => void DFL.Navigation[/^https?:/i.test(`${url}`) ? "NavigateToExternalWeb" : "Navigate"](url),
+  navigator: { language: b.locale, languages: [b.locale] },
+  // The sandbox draws no frames: a frame is a 16 ms timer.
+  requestAnimationFrame: (run: (t: number) => unknown) => setTimeout(() => run(Date.now()), 16),
+  cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
   Intl: new Proxy({}, { get: (_, name) => unsupported(`Intl.${String(name)}`) }),
   Audio: unsupported("Audio"),
   XMLHttpRequest: unsupported("XMLHttpRequest"),

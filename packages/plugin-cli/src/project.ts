@@ -8,7 +8,7 @@
  *   src/main.tsx             the entry (or main.ts, main.jsx, main.js), bundled into the manifest's `main`
  *   assets/                  png, jpg/jpeg, webp, json, cube, txt (≤ 20 MiB), copied as is
  *   i18n/<lang>.json         string tables, copied as is
- *   plugin.json *.py py_modules/   with a manifest `backend` (a Decky fork's Python backend), copied as is
+ *   plugin.json package.json *.py py_modules/   with a manifest `backend` (a Decky fork's Python backend), copied as is
  *   README.md LICENSE CHANGELOG.md
  *   package.json             optional "bathysphere": {"entry", "outDir"}
  *   dist/                    `bathys-plugin build` output: exactly the package's files
@@ -187,7 +187,7 @@ function walk(root: string, sub: string, out: PackageSource[], diags: Diagnostic
 /**
  * The files that come from the project as they are (not built): `manifest.json`, `assets/**`,
  * `i18n/*.json` and the docs, and with a `backend` (a Decky fork's Python backend, SPEC §3.1) its
- * `plugin.json`, the `.py` files beside the manifest and `py_modules/**`, with a warning for each
+ * `plugin.json` and `package.json`, the `.py` files beside the manifest and `py_modules/**`, with a warning for each
  * other folder (not packed yet, §5.6). Content checks (asset types, i18n JSON) are in
  * {@link checkStaticFiles}.
  */
@@ -199,7 +199,7 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
   else files.push({ path: "manifest.json", abs: project.manifestPath, size: st.size });
   walk(project.root, "assets", files, diags);
   if (backend) {
-    for (const name of readdirSync(project.root).sort().filter((n) => n === "plugin.json" || n.endsWith(".py"))) {
+    for (const name of readdirSync(project.root).sort().filter((n) => n === "plugin.json" || n === "package.json" || n.endsWith(".py"))) {
       const s = lstatSync(join(project.root, name));
       if (s.isFile() && checkName(name, diags)) files.push({ path: name, abs: join(project.root, name), size: s.size });
     }
@@ -208,7 +208,7 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
     const built = new Set(["src", "node_modules", "assets", "i18n", "py_modules", relative(project.root, project.outDir)]);
     for (const name of readdirSync(project.root).sort()) {
       if (name.startsWith(".") || built.has(name) || !lstatSync(join(project.root, name)).isDirectory()) continue;
-      diags.push({ severity: "warning", code: "package.backend-folder-left-out", file: name, message: `${name}/ is not packed: with a backend, build copies only plugin.json, the .py files beside the manifest and py_modules/ (SPEC §5.6), so a backend that reads ${name}/ fails when it runs` });
+      diags.push({ severity: "warning", code: "package.backend-folder-left-out", file: name, message: `${name}/ is not packed: with a backend, build copies only plugin.json, package.json, the .py files beside the manifest and py_modules/ (SPEC §5.6), so a backend that reads ${name}/ fails when it runs` });
     }
   }
   const i18n = join(project.root, "i18n");

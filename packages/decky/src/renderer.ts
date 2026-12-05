@@ -76,7 +76,7 @@ export const text = (v: any): string =>
   typeof v === "string" || typeof v === "number" ? `${v}` : Array.isArray(v) ? v.map(text).join("") : v?.props ? text(v.props.children) : "";
 const DROP = /^(svg|canvas|audio|style)$/;
 const BLOCK = /^(div|p|h[1-6]|li)$/;
-const FOCUS = /^(button|toggle|slider|select|textField|video)$/;
+const FOCUS = /^(button|toggle|slider|select|textField|video|richText)$/;
 const IMAGE = /^(asset:|data:image\/(png|jpeg|webp);base64,|https:\/\/)/;
 const hostText = (i: Inst): string => (i.type === "#text" ? i.text! : i.type === "br" ? "\n" : DROP.test(i.type) || i.hidden ? "" : i.children.map(hostText).join(""));
 const some = (...xs: unknown[]) => xs.filter(Boolean) as Node[];
@@ -91,13 +91,13 @@ const ev = (type: string, value?: unknown) => {
 const key = (i: Inst) => (i.key === null ? undefined : `${i.id}`);
 
 const UTF8 = new TextEncoder();
-/** `s` in texts of at most 4 KiB of UTF-8 (§6.3), cut between characters; none for "". */
-function pieces(s: string): string[] {
-  if (s.length * 3 <= 4096) return s ? [s] : [];
+/** `s` in pieces of at most `max` bytes of UTF-8 (§6.3: 4 KiB for text), cut between characters; none for "". */
+function pieces(s: string, max = 4096): string[] {
+  if (s.length * 3 <= max) return s ? [s] : [];
   const b = UTF8.encode(s);
   const out: string[] = [];
   for (let at = 0, end = 0; at < b.length; at = end) {
-    for (end = Math.min(at + 4096, b.length); (b[end]! & 0xc0) === 0x80; ) end--;
+    for (end = Math.min(at + max, b.length); (b[end]! & 0xc0) === 0x80; ) end--;
     out.push(new TextDecoder().decode(b.subarray(at, end)));
   }
   return out;
@@ -148,6 +148,9 @@ function box(i: Inst, children: Node[]): Node {
 function convert(i: Inst): Item[] {
   const p = i.props;
   const label = text(p.label);
+  // HTML the plugin sets is the host's rich text, which hostd sanitises (§6.4), in its first 256 KiB.
+  const html = p.dangerouslySetInnerHTML?.__html;
+  if (typeof html === "string") return html.trim() ? [{ type: "richText", html: pieces(html, 256 << 10)[0] }] : [];
   switch (i.type) {
     case "#text":
       return [i.text!];
@@ -170,6 +173,9 @@ function convert(i: Inst): Item[] {
       const own = hostText(i).trim();
       const variant = /(Primary|Secondary)$/.exec(i.type)?.[1]?.toLowerCase();
       const onClick = h(i, "onClick", () => (p.onClick ?? p.onOKButton)?.(ev("click")));
+      // A thumbnail: a button around an image is a card with what it holds.
+      const inner = nodes(kids(i));
+      if (inner.some((n) => n.type === "image")) return [{ type: "card", onClick, ...pad(i), children: inner }];
       return some(own && t(label), { type: "button", label: own || label, ...opt("variant", variant), ...opt("disabled", !!p.disabled), onClick, ...pad(i) }, t(p.description));
     }
     case "ToggleField":
@@ -285,6 +291,9 @@ const show = (hidden: boolean) => (i: Inst) => {
   dirty(i);
 };
 
+/** The document of a ref's element. */
+const doc = { activeElement: null, defaultView: globalThis, body: {} };
+
 const reconciler = Reconciler({
   supportsMutation: true,
   isPrimaryRenderer: true,
@@ -335,9 +344,18 @@ const reconciler = Reconciler({
   shouldSetTextContent: () => false,
   getRootHostContext: () => null,
   getChildHostContext: (c: unknown) => c,
-  /** A ref holds an element whose methods do nothing: the host owns focus, scrolling and layout (§6.6). */
+  /**
+   * A ref holds an element shown in place whose methods do nothing: the host owns focus, scrolling, layout and playback
+   * (§6.6), so as a video it has enough data (`readyState` 4). It holds no other element, and its document has none
+   * focused.
+   */
   getPublicInstance: (i: Inst) =>
-    (i.element ??= { focus() {}, blur() {}, scrollIntoView() {}, getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }), style: {} }),
+    (i.element ??= {
+      focus() {}, blur() {}, scrollIntoView() {}, scrollTo() {}, play: async () => {}, pause() {}, readyState: 4,
+      getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
+      contains: () => false, querySelector: () => null, querySelectorAll: () => [], children: [], style: {},
+      isConnected: true, offsetParent: doc.body, ownerDocument: doc,
+    }),
   prepareForCommit: () => null,
 });
 

@@ -52,6 +52,10 @@ test("ButtonItem and DialogButton are buttons, with label and description as tex
   assert.equal(secondary!.variant, "secondary");
   assert.equal(secondary!.actionLabel, "Discard it");
   assert.equal(draw(h(ui.DialogButton, { onClick: noop }, h("svg", null)))[0]!.label, "", "an icon is not drawn");
+  // EnhancedGV's gallery strip: a thumbnail, with or without a title.
+  const [thumb] = draw(h(ui.DialogButton, { onClick: noop }, h("img", { src: "https://cdn.example.com/t.jpg" }), h("svg"), h("div", null, "Trailer")));
+  assert.deepEqual({ ...thumb, onClick: 0 }, { type: "card", onClick: 0, children: [{ type: "image", src: "https://cdn.example.com/t.jpg", alt: "" }, { type: "text", text: "Trailer" }] });
+  assert.match(thumb!.onClick, H);
 });
 
 test("ToggleField, Toggle and DialogCheckbox are toggles", () => {
@@ -183,7 +187,7 @@ test("content past §6's limits is drawn within them: long text in pieces, 64 op
   assert.equal(draw(h(ui.SliderField, { label: "Fine", value: 0, min: 0, max: 39, notchCount: 40, notchLabels, onChange: noop }))[0]!.notches.length, 32);
 });
 
-test("a ref holds an element whose focus, blur, scrollIntoView, getBoundingClientRect and style do nothing", () => {
+test("a ref holds an element shown in place whose DOM methods do nothing; it holds no element, and its document has none focused", () => {
   const seen: unknown[] = [];
   function Settings() {
     const top: any = useRef(null);
@@ -193,6 +197,15 @@ test("a ref holds an element whose focus, blur, scrollIntoView, getBoundingClien
       top.current.scrollIntoView({ block: "start" });
       top.current.style.opacity = "0.5";
       seen.push(top.current.getBoundingClientRect().height, top.current);
+      // EnhancedGV's gallery and description, in effects.
+      const strip = top.current;
+      if (!strip.contains(strip.ownerDocument.activeElement)) strip.scrollTo({ left: strip.children[0]?.offsetLeft ?? 0 });
+      const win = strip.ownerDocument.defaultView;
+      Array.from(strip.querySelectorAll("video")).forEach((v: any) => v.pause());
+      void strip.play().then(() => strip.pause());
+      // EnhancedGV's stall check: a host-owned video has data.
+      assert.ok(strip.readyState >= 2);
+      seen.push(win === globalThis && strip.isConnected && strip.offsetParent !== null && strip.querySelector("p"));
     });
     return h("div", { ref: top, tabIndex: -1 }, h(ui.ToggleField, { label: "Badges", checked: true, onChange: noop }));
   }
@@ -200,7 +213,21 @@ test("a ref holds an element whose focus, blur, scrollIntoView, getBoundingClien
   update(root, h(Settings));
   assert.equal(root.error, undefined);
   assert.equal(seen[0], 0);
-  assert.equal(seen[3], seen[1], "the same element on every render");
+  assert.equal(seen[2], null, "shown, in the plugin's window, and no element inside");
+  assert.equal(seen[4], seen[1], "the same element on every render");
+});
+
+test("HTML set with dangerouslySetInnerHTML is rich text, which hostd sanitises; a Focusable around it is no card", () => {
+  const html = "<p>Hi <b>there</b></p>";
+  const [blocks, empty, long] = draw(
+    h(ui.Focusable, { onActivate: noop }, h("div", { dangerouslySetInnerHTML: { __html: html } })),
+    h(ui.Focusable, null, h("div", { dangerouslySetInnerHTML: { __html: " " } }), "after"),
+    h("div", { dangerouslySetInnerHTML: { __html: `<p>${"é".repeat(150_000)}</p>` } }),
+  );
+  assert.deepEqual(blocks, { type: "column", children: [{ type: "richText", html }] });
+  assert.deepEqual(empty, { type: "column", children: [{ type: "text", text: "after" }] });
+  const bytes = new TextEncoder().encode(long!.html).length;
+  assert.ok(bytes <= 256 << 10 && bytes > (256 << 10) - 4, "its first 256 KiB (§6.3), cut between characters");
 });
 
 test("video is a video with a key", () => {

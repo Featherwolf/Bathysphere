@@ -11,8 +11,9 @@
 //! host before anything is sent. The plugin registers for app lifetime notifications when it starts. A press runs
 //! its reviewed Steam write, and arguments the write's rules do not allow never reach the shim. A press that calls
 //! `Navigation.Navigate` with its route's path opens the route page where it was pressed (`route.open`), and the
-//! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). With
-//! the tab and the page closed and no press for 2 s, a game's
+//! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). Its
+//! game-page section draws the component of `definePlugin`'s `gamePageSections` with the section's ctx, for a game
+//! installed here and for one that is not. With the tab and the page closed and no press for 2 s, a game's
 //! start reaches the plugin's callback, and the write the plugin makes from it is refused (`EPERM`). Disabling the
 //! plugin ends its registration.
 
@@ -195,6 +196,16 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
     home.request("ui.event", p).await.unwrap();
     let close = home.push_named("route.close", PUSH).await.expect("route.close");
     assert_eq!(close.p, json!({"plugin": ID, "id": "board"}));
+
+    // Its game-page section draws the component of `definePlugin`'s `gamePageSections` with the section's ctx, also on
+    // the page of a game never installed here.
+    for (appid, want) in [(620, "store: 620 installed"), (570, "store: 570 not installed")] {
+        let p = json!({"plugin": ID, "surface": "gamePageSection", "id": "store", "ctx": {"appid": appid}});
+        let s = home.request("surface.open", p).await.unwrap();
+        assert_eq!(line(&s["tree"], "store: "), want, "{}", s["tree"]);
+        let p = json!({"plugin": ID, "surface": "gamePageSection", "id": "store", "inst": s["inst"]});
+        home.request("surface.close", p).await.unwrap();
+    }
 
     // With the tab and the page closed and no press for 2 s, a game's start reaches the plugin's callback, and the
     // write the plugin makes from it is refused.
