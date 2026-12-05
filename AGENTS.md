@@ -134,6 +134,9 @@ Done:
 - Step C1: Python backends end to end, each in its own native sandbox (#24).
 - Step C2: root actions through the helper, Home's approval prompt and approvals, and
   tools/review's action-type check (#27).
+- Packaging: the release builds the pinned CPython 3.14.10 and ships it with the Decky bridge, and
+  ships the root helper with `install-helper.sh` and `uninstall-helper.sh`; the backends' seccomp
+  allowlist was re-measured on that Python, and `bathys-plugin pack --decky` packs a fork (#28).
 
 In progress: nothing. The next step is the first one under Next.
 
@@ -141,13 +144,15 @@ Next:
 - C3, pages and Steam: routes (the L3 mount, and Home at L1), the reviewed list of Steam pages
   `ui.navigate` may open (§5.6), `steamWrites`, `steam.callback`, `utcOffsetMin` and the
   Register* handles.
-- Packaging: the release job builds the pinned CPython 3.14, plus the helper's install and
-  uninstall scripts; then re-measure the backends' seccomp allowlist on it. Needed before testing
-  on a device. Root actions can't be tried on a device without the helper's scripts.
+- Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
+  hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
+  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python.
 - Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
   (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
   libraries loaded through ctypes.
-- Later: the developer approval process, the plugin template and developer documentation.
+- Later: the developer approval process, the plugin template and developer documentation (#28:
+  how to build C extensions for CPython 3.14 and glibc 2.40, since the release ships no pip), and
+  a CI job that builds the pinned Python and runs the backend tests on it.
 
 Decisions waiting for the owner are listed under "Your calls" in each pull request, along with
 #8's CPU limit and media worker.
