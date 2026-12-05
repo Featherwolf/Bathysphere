@@ -9,6 +9,7 @@ The device-side installer of Bathysphere (SPEC §2, §9.4, §10.1): `install.sh`
 | `install.sh` | Installs for the current user. Run as `bash install.sh` from the unpacked release. |
 | `uninstall.sh` | Removes everything Bathysphere made. In the tarball, and copied into the prefix. |
 | `bathys-verify-clean` | Read-only check that nothing is left (kit check K2). Needs no Bathysphere binary. |
+| `install-helper.sh`, `uninstall-helper.sh` | Install, update and remove the root helper (SPEC §12), run as `sudo bash install-helper.sh`. Only in the release folder. |
 | `lib/common.sh` | Shared shell code: environment and paths, systemd, processes, Steam, manifest I/O, safety checks. |
 | `lib/verify.sh` | The verify-clean checks; `uninstall.sh` runs them at its end. |
 | `lib/manifest.awk` | The JSON reader and writer (install manifest, artwork ledger, hostd's flag record, `PAYLOAD.sha256`, the verify-clean JSON), and the decoder of `systemctl --user show-environment`. |
@@ -17,9 +18,10 @@ The device-side installer of Bathysphere (SPEC §2, §9.4, §10.1): `install.sh`
 | `test/` | `sh installer/test/run.sh` runs every test. |
 | `release/` | The release builder (a separate component). |
 
-All three scripts are POSIX sh and pass under dash and bash. They use only what SteamOS and CachyOS
+All the scripts are POSIX sh and pass under dash and bash. They use only what SteamOS and CachyOS
 have: GNU coreutils, awk, sed, grep, find, sha256sum, systemctl. No jq, Python or Node, no network,
-no sudo. Because the shell must also be dash: no arrays, no `local` (function variables carry a
+and no sudo: the helper's two scripts are the only ones that run as root, because the user starts
+them with sudo. Because the shell must also be dash: no arrays, no `local` (function variables carry a
 prefix), no here-documents (bash may back them with temporary files outside `$HOME`), no
 `test -O`. `lib/manifest.awk` sticks to POSIX awk (no `length(array)`, no `gensub`, no `delete
 array`, no intervals in regular expressions, no `gsub` with backslashes in the replacement) and
@@ -158,6 +160,47 @@ reports.
 `--dry-run` prints the plan and changes nothing (not even the service). `--keep-data` keeps the
 data, state and cache folders (and so the manifest).
 
+While any of the root helper's paths is there, `uninstall.sh` ends by saying that the helper is
+still installed and is removed with `sudo bash uninstall-helper.sh`.
+
+## The root helper's scripts
+
+`install-helper.sh` and `uninstall-helper.sh` install and remove the root helper (SPEC §2, §9.4,
+§12). They are the only scripts that run as root, because the user starts them with sudo; they
+share `lib/common.sh` (the `bs_h_*` functions) and stay in the release folder (install.sh copies
+neither them nor `bin/bathys-helper`). They protect root from what is at the paths they write,
+not from a program running as the user, which can change the release folder before sudo runs
+(SPEC §8.1).
+
+`install-helper.sh`:
+
+1. Refuses anyone but root (`id -u`), then checks, changing nothing: `bin/bathys-helper` is there
+   and `PAYLOAD.sha256` has its checksum; every folder from `/` down to `/var/lib`,
+   `/etc/systemd/system` and `/etc/pam.d` is a real folder (`find -type d`, which never follows
+   a link) that root owns and that group and others cannot write to; each target holds nothing
+   or what root owns of the right type (`find -user 0 -printf %y`: a regular file, a folder for
+   `/var/lib/bathysphere-helper`), never a symbolic link or something of another owner; and
+   systemd answers (`systemctl show-environment`).
+2. Makes `/var/lib/bathysphere-helper` (0700) when it is missing and gives it root and 0700.
+3. Writes each file to `.<name>.bathys-new` next to its target: removed first, then created with
+   `set -C` (O_EXCL, so never through a link) under umask 077, then `chown 0:0` and its mode (0700
+   the program, 0644 the units and the PAM file). The program's copy must match `PAYLOAD.sha256`;
+   where SELinux is on (`/sys/fs/selinux/enforce`), it gets the type `bin_t`.
+4. Renames each into place with `mv -T` (the program, the PAM file, the service, the socket unit
+   last), then `systemctl daemon-reload`, `stop bathysphere-helper.service` (a running helper
+   exits, so the next request starts the new one), `enable` and `restart bathysphere-helper.socket`.
+5. When a step after the first change fails, `bs_die` calls `bs_hi_undo`: the `.bathys-new` files
+   go, and once a file was renamed into place the helper's files go too (as uninstall-helper.sh
+   removes them, but `approvals.json` and `runs.log` stay), and the folder when this run made it.
+
+`uninstall-helper.sh` refuses anyone but root, and changes nothing when a folder on the way (also
+`/run`) is not safe or systemd does not answer. It runs `systemctl disable --now` on the socket and
+`stop` on the service, removes the units, the PAM file and the program and their `.bathys-new`
+copies when each is a regular file root owns, the helper's folder (`rm -rf`, approvals and logs
+included) when it is a real folder root owns, and `/run/bathysphere-helper.sock` when it is a
+socket root owns, then `daemon-reload` and `reset-failed`. Anything else at those paths is left,
+listed, and the exit code is 1. Killed at any point, either script can be run again.
+
 ## The install manifest
 
 `$XDG_STATE_HOME/bathysphere/install-manifest.json`. Writers: install.sh, hostd (the debug flag,
@@ -205,6 +248,8 @@ refuse a manifest that is a symbolic link.
 | `install.sh` | installed | failed (nothing, or only recorded paths, were written) | usage | |
 | `uninstall.sh` | removed, nothing left | failed, or something is left | everything else removed, the Home shortcut is still in Steam (Steam was running, or `bathys` was missing) | usage |
 | `bathys-verify-clean` | nothing left | something is left | usage | nothing was checked (root, unusable `HOME` or runtime folder; with `--json` the document says `"checked": false` and has `error`) |
+| `install-helper.sh` | installed or updated | failed: nothing changed, or the helper's files were removed again | usage | |
+| `uninstall-helper.sh` | removed, or not installed | failed (nothing changed), or something is left | usage | |
 
 `uninstall.sh` uses 3 for usage because §9.4 gives 2 to "Steam is running".
 
@@ -301,11 +346,30 @@ after SIGTERM), `kill_backup` (SIGKILL around `bathys home` with a backup of the
 `backup_recorded` (the backup bathys makes is recorded with its checksum and removed only while
 unchanged, also after a later `bathys home add` and after Steam wrote a shortcuts file),
 `source_note` (a test build's SOURCE-NOTE line before the install; README.txt names
-`bathysphere-<version>-x86_64`).
+`bathysphere-<version>-x86_64`), `every_root`.
+
+The root helper's cases run its scripts as uid 0 of a user namespace of their own (`unshare
+--map-root-user`), so they need no root, against a fake system root below the world (`/etc`,
+`/var/lib`, `/run`) and `systemctl` without `--user` (`fakes/systemctl` stands for the system
+manager there: `daemon-reload`, `enable` and `disable` with the `WantedBy=` link, a started socket
+bound to its `ListenStream=` path with its `SocketMode=`, and a `fail-<command>` file that makes a
+command fail). Every case's listing includes that root. `helper` (the files, their exact text and
+modes, what systemd is asked and in what order, a second run that changes nothing, an update from
+0.2.0 that keeps `approvals.json` and `runs.log`, `uninstall.sh`'s note, an uninstall that leaves
+the root as it was), `helper_user` (both scripts as uid 1000 refuse and change nothing; `--help`
+and usage errors), `helper_planted` (a link to an outside file, a folder, and, when `run.sh` runs
+as root, a file of uid 4242 at each target: install changes nothing; links at the `.bathys-new`
+names are replaced, never followed; uninstall leaves a link at the PAM file, a file of another
+owner and a link in place of the helper's folder, lists them and exits 1; `/etc/pam.d` a link or
+`/var/lib` writable by its group: both refuse), `helper_kill` (SIGKILL at every step of either
+script, then the scripts again: the root ends as it was), `helper_fail` (each systemd step failing
+removes the files again and keeps the approvals; systemd not answering and a changed program change
+nothing), `helper_selinux` (`chcon -t bin_t` on the new program only where SELinux is on).
 
 Test hooks, inert unless set (only the tests set them):
 
 - `BATHYS_INSTALLER_TEST_KILL_AT=<n>`: the script kills itself with SIGKILL at its n-th step
   (`bs_step`, before every change it makes).
 - `BATHYS_INSTALLER_TEST_SYSROOT=<dir>`: read `/proc/sys`, `/sys` and `/etc` (sandbox warnings,
-  Decky's system unit) below `<dir>`.
+  Decky's system unit, the root helper's files) below `<dir>`; the helper's scripts also write
+  `/etc`, `/var/lib` and `/run` below it.

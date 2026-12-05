@@ -62,7 +62,7 @@ t_mode() {
 
 # Listing of everything in the world that the scripts may touch.
 t_snap() {
-	python3 "$HERE/helpers/snap.py" "$H" "$R" "$O" >"$W/snap.$1"
+	python3 "$HERE/helpers/snap.py" "$H" "$R" "$O" "$SR" >"$W/snap.$1"
 }
 
 t_same() {
@@ -81,12 +81,13 @@ t_build_release() {
 		mkdir -p "$t_d/$(dirname "$t_l")"
 		cp "$INST/$t_l" "$t_d/$t_l"
 	done <"$INST/dist-files"
-	chmod 755 "$t_d/install.sh" "$t_d/uninstall.sh" "$t_d/bathys-verify-clean"
+	chmod 755 "$t_d/install.sh" "$t_d/uninstall.sh" "$t_d/bathys-verify-clean" "$t_d/install-helper.sh" "$t_d/uninstall-helper.sh"
 	mkdir -p "$t_d/bin" "$t_d/share/bathysphere/web/assets" "$t_d/share/bathysphere/shim" "$t_d/share/bathysphere/l3" "$t_d/LICENSES"
 	cp "$HERE/fakes/bathys" "$t_d/bin/bathys"
 	cp "$HERE/fakes/bathys-hostd" "$t_d/bin/bathys-hostd"
 	printf '#!/bin/sh\nexit 0\n' >"$t_d/bin/bathys-sandbox"
 	printf '#!/bin/sh\nexit 0\n' >"$t_d/bin/bathys-overlay"
+	printf '#!/bin/sh\necho bathys-helper %s\n' "$1" >"$t_d/bin/bathys-helper"
 	chmod 755 "$t_d"/bin/*
 	printf '\000asm\001\000\000\000%s' "$1" >"$t_d/share/bathysphere/runtime.wasm"
 	printf '\000asm\001\000\000\000media' >"$t_d/share/bathysphere/media.wasm"
@@ -315,6 +316,45 @@ t_check_unit() {
 	if grep -q -e RequiredBy -e EnvironmentFile "$1"; then
 		t_fail "the unit has RequiredBy= or EnvironmentFile="
 	fi
+}
+
+# The folders of a system below the world's root (SR), and the root helper's paths there.
+t_sysroot() {
+	mkdir -p "$SR/etc/systemd/system/sockets.target.wants" "$SR/etc/pam.d" "$SR/var/lib" "$SR/run"
+	chmod 755 "$SR" "$SR/etc" "$SR/etc/systemd" "$SR/etc/systemd/system" "$SR/etc/systemd/system/sockets.target.wants" \
+		"$SR/etc/pam.d" "$SR/var" "$SR/var/lib" "$SR/run"
+	T_HDIR="$SR/var/lib/bathysphere-helper"
+	T_HBIN="$T_HDIR/bathys-helper"
+	T_HSERVICE="$SR/etc/systemd/system/bathysphere-helper.service"
+	T_HSOCKET="$SR/etc/systemd/system/bathysphere-helper.socket"
+	T_HLINK="$SR/etc/systemd/system/sockets.target.wants/bathysphere-helper.socket"
+	T_HPAM="$SR/etc/pam.d/bathysphere-helper"
+	T_HSOCK="$SR/run/bathysphere-helper.sock"
+}
+
+# The helper's units and PAM file must say exactly what SPEC §12 says, root's and 0644 each.
+t_check_helper() {
+	t_hc='# Bathysphere root helper: written by install-helper.sh, removed by uninstall-helper.sh.'
+	printf '%s\n' "$t_hc" '[Unit]' 'Description=Bathysphere root helper' '' '[Service]' \
+		'ExecStart=/var/lib/bathysphere-helper/bathys-helper' \
+		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE' 'NoNewPrivileges=yes' \
+		'ProtectSystem=strict' 'ReadWritePaths=/var/lib/bathysphere-helper' 'ProtectHome=yes' 'PrivateTmp=yes' \
+		'PrivateDevices=yes' 'PrivateNetwork=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' \
+		'ProtectKernelLogs=yes' 'ProtectControlGroups=yes' 'ProtectClock=yes' 'ProtectHostname=yes' \
+		'RestrictAddressFamilies=AF_UNIX AF_NETLINK' 'RestrictNamespaces=yes' 'RestrictRealtime=yes' \
+		'RestrictSUIDSGID=yes' 'LockPersonality=yes' 'MemoryDenyWriteExecute=yes' 'SystemCallArchitectures=native' \
+		'SystemCallFilter=@system-service' 'SystemCallErrorNumber=EPERM' 'UMask=0077' >"$W/hservice.expected"
+	printf '%s\n' "$t_hc" '[Unit]' 'Description=Bathysphere root helper socket' '' '[Socket]' \
+		'ListenStream=/run/bathysphere-helper.sock' 'SocketMode=0666' 'Accept=no' '' '[Install]' \
+		'WantedBy=sockets.target' >"$W/hsocket.expected"
+	printf '%s\n' "$t_hc" 'auth required pam_unix.so' 'account required pam_unix.so' >"$W/hpam.expected"
+	for t_hf in "$T_HSERVICE:hservice" "$T_HSOCKET:hsocket" "$T_HPAM:hpam"; do
+		if ! cmp -s "$W/${t_hf##*:}.expected" "${t_hf%:*}"; then
+			t_fail "${t_hf%:*} differs from SPEC §12"
+			diff -u "$W/${t_hf##*:}.expected" "${t_hf%:*}" | sed 's/^/      /' | head -n 20
+		fi
+		t_mode "${t_hf%:*}" 644
+	done
 }
 
 # What hostd does while it runs: plugins (a read-only version folder and the current link),
