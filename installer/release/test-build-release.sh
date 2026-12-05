@@ -11,8 +11,9 @@
 # check-release.sh (which reads the commit from a real doctor report) run for real. It checks
 # what build-release.sh gives cargo, what --skip-build accepts, build-info.txt, the clean-up after
 # a failed check, the names of a test build, that a clean build at a new commit fails the check
-# because the copied binaries name the commit they were built from, and that build-python.sh's
-# builds get nothing from the caller's environment.
+# because the copied binaries name the commit they were built from, that build-python.sh's
+# builds get nothing from the caller's environment, and that only the pinned cargo-zigbuild and
+# zig link.
 #
 # One case compiles rquickjs-sys for wasm32-wasip1 offline with the environment build-release.sh
 # gave cargo (BATHYS_TEST_NO_CARGO=1 skips it). BATHYS_TEST_RELEASE_DIR picks the release scripts
@@ -52,6 +53,8 @@ cp -a "$UNDER_TEST" "$CLONE/installer/release"
 # test builds (-dirty) that --skip-build may repack, and section 5 commits that change.
 echo "<!-- changed by test-build-release.sh -->" >>"$CLONE/installer/README.md"
 REL="$CLONE/installer/release"
+ZIG_PIN="$(sed -n 's/^ZIG_VERSION=//p' "$REL/build-release.sh")"
+CZ_PIN="$(sed -n 's/^CARGO_ZIGBUILD_VERSION=//p' "$REL/build-release.sh")"
 TGT="$WORK/tgt"
 LOGS="$WORK/cargo-calls"
 FAKE="$WORK/fakebin"
@@ -129,7 +132,8 @@ v=0; { [ -f "$O1/bathysphere-0.1.0-dirty-x86_64.tar.gz" ] && [ "$(in_tarball "$O
 verdict $v "a test build is named -dirty (file name and VERSION)"
 v=0; { grep -qF "cc: $(cc --version | head -1)" "$O1/build-info.txt" && grep -q '^musl-gcc: ' "$O1/build-info.txt" &&
   grep -qF "clang (wasm32): $(clang --version | head -1)" "$O1/build-info.txt"; } || v=1
-verdict $v "build-info.txt names the C compilers (cc, musl-gcc, clang)"
+for t in cc ld ldd; do grep -qxF "python: $("$t" --version 2>&1 | head -1)" "$O1/build-info.txt" || v=1; done
+verdict $v "build-info.txt names the C compilers (cc, musl-gcc, clang) and the Python's cc, ld and C library"
 RUSTC_LINE="$(rustc -vV | sed -n 1p)"
 # The L3 anchor packs: packages/shim-l3/anchors/{webpack,vite}.json as share/bathysphere/l3/<id>.json.
 v=0
@@ -144,6 +148,9 @@ if grep -qx 'overlay zig' "$TGT/bathys-release/artifacts/BUILD-ID"; then
   pamdir="$(tr '\0' '\n' <"$LOGS/env.bathys-helper" | sed -n 's/^CARGO_ENCODED_RUSTFLAGS=//p' | tr '\037' '\n' | sed -n 's/^-Lnative=//p')"
   v=0; { [ -n "$pamdir" ] && [ "$(ls -A "$pamdir")" = libpam.so.0 ] && [ -f "$pamdir/libpam.so.0" ]; } || v=1
   verdict $v "zig links bathys-helper with the build machine's libpam.so.0, alone in its folder"
+  zig="$(tr '\0' '\n' <"$LOGS/env.bathys-helper" | sed -n 's/^CARGO_ZIGBUILD_ZIG_COMMAND=//p')"
+  v=0; { [ -x "$zig" ] && [ "$("$zig" version)" = "$ZIG_PIN" ] && grep -qF ", zig $ZIG_PIN," "$O1/build-info.txt"; } || v=1
+  verdict $v "cargo-zigbuild links with the zig build-release.sh checked, the pinned $ZIG_PIN"
 else
   echo "skip: no cargo-zigbuild (the libpam folder of zig builds)"
 fi
@@ -248,6 +255,19 @@ rc=0
 CFLAGS=-DBATHYS_POISON BATHYS_RELEASE_CACHE="$WORK/pycache" PATH="$WORK/pymake:$PATH" "$REL/build-python.sh" >"$WORK/py.log" 2>&1 || rc=$?
 v=0; { [ $rc -ne 0 ] && [ -s "$WORK/make.env" ] && ! grep -q BATHYS_POISON "$WORK/make.env"; } || v=1
 verdict $v "build-python.sh's builds do not see the caller's CFLAGS"
+
+# --- 8. only the pinned cargo-zigbuild and zig link the glibc binaries ---------------------------
+mkdir -p "$WORK/zigs"
+# shellcheck disable=SC2016 # $0 and $1 belong to the stand-ins
+for have in "0.1.0 $ZIG_PIN" "$CZ_PIN 0.1.0"; do
+  read -r cz z <<<"$have"
+  printf '#!/bin/sh\n[ "$1" = --version ] && echo "cargo-zigbuild %s"\nexit 0\n' "$cz" >"$WORK/zigs/cargo-zigbuild"
+  printf '#!/bin/sh\ncase "$1" in env) echo "    .zig_exe = \\"$0\\",";; version) echo %s;; esac\n' "$z" >"$WORK/zigs/zig"
+  chmod 0755 "$WORK/zigs/cargo-zigbuild" "$WORK/zigs/zig"
+  build "$WORK/b10.log" "$WORK/zigs:" -- --allow-dirty --out "$WORK/out10"
+  v=0; { [ $RC -ne 0 ] && logs_say "$WORK/b10.log" "the release pins cargo-zigbuild $CZ_PIN and zig $ZIG_PIN"; } || v=1
+  verdict $v "build-release.sh refuses cargo-zigbuild $cz with zig $z"
+done
 
 echo
 echo "$PASS passed, $FAILED failed"
