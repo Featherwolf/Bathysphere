@@ -147,7 +147,7 @@ Rules for all code:
 | install prefix (user-level) | `~/.local/lib/bathysphere/` (`bin/`, `share/`); `BATHYS_PREFIX` overrides |
 | runtime module | `$prefix/share/bathysphere/runtime.wasm` (`BATHYS_RUNTIME_WASM` overrides) |
 | media module | `$prefix/share/bathysphere/media.wasm` (§5.1) |
-| Python runtime | `$prefix/share/bathysphere/python/`: the pinned CPython build (§5.5), run as `python/bin/python3`; `BATHYS_PYTHON` (absolute) names another interpreter, for tests and development |
+| Python runtime | `$prefix/share/bathysphere/python/`: the pinned CPython build (§5.5), run as `python/bin/python3.14`, its standard library `python/lib/python314.zip`; `BATHYS_PYTHON` (absolute) names another interpreter, for tests and development |
 | Decky bridge | `$prefix/share/bathysphere/decky/`: the backend bridge and the `decky` stand-ins, with precompiled `.pyc` (§5.5) |
 | web UI assets | `$prefix/share/bathysphere/web/` |
 | shim bundles | `$prefix/share/bathysphere/shim/shim.js`, `shim-l3.js` |
@@ -190,8 +190,9 @@ environment or its children (overlay, systemd-run, bwrap). hostd is restarted on
 The installer is POSIX sh and is run as `bash install.sh` (CachyOS defaults to fish). Binaries are static
 `x86_64-unknown-linux-musl`, so one tarball serves SteamOS and CachyOS, except `bathys-overlay` (Home and overlay),
 which links glibc (built against the oldest supported glibc, SteamOS's) because it loads GL drivers and libudev at
-run time, and `bathys-helper`, which links glibc and `libpam.so.0` (Linux-PAM 1.4 or later) the same way because
-PAM loads its modules with `dlopen`.
+run time, `bathys-helper`, which links glibc and `libpam.so.0` (Linux-PAM 1.4 or later) the same way because
+PAM loads its modules with `dlopen`, and the Python (§5.5), which needs glibc alone, within the same ceiling, because
+plugins' C extensions are built for glibc.
 
 All env/paths resolve through `bathys_proto::paths` so tests can point everything at a temp dir with
 `BATHYS_HOME=<dir>` (data, state and runtime dirs become `<dir>/data/`, `<dir>/state/`, `<dir>/run/`; the
@@ -967,7 +968,8 @@ pub struct IsolationReport { pub bwrap: bool, pub landlock_abi: Option<u32>, pub
     `--exec` are its Landlock rules (below), `--programs` allows process creation, `--fsize` sets `RLIMIT_FSIZE`
     (a backend's launch passes §5.5's quota left at start), and after `--` come the program and its arguments. A
     program that cannot be executed ends the exec with 72 and `BATHYS-ERROR load <message>`.
-  - Binds: read-only the exec, the interpreter, its stdlib (`<prefix>/lib/python3.N`), the library closure of the
+  - Binds: read-only the exec, the interpreter, its stdlib (`<prefix>/lib/python3.N` and the release's zip
+    `<prefix>/lib/python3N.zip`, whichever exist, §5.5), the library closure of the
     interpreter, of its stdlib's extension modules and of each declared program, each declared program (`/usr/bin/…`
     at its path, `bin/…` in the package), `/app/decky` (the bridge), with `files.plugin` the plugin's `files/` dir at
     `/app/files` (where the bridge reads what `saveTo` saved, §5.5), the package at Decky's path, the declared
@@ -1565,10 +1567,20 @@ A package with `backend` (§3.2) runs that file, unchanged, in a native sandbox 
 sandbox. The backend gets Decky Loader's interfaces from stand-ins.
 
 - **Interpreter**: CPython 3.14, the version Decky Loader bundles (its builds use 3.14.8), so plugins' C
-  extensions load: a pinned build in `$prefix/share/bathysphere/python/`, built from source by the release job
-  with `ctypes`, `sqlite3`, `ssl` and a precompiled stdlib; never the system's, whose version changes with OS
-  updates and breaks C extensions built for one ABI. Changing its version is a host change, and §10.2's budgets
-  are measured on it.
+  extensions load. Every 3.14.x keeps that ABI, so the release pins the newest 3.14 bugfix release (3.14.10) for its
+  fixes; never the system's Python, whose version changes with OS updates and breaks C extensions built for one
+  ABI. The release build compiles it from source (`installer/release/build-python.sh`, its sources pinned by version
+  and SHA-256 in `python-sources.tsv`) into `$prefix/share/bathysphere/python/`: `bin/python3.14`, with every
+  stdlib extension module built in and OpenSSL, SQLite, libffi, zlib, bzip2 and liblzma linked statically, their
+  symbols hidden so a plugin's C extension that brings its own copy keeps it, which needs nothing but glibc, no
+  newer than the release's glibc ceiling (§9.4), and reads nothing outside `python/`; the standard library in
+  `lib/python314.zip`, each module's source and its `.pyc` (unchecked hash, so no file time can make it stale),
+  stored uncompressed; and an empty `lib/python3.14/lib-dynload/`, which CPython looks for to find its own folder.
+  It has `ctypes`, `sqlite3` (with FTS4, FTS5 and R*Tree), `ssl`, `hashlib`, `zlib`, `bz2`, `lzma` and `decimal`. It
+  leaves out what a backend cannot use: tkinter, turtle, idlelib, the test suite, and ensurepip and with it pip
+  (plugins bring their dependencies in `py_modules/`); and the modules whose library is not pinned: curses,
+  readline, `dbm.gnu`, `dbm.ndbm` (`dbm` uses `dbm.sqlite3`), `_uuid` (`uuid` works without it) and
+  `compression.zstd`. Changing its version is a host change, and §10.2's budgets are measured on it.
 - **Bridge**: `bathys-sandbox --native` (§5.1) execs `python -I -S -B -X utf8 /app/decky/bridge.py`, which runs
   the plugin's `backend` in `DECKY_PLUGIN_DIR` with `sys.path` the standard library, then the stand-ins, then the
   package's directory and `py_modules/`, and provides `decky` and the legacy `decky_plugin` (constants, `logger`,
@@ -2731,17 +2743,23 @@ Phase D (RULES.md rules 7 and 8):
 Goal 1 needs no catalog. Plugins install as developer-mode local packages: a trusted client sets
 `developerMode`, then `bathys install --file <plugin>.bpk` (consent in the terminal or in Home). Bathysphere
 ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's
-install-helper.sh and uninstall-helper.sh, bin/, share/, LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact
-source, as GPL-2.0-or-later requires) and `SHA256SUMS`. Testers compare the checksum with a value sent over a
-separate channel. The musl binaries (`bathys`, `bathys-hostd`, `bathys-sandbox`) are linked without symbol
-tables; runtime.wasm and media.wasm keep their wasm name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`,
-so a clean build downloads nothing. The root helper (§12) is optional and installed apart, once, with root:
+install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python and the Decky bridge (§5.5),
+LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
+Testers compare the checksum with a value sent over a separate channel. The musl binaries (`bathys`,
+`bathys-hostd`, `bathys-sandbox`) are linked without symbol tables; runtime.wasm and media.wasm keep their wasm
+name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`, so a clean build downloads nothing for the Rust and npm
+builds; the Python's sources are downloaded once, each checked against its pinned SHA-256, and kept with the built
+interpreter in a cache outside the repository (`~/.cache/bathysphere-release`), keyed by the build script, the
+pins and the C toolchain. The release check runs every ELF file of the Python against the glibc ceiling and runs
+the interpreter. The root helper (§12) is optional and installed apart, once, with root:
 `sudo bash install-helper.sh` from the release folder writes the §2 helper paths and enables its socket, and
 `sudo bash uninstall-helper.sh` removes them with every approval (`uninstall.sh` says so while the helper is
 installed); without it root actions answer `ENOTSUP`. `install.sh` never uses sudo, writes only under `$HOME`
-and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating it; when the
-release folder holds `SOURCE-NOTE` (a test build from a dirty tree), it shows its first line, without control
-characters, before it installs anything. hostd appends to the install manifest every path it creates outside
+and `$XDG_RUNTIME_DIR`, and records every path in the install manifest (§2) before creating it, the
+release's empty folders and its `share/` programs (`share/bathysphere/python/bin/`, mode 0755) included,
+so uninstall and verify-clean handle the Python like any other file; when the release folder holds
+`SOURCE-NOTE` (a test build from a dirty tree), it shows its first line, without control characters,
+before it installs anything. hostd appends to the install manifest every path it creates outside
 its data, state, cache and run dirs (the debug flag while `debugFlag.owner` is `bathysphere`), and the Home
 shortcut entry (`{shortcut: <appid>}`) when Home reports its appid in `hello`. `bathys home add` and `bathys
 home remove` record, before they write, what the write creates in a Steam folder that no entry records yet: a

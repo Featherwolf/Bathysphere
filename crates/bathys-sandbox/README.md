@@ -212,6 +212,8 @@ let child = native::spawn_backend(&spec, &SpawnOptions::default())?;   // return
 - `run_backend_selftest` runs `--selftest escape --native` in a sandbox launched exactly like the
   backend.
 - `BackendSpec::python` is bathys-proto's `Paths::python` (`BATHYS_PYTHON`, else the pinned build).
+  Its stdlib is `lib/python3.N` beside its `bin/`, or the release's zip `lib/python3N.zip` (with an
+  empty `lib/python3.N/lib-dynload/`); both are bound when present.
 
 A launch (`[…]` where bwrap or the manifest has it):
 
@@ -221,6 +223,7 @@ bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv --
   --ro-bind <exec> /app/bathys-sandbox [--ro-bind <lib> <lib> … of the exec, the programs and the interpreter]
   [--ro-bind <program> <declared path> …] --ro-bind <bridge> /app/decky
   --ro-bind <prefix>/bin/python3.N <same> --ro-bind <prefix>/lib/python3.N <same>
+  [--ro-bind <prefix>/lib/python3N.zip <same>]
   --ro-bind <package> /home/<user>/homebrew/plugins/<name>
   --bind <decky>/settings /home/<user>/homebrew/settings/<name>   (and runtime -> data, logs -> logs)
   --ro-bind-data <memfd> /etc/passwd --ro-bind-data <memfd> /etc/group
@@ -341,9 +344,10 @@ BATHYS_SANDBOX_EXEC=$PWD/target/x86_64-unknown-linux-musl/release/bathys-sandbox
 - The media tests build a stand-in media.wasm (`tests/fixtures/fake_media.rs`) with
   `rustc --target wasm32-wasip1`.
 - `tests/native.rs` starts the bridge's fixture backends in native sandboxes with `BATHYS_PYTHON`,
-  else `python3` (any CPython 3.11 or newer; the pinned 3.14 build comes with packaging). It skips
-  with a message where bwrap or Landlock is missing, and fails instead under
-  `BATHYS_TEST_REQUIRE_SANDBOX=1`.
+  else `python3` (any CPython 3.11 or newer; `installer/release/build-python.sh` builds the pinned
+  3.14 and prints its folder). The interpreter must not be below `/tmp`, which the sandbox mounts
+  its own tmpfs over. It skips with a message where bwrap or Landlock is missing, and fails instead
+  under `BATHYS_TEST_REQUIRE_SANDBOX=1`.
 - Run with `-- --nocapture` to see the measurements and the escape table.
 
 ## Measuring the seccomp allowlist

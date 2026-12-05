@@ -25,7 +25,8 @@
 #
 # Environment: CARGO_TARGET_DIR (see above), BATHYS_RELEASE_NO_ZIG=1 (build bathys-overlay against
 # the host glibc even when cargo-zigbuild is installed), BATHYS_RELEASE_MIN_FREE_GB (default 6:
-# refuse to build with less free disk space than this).
+# refuse to build with less free disk space than this), BATHYS_RELEASE_CACHE (default
+# ~/.cache/bathysphere-release: build-python.sh's downloads and built interpreters).
 
 # The whole script is one compound command, so bash reads all of it before it runs anything and
 # an edit to this file during a long build cannot change the running build.
@@ -123,6 +124,7 @@ ARTS="$WORK/artifacts"
 OUT="$(abspath "${OUT:-$REPO/out/release}")"
 NEW="$OUT/.new"
 mkdir -p "$WORK"
+export BATHYS_RELEASE_CACHE="${BATHYS_RELEASE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bathysphere-release}"
 
 NAME="bathysphere-$VERSION"
 BIN_TOP="$NAME-x86_64"
@@ -298,6 +300,19 @@ build_all() {
   done
   # media-groups.json and root.json are not shipped: there is no source for them yet (README.md).
 
+  # The pinned Python (SPEC §5.5), built or taken from the cache, and the Decky bridge with its own
+  # .pyc (unchecked hash, so the file times install.sh gives do not matter).
+  step "Python (build-python.sh) and the Decky bridge"
+  local py
+  py="$("$HERE/build-python.sh")" || die "build-python.sh failed"
+  cp -R -- "$py/python" "$share/python"
+  local -a pyexe=("$share"/python/bin/python3.*)
+  [ ${#pyexe[@]} -eq 1 ] && [ -x "${pyexe[0]}" ] || die "$py/python/bin holds no single python3.N"
+  mkdir -p "$share/decky"
+  cp -- "$SRC"/packages/decky/python/*.py "$share/decky/"
+  env -i PYTHONHASHSEED=0 "${pyexe[0]}" -P -S -m compileall -q --invalidation-mode unchecked-hash -d /app/decky \
+    "$share/decky" || die "cannot compile the Decky bridge"
+
   step "third-party notices"
   mkdir -p "$ARTS.new/LICENSES"
   local -a zigargs=(--overlay-linker host)
@@ -311,7 +326,8 @@ build_all() {
       --zig-version "$(printf '%s\n' "$zenv" | sed -n 's/^ *\.version = "\(.*\)",$/\1/p')")
   fi
   node "$HERE/notices.mjs" --src "$SRC" --artifacts "$HERE/artifacts.tsv" --allowlist "$HERE/licence-allowlist.txt" \
-    --texts "$HERE/notices" --version "$VERSION" "${zigargs[@]}" --out "$ARTS.new/LICENSES/THIRD-PARTY-NOTICES.txt"
+    --texts "$HERE/notices" --version "$VERSION" "${zigargs[@]}" --python-sources "$HERE/python-sources.tsv" \
+    --python-licences "$py/licences" --out "$ARTS.new/LICENSES/THIRD-PARTY-NOTICES.txt"
 
   {
     printf 'version %s\n' "$VERSION"
@@ -319,7 +335,7 @@ build_all() {
     printf 'source %s\n' "$SOURCE_ID"
     printf 'overlay %s\n' "$OVERLAY_MODE"
   } >"$ARTS.new/BUILD-ID"
-  toolchain >"$ARTS.new/TOOLCHAIN"
+  { toolchain; cat "$py/build-info"; } >"$ARTS.new/TOOLCHAIN"
   rm -rf "$ARTS"
   mv "$ARTS.new" "$ARTS"
 }
@@ -437,7 +453,7 @@ fi
 find "$TOP" -type d -exec chmod 0755 {} +
 find "$TOP/share" "$TOP/LICENSES" "$TOP/VERSION" -type f -exec chmod 0644 {} +
 [ ! -f "$TOP/SOURCE-NOTE" ] || chmod 0644 "$TOP/SOURCE-NOTE"
-chmod 0755 "$TOP"/bin/*
+chmod 0755 "$TOP"/bin/* "$TOP"/share/bathysphere/python/bin/*
 if find "$TOP" ! -type f ! -type d | grep -q .; then die "the payload holds something that is not a file or a directory"; fi
 if find "$TOP" -name '*[[:space:]]*' | grep -q .; then die "a payload path contains white space"; fi
 
@@ -469,7 +485,8 @@ tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mtime="@$SDE"
 
 # --- check -------------------------------------------------------------------------------------
 step "check-release.sh"
-forbid=(--forbid "$REPO" --forbid "$SRC" --forbid "$TARGET_DIR" --forbid "$CARGO_HOME_DIR" --forbid "$RUSTUP_HOME_DIR")
+forbid=(--forbid "$REPO" --forbid "$SRC" --forbid "$TARGET_DIR" --forbid "$CARGO_HOME_DIR" --forbid "$RUSTUP_HOME_DIR"
+  --forbid "$BATHYS_RELEASE_CACHE")
 [ -n "${HOME:-}" ] && [ "$HOME" != / ] && forbid+=(--forbid "$HOME/")
 email="$(git -C "$REPO" config user.email 2>/dev/null || true)"
 [ -n "$email" ] && forbid+=(--forbid "$email")

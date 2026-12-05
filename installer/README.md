@@ -102,7 +102,9 @@ they change how names and paths match, and starts with `CDPATH` empty.
     cannot be recorded in advance (its name is unique); if bathys is killed, uninstall removes it
     and verify-clean reports it.
 
-Installed layout: `$prefix/bin/`, `$prefix/share/bathysphere/` as in the tarball, plus
+Installed layout: `$prefix/bin/`, `$prefix/share/bathysphere/` as in the tarball (its empty
+folders too, like the Python's `lib/python3.14/lib-dynload/`; files mode 0644, those in `bin/` and
+`share/bathysphere/python/bin/` 0755), plus
 `$prefix/share/bathysphere/installer/` (`uninstall.sh`, `bathys-verify-clean`, `lib/`, `VERSION`),
 so a tester can uninstall after deleting the download. The unit is
 `$XDG_CONFIG_HOME/systemd/user/bathysphere-hostd.service`, the manifest

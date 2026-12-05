@@ -140,7 +140,7 @@ bs_i_plan() {
 	IFS=$NL
 	set -f
 	for bs_r in $BS_I_FILES_REL; do
-		case $bs_r in bin/*) bs_m=755 ;; *) bs_m=644 ;; esac
+		case $bs_r in bin/* | share/bathysphere/python/bin/*) bs_m=755 ;; *) bs_m=644 ;; esac
 		bs_i_file "$bs_r" "$BS_PREFIX/$bs_r" "$bs_m"
 	done
 	for bs_r in $BS_I_LIB_REL; do

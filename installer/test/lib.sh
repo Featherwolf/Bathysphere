@@ -98,10 +98,16 @@ t_build_release() {
 		printf 'l3\n' >"$t_d/share/bathysphere/shim/shim-l3.js"
 		mkdir -p "$t_d/share/bathysphere/web/old"
 		printf 'x\n' >"$t_d/share/bathysphere/web/old/gone.css"
+		t_py=3.14
 	else
 		printf 'new\n' >"$t_d/share/bathysphere/web/assets/app 2.js"
 		printf 'l3 v2\n' >"$t_d/share/bathysphere/shim/shim-l3.js"
+		t_py=3.15
 	fi
+	# The Python's layout (SPEC §5.5): a program outside bin/ and a folder that is empty.
+	mkdir -p "$t_d/share/bathysphere/python/bin" "$t_d/share/bathysphere/python/lib/python$t_py/lib-dynload"
+	printf '#!/bin/sh\nexit 0\n' >"$t_d/share/bathysphere/python/bin/python$t_py"
+	printf 'zip\n' >"$t_d/share/bathysphere/python/lib/python3${t_py#3.}.zip"
 	cp "$REPO/LICENSES/GPL-2.0-or-later.txt" "$t_d/LICENSES/"
 	printf '%s\n' "$1" >"$t_d/VERSION"
 	t_payload "$t_d"

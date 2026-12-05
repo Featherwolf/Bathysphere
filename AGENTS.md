@@ -94,7 +94,9 @@ end of a step (rule 20).
 - The sandbox tests need bubblewrap, Landlock and unprivileged user namespaces.
   `BATHYS_TEST_REQUIRE_SANDBOX=1` makes them fail instead of skip when those are missing.
 - `BATHYS_PYTHON=/absolute/path/to/python3` picks the interpreter for Python backends in tests
-  and development, until the release builds its pinned CPython 3.14.
+  and development. `installer/release/build-python.sh` builds the release's pinned CPython 3.14
+  and prints its folder: use `<folder>/python/bin/python3.14`, from a folder that is not below
+  `/tmp` (a backend's sandbox mounts its own `/tmp`).
 - `e2e_cli` fails when run as root with a build folder other users can't read.
 
 The clean-room check (rule 9) exits 0 when nothing is shared with Decky's sources:
