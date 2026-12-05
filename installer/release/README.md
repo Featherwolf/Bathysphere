@@ -66,7 +66,7 @@ toolchain recorded when the artifacts were built, not the one on `PATH` now.
 
 Environment: `CARGO_TARGET_DIR` (default `target/release-tarball`; the staged source and the
 artifacts go in `<target dir>/bathys-release/`), `BATHYS_RELEASE_NO_ZIG=1` (build bathys-overlay
-against the host glibc even if cargo-zigbuild is installed), `BATHYS_RELEASE_MIN_FREE_GB` (default
+and bathys-helper against the host glibc even if cargo-zigbuild is installed), `BATHYS_RELEASE_MIN_FREE_GB` (default
 6; a full build needs about 4 GB in the target dir).
 
 ### Build machine
@@ -78,7 +78,8 @@ against the host glibc even if cargo-zigbuild is installed), `BATHYS_RELEASE_MIN
 - clang, `llvm-ar-18` and the wasi-libc sysroot in `/usr` (Debian/Ubuntu `clang`, `llvm`,
   `wasi-libc`, `libclang-rt-18-dev-wasm32`), for QuickJS and libwebp in the wasm modules
   (`.cargo/config.toml`).
-- `pkg-config` and `libudev-dev`, for bathys-overlay.
+- `pkg-config` and `libudev-dev`, for bathys-overlay; `libpam.so.0` (Linux-PAM, Debian/Ubuntu
+  `libpam0g`, on every system), for bathys-helper.
 - Node 22 and npm (the build runs `npm ci` in the staged source).
 - cargo-zigbuild and zig (preferred, see below): `cargo install --locked cargo-zigbuild` and
   `pip install ziglang` (or zig on `PATH`).
@@ -128,6 +129,7 @@ works offline and runtime.wasm is the same.
 | Path | What |
 |---|---|
 | `install.sh`, `uninstall.sh`, `bathys-verify-clean` | The installer scripts (mode 0755), run as `bash install.sh`. |
+| `install-helper.sh`, `uninstall-helper.sh` | The root helper's scripts (mode 0755), run as `sudo bash install-helper.sh` (SPEC §9.4). |
 | `README.txt` | Instructions for testers. |
 | other files listed in `installer/dist-files` | Copied from `installer/` to the same relative path. |
 | `VERSION` | One line: `<ver>`. |
@@ -135,6 +137,7 @@ works offline and runtime.wasm is the same.
 | `SOURCE-NOTE` | Only in a `--allow-dirty` build (version `<ver>-dirty`): says the binaries are not from the published source. |
 | `bin/bathys`, `bin/bathys-hostd`, `bin/bathys-sandbox` | Static x86_64-unknown-linux-musl (no `PT_INTERP`, no `NEEDED`), mode 0755. |
 | `bin/bathys-overlay` | x86_64 glibc (Home and overlay; loads GL and libudev at run time), at or below the glibc ceiling, mode 0755. |
+| `bin/bathys-helper` | The root helper (SPEC §12), x86_64 glibc and libpam, at or below the glibc ceiling and Linux-PAM 1.4, mode 0755. `install-helper.sh` installs it; `install.sh` does not copy it. |
 | `share/bathysphere/runtime.wasm` | The plugin runtime (`bathys-runtime`, wasm32-wasip1, `release-wasm`). |
 | `share/bathysphere/media.wasm` | The media worker (`bathys-media`, wasm32-wasip1, `release`). |
 | `share/bathysphere/web/` | The `apps/web` build (served by hostd). |
@@ -159,9 +162,10 @@ in `kit.commit`, which also shows the report step works (on a machine that is no
 is only a warning);
 the shipped installer files equal `installer/` in the source tarball; a `SOURCE-NOTE` comes with
 a version ending in `-dirty` and the other way round; the three musl binaries are static;
-bathys-overlay's interpreter is `/lib64/ld-linux-x86-64.so.2`, its `NEEDED` list is within libc,
-libm, libgcc_s, libudev (and the old libdl, libpthread, librt names) and its highest `GLIBC_`
-version is within the ceiling; no shipped file contains `/home/`, `/root/`, `@users.noreply` or
+bathys-overlay's and bathys-helper's interpreter is `/lib64/ld-linux-x86-64.so.2`, their `NEEDED`
+lists are within libc, libm, libgcc_s (and the old libdl, libpthread, librt names) and libudev for
+the overlay, libpam for the helper, their highest `GLIBC_` version is within the ceiling, and the
+helper's highest `LIBPAM_` version is 1.4 at most; no shipped file contains `/home/`, `/root/`, `@users.noreply` or
 any build-machine path `build-release.sh` passes with `--forbid` (the repository, the staged
 source, the target dir, `CARGO_HOME`, `RUSTUP_HOME`, `$HOME/` and the git e-mail); no ELF section
 is compressed (that check reads raw bytes); `THIRD-PARTY-NOTICES.txt` names every crate
@@ -178,7 +182,9 @@ the Steam style file `src/js/steampal/home/quickaccess/...` the Vite anchor pack
 occurrence (or a real build path) is always looked at. `test-check-release.sh <release dir>` runs
 `check-release.sh` against broken copies (a symlink, a hard link, wrong modes or owner, an mtime,
 a path outside the top directory or with `..`, bad hashes, a build path, an e-mail, a dynamic
-musl binary, a low glibc ceiling, an extra library, a crate missing from the notices, a wrong
+musl binary, a low glibc ceiling, an extra library in the overlay or the helper, a helper that
+needs a newer Linux-PAM, a missing helper, dist-files without `install-helper.sh`, a crate missing
+from the notices, a wrong
 `VERSION`, a missing or extra file, a missing, swapped, old-format or changed L3 anchor pack, a shim-l3.js that still carries placeholders,
 `--publish` on a dirty build, a `-dirty` name without its
 `SOURCE-NOTE`, a build path in a compressed section, a source tarball that lacks files, is not a
@@ -205,8 +211,9 @@ from another commit fail the check of a clean build.
 
 ## glibc ceiling
 
-bathys-overlay links glibc because it loads the GL driver and libudev of the device. It must run
-on the oldest supported system, SteamOS 3.7 stable. The ceiling is **GLIBC_2.40**:
+bathys-overlay links glibc because it loads the GL driver and libudev of the device, and
+bathys-helper because PAM loads its modules with `dlopen`. They must run on the oldest supported
+system, SteamOS 3.7 stable. The ceiling is **GLIBC_2.40**:
 
 - Valve's package mirror for SteamOS 3.7,
   `https://steamdeck-packages.steamos.cloud/archlinux-mirror/core-3.7/os/x86_64/` (repository
@@ -228,6 +235,14 @@ weakly; everything else is 2.35 or older). Without cargo-zigbuild, the build use
 and `check-release.sh` fails the release if any `GLIBC_` version above the ceiling is needed (a
 host with glibc up to 2.40 passes).
 
+bathys-helper is built the same way. zig links only libraries in the folders it is given, so
+`build-release.sh` gives it `<target dir>/bathys-release/libpam/`, which holds nothing but a link
+to the build machine's `libpam.so.0` (`cc -print-file-name`); `build-info.txt` names its package.
+Linux-PAM versions its symbols: the helper needs `LIBPAM_1.0` and `LIBPAM_1.4`
+(`pam_start_confdir`), so it runs with Linux-PAM 1.4 or later whichever version built it, and
+`check-release.sh` fails a helper that needs a later one. The zig build needs `libc.so.6`,
+`libm.so.6`, `libpam.so.0` and `ld-linux-x86-64.so.2`, and at most `GLIBC_2.39`.
+
 ## Third-party notices
 
 `notices.mjs` lists, for each shipped file:
@@ -248,7 +263,7 @@ host with glibc up to 2.40 passes).
   (tag `wasi-sdk-33`, `https://github.com/WebAssembly/wasi-libc`), LLVM libunwind's
   `LICENSE.TXT` (tag `llvmorg-22.1.0`). Update these when the Rust toolchain moves to a new musl
   or wasi-sdk.
-- Zig's compiler_rt and start-up code and LLVM libunwind, when zig links bathys-overlay (zig's
+- Zig's compiler_rt and start-up code and LLVM libunwind, when zig links the glibc binaries (zig's
   `LICENSE` is read from next to the zig binary).
 - npm packages: esbuild runs over the same entry points as the package builds, with a metafile,
   and every input file is attributed to its package. Workspace bundles (`@bathysphere/renderer`'s

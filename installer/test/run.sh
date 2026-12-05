@@ -36,7 +36,8 @@ if [ "${BATHYS_INSTALLER_TEST_INNER:-}" != 1 ]; then
 	done
 	T=$(mktemp -d "${TMPDIR:-/tmp}/bathys-installer-test.XXXXXX") || exit 1
 	if [ "$(id -u)" = 0 ]; then
-		mkdir "$T/notmine" && chown 4242:4242 "$T/notmine"
+		mkdir "$T/notmine" && printf 'not root\n' >"$T/notmine/file" && chmod 666 "$T/notmine/file" &&
+			chown 4242:4242 "$T/notmine" "$T/notmine/file"
 	fi
 	BATHYS_INSTALLER_TEST_INNER=1
 	BATHYS_INSTALLER_TEST_T=$T
@@ -77,14 +78,16 @@ NL_T='
 '
 
 t_say "== shellcheck"
-if shellcheck -s sh -x "$INST/install.sh" "$INST/uninstall.sh" "$INST/bathys-verify-clean" "$INST/lib/common.sh" \
-	"$INST/lib/verify.sh" "$HERE/run.sh" "$HERE/lib.sh" "$HERE/cases.sh" "$HERE/fakes/systemctl" "$HERE/fakes/bathys-hostd"; then
+if shellcheck -s sh -x "$INST/install.sh" "$INST/uninstall.sh" "$INST/bathys-verify-clean" "$INST/install-helper.sh" \
+	"$INST/uninstall-helper.sh" "$INST/lib/common.sh" "$INST/lib/verify.sh" "$HERE/run.sh" "$HERE/lib.sh" "$HERE/cases.sh" \
+	"$HERE/fakes/systemctl" "$HERE/fakes/bathys-hostd"; then
 	t_record shellcheck 0
 else
 	t_record shellcheck 1
 fi
-head -n 2 "$INST/install.sh" "$INST/uninstall.sh" "$INST/bathys-verify-clean" | grep -c 'SPDX-License-Identifier: GPL-2.0-or-later' |
-	grep -qx 3 || { t_say "    FAIL: a script lacks its shebang + SPDX header"; t_record headers 1; }
+head -n 2 "$INST/install.sh" "$INST/uninstall.sh" "$INST/bathys-verify-clean" "$INST/install-helper.sh" "$INST/uninstall-helper.sh" |
+	grep -c 'SPDX-License-Identifier: GPL-2.0-or-later' |
+	grep -qx 5 || { t_say "    FAIL: a script lacks its shebang + SPDX header"; t_record headers 1; }
 head -n 1 "$INST/README.md" | grep -qx '<!-- SPDX-License-Identifier: GPL-2.0-or-later -->' ||
 	{ t_say "    FAIL: README.md lacks its SPDX line"; t_record headers 1; }
 

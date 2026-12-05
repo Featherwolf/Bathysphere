@@ -382,7 +382,7 @@ const tool = [
     files: [["COPYRIGHT (musl 1.2.5)", vendored("musl-COPYRIGHT.txt")]],
   },
   {
-    name: `LLVM libunwind (statically linked; the copy in the Rust toolchain's x86_64-unknown-linux-musl target${zig ? ", and zig's copy in bin/bathys-overlay" : ""})`,
+    name: `LLVM libunwind (statically linked; the copy in the Rust toolchain's x86_64-unknown-linux-musl target${zig ? `, and zig's copy in ${gnu.join(" and ")}` : ""})`,
     licence: "Apache-2.0 WITH LLVM-exception OR NCSA OR MIT",
     users: unwindUsers,
     files: [["libunwind/LICENSE.TXT (LLVM 22.1.0)", vendored("llvm-libunwind-LICENSE.txt")]],
@@ -406,7 +406,7 @@ if (zig) {
   const zt = readText(A["zig-license"]);
   if (!zt) die(`${A["zig-license"]} is not a readable licence text`);
   tool.push({
-    name: `Zig ${A["zig-version"] || ""}`.trim() + "'s compiler_rt and C start-up code (statically linked into bin/bathys-overlay by zig, the linker)",
+    name: `Zig ${A["zig-version"] || ""}`.trim() + `'s compiler_rt and C start-up code (statically linked into ${gnu.join(" and ")} by zig, the linker)`,
     licence: "MIT",
     users: gnu,
     files: [["zig's LICENSE", zt]],
@@ -550,7 +550,8 @@ L.push("shipped files contain it (In:) and which texts below apply (Texts:). Ide
 L.push("printed once. Source links point to the exact published versions.");
 L.push("");
 L.push("bin/bathys-overlay also uses libraries of the device at run time (glibc, libgcc_s, libudev,");
-L.push("libGL or libEGL, libX11). They are not part of this release.");
+L.push("libGL or libEGL, libX11), and bin/bathys-helper uses glibc, libgcc_s and Linux-PAM (libpam).");
+L.push("They are not part of this release.");
 L.push("");
 L.push("Contents");
 L.push("  1. Toolchain libraries linked in");

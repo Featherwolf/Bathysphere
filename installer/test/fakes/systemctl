@@ -10,12 +10,79 @@
 # runs ExecStart (with %h = $HOME) in the background.
 # show-environment quotes values like systemd 255 does (KEY=$'...' for a value with a space or
 # a special character).
+#
+# Without --user it stands for the system manager, for install-helper.sh and uninstall-helper.sh:
+# units are in $BATHYS_INSTALLER_TEST_SYSROOT/etc/systemd/system, daemon-reload copies them to
+# "system/", enable makes the WantedBy= link like systemd does (its target names the unit's path
+# on the device) and disable removes the unit's links by name, and starting a socket binds its
+# ListenStream= path below that root with its SocketMode= (systemd replaces whatever is at that
+# path). "down" works as for --user, and a file "fail-<command>" makes that command fail.
 
 S=${FAKE_SYSTEMD:?FAKE_SYSTEMD is not set}
 printf '%s\n' "$*" >>"$S/calls"
 if [ "${1-}" != --user ]; then
-	echo "fake systemctl: only --user is supported" >&2
-	exit 1
+	if [ -e "$S/down" ]; then
+		echo "System has not been booted with systemd as init system (PID 1). Can't operate." >&2
+		exit 1
+	fi
+	if [ -e "$S/fail-${1-}" ]; then
+		echo "fake systemctl: $1 failed" >&2
+		exit 1
+	fi
+	root=${BATHYS_INSTALLER_TEST_SYSROOT:?}
+	sdir=$root/etc/systemd/system
+	cmd=$1
+	shift
+	[ "${1-}" != --now ] || shift
+	unit=${1-}
+	case $cmd in
+	show-environment) printf 'LANG=C.UTF-8\nPATH=/usr/bin\n' ;;
+	daemon-reload)
+		rm -rf "$S/system"
+		mkdir "$S/system"
+		for u in "$sdir"/bathysphere-helper.*; do
+			[ -f "$u" ] && cp "$u" "$S/system/"
+		done
+		;;
+	enable)
+		if [ ! -f "$S/system/$unit" ]; then
+			echo "Failed to enable unit: Unit file $unit does not exist." >&2
+			exit 1
+		fi
+		t=$(sed -n 's/^WantedBy=//p' "$S/system/$unit")
+		mkdir -p "$sdir/$t.wants"
+		ln -sfn "/etc/systemd/system/$unit" "$sdir/$t.wants/$unit"
+		;;
+	disable)
+		# By name, also when the unit file is gone already.
+		for l in "$sdir"/*.wants/"$unit"; do
+			[ -L "$l" ] && rm -f "$l"
+		done
+		;;
+	start | restart)
+		if [ ! -f "$S/system/$unit" ]; then
+			echo "Failed to start $unit: Unit $unit not found." >&2
+			exit 5
+		fi
+		p=$(sed -n 's/^ListenStream=//p' "$S/system/$unit")
+		if [ -n "$p" ]; then
+			python3 -c '
+import os, socket, sys
+os.chdir(os.path.dirname(sys.argv[1]))
+name = os.path.basename(sys.argv[1])
+if os.path.lexists(name):
+    os.unlink(name)
+socket.socket(socket.AF_UNIX).bind(name)
+os.chmod(name, int(sys.argv[2], 8))' "$root$p" "$(sed -n 's/^SocketMode=//p' "$S/system/$unit")" || exit 1
+		fi
+		;;
+	stop | reset-failed) ;;
+	*)
+		echo "fake systemctl: unknown command $cmd" >&2
+		exit 1
+		;;
+	esac
+	exit 0
 fi
 shift
 if [ -e "$S/down" ]; then
