@@ -1247,7 +1247,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
                     if !crate::rpc::broker::is_steam_method_name(s) {
                         c.push(&mp, IssueKind::Pattern, "must be a `Namespace.Method` name");
                         None
-                    } else if crate::callable::is_read_only_name(s) || s.split_once('.').is_some_and(|(_, m)| m.starts_with("Register")) {
+                    } else if crate::callable::Kind::of(s) != crate::callable::Kind::Write {
                         c.push(&mp, IssueKind::Forbidden, format!("`{s}` is a read or a registration, not a write (§7.2)"));
                         None
                     } else if let Some(r) = crate::callable::method_never(s) {

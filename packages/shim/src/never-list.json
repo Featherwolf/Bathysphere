@@ -5,6 +5,7 @@
   "keyWords": ["LaunchOption"],
   "namespaces": ["Console", "Auth", "Messaging", "WebChat", "Parental"],
   "writesIn": ["User", "Updates", "FamilySharing", "InstallFolder", "Downloads", "Settings"],
+  "registerWords": ["Input", "Keyboard", "Mouse", "Touch", "Text"],
   "methods": ["User.GetLoginUsers", "Browser.OpenDevTools", "URL.ExecuteSteamURL", "Apps.AddShortcut", "Apps.RemoveShortcut", "Apps.SetAppLaunchOptions", "Apps.GetLaunchOptionsForApp", "Apps.CreateDesktopShortcutForApp", "Apps.InstallFlatpakAppAndCreateShortcut"],
   "methodPrefixes": ["Apps.SetShortcut", "RemotePlay.Install"],
   "systemPowerWords": ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"],

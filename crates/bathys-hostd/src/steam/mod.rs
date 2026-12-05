@@ -50,6 +50,7 @@ pub mod l3;
 pub mod launchopts;
 pub mod listener;
 pub mod pe;
+pub mod registrations;
 pub mod restart;
 pub mod service;
 pub mod session;
@@ -68,7 +69,7 @@ use bathys_proto::manifest::LaunchVarAllowlist;
 use bathys_proto::paths::Paths;
 
 use crate::ctx::HostCtx;
-use crate::types::{AppCtx, AppId, CallCtx, ConnId, FocusCtx, Locale, RpcResult};
+use crate::types::{AppCtx, AppId, CallCtx, ConnId, FocusCtx, Locale, PluginId, RpcResult};
 use crate::Component;
 
 /// The plugin-callable allowlist compiled into hostd (§7.2): `crates/bathys-steam/plugin-callable.json`,
@@ -352,6 +353,13 @@ pub trait SteamService: Component {
     /// The Steam parts of `health`.
     async fn health(&self) -> SteamHealthReport;
 
+    /// The plugin's sandbox run `run` ended: its Steam registrations end (§7.2).
+    fn run_ended(&self, plugin: &crate::types::PluginId, run: crate::types::RunId);
+
+    /// A `shim.callback` of the current injection (the CDP link's, or a test link's): Steam called back the
+    /// registrations `handles` with `args` (§7.2).
+    async fn steam_callback(&self, cb: bathys_proto::shim::ShimCallback);
+
     /// Hand a `steam://` URL to Steam (L0) through bathys-steam's launcher, which starts the
     /// Steam client of the root in use (native or Flatpak). Used by the `ui.openUrl` sheet
     /// (`steam://openurl/<url>`, §5.3). Errors: `EINVAL` for anything but a `steam://` URL of
@@ -359,6 +367,12 @@ pub trait SteamService: Component {
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {
         let _ = url;
         Err(crate::types::not_supported("steam:// URLs"))
+    }
+
+    /// Is the plugin's route `id` mounted in Steam (in the latest `l3.mounts` push, §7.3), so that shim-l3 opens it?
+    fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
+        let _ = (plugin, id);
+        false
     }
 }
 

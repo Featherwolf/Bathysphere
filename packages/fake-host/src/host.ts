@@ -1141,6 +1141,16 @@ export class FakeHost {
     if (!before || before.ac !== b.ac) await this.events.emit("power.ac", { online: b.ac });
   }
 
+  /**
+   * Steam calls back the plugin's registrations of `method` (§7.2): `steam.callback {method, handle, args}` to each
+   * live one, in handle order. Resolves with how many it reached.
+   */
+  async steamCallback(method: string, ...args: unknown[]): Promise<number> {
+    const handles = [...this.state.registrations].filter(([, r]) => r.method === method).map(([h]) => h);
+    for (const handle of handles) await this.invoke("steam.callback", { method, handle, args });
+    return handles.length;
+  }
+
   // -------------------------------------------------------------------------------------------
   // Events
   // -------------------------------------------------------------------------------------------

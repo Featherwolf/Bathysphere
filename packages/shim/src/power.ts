@@ -6,22 +6,18 @@
 // User.RegisterForPrepareForSystemSuspendProgress (Steam preparing the system for sleep) and
 // User.RegisterForResumeSuspendedGamesProgress (Steam resuming its suspended games after wake).
 // Each fires several progress callbacks per transition; one event is sent per transition.
-import type { Adapter } from "./adapter";
-import { register } from "./probe";
+import type { Registry } from "./registry";
 
 export class PowerWatch {
   private last: "none" | "suspend" | "resume" = "none";
   private readonly disposers: (() => void)[] = [];
 
-  constructor(
-    private readonly adapter: Adapter,
-    private readonly emit: (name: "steam.suspend" | "steam.resume") => void,
-  ) {}
+  constructor(private readonly emit: (name: "steam.suspend" | "steam.resume") => void) {}
 
   /** Register both callbacks; returns how many Steam accepted. */
-  start(guard: <A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => void): number {
-    const s = register(this.adapter, "User.RegisterForPrepareForSystemSuspendProgress", guard(() => this.suspend()));
-    const r = register(this.adapter, "User.RegisterForResumeSuspendedGamesProgress", guard(() => this.resume()));
+  start(registry: Registry): number {
+    const s = registry.listen("User.RegisterForPrepareForSystemSuspendProgress", () => this.suspend());
+    const r = registry.listen("User.RegisterForResumeSuspendedGamesProgress", () => this.resume());
     for (const d of [s, r]) if (d !== null) this.disposers.push(d);
     return this.disposers.length;
   }

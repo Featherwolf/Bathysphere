@@ -495,10 +495,12 @@ async fn modals_dialog_targets_and_paused_timeouts() {
     let mut web = h.connect(ClientKind::Web).await;
     let (inst, _) = open(&mut web, &id, "main").await;
     let web_conn = newest_conn(&h);
+    let sup = h.ctx().svc().supervisor.clone();
+    // A route page opens in Home or the overlay, never in the web UI (§5.6): none is open yet.
+    assert_code(sup.route_targets(&id, "big").map(|v| json!(v.len())), ErrorCode::Ebusy);
     let mut home = h.connect(ClientKind::Home).await;
     let (_, _) = open(&mut home, &id, "main").await;
     let home_conn = newest_conn(&h);
-    let sup = h.ctx().svc().supervisor.clone();
     use bathys_hostd::supervisor::DialogTarget;
     assert_eq!(sup.dialog_target(&id, DialogTarget::AnyRenderer), Some(home_conn), "the most recent opener");
     web.request(
@@ -509,6 +511,7 @@ async fn modals_dialog_targets_and_paused_timeouts() {
     .unwrap();
     assert_eq!(sup.dialog_target(&id, DialogTarget::AnyRenderer), Some(web_conn), "the most recent interaction");
     assert_eq!(sup.dialog_target(&id, DialogTarget::HomeOrOverlay), Some(home_conn), "hardware confirms only in Home");
+    assert_eq!(sup.route_targets(&id, "big").unwrap(), vec![home_conn], "pages from the web open in Home");
 
     let parent = SurfaceRef { plugin: id.clone(), surface: Surface::Panel, id: "main".into(), inst: Some(inst) };
     let modal_tree =

@@ -5,7 +5,7 @@ import { beforeEach, test } from "node:test";
 import React from "react";
 import { host } from "./helpers.js";
 import "./stored.js";
-import { loadLocalStorage } from "../src/globals.js";
+import { loadLocalStorage, localDate } from "../src/globals.js";
 
 const g = globalThis as any;
 /** A read at a plugin module's top level, which runs after the globals module (decky-launch-options' stores.ts makes one). */
@@ -71,4 +71,46 @@ test("fetch is net.fetch; SteamClient is steam.call; Intl, Audio and XMLHttpRequ
   assert.throws(() => new g.Intl.NumberFormat("en"), enotsup);
   assert.throws(() => new g.Audio("a.mp3"), enotsup);
   assert.throws(() => new g.XMLHttpRequest(), enotsup);
+});
+
+test("Date keeps the device's time zone (init.utcOffsets): east, west, on the half hour and across a change", () => {
+  const at = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T12:30Z, a Saturday
+  const fields = (d: Date) => [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getTimezoneOffset()];
+  for (const [min, want, str] of [
+    [60, [2026, 11, 5, 6, 13, 30, -60], "Sat Dec 05 2026 13:30:00 GMT+0100"],
+    [-300, [2026, 11, 5, 6, 7, 30, 300], "Sat Dec 05 2026 07:30:00 GMT-0500"],
+    [330, [2026, 11, 5, 6, 18, 0, -330], "Sat Dec 05 2026 18:00:00 GMT+0530"],
+    [-690, [2026, 11, 5, 6, 1, 0, 690], "Sat Dec 05 2026 01:00:00 GMT-1130"],
+    [840, [2026, 11, 6, 0, 2, 30, -840], "Sun Dec 06 2026 02:30:00 GMT+1400"],
+  ] as const) {
+    const D = localDate([[0, min]]);
+    const d = new D(at);
+    assert.deepEqual(fields(d), want, `${min}`);
+    assert.equal(d.toString(), str);
+    assert.equal(d.toTimeString(), str.slice(16));
+    assert.equal(d.toDateString(), str.slice(0, 15));
+    assert.equal(d.toISOString(), "2026-12-05T12:30:00.000Z", "UTC is UTC");
+    const two = (n: number) => String(n).padStart(2, "0");
+    assert.equal(new D(2026, 11, want[2], want[4], want[5]).getTime(), at, "local fields make the same time");
+    assert.equal(D.parse(`2026-12-${two(want[2])}T${two(want[4])}:${two(want[5])}`), at, "so does a local date and time");
+    assert.equal(D.parse("2026-12-05T12:30:00Z"), at, "a zone is kept");
+    assert.equal(D.parse("2026-12-05"), Date.UTC(2026, 11, 5), "an ISO date alone is UTC");
+    const e = new D(at);
+    e.setHours(0, 0, 0, 0);
+    assert.deepEqual([e.getHours(), e.getDate(), e.getTime() - (at - ((want[4] * 60 + want[5]) * 60_000))], [0, want[2], 0], "midnight, local");
+  }
+  // Berlin, 2027: +60 until 2027-03-28T01:00Z, then +120.
+  const D = localDate([[Date.UTC(2026, 0, 1), 60], [Date.UTC(2027, 2, 28, 1), 120]]);
+  assert.equal(new D(Date.UTC(2027, 2, 28, 0, 30)).getHours(), 1);
+  assert.equal(new D(Date.UTC(2027, 2, 28, 1, 30)).getHours(), 3, "an hour skipped");
+  assert.equal(new D(2027, 2, 28, 12).getTime(), Date.UTC(2027, 2, 28, 10), "local noon after the change");
+  assert.equal(new D(2027, 0, 1, 12).getTime(), Date.UTC(2027, 0, 1, 11), "and before it");
+  assert.equal(new D(Date.UTC(2025, 5, 1)).getTimezoneOffset(), -60, "before the table: its first offset");
+  assert.ok(new D() instanceof D && typeof D() === "string" && Math.abs(D.now() - Date.now()) < 1000);
+  assert.ok(Number.isNaN(new D(NaN).getHours()) && new D(NaN).toString() === "Invalid Date");
+});
+
+test("the global Date takes the offsets from init", () => {
+  assert.equal(new g.Date(0).getTimezoneOffset(), 0, "no utcOffsets in this test's init: UTC");
+  assert.equal(new g.Date(2026, 0, 1).getTime(), Date.UTC(2026, 0, 1));
 });

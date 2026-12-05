@@ -708,6 +708,12 @@
       }
     },
     {
+      "m": "steam.unregister",
+      "p": {
+        "handle": 1
+      }
+    },
+    {
       "m": "steam.store.get",
       "p": {
         "store": "appStore",
