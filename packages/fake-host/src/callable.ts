@@ -122,7 +122,7 @@ export function memberNever(store: string, path: string): string | undefined {
 
 /** One argument's rule (§7.2): its type and an `enum`, a range or an anchored `pattern` (a boolean has none). */
 export interface ArgRule {
-  type: "integer" | "number" | "string" | "boolean";
+  type: "integer" | "number" | "string" | "boolean" | "appid";
   enum?: unknown[];
   min?: number;
   max?: number;
@@ -131,7 +131,14 @@ export interface ArgRule {
 
 /** Does `v` keep to `rule`? */
 export function argAllowed(rule: ArgRule, v: unknown): boolean {
-  const typed = rule.type === "integer" ? Number.isInteger(v) : rule.type === "number" ? Number.isFinite(v) : typeof v === rule.type;
+  const typed =
+    rule.type === "appid"
+      ? Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 4294967295
+      : rule.type === "integer"
+        ? Number.isInteger(v)
+        : rule.type === "number"
+          ? Number.isFinite(v)
+          : typeof v === rule.type;
   return (
     typed &&
     (rule.enum === undefined || rule.enum.includes(v)) &&

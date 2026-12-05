@@ -1552,6 +1552,29 @@ fn a_setting_change_retries_the_plugins_refused_images() {
     assert!(!a.media.failed(&path));
 }
 
+/// §8.3: `route.open` shows a hidden overlay, also when the page is already on top.
+#[test]
+fn route_open_shows_a_hidden_overlay() {
+    let cfg = Config {
+        args: Args { mode: crate::args::Mode::Overlay, ..Args::default() },
+        paths: bathys_proto::Paths::under(&std::env::temp_dir()),
+        home_dir: None,
+        home_appid: None,
+    };
+    let mut a = App::new(cfg, None, None, None);
+    let mut list = plugins_json();
+    list[0]["contributes"]["routes"] = json!([{"id": "board", "title": "Board", "path": "/board"}]);
+    a.on_response(Pending::PluginsList, Ok(list));
+    let open =
+        bathys_proto::api::Push { ev: "route.open".into(), p: json!({"plugin": "io.example.demo", "id": "board"}) };
+    for _ in 0..2 {
+        (a.shown, a.sent) = (false, Vec::new());
+        a.on_push(open.clone());
+        assert!(matches!(a.screen(), Screen::Route(..)));
+        assert!(a.sent.iter().any(|(op, _)| op == "overlay.show"), "{:?}", a.sent);
+    }
+}
+
 /// `route.open` (§5.6, §8.3): Home draws the route page full screen under the host bar (the
 /// plugin's name and "Bathysphere plugin", no rail), opens its `route` surface, and B returns to
 /// where the user was; a route the plugin does not declare opens nothing; the plugin page's

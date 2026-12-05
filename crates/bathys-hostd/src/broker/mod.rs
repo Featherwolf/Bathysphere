@@ -427,7 +427,7 @@ impl CoreBroker {
         });
         // The activation is peeked before the rate limits and consumed after them: a call
         // refused for want of one does not count, and one refused by a rate limit keeps it.
-        // §5.6: only a `ui.navigate` path that opens something spends one (`closeSideMenus` peeks at it itself).
+        // §5.6: only a `ui.navigate` path that opens something spends one (`closeSideMenus` has its own, ui.rs).
         let window = caps::activation_window_ms(method)
             .filter(|_| method != "ui.navigate" || ui::navigation(call, &p).is_some());
         let no_activation = |window: u64| {

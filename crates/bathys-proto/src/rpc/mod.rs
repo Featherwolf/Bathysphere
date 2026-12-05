@@ -1010,7 +1010,7 @@ pub struct AppCtx {
 }
 
 /// `ctx` of a route (§5.2, Phase D): the focus ctx and `params`, the values the `ui.navigate` path that opened it gave
-/// the `:name` segments of the route's path (left out when there are none).
+/// the `:name` segments of the route's path (`{}` when there are none).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct RouteCtx {
@@ -1018,7 +1018,7 @@ pub struct RouteCtx {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
     pub appid: Option<AppId>,
     /// The path's parameters by name.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(default)]
     pub params: std::collections::BTreeMap<String, String>,
 }
 

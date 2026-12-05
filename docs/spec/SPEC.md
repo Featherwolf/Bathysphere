@@ -699,8 +699,10 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   injection twice within 10 minutes, hostd turns `layers.l3` off. A third time, it turns `layers.l2` off. Each
   trip also suspends `steam.call` and `steam.store.get` for one plugin: the one whose request of those methods
   was in flight when the injection was lost (the latest started, when several were), else the one that last
-  sent such a request to the shim during the lost injection. A call refused before it reached the shim is never
-  blamed; with no plugin to blame, none is suspended. The suspension persists (`state.json`
+  sent such a request to the shim during the lost injection; a registration a new injection gets again (§7.2)
+  counts as its plugin's request. A call refused before it reached the shim is never blamed; with no plugin to
+  blame, none is suspended. The suspension also ends the plugin's Steam registrations (§7.2), so no injection
+  registers them again. The suspension persists (`state.json`
   `shimCallsSuspended`) until the user re-enables them on its plugin page ("Re-enable Steam functions", which
   sends `plugin.enable` for the already enabled plugin); `plugins.list` shows it as `shimCallsSuspended`. hostd
   does not re-inject until a trusted client turns the layer back on, and it tells the user in Home.
@@ -1556,8 +1558,8 @@ Per method:
   `{back: true}` needs no activation: each open route page of the plugin closes as B closes it, a `route.close
   {plugin, id}` push to the connection showing it (§8.2), and with none open nothing happens. `{closeSideMenus:
   true}` closes Steam's side menus (§7.3) when the plugin was last used in Steam (its dialog target is shim-l3): it
-  needs a user activation of the plugin within 2 s, which it does not consume, so a `Navigate` can follow (else
-  `EPERM`), and pushes `sideMenus.close {}` to the shim; anywhere else it does nothing, and so does shim-l3 while its
+  needs a user activation of the plugin within 2 s (else `EPERM`) and uses it once, whether a call consumed it or
+  not, without consuming it, so a `Navigate` can come before or after it; it pushes `sideMenus.close {}` to the shim; anywhere else it does nothing, and so does shim-l3 while its
   route point is paused.
 - `backend.call` (Phase D): §5.5; `args` and `kwargs` exclude each other, and the params keep to the inline
   payload rule (`EQUOTA`).
@@ -1809,8 +1811,8 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
     `ui.navigate {back: true}`: the plugin's open route page closes as B closes it, in Steam (shim-l3 goes back from
     it), Home or the overlay; with none open it does nothing (16 corpus plugins call it, mostly from a back button on
     their pages, CSS Loader and Audio Loader among them). `Navigation.CloseSideMenus()` → `ui.navigate
-    {closeSideMenus: true}`: Steam's side menus close within 2 s of a user activation of the plugin, which stays for
-    a `Navigate` after it; without one, while the route point is paused, or where the plugin was last used on L1, it
+    {closeSideMenus: true}`: Steam's side menus close once per user activation of the plugin, within 2 s of it,
+    before or after a `Navigate` that uses it up; without one, while the route point is paused, or where the plugin was last used on L1, it
     does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). `Router` is
     `Navigation`, whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore`
     are undefined (no game running);
@@ -2307,12 +2309,16 @@ decided separately (§7.2).
   does, the 1 to 128 Decky plugins the entry unblocks (each `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, unique; RULES.md
   rule 12). A write's and a registration's `args` hold one rule for each argument: a write's for each of its most
   arguments in the contract, a registration's for each before its callback, the last; a read has none. A rule is
-  `{"type"}` (`integer`, `number`, `string` or `boolean`) with exactly one value rule, none for a boolean: `enum`
-  (1 to 64 unique values of the type), `min` and `max` (numbers of the type, `min` ≤ `max`) or `pattern` (a §3.2
-  `values` pattern, matched whole). bathys-proto refuses a list that breaks any of these, with the never-list.
+  `{"type"}` (`integer`, `number`, `string`, `boolean` or `appid`) with exactly one value rule, none for a boolean
+  or an `appid`: `enum` (1 to 64 unique values of the type), `min` and `max` (numbers of the type, `min` ≤ `max`)
+  or `pattern` (a §3.2 `values` pattern, matched whole). bathys-proto refuses a list that breaks any of these, with
+  the never-list. An `appid` is an integer from 1 to 4294967295 that hostd also looks up before the call reaches the
+  shim: an installed app or a non-Steam shortcut of this device, never Home or one of Bathysphere's own shortcuts
+  (§8.3; else `ENOENT`), as the typed per-app methods of §5.3 do.
 - The entries of host API 1.2.0, chosen from the corpus (§10.2) by how many plugins call them, are the reads
   `InstallFolder.GetInstallFolders` and `Settings.GetCurrentLanguage`, the write
-  `Apps.SetAppResolutionOverride(appid, "Default" | "Native" | "<w>x<h>")`, and the registrations
+  `Apps.SetAppResolutionOverride(appid, "Default" | "Native" | "<w>x<h>")` (3 or 4 digits a side), and the
+  registrations
   `Apps.RegisterForGameActionStart`, `Apps.RegisterForGameActionEnd`, `Downloads.RegisterForDownloadItems`,
   `GameSessions.RegisterForAppLifetimeNotifications`, `User.RegisterForPrepareForSystemSuspendProgress`,
   `User.RegisterForResumeSuspendedGamesProgress` and `User.RegisterForShutdownStart`, each with no argument but
@@ -2348,12 +2354,15 @@ decided separately (§7.2).
   `ENOTSUP`, and compat-ci reports the build.
 - Registrations (Phase D): `steam.call` of a `register` entry gives the calling run a new handle (an integer, never
   reused while hostd runs; at most 64 live per plugin, else `EQUOTA`) and pushes `shim.register {id, handle, method,
-  args}` (§7.1). The shim registers a method once per injection and arguments, shared with a host-internal
+  args}` (§7.1); when that request fails (a timeout, a lost reply), the handle ends and hostd pushes
+  `shim.unregister` in case the shim registered it. The shim registers a method once per injection and arguments, shared with a host-internal
   registration of it, and keeps every handle that shares it; Steam may call back inside the registering call. Each
   callback goes to hostd once as `shim.callback {handles, args}`, the arguments serialised as `steam.store.get`
   results (§5.3; at most 10 a second per registration, so a busy one costs Steam little; the rest wait in order, at
   most 32, the oldest dropped first, and go to the handles still there). hostd sends it, its keys checked against the
-  never-list again, as the invoke `steam.callback {method, handle, args}` to the run of each handle, at most 10 per
+  never-list again and dropped when they hold the app id of Home or of one of Bathysphere's own shortcuts, as a
+  number or a decimal string (a 64-bit game id by its upper half; §8.3), as the invoke `steam.callback {method,
+  handle, args}` to the run of each handle, at most 10 per
   second per plugin; the rest wait in order, at most 32 per plugin, the oldest dropped first, and a handle's go with
   it (`steam.unregister`, the end of its run). A callback reaches a run only while it is ready (§4: waiting ones
   never start or keep a sandbox). A callback can reach the plugin before the `steam.call` that registered
@@ -2726,7 +2735,8 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   `BATHYS_*` variable except `BATHYS_HOME` (tests).
 - Home is no app: hostd identifies Home's shortcut (the recorded appid, the `homeAppid` Home reports in
   `hello`, or a shortcut whose exe is Home's binary) and never reports it in `steam.apps.current`,
-  `steam.apps.list`, `steam.apps.running`, `app.started`/`app.stopped` or any ctx. Home has focus while
+  `steam.apps.list`, `steam.apps.running`, `app.started`/`app.stopped`, `steam.callback` (§7.2) or any ctx, and
+  refuses it as a plugin's app (`ENOENT`, §5.3, §7.2). Home has focus while
   gamescope's focused app is Home's appid; then the panel and Quick Access tab ctx is the game that ran before
   Home, if it still runs, else absent. Host screens and strings are English in v1.1.
 - **Overlay** (`--mode overlay`) has the same screens, is built, and has no default trigger (§8.4). It accepts

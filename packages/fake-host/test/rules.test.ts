@@ -372,20 +372,21 @@ describe("Steam", () => {
   test("steam.call of writes and registrations: steamWrites, a user action or an open surface, argument rules, handles, steam.callback", () =>
     withHost(
       probe(
-        { api: "^1.2", permissions: ["steam.shim", "steam.apps.read"], steamWrites: [{ method: "Apps.SetX" }, { method: "Apps.SetBg", background: true }] },
+        { api: "^1.2", permissions: ["steam.shim", "steam.apps.read"], steamWrites: [{ method: "Apps.SetX" }, { method: "Apps.SetApp" }, { method: "Apps.SetBg", background: true }] },
         {
           steam: {
             callable: {
               methods: {
                 "Apps.SetX": { permission: "steam.apps.read", kind: "write", args: [{ type: "integer", min: 1, max: 9 }] },
+                "Apps.SetApp": { permission: "steam.apps.read", kind: "write", args: [{ type: "appid" }] },
                 "Apps.SetBg": { permission: "steam.apps.read", kind: "write", args: [] },
                 "Apps.SetUndeclared": { permission: "steam.apps.read", kind: "write", args: [] },
                 "Apps.RegisterForX": { permission: "steam.apps.read", kind: "register", args: [] },
               },
               stores: {},
             },
-            contract: { "Apps.SetX": 1, "Apps.SetBg": 0, "Apps.SetUndeclared": 0, "Apps.RegisterForX": 1 },
-            calls: { "Apps.SetX": null, "Apps.SetBg": null },
+            contract: { "Apps.SetX": 1, "Apps.SetApp": 1, "Apps.SetBg": 0, "Apps.SetUndeclared": 0, "Apps.RegisterForX": 1 },
+            calls: { "Apps.SetX": null, "Apps.SetApp": null, "Apps.SetBg": null },
           },
         },
       ),
@@ -394,8 +395,9 @@ describe("Steam", () => {
         assert.equal(await code(h, "steam.call", { method: "Apps.SetBg" }), "ok", "a background write");
         assert.equal(await code(h, "steam.call", { method: "Apps.SetUndeclared" }), "EPERM", "not in steamWrites");
         await h.render("panel", "main");
-        const [ok, bad] = await asUser(h, [{ m: "steam.call", p: { method: "Apps.SetX", args: [3] } }, { m: "steam.call", p: { method: "Apps.SetX", args: [10] } }]);
-        assert.deepEqual([ok!.ok, bad!.code], [true, "EINVAL"]);
+        const set = (method: string, args: unknown[]) => ({ m: "steam.call", p: { method, args } });
+        const r = await asUser(h, [set("Apps.SetX", [3]), set("Apps.SetX", [10]), set("Apps.SetApp", [620]), set("Apps.SetApp", [0]), set("Apps.SetApp", ["620"])]);
+        assert.deepEqual([r[0]!.ok, r[1]!.code, r[2]!.ok, r[3]!.code, r[4]!.code], [true, "EINVAL", true, "EINVAL", "EINVAL"]);
         assert.deepEqual(await call(h, "steam.call", { method: "Apps.RegisterForX" }), { ok: true, v: { handle: 1 } });
         assert.equal(await code(h, "steam.call", { method: "Apps.RegisterForX", args: [1] }), "EINVAL", "the callback is the shim's");
         assert.equal(await h.steamCallback("Apps.RegisterForX", { a: 1 }), 1);

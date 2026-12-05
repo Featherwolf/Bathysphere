@@ -12,7 +12,9 @@
 //!   so calls a dead run left behind never block the next run. A guard of an ended run releases
 //!   into its own detached counter.
 //! - One activation slot per plugin: a user action that counts for some gated method replaces
-//!   the previous one; a gated method consumes it (one activation allows one such call).
+//!   the previous one; a gated method consumes it (one activation allows one such call). Apart
+//!   from it, each activation that counts for `ui.navigate` may close Steam's side menus once
+//!   ([`Limiter::take_side_menus`]), consumed by another call or not.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -99,6 +101,8 @@ struct PluginLimits {
     windows: HashMap<(usize, String), VecDeque<Instant>>,
     runs: HashMap<RunId, Counts>,
     activation: Option<(UserActivation, Duration)>,
+    /// When the latest activation that counts for `ui.navigate` was recorded, until a `closeSideMenus` uses it.
+    side_menus: Option<Duration>,
     clock: DialogClock,
     last_modal: Option<String>,
 }
@@ -110,6 +114,7 @@ impl PluginLimits {
             windows: HashMap::new(),
             runs: HashMap::new(),
             activation: None,
+            side_menus: None,
             clock: DialogClock::new(now),
             last_modal: None,
         }
@@ -238,6 +243,7 @@ impl Limiter {
         }
         self.with(plugin, |l, now| {
             let at = l.clock.effective(now);
+            l.side_menus = a.as_caps().counts_for("ui.navigate").then_some(at);
             l.activation = Some((a, at));
         });
     }
@@ -258,6 +264,15 @@ impl Limiter {
     /// it (§5.3 check order: peeked before the rate limits, consumed after them)?
     pub fn has_activation(&self, plugin: &PluginId, method: &str, window_ms: u64) -> bool {
         self.with(plugin, |l, now| l.fresh_activation(now, method, window_ms))
+    }
+
+    /// `ui.navigate {closeSideMenus}` (§5.3): use the latest activation that counts for `ui.navigate` and is at most
+    /// `window_ms` old (dialog time excluded), whether a call consumed it or not, once.
+    pub fn take_side_menus(&self, plugin: &PluginId, window_ms: u64) -> bool {
+        self.with(plugin, |l, now| {
+            let t = l.clock.effective(now);
+            l.side_menus.take_if(|at| t.saturating_sub(*at) <= Duration::from_millis(window_ms)).is_some()
+        })
     }
 
     /// Drop the plugin's pending activation (a `link.open` press spends itself on its sheet).

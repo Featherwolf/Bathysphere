@@ -4,7 +4,8 @@
 //! and at most 10 a second each (the rest in order later), `steam.unregister`, the end of a sandbox ending its
 //! registrations, a consent from before 1.2.0 covering neither registrations nor writes, and a write only as
 //! `steamWrites` allow: after a press or from an open surface, in the background when declared, with its arguments'
-//! rules. Needs `cargo build -p bathys-runtime`.
+//! rules and to an app of the fake Steam that is not Home. A callback that names Home is not delivered, and a
+//! registration whose request failed is undone in the shim. Needs `cargo build -p bathys-runtime`.
 
 mod harness;
 
@@ -12,13 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bathys_hostd::steam::shim::{FakeShimLink, ShimRequest};
-use bathys_hostd::types::{ClientKind, PluginId};
+use bathys_hostd::types::{rpc_err, AppId, ClientKind, ErrorCode, PluginId};
 use bathys_proto::shim::ShimCallback;
 use harness::{manifest, Harness, HarnessBuilder};
 use serde_json::{json, Value};
 
 /// A plugin that registers for app lifetime notifications on `register`, logs each callback, unregisters on
-/// `unregister`, and makes the writes of `writes`: each as a command, and the first also from its panel's button.
+/// `unregister`, and makes the write: as the commands `write` and `home` (to Home's app id), and from its panel's button.
 const MAIN: &str = r#"
 const b = globalThis.__bathys;
 let handle;
@@ -32,17 +33,18 @@ const write = (args) => step("write", "steam.call", { method: "Apps.SetAppResolu
 b.onInvoke(async (m, p) => {
   if (m === "steam.callback") { b.log("info", "CALLBACK " + JSON.stringify(p)); return {}; }
   if (m === "render") return { type: "panel", children: [{ type: "button", label: "Go", onClick: "h:1" }] };
-  if (m === "ui.event") { await write([570, "1280x800"]); return {}; }
+  if (m === "ui.event") { await write([620, "1280x800"]); return {}; }
   if (m !== "command") return {};
   if (p.id === "register") handle = (await step("register", "steam.call", { method: "GameSessions.RegisterForAppLifetimeNotifications" })).ok?.handle;
   if (p.id === "unregister") await step("unregister", "steam.unregister", { handle });
-  if (p.id === "write") await write([570, "Native"]);
+  if (p.id === "write") await write([620, "Native"]);
+  if (p.id === "home") await write([70, "Native"]);
   return {};
 });
 "#;
 
 fn plugin(h: &Harness, id: &str, extra: Value) -> std::path::PathBuf {
-    let commands = ["register", "unregister", "write"].map(|c| json!({"id": c, "title": c}));
+    let commands = ["register", "unregister", "write", "home"].map(|c| json!({"id": c, "title": c}));
     let mut m = manifest(
         id,
         json!({"api": "^1.2", "permissions": ["steam.shim", "steam.apps.read"],
@@ -91,7 +93,12 @@ fn unregistered(link: &FakeShimLink) -> Vec<u64> {
 }
 
 async fn host(link: Arc<FakeShimLink>) -> Harness {
-    HarnessBuilder::new().native_runtime().configure(move |c| c.steam.link_override = Some(link)).start().await
+    HarnessBuilder::new()
+        .native_runtime()
+        .fake_steam()
+        .configure(move |c| c.steam.link_override = Some(link))
+        .start()
+        .await
 }
 
 #[tokio::test]
@@ -123,6 +130,10 @@ async fn callbacks_reach_the_plugins_that_registered_within_their_rate_until_the
                       "args": [{"unAppID": 570, "nInstanceID": 1, "bRunning": true}]});
     assert_eq!(serde_json::from_str::<Value>(&got[0]).unwrap(), want, "never-list keys are left out");
     assert_eq!(lines(&h, &b, "CALLBACK ", 1).await.len(), 1);
+    // One that names Home is not (§8.3), as an app id or a game id's string.
+    steam.note_home_appid(AppId(3_000_000_001));
+    steam.steam_callback(ShimCallback { handles: vec![hb], args: vec![json!({"unAppID": 3_000_000_001u32})] }).await;
+    steam.steam_callback(ShimCallback { handles: vec![hb], args: vec![json!(1), json!("12884901892328521728")] }).await;
 
     // At most 10 a second per plugin; the rest wait, in order.
     tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -144,7 +155,7 @@ async fn callbacks_reach_the_plugins_that_registered_within_their_rate_until_the
     assert_eq!(unregistered(&link), [ha]);
     tokio::time::sleep(Duration::from_millis(1100)).await;
     steam.steam_callback(ShimCallback { handles: vec![ha, hb], args: vec![json!("late")] }).await;
-    assert_eq!(lines(&h, &b, "CALLBACK ", 2).await.len(), 2);
+    assert_eq!(lines(&h, &b, "CALLBACK ", 2).await.len(), 2, "the callbacks that name Home never came");
     assert_eq!(lines(&h, &a, "CALLBACK ", 17).await.len(), 16, "nothing after unregister");
     assert!(lines(&h, &quiet, "CALLBACK ", 1).await.is_empty(), "only to the plugins that registered");
 
@@ -183,7 +194,7 @@ async fn writes_run_only_as_steam_writes_allow_and_a_consent_before_1_2_covers_n
         calls,
         [ShimRequest::Call {
             method: "Apps.SetAppResolutionOverride".into(),
-            args: vec![json!(570), json!("1280x800")]
+            args: vec![json!(620), json!("1280x800")]
         }]
     );
     // A write declared for the background runs without either.
@@ -191,11 +202,38 @@ async fn writes_run_only_as_steam_writes_allow_and_a_consent_before_1_2_covers_n
     let bg = h.install_dir(&plugin(&h, "io.example.write.bg", background)).await;
     run(&mut home, &bg, "write").await;
     assert_eq!(lines(&h, &bg, "STEP write ", 1).await, [r#"{"ok":null}"#]);
+    // Its app id names an app of this device, never Home (§7.2, §8.3).
+    h.ctx().svc().steam.note_home_appid(AppId(70));
+    run(&mut home, &bg, "home").await;
+    assert_eq!(lines(&h, &bg, "STEP write ", 2).await[1], r#"{"err":"ENOENT"}"#);
+    assert_eq!(link.requests().into_iter().filter(|r| matches!(r, ShimRequest::Call { .. })).count(), 2);
 
     // A consent given before 1.2.0 covers no registration and no write.
     h.ctx().state().update(|d| Ok(d.file.consented_api.remove(&p))).unwrap();
     run(&mut home, &p, "register").await;
     assert_eq!(lines(&h, &p, "STEP register ", 1).await, [r#"{"err":"EPERM"}"#]);
     assert!(registered(&link).is_empty());
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_registration_whose_request_failed_is_undone_in_the_shim() {
+    let link = FakeShimLink::connected();
+    link.respond(|r| match r {
+        ShimRequest::Register { .. } => Err(rpc_err(ErrorCode::Etimedout, "the shim answered late")),
+        _ => Ok(Value::Null),
+    });
+    let h = host(link.clone()).await;
+    let p = h.install_dir(&plugin(&h, "io.example.reg.late", json!({}))).await;
+    let mut home = h.connect(ClientKind::Home).await;
+    run(&mut home, &p, "register").await;
+    assert_eq!(lines(&h, &p, "STEP register ", 1).await, [r#"{"err":"ETIMEDOUT"}"#]);
+    for _ in 0..100 {
+        if !unregistered(&link).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(unregistered(&link), registered(&link), "the shim may have registered it before the reply was lost");
     h.shutdown().await;
 }

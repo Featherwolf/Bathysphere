@@ -144,18 +144,19 @@ fn navigate_back(sh: &Shared, plugin: &PluginId) {
 }
 
 /// `ui.navigate {closeSideMenus: true}` (§5.6, §7.3): where the plugin was last used in Steam, shim-l3 closes
-/// Steam's side menus (a `sideMenus.close` push) after a user action of the plugin in the last 2 s, which this does
-/// not use up (`EPERM` without one); anywhere else nothing happens.
+/// Steam's side menus (a `sideMenus.close` push) once per user action of the plugin in the last 2 s, whether a
+/// `Navigate` used it up or not ([`super::limits::Limiter::take_side_menus`]; `EPERM` without one); anywhere else
+/// nothing happens.
 fn close_side_menus(sh: &Shared, plugin: &PluginId) -> RpcResult<()> {
     let Some(conn) = sh.ctx.svc().supervisor.dialog_target(plugin, DialogTarget::AnyRenderer) else { return Ok(()) };
     if sh.ctx.clients().info(conn).and_then(|c| c.renderer()) != Some(Renderer::ShimL3) {
         return Ok(());
     }
     let window = bathys_proto::caps::activation_window_ms(methods::UiNavigate::NAME).unwrap_or_default();
-    if !sh.limits.has_activation(plugin, methods::UiNavigate::NAME, window) {
+    if !sh.limits.take_side_menus(plugin, window) {
         return Err(rpc_err(
             ErrorCode::Eperm,
-            "closing Steam's side menus needs a user action of the plugin in the last 2 s",
+            "closing Steam's side menus needs a user action of the plugin in the last 2 s, once each",
         ));
     }
     sh.ctx.clients().send(conn, &Push::new(bathys_proto::shim::push_names::SIDE_MENUS_CLOSE, &b::Empty {}));
@@ -663,8 +664,9 @@ mod tests {
     }
 
     /// §5.6: `back` closes each open page of the plugin where it is shown (`route.close`), without a press, and does
-    /// nothing when none is open; `closeSideMenus` reaches shim-l3 only where the plugin was last used in Steam,
-    /// after a press of the last 2 s that it leaves for a `Navigate` (`EPERM` without one), and does nothing on L1.
+    /// nothing when none is open; `closeSideMenus` reaches shim-l3 only where the plugin was last used in Steam, once
+    /// per press of the last 2 s, which it leaves for a `Navigate` and may follow one that used it up (`EPERM`
+    /// without one), and does nothing on L1.
     #[tokio::test(start_paused = true)]
     async fn navigate_back_and_close_side_menus() {
         let env = Env::started().await;
@@ -677,17 +679,24 @@ mod tests {
         let close = ("route.close".to_owned(), json!({"plugin": c.plugin.id, "id": "board"}));
         assert_eq!((home.pushes(), shim.pushes()), (vec![close.clone()], vec![close]));
         let menus = json!({"closeSideMenus": true});
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
         env.sup.set_target(Some(home.conn));
-        env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        press();
         assert_eq!(nav(menus.clone()).await.unwrap(), json!({}), "on L1 it does nothing");
         env.sup.set_target(Some(shim.conn));
         nav(menus.clone()).await.unwrap();
+        assert!(env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.navigate", 2000), "kept for a Navigate");
+        assert_eq!(nav(menus.clone()).await.unwrap_err().code, ErrorCode::Eperm, "once per press");
+        // A Navigate to a Steam page uses the press up, and a CloseSideMenus after it still closes the menus.
+        press();
+        nav(json!({"path": "/library/home"})).await.unwrap();
         nav(menus.clone()).await.unwrap();
+        assert_eq!(env.urls.opened().len(), 1);
         assert_eq!(
             shim.pushes()[1..],
             [("sideMenus.close".to_owned(), json!({})), ("sideMenus.close".to_owned(), json!({}))]
         );
-        assert!(env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.navigate", 2000), "kept for a Navigate");
+        press();
         tokio::time::advance(Duration::from_millis(2100)).await;
         assert_eq!(nav(menus).await.unwrap_err().code, ErrorCode::Eperm);
         assert_eq!(shim.pushes().len(), 3);

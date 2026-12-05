@@ -174,7 +174,7 @@ impl FakeShimLink {
         Arc::new(l)
     }
 
-    /// Answer `steam.call` / `steam.store.get` with `f`.
+    /// Answer `steam.call`, `steam.store.get` and `shim.register` with `f` (without one, a registration succeeds).
     pub fn respond(&self, f: impl Fn(&ShimRequest) -> RpcResult<Value> + Send + Sync + 'static) {
         *lock(&self.responder) = Some(Box::new(f));
     }
@@ -212,10 +212,11 @@ impl ShimLink for FakeShimLink {
                 }
                 Ok(Value::Object(Default::default()))
             }
-            ShimRequest::Register { .. } | ShimRequest::Unregister { .. } => Ok(Value::Object(Default::default())),
-            other => match &*lock(&self.responder) {
-                Some(f) => f(other),
-                None => Err(rpc_err(ErrorCode::Etimedout, "the fake shim does not answer")),
+            ShimRequest::Unregister { .. } => Ok(Value::Object(Default::default())),
+            other => match (&*lock(&self.responder), other) {
+                (Some(f), _) => f(other),
+                (None, ShimRequest::Register { .. }) => Ok(Value::Object(Default::default())),
+                (None, _) => Err(rpc_err(ErrorCode::Etimedout, "the fake shim does not answer")),
             },
         }
     }

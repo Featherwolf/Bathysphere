@@ -669,7 +669,7 @@ def catalog_schema():
 def allowlist_schemas():
     c = T["callable"]
     # Phase D (§7.2): `kind`, the `plugins` it unblocks, and a write's or registration's `args` rules.
-    arg = obj({"type": enum("integer", "number", "string", "boolean"), "enum": arr({"type": ["integer", "number", "string", "boolean"]}, 1, 64),
+    arg = obj({"type": enum("integer", "number", "string", "boolean", "appid"), "enum": arr({"type": ["integer", "number", "string", "boolean"]}, 1, 64),
                "min": {"type": "number"}, "max": {"type": "number"}, "pattern": {"type": "string", "maxLength": 256, "allOf": [{"pattern": r"^\^"}, {"pattern": r"\$$"}]}}, ["type"])
     entry = obj({"reason": text(1, 500), "since": {"type": "string", "pattern": r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4}))?$"},
                  "permission": enum(*[p for p in PERMISSIONS if p != "steam.shim"]), "kind": enum("read", "write", "register"),

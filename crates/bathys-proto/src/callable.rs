@@ -367,6 +367,9 @@ pub enum ArgType {
     String,
     /// `true` or `false` (needs no value rule).
     Boolean,
+    /// A Steam app id, an integer from 1 to 4294967295 (needs no value rule); hostd also checks that it names an app
+    /// of this device that is neither Home nor one of Bathysphere's own shortcuts (§7.2, §8.3).
+    Appid,
 }
 
 /// One argument's rule: its type and one value rule, an `enum`, a range (`min` and `max`) or an
@@ -398,6 +401,7 @@ impl ArgType {
             ArgType::Number => v.is_number(),
             ArgType::String => v.is_string(),
             ArgType::Boolean => v.is_boolean(),
+            ArgType::Appid => v.as_u64().is_some_and(|n| (1..=u64::from(u32::MAX)).contains(&n)),
         }
     }
 }
@@ -408,8 +412,8 @@ impl ArgRule {
         let numeric = matches!(self.ty, ArgType::Integer | ArgType::Number);
         let range = self.min.is_some() || self.max.is_some();
         let rules = [self.one_of.is_some(), range, self.pattern.is_some()].iter().filter(|r| **r).count();
-        if rules != usize::from(self.ty != ArgType::Boolean) {
-            return Some("needs exactly one value rule (`enum`, `min` and `max`, or `pattern`), and a boolean none".into());
+        if rules != usize::from(!matches!(self.ty, ArgType::Boolean | ArgType::Appid)) {
+            return Some("needs exactly one value rule (`enum`, `min` and `max`, or `pattern`), and a boolean or appid none".into());
         }
         if let Some(e) = &self.one_of {
             let unique = e.iter().enumerate().all(|(i, v)| !e[..i].contains(v));
@@ -820,7 +824,7 @@ mod tests {
                 "System.GetSystemInfo": read("device panels", "system.info"),
                 "Apps.SetAppResolutionOverride": {"reason": "Change a game's resolution", "since": "1.2", "permission": "steam.apps.read",
                     "kind": "write", "plugins": ["moondeck"],
-                    "args": [{"type": "integer", "min": 1, "max": 4294967295u64}, {"type": "string", "pattern": "^(Default|Native|[0-9]{3,4}x[0-9]{3,4})$"}]},
+                    "args": [{"type": "appid"}, {"type": "string", "pattern": "^(Default|Native|[0-9]{3,4}x[0-9]{3,4})$"}]},
                 "GameSessions.RegisterForAppLifetimeNotifications": {"reason": "games starting and stopping", "since": "1.2",
                     "permission": "steam.apps.read", "kind": "register", "plugins": ["PowerTools"], "args": []}
             },
@@ -1032,7 +1036,8 @@ mod tests {
             {"type": "string", "enum": [1]},
             {"type": "integer", "pattern": "^1$"},
             {"type": "boolean", "enum": [true]},
-            {"type": "number", "enum": [1], "min": 0, "max": 2}
+            {"type": "number", "enum": [1], "min": 0, "max": 2},
+            {"type": "appid", "enum": [570]}
         ]));
         bad["methods"]["Apps.CancelGameAction"] =
             args(json!([{"type": "boolean"}, {"type": "number", "min": -1.5, "max": 2}, {"type": "string", "enum": ["a", "b"]}]));
@@ -1076,7 +1081,7 @@ mod tests {
             .filter(|i| i.at == "methods.Apps.SetThirdPartyControllerConfiguration")
             .map(|i| i.message.split(':').next().unwrap())
             .collect();
-        assert_eq!(rules, (0..11).map(|i| format!("args[{i}]")).collect::<Vec<_>>(), "every bad rule is named");
+        assert_eq!(rules, (0..12).map(|i| format!("args[{i}]")).collect::<Vec<_>>(), "every bad rule is named");
         assert_eq!(at("methods.Apps.CancelGameAction"), 0, "good rules pass: {issues:?}");
         assert_eq!(at("methods.Apps.GetFriendAchievementsForApp"), 1);
         assert_eq!(at("methods.System.GetSystemInfo"), 1);

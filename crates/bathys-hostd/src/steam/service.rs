@@ -27,7 +27,7 @@ use bathys_proto::api::{
     DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, MenuRunParams, PointHealth, RestartTracker,
     SteamHealth, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
 };
-use bathys_proto::callable::{scrub_result, Kind, L2Contract};
+use bathys_proto::callable::{scrub_result, ArgType, Kind, L2Contract};
 use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::{self as b, limits, methods, CurrentApp, GamefilesRoot};
 use bathys_proto::rpc::{HostEvent, SteamCallbackParams};
@@ -159,6 +159,19 @@ fn load_media_groups(paths: &bathys_proto::paths::Paths) -> MediaGroups {
             MediaGroups::builtin()
         }
         None => MediaGroups::builtin(),
+    }
+}
+
+/// Does `v` hold one of `home`'s app ids anywhere, as a number or a decimal string (a 64-bit game id by its upper
+/// half)? Steam's callbacks then tell of Home (§8.3).
+fn names_home(v: &Value, home: &HomeIds) -> bool {
+    let id = |n: u64| home.is_home(u32::try_from(n).unwrap_or((n >> 32) as u32));
+    match v {
+        Value::Number(n) => n.as_u64().is_some_and(id),
+        Value::String(s) => s.parse().is_ok_and(id),
+        Value::Array(a) => a.iter().any(|v| names_home(v, home)),
+        Value::Object(o) => o.values().any(|v| names_home(v, home)),
+        _ => false,
     }
 }
 
@@ -753,6 +766,13 @@ impl Svc {
             tracing::error!(code = e.code.as_str(), "crash breaker could not turn the layer off");
         }
         if let Some(p) = plugin {
+            // §4: its Steam registrations end with its calls, so no new injection registers them again.
+            let gone: Vec<u64> = {
+                let mut st = lock(&self.st);
+                let mine: Vec<u64> = st.regs.all().into_iter().filter(|(_, r)| r.plugin == p).map(|(h, _)| h).collect();
+                mine.into_iter().filter(|h| st.regs.remove(&p, *h)).collect()
+            };
+            self.unregister_in_shim(gone);
             let r = self.ctx.state().update(|d| {
                 d.file.shim_calls_suspended.insert(p.clone());
                 Ok(())
@@ -1064,7 +1084,15 @@ impl Svc {
             };
             let consented = self.ctx.state().read(|d| d.file.consented_api.contains_key(&plugin.id));
             let s = callable::Standing { suspended, consented, user_action: &user_action };
-            match callable::check(&self.cfg.callable, contract.as_deref(), plugin, s, &cp)?.kind {
+            let entry = callable::check(&self.cfg.callable, contract.as_deref(), plugin, s, &cp)?;
+            // §7.2: an `appid` argument names an app of this device, never Home or Bathysphere's own shortcuts (§8.3).
+            for (rule, v) in entry.args.iter().flatten().zip(cp.args.iter().flatten()) {
+                if rule.ty == ArgType::Appid {
+                    let appid = AppId(v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or_default());
+                    apps::lookup(&self.steam, appid, &self.home()).await?;
+                }
+            }
+            match entry.kind {
                 Kind::Register => self.register(call, &link, cp, t).await,
                 _ => callable::steam_call(&link, cp, t).await,
             }
@@ -1101,6 +1129,7 @@ impl Svc {
             Ok(_) => Ok(json!({ "handle": handle })),
             Err(e) => {
                 lock(&self.st).regs.remove(&call.plugin.id, handle);
+                self.unregister_in_shim(vec![handle]);
                 Err(e)
             }
         }
@@ -1116,13 +1145,18 @@ impl Svc {
         });
     }
 
-    /// Queue a `shim.callback` for each registration it names (§7.2), and deliver what is due.
+    /// Queue a `shim.callback` for each registration it names (§7.2), unless it names Home (§8.3), and deliver what is
+    /// due.
     async fn callback(&self, cb: bathys_proto::shim::ShimCallback) {
         let mut args = Value::Array(cb.args);
         if scrub_result(&mut args).is_err() {
             return;
         }
         let Value::Array(args) = args else { return };
+        let home = self.home();
+        if args.iter().any(|v| names_home(v, &home)) {
+            return;
+        }
         lock(&self.st).regs.push(&cb.handles, &args);
         self.deliver();
     }
@@ -1375,7 +1409,8 @@ impl LinkEvents for Svc {
             tokio::spawn(async move {
                 for (handle, r) in regs {
                     let req = ShimRequest::Register { handle, method: r.method, args: r.args };
-                    let _ = me.link.request(req, me.cfg.timing.internal_timeout).await;
+                    let _ =
+                        BlameLink { svc: &me, plugin: &r.plugin }.request(req, me.cfg.timing.internal_timeout).await;
                 }
             });
         }
