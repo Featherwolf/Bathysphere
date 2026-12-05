@@ -429,4 +429,5 @@ runtime.wasm and media.wasm keep their name sections (`strip = "debuginfo"` in t
 profile, which release-wasm inherits), so wasmtime's trap backtraces still name their functions.
 zig already strips bathys-overlay.
 
-With the Python, the binary tarball is 43.5 MB, 117 MB unpacked (a build on 2026-12-05).
+With the Python and the root helper, the binary tarball is 44.9 MB, 118 MB unpacked (a build on
+2026-12-05).
