@@ -60,10 +60,11 @@ the folder.
 
 ## Setting up a machine
 
-Development happens on the owner's PC, in WSL2 with Ubuntu 24.04: the sandbox needs Linux, with
-bubblewrap, Landlock and user namespaces. `tools/dev-setup.sh` installs what CI installs and
-clones the repository to `~/Bathysphere` and the Decky sources to `~/decky-legal`. Run it again
-any time:
+Development happens in cloud sessions on Ubuntu 24.04, like CI; the owner's PC works too, in WSL2
+with Ubuntu 24.04. The sandbox needs Linux, with bubblewrap, Landlock and user namespaces.
+`tools/dev-setup.sh` installs what CI installs, uses the checkout it runs in (or clones the
+repository to `~/Bathysphere`) and fetches the Decky sources to `~/decky-legal`. Run it again any
+time:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Featherwolf/Bathysphere/main/tools/dev-setup.sh | bash

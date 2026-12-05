@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Sets up Ubuntu 24.04, on WSL2 or not, for Bathysphere development the way CI does
-# (.github/workflows/ci.yml). It clones the repository to ~/Bathysphere, and the Decky sources the
-# clean-room check compares against to ~/decky-legal. Run it again any time: it skips what is done.
+# (.github/workflows/ci.yml). It uses the checkout it runs in, else clones the repository to
+# ~/Bathysphere, and fetches the Decky sources the clean-room check compares against to
+# ~/decky-legal. Run it again any time: it skips what is done.
 #   curl -fsSL https://raw.githubusercontent.com/Featherwolf/Bathysphere/main/tools/dev-setup.sh | bash
 set -euo pipefail
-repo=~/Bathysphere legal=~/decky-legal
+repo=$(git rev-parse --show-toplevel 2>/dev/null || true) legal=~/decky-legal
+[ -f "$repo/tools/dev-setup.sh" ] || repo=~/Bathysphere
 sudo apt-get update -q
 sudo apt-get install -y -q --no-install-recommends ca-certificates curl git gh build-essential python3-pip \
   pkg-config libudev-dev clang llvm lld wasi-libc libclang-rt-18-dev-wasm32 musl-tools \
