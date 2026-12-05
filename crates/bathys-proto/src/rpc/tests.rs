@@ -235,7 +235,13 @@ fn typed_invokes() {
     ok("render", json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {}}));
     ok("render", json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {"appid": 570}}));
     ok("render", json!({"surface": "route", "id": "big", "inst": 3, "ctx": {"appid": 570}}));
+    // A route's ctx also carries the parameters of the path that opened it (Phase D).
+    let route = json!({"surface": "route", "id": "game", "inst": 5, "ctx": {"params": {"appid": "570"}}});
+    assert_eq!(ok("render", route.clone()).params(), route);
     for bad in [
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": {"appid": 570}}}),
+        json!({"surface": "route", "id": "big", "inst": 1, "ctx": {"params": null}}),
+        json!({"surface": "panel", "id": "main", "inst": 1, "ctx": {"params": {"appid": "570"}}}),
         json!({"surface": "modal", "id": "m:1", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "ctx": {}}),
         json!({"surface": "panel", "id": "main", "inst": 1, "ctx": app}),

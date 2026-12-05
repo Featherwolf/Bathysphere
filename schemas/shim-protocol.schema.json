@@ -202,7 +202,8 @@
                       "gamePage",
                       "quickAccessTab",
                       "contextMenu",
-                      "media"
+                      "media",
+                      "route"
                     ]
                   },
                   "ok": {
@@ -420,7 +421,8 @@
             "dialog.open",
             "dialog.closed",
             "modal.open",
-            "modal.closed"
+            "modal.closed",
+            "route.open"
           ]
         },
         "p": {
@@ -577,7 +579,8 @@
                           "enum": [
                             "gamePage",
                             "quickAccessTab",
-                            "contextMenu"
+                            "contextMenu",
+                            "route"
                           ]
                         },
                         "id": {

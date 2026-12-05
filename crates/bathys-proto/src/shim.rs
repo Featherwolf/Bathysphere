@@ -185,9 +185,11 @@ pub mod push_names {
     pub const MODAL_OPEN: &str = "modal.open";
     /// `modal.closed` (§8.2 shape)
     pub const MODAL_CLOSED: &str = "modal.closed";
+    /// `route.open {plugin, id}` (§8.2 shape, Phase D)
+    pub const ROUTE_OPEN: &str = "route.open";
     /// All host pushes in §7.1 order.
     pub const ALL: &[&str] =
-        &[SHIM_CALL, SHIM_STORE, SHIM_INTERNAL, SURFACE_TREE, L3_MOUNTS, DIALOG_OPEN, DIALOG_CLOSED, MODAL_OPEN, MODAL_CLOSED];
+        &[SHIM_CALL, SHIM_STORE, SHIM_INTERNAL, SURFACE_TREE, L3_MOUNTS, DIALOG_OPEN, DIALOG_CLOSED, MODAL_OPEN, MODAL_CLOSED, ROUTE_OPEN];
 }
 
 /// Shim events (`shim.event.name`): the first three become host events (§5.2), the rest are
@@ -533,6 +535,8 @@ pub enum MountPoint {
     QuickAccessTab,
     /// A library context-menu entry.
     ContextMenu,
+    /// A full page in Steam's main window (Phase D, `contributes.routes`).
+    Route,
 }
 
 /// One entry of an `l3.mounts` push.

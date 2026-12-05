@@ -1423,6 +1423,10 @@ impl SteamService for SteamSvc {
         self.inner.recompute_home();
     }
 
+    fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
+        self.inner.mounted(plugin, MountPoint::Route, id)
+    }
+
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {
         if !url.starts_with("steam://") || !url.bytes().all(|b| (0x21..0x7f).contains(&b)) {
             return Err(rpc_err(ErrorCode::Einval, "only steam:// URLs of printable ASCII go to Steam"));

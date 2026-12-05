@@ -262,6 +262,21 @@ pub trait Supervisor: Component {
     /// there is none (the caller answers `EINVAL`, or `EBUSY` for hardware confirms).
     fn dialog_target(&self, plugin: &PluginId, which: DialogTarget) -> Option<ConnId>;
 
+    /// Where the plugin's route `id` opens for `ui.navigate` (§5.6): the renderer it was last used on
+    /// ([`Supervisor::dialog_target`]); from Steam, Steam itself while the route is mounted there, else every Home
+    /// connection. Errors: `EINVAL` (no renderer shows the plugin), `EBUSY` (Steam cannot show the page and Home is
+    /// not open).
+    fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
+        let _ = (plugin, id);
+        Err(crate::types::rpc_err(crate::types::ErrorCode::Einval, "no renderer shows the plugin"))
+    }
+
+    /// `ui.navigate` opened the plugin's route `id` with `params`: they become the ctx `params` of its instance, which
+    /// renders again when they change (§5.2).
+    fn set_route_params(&self, plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
+        let _ = (plugin, id, params);
+    }
+
     /// `ui.refresh`: the instance must be open (`EINVAL`); render again and push. The 4/s per
     /// instance limit is the broker's (`ERATE`).
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()>;

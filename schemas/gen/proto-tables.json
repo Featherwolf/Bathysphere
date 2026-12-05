@@ -2705,7 +2705,8 @@
     "modal.closed",
     "doctor.progress",
     "hardware.changed",
-    "consent.resolved"
+    "consent.resolved",
+    "route.open"
   ],
   "richtext": {
     "bbcodeTags": [
@@ -2846,7 +2847,8 @@
       "dialog.open",
       "dialog.closed",
       "modal.open",
-      "modal.closed"
+      "modal.closed",
+      "route.open"
     ]
   },
   "store": {

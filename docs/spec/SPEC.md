@@ -1763,11 +1763,41 @@ members) throw `ENOTSUP`.
   - `toaster.toast` → `toasts.show`; `fetchNoCors` → `net.fetch`; `Navigation.NavigateToExternalWeb` →
     `ui.openUrl`; `Navigation.Navigate(path)` → the broker method `ui.navigate {path} -> {}` (no permission): a
     declared route's path opens that route (§7.3), even where a Steam page has the same path; else a Steam page on
-    the reviewed list (a game's page, its store page, the library, the store, the settings pages) opens at L0
-    (`steam://nav/…`) without more consent; either needs a user activation of the plugin within 2 s, which it
+    the reviewed list below (a game's page, its store page, the library, the store, the settings pages) opens at L0
+    through its `steam://` URL without more consent; either needs a user activation of the plugin within 2 s, which it
     consumes (§5.3; else `EPERM`); any other path does nothing and needs none. `Router` is `Navigation`,
     whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore` are undefined
     (no game running);
+  - a path matches a route's `path`, or a pattern of the list below, when it has as many `/`-separated segments, each
+    equal to the pattern's, or any non-empty value for a `:name` segment (bathys-proto's `navigate`). A route opens
+    with those values as its ctx `params` (§5.2), which `useParams()` returns (`{}` outside a route); a route already
+    open renders again when they change. It opens where the plugin was last used, the renderer of the press (the
+    dialog target, §5.3): Home, the overlay and the web UI get a `route.open {plugin, id}` push (§8.2) and draw the
+    page full-screen (§8.3); in Steam, shim-l3 gets it while the route is mounted there (§7.3), else every Home window
+    does, else the call fails with `EBUSY` ("open Bathysphere Home to see this page"); with no renderer showing the
+    plugin it is `EINVAL`. Both are checked before the activation is consumed (§5.3 step 4);
+  - the reviewed list of Steam pages, from the corpus (§10.2; at Decky's plugin database `d2e3ba8`, 129 plugins): 31
+    plugins pass paths to `Navigation.Navigate` and 17 to `Router.Navigate`; those that name a Steam page name a
+    game's page (`/library/app/<appid>`, 8 plugins), the library (`/library` and `/library/home`, 2) and settings
+    pages (`/settings/developer` and `/settings/system`, 1); 2 more open a game's page or its store page with
+    `window.open` of a `steam://` URL, which the list accepts as a path too. `{appid}` is a Steam app id (digits,
+    1–4294967295; any other value opens nothing) and `{page}` the URL name of a settings page:
+
+    | Path | Page | URL |
+    |---|---|---|
+    | `/library/app/:appid` | the game's page | `steam://nav/games/details/{appid}` |
+    | `steam://nav/games/details/:appid` | the game's page | `steam://nav/games/details/{appid}` |
+    | `/library` | the library | `steam://open/library` |
+    | `/library/home` | the library | `steam://open/library` |
+    | `steam://store/:appid` | its store page | `steam://store/{appid}` |
+    | `/store` | the store | `steam://store` |
+    | `/settings/:page` | a settings page | `steam://open/settings/{page}` |
+
+    `:page` is one of Steam's settings routes, with the URL name in parentheses where it differs: `system`, `internet`
+    (`network`), `storage`, `bluetooth`, `display`, `power`, `audio`, `controller`, `keyboard`, `customization`,
+    `accessibility`, `notifications`, `friends`, `downloads`, `cloud`, `ingame`, `compatibility`, `gamerecording`,
+    `home`, `library`, `store`, `developer` (not `security`, `family`, `account` or `internal`). Other Steam pages the
+    corpus opens (a game's achievements, Steam's component zoo) open nothing;
     `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
   - `definePlugin`'s `content` is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
@@ -2159,7 +2189,7 @@ decided separately (§7.2).
   most 4 per second per injection), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded image) and
   `plugin.instructions {plugin} -> [{id, title, admin, steps: [{text, command?, url?, sha256?, runsCode}]}]` (the
   installed manifest's instructions with hostd's `runsCode` flags). `point` ∈ `resolver`, `gamePage`,
-  `quickAccessTab`, `contextMenu`, `media`.
+  `quickAccessTab`, `contextMenu`, `media`, (Phase D) `route`.
 - Acceptance: shim `surface.open` is accepted only for a (plugin, point, id) in the latest `l3.mounts` push,
   `menu.run` only for a context-menu entry in it, and `media.get` and `plugin.instructions` only for its plugins.
   Shim `ui.event`, `ui.setting`, `link.open`, `surface.close` and `dialog.answer` are accepted only for surface
@@ -2172,8 +2202,9 @@ decided separately (§7.2).
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
   unregistered after it or after 2 s, and `launchOptions.set {appid, text} -> {}`; any other `op` → `EINVAL`),
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
-  `quickAccessTab` or `contextMenu`; `icon` an `asset:` path the shim fetches with `media.get`), `dialog.open`,
-  `dialog.closed`, `modal.open`, `modal.closed`.
+  `quickAccessTab`, `contextMenu` or (Phase D) `route`; `icon` an `asset:` path the shim fetches with `media.get`,
+  for a route the plugin's icon), `dialog.open`, `dialog.closed`, `modal.open`, `modal.closed`, (Phase D)
+  `route.open {plugin, id}` (§5.6: open that mounted route in Steam's main window, §7.3).
 - Loading shim-l3: once per injection, in its own task, once L3 is on and the shim's `hello` names the build
   hostd read. hostd evaluates `shim-l3.js` (`returnByValue: false`) to its start function and calls
   `start(this.l3port(), boot)` on the shim's handler (`Runtime.callFunctionOn`, `returnByValue: true`), with
@@ -2563,7 +2594,8 @@ carries `plugin` `io.github.featherwolf.bathysphere` and `pluginName` `Bathysphe
 result changed), `consent.resolved {consentId, accepted:bool}` (sent when a pending consent request is answered
 or withdrawn: declined, replaced by a newer request for the same plugin, expired, or its plugin uninstalled or
 revoked; `accepted` is true only when the change was accepted and applied; to trusted clients and to the
-connection whose `install.start`, `update.apply` or `plugin.rollback` created it).
+connection whose `install.start`, `update.apply` or `plugin.rollback` created it), `route.open {plugin, id}` (Phase D:
+open the plugin's route full-screen, §5.6, §8.3; only to the connection the page opens on).
 
 ### 8.3 Overlay and Home (bathys-overlay)
 Native egui app, two modes, both clients over the unix socket (`home` or `overlay`, trusted).
