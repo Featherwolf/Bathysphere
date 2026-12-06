@@ -312,6 +312,7 @@ dependencies = [
  "libc",
  "regex",
  "rustix 1.1.6",
+ "seccompiler",
  "serde",
  "serde_json",
  "sha2",
