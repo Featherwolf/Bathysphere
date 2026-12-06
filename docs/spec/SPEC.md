@@ -2923,11 +2923,11 @@ install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python a
 LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
 Testers compare the checksum with a value sent over a separate channel. The owner makes the pre-release with the release
 workflow (`.github/workflows/release.yml`, started by hand with a version): CI builds and checks the release of the
-commit it runs on, packs with that commit's `bathys-plugin` the test plugin (hostd's end-to-end Decky fork,
+commit it runs on, packs with that commit's `bathys-plugin`, for a device-test pre-release only (the `test_plugin` input, on by default), the test plugin (hostd's end-to-end Decky fork,
 `crates/bathys-hostd/tests/fixtures/e2e/decky`, whose page, Steam event and write the device checklist tries), and
-makes a draft pre-release of that commit with both tarballs, the test plugin and a `SHA256SUMS` over all three, once
+makes a draft pre-release of that commit with both tarballs, that test plugin and a `SHA256SUMS` over them, once
 the build's `SHA256SUMS` matches the build job's output. Only the job that makes the draft can write, and nothing is
-tagged until the owner publishes it. The workflow reads no secret: a plugin's keys and tokens live with the plugin. The
+tagged until the owner publishes it. Bathysphere releases bundle no plugins. The workflow reads no secret: a plugin's keys and tokens live with the plugin. The
 EnhancedGV fork makes its own draft release, with its package and the package's SHA-256, packed by the `bathys-plugin`
 of the Bathysphere commit it pins (which should be the release's commit) and with EnhancedGV's Hasheous app key from
 the fork's own repository secret. Anyone with that package can read the key: a developer-mode package may carry one,

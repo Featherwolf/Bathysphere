@@ -23,7 +23,8 @@ commands below take one of each. Download into `~/Downloads`:
 - `bathysphere-<version>-x86_64.tar.gz`
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
 - `bathysphere-<version>-test-plugin.bpk`, Device Test Plugin, a small Decky-style plugin from
-  Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7)
+  Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7). Only device-test releases
+  carry it; Bathysphere releases bundle no plugins.
 - `SHA256SUMS`
 
 Then Featherwolf/EnhancedGV-Bathysphere, Releases, its draft "EnhancedGV ... for Bathysphere":
