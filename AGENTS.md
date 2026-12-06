@@ -165,8 +165,8 @@ Next, in the order the owner agreed:
   (its `BATHYSPHERE_COMMIT` moved to the release's commit first) and `docs/device-test.md`, on Bazzite
   first, then SteamOS 3.7 or later and CachyOS; the owner tries EnhancedGV, then names more plugins to
   test. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
-  `systemd-run`, whether it needs `CAP_SYS_ADMIN`, Bazzite's SELinux label), §10.2's budgets on the
-  pinned Python, and EnhancedGV's section on Steam's game page, its dialogs and the Bathysphere Quick
+  `systemd-run`, Bazzite's SELinux label), §10.2's budgets on the pinned Python, and EnhancedGV's
+  section on Steam's game page, its dialogs and the Bathysphere Quick
   Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only; and with the
   release's test plugin, #29's route pages (B going back, the focus hand-off, the bar's self-test and
   icon, the page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
