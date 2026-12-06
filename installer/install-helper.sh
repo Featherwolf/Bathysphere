@@ -64,6 +64,8 @@ bs_hi_service() {
 		'NoNewPrivileges=yes' \
 		'ProtectSystem=strict' \
 		'ReadWritePaths=/var/lib/bathysphere-helper' \
+		'RuntimeDirectory=bathysphere-helper' \
+		'RuntimeDirectoryMode=0700' \
 		'ProtectHome=yes' \
 		'PrivateTmp=yes' \
 		'PrivateDevices=yes' \
