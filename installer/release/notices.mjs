@@ -246,7 +246,10 @@ for (const raw of readFileSync(A.artifacts, "utf8").split("\n")) {
   artifacts.push({ shipped, pkg, bin, target: target === "gnu" ? "x86_64-unknown-linux-gnu" : target, profile });
 }
 
-const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--locked", "--offline"], SRC));
+// Only the platforms the release ships: the build fetched no crates for others (android-activity
+// and the like), and --offline cannot get them.
+const platforms = [...new Set(artifacts.map((a) => a.target))].flatMap((t) => ["--filter-platform", t]);
+const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--locked", "--offline", ...platforms], SRC));
 const byNameVer = new Map(meta.packages.map((p) => [`${p.name} ${p.version}`, p]));
 const srcRoot = dirname(meta.workspace_root ? join(meta.workspace_root, "Cargo.toml") : join(SRC, "Cargo.toml"));
 const isLocal = (p) => p.source == null && !relative(srcRoot, p.manifest_path).startsWith("..");
