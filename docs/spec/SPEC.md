@@ -3005,10 +3005,11 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   reads a fake proc tree in tests (`BATHYS_TEST_PROC_ROOT`), so no test starts a process other programs could
   take for Steam. `installer/test/run.sh` runs every installer case under bash and dash.
 - Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools installer/release`.
-  `.github/workflows/ci.yml` runs on every pull request: npm ci and build, the two wasm modules, then on
-  separate machines at once `cargo fmt --check` with `cargo clippy --workspace --all-targets -D warnings`, `cargo
-  test --workspace` in three parts, and `npm test --workspaces` with `node examples/scripts/check.mjs`; also
-  `python3 -m pytest tools installer/release` and the tests of the two separate Cargo workspaces (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium
+  `.github/workflows/ci.yml` runs on every pull request. Six parts run at once on separate machines, each after
+  its own npm ci and build and the two wasm modules: `cargo fmt --check` with `cargo clippy --workspace
+  --all-targets -D warnings`, `cargo test --workspace` in four parts, and `npm test --workspaces` with `node
+  examples/scripts/check.mjs`. Other jobs run `python3 -m pytest tools installer/release` and the tests of the two
+  separate Cargo workspaces (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium
   tests fail instead of skipping (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and so do the sandbox tests when bwrap,
   Landlock or strace cannot run (`BATHYS_TEST_REQUIRE_SANDBOX=1`); the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
   libxkbcommon-x11.

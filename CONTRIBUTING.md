@@ -37,7 +37,7 @@ Prerequisites (Debian and Ubuntu package names):
   `BATHYS_TEST_CHROMIUM` and `BATHYS_CHROMIUM` (default `/opt/pw-browsers/chromium`).
 
 Several tests use other parts' build outputs, so the order matters. `.github/workflows/ci.yml`
-runs the same steps, with fmt and clippy, the cargo tests (in three parts) and the npm tests on
+runs the same steps, with fmt and clippy, the cargo tests (in four parts) and the npm tests on
 separate machines at once:
 
 ```sh
@@ -59,8 +59,10 @@ python3 -m pytest tools installer/release
   runtime.wasm, and the media, doctor and hostd tests load media.wasm. They are built with the
   release's profiles (`installer/release/artifacts.tsv`). The tests look for both under `target/`;
   with another `CARGO_TARGET_DIR`, the crates' READMEs name the variables that point at them.
-- The npm tests come after `cargo test`: fake-host, the examples check and apps/web's proto check
-  use the native `bathys-runtime` and the compiled bathys-proto in `target/debug/`.
+- The npm tests come after `cargo test`: fake-host, codemod, the examples check and apps/web's
+  proto check use the native `bathys-runtime` and the compiled bathys-proto in `target/debug/`, and
+  plugin-cli's pack test uses `bathys-catalog` (it skips without it). CI's npm part builds them
+  with `cargo build -p bathys-runtime -p bathys-store` instead.
 
 ## Before you open a pull request
 

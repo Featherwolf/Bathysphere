@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/Featherwolf/Bathysphere/main/tools/
 
 ## Building and testing
 
-CI (`.github/workflows/ci.yml`) runs these, with fmt and clippy, the cargo tests (in three parts)
+CI (`.github/workflows/ci.yml`) runs these, with fmt and clippy, the cargo tests (in four parts)
 and the npm tests on separate machines at once. Locally, run them in this order:
 
 ```sh
