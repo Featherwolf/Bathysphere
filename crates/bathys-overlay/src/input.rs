@@ -322,8 +322,9 @@ impl PadFilter {
                 None => Some(v),
             }
         };
+        // As SDL reads a boolean hint: empty is unset; "0…" and "false" are false; else true.
         let steam_virtual = std::env::var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+            .is_ok_and(|v| !v.is_empty() && !v.starts_with('0') && !v.eq_ignore_ascii_case("false"));
         Self {
             steam_virtual,
             ..Self::parse(
