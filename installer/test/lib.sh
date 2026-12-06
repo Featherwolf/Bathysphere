@@ -338,7 +338,8 @@ t_check_helper() {
 	printf '%s\n' "$t_hc" '[Unit]' 'Description=Bathysphere root helper' '' '[Service]' \
 		'ExecStart=/var/lib/bathysphere-helper/bathys-helper' \
 		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE' 'NoNewPrivileges=yes' \
-		'ProtectSystem=strict' 'ReadWritePaths=/var/lib/bathysphere-helper' 'ProtectHome=yes' 'PrivateTmp=yes' \
+		'ProtectSystem=strict' 'ReadWritePaths=/var/lib/bathysphere-helper' 'RuntimeDirectory=bathysphere-helper' \
+		'RuntimeDirectoryMode=0700' 'ProtectHome=yes' 'PrivateTmp=yes' \
 		'PrivateDevices=yes' 'PrivateNetwork=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' \
 		'ProtectKernelLogs=yes' 'ProtectControlGroups=yes' 'ProtectClock=yes' 'ProtectHostname=yes' \
 		'RestrictAddressFamilies=AF_UNIX AF_NETLINK' 'RestrictNamespaces=yes' 'RestrictRealtime=yes' \

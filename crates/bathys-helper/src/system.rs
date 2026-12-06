@@ -4,9 +4,12 @@
 //! (§12 Running).
 
 use std::ffi::{CStr, CString};
+use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -19,6 +22,9 @@ pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 pub const ENV: &str = "/usr/bin/env";
 /// stdout and stderr are each cut here (§12 Running).
 pub const OUTPUT_MAX: usize = 64 * 1024;
+/// The helper's runtime directory (its unit's `RuntimeDirectory=`: root, 0700, gone when the
+/// helper stops), where systemd writes a run's stdout and stderr.
+pub const OUT_DIR: &str = "/run/bathysphere-helper";
 const BUS_WITHIN: Duration = Duration::from_secs(5);
 
 /// seat0's active session, as the §11.7 check reads it.
@@ -186,7 +192,45 @@ impl Runner for System {
         for program in [SYSTEMD_RUN, ENV] {
             check_program(program).map_err(io::Error::other)?;
         }
-        capture(argv)
+        run_to_files(argv, Path::new(OUT_DIR))
+    }
+}
+
+/// Runs `argv`, a systemd-run line whose command writes its stdout and stderr to the files
+/// `stdout` and `stderr` in `dir`, and reads them back: not through pipes, which systemd-run
+/// would hand to systemd over the system bus, and Fedora's SELinux policy lets the bus refuse
+/// the helper's. Both files go before the run, so nothing left there (a symlink) can turn
+/// systemd's write elsewhere, and after it. systemd-run's own output follows the command's.
+pub fn run_to_files(argv: &[String], dir: &Path) -> io::Result<Ran> {
+    let files = [dir.join("stdout"), dir.join("stderr")];
+    let remove = |p: &Path| match fs::remove_file(p) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    for f in &files {
+        remove(f)?;
+    }
+    let ran = capture(argv)?;
+    let ((mut out, cut_out), (mut err, cut_err)) = (output(&files[0]), output(&files[1]));
+    for f in &files {
+        let _ = remove(f);
+    }
+    out.extend_from_slice(ran.stdout.as_bytes());
+    err.extend_from_slice(ran.stderr.as_bytes());
+    let mut truncated = ran.truncated || cut_out || cut_err;
+    let (stdout, stderr) = (text(&out, &mut truncated), text(&err, &mut truncated));
+    Ok(Ran { stdout, stderr, truncated, ..ran })
+}
+
+/// The first [`OUTPUT_MAX`] bytes of an output file: only a regular file of the helper's own
+/// uid, opened without following a symlink or waiting on a FIFO; nothing otherwise.
+fn output(path: &Path) -> (Vec<u8>, bool) {
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    match OpenOptions::new().read(true).custom_flags(flags).open(path) {
+        Ok(f) if f.metadata().is_ok_and(|m| m.is_file() && m.uid() == rustix::process::geteuid().as_raw()) => {
+            keep(Some(f))
+        }
+        _ => (Vec::new(), false),
     }
 }
 
@@ -432,6 +476,34 @@ mod tests {
         assert_eq!((r.stdout.len(), r.stdout.chars().all(|c| c == '\u{FFFD}'), r.truncated), (65535, true, true));
         let r = sh("/usr/bin/head -c 65535 /dev/zero | /usr/bin/tr '\\0' a; printf '\\303\\251'");
         assert_eq!((r.stdout.len(), r.stdout.bytes().all(|b| b == b'a'), r.truncated), (65535, true, true));
+    }
+
+    #[test]
+    fn a_run_takes_its_output_from_the_files_and_removes_them() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, err) = (d.path().join("stdout"), d.path().join("stderr"));
+        let run = |script: String| run_to_files(&["/bin/sh".into(), "-c".into(), script], d.path()).unwrap();
+        // As systemd writes them; the runner's own stderr follows the command's.
+        let r =
+            run(format!("echo hi > {0}; echo oops > {1}; echo run-failed >&2; exit 4", out.display(), err.display()));
+        assert_eq!(
+            (r.code, r.stdout.as_str(), r.stderr.as_str(), r.truncated),
+            (4, "hi\n", "oops\nrun-failed\n", false)
+        );
+        assert!(!out.exists() && !err.exists());
+        // Left from before (a symlink to a file elsewhere): removed before the run, never followed.
+        let elsewhere = d.path().join("elsewhere");
+        fs::write(&elsewhere, "keep").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &out).unwrap();
+        let r = run("true".into());
+        assert_eq!((r.stdout.as_str(), fs::read_to_string(&elsewhere).unwrap().as_str()), ("", "keep"));
+        assert!(fs::symlink_metadata(&out).is_err());
+        // Made by the command as a symlink or a FIFO instead of a file: not read, not waited on.
+        let r = run(format!("ln -s {} {}; mkfifo {}", elsewhere.display(), out.display(), err.display()));
+        assert_eq!((r.stdout.as_str(), r.stderr.as_str()), ("", ""));
+        // Over the limit: cut and marked.
+        let r = run(format!("/usr/bin/head -c 65537 /dev/zero | /usr/bin/tr '\\0' a > {}", out.display()));
+        assert_eq!((r.stdout.len(), r.truncated), (65536, true));
     }
 
     #[test]
