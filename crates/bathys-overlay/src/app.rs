@@ -546,6 +546,8 @@ pub struct App {
     update_count: u32,
     /// The post-first-frame unmap of a hidden overlay was done.
     unmap_done: bool,
+    /// Steam draws its menu inside this window (see [`steam_draws_inside`]).
+    steam_draws_inside: bool,
     pub(crate) root_size: Option<(u16, u16)>,
     pub(crate) tester: Tester,
     pub(crate) key_test: crate::keytest::KeyTest,
@@ -637,6 +639,7 @@ impl App {
             want_shown: None,
             update_count: 0,
             unmap_done: false,
+            steam_draws_inside: steam_draws_inside(),
             root_size: None,
             tester,
             key_test,
@@ -1798,6 +1801,15 @@ pub fn deliver_with_settings(plugin_name: &str, tree: &Value) -> (Node, Delivere
     }
 }
 
+/// Whether Steam draws its menu (the Steam button's) inside our window: it loaded its overlay
+/// library into us (`LD_PRELOAD`), as for a program it starts from Big Picture on a desktop,
+/// outside gamescope (which draws that menu as a layer of its own). The menu then changes only
+/// when we present a frame, and Home, drawing only on change, would leave it frozen.
+fn steam_draws_inside() -> bool {
+    std::env::var("LD_PRELOAD").is_ok_and(|p| p.contains("gameoverlayrenderer"))
+        && std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none()
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.mode() == Mode::Overlay && self.overlay.is_none() && self.overlay_error.is_none() {
@@ -1852,6 +1864,10 @@ impl eframe::App for App {
             self.key_test.start_listener(id, move || c.request_repaint());
         }
         self.apply_visibility(ctx);
+        if self.steam_draws_inside {
+            // Steam's menu updates only with our frames: keep presenting them, about 60 a second.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
         if self.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
