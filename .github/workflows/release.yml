@@ -2,28 +2,32 @@
 #
 # Release (SPEC §9.4; installer/release/README.md, "The release workflow"): the owner starts it from
 # the Actions tab with a version and a git ref of the EnhancedGV fork. It builds the release of the
-# commit it runs on, packs the fork with that commit's bathys-plugin, and makes a DRAFT pre-release
-# for that commit: only people with write access see a draft, and its tag v<version> is made when
-# the owner publishes it. Nothing here pushes a tag or a commit.
+# commit it runs on, packs the fork and the test plugin with that commit's bathys-plugin, and makes a
+# DRAFT pre-release for that commit: only people with write access see a draft, and its tag
+# v<version> is made when the owner publishes it. Nothing here pushes a tag or a commit.
 #
 # - job "build" (contents: read, no secret): installer/release/build-release.sh with the pinned
-#   toolchain, then check-release.sh --publish. SHA256SUMS's hash is a job output.
+#   toolchain and check-release.sh --publish; then the test plugin, hostd's end-to-end Decky fork
+#   (crates/bathys-hostd/tests/fixtures/e2e/decky), packed and added to SHA256SUMS, whose hash is a
+#   job output.
 # - job "fork" (contents: read): only when the repository secret ENHANCEDGV_FORK_TOKEN is set, a
 #   fine-grained token with read-only Contents on Featherwolf/EnhancedGV-Bathysphere alone. Its
 #   first step fetches the fork with it and derives the run's transfer key; the steps that install
-#   the fork's npm packages and pack it never get the token. They install with --ignore-scripts,
-#   without the fork's .npmrc files and with git disabled, only npm registry packages with their
-#   integrity; Bathysphere's own bathys-plugin and tools/review pack and check it. So no code of the
-#   fork or its packages runs.
+#   the fork's npm packages, build and pack it never get the token. They install with
+#   --ignore-scripts, without the fork's .npmrc files and with git disabled, only npm registry
+#   packages with their integrity; Bathysphere's own bathys-plugin and tools/review build, pack and
+#   check it. So no code of the fork or its packages runs. Between the build and the pack, one step
+#   alone gets the secret ENHANCEDGV_HASHEOUS_KEY (EnhancedGV's Hasheous app key) and writes it into
+#   the package; it runs nothing else.
 # - job "release" (contents: write): runs none of the build's code. It checks the files against the
 #   build job's output (another job can replace an artifact, not a job's outputs), adds the package
 #   to SHA256SUMS, writes the notes and makes the draft with gh.
 #
 # The repository is public, and so are its run logs and artifacts (to anyone signed in to GitHub).
 # The build's files go to the release job as an artifact kept for a day: they are built from public
-# source. The fork's package goes encrypted (AES-256, with a key derived from the secret and the run
-# id), so only the jobs that hold the secret can read it. Inputs reach shell steps only through env.
-# Third-party actions are pinned by commit.
+# source. The fork's package, with the Hasheous key in it, goes encrypted (AES-256, with a key derived
+# from the token and the run id), so only the jobs that hold the token can read it. Inputs reach shell
+# steps only through env. Third-party actions are pinned by commit.
 name: release
 run-name: release ${{ inputs.version }}
 
@@ -63,7 +67,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      sums: ${{ steps.build.outputs.sums }}
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -96,14 +100,26 @@ jobs:
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
 
       - name: Build and check
-        id: build
         env:
           VERSION: ${{ inputs.version }}
         run: |
           installer/release/build-release.sh --version "$VERSION" --out "$RUNNER_TEMP/out"
           installer/release/check-release.sh --publish "$RUNNER_TEMP/out"
-          echo "sums=$(sha256sum <"$RUNNER_TEMP/out/SHA256SUMS" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
-          { echo '```'; cat "$RUNNER_TEMP/out/SHA256SUMS"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Pack the test plugin with this commit's bathys-plugin
+        id: sums
+        env:
+          VERSION: ${{ inputs.version }}
+          BATHYS_REVIEW_CLI: ${{ github.workspace }}/tools/review/dist/src/cli.js
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build -w tools/review
+          name="bathysphere-$VERSION-test-plugin.bpk"
+          node packages/plugin-cli/bin/bathys-plugin.js pack --decky crates/bathys-hostd/tests/fixtures/e2e/decky --out "$RUNNER_TEMP/out/$name"
+          cd "$RUNNER_TEMP/out"
+          sha256sum "$name" >>SHA256SUMS
+          echo "sums=$(sha256sum <SHA256SUMS | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+          { echo '```'; cat SHA256SUMS; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -123,6 +139,7 @@ jobs:
       package: ${{ steps.pack.outputs.package }}
       sha256: ${{ steps.pack.outputs.sha256 }}
       commit: ${{ steps.fetch.outputs.commit }}
+      hasheous: ${{ steps.key.outputs.hasheous }}
     steps:
       - name: Fetch the fork (the only step with the token)
         id: fetch
@@ -176,17 +193,43 @@ jobs:
           cd "$fork"
           npm ci --ignore-scripts --git=/bin/false --no-audit --no-fund
 
-      - name: Pack it with this commit's bathys-plugin (no token)
+      - name: Build it with this commit's bathys-plugin (no token)
+        if: steps.fetch.outputs.commit != ''
+        run: |
+          # The manifest validator bathys-plugin builds is wasm32-wasip1 (rust-toolchain.toml).
+          rustup toolchain install || rustup show
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build -w tools/review
+          node packages/plugin-cli/bin/bathys-plugin.js build --decky "$RUNNER_TEMP/fork"
+
+      - name: Add EnhancedGV's Hasheous key (the only step with it; runs nothing)
+        id: key
+        if: steps.fetch.outputs.commit != ''
+        env:
+          HASHEOUS_KEY: ${{ secrets.ENHANCEDGV_HASHEOUS_KEY }}
+        run: |
+          # The backend reads it from hasheous_client_key in its folder, the package's root (EnhancedGV's
+          # main.py, HASHEOUS_KEY_FILE). build leaves that file out; pack --no-build takes it.
+          if [ -z "$HASHEOUS_KEY" ]; then
+            echo "::notice::ENHANCEDGV_HASHEOUS_KEY is not set: the fork's package has no Hasheous key."
+            exit 0
+          fi
+          # The backend's own check (_HASHEOUS_KEY_RE, after strip()).
+          re='^[[:space:]]*([A-Za-z0-9._~+/=-]{8,512})[[:space:]]*$'
+          if [[ ! "$HASHEOUS_KEY" =~ $re ]]; then
+            echo "::error::ENHANCEDGV_HASHEOUS_KEY is not a Hasheous key (8 to 512 of A-Z a-z 0-9 . _ ~ + / = -)"
+            exit 1
+          fi
+          printf '%s' "${BASH_REMATCH[1]}" >"$RUNNER_TEMP/fork/dist/hasheous_client_key"
+          echo "hasheous=yes" >>"$GITHUB_OUTPUT"
+
+      - name: Pack it (no token, no key in its environment)
         id: pack
         if: steps.fetch.outputs.commit != ''
         env:
           # Only this checkout's tools/review checks the package, never one from the fork's tree.
           BATHYS_REVIEW_CLI: ${{ github.workspace }}/tools/review/dist/src/cli.js
         run: |
-          # The manifest validator bathys-plugin builds is wasm32-wasip1 (rust-toolchain.toml).
-          rustup toolchain install || rustup show
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build -w tools/review
           fork="$RUNNER_TEMP/fork"
           name="$(jq -r '"\(.id)-\(.version).bpk"' "$fork/manifest.json")"
           if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.bpk$ ]]; then
@@ -194,7 +237,7 @@ jobs:
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/pkg"
-          node packages/plugin-cli/bin/bathys-plugin.js pack --decky "$fork" --out "$RUNNER_TEMP/pkg/$name"
+          node packages/plugin-cli/bin/bathys-plugin.js pack --no-build "$fork" --out "$RUNNER_TEMP/pkg/$name"
           openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:$RUNNER_TEMP/fork.key" \
             -in "$RUNNER_TEMP/pkg/$name" -out "$RUNNER_TEMP/fork.bpk.enc"
           rm -f "$RUNNER_TEMP/fork.key"
@@ -254,6 +297,7 @@ jobs:
           FORK_REF: ${{ inputs.fork_ref }}
           PACKAGE: ${{ needs.fork.outputs.package }}
           FORK_COMMIT: ${{ needs.fork.outputs.commit }}
+          HASHEOUS: ${{ needs.fork.outputs.hasheous }}
         run: |
           # build-release.sh checked VERSION (MAJOR.MINOR.PATCH[-PRE]) before the build.
           tag="v$VERSION"
@@ -263,11 +307,13 @@ jobs:
             exit 1
           fi
           cd "$RUNNER_TEMP/release"
-          files=("bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" SHA256SUMS)
+          test="bathysphere-$VERSION-test-plugin.bpk"
+          files=("bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" "$test" SHA256SUMS)
           if [ -n "$PACKAGE" ]; then
             sha256sum "$PACKAGE" >>SHA256SUMS
             files+=("$PACKAGE")
             fork="The EnhancedGV fork is $PACKAGE, packed from $FORK_REPO at $FORK_REF (commit $FORK_COMMIT)."
+            [ -n "$HASHEOUS" ] || fork="$fork It has no Hasheous key: the repository secret ENHANCEDGV_HASHEOUS_KEY is not set, so IGDB artwork for non-Steam games needs the user's own IGDB account."
           else
             fork="It has no EnhancedGV package: the repository secret ENHANCEDGV_FORK_TOKEN is not set. Add it as installer/release/README.md says (\"The release workflow\") and run the workflow again."
           fi
@@ -276,6 +322,8 @@ jobs:
             echo "Bathysphere $VERSION, a test build of commit $GITHUB_SHA."
             echo
             echo "A draft: only people with write access to this repository see it. Publishing it makes the tag $tag at that commit. $fork"
+            echo
+            echo "$test is a test plugin, not a real one: E2E Decky, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist."
             echo
             echo "## Install"
             echo
@@ -289,10 +337,9 @@ jobs:
             echo "sudo bash install-helper.sh"
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l2 on"
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l3 on"
-            if [ -n "$PACKAGE" ]; then
-              echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode on"
-              echo "~/.local/lib/bathysphere/bin/bathys install --file ../$PACKAGE"
-            fi
+            echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode on"
+            [ -z "$PACKAGE" ] || echo "~/.local/lib/bathysphere/bin/bathys install --file ../$PACKAGE"
+            echo "~/.local/lib/bathysphere/bin/bathys install --file ../$test"
             echo '```'
             echo
             echo "README.txt in the unpacked folder explains each step, and how to uninstall."

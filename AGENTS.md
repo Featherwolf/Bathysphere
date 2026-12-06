@@ -151,7 +151,10 @@ Done:
   EnhancedGV 0.21.1) packed by the same commit's `bathys-plugin`; what the fork needed from the
   platform (game-page sections through `definePlugin`, the app ctx of games not installed, the
   stand-ins' `navigator`, `requestAnimationFrame`, ref elements and `richText`); `bathys doctor
-  --logs`; and the device checklist `docs/device-test.md` (#30).
+  --logs`; and the device checklist `docs/device-test.md`. Then, from the owner's answers: the
+  release packs EnhancedGV's Hasheous key from a repository secret and a test plugin (hostd's
+  end-to-end Decky fork, with a page, a Steam event and a harmless write), and the fork's own CI
+  packs with `bathys-plugin pack --decky` instead of making a Decky zip (#30).
 
 In progress: nothing. The next step is the first one under Next.
 
@@ -161,11 +164,11 @@ Next, in the order the owner agreed:
   test. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
   `systemd-run`, whether it needs `CAP_SYS_ADMIN`, Bazzite's SELinux label), §10.2's budgets on the
   pinned Python, and EnhancedGV's section on Steam's game page, its dialogs and the Bathysphere Quick
-  Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only. #29's route
-  pages (B going back, the focus hand-off, the bar's self-test, the page's size) and Steam's side menus
-  closing need a plugin with pages, so they wait for the plugins the owner names. #30 lists
-  EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for its
-  gallery.
+  Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only; and with the
+  release's test plugin, #29's route pages (B going back, the focus hand-off, the bar's self-test, the
+  page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
+  #30 lists EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for
+  its gallery.
 - Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
   After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
   2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound

@@ -13,9 +13,9 @@
 //! `Navigation.Navigate` with its route's path opens the route page where it was pressed (`route.open`), and the
 //! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). Its
 //! game-page section draws the component of `definePlugin`'s `gamePageSections` with the section's ctx, for a game
-//! installed here and for one that is not. With the tab and the page closed and no press for 2 s, a game's
-//! start reaches the plugin's callback, and the write the plugin makes from it is refused (`EPERM`). Disabling the
-//! plugin ends its registration.
+//! installed here and for one that is not. With the tab and the page closed, a game's start reaches the plugin's
+//! callback, and the write it makes 5 s after a press is refused (`EPERM`). Disabling the plugin ends its
+//! registration.
 
 mod e2e_support;
 mod harness;
@@ -172,11 +172,11 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
 
     // A press runs the reviewed Steam write on a game of the fake Steam; arguments its rules do not allow never reach
     // the shim.
-    press(&mut home, &inst, &tree, "Deck").await;
-    tree = wait(&mut pushes, &mut home, "resolution: ", "1280x800").await;
+    press(&mut home, &inst, &tree, "Default").await;
+    tree = wait(&mut pushes, &mut home, "resolution: ", "Default").await;
     let is_call = |r: &ShimRequest| matches!(r, ShimRequest::Call { .. });
     let write =
-        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(620), json!("1280x800")] };
+        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(620), json!("Default")] };
     assert_eq!(shim_got(&link, 1, is_call).await, std::slice::from_ref(&write));
     press(&mut home, &inst, &tree, "Bad").await;
     tree = wait(&mut pushes, &mut home, "resolution: ", "refused: EINVAL").await;
@@ -207,12 +207,12 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
         home.request("surface.close", p).await.unwrap();
     }
 
-    // With the tab and the page closed and no press for 2 s, a game's start reaches the plugin's callback, and the
-    // write the plugin makes from it is refused.
+    // With the tab and the page closed, a game's start reaches the plugin's callback, and the write Later makes 5 s
+    // after its press is refused.
+    press(&mut home, &inst, &tree, "Later").await;
     for (surface, id, inst) in [("route", "board", &r["inst"]), ("quickAccessTab", "main", &inst)] {
         home.request("surface.close", json!({"plugin": ID, "surface": surface, "id": id, "inst": inst})).await.unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(2100)).await;
     let started = json!([{"unAppID": 570, "nInstanceID": 7, "bRunning": true}]);
     let cb = ShimCallback { handles: vec![handle], args: serde_json::from_value(started).unwrap() };
     h.ctx().svc().steam.steam_callback(cb).await;
