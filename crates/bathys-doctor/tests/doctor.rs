@@ -811,11 +811,13 @@ fn real_binaries() -> Option<(PathBuf, PathBuf)> {
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace().join("target/wasm32-wasip1/release-wasm/bathys-runtime.wasm"));
     if exec.is_file() && wasm.is_file() {
-        Some((exec, wasm))
-    } else {
-        eprintln!("SKIP: build bathys-sandbox and runtime.wasm first ({} / {})", exec.display(), wasm.display());
-        None
+        return Some((exec, wasm));
     }
+    let msg = format!("build bathys-sandbox and runtime.wasm first ({} / {})", exec.display(), wasm.display());
+    // CI sets BATHYS_TEST_REQUIRE_SANDBOX=1, so a missing build fails there instead of skipping.
+    assert!(std::env::var_os("BATHYS_TEST_REQUIRE_SANDBOX").is_none_or(|v| v != "1"), "{msg}");
+    eprintln!("SKIP: {msg}");
+    None
 }
 
 #[test]
