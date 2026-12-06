@@ -1777,8 +1777,8 @@ corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors an
     `row` (`flow-children` `horizontal`, `row` or `right`) or `column`; a `Focusable` with `onActivate`, `onClick`,
     `onOKButton`, `onSecondaryButton` or `onOptionsButton` around no focusable node → `card`;
   - `ButtonItem`, `DialogButton` (`Primary`, `Secondary`) → `button`, `label` and `description` as text beside
-    it, or, around an image (a thumbnail, as in EnhancedGV's gallery strip), a `card` with what it holds; a
-    click-like event;
+    it, or, when enabled and around an image (a thumbnail, as in EnhancedGV's gallery strip), a `card` with what it
+    holds; a click-like event;
   - `ToggleField`, `Toggle`, `DialogCheckbox` → `toggle`; a boolean;
   - `SliderField` → `slider` (`notchLabels` → `notches`, the first 32; `showValue`/`editableValue` →
     `valueLabel`); a number;
@@ -2924,9 +2924,12 @@ Testers compare the checksum with a value sent over a separate channel. The owne
 workflow (`.github/workflows/release.yml`, started by hand with a version and a ref of the EnhancedGV fork): CI
 builds and checks the release of the commit it runs on, packs the fork from its private repository with that
 commit's `bathys-plugin` (read with a read-only token kept as a repository secret, in a job with no write access
-whose steps that install and pack the fork never see the token; without the secret there is no fork package), and
-makes a draft pre-release of that commit with both tarballs, the fork's `.bpk` and a `SHA256SUMS` over all three.
-Only the job that makes the draft can write, and nothing is tagged until the owner publishes it.
+whose steps that install and pack the fork never see the token and run nothing of the fork: its npm packages are
+installed without scripts, without its `.npmrc` files and with git disabled, and only as npm registry tarballs
+with their integrity; without the secret there is no fork package), and makes a draft pre-release of that commit
+with both tarballs, the fork's `.bpk` and a `SHA256SUMS` over all three, once the build's `SHA256SUMS` matches
+the build job's output. Only the job that makes the draft can write, and nothing is tagged until the owner
+publishes it.
 `docs/device-test.md` is the checklist for the device. The musl binaries (`bathys`,
 `bathys-hostd`, `bathys-sandbox`) are linked without symbol tables; runtime.wasm and media.wasm keep their wasm
 name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`, so a clean build downloads nothing for the Rust and npm
@@ -2994,13 +2997,13 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   including the y/N and `--steps` prompts of `bathys doctor` on a pseudo-terminal. The CLI's Steam detection
   reads a fake proc tree in tests (`BATHYS_TEST_PROC_ROOT`), so no test starts a process other programs could
   take for Steam. `installer/test/run.sh` runs every installer case under bash and dash.
-- Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools`. `.github/workflows/ci.yml`
-  runs on every pull request: npm ci and build, the two wasm modules, `cargo fmt --check`, `cargo clippy
-  --workspace --all-targets -D warnings`, `cargo test --workspace`, `npm test --workspaces`, `node
-  examples/scripts/check.mjs`, `python3 -m pytest tools`, and the tests of the two separate Cargo workspaces
-  (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium tests fail instead of skipping
-  (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and so do the sandbox tests when bwrap, Landlock or strace cannot run
-  (`BATHYS_TEST_REQUIRE_SANDBOX=1`); the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
+- Node: `npm test --workspaces` (node:test). Python: `python3 -m pytest tools installer/release`.
+  `.github/workflows/ci.yml` runs on every pull request: npm ci and build, the two wasm modules, `cargo fmt
+  --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`, `npm test
+  --workspaces`, `node examples/scripts/check.mjs`, `python3 -m pytest tools installer/release`, and the tests
+  of the two separate Cargo workspaces (`tools/hw-conformance`, `packages/plugin-cli/wasm`). In CI the Chromium
+  tests fail instead of skipping (`BATHYS_TEST_REQUIRE_CHROMIUM=1`), and so do the sandbox tests when bwrap,
+  Landlock or strace cannot run (`BATHYS_TEST_REQUIRE_SANDBOX=1`); the overlay's Xvfb tests need xdotool, xwd, xprop, ImageMagick and
   libxkbcommon-x11.
 - End-to-end (`tests/e2e/`): build runtime.wasm, start hostd with `BATHYS_HOME=tmp`, create a local TUF catalog with
   `bathys-catalog`, install an example plugin from it and one as a developer-mode local package, open its panel over the API,
@@ -3620,8 +3623,8 @@ From step D1, measured on EnhancedGV's fork under hostd with the real network: a
 component of `definePlugin`'s `gamePageSections`, drawn in its section with the section's ctx (§5.6, §7.3); a game
 never installed on the device has an app ctx without a name (§5.2, §8.2); the stand-ins' globals gain `navigator`'s
 languages and `requestAnimationFrame`, a ref's element reads as shown, empty and, as a video, playing, HTML set with
-`dangerouslySetInnerHTML` is `richText`, and a button around an image is a `card` (§5.6); and `build` copies a
-backend's `package.json` (§5.6).
+`dangerouslySetInnerHTML` is `richText`, and an enabled button around an image is a `card` (§5.6); and `build`
+copies a backend's `package.json` (§5.6).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

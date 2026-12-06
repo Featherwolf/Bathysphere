@@ -66,6 +66,7 @@ const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
       <div className={staticClasses.Text}>{saved}</div>
       {saved === "not saved" && <Spinner />}
       <PanelSectionRow><ButtonItem onClick={() => new XMLHttpRequest().open("GET", new Intl.Locale("en").baseName)}>Legacy</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => navigator.clipboard.writeText(saved)}>Copy</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
 };
@@ -85,7 +86,7 @@ async function start(dir: string, { unavailable = [], ...opts }: { clock?: Manua
   assert.equal(r.code, 0, r.stdout + r.stderr);
   const diagnostics = JSON.parse(r.stdout).diagnostics as { severity: string; code: string; message: string }[];
   assert.deepEqual(diagnostics.filter((d) => d.severity === "error"), []);
-  assert.deepEqual(diagnostics.filter((d) => d.code === "build.unavailable-global").map((d) => d.message.split('"')[1]), unavailable, "window, localStorage, fetch and navigator are the stand-in's globals");
+  assert.deepEqual(diagnostics.filter((d) => d.code === "build.unavailable-global").map((d) => d.message.split('"')[1]), unavailable, "window, localStorage, fetch and navigator's language and languages are the stand-in's globals");
   return FakeHost.start({ pluginDir: join(dir, "dist"), mode: "vm", ...opts });
 }
 
@@ -169,12 +170,12 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, 
   }
 });
 
-test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, a slider's number, XMLHttpRequest and Intl reported", async () => {
+test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, a slider's number, XMLHttpRequest, Intl and navigator.clipboard reported", async () => {
   const p = fork("decky-dfl", "Classic Fixture", {
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "window.SP_REACT.createElement", jsxFragmentFactory: "window.SP_REACT.Fragment" } }),
     "src/index.tsx": DFL_PLUGIN,
   }, []);
-  const host = await start(p.dir, { unavailable: ["XMLHttpRequest", "Intl"] });
+  const host = await start(p.dir, { unavailable: ["XMLHttpRequest", "Intl", "navigator.clipboard"] });
   try {
     const tab = await host.render("quickAccessTab", "main");
     assert.deepEqual({ ...find(tab.tree, { type: "slider" }), onChange: 0 }, { type: "slider", label: "Level", min: 0, max: 10, step: 1, value: 3, valueLabel: "3", onChange: 0 });

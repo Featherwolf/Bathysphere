@@ -7,14 +7,17 @@
 # the owner publishes it. Nothing here pushes a tag or a commit.
 #
 # - job "build" (contents: read, no secret): installer/release/build-release.sh with the pinned
-#   toolchain, then check-release.sh --publish.
+#   toolchain, then check-release.sh --publish. SHA256SUMS's hash is a job output.
 # - job "fork" (contents: read): only when the repository secret ENHANCEDGV_FORK_TOKEN is set, a
 #   fine-grained token with read-only Contents on Featherwolf/EnhancedGV-Bathysphere alone. Its
 #   first step fetches the fork with it and derives the run's transfer key; the steps that install
-#   the fork's npm packages (--ignore-scripts) and pack it never get the token. Bathysphere's own
-#   bathys-plugin and tools/review pack and check it, so no code of the fork or its packages runs.
-# - job "release" (contents: write): runs none of the build's code. It checks the files, adds the
-#   package to SHA256SUMS, writes the notes and makes the draft with gh.
+#   the fork's npm packages and pack it never get the token. They install with --ignore-scripts,
+#   without the fork's .npmrc files and with git disabled, only npm registry packages with their
+#   integrity; Bathysphere's own bathys-plugin and tools/review pack and check it. So no code of the
+#   fork or its packages runs.
+# - job "release" (contents: write): runs none of the build's code. It checks the files against the
+#   build job's output (another job can replace an artifact, not a job's outputs), adds the package
+#   to SHA256SUMS, writes the notes and makes the draft with gh.
 #
 # The repository is public, and so are its run logs and artifacts (to anyone signed in to GitHub).
 # The build's files go to the release job as an artifact kept for a day: they are built from public
@@ -59,6 +62,8 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -91,11 +96,14 @@ jobs:
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
 
       - name: Build and check
+        id: build
         env:
           VERSION: ${{ inputs.version }}
         run: |
           installer/release/build-release.sh --version "$VERSION" --out "$RUNNER_TEMP/out"
           installer/release/check-release.sh --publish "$RUNNER_TEMP/out"
+          echo "sums=$(sha256sum <"$RUNNER_TEMP/out/SHA256SUMS" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+          { echo '```'; cat "$RUNNER_TEMP/out/SHA256SUMS"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -153,6 +161,21 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Install the fork's npm packages (no token, nothing of the fork runs)
+        if: steps.fetch.outputs.commit != ''
+        run: |
+          # npm runs the program a project's .npmrc names as git, --ignore-scripts or not. So the
+          # fork's .npmrc files go, git is /bin/false, and each package must be an npm registry
+          # tarball with its integrity: no git, file, link or other source.
+          fork="$RUNNER_TEMP/fork"
+          find "$fork" -name .npmrc -delete
+          if [ -e "$fork/npm-shrinkwrap.json" ] || ! jq -e '.packages | del(.[""]) | all((.resolved // "" | startswith("https://registry.npmjs.org/")) and .integrity and (.link | not))' "$fork/package-lock.json" >/dev/null; then
+            echo "::error::the fork's package-lock.json may hold only npm registry packages with their integrity"
+            exit 1
+          fi
+          cd "$fork"
+          npm ci --ignore-scripts --git=/bin/false --no-audit --no-fund
+
       - name: Pack it with this commit's bathys-plugin (no token)
         id: pack
         if: steps.fetch.outputs.commit != ''
@@ -165,7 +188,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build -w tools/review
           fork="$RUNNER_TEMP/fork"
-          (cd "$fork" && npm ci --ignore-scripts --no-audit --no-fund)
           name="$(jq -r '"\(.id)-\(.version).bpk"' "$fork/manifest.json")"
           if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.bpk$ ]]; then
             echo "::error::the fork's manifest.json has no usable id and version"
@@ -200,6 +222,14 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
 
+      - name: Check the build's files against the build job's output
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          echo "$SUMS  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.fork.outputs.package != ''
         with:
@@ -233,7 +263,6 @@ jobs:
             exit 1
           fi
           cd "$RUNNER_TEMP/release"
-          sha256sum -c SHA256SUMS
           files=("bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" SHA256SUMS)
           if [ -n "$PACKAGE" ]; then
             sha256sum "$PACKAGE" >>SHA256SUMS
@@ -242,6 +271,7 @@ jobs:
           else
             fork="It has no EnhancedGV package: the repository secret ENHANCEDGV_FORK_TOKEN is not set. Add it as installer/release/README.md says (\"The release workflow\") and run the workflow again."
           fi
+          # shellcheck disable=SC2088 # the device's ~, written as text
           {
             echo "Bathysphere $VERSION, a test build of commit $GITHUB_SHA."
             echo
@@ -257,9 +287,10 @@ jobs:
             echo "cd bathysphere-$VERSION-x86_64"
             echo "bash install.sh"
             echo "sudo bash install-helper.sh"
-            # shellcheck disable=SC2088 # the device's ~, written as text
+            echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l2 on"
+            echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l3 on"
             if [ -n "$PACKAGE" ]; then
-              echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode true"
+              echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode on"
               echo "~/.local/lib/bathysphere/bin/bathys install --file ../$PACKAGE"
             fi
             echo '```'

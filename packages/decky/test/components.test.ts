@@ -56,6 +56,9 @@ test("ButtonItem and DialogButton are buttons, with label and description as tex
   const [thumb] = draw(h(ui.DialogButton, { onClick: noop }, h("img", { src: "https://cdn.example.com/t.jpg" }), h("svg"), h("div", null, "Trailer")));
   assert.deepEqual({ ...thumb, onClick: 0 }, { type: "card", onClick: 0, children: [{ type: "image", src: "https://cdn.example.com/t.jpg", alt: "" }, { type: "text", text: "Trailer" }] });
   assert.match(thumb!.onClick, H);
+  const [off] = draw(h(ui.DialogButton, { disabled: true, onClick: noop }, h("img", { src: "https://cdn.example.com/t.jpg" })));
+  assert.equal(off!.type, "button", "a disabled thumbnail stays a disabled button");
+  assert.equal(off!.disabled, true);
 });
 
 test("ToggleField, Toggle and DialogCheckbox are toggles", () => {

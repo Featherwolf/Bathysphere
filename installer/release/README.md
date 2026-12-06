@@ -18,6 +18,7 @@ runs it in CI and makes a draft pre-release; `docs/device-test.md` is the checkl
 | `notices/` | Upstream licence texts: toolchain libraries (musl, wasi-libc, libunwind) and crates that ship none. |
 | `test-check-release.sh` | Breaks copies of a built release in 44 ways and checks that `check-release.sh` catches each. |
 | `test-build-release.sh` | Runs `build-release.sh` in a scratch clone with a stand-in `cargo build` (copies a real build's artifacts) and checks what it does. |
+| `test_release_workflow.py` | Runs the release workflow's fork install on forks that try to run code through npm (pytest, in CI). |
 
 ## Cutting a pre-release
 
@@ -121,17 +122,23 @@ of `Cargo.toml`) and `fork_ref`, the branch, tag or full commit id of Featherwol
 pack (default `main`). Its three jobs:
 
 - **build** (`contents: read`, no secret): the toolchain of "Build machine" (cargo-zigbuild and zig at
-  their pins), `build-release.sh --version <version>`, then `check-release.sh --publish`.
+  their pins), `build-release.sh --version <version>`, then `check-release.sh --publish`. It shows
+  `SHA256SUMS` on the run's summary page and gives its hash to the release job as a job output.
 - **fork** (`contents: read`): with the secret below, fetches the fork at `fork_ref` (the only step that
-  reads the token), installs its npm packages with `--ignore-scripts` and packs it with `bathys-plugin
-  pack --decky` and tools/review from the same commit as the release (`BATHYS_REVIEW_CLI` names that
-  checkout's review). No code of the fork or of its packages runs, and those steps never see the token.
-- **release** (`contents: write`, runs nothing of the build): checks the files against `SHA256SUMS`, adds
-  the fork's package to it, and makes a **draft pre-release** for the built commit with
-  `bathysphere-<ver>-x86_64.tar.gz`, `bathysphere-<ver>-src.tar.gz`, the fork's
-  `<id>-<version>.bpk` and `SHA256SUMS`. Its notes say how to install, link `docs/device-test.md` at
-  that commit, and carry `SHA256SUMS` and `build-info.txt`. The run's summary repeats `SHA256SUMS`, a
-  second place to compare the checksums with. It refuses a version whose tag or release (a draft too)
+  reads the token), installs its npm packages and packs it with `bathys-plugin pack --decky` and
+  tools/review from the same commit as the release (`BATHYS_REVIEW_CLI` names that checkout's review).
+  npm runs the program a project's `.npmrc` names as git even with `--ignore-scripts`, so the install
+  deletes the fork's `.npmrc` files, sets `--git=/bin/false`, and refuses a `package-lock.json` (or any
+  `npm-shrinkwrap.json`) with a package that is not an npm registry tarball with its integrity
+  (`test_release_workflow.py`). No code of the fork or of its packages runs, and those steps never see
+  the token.
+- **release** (`contents: write`, runs nothing of the build): first checks the build's `SHA256SUMS`
+  against the build job's output (another job of the run can replace an artifact, but not a job's
+  outputs) and the files against `SHA256SUMS`, adds the fork's package to it, and makes a **draft
+  pre-release** for the built commit with `bathysphere-<ver>-x86_64.tar.gz`, `bathysphere-<ver>-src.tar.gz`,
+  the fork's `<id>-<version>.bpk` and `SHA256SUMS`. Its notes say how to install, link
+  `docs/device-test.md` at that commit, and carry `SHA256SUMS` and `build-info.txt`. Its summary repeats
+  `SHA256SUMS` with the fork's package. It refuses a version whose tag or release (a draft too)
   exists already: delete the old draft first.
 
 The workflow never pushes a tag or a commit. A draft is visible only to people with write access; the

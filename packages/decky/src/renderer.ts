@@ -173,9 +173,9 @@ function convert(i: Inst): Item[] {
       const own = hostText(i).trim();
       const variant = /(Primary|Secondary)$/.exec(i.type)?.[1]?.toLowerCase();
       const onClick = h(i, "onClick", () => (p.onClick ?? p.onOKButton)?.(ev("click")));
-      // A thumbnail: a button around an image is a card with what it holds.
+      // A thumbnail: an enabled button around an image is a card with what it holds.
       const inner = nodes(kids(i));
-      if (inner.some((n) => n.type === "image")) return [{ type: "card", onClick, ...pad(i), children: inner }];
+      if (!p.disabled && inner.some((n) => n.type === "image")) return [{ type: "card", onClick, ...pad(i), children: inner }];
       return some(own && t(label), { type: "button", label: own || label, ...opt("variant", variant), ...opt("disabled", !!p.disabled), onClick, ...pad(i) }, t(p.description));
     }
     case "ToggleField":
