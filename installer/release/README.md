@@ -18,7 +18,7 @@ runs it in CI and makes a draft pre-release; `docs/device-test.md` is the checkl
 | `notices/` | Upstream licence texts: toolchain libraries (musl, wasi-libc, libunwind) and crates that ship none. |
 | `test-check-release.sh` | Breaks copies of a built release in 44 ways and checks that `check-release.sh` catches each. |
 | `test-build-release.sh` | Runs `build-release.sh` in a scratch clone with a stand-in `cargo build` (copies a real build's artifacts) and checks what it does. |
-| `test_release_workflow.py` | Runs release workflow steps: the fork install on forks that try to run code through npm, the fork build on forks that name their own build folder, the Hasheous key's step (also through links a fork planted), the pack's check of tools/review and the key, and the draft's files and notes (pytest, in CI). |
+| `test_release_workflow.py` | Runs the release workflow's draft step with a stand-in `gh`: the draft's files and notes; and checks that the workflow reads no secret (pytest, in CI). |
 
 ## Cutting a pre-release
 
@@ -116,71 +116,37 @@ well), that same toolchain, so every build works offline and runtime.wasm is the
 ## The release workflow
 
 `.github/workflows/release.yml` makes a test release without a maintainer machine. Start it in the
-Actions tab: "release", "Run workflow", the branch to build (its newest commit is built), a `version`
+Actions tab: "release", "Run workflow", the branch to build (its newest commit is built) and a `version`
 (`MAJOR.MINOR.PATCH[-PRE]`, for example `0.1.0-alpha.1`; the binaries still report the workspace version
-of `Cargo.toml`) and `fork_ref`, the branch, tag or full commit id of Featherwolf/EnhancedGV-Bathysphere to
-pack (default `main`). Its three jobs:
+of `Cargo.toml`). Its two jobs:
 
 - **build** (`contents: read`, no secret): the toolchain of "Build machine" (cargo-zigbuild and zig at
   their pins), `build-release.sh --version <version>`, then `check-release.sh --publish`; then it packs
   the test plugin (below) with this commit's `bathys-plugin pack --decky` and tools/review and adds it to
   `SHA256SUMS`. It shows `SHA256SUMS` on the run's summary page and gives its hash to the release job as a
   job output.
-- **fork** (`contents: read`): with the secret below, fetches the fork at `fork_ref` (the only step that
-  reads the token), installs its npm packages, builds it with `bathys-plugin build --decky`, adds the
-  Hasheous key (below) and packs it with `bathys-plugin pack --no-build` and tools/review, all from the
-  same commit as the release (`BATHYS_REVIEW_CLI` names that checkout's review). The build refuses a
-  fork whose `package.json` has `bathysphere` settings, so bathys-plugin builds and packs `dist/`, which
-  build writes afresh; the pack fails unless tools/review checked the package (`pack` alone only warns
-  when the review fails or is stale) and, with a key, the package holds it. npm runs the program a
-  project's `.npmrc` names as git even with `--ignore-scripts`, so the install deletes the fork's `.npmrc`
-  files, sets `--git=/bin/false`, and refuses a `package-lock.json` (or any `npm-shrinkwrap.json`) with a
-  package that is not an npm registry tarball with its integrity (`test_release_workflow.py`). No code of
-  the fork or of its packages runs, and those steps never see the token.
 - **release** (`contents: write`, runs nothing of the build): first checks the build's `SHA256SUMS`
   against the build job's output (another job of the run can replace an artifact, but not a job's
-  outputs) and the files against `SHA256SUMS`, adds the fork's package to it, and makes a **draft
-  pre-release** for the built commit with `bathysphere-<ver>-x86_64.tar.gz`, `bathysphere-<ver>-src.tar.gz`,
-  `bathysphere-<ver>-test-plugin.bpk`, the fork's `<id>-<version>.bpk` and `SHA256SUMS`. Its notes name
-  the test plugin, say what is missing (the fork's package, or its Hasheous key), say how to install, link
-  `docs/device-test.md` at that commit, and carry `SHA256SUMS` and `build-info.txt`. Its summary repeats
-  `SHA256SUMS` with the fork's package. It refuses a version whose tag or release (a draft too)
-  exists already: delete the old draft first.
+  outputs) and the files against `SHA256SUMS`, then makes a **draft pre-release** for the built commit
+  with `bathysphere-<ver>-x86_64.tar.gz`, `bathysphere-<ver>-src.tar.gz`,
+  `bathysphere-<ver>-test-plugin.bpk` and `SHA256SUMS`. Its notes name the test plugin, say where
+  EnhancedGV comes from (below), say how to install, link `docs/device-test.md` at that commit, and carry
+  `SHA256SUMS` and `build-info.txt`. It refuses a version whose tag or release (a draft too) exists
+  already: delete the old draft first.
 
 The workflow never pushes a tag or a commit. A draft is visible only to people with write access; the
 tag `v<ver>` is made at the built commit when the owner publishes the draft, which is the release's
 publication (RULES.md rule 19). The repository is public, and so are the run's logs and its artifacts
-(to anyone signed in to GitHub): the build's files go to the release job as an artifact kept for one day
-(built from public source), and the fork's package, with the Hasheous key, goes encrypted, with AES-256
-and a key derived from the token and the run id, so only the jobs that hold the token can read it.
-Inputs reach the shell steps only through `env`, and every action is pinned to a commit. A fork that
-does not pack fails the run, and no draft is made.
+(to anyone signed in to GitHub): the build's files go to the release job as an artifact kept for one day,
+built from public source. The workflow reads no secret. Inputs reach the shell steps only through `env`,
+and every action is pinned to a commit.
 
-**The secret.** The fork's repository is private, so the fork job reads it with the repository secret
-`ENHANCEDGV_FORK_TOKEN`: a fine-grained personal access token (GitHub, Settings, Developer settings,
-Personal access tokens, Fine-grained tokens) with resource owner Featherwolf, repository access "Only
-select repositories" with Featherwolf/EnhancedGV-Bathysphere alone, and the repository permission
-"Contents: Read-only" (GitHub adds "Metadata: Read-only" itself); nothing else, and an expiry date. Add it
-in this repository: Settings, Secrets and variables, Actions, New repository secret, name
-`ENHANCEDGV_FORK_TOKEN`. Without it the release is made without the fork, and its notes say so. GitHub
-gives repository secrets to runs that someone with write access starts, never to pull requests from
-forks.
-
-**The Hasheous key.** EnhancedGV's backend reads its Hasheous app key from the file `hasheous_client_key`
-in its folder, which is the package's root: the key Hasheous issued to EnhancedGV's registered
-application, which unlocks Hasheous' IGDB proxy (covers, screenshots and genres of non-Steam games without
-the user's own IGDB account). The fork job takes it from the repository secret `ENHANCEDGV_HASHEOUS_KEY`:
-the key alone, the same value as EnhancedGV's own `HASHEOUS_CLIENT_API_KEY` secret (add it as above, with
-that name). Only the step that writes it into the package gets the secret, after the build and before
-the pack, and it runs no program: no code of the fork, no npm and no build script. It checks the key as the
-backend does (8 to 512 of `A-Z a-z 0-9 . _ ~ + / = -`, spaces around it ignored) and fails the run
-otherwise, without printing it. It writes only a new file in the `dist/` build made, never through a
-link: a fork that planted one there fails the run. GitHub hides the secret's value in the logs; the key travels only inside
-the fork's encrypted package, never in the build's files or the source tarball. Without the secret the
-fork's package has no key (IGDB artwork for non-Steam games then needs the user's own IGDB account), and
-the notes say so. The key is in the package: anyone who has the package can read it, as with
-EnhancedGV's own releases. It identifies the app, not a user, and Hasheous can replace it. Catalog
-packages still carry no build-time secrets (SPEC §9.3); this is a developer-mode package (§9.4).
+**EnhancedGV.** A plugin's keys and tokens live with the plugin, so the release holds none, and no token
+into the EnhancedGV fork: Featherwolf/EnhancedGV-Bathysphere makes its own draft release, with the package
+and its SHA-256. Its workflow packs the fork with `bathys-plugin` and tools/review of the Bathysphere commit
+it pins (`BATHYSPHERE_COMMIT` in its `.github/workflows/build.yml`) and writes EnhancedGV's Hasheous app
+key from that repository's own secret into the package; its README and NOTICE say how. Before the fork's
+release, move that pin to this release's commit, so EnhancedGV is packed by the Bathysphere it runs on.
 
 **The test plugin.** `bathysphere-<ver>-test-plugin.bpk` is Device Test Plugin, hostd's end-to-end Decky fork
 (`crates/bathys-hostd/tests/fixtures/e2e/decky`) of the built commit, so `docs/device-test.md` can try
@@ -252,8 +218,8 @@ The workflow is checked with actionlint 1.7.12 (`actionlint_1.7.12_linux_amd64.t
 No symlinks, hard links, devices, absolute paths or `..`; owner and group 0; every mtime is
 `SOURCE_DATE_EPOCH`; files 0644 or 0755, directories 0755. `bathysphere-<ver>-src.tar.gz` is
 `git archive` of the commit the binaries were built from, top directory `bathysphere-<ver>/`.
-`SHA256SUMS` has one `sha256sum` line for each tarball (the release workflow adds one for the test plugin
-and one for the fork's package). The installed layout is `$prefix/bin/` and `$prefix/share/bathysphere/` as in the tarball, the
+`SHA256SUMS` has one `sha256sum` line for each tarball (the release workflow adds one for the test plugin).
+The installed layout is `$prefix/bin/` and `$prefix/share/bathysphere/` as in the tarball, the
 unit at `$XDG_CONFIG_HOME/systemd/user/bathysphere-hostd.service` and the install manifest at
 `$XDG_STATE_HOME/bathysphere/install-manifest.json`.
 

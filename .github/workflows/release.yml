@@ -1,34 +1,23 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Release (SPEC §9.4; installer/release/README.md, "The release workflow"): the owner starts it from
-# the Actions tab with a version and a git ref of the EnhancedGV fork. It builds the release of the
-# commit it runs on, packs the fork and the test plugin with that commit's bathys-plugin, and makes a
-# DRAFT pre-release for that commit: only people with write access see a draft, and its tag
-# v<version> is made when the owner publishes it. Nothing here pushes a tag or a commit.
+# the Actions tab with a version. It builds the release of the commit it runs on, packs the test plugin
+# with that commit's bathys-plugin, and makes a DRAFT pre-release for that commit: only people with
+# write access see a draft, and its tag v<version> is made when the owner publishes it. Nothing here
+# pushes a tag or a commit. It holds no plugin's key and no token but the run's own: EnhancedGV comes
+# from its fork's own draft release.
 #
 # - job "build" (contents: read, no secret): installer/release/build-release.sh with the pinned
 #   toolchain and check-release.sh --publish; then the test plugin, hostd's end-to-end Decky fork
 #   (crates/bathys-hostd/tests/fixtures/e2e/decky), packed and added to SHA256SUMS, whose hash is a
 #   job output.
-# - job "fork" (contents: read): only when the repository secret ENHANCEDGV_FORK_TOKEN is set, a
-#   fine-grained token with read-only Contents on Featherwolf/EnhancedGV-Bathysphere alone. Its
-#   first step fetches the fork with it and derives the run's transfer key; the steps that install
-#   the fork's npm packages, build and pack it never get the token. They install with
-#   --ignore-scripts, without the fork's .npmrc files and with git disabled, only npm registry
-#   packages with their integrity; Bathysphere's own bathys-plugin and tools/review build, pack and
-#   check it. So no code of the fork or its packages runs. Between the build and the pack, one step
-#   alone gets the secret ENHANCEDGV_HASHEOUS_KEY (EnhancedGV's Hasheous app key) and writes it into
-#   the package build made, never through a link; it runs nothing else. The pack fails unless
-#   tools/review checked the package.
 # - job "release" (contents: write): runs none of the build's code. It checks the files against the
-#   build job's output (another job can replace an artifact, not a job's outputs), adds the package
-#   to SHA256SUMS, writes the notes and makes the draft with gh.
+#   build job's output (another job can replace an artifact, not a job's outputs), writes the notes
+#   and makes the draft with gh.
 #
-# The repository is public, and so are its run logs and artifacts (to anyone signed in to GitHub).
-# The build's files go to the release job as an artifact kept for a day: they are built from public
-# source. The fork's package, with the Hasheous key in it, goes encrypted (AES-256, with a key derived
-# from the token and the run id), so only the jobs that hold the token can read it. Inputs reach shell
-# steps only through env. Third-party actions are pinned by commit.
+# The repository is public, and so are its run logs and artifacts (to anyone signed in to GitHub). The
+# build's files go to the release job as an artifact kept for a day: they are built from public source.
+# Inputs reach shell steps only through env. Third-party actions are pinned by commit.
 name: release
 run-name: release ${{ inputs.version }}
 
@@ -39,11 +28,6 @@ on:
         description: "Version, MAJOR.MINOR.PATCH[-PRE] (e.g. 0.1.0-alpha.1); the draft's tag is v<version>"
         required: true
         type: string
-      fork_ref:
-        description: "Branch, tag or full commit id of Featherwolf/EnhancedGV-Bathysphere"
-        required: true
-        default: main
-        type: string
 
 permissions: {}
 
@@ -52,7 +36,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FORK_REPO: Featherwolf/EnhancedGV-Bathysphere
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
@@ -130,150 +113,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  fork:
-    name: Pack the EnhancedGV fork
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    outputs:
-      package: ${{ steps.pack.outputs.package }}
-      sha256: ${{ steps.pack.outputs.sha256 }}
-      commit: ${{ steps.fetch.outputs.commit }}
-      hasheous: ${{ steps.key.outputs.hasheous }}
-    steps:
-      - name: Fetch the fork (the only step with the token)
-        id: fetch
-        env:
-          FORK_TOKEN: ${{ secrets.ENHANCEDGV_FORK_TOKEN }}
-          FORK_REF: ${{ inputs.fork_ref }}
-        run: |
-          if [ -z "$FORK_TOKEN" ]; then
-            echo "::notice::ENHANCEDGV_FORK_TOKEN is not set: the release goes out without the fork."
-            exit 0
-          fi
-          if [[ ! "$FORK_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ || "$FORK_REF" == *..* ]]; then
-            echo "::error::fork_ref is not a branch, tag or full commit id"
-            exit 1
-          fi
-          fork="$RUNNER_TEMP/fork"
-          git init -q "$fork"
-          basic="$(printf 'x-access-token:%s' "$FORK_TOKEN" | base64 -w0)"
-          echo "::add-mask::$basic"
-          GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" \
-            git -C "$fork" fetch -q --depth=1 --no-tags "https://github.com/$FORK_REPO" "$FORK_REF"
-          git -C "$fork" checkout -q --detach FETCH_HEAD
-          # The key that carries the package to the release job: only a holder of the token can
-          # derive it, and it opens nothing but this run's artifact.
-          (umask 077 && printf '%s\n%s\n' "$FORK_TOKEN" "$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1 >"$RUNNER_TEMP/fork.key")
-          echo "commit=$(git -C "$fork" rev-parse HEAD)" >>"$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: steps.fetch.outputs.commit != ''
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.fetch.outputs.commit != ''
-        with:
-          node-version: "22"
-
-      - name: Install the fork's npm packages (no token, nothing of the fork runs)
-        if: steps.fetch.outputs.commit != ''
-        run: |
-          # npm runs the program a project's .npmrc names as git, --ignore-scripts or not. So the
-          # fork's .npmrc files go, git is /bin/false, and each package must be an npm registry
-          # tarball with its integrity: no git, file, link or other source.
-          fork="$RUNNER_TEMP/fork"
-          find "$fork" -name .npmrc -delete
-          if [ -e "$fork/npm-shrinkwrap.json" ] || ! jq -e '.packages | del(.[""]) | all((.resolved // "" | startswith("https://registry.npmjs.org/")) and .integrity and (.link | not))' "$fork/package-lock.json" >/dev/null; then
-            echo "::error::the fork's package-lock.json may hold only npm registry packages with their integrity"
-            exit 1
-          fi
-          cd "$fork"
-          npm ci --ignore-scripts --git=/bin/false --no-audit --no-fund
-
-      - name: Build it with this commit's bathys-plugin (no token)
-        if: steps.fetch.outputs.commit != ''
-        run: |
-          # bathys-plugin then builds and packs dist/, which build writes afresh: the fork may not name
-          # another folder (or entry) in its package.json.
-          if ! jq -e '.bathysphere == null' "$RUNNER_TEMP/fork/package.json" >/dev/null; then
-            echo "::error::the fork's package.json may not have \"bathysphere\" settings"
-            exit 1
-          fi
-          # The manifest validator bathys-plugin builds is wasm32-wasip1 (rust-toolchain.toml).
-          rustup toolchain install || rustup show
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build -w tools/review
-          node packages/plugin-cli/bin/bathys-plugin.js build --decky "$RUNNER_TEMP/fork"
-
-      - name: Add EnhancedGV's Hasheous key (the only step with it; runs nothing)
-        id: key
-        if: steps.fetch.outputs.commit != ''
-        env:
-          HASHEOUS_KEY: ${{ secrets.ENHANCEDGV_HASHEOUS_KEY }}
-        run: |
-          # The backend reads it from hasheous_client_key in its folder, the package's root (EnhancedGV's
-          # main.py, HASHEOUS_KEY_FILE). build leaves that file out; pack --no-build takes it.
-          if [ -z "$HASHEOUS_KEY" ]; then
-            echo "::notice::ENHANCEDGV_HASHEOUS_KEY is not set: the fork's package has no Hasheous key."
-            exit 0
-          fi
-          # The backend's own check (_HASHEOUS_KEY_RE, after strip()).
-          re='^[[:space:]]*([A-Za-z0-9._~+/=-]{8,512})[[:space:]]*$'
-          if [[ ! "$HASHEOUS_KEY" =~ $re ]]; then
-            echo "::error::ENHANCEDGV_HASHEOUS_KEY is not a Hasheous key (8 to 512 of A-Z a-z 0-9 . _ ~ + / = -)"
-            exit 1
-          fi
-          # Only a new file in the folder build just made, never through a link.
-          d="$RUNNER_TEMP/fork/dist"
-          if [[ ! -d $d || -L $d || ! -f $d/manifest.json || -e $d/hasheous_client_key || -L $d/hasheous_client_key ]]; then
-            echo "::error::$d is not the package build made"
-            exit 1
-          fi
-          printf '%s' "${BASH_REMATCH[1]}" >"$d/hasheous_client_key"
-          echo "hasheous=yes" >>"$GITHUB_OUTPUT"
-
-      - name: Pack it (no token, no key in its environment)
-        id: pack
-        if: steps.fetch.outputs.commit != ''
-        env:
-          # Only this checkout's tools/review checks the package, never one from the fork's tree.
-          BATHYS_REVIEW_CLI: ${{ github.workspace }}/tools/review/dist/src/cli.js
-          HASHEOUS: ${{ steps.key.outputs.hasheous }}
-        run: |
-          fork="$RUNNER_TEMP/fork"
-          name="$(jq -r '"\(.id)-\(.version).bpk"' "$fork/manifest.json")"
-          if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.bpk$ ]]; then
-            echo "::error::the fork's manifest.json has no usable id and version"
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/pkg"
-          node packages/plugin-cli/bin/bathys-plugin.js pack --no-build --json "$fork" --out "$RUNNER_TEMP/pkg/$name" | tee "$RUNNER_TEMP/pack.json"
-          # pack only warns when tools/review fails or is stale; here it must have checked the package.
-          if ! jq -e --arg h "$HASHEOUS" '.permissionSource == "tools/review" and ($h == "" or any(.files[]; . == "hasheous_client_key"))' "$RUNNER_TEMP/pack.json" >/dev/null; then
-            echo "::error::tools/review did not check the fork's package, or the package lacks the Hasheous key the key step wrote"
-            exit 1
-          fi
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:$RUNNER_TEMP/fork.key" \
-            -in "$RUNNER_TEMP/pkg/$name" -out "$RUNNER_TEMP/fork.bpk.enc"
-          rm -f "$RUNNER_TEMP/fork.key"
-          echo "package=$name" >>"$GITHUB_OUTPUT"
-          echo "sha256=$(sha256sum <"$RUNNER_TEMP/pkg/$name" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.pack.outputs.package != ''
-        with:
-          name: fork
-          path: ${{ runner.temp }}/fork.bpk.enc
-          retention-days: 1
-          if-no-files-found: error
-
   release:
     name: Make the draft pre-release
-    needs: [build, fork]
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -292,31 +134,10 @@ jobs:
           echo "$SUMS  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.fork.outputs.package != ''
-        with:
-          name: fork
-          path: ${{ runner.temp }}/fork
-
-      - name: Decrypt the fork's package
-        if: needs.fork.outputs.package != ''
-        env:
-          FORK_TOKEN: ${{ secrets.ENHANCEDGV_FORK_TOKEN }}
-          PACKAGE: ${{ needs.fork.outputs.package }}
-          SHA256: ${{ needs.fork.outputs.sha256 }}
-        run: |
-          printf '%s\n%s\n' "$FORK_TOKEN" "$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1 |
-            openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$RUNNER_TEMP/fork/fork.bpk.enc" -out "$RUNNER_TEMP/release/$PACKAGE"
-          echo "$SHA256  $RUNNER_TEMP/release/$PACKAGE" | sha256sum -c -
-
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          FORK_REF: ${{ inputs.fork_ref }}
-          PACKAGE: ${{ needs.fork.outputs.package }}
-          FORK_COMMIT: ${{ needs.fork.outputs.commit }}
-          HASHEOUS: ${{ needs.fork.outputs.hasheous }}
         run: |
           # build-release.sh checked VERSION (MAJOR.MINOR.PATCH[-PRE]) before the build.
           tag="v$VERSION"
@@ -327,20 +148,13 @@ jobs:
           fi
           cd "$RUNNER_TEMP/release"
           test="bathysphere-$VERSION-test-plugin.bpk"
-          files=("bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" "$test" SHA256SUMS)
-          if [ -n "$PACKAGE" ]; then
-            sha256sum "$PACKAGE" >>SHA256SUMS
-            files+=("$PACKAGE")
-            fork="The EnhancedGV fork is $PACKAGE, packed from $FORK_REPO at $FORK_REF (commit $FORK_COMMIT)."
-            [ -n "$HASHEOUS" ] || fork="$fork It has no Hasheous key: the repository secret ENHANCEDGV_HASHEOUS_KEY is not set, so IGDB artwork for non-Steam games needs the user's own IGDB account."
-          else
-            fork="It has no EnhancedGV package: the repository secret ENHANCEDGV_FORK_TOKEN is not set. Add it as installer/release/README.md says (\"The release workflow\") and run the workflow again."
-          fi
           # shellcheck disable=SC2088 # the device's ~, written as text
           {
             echo "Bathysphere $VERSION, a test build of commit $GITHUB_SHA."
             echo
-            echo "A draft: only people with write access to this repository see it. Publishing it makes the tag $tag at that commit. $fork"
+            echo "A draft: only people with write access to this repository see it. Publishing it makes the tag $tag at that commit."
+            echo
+            echo "EnhancedGV is not in it: it comes from the draft release of Featherwolf/EnhancedGV-Bathysphere, with its SHA-256. That fork packs it with the Bathysphere commit it pins (BATHYSPHERE_COMMIT in its .github/workflows/build.yml), which should be this release's commit."
             echo
             echo "$test is a test plugin, not a real one: Device Test Plugin, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist."
             echo
@@ -357,7 +171,6 @@ jobs:
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l2 on"
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l3 on"
             echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode on"
-            [ -z "$PACKAGE" ] || echo "~/.local/lib/bathysphere/bin/bathys install --file ../$PACKAGE"
             echo "~/.local/lib/bathysphere/bin/bathys install --file ../$test"
             echo '```'
             echo
@@ -376,5 +189,6 @@ jobs:
             echo '```'
           } >"$RUNNER_TEMP/notes.md"
           url="$(gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
-            --title "Bathysphere $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}")"
-          { echo "Draft pre-release: $url"; echo; echo '```'; cat SHA256SUMS; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+            --title "Bathysphere $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" "$test" SHA256SUMS)"
+          echo "Draft pre-release: $url" >>"$GITHUB_STEP_SUMMARY"
