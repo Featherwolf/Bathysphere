@@ -618,6 +618,9 @@ fn wedged_x_server_does_not_hang() {
 
 #[test]
 fn gamescope_atoms_under_xvfb() {
+    // A made-up app id that no measured value in the report can contain by chance, as a short id
+    // like 620 can (a time of 1.620 ms).
+    const APPID: u32 = 3_965_291_517;
     let Some(x) = xvfb() else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut fx = fixtures::deck_webpack();
@@ -631,17 +634,17 @@ fn gamescope_atoms_under_xvfb() {
     let p = bathys_doctor::binaries::gamescope(&b, &env, &facts, false);
     assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Fail, "{}", p.observed);
     set_root_cardinal(&x.display, "GAMESCOPE_XWAYLAND_SERVER_ID", &[0]);
-    set_root_cardinal(&x.display, "GAMESCOPE_FOCUSED_APP", &[620]);
-    set_root_cardinal(&x.display, "GAMESCOPE_FOCUSABLE_APPS", &[620, 769]);
+    set_root_cardinal(&x.display, "GAMESCOPE_FOCUSED_APP", &[APPID]);
+    set_root_cardinal(&x.display, "GAMESCOPE_FOCUSABLE_APPS", &[APPID, 769]);
     let p = bathys_doctor::binaries::gamescope(&b, &env, &facts, false);
     assert_eq!(p.status, bathys_proto::doctor::CheckStatus::Pass, "{} {}", p.observed, p.data);
     assert_eq!(p.data["rootSize"], json!({"width": 1280, "height": 800}));
     assert_eq!(p.data["focusedAppPresent"], true);
     assert_eq!(p.data["focusableApps"], 2);
     assert!(p.data.get("focusedAppid").is_none(), "no app ids without includeGameNames");
-    assert!(!p.data.to_string().contains("620"));
+    assert!(!p.data.to_string().contains(&APPID.to_string()));
     let p = bathys_doctor::binaries::gamescope(&b, &env, &facts, true);
-    assert_eq!(p.data["focusedAppid"], 620);
+    assert_eq!(p.data["focusedAppid"], APPID);
     // Through the whole run (kit v1), with includeGameNames off the report has no app id.
     let cfg = DoctorConfig {
         env,
@@ -654,7 +657,7 @@ fn gamescope_atoms_under_xvfb() {
     let report: Value = serde_json::from_str(&run.report_json()).unwrap();
     let l05 = report["results"].as_array().unwrap().iter().find(|r| r["id"] == "L0-5").unwrap();
     assert_eq!(l05["status"], "pass", "{l05}");
-    assert!(!report.to_string().contains("620"));
+    assert!(!report.to_string().contains(&APPID.to_string()));
     // L1-5 (the overlay's gamescope rule) is in the overlay profile now.
     assert!(!report["results"].as_array().unwrap().iter().any(|r| r["id"] == "L1-5"));
     let run = bathys_doctor::collect(&cfg, &opts("overlay")).unwrap().finish().unwrap();
