@@ -3,6 +3,7 @@
 carries both tarballs, the test plugin and SHA256SUMS, and its notes say where EnhancedGV comes from. The
 workflow reads no secret: a plugin's keys and tokens live with the plugin (SPEC §9.4)."""
 import os
+import re
 import subprocess
 import textwrap
 
@@ -43,4 +44,10 @@ def test_the_draft_carries_the_release_and_the_test_plugin_and_names_enhancedgvs
     assert f"{test} is a test plugin, not a real one" in notes
     assert f"bathys install --file ../{test}" in notes
     assert "EnhancedGV is not in it: it comes from the draft release of Featherwolf/EnhancedGV-Bathysphere" in notes
-    assert "secrets." not in open(WORKFLOW, encoding="utf-8").read()
+
+
+def test_the_workflow_reads_no_secret():
+    reads = re.compile(r"\$\{\{(?:(?!\}\}).)*?\bsecrets\b", re.S)  # the secrets context in an expression
+    for read in ["secrets.X", "secrets['X']", "toJSON(secrets)", "format('{0}', secrets.X)"]:
+        assert reads.search("x: ${{ %s }}" % read), read
+    assert not reads.search(open(WORKFLOW, encoding="utf-8").read())
