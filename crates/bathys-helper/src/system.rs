@@ -11,6 +11,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use zbus::proxy::CacheProperties;
@@ -196,12 +197,17 @@ impl Runner for System {
     }
 }
 
-/// Runs `argv`, a systemd-run line whose command writes its stdout and stderr to the files
+/// Runs `argv`, a systemd-run line whose command appends its stdout and stderr to the files
 /// `stdout` and `stderr` in `dir`, and reads them back: not through pipes, which systemd-run
 /// would hand to systemd over the system bus, and Fedora's SELinux policy lets the bus refuse
 /// the helper's. Both files go before the run, so nothing left there (a symlink) can turn
-/// systemd's write elsewhere, and after it. systemd-run's own output follows the command's.
+/// systemd's write elsewhere, and after it. While the command runs, each is cut back to
+/// [`OUTPUT_MAX`] bytes every 50 ms, so a command that prints a lot cannot fill `/run`, which is
+/// in memory. systemd-run's own output follows the command's.
 pub fn run_to_files(argv: &[String], dir: &Path) -> io::Result<Ran> {
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return Err(io::Error::other(format!("{} is missing: install the helper again", dir.display())));
+    }
     let files = [dir.join("stdout"), dir.join("stderr")];
     let remove = |p: &Path| match fs::remove_file(p) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -210,28 +216,47 @@ pub fn run_to_files(argv: &[String], dir: &Path) -> io::Result<Ran> {
     for f in &files {
         remove(f)?;
     }
-    let ran = capture(argv)?;
+    let done = AtomicBool::new(false);
+    let (ran, cut) = std::thread::scope(|s| {
+        let trim = s.spawn(|| {
+            let mut cut = false;
+            while !done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                for f in &files {
+                    cut |= open_own(f, true).is_some_and(|f| f.set_len(OUTPUT_MAX as u64).is_ok());
+                }
+            }
+            cut
+        });
+        let ran = capture(argv);
+        done.store(true, Ordering::Relaxed);
+        (ran, trim.join().unwrap_or(true))
+    });
+    let ran = ran?;
     let ((mut out, cut_out), (mut err, cut_err)) = (output(&files[0]), output(&files[1]));
     for f in &files {
         let _ = remove(f);
     }
     out.extend_from_slice(ran.stdout.as_bytes());
     err.extend_from_slice(ran.stderr.as_bytes());
-    let mut truncated = ran.truncated || cut_out || cut_err;
+    let mut truncated = ran.truncated || cut || cut_out || cut_err;
     let (stdout, stderr) = (text(&out, &mut truncated), text(&err, &mut truncated));
     Ok(Ran { stdout, stderr, truncated, ..ran })
 }
 
-/// The first [`OUTPUT_MAX`] bytes of an output file (reading no further): only a regular file of
-/// the helper's own uid, opened without following a symlink or waiting on a FIFO; nothing otherwise.
-fn output(path: &Path) -> (Vec<u8>, bool) {
+/// An output file: only a regular file of the helper's own uid with no other link, opened without
+/// following a symlink or waiting on a FIFO; to write, only one over [`OUTPUT_MAX`] bytes.
+fn open_own(path: &Path, over: bool) -> Option<fs::File> {
     let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
-    match OpenOptions::new().read(true).custom_flags(flags).open(path) {
-        Ok(f) if f.metadata().is_ok_and(|m| m.is_file() && m.uid() == rustix::process::geteuid().as_raw()) => {
-            keep(Some(f.take(OUTPUT_MAX as u64 + 1)))
-        }
-        _ => (Vec::new(), false),
-    }
+    let f = OpenOptions::new().read(!over).write(over).custom_flags(flags).open(path).ok()?;
+    let m = f.metadata().ok()?;
+    let own = m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.nlink() == 1;
+    (own && (!over || m.len() > OUTPUT_MAX as u64)).then_some(f)
+}
+
+/// The first [`OUTPUT_MAX`] bytes of an output file (reading no further); nothing if it is not one.
+fn output(path: &Path) -> (Vec<u8>, bool) {
+    keep(open_own(path, false).map(|f| f.take(OUTPUT_MAX as u64 + 1)))
 }
 
 /// Runs `argv` with stdin `/dev/null`, an empty environment and cwd `/`, keeping at most
@@ -495,15 +520,38 @@ mod tests {
         let elsewhere = d.path().join("elsewhere");
         fs::write(&elsewhere, "keep").unwrap();
         std::os::unix::fs::symlink(&elsewhere, &out).unwrap();
-        let r = run("true".into());
-        assert_eq!((r.stdout.as_str(), fs::read_to_string(&elsewhere).unwrap().as_str()), ("", "keep"));
+        let r = run(format!("echo new > {}", out.display()));
+        assert_eq!((r.stdout.as_str(), fs::read_to_string(&elsewhere).unwrap().as_str()), ("new\n", "keep"));
         assert!(fs::symlink_metadata(&out).is_err());
-        // Made by the command as a symlink or a FIFO instead of a file: not read, not waited on.
+        // Made by the command as a symlink, a FIFO, another's file or a second link to a file: not
+        // read, not waited on, not cut.
         let r = run(format!("ln -s {} {}; mkfifo {}", elsewhere.display(), out.display(), err.display()));
         assert_eq!((r.stdout.as_str(), r.stderr.as_str()), ("", ""));
-        // Over the limit: cut and marked.
+        let big = d.path().join("big");
+        fs::write(&big, [b'b'; 100_000]).unwrap();
+        let chown = if rustix::process::geteuid().is_root() { "/usr/bin/chown 65534" } else { "rm" };
+        let r = run(format!(
+            "ln {} {o}; echo x > {e}; {chown} {e}; /usr/bin/sleep 0.2",
+            big.display(),
+            o = out.display(),
+            e = err.display()
+        ));
+        assert_eq!((r.stdout.as_str(), r.stderr.as_str(), fs::metadata(&big).unwrap().len()), ("", "", 100_000));
+        // Over the limit: cut and marked; read no further (a sparse terabyte); and kept near the
+        // limit while the command still writes, so /run does not fill.
         let r = run(format!("/usr/bin/head -c 65537 /dev/zero | /usr/bin/tr '\\0' a > {}", out.display()));
         assert_eq!((r.stdout.len(), r.truncated), (65536, true));
+        fs::File::create(&out).unwrap().set_len(1 << 40).unwrap();
+        let start = Instant::now();
+        assert_eq!((output(&out).0.len(), start.elapsed() < Duration::from_secs(5)), (65536, true));
+        let o = out.display();
+        let r = run(format!(
+            "for i in $(/usr/bin/seq 40); do /usr/bin/head -c 1000000 /dev/zero >> {o}; /usr/bin/sleep 0.02; done; /usr/bin/stat -c %s {o} >&2"
+        ));
+        let size: u64 = r.stderr.trim().parse().unwrap();
+        assert!(r.truncated && size < 8_000_000, "{size} bytes at the end of 40 MB");
+        // No output folder (a helper installed without its unit's RuntimeDirectory=).
+        assert!(run_to_files(&["/bin/true".into()], &d.path().join("gone")).is_err());
     }
 
     #[test]
