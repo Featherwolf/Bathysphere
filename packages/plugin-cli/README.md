@@ -166,9 +166,10 @@ starts; `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve 
 `__PLUGIN_VERSION__` come from `plugin.json` and `package.json`; dynamic `import()` is bundled in;
 imported images become `asset:<path>` references (an image from outside `assets/` is copied to
 `assets/<its path>`, since the package holds only `assets/`) and other imported files empty strings.
-`window`, `localStorage` and `fetch` are the stand-in's globals there, so they are not reported
-(`XMLHttpRequest` and `Intl` are, since they throw `ENOTSUP`). With a manifest `backend` (a fork's
-Python backend, SPEC §5.5), every build also copies `plugin.json`, the `.py` files beside the
+`window`, `localStorage`, `fetch` and `navigator`'s `language` and `languages` are the stand-in's globals there,
+so they are not reported (`XMLHttpRequest` and `Intl` are, since they throw `ENOTSUP`, and so is any other member
+of `navigator`). With a manifest `backend` (a fork's
+Python backend, SPEC §5.5), every build also copies `plugin.json`, `package.json`, the `.py` files beside the
 manifest and `py_modules/` into the package as they are. Nothing else of the backend's is packed
 yet: each other folder gets a warning (`package.backend-folder-left-out`), since a backend that
 reads it fails when it runs.

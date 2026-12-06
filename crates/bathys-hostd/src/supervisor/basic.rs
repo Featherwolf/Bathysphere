@@ -142,6 +142,10 @@ impl Supervisor for BasicSupervisor {
         Ok(self.core.logs.tail(plugin, lines, self.core.ctx.now_ms()))
     }
 
+    fn remove_logs(&self, plugin: &PluginId) -> std::io::Result<()> {
+        self.core.logs.remove(plugin)
+    }
+
     fn last_isolation(&self) -> Option<IsolationReport> {
         self.core.isolation()
     }

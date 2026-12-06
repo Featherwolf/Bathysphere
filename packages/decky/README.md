@@ -16,10 +16,10 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
   `ui.modal.open`), and ENOTSUP for what Bathysphere does not provide yet.
 - `src/globals.ts`: `window`, `SP_REACT`, `SP_REACTDOM`, `DFL`, `Event`, `EventTarget`, `CustomEvent`,
   `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`, `SteamClient`,
-  `open` on `Navigation`, a `Date` in the device's time zone (the runtime's latest offsets), and `Intl`, `Audio` and
-  `XMLHttpRequest` (ENOTSUP).
-- `src/loader.ts`: the invokes of §5.2: `activate`, `render`, `ui.event`, `surface.closed`, `backend.event`,
-  `steam.callback`, `deactivate`.
+  `open` on `Navigation`, `navigator`'s languages, `requestAnimationFrame` on timers, a `Date` in the device's time
+  zone (the runtime's latest offsets), and `Intl`, `Audio` and `XMLHttpRequest` (ENOTSUP).
+- `src/loader.ts`: the invokes of §5.2: `activate`, `render` (the Quick Access tab, `gamePageSections`' components
+  and routes), `ui.event`, `surface.closed`, `backend.event`, `steam.callback`, `deactivate`.
 
 The stand-ins are written from the names, signatures and behaviour Decky plugins rely on, never from Decky's
 code (RULES.md rule 9).

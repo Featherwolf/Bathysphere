@@ -86,7 +86,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 npm test --workspaces --if-present
 node examples/scripts/check.mjs
-python3 -m pytest tools -q
+python3 -m pytest tools installer/release -q
 python3 -m pytest packages/decky/python/tests -q
 ```
 
@@ -146,17 +146,29 @@ Done:
   and `init.utcOffsets` for the stand-ins' local `Date`; then, from the owner's answers, one
   Bathysphere Quick Access tab, Steam's side menus closing, `Navigation.NavigateBack` and
   `CloseSideMenus`, and the anchor packs verified on the newest beta (#29).
+- Step D1, the first downloadable version: a release workflow the owner starts makes a draft
+  pre-release built in CI, with the EnhancedGV fork (Featherwolf/EnhancedGV-Bathysphere, from
+  EnhancedGV 0.21.1) packed by the same commit's `bathys-plugin`; what the fork needed from the
+  platform (game-page sections through `definePlugin`, the app ctx of games not installed, the
+  stand-ins' `navigator`, `requestAnimationFrame`, ref elements and `richText`); `bathys doctor
+  --logs`; and the device checklist `docs/device-test.md`. Then, from the owner's answers: the
+  release packs EnhancedGV's Hasheous key from a repository secret and a test plugin (hostd's
+  end-to-end Decky fork, with a page, a Steam event and a harmless write), and the fork's own CI
+  packs with `bathys-plugin pack --decky` instead of making a Decky zip (#30).
 
 In progress: nothing. The next step is the first one under Next.
 
 Next, in the order the owner agreed:
-- Testing on a device (SteamOS 3.7 or later, Bazzite, CachyOS). #28 could not try the helper's
-  hardened service under a real systemd (PAM, `systemd-run`, whether it needs `CAP_SYS_ADMIN`,
-  Bazzite's SELinux label) or measure §10.2's budgets on the pinned Python. It starts with the first
-  downloadable version: the owner tries EnhancedGV on it, then names more plugins to test. #29's
-  route pages in Steam were checked against Steam's UI code only: B going back, the focus hand-off,
-  the bar's self-test and the page's size on the webpack stable and the Vite beta, Steam's side menus
-  closing as a page opens, and the Bathysphere Quick Access tab's list, B back to it and its focus.
+- The device test with the owner: a draft of the release workflow and `docs/device-test.md`, on Bazzite
+  first, then SteamOS 3.7 or later and CachyOS; the owner tries EnhancedGV, then names more plugins to
+  test. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
+  `systemd-run`, whether it needs `CAP_SYS_ADMIN`, Bazzite's SELinux label), §10.2's budgets on the
+  pinned Python, and EnhancedGV's section on Steam's game page, its dialogs and the Bathysphere Quick
+  Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only; and with the
+  release's test plugin, #29's route pages (B going back, the focus hand-off, the bar's self-test and
+  icon, the page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
+  #30 lists EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for
+  its gallery.
 - Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
   After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
   2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound

@@ -3,7 +3,8 @@
  * The entry of a `bathys-plugin build --decky` bundle (SPEC §5.6). `start` answers the host's invokes
  * for the plugin a fork's `definePlugin` callback returns: `activate` runs the callback (with a ServerAPI,
  * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
- * `main`) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
+ * `main`), the component of its id in the plugin's `gamePageSections` (a game-page section, with its ctx as
+ * props) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
  * new render with other params draws again), and its first tree answers `render`, later ones are pushed;
  * `surface.closed` unmounts it (a modal's runs its cancel handler first); `deactivate` unmounts everything
  * and calls `onDismount`; `backend.event` reaches the listeners of `addEventListener`, and `steam.callback`
@@ -14,7 +15,7 @@ import { createElement } from "react";
 import { listeners, RouteParams, routes, serverAPI, state, steamCallback } from "./index.js";
 import { bg, bridge, broker, fail, handlers, mount, unmount, update, type Root } from "./renderer.js";
 
-type Ref = { surface: string; id: string; inst: number; ctx?: { params?: Record<string, string> } };
+type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any> };
 const ref = ({ surface, id, inst }: Ref): Ref => ({ surface, id, inst });
 
 export function start(definePlugin: (api: typeof serverAPI) => any) {
@@ -32,6 +33,8 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
   };
   const content = ({ surface, id, ctx }: Ref) => {
     if (surface === "quickAccessTab" && id === "main") return plugin.content;
+    const section = surface === "gamePageSection" && plugin.gamePageSections?.[id];
+    if (section) return createElement(section, ctx);
     const path = bridge().manifest.contributes?.routes?.find((r: { id: string }) => r.id === id)?.path;
     const component = surface === "route" && routes.get(path);
     if (!component) throw fail("EINVAL", `this plugin draws no ${surface} "${id}"`);

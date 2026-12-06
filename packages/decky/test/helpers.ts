@@ -21,7 +21,10 @@ export const host = {
   },
 };
 
+// The runtime has no navigator (Node 21 and later have one the globals module could not replace).
+delete (globalThis as any).navigator;
 (globalThis as any).__bathys = {
+  locale: "pt-BR",
   manifest: {
     id: "io.github.tester.decky",
     name: "Decky Test",

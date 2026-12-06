@@ -1314,3 +1314,22 @@ fn doctor_report_archive() {
     eprintln!("doctor --profile v0 --report took {secs:.2} s");
     let _ = std::io::stderr().flush();
 }
+
+/// `doctor --logs` adds hostd's health and log after the summary, redacted (also in `--json`).
+#[test]
+fn doctor_logs_follow_the_summary() {
+    let sb = Sandbox::new();
+    let h = FakeHostd::start(&sb.bh());
+    std::fs::create_dir_all(sb.bh().join("state/logs")).unwrap();
+    std::fs::write(sb.bh().join("state/logs/hostd.log"), format!("shim-l3 loaded from {}/x\n", sb.home().display()))
+        .unwrap();
+    let r = sb.run(&["doctor", "--yes", "--profile", "v0", "--logs"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let (summary, logs) = r.out.split_once("== Logs ==").unwrap_or_else(|| panic!("{}", r.out));
+    assert!(summary.contains("== Summary =="), "{}", r.out);
+    assert!(logs.contains("\"build\": \"1764194476\"") && logs.contains("shim-l3 loaded from ~/x"), "{logs}");
+    let v = sb.run(&["--json", "doctor", "--yes", "--profile", "v0", "--logs"]).json();
+    assert!(v["logs"].as_str().unwrap().contains("shim-l3 loaded from ~/x"), "{v}");
+    assert_eq!(sb.run(&["--json", "doctor", "--yes", "--profile", "v0"]).json()["logs"], Value::Null);
+    no_violations(&h);
+}

@@ -123,7 +123,7 @@ export const routes = new Map<string, unknown>();
 export const routerHook = {
   addRoute: (path: string, component: unknown) => void routes.set(path, component),
   removeRoute: (path: string) => void routes.delete(path),
-  /** The game page's patch is accepted and not run yet (§5.6: built and measured with the game-page section). */
+  /** The game page's patch is accepted and not run: a fork draws its game-page content with `gamePageSections` (§5.6). */
   addPatch(path: string, patch: unknown) {
     if (path !== "/library/app/:appid") unsupported(`routerHook.addPatch("${path}")`)();
     return patch;

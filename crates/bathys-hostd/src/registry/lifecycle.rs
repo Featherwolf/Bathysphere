@@ -257,15 +257,9 @@ impl RegistryCore {
         self.discard_all(pending).await;
         self.store.remove_plugin(id).await.map_err(IntoRpc::into_rpc)?;
         let r = self.ctx.state().update(|d| {
-            d.file.granted.remove(id);
-            d.file.consented.remove(id);
-            d.file.open_url_approvals.remove(id);
-            d.file.hardware_confirms.remove(id);
-            d.file.suspended.remove(id);
-            d.file.shim_calls_suspended.remove(id);
-            if purge {
-                d.file.plugin_settings.remove(id);
-            }
+            let kept = d.file.plugin_settings.remove(id).filter(|_| !purge);
+            d.forget_plugin(id);
+            d.file.plugin_settings.extend(kept.map(|s| (id.clone(), s)));
             Ok(())
         });
         if let Err(e) = r {
@@ -274,6 +268,9 @@ impl RegistryCore {
         if purge {
             if let Err(e) = data::remove_plugin_data(self.ctx.paths(), id) {
                 tracing::error!(plugin = %id, error = %e, "could not delete the plugin's data");
+            }
+            if let Err(e) = self.ctx.svc().supervisor.remove_logs(id) {
+                tracing::error!(plugin = %id, error = %e, "could not delete the plugin's log");
             }
         }
         if let Err(e) = data::remove_media_cache(self.ctx.paths(), id) {

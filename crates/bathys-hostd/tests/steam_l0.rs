@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! M3's L0 broker methods through a running host and the real broker (authorization, params,
-//! limits): `steam.apps.*` over a copy of bathys-steam's fixture Steam root, `steam.user.current`,
-//! `steam.gamefiles.*` confinement, `fs.home.*` and `fs.system.*` (exact manifest paths, symlinks
+//! limits): `steam.apps.*` over a copy of bathys-steam's fixture Steam root, the app ctx of a game
+//! page or menu, `steam.user.current`, `steam.gamefiles.*` confinement, `fs.home.*` and `fs.system.*` (exact manifest paths, symlinks
 //! refused, the world-readable rule), launch options from `localconfig.vdf` without the shim and
 //! through a fake shim link (read back, refused while the app runs), running-app events from a
 //! fake `/proc`, `session.env.read` and `systemd.user.units` against a fake user manager, the
@@ -120,6 +120,22 @@ async fn library_details_user_and_shortcuts() {
     let none = call_ctx(&m, &[]);
     assert_eq!(code(call(&h, &none, "steam.apps.list", json!({})).await), ErrorCode::Eperm);
     assert_eq!(code(call(&h, &plain, "steam.apps.list", json!({"x": 1})).await), ErrorCode::Einval);
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_app_ctx_of_a_game_page_or_menu() {
+    let h = HarnessBuilder::new().fake_steam().start().await;
+    let steam = &h.ctx().svc().steam;
+    let ctx = |c: bathys_hostd::types::AppCtx| serde_json::to_value(c).unwrap();
+    let portal = json!({"appid": 620, "name": "Portal 2", "isShortcut": false, "installed": true});
+    assert_eq!(ctx(steam.app_ctx(AppId(620)).await.unwrap()), portal);
+    // Steam shows the page of every game in the library: one never installed here has no manifest.
+    let dota = json!({"appid": 570, "name": "", "isShortcut": false, "installed": false});
+    assert_eq!(ctx(steam.app_ctx(AppId(570)).await.unwrap()), dota);
+    assert_eq!(ctx(steam.app_ctx(AppId(3_985_023_816)).await.unwrap())["isShortcut"], true);
+    // A shortcut Steam does not know stays unknown.
+    assert_eq!(steam.app_ctx(AppId(0x8000_0001)).await.unwrap_err().code, ErrorCode::Enoent);
     h.shutdown().await;
 }
 
