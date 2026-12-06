@@ -3411,8 +3411,12 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   with every parent owned by root, not writable by group or others, and opened without following symlinks,
   else `EPERM` naming it (one name at a time with `openat` `O_NOFOLLOW`, a symlink refused; not `openat2`, which
   systemd fails with `ENOSYS` under the unit's `RestrictSUIDSGID=`). It runs the command as a transient system service
-  (`systemd-run --wait --pipe --collect --expand-environment=no`, systemd 254 or later) as
+  (`systemd-run --wait --collect --expand-environment=no`, systemd 254 or later) as
   `env -i PATH=/usr/bin:/usr/sbin LANG=C.UTF-8 <argv>`, with stdin `/dev/null`, cwd `/`, no descriptor but 0–2,
+  stdout and stderr to `StandardOutput=truncate:` and `StandardError=truncate:` files in the helper's runtime
+  directory `/run/bathysphere-helper` (root, 0700), which the helper removes before the run and after reading them
+  back (only a regular file of its own, without following a symlink); not `--pipe`, which hands the helper's pipes
+  to systemd over the system bus, and Fedora's SELinux policy lets the bus refuse them,
   and `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateNetwork=yes`, `InaccessiblePaths=-/run/media -/media -/mnt
   -/dev/shm`, `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectKernelModules=yes`,
   `ProtectKernelTunables=yes` and `RuntimeMaxSec=300` (then the unit's whole cgroup is killed, and a command that
@@ -3473,7 +3477,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   it remembers a wrong password or a lockout. `bathysphere-helper.service` runs it as hardened as its work allows:
   `CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE` (PAM's audit record,
   `/etc/shadow` where it is mode 0, starting units through `systemd-run`, the requester's `/proc/<pid>/exe`),
-  `NoNewPrivileges=yes`, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/bathysphere-helper`, `ProtectHome=yes`,
+  `NoNewPrivileges=yes`, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/bathysphere-helper`,
+  `RuntimeDirectory=bathysphere-helper` with `RuntimeDirectoryMode=0700` (the runs' output), `ProtectHome=yes`,
   `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivateNetwork=yes`, `ProtectKernelTunables=yes`,
   `ProtectKernelModules=yes`, `ProtectKernelLogs=yes`, `ProtectControlGroups=yes`, `ProtectClock=yes`,
   `ProtectHostname=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` (the system bus, systemd and the journal; the

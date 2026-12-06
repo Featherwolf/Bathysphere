@@ -21,7 +21,7 @@ use crate::files::{
     append_log, check_program, check_root_path, read_approvals, read_log, write_approvals, Approval, Outcome, Record,
     EVERYONE,
 };
-use crate::system::{Auth, Clock, Logind, Runner, ENV, SYSTEMD_RUN};
+use crate::system::{Auth, Clock, Logind, Runner, ENV, OUT_DIR, SYSTEMD_RUN};
 use crate::types::{unique, Access, ActionType, PROPERTIES};
 
 pub const MAX_REQUEST: usize = 64 * 1024;
@@ -181,22 +181,19 @@ pub struct Helper<S> {
 }
 
 /// The systemd-run command line for `ty` with checked `params` (§12 Running): a transient
-/// service that waits, pipes stdio and is collected; `--expand-environment=no` so no `$` in a
-/// word is expanded; cwd `/`; the default properties, each as the type relaxes it; and
+/// service that waits and is collected; `--expand-environment=no` so no `$` in a word is
+/// expanded; cwd `/`; stdout and stderr to files in [`OUT_DIR`] (not `--pipe`: see
+/// [`crate::system::run_to_files`]); the default properties, each as the type relaxes it; and
 /// `env -i` so the command gets only `PATH` and `LANG`.
 pub fn systemd_run(ty: &ActionType, params: &BTreeMap<String, Value>) -> Vec<String> {
-    let mut argv: Vec<String> = [
-        SYSTEMD_RUN,
-        "--wait",
-        "--pipe",
-        "--collect",
-        "--quiet",
-        "--expand-environment=no",
-        "-p",
-        "WorkingDirectory=/",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut argv: Vec<String> =
+        [SYSTEMD_RUN, "--wait", "--collect", "--quiet", "--expand-environment=no", "-p", "WorkingDirectory=/"]
+            .map(String::from)
+            .to_vec();
+    for (name, file) in [("StandardOutput", "stdout"), ("StandardError", "stderr")] {
+        argv.push("-p".into());
+        argv.push(format!("{name}=truncate:{OUT_DIR}/{file}"));
+    }
     for (name, value) in PROPERTIES {
         argv.push("-p".into());
         argv.push(format!("{name}={}", ty.relaxes.get(name).map_or(value, String::as_str)));
@@ -1116,12 +1113,15 @@ pub mod tests {
         let prefix = [
             SYSTEMD_RUN,
             "--wait",
-            "--pipe",
             "--collect",
             "--quiet",
             "--expand-environment=no",
             "-p",
             "WorkingDirectory=/",
+            "-p",
+            "StandardOutput=truncate:/run/bathysphere-helper/stdout",
+            "-p",
+            "StandardError=truncate:/run/bathysphere-helper/stderr",
             "-p",
             "ProtectHome=yes",
             "-p",
@@ -1171,6 +1171,8 @@ pub mod tests {
             );
             return;
         }
+        // The helper's unit makes it (RuntimeDirectory=).
+        std::fs::create_dir_all(OUT_DIR).unwrap();
         let ty = |argv: &str| {
             parse(&list(&[&format!(r#"{{"id":"test.real","description":"Test","params":{{}},"argv":{argv},"paths":{{"/usr/bin/env":"exec","/usr/bin/sh":"exec"}},"relaxes":{{}},"unblocks":["test"]}}"#)])).unwrap().remove(0)
         };
