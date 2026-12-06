@@ -136,8 +136,8 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
         .unwrap();
     let (inst, mut tree) = (r["inst"].clone(), r["tree"].clone());
     let mut pushes = Pushes::new();
-    if line(&tree, "greeting: ") != "greeting: hello the frontend from E2E Decky" {
-        tree = wait(&mut pushes, &mut home, "greeting: ", "hello the frontend from E2E Decky").await;
+    if line(&tree, "greeting: ") != "greeting: hello the frontend from Device Test Plugin" {
+        tree = wait(&mut pushes, &mut home, "greeting: ", "hello the frontend from Device Test Plugin").await;
     }
 
     // The plugin registered for app lifetime notifications when it started.

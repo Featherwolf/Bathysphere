@@ -22,7 +22,7 @@ In Desktop Mode, in the browser, signed in to GitHub: Featherwolf/Bathysphere, R
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
 - `io.github.featherwolf.enhancedgv-<its version>.bpk`, the EnhancedGV fork (the draft's notes say when
   it is missing)
-- `bathysphere-<version>-test-plugin.bpk`, the test plugin: E2E Decky, a small Decky-style plugin from
+- `bathysphere-<version>-test-plugin.bpk`, Device Test Plugin, a small Decky-style plugin from
   Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7)
 - `SHA256SUMS`
 
@@ -145,7 +145,7 @@ bathys plugins
 
 `layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt:
 read it and type `allow`. Look for: EnhancedGV's prompt names the hosts it reaches (Steam's store) and
-says it is based on github.com/Featherwolf/EnhancedGV; E2E Decky's names its Python backend, the host
+says it is based on github.com/Featherwolf/EnhancedGV; the test plugin's names its Python backend, the host
 `api.example.com`, the change "Change the resolution a game runs at" and its page "Board", and says it is
 based on github.com/featherwolf/e2e-decky (made up: it is a test). `bathys plugins` lists both, enabled
 (each is `stopped` until one of its panels, pages or sections opens).
@@ -165,24 +165,24 @@ wrong; send it only if it shows nothing private.
    (trailers and screenshots, description, features, reviews, Steam Deck compatibility, update history).
    Look for: it appears within a second or two; the D-pad moves into it and through it; a trailer plays;
    scrolling keeps the focused item in view; it never covers Play. Then leave the page and come back,
-   open two other games (one not installed), and open a game while another one runs. E2E Decky adds a
+   open two other games (one not installed), and open a game while another one runs. Device Test Plugin adds a
    one-line section there too: `store: <the game's app id> installed` (or `not installed`).
 3. **Plugin dialogs**: EnhancedGV opens dialogs, not full pages: "Open store view" in its Quick Access
    panel, and a review or a news item on the game page. Look for: the dialog opens over Steam with focus
    inside, the D-pad scrolls it, and B closes it with focus back where you pressed.
 4. **The Bathysphere Quick Access tab**: press the Quick Access button (...). One tab with Bathysphere's
-   icon lists the plugins (EnhancedGV and E2E Decky). A on one opens its panel with focus inside; B goes
+   icon lists the plugins (EnhancedGV and Device Test Plugin). A on one opens its panel with focus inside; B goes
    back to the list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky
    installed: Decky's tab and plugins are all still there.
-5. **A plugin page** (the test plugin): open E2E Decky in the Bathysphere tab. Its panel says
-   `greeting: hello the frontend from E2E Decky` (its Python backend answered). Press **Board**. Look
+5. **A plugin page** (the test plugin): open Device Test Plugin in the Bathysphere tab. Its panel says
+   `greeting: hello the frontend from Device Test Plugin` (its Python backend answered). Press **Board**. Look
    for: Quick Access closes as the page opens (Steam's side menus close); focus starts inside the page;
-   the bar at the top shows E2E Decky's icon (a white ring on green), "E2E Decky" and "Bathysphere
+   the bar at the top shows Device Test Plugin's icon (a white ring on green), "Device Test Plugin" and "Bathysphere
    plugin"; the page says `board: 570` and fills the screen below the bar, not under Steam's top bar or
    past the bottom edge. B goes back to where you were before you opened Quick Access, with focus where
    it was. Open the page again and press its **Back** button (the plugin's `Navigation.NavigateBack`):
    the same.
-6. **A Steam event and a Steam write** (the test plugin): the lines below are in E2E Decky's panel. Do
+6. **A Steam event and a Steam write** (the test plugin): the lines below are in Device Test Plugin's panel. Do
    them one after the other: it forgets them when it stops, a minute after its last panel, page or
    game-page section closed. Its other buttons are for Bathysphere's own tests.
    - The event: start an installed game from its page, and quit it once it runs. Open the panel. Look
@@ -190,12 +190,12 @@ wrong; send it only if it shows nothing private.
    - A write after a press: press **Default**. Look for: `resolution: Default`. It set the game resolution
      of the game you just started (its page, the gear button, Properties, General, Game Resolution) to
      Default, Steam's own setting for every game: it changes nothing unless you had chosen another
-     resolution for that game. If you had, choose it there again. (With no game started since E2E Decky
+     resolution for that game. If you had, choose it there again. (With no game started since Device Test Plugin
      started, it writes Portal 2's, and says `refused: ENOENT` without Portal 2: start a game first.)
    - Refused without a press: first go to Steam's Home or Library, not a game's page (its section of
-     E2E Decky counts as open). Open E2E Decky's panel there, press **Later**, close Quick Access at
+     Device Test Plugin counts as open). Open Device Test Plugin's panel there, press **Later**, close Quick Access at
      once (the ... button) and wait 10 seconds. Open the panel again. Look for:
-     `resolution: refused: EPERM`. Later makes the same write 5 seconds after its press, when E2E Decky
+     `resolution: refused: EPERM`. Later makes the same write 5 seconds after its press, when Device Test Plugin
      shows nothing and was not pressed in the last 2 seconds, so Bathysphere refuses it and nothing
      reaches Steam.
    - A write its rules do not allow: press **Bad**. Look for: `resolution: refused: EINVAL` (nothing
@@ -249,7 +249,7 @@ Then uninstall the test plugin, also if you keep Bathysphere:
 ```
 
 Look for: no error, and the list has EnhancedGV only. Back in Game Mode, the Bathysphere tab lists
-EnhancedGV only, and game pages have no "Store" section of E2E Decky.
+EnhancedGV only, and game pages have no "Store" section of Device Test Plugin.
 
 Open `~/bathysphere-report.txt` in a text editor and read it. Then paste back, in one message:
 
@@ -261,10 +261,10 @@ Release: <version>
 4. Helper: install-helper.sh exit code; the Active: line; Bazzite: getenforce, the label, the denials
 4a. the four lines
 4b. the four lines without CAP_SYS_ADMIN; the CapabilityBoundingSet line after
-5. EnhancedGV and E2E Decky install: OK / the message
+5. EnhancedGV and Device Test Plugin install: OK / the message
 7.1 to 7.7: what you saw
 8. the two Memory: values; how fast the panel, the game page and presses felt
-9. E2E Decky uninstall: OK / the message
+9. Device Test Plugin uninstall: OK / the message
 then the whole of ~/bathysphere-report.txt
 ```
 

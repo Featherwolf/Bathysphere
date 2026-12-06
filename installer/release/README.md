@@ -182,7 +182,7 @@ the notes say so. The key is in the package: anyone who has the package can read
 EnhancedGV's own releases. It identifies the app, not a user, and Hasheous can replace it. Catalog
 packages still carry no build-time secrets (SPEC §9.3); this is a developer-mode package (§9.4).
 
-**The test plugin.** `bathysphere-<ver>-test-plugin.bpk` is E2E Decky, hostd's end-to-end Decky fork
+**The test plugin.** `bathysphere-<ver>-test-plugin.bpk` is Device Test Plugin, hostd's end-to-end Decky fork
 (`crates/bathys-hostd/tests/fixtures/e2e/decky`) of the built commit, so `docs/device-test.md` can try
 on a device what EnhancedGV does not use: a plugin page in Steam, Steam's side menus closing,
 `Navigation.NavigateBack`, a Steam event and a Steam write. Its write sets a game's resolution to Default,

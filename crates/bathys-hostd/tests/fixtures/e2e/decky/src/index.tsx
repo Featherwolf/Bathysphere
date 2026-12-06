@@ -43,7 +43,7 @@ function Content() {
     return () => removeEventListener("ticked", listener);
   }, []);
   return (
-    <PanelSection title="E2E Decky">
+    <PanelSection title="Device Test Plugin">
       <PanelSectionRow><div>{`greeting: ${greeting}`}</div></PanelSectionRow>
       <PanelSectionRow><div>{`events: ${events.join(", ")}`}</div></PanelSectionRow>
       <PanelSectionRow><div>{`size: ${size}`}</div></PanelSectionRow>
@@ -87,5 +87,5 @@ export default definePlugin(() => {
     last = n.unAppID;
     note({ app: `${n.unAppID} ${n.bRunning ? "running" : "ended"}` });
   });
-  return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, gamePageSections: { store: Store }, icon: <span />, onDismount: () => games.unregister() };
+  return { name: "Device Test Plugin", title: <div>Device Test Plugin</div>, content: <Content />, gamePageSections: { store: Store }, icon: <span />, onDismount: () => games.unregister() };
 });
