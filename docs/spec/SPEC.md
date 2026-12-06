@@ -3408,9 +3408,9 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   (`ENOTSUP` "the root helper is out of date: sudo bash install-helper.sh" for a type it lacks or a sent SHA-256
   other than its own: hostd updates with each release, the helper only when that is run again, §9.4), then checks
   the program and every path the type names: each
-  with every parent owned by root, not writable by group or others, and opened without following symlinks
-  (one name at a time with `openat` `O_NOFOLLOW`, a symlink refused; not `openat2`, which systemd fails with
-  `ENOSYS` under the unit's `RestrictSUIDSGID=`; else `EPERM` naming it). It runs the command as a transient system service
+  with every parent owned by root, not writable by group or others, and opened without following symlinks,
+  else `EPERM` naming it (one name at a time with `openat` `O_NOFOLLOW`, a symlink refused; not `openat2`, which
+  systemd fails with `ENOSYS` under the unit's `RestrictSUIDSGID=`). It runs the command as a transient system service
   (`systemd-run --wait --pipe --collect --expand-environment=no`, systemd 254 or later) as
   `env -i PATH=/usr/bin:/usr/sbin LANG=C.UTF-8 <argv>`, with stdin `/dev/null`, cwd `/`, no descriptor but 0–2,
   and `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateNetwork=yes`, `InaccessiblePaths=-/run/media -/media -/mnt
