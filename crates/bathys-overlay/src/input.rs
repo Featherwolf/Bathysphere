@@ -296,6 +296,62 @@ impl StickState {
     }
 }
 
+/// The controllers Steam tells games to leave alone, as SDL reads them: Steam Input presents a
+/// physical controller as its virtual one and lists the physical one in
+/// `SDL_GAMECONTROLLER_IGNORE_DEVICES` (or lists the only ones to read in `..._EXCEPT`), so reading
+/// both would deliver every press twice. Each is `0xVVVV/0xPPPP` pairs separated by commas, or
+/// `@file` holding them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PadFilter {
+    ignore: Vec<(u16, u16)>,
+    only: Option<Vec<(u16, u16)>>,
+}
+
+impl PadFilter {
+    /// The filter of this process's environment.
+    pub fn from_env() -> Self {
+        let var = |name| {
+            let v = std::env::var(name).ok()?;
+            match v.strip_prefix('@') {
+                Some(file) => std::fs::read_to_string(file).ok(),
+                None => Some(v),
+            }
+        };
+        Self::parse(
+            var("SDL_GAMECONTROLLER_IGNORE_DEVICES").as_deref(),
+            var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").as_deref(),
+        )
+    }
+
+    /// From the two lists' text.
+    pub fn parse(ignore: Option<&str>, except: Option<&str>) -> Self {
+        let hex = |s: &str| {
+            let s = s.trim();
+            u16::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s), 16).ok()
+        };
+        let list = |s: &str| -> Vec<(u16, u16)> {
+            s.split(',')
+                .filter_map(|p| {
+                    let (v, d) = p.split_once('/')?;
+                    Some((hex(v)?, hex(d)?))
+                })
+                .collect()
+        };
+        let only = except.map(list).filter(|l| !l.is_empty());
+        Self { ignore: ignore.map(list).unwrap_or_default(), only }
+    }
+
+    /// Whether to read the controller with these USB ids (`None` when gilrs has none).
+    pub fn allows(&self, ids: Option<(u16, u16)>) -> bool {
+        match (&self.only, ids) {
+            (Some(only), Some(id)) => only.contains(&id),
+            (Some(_), None) => false,
+            (None, Some(id)) => !self.ignore.contains(&id),
+            (None, None) => true,
+        }
+    }
+}
+
 /// Start the gamepad thread: gilrs events become [`ButtonEvent`]s on `tx`, and `wake` is called
 /// after each batch so the UI repaints. With `raw` (the tester's Key test screen), every button
 /// press and release, unmapped ones included, is also sent there by name. Returns `None` when
@@ -315,10 +371,22 @@ pub fn spawn_gamepad_thread(
                     return;
                 }
             };
-            let mut stick = StickState::default();
+            let filter = PadFilter::from_env();
+            // One stick state per controller, so two controllers' sticks never mix.
+            let mut sticks: std::collections::HashMap<gilrs::GamepadId, StickState> = Default::default();
+            for (_, pad) in gilrs.gamepads() {
+                let ids = pad.vendor_id().zip(pad.product_id());
+                let used = if filter.allows(ids) { "reads" } else { "ignores, as Steam asks," };
+                tracing::info!("gamepad: Home {used} {} ({ids:04x?})", pad.name());
+            }
             loop {
                 let mut sent = false;
                 while let Some(ev) = gilrs.next_event_blocking(Some(Duration::from_millis(500))) {
+                    let pad = gilrs.gamepad(ev.id);
+                    if !filter.allows(pad.vendor_id().zip(pad.product_id())) {
+                        continue;
+                    }
+                    let stick = sticks.entry(ev.id).or_default();
                     if let Some(r) = &raw {
                         let named = match ev.event {
                             gilrs::EventType::ButtonPressed(b, c) => {
@@ -367,6 +435,23 @@ pub fn spawn_gamepad_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_controllers_steam_lists_are_ignored() {
+        // As Steam sets it for a game with Steam Input: the physical pads it presents as its
+        // virtual one (28de:11ff) are listed, in either case and with spaces.
+        let f = PadFilter::parse(Some("0x28de/0x1205, 0x0B05/0x1ABE,0x045e/0x028e"), None);
+        assert!(!f.allows(Some((0x28de, 0x1205))) && !f.allows(Some((0x0b05, 0x1abe))));
+        assert!(f.allows(Some((0x28de, 0x11ff))) && f.allows(None));
+        // ..._EXCEPT: only those listed; a pad without ids is not one of them.
+        let f = PadFilter::parse(Some("0x28de/0x1205"), Some("0x28de/0x11ff"));
+        assert!(f.allows(Some((0x28de, 0x11ff))) && !f.allows(Some((0x045e, 0x028e))) && !f.allows(None));
+        // Unset, empty or unreadable: every pad is read.
+        for (i, e) in [(None, None), (Some(""), Some("")), (Some("junk,0x28de"), None)] {
+            assert_eq!(PadFilter::parse(i, e), PadFilter::default());
+            assert!(PadFilter::parse(i, e).allows(Some((0x28de, 0x1205))));
+        }
+    }
 
     #[test]
     fn repeat_timing_is_400_then_50() {
