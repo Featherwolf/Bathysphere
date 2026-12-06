@@ -147,19 +147,21 @@ Done:
   Bathysphere Quick Access tab, Steam's side menus closing, `Navigation.NavigateBack` and
   `CloseSideMenus`, and the anchor packs verified on the newest beta (#29).
 - Step D1, the first downloadable version: a release workflow the owner starts makes a draft
-  pre-release built in CI, with the EnhancedGV fork (Featherwolf/EnhancedGV-Bathysphere, from
-  EnhancedGV 0.21.1) packed by the same commit's `bathys-plugin`; what the fork needed from the
-  platform (game-page sections through `definePlugin`, the app ctx of games not installed, the
-  stand-ins' `navigator`, `requestAnimationFrame`, ref elements and `richText`); `bathys doctor
-  --logs`; and the device checklist `docs/device-test.md`. Then, from the owner's answers: the
-  release packs EnhancedGV's Hasheous key from a repository secret and a test plugin (hostd's
-  end-to-end Decky fork, with a page, a Steam event and a harmless write), and the fork's own CI
-  packs with `bathys-plugin pack --decky` instead of making a Decky zip (#30).
+  pre-release built in CI; the EnhancedGV fork (Featherwolf/EnhancedGV-Bathysphere, from EnhancedGV
+  0.21.1) and what it needed from the platform (game-page sections through `definePlugin`, the app
+  ctx of games not installed, the stand-ins' `navigator`, `requestAnimationFrame`, ref elements and
+  `richText`); `bathys doctor --logs`; and the device checklist `docs/device-test.md`. Then, from the
+  owner's answers: the release carries a test plugin (hostd's end-to-end Decky fork, with a page, a
+  Steam event and a harmless write), and the fork's own CI packs with `bathys-plugin pack --decky`
+  instead of making a Decky zip (#30). Then plugin secrets moved to the plugin: the fork makes its own
+  draft release, with EnhancedGV's Hasheous key from its own secret, packed with the Bathysphere
+  commit it pins, and Bathysphere's release holds no plugin key and no token into the fork.
 
 In progress: nothing. The next step is the first one under Next.
 
 Next, in the order the owner agreed:
-- The device test with the owner: a draft of the release workflow and `docs/device-test.md`, on Bazzite
+- The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release
+  (its `BATHYSPHERE_COMMIT` moved to the release's commit first) and `docs/device-test.md`, on Bazzite
   first, then SteamOS 3.7 or later and CachyOS; the owner tries EnhancedGV, then names more plugins to
   test. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
   `systemd-run`, whether it needs `CAP_SYS_ADMIN`, Bazzite's SELinux label), §10.2's budgets on the
