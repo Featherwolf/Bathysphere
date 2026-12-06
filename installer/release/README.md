@@ -118,18 +118,19 @@ well), that same toolchain, so every build works offline and runtime.wasm is the
 `.github/workflows/release.yml` makes a test release without a maintainer machine. Start it in the
 Actions tab: "release", "Run workflow", the branch to build (its newest commit is built) and a `version`
 (`MAJOR.MINOR.PATCH[-PRE]`, for example `0.1.0-alpha.1`; the binaries still report the workspace version
-of `Cargo.toml`). Its two jobs:
+of `Cargo.toml`) and `test_plugin` (on by default): a device-test pre-release also carries the test plugin.
+Bathysphere releases bundle no plugins; a release with `test_plugin` off carries Bathysphere alone. Its two jobs:
 
 - **build** (`contents: read`, no secret): the toolchain of "Build machine" (cargo-zigbuild and zig at
-  their pins), `build-release.sh --version <version>`, then `check-release.sh --publish`; then it packs
-  the test plugin (below) with this commit's `bathys-plugin pack --decky` and tools/review and adds it to
+  their pins), `build-release.sh --version <version>`, then `check-release.sh --publish`; then, for a
+  device-test release, it packs the test plugin (below) with this commit's `bathys-plugin pack --decky` and tools/review and adds it to
   `SHA256SUMS`. It shows `SHA256SUMS` on the run's summary page and gives its hash to the release job as a
   job output.
 - **release** (`contents: write`, runs nothing of the build): first checks the build's `SHA256SUMS`
   against the build job's output (another job of the run can replace an artifact, but not a job's
   outputs) and the files against `SHA256SUMS`, then makes a **draft pre-release** for the built commit
   with `bathysphere-<ver>-x86_64.tar.gz`, `bathysphere-<ver>-src.tar.gz`,
-  `bathysphere-<ver>-test-plugin.bpk` and `SHA256SUMS`. Its notes name the test plugin, say where
+  `bathysphere-<ver>-test-plugin.bpk` (device-test releases only) and `SHA256SUMS`. Its notes name the test plugin when there is one, say where
   EnhancedGV comes from (below), say how to install, link `docs/device-test.md` at that commit, and carry
   `SHA256SUMS` and `build-info.txt`. It refuses a version whose tag or release (a draft too) exists
   already: delete the old draft first.
@@ -218,7 +219,7 @@ The workflow is checked with actionlint 1.7.12 (`actionlint_1.7.12_linux_amd64.t
 No symlinks, hard links, devices, absolute paths or `..`; owner and group 0; every mtime is
 `SOURCE_DATE_EPOCH`; files 0644 or 0755, directories 0755. `bathysphere-<ver>-src.tar.gz` is
 `git archive` of the commit the binaries were built from, top directory `bathysphere-<ver>/`.
-`SHA256SUMS` has one `sha256sum` line for each tarball (the release workflow adds one for the test plugin).
+`SHA256SUMS` has one `sha256sum` line for each tarball (a device-test release adds one for the test plugin).
 The installed layout is `$prefix/bin/` and `$prefix/share/bathysphere/` as in the tarball, the
 unit at `$XDG_CONFIG_HOME/systemd/user/bathysphere-hostd.service` and the install manifest at
 `$XDG_STATE_HOME/bathysphere/install-manifest.json`.

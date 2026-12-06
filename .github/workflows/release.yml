@@ -28,6 +28,10 @@ on:
         description: "Version, MAJOR.MINOR.PATCH[-PRE] (e.g. 0.1.0-alpha.1); the draft's tag is v<version>"
         required: true
         type: string
+      test_plugin:
+        description: "A device-test pre-release: also attach the Device Test Plugin (Bathysphere releases bundle no plugins)"
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -94,14 +98,17 @@ jobs:
         id: sums
         env:
           VERSION: ${{ inputs.version }}
+          TEST_PLUGIN: ${{ inputs.test_plugin }}
           BATHYS_REVIEW_CLI: ${{ github.workspace }}/tools/review/dist/src/cli.js
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build -w tools/review
-          name="bathysphere-$VERSION-test-plugin.bpk"
-          node packages/plugin-cli/bin/bathys-plugin.js pack --decky crates/bathys-hostd/tests/fixtures/e2e/decky --out "$RUNNER_TEMP/out/$name"
+          if [ "$TEST_PLUGIN" = true ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm run build -w tools/review
+            name="bathysphere-$VERSION-test-plugin.bpk"
+            node packages/plugin-cli/bin/bathys-plugin.js pack --decky crates/bathys-hostd/tests/fixtures/e2e/decky --out "$RUNNER_TEMP/out/$name"
+            (cd "$RUNNER_TEMP/out" && sha256sum "$name" >>SHA256SUMS)
+          fi
           cd "$RUNNER_TEMP/out"
-          sha256sum "$name" >>SHA256SUMS
           echo "sums=$(sha256sum <SHA256SUMS | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
           { echo '```'; cat SHA256SUMS; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
@@ -138,6 +145,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          TEST_PLUGIN: ${{ inputs.test_plugin }}
         run: |
           # build-release.sh checked VERSION (MAJOR.MINOR.PATCH[-PRE]) before the build.
           tag="v$VERSION"
@@ -147,7 +155,9 @@ jobs:
             exit 1
           fi
           cd "$RUNNER_TEMP/release"
-          test="bathysphere-$VERSION-test-plugin.bpk"
+          files=("bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz")
+          test=""
+          if [ "$TEST_PLUGIN" = true ]; then test="bathysphere-$VERSION-test-plugin.bpk"; files+=("$test"); fi
           # shellcheck disable=SC2088 # the device's ~, written as text
           {
             echo "Bathysphere $VERSION, a test build of commit $GITHUB_SHA."
@@ -156,8 +166,10 @@ jobs:
             echo
             echo "EnhancedGV is not in it: it comes from the draft release of Featherwolf/EnhancedGV-Bathysphere, with its SHA-256. That fork packs it with the Bathysphere commit it pins (BATHYSPHERE_COMMIT in its .github/workflows/build.yml), which should be this release's commit."
             echo
-            echo "$test is a test plugin, not a real one: Device Test Plugin, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist."
-            echo
+            if [ -n "$test" ]; then
+              echo "$test is a test plugin, not a real one: Device Test Plugin, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist. Only device-test releases carry it."
+              echo
+            fi
             echo "## Install"
             echo
             echo "On the device, follow [docs/device-test.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/device-test.md) of this commit. In short, in Desktop Mode, in a terminal, in the folder with the downloaded files:"
@@ -171,7 +183,7 @@ jobs:
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l2 on"
             echo "~/.local/lib/bathysphere/bin/bathys settings set layers.l3 on"
             echo "~/.local/lib/bathysphere/bin/bathys settings set developerMode on"
-            echo "~/.local/lib/bathysphere/bin/bathys install --file ../$test"
+            if [ -n "$test" ]; then echo "~/.local/lib/bathysphere/bin/bathys install --file ../$test"; fi
             echo '```'
             echo
             echo "README.txt in the unpacked folder explains each step, and how to uninstall."
@@ -190,5 +202,5 @@ jobs:
           } >"$RUNNER_TEMP/notes.md"
           url="$(gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
             --title "Bathysphere $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            "bathysphere-$VERSION-x86_64.tar.gz" "bathysphere-$VERSION-src.tar.gz" "$test" SHA256SUMS)"
+            "${files[@]}" SHA256SUMS)"
           echo "Draft pre-release: $url" >>"$GITHUB_STEP_SUMMARY"
