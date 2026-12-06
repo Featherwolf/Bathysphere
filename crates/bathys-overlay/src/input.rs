@@ -296,6 +296,76 @@ impl StickState {
     }
 }
 
+/// Steam's virtual controller (Steam Input).
+const STEAM_VIRTUAL: (u16, u16) = (0x28de, 0x11ff);
+
+/// The controllers to read, as SDL picks them: Steam Input presents a physical controller as its
+/// virtual one, and for a program Steam starts it sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`
+/// and lists the physical one in `SDL_GAMECONTROLLER_IGNORE_DEVICES` (or the only ones to read in
+/// `..._EXCEPT`), so reading both would deliver every press twice. Without that hint (the
+/// overlay, which hostd starts, or Home started by hand) the virtual one, which belongs to a
+/// game, is left out. Each list is `0xVVVV/0xPPPP` pairs, or `@file` holding them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PadFilter {
+    steam_virtual: bool,
+    ignore: Vec<(u16, u16)>,
+    only: Option<Vec<(u16, u16)>>,
+}
+
+impl PadFilter {
+    /// The filter of this process's environment.
+    pub fn from_env() -> Self {
+        let var = |name| {
+            let v = std::env::var(name).ok()?;
+            match v.strip_prefix('@') {
+                Some(file) => std::fs::read_to_string(file).ok(),
+                None => Some(v),
+            }
+        };
+        // As SDL reads a boolean hint: empty is unset; "0…" and "false" are false; else true.
+        let steam_virtual = std::env::var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")
+            .is_ok_and(|v| !v.is_empty() && !v.starts_with('0') && !v.eq_ignore_ascii_case("false"));
+        Self {
+            steam_virtual,
+            ..Self::parse(
+                var("SDL_GAMECONTROLLER_IGNORE_DEVICES").as_deref(),
+                var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").as_deref(),
+            )
+        }
+    }
+
+    /// From the two lists' text, without Steam's virtual controller.
+    pub fn parse(ignore: Option<&str>, except: Option<&str>) -> Self {
+        let hex = |s: &str| {
+            let s = s.trim();
+            u16::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s), 16).ok()
+        };
+        let list = |s: &str| -> Vec<(u16, u16)> {
+            s.split(|c: char| c == ',' || c.is_whitespace())
+                .filter_map(|p| {
+                    let (v, d) = p.split_once('/')?;
+                    Some((hex(v)?, hex(d)?))
+                })
+                .collect()
+        };
+        let only = except.map(list).filter(|l| !l.is_empty());
+        Self { steam_virtual: false, ignore: ignore.map(list).unwrap_or_default(), only }
+    }
+
+    /// Whether to read the controller with these USB ids (`None` when gilrs has none).
+    pub fn allows(&self, ids: Option<(u16, u16)>) -> bool {
+        if ids == Some(STEAM_VIRTUAL) {
+            return self.steam_virtual;
+        }
+        match (&self.only, ids) {
+            (Some(only), Some(id)) => only.contains(&id),
+            (Some(_), None) => false,
+            (None, Some(id)) => !self.ignore.contains(&id),
+            (None, None) => true,
+        }
+    }
+}
+
 /// Start the gamepad thread: gilrs events become [`ButtonEvent`]s on `tx`, and `wake` is called
 /// after each batch so the UI repaints. With `raw` (the tester's Key test screen), every button
 /// press and release, unmapped ones included, is also sent there by name. Returns `None` when
@@ -315,10 +385,27 @@ pub fn spawn_gamepad_thread(
                     return;
                 }
             };
-            let mut stick = StickState::default();
+            let filter = PadFilter::from_env();
+            tracing::info!("gamepad: {filter:04x?}");
+            let say = |pad: gilrs::Gamepad<'_>| {
+                let ids = pad.vendor_id().zip(pad.product_id());
+                let used = if filter.allows(ids) { "reads" } else { "leaves out" };
+                tracing::info!("gamepad: {used} {} ({ids:04x?})", pad.name());
+            };
+            gilrs.gamepads().for_each(|(_, pad)| say(pad));
+            // One stick state per controller, so two controllers' sticks never mix.
+            let mut sticks: std::collections::HashMap<gilrs::GamepadId, StickState> = Default::default();
             loop {
                 let mut sent = false;
                 while let Some(ev) = gilrs.next_event_blocking(Some(Duration::from_millis(500))) {
+                    let pad = gilrs.gamepad(ev.id);
+                    if ev.event == gilrs::EventType::Connected {
+                        say(pad);
+                    }
+                    if !filter.allows(pad.vendor_id().zip(pad.product_id())) {
+                        continue;
+                    }
+                    let stick = sticks.entry(ev.id).or_default();
                     if let Some(r) = &raw {
                         let named = match ev.event {
                             gilrs::EventType::ButtonPressed(b, c) => {
@@ -344,6 +431,13 @@ pub fn spawn_gamepad_thread(
                         }
                         gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickX, v, _) => stick.axis(true, v),
                         gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickY, v, _) => stick.axis(false, v),
+                        // A pad that goes away holding a direction must not keep repeating it.
+                        gilrs::EventType::Disconnected => {
+                            sticks.remove(&ev.id);
+                            [Dir::Up, Dir::Down, Dir::Left, Dir::Right]
+                                .map(|d| ButtonEvent::Released(Button::Dir(d)))
+                                .to_vec()
+                        }
                         _ => Vec::new(),
                     };
                     for e in events {
@@ -367,6 +461,33 @@ pub fn spawn_gamepad_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_controllers_steam_lists_are_ignored() {
+        // As Steam sets it for a game with Steam Input: the physical pads it presents as its
+        // virtual one (28de:11ff) are listed, in either case and with spaces.
+        let f = PadFilter::parse(Some("0x28de/0x1205, 0x0B05/0x1ABE,0x045e/0x028e"), None);
+        assert!(!f.allows(Some((0x28de, 0x1205))) && !f.allows(Some((0x0b05, 0x1abe))));
+        assert!(f.allows(Some((0x2dc8, 0x310b))) && f.allows(None));
+        // Steam's virtual pad only with Steam's hint: without it (the overlay, Home by hand) it
+        // belongs to a game; with it, whatever the lists say.
+        assert!(!f.allows(Some(STEAM_VIRTUAL)) && !PadFilter::default().allows(Some(STEAM_VIRTUAL)));
+        let steam = PadFilter { steam_virtual: true, ..PadFilter::parse(None, Some("0x045e/0x028e")) };
+        assert!(steam.allows(Some(STEAM_VIRTUAL)) && !steam.allows(Some((0x2dc8, 0x310b))));
+        // An @file may hold one pair per line.
+        assert_eq!(
+            PadFilter::parse(Some("0x28de/0x1205\n0x045e/0x028e\n"), None),
+            PadFilter::parse(Some("0x28de/0x1205,0x045e/0x028e"), None)
+        );
+        // ..._EXCEPT: only those listed; a pad without ids is not one of them.
+        let f = PadFilter::parse(Some("0x28de/0x1205"), Some("0x2dc8/0x310b"));
+        assert!(f.allows(Some((0x2dc8, 0x310b))) && !f.allows(Some((0x045e, 0x028e))) && !f.allows(None));
+        // Unset, empty or unreadable: every pad is read.
+        for (i, e) in [(None, None), (Some(""), Some("")), (Some("junk,0x28de"), None)] {
+            assert_eq!(PadFilter::parse(i, e), PadFilter::default());
+            assert!(PadFilter::parse(i, e).allows(Some((0x28de, 0x1205))));
+        }
+    }
 
     #[test]
     fn repeat_timing_is_400_then_50() {
