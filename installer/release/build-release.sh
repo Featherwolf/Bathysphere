@@ -343,6 +343,9 @@ build_all() {
     "$share/decky" || die "cannot compile the Decky bridge"
 
   step "third-party notices"
+  # notices.mjs's cargo metadata reads every package in Cargo.lock, offline: other platforms'
+  # crates and dev-dependencies too, which the builds above did not fetch.
+  (cd "$SRC" && cargo fetch --locked)
   mkdir -p "$ARTS.new/LICENSES"
   local -a zigargs=(--overlay-linker host)
   if [ "$OVERLAY_MODE" = zig ]; then
