@@ -20,9 +20,9 @@ const LOG: &str = "runs.log";
 const LOG_OLD: &str = "runs.log.1";
 const LOG_MAX: u64 = 1 << 20;
 
-/// One name, never `.` or `..`: with `O_NOFOLLOW` a symlink is opened as itself, never followed,
-/// and [`root_only`] refuses it. Not `openat2`: the helper's unit sets `RestrictSUIDSGID=`, under
-/// which systemd fails `openat2` with `ENOSYS`.
+/// `/`, or one name without `/` (the caller refuses `.` and `..`): with `O_NOFOLLOW` a symlink is
+/// opened as itself, never followed, and [`root_only`] refuses it. Not `openat2`: the helper's unit
+/// sets `RestrictSUIDSGID=`, under which systemd fails `openat2` with `ENOSYS`.
 fn open_component(dir: BorrowedFd<'_>, name: &str) -> rustix::io::Result<OwnedFd> {
     openat(dir, name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
 }
@@ -257,6 +257,10 @@ pub mod tests {
             assert_eq!(blocked.unwrap_err(), rustix::io::Errno::NOSYS);
             check_program("/usr/bin/env").unwrap();
             assert!(check_root_path("/tmp").unwrap_err().contains("writable by group or others"));
+            // Symlinks and magic links, also without root (CI): refused by type, never followed.
+            for path in ["/proc/self", "/proc/self/fd/0", "/proc/self/exe"] {
+                assert!(check_root_path(path).unwrap_err().contains("a symbolic link"), "{path}");
+            }
         })
         .join()
         .unwrap();
