@@ -9,28 +9,36 @@ plugin pages in Steam, Steam's side menus closing, a Steam event and a Steam wri
 report to paste back.
 
 You need the device with its network, your password on it (a new Steam Deck has none: set one with
-`passwd`), and the draft pre-release that the release workflow made (`installer/release/README.md`,
-"The release workflow"). Commands go into a terminal (Konsole) in Desktop Mode unless a step says Game
-Mode. If the terminal runs fish (CachyOS), type `bash` first.
+`passwd`), the draft pre-release that the release workflow made (`installer/release/README.md`,
+"The release workflow"), and the EnhancedGV fork's own draft release. Commands go into a terminal
+(Konsole) in Desktop Mode unless a step says Game Mode. If the terminal runs fish (CachyOS), type `bash`
+first.
 
 ## 1. Download
 
 In Desktop Mode, in the browser, signed in to GitHub: Featherwolf/Bathysphere, Releases, the draft
-"Bathysphere <version>". Download into `~/Downloads`:
+"Bathysphere <version>". If `~/Downloads` has the files of an earlier round, move them away first: the
+commands below take one of each. Download into `~/Downloads`:
 
 - `bathysphere-<version>-x86_64.tar.gz`
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
-- `io.github.featherwolf.enhancedgv-<its version>.bpk`, the EnhancedGV fork (the draft's notes say when
-  it is missing)
 - `bathysphere-<version>-test-plugin.bpk`, Device Test Plugin, a small Decky-style plugin from
-  Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7)
+  Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7). Only device-test releases
+  carry it; Bathysphere releases bundle no plugins. If the draft has none, skip the lines that use it.
 - `SHA256SUMS`
+
+Then Featherwolf/EnhancedGV-Bathysphere, Releases, its draft "EnhancedGV ... for Bathysphere":
+download `io.github.featherwolf.enhancedgv-<its version>.bpk` and
+`io.github.featherwolf.enhancedgv-<its version>.bpk.sha256`, also into `~/Downloads`. Its notes name the
+Bathysphere commit that packed it (`BATHYSPHERE_COMMIT` in the fork's `.github/workflows/build.yml`),
+which should be the commit Bathysphere's draft names. If they differ, write both into the report.
 
 ## 2. Check the SHA-256
 
 ```sh
 cd ~/Downloads
 sha256sum -c --ignore-missing SHA256SUMS
+sha256sum -c io.github.featherwolf.enhancedgv-*.bpk.sha256
 ```
 
 Every file you downloaded says `OK`. Compare the line of the `x86_64` tarball with the one under "Build
@@ -143,8 +151,9 @@ bathys install --file ~/Downloads/bathysphere-*-test-plugin.bpk
 bathys plugins
 ```
 
-`layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt:
-read it and type `allow`. Look for: EnhancedGV's prompt names the hosts it reaches (Steam's store) and
+`layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt
+(over the EnhancedGV of an earlier round, an update's): read it and type `allow`. Look for: EnhancedGV's
+prompt names the hosts it reaches (Steam's store) and
 says it is based on github.com/Featherwolf/EnhancedGV; the test plugin's names its Python backend, the host
 `api.example.com`, the change "Change the resolution a game runs at" and its page "Board", and says it is
 based on github.com/featherwolf/e2e-decky (made up: it is a test). `bathys plugins` lists both, enabled
@@ -255,7 +264,7 @@ Open `~/bathysphere-report.txt` in a text editor and read it. Then paste back, i
 
 ```
 Device and system: (for example "ROG Ally, Bazzite 43"; the report's summary names both)
-Release: <version>
+Release: <version>; EnhancedGV <its version>, and the Bathysphere commit that packed it if not the release's
 2. SHA-256: OK / what failed
 3. install.sh: OK / the message
 4. Helper: install-helper.sh exit code; the Active: line; Bazzite: getenforce, the label, the denials

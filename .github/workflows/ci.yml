@@ -19,7 +19,7 @@
 #   do the sandbox, media worker and hostd sandbox tests when bwrap (Full isolation), Landlock
 #   (NoBwrap) or strace cannot run (BATHYS_TEST_REQUIRE_SANDBOX=1).
 # - job "python": pytest over tools/ (compat-ci, device-probe), over installer/release (the release
-#   workflow's fork install, with the runner's npm and jq) and over the Python bridge's tests
+#   workflow's draft step) and over the Python bridge's tests
 #   (packages/decky/python/tests), on the runner's Python.
 # - job "hw-conformance": tools/hw-conformance, its own Cargo workspace (MIT).
 # - job "plugin-validator": packages/plugin-cli/wasm, the manifest validator `bathys-plugin
