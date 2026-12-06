@@ -49,7 +49,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 npm test --workspaces --if-present
 node examples/scripts/check.mjs
-python3 -m pytest tools
+python3 -m pytest tools installer/release
 (cd tools/hw-conformance && cargo fmt --check && cargo test)       # its own Cargo workspace
 (cd packages/plugin-cli/wasm && cargo fmt --check && cargo test)  # its own Cargo workspace
 ```
@@ -64,8 +64,8 @@ python3 -m pytest tools
 ## Before you open a pull request
 
 - The tests of what you changed pass. Every suite (`cargo test --workspace`, `npm test --workspaces`,
-  `python3 -m pytest tools`) runs at the end of each wave, and CI runs the commands above on every
-  pull request.
+  `python3 -m pytest tools installer/release`) runs at the end of each wave, and CI runs the commands
+  above on every pull request.
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.

@@ -86,7 +86,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 npm test --workspaces --if-present
 node examples/scripts/check.mjs
-python3 -m pytest tools -q
+python3 -m pytest tools installer/release -q
 python3 -m pytest packages/decky/python/tests -q
 ```
 

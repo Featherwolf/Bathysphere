@@ -30,9 +30,9 @@ cd ~/Downloads
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-Every file you downloaded says `OK`. Compare the line of the `x86_64` tarball with the one on the
-workflow run's summary page (Actions, "release", the run that made the draft). If anything differs or
-fails, stop: do not unpack it.
+Every file you downloaded says `OK`. Compare the line of the `x86_64` tarball with the one under "Build
+and check the release" on the workflow run's summary page (Actions, "release", the run that made the
+draft): the job that built it wrote it there. If anything differs or fails, stop: do not unpack it.
 
 ## 3. Install
 
@@ -64,11 +64,11 @@ Look for: exit 0, and `Active: active (listening)`. On Bazzite (SELinux) also:
 ```sh
 getenforce
 sudo ls -Z /var/lib/bathysphere-helper/bathys-helper
-sudo ausearch -m avc,user_avc -ts boot 2>&1 | grep -i -e bathys -e 'not found'
+sudo ausearch -m avc,user_avc -ts boot 2>&1 | grep -i -e bathys -e 'not found' | sed -e "s|$HOME|~|g" -e "s|\b$(id -un)\b|[user]|g"
 ```
 
-Look for: `Enforcing`, a label with `bin_t`, and no output from the last line (no SELinux denial).
-Run that line again after 4a and 4b.
+Look for: `Enforcing`, a label with `bin_t`, and no output from the last line (no SELinux denial; in a
+denial, `sed` replaces your home folder and user name). Run that line again after 4a and 4b.
 
 ### 4a. PAM and systemd-run
 
@@ -180,8 +180,8 @@ wrong; send it only if it shows nothing private.
   the plugin scope's memory limit (HS8) and image decode time (HS9).
 - EnhancedGV's idle memory, in Game Mode with its Quick Access panel open. Leaving Game Mode restarts
   Bathysphere, so read it from there: over SSH from a computer (on the device first `sudo systemctl
-  start sshd`), or from Konsole added to Steam as a non-Steam game, with `sleep 30;` in front of the
-  command: start it, go back to Steam, open the panel and wait.
+  start sshd`; step 9 stops it again), or from Konsole added to Steam as a non-Steam game, with
+  `sleep 30;` in front of the command: start it, go back to Steam, open the panel and wait.
 
   ```sh
   systemctl --user status 'bathys-sandbox-*.scope' --no-pager --lines=0
@@ -210,6 +210,9 @@ doctor's report, it leaves out or replaces names, Steam IDs, network addresses, 
 user name. `includeGameNames` keeps EnhancedGV's log, which names the games you opened; leave it out if
 you do not want them in the report.
 
+If you started sshd in step 8, stop it now, on the device: `sudo systemctl stop sshd`. While it runs,
+anyone on the network can try your password.
+
 Open `~/bathysphere-report.txt` in a text editor and read it. Then paste back, in one message:
 
 ```
@@ -230,7 +233,8 @@ Nothing is sent anywhere by Bathysphere; you send this yourself.
 
 ## 10. When you are done with the device
 
-Keep Bathysphere installed for the next round, or remove it, Steam closed, from the release folder:
+If sshd still runs from step 8, stop it: `sudo systemctl stop sshd`. Then keep Bathysphere installed for
+the next round, or remove it, Steam closed, from the release folder:
 
 ```sh
 bash uninstall.sh
