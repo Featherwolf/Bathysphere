@@ -183,8 +183,8 @@ pub struct Helper<S> {
 /// The systemd-run command line for `ty` with checked `params` (§12 Running): a transient
 /// service that waits and is collected; `--expand-environment=no` so no `$` in a word is
 /// expanded; cwd `/`; stdout and stderr to files in [`OUT_DIR`] (not `--pipe`: see
-/// [`crate::system::run_to_files`]); the default properties, each as the type relaxes it; and
-/// `env -i` so the command gets only `PATH` and `LANG`.
+/// [`crate::system::run_to_files`]); the default properties, each as the type relaxes it, then
+/// [`OUT_DIR`] out of the run's reach; and `env -i` so the command gets only `PATH` and `LANG`.
 pub fn systemd_run(ty: &ActionType, params: &BTreeMap<String, Value>) -> Vec<String> {
     let mut argv: Vec<String> =
         [SYSTEMD_RUN, "--wait", "--collect", "--quiet", "--expand-environment=no", "-p", "WorkingDirectory=/"]
@@ -192,12 +192,15 @@ pub fn systemd_run(ty: &ActionType, params: &BTreeMap<String, Value>) -> Vec<Str
             .to_vec();
     for (name, file) in [("StandardOutput", "stdout"), ("StandardError", "stderr")] {
         argv.push("-p".into());
-        argv.push(format!("{name}=truncate:{OUT_DIR}/{file}"));
+        argv.push(format!("{name}=append:{OUT_DIR}/{file}"));
     }
     for (name, value) in PROPERTIES {
         argv.push("-p".into());
         argv.push(format!("{name}={}", ty.relaxes.get(name).map_or(value, String::as_str)));
     }
+    // After the type's: nothing in the run reaches its output files but its own stdout and stderr,
+    // which systemd opens before it builds the run's mount namespace.
+    argv.extend(["-p".into(), format!("InaccessiblePaths=-{OUT_DIR}")]);
     argv.extend(["--", ENV, "-i", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8"].map(String::from));
     argv.extend(ty.command(params));
     argv
@@ -1119,9 +1122,9 @@ pub mod tests {
             "-p",
             "WorkingDirectory=/",
             "-p",
-            "StandardOutput=truncate:/run/bathysphere-helper/stdout",
+            "StandardOutput=append:/run/bathysphere-helper/stdout",
             "-p",
-            "StandardError=truncate:/run/bathysphere-helper/stderr",
+            "StandardError=append:/run/bathysphere-helper/stderr",
             "-p",
             "ProtectHome=yes",
             "-p",
@@ -1140,6 +1143,8 @@ pub mod tests {
             "ProtectKernelTunables=yes",
             "-p",
             "RuntimeMaxSec=300",
+            "-p",
+            "InaccessiblePaths=-/run/bathysphere-helper",
             "--",
             ENV,
             "-i",
@@ -1171,8 +1176,9 @@ pub mod tests {
             );
             return;
         }
-        // The helper's unit makes it (RuntimeDirectory=).
-        std::fs::create_dir_all(OUT_DIR).unwrap();
+        // The helper's unit makes it (RuntimeDirectory=); made here only when missing, and removed after.
+        let made =
+            std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(OUT_DIR).is_ok();
         let ty = |argv: &str| {
             parse(&list(&[&format!(r#"{{"id":"test.real","description":"Test","params":{{}},"argv":{argv},"paths":{{"/usr/bin/env":"exec","/usr/bin/sh":"exec"}},"relaxes":{{}},"unblocks":["test"]}}"#)])).unwrap().remove(0)
         };
@@ -1182,5 +1188,8 @@ pub mod tests {
             .run(&systemd_run(&ty(r#"["/usr/bin/sh","-c","pwd; cat; ls /proc/self/fd"]"#), &BTreeMap::new()))
             .unwrap();
         assert_eq!(ran.stdout, "/\n0\n1\n2\n3\n");
+        if made {
+            let _ = std::fs::remove_dir(OUT_DIR);
+        }
     }
 }
