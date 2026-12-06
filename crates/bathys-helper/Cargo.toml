@@ -33,4 +33,5 @@ testing = []
 
 [dev-dependencies]
 bathys-helper = { path = ".", features = ["testing"] }
+seccompiler = "0.5.0"
 tempfile = { workspace = true }
