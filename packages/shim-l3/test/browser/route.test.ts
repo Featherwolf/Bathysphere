@@ -137,3 +137,19 @@ test("route point: a SteamUIStore without route.sideMenus's shape pauses the poi
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await where(), "/routes/library/home");
 });
+
+test("route point: injected over an open page while Steam lists its main window (whose own location is blank), it draws the page", async () => {
+  await page?.close().catch(() => undefined);
+  const o = await openFakeSteam(context, PATH, pageErrors);
+  page = o.page;
+  host = o.host;
+  // As Steam does: the main window is a popup (an iterator of them) at about:blank; the route lives
+  // in SharedJSContext's location.
+  await host.value(`(window.g_PopupManager = { GetPopups: () => new Map([["SP BPM", { GetName: () => "SP BPM", window: { document, location: { pathname: "blank" } } }]]).values() }, true)`);
+  await host.injectShim();
+  await host.until(() => host.ops("hello").length > 0, "hello");
+  assert.match(await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await host.push("l3.mounts", { points: [...MOUNTS.points, ROUTE] });
+  await host.until(() => host.value<boolean>(`document.querySelector("[data-bathysphere-l3-route]")?.textContent.includes("Section board") ?? false`), "the page drawn");
+  assert.deepEqual(pageErrors, []);
+});

@@ -200,11 +200,12 @@ export class RoutePoint {
   }
 
   private syncInner(): void {
-    // Until a page was opened, only a page path in the window's location (a new injection over an
-    // open page) needs the switch.
+    // Until a page was opened, only a page path in the location (a new injection over an open
+    // page) needs the switch: the main window's, or SharedJSContext's, where Steam's router lives
+    // (its main window itself is at about:blank).
     if (!this.history) {
-      const at = get(get(mainWindows(this.d.root)[0], "location"), "pathname");
-      if (typeof at !== "string" || !at.includes("/bathysphere/")) return;
+      const at = (w: unknown): unknown => get(get(w, "location"), "pathname");
+      if (![mainWindows(this.d.root)[0], this.d.root].some((w) => String(at(w)).includes("/bathysphere/"))) return;
       const h = this.findHistory();
       if (typeof h === "string") return this.fail(h);
     }
