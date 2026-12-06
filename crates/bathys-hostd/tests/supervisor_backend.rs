@@ -295,7 +295,8 @@ async fn a_backend_over_its_quota_turns_its_plugin_off() {
     let Some((h, id)) = start(|cfg| cfg.supervisor.timing.quota_check = Duration::from_millis(100)).await else {
         return;
     };
-    command(&h, &id, "fill").await.unwrap();
+    // The check can stop the backend after it filled the folders and before its answer arrives (EPLUGIN).
+    let _ = command(&h, &id, "fill").await;
     until("the suspension", || h.ctx().svc().supervisor.status(&id).state == PluginState::Suspended).await;
     let stopped = "the backend was stopped: its Decky folders hold 629";
     assert!(log(&h, &id).iter().any(|l| l.contains(stopped)), "{:#?}", log(&h, &id));
