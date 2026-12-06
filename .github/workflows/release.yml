@@ -2,15 +2,16 @@
 #
 # Release (SPEC §9.4; installer/release/README.md, "The release workflow"): the owner starts it from
 # the Actions tab with a version. It builds the release of the commit it runs on, packs the test plugin
-# with that commit's bathys-plugin, and makes a DRAFT pre-release for that commit: only people with
+# with that commit's bathys-plugin for a device-test release only (input test_plugin, on by default:
+# Bathysphere releases bundle no plugins), and makes a DRAFT pre-release for that commit: only people with
 # write access see a draft, and its tag v<version> is made when the owner publishes it. Nothing here
 # pushes a tag or a commit. It holds no plugin's key and no token but the run's own: EnhancedGV comes
 # from its fork's own draft release.
 #
 # - job "build" (contents: read, no secret): installer/release/build-release.sh with the pinned
-#   toolchain and check-release.sh --publish; then the test plugin, hostd's end-to-end Decky fork
-#   (crates/bathys-hostd/tests/fixtures/e2e/decky), packed and added to SHA256SUMS, whose hash is a
-#   job output.
+#   toolchain and check-release.sh --publish; then, for a device-test release, the test plugin, hostd's
+#   end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky), packed and added to SHA256SUMS;
+#   the hash of SHA256SUMS is a job output.
 # - job "release" (contents: write): runs none of the build's code. It checks the files against the
 #   build job's output (another job can replace an artifact, not a job's outputs), writes the notes
 #   and makes the draft with gh.
@@ -94,7 +95,7 @@ jobs:
           installer/release/build-release.sh --version "$VERSION" --out "$RUNNER_TEMP/out"
           installer/release/check-release.sh --publish "$RUNNER_TEMP/out"
 
-      - name: Pack the test plugin with this commit's bathys-plugin
+      - name: The test plugin (device-test releases only) and the hash of SHA256SUMS
         id: sums
         env:
           VERSION: ${{ inputs.version }}
@@ -160,7 +161,7 @@ jobs:
           if [ "$TEST_PLUGIN" = true ]; then test="bathysphere-$VERSION-test-plugin.bpk"; files+=("$test"); fi
           # shellcheck disable=SC2088 # the device's ~, written as text
           {
-            echo "Bathysphere $VERSION, a test build of commit $GITHUB_SHA."
+            echo "Bathysphere $VERSION, a pre-release build of commit $GITHUB_SHA."
             echo
             echo "A draft: only people with write access to this repository see it. Publishing it makes the tag $tag at that commit."
             echo
@@ -172,7 +173,11 @@ jobs:
             fi
             echo "## Install"
             echo
-            echo "On the device, follow [docs/device-test.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/device-test.md) of this commit. In short, in Desktop Mode, in a terminal, in the folder with the downloaded files:"
+            if [ -n "$test" ]; then
+              echo "On the device, follow [docs/device-test.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/device-test.md) of this commit. In short, in Desktop Mode, in a terminal, in the folder with the downloaded files:"
+            else
+              echo "In Desktop Mode, in a terminal, in the folder with the downloaded files:"
+            fi
             echo
             echo '```'
             echo "sha256sum -c --ignore-missing SHA256SUMS"
