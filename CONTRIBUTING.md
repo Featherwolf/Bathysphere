@@ -37,7 +37,8 @@ Prerequisites (Debian and Ubuntu package names):
   `BATHYS_TEST_CHROMIUM` and `BATHYS_CHROMIUM` (default `/opt/pw-browsers/chromium`).
 
 Several tests use other parts' build outputs, so the order matters. `.github/workflows/ci.yml`
-runs the same steps:
+runs the same steps, with fmt and clippy, the cargo tests (in three parts) and the npm tests on
+separate machines at once:
 
 ```sh
 npm ci && npm run build --workspaces --if-present   # hostd's e2e tests bundle plugins with the SDK
