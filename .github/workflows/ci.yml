@@ -3,9 +3,10 @@
 # CI (SPEC §10): builds and tests the whole tree on pushes to main and on pull requests.
 # compat-ci.yml (the daily Steam-client checks) is separate.
 #
-# - job "build-test": the Cargo workspace and the npm workspaces on one machine, because each
-#   one's tests use the other's outputs. hostd's end-to-end tests bundle their plugins with the
-#   repository's esbuild and @bathysphere/sdk and load packages/shim's bundle and test page;
+# - job "build-test": the Cargo workspace and the npm workspaces, in six parts that run at once,
+#   each on its own machine with the same setup, because each workspace's tests use the other's
+#   outputs. hostd's end-to-end tests bundle their plugins with the repository's esbuild and
+#   @bathysphere/sdk and load packages/shim's bundle and test page;
 #   fake-host, examples/scripts/check.mjs and apps/web's proto check run the native
 #   bathys-runtime and bathys-proto that cargo builds. The order:
 #     1. system packages, the toolchain of rust-toolchain.toml, Node 22, Playwright's Chromium
@@ -13,8 +14,11 @@
 #     3. runtime.wasm (release-wasm) and media.wasm (release), the release's profiles
 #        (installer/release/artifacts.tsv): the bathys-sandbox tests fail without runtime.wasm,
 #        and the media, doctor and hostd media tests load media.wasm from target/
-#     4. cargo fmt --check, cargo clippy -D warnings, cargo test --workspace
-#     5. npm test --workspaces, node examples/scripts/check.mjs
+#     4. the part: cargo fmt --check and cargo clippy -D warnings; cargo test of bathys-hostd; of
+#        bathys-overlay and bathys-doctor; of bathys-media; of the rest; or npm test --workspaces
+#        and node examples/scripts/check.mjs. A part first builds the debug binaries (for the npm
+#        part also bathys-proto's rlibs) its tests use from crates it does not test, which
+#        cargo test --workspace built for them before.
 #   The Chromium tests of hostd fail instead of skipping (BATHYS_TEST_REQUIRE_CHROMIUM=1), and so
 #   do the sandbox, media worker and hostd sandbox tests when bwrap (Full isolation), Landlock
 #   (NoBwrap) or strace cannot run (BATHYS_TEST_REQUIRE_SANDBOX=1).
@@ -54,9 +58,46 @@ defaults:
 
 jobs:
   build-test:
-    name: Cargo and npm workspaces
+    name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job used to run all of it in about 37 minutes, 21 of them cargo test running one
+        # test binary after another (measured on dc0398c). In five parts it took 14.6 minutes,
+        # the rest of the workspace the longest (d0699eb); bathys-media has its own part since.
+        include:
+          - part: cargo fmt and clippy
+            run: |
+              cargo fmt --all --check
+              cargo clippy --workspace --all-targets --locked -- -D warnings
+          - part: cargo test (hostd)
+            run: |
+              # hostd's tests run the native runtime and the sandbox exec from target/debug.
+              cargo build --locked -p bathys-runtime -p bathys-sandbox
+              cargo test --locked --no-fail-fast -p bathys-hostd
+          - part: cargo test (overlay, doctor)
+            run: |
+              # The doctor's real-sandbox tests run target/debug/bathys-sandbox.
+              cargo build --locked -p bathys-sandbox
+              cargo test --locked --no-fail-fast -p bathys-overlay -p bathys-doctor
+          - part: cargo test (media)
+            run: |
+              # The media worker tests run target/debug/bathys-sandbox.
+              cargo build --locked -p bathys-sandbox
+              cargo test --locked --no-fail-fast -p bathys-media
+          - part: cargo test (the rest)
+            run: |
+              cargo test --workspace --locked --no-fail-fast --exclude bathys-hostd \
+                --exclude bathys-overlay --exclude bathys-doctor --exclude bathys-media
+          - part: npm test, examples and template
+            run: |
+              # fake-host, codemod and examples/scripts/check.mjs run the native runtime, and
+              # plugin-cli's pack test runs bathys-catalog; without them those tests skip.
+              cargo build --locked -p bathys-runtime -p bathys-store
+              npm test --workspaces --if-present
+              node examples/scripts/check.mjs
     env:
       BATHYS_TEST_REQUIRE_CHROMIUM: "1"
       BATHYS_TEST_REQUIRE_SANDBOX: "1"
@@ -67,12 +108,15 @@ jobs:
 
       - name: Free disk space
         run: |
-          # The workspace's debug test build and the end-to-end tests' release builds need more
-          # than the image leaves free. These SDKs are not used here.
+          # The workspace's debug test build and the end-to-end tests' release builds used 17 GB
+          # (dc0398c). These SDKs are not used here, but deleting them takes 2 minutes, so only
+          # when the image leaves less than 40 GB free (it left 88 GB in December 2026).
           df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL
-          df -h /
+          if ! [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 40 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
 
       - name: System packages
         run: |
@@ -143,22 +187,10 @@ jobs:
           cargo build --locked -p bathys-runtime --target wasm32-wasip1 --profile release-wasm
           cargo build --locked -p bathys-media --target wasm32-wasip1 --release
 
-      - name: cargo fmt
-        run: cargo fmt --all --check
-
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: cargo test
+      - name: ${{ matrix.part }}
         run: |
-          cargo test --workspace --locked --no-fail-fast
+          ${{ matrix.run || 'false' }}
           df -h /
-
-      - name: npm test
-        run: npm test --workspaces --if-present
-
-      - name: Examples and template
-        run: node examples/scripts/check.mjs
 
   python:
     name: tools (pytest)
