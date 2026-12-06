@@ -18,7 +18,8 @@
 #   packages with their integrity; Bathysphere's own bathys-plugin and tools/review build, pack and
 #   check it. So no code of the fork or its packages runs. Between the build and the pack, one step
 #   alone gets the secret ENHANCEDGV_HASHEOUS_KEY (EnhancedGV's Hasheous app key) and writes it into
-#   the package; it runs nothing else.
+#   the package build made, never through a link; it runs nothing else. The pack fails unless
+#   tools/review checked the package.
 # - job "release" (contents: write): runs none of the build's code. It checks the files against the
 #   build job's output (another job can replace an artifact, not a job's outputs), adds the package
 #   to SHA256SUMS, writes the notes and makes the draft with gh.
@@ -196,6 +197,12 @@ jobs:
       - name: Build it with this commit's bathys-plugin (no token)
         if: steps.fetch.outputs.commit != ''
         run: |
+          # bathys-plugin then builds and packs dist/, which build writes afresh: the fork may not name
+          # another folder (or entry) in its package.json.
+          if ! jq -e '.bathysphere == null' "$RUNNER_TEMP/fork/package.json" >/dev/null; then
+            echo "::error::the fork's package.json may not have \"bathysphere\" settings"
+            exit 1
+          fi
           # The manifest validator bathys-plugin builds is wasm32-wasip1 (rust-toolchain.toml).
           rustup toolchain install || rustup show
           npm ci --ignore-scripts --no-audit --no-fund
@@ -220,7 +227,13 @@ jobs:
             echo "::error::ENHANCEDGV_HASHEOUS_KEY is not a Hasheous key (8 to 512 of A-Z a-z 0-9 . _ ~ + / = -)"
             exit 1
           fi
-          printf '%s' "${BASH_REMATCH[1]}" >"$RUNNER_TEMP/fork/dist/hasheous_client_key"
+          # Only a new file in the folder build just made, never through a link.
+          d="$RUNNER_TEMP/fork/dist"
+          if [[ ! -d $d || -L $d || ! -f $d/manifest.json || -e $d/hasheous_client_key || -L $d/hasheous_client_key ]]; then
+            echo "::error::$d is not the package build made"
+            exit 1
+          fi
+          printf '%s' "${BASH_REMATCH[1]}" >"$d/hasheous_client_key"
           echo "hasheous=yes" >>"$GITHUB_OUTPUT"
 
       - name: Pack it (no token, no key in its environment)
@@ -229,6 +242,7 @@ jobs:
         env:
           # Only this checkout's tools/review checks the package, never one from the fork's tree.
           BATHYS_REVIEW_CLI: ${{ github.workspace }}/tools/review/dist/src/cli.js
+          HASHEOUS: ${{ steps.key.outputs.hasheous }}
         run: |
           fork="$RUNNER_TEMP/fork"
           name="$(jq -r '"\(.id)-\(.version).bpk"' "$fork/manifest.json")"
@@ -237,7 +251,12 @@ jobs:
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/pkg"
-          node packages/plugin-cli/bin/bathys-plugin.js pack --no-build "$fork" --out "$RUNNER_TEMP/pkg/$name"
+          node packages/plugin-cli/bin/bathys-plugin.js pack --no-build --json "$fork" --out "$RUNNER_TEMP/pkg/$name" | tee "$RUNNER_TEMP/pack.json"
+          # pack only warns when tools/review fails or is stale; here it must have checked the package.
+          if ! jq -e --arg h "$HASHEOUS" '.permissionSource == "tools/review" and ($h == "" or any(.files[]; . == "hasheous_client_key"))' "$RUNNER_TEMP/pack.json" >/dev/null; then
+            echo "::error::tools/review did not check the fork's package, or the package lacks the Hasheous key the key step wrote"
+            exit 1
+          fi
           openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:$RUNNER_TEMP/fork.key" \
             -in "$RUNNER_TEMP/pkg/$name" -out "$RUNNER_TEMP/fork.bpk.enc"
           rm -f "$RUNNER_TEMP/fork.key"

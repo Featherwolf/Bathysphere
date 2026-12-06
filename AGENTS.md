@@ -165,8 +165,8 @@ Next, in the order the owner agreed:
   `systemd-run`, whether it needs `CAP_SYS_ADMIN`, Bazzite's SELinux label), §10.2's budgets on the
   pinned Python, and EnhancedGV's section on Steam's game page, its dialogs and the Bathysphere Quick
   Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only; and with the
-  release's test plugin, #29's route pages (B going back, the focus hand-off, the bar's self-test, the
-  page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
+  release's test plugin, #29's route pages (B going back, the focus hand-off, the bar's self-test and
+  icon, the page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
   #30 lists EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for
   its gallery.
 - Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).

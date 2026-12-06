@@ -181,14 +181,26 @@ impl PluginLogs {
         book.ring.iter().skip(skip).cloned().collect()
     }
 
-    /// The tail of `<id>.log.1` followed by `<id>.log`, or `None` when neither can be read.
-    fn read_files(&self, plugin: &PluginId) -> Option<VecDeque<LogEntry>> {
+    /// Forget the plugin's log: its book and both files (`plugin.uninstall` with `purge`).
+    pub fn remove(&self, plugin: &PluginId) -> std::io::Result<()> {
+        let mut books = self.lock();
+        books.remove(plugin);
+        self.files(plugin).iter().try_for_each(|p| crate::registry::data::remove_tree(p))
+    }
+
+    /// `<id>.log.1` and `<id>.log`.
+    fn files(&self, plugin: &PluginId) -> [PathBuf; 2] {
         let path = self.file_path(plugin);
         let mut rotated = path.clone().into_os_string();
         rotated.push(".1");
+        [PathBuf::from(rotated), path]
+    }
+
+    /// The tail of `<id>.log.1` followed by `<id>.log`, or `None` when neither can be read.
+    fn read_files(&self, plugin: &PluginId) -> Option<VecDeque<LogEntry>> {
         let mut out = VecDeque::new();
         let mut any = false;
-        for p in [PathBuf::from(rotated), path] {
+        for p in self.files(plugin) {
             // A file of ours is at most the cap; allow some slack for a line cut at rotation.
             let Ok(bytes) = crate::util::fs::read_limited(&p, MAX_LOG_FILE_BYTES + 64 * 1024) else { continue };
             any = true;
