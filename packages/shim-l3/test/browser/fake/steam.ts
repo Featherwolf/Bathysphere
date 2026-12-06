@@ -33,6 +33,13 @@ const d = (exports: Record<string, unknown>, defs: Record<string, () => unknown>
 };
 W["__fakeD"] = d;
 
+/** The Quick Access view's document when it is an iframe (made on first use when `make`). */
+function qamFrameDoc(make: boolean): Document | null {
+  let f = document.getElementById("qam-frame") as HTMLIFrameElement | null;
+  if (!f && make) f = document.body.appendChild(Object.assign(document.createElement("iframe"), { id: "qam-frame" }));
+  return f?.contentDocument ?? null;
+}
+
 const modules: Record<string, Factory> = {
   // React's module: the exports object Steam renders with
   "17000": (m) => {
@@ -184,33 +191,57 @@ const modules: Record<string, Factory> = {
         props.bActive ? props.panel : null,
       );
     }
-    function TabsHost(props: { tabs: { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode }[]; activeTab: string; onFocusNavDeactivated?: () => void; setActive: (k: string) => void }): React.ReactElement {
+    type QamTab = { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode };
+    function TabButtons(props: { tabs: QamTab[]; activeTab: string; setActive: (k: string) => void }): React.ReactElement {
+      return R.createElement(
+        F,
+        { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
+        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
+      );
+    }
+    function TabPanels(props: { tabs: QamTab[]; activeTab: string }): React.ReactElement {
+      return R.createElement(
+        F,
+        { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
+        props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
+      );
+    }
+    // As in Steam: the menu body builds its tab list itself (one memoized array, built again when
+    // what it depends on changes, here whether the menu is shown), takes the stored tab only if the
+    // list holds it (else the first), and hands both to the tab buttons and the panels.
+    function MenuBody(props: { visible: boolean; activeTab: string; setActive: (k: string) => void; onFocusNavDeactivated?: () => void }): React.ReactElement {
       void props.onFocusNavDeactivated;
+      const tabs = R.useMemo<QamTab[]>(
+        () => [
+          { key: "notifications", title: "Notifications", panel: R.createElement(F, { focusable: true, "data-label": "notif-item" }, "No notifications") },
+          { key: "settings", title: "Quick Settings", panel: R.createElement(F, { focusable: true, "data-label": "qs-item" }, "Brightness") },
+        ],
+        [props.visible],
+      );
+      const activeTab = tabs.some((t) => t.key === props.activeTab) ? props.activeTab : tabs[0]!.key;
       return R.createElement(
         F,
         { className: ["QuickAccess-Menu", "quick-access-menu"].join(" "), "flow-children": "row", "data-label": "qam" },
-        R.createElement(
-          F,
-          { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
-          props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
-        ),
-        R.createElement(
-          F,
-          { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
-          props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
-        ),
+        R.createElement(TabButtons, { tabs, activeTab, setActive: props.setActive }),
+        R.createElement(TabPanels, { tabs, activeTab }),
       );
     }
+    const RD = n("17001") as unknown as typeof ReactDOM;
+    // The menu's own view (Steam: a browser view, a document of its own), which the renderer draws
+    // the body into: a div here, or with `__qamInFrame` set before the page loads, an iframe's.
+    const view = (): HTMLElement => {
+      const doc = W["__qamInFrame"] ? qamFrameDoc(true)! : document;
+      return doc.getElementById("qam-view") ?? doc.body.appendChild(Object.assign(doc.createElement("div"), { id: "qam-view" }));
+    };
     const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void }) {
       const name = "QuickAccessMenuBrowserView";
-      const tabs = [
-        { key: "notifications", title: "Notifications", panel: R.createElement(F, { focusable: true, "data-label": "notif-item" }, "No notifications") },
-        { key: "settings", title: "Quick Settings", panel: R.createElement(F, { focusable: true, "data-label": "qs-item" }, "Brightness") },
-      ];
       return R.createElement(
         "div",
-        { className: qcls["Container"], "data-name": name, style: { display: props.visible ? "block" : "none" } },
-        R.createElement(TabsHost, { tabs, activeTab: props.activeTab, onFocusNavDeactivated: () => undefined, setActive: props.setActive }),
+        { className: qcls["Container"], "data-name": name },
+        RD.createPortal(
+          R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined })),
+          view(),
+        ),
       );
     });
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
@@ -446,7 +477,8 @@ const fake = {
     return tree.label();
   },
   focusLabel(label: string): boolean {
-    const el = document.querySelector(`[data-label="${label}"]`) as HTMLElement | null;
+    const sel = `[data-label="${label}"]`;
+    const el = (document.querySelector(sel) ?? qamFrameDoc(false)?.querySelector(sel) ?? null) as HTMLElement | null;
     const node = tree.nodeOf(el);
     if (!node) return false;
     tree.focus(node);

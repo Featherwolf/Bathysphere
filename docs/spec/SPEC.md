@@ -2452,7 +2452,10 @@ decided separately (§7.2).
   value is exported by a loaded chunk, or is the module an exported CommonJS wrapper returns (React, react-dom,
   react-dom/client); hostd reads no chunk's module scope, so a value held only there needs `reach: live` and is
   met in the live page (the Vite pack does this for the Quick Access renderers `qam.browserView` and
-  `qam.embedded`). A required `reach: module` lookup shim-l3 can match only in the live page is still used, and
+  `qam.embedded`). The live page is the one React root that draws every Steam window (`#root` in
+  SharedJSContext, through portals), which shim-l3 finds by climbing from the React nodes of Steam's main
+  window (from `g_PopupManager.GetPopups`: an array, a Map or an iterator). A required `reach: module` lookup
+  shim-l3 can match only in the live page is still used, and
   the resolver reports degraded (`<id> is matched in the live page`).
 - Game-page slot: one host container before the visible page anchor, with one sub-slot per plugin and a
   per-sub-slot error boundary, rendered in its own React root (react-dom/client `createRoot`, the pack lookup
@@ -2494,16 +2497,24 @@ decided separately (§7.2).
   from the open page and pauses the point, which then ignores `route.open` and `sideMenus.close`; while paused,
   and on L1, the page opens in Home (§8.3). A fork's
   game-page content is a section like any other plugin's, drawn in its sub-slot (`gamePageSections`, §5.6).
-- The Quick Access tab uses one chain-safe wrapper that calls whatever else is installed and, while any
-  `quickAccessTabs` contribution is enabled, adds one Bathysphere tab (Phase D; v1.1 added one tab per
-  contribution), and restores the original on unmount. The tab's title, "Bathysphere", and its icon are the host's.
-  Its panel lists every enabled contribution by its plugin's icon and name (`<name>: <title>` for a plugin with
-  several), as Decky's tab does; A on one shows its tree there under the plugin's name, in the renderer's own root,
-  the same tree as on L1, and moves focus into it; B that the tree leaves unused goes back to the list, with focus
-  on that plugin. Its text fields are Steam's TextField so the on-screen keyboard works. A plugin's tab is open
-  while Steam's Quick Access menu is shown with the Bathysphere tab selected and that plugin chosen: shim-l3 sends
-  `surface.close` when the menu hides, another tab is selected or B goes back to the list, and `surface.open` when
-  the tab is shown again with the plugin still chosen. The point's self-test and `l3.health` are as before.
+- The Quick Access tab uses one chain-safe wrapper around the menu renderer (`qam.browserView` or `qam.embedded`)
+  that calls whatever else is installed and, while any `quickAccessTabs` contribution is enabled, adds one
+  Bathysphere tab (Phase D; v1.1 added one tab per contribution), and restores the original on unmount. The renderer
+  draws the menu body (`qam.tabsHost`) through a portal into the menu's own view, and the body builds the tab list
+  itself: in the renderer's output the body's element gets a stand-in, the same function every render, that renders
+  the body and adds the tab to the list it hands to its parts (the first element whose `tabs` is an array), or takes
+  it out when no contribution is enabled or the point stopped. The body picks its tab from the list before the
+  stand-in adds ours, so when the list changed the stand-in renders once more. A renderer met only in the live page
+  is looked for every 250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu
+  only once its main window is up. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
+  "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
+  name (`<name>: <title>` for a plugin with several), as Decky's tab does; A on one shows its tree there under the
+  plugin's name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
+  unused goes back to the list, with focus on that plugin. Its text fields are Steam's TextField so the on-screen
+  keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected
+  and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
+  to the list, and `surface.open` when the tab is shown again with the plugin still chosen. The point's self-test
+  and `l3.health` are as before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this

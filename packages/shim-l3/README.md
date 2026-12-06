@@ -132,9 +132,10 @@ none of its lookups failed.
 
 One wrapper on the Quick Access renderer's memo `type` (`qam.browserView`/`qam.embedded`;
 on Vite they are not exported, so the type is found on the live page with the same matcher). The
-wrapper calls the previous `type` (chain-safe: another mod's wrapper stays in the chain) and, while
-any plugin has a Quick Access mount, adds one tab to the tabs host's `tabs` prop (`qam.tabsHost`
-matcher), key `bathysphere-l3`, titled "Bathysphere" with an icon the host draws. Its panel lists
+wrapper calls the previous `type` (chain-safe: another mod's wrapper stays in the chain). Its output
+holds the menu body (`qam.tabsHost` matcher), drawn through a portal into the menu's own view, which
+builds the tab list itself; the body's element gets a stand-in (the same function every render)
+that, while any plugin has a Quick Access mount, adds one tab to that list, key `bathysphere-l3`, titled "Bathysphere" with an icon the host draws. Its panel lists
 the plugins with a Quick Access mount (icon and name; a plugin with several tabs shows each as
 `<name>: <title>`). A on one shows its panel there, under its name, in the renderer's own root as
 on the other points, and moves focus into it; B that the plugin's tree leaves unused goes back to
