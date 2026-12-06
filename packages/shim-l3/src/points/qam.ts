@@ -3,21 +3,22 @@
 // The Quick Access tab (§7.3, goal 1): one chain-safe wrapper around the Quick Access menu
 // renderer (the pack's `qam.browserView` and `qam.embedded`; Decky's TabsHook patches the same
 // components). The wrapper calls whatever is installed (Steam's renderer, or another tool's
-// wrapper), finds the tabs host in the output (`qam.tabsHost`, the element receiving `tabs`,
-// `activeTab`, `onFocusNavDeactivated`), and adds one Bathysphere tab while any `quickAccessTabs`
-// mount is enabled, shaped like Steam's own entries (`key`, `title`, `tab`, `panel`; `qam.tabPanel`
-// reads them). Its title and icon are the host's. Its panel lists the plugins with a Quick Access
+// wrapper). In its output, under a portal into the menu's own view, is the menu body
+// (`qam.tabsHost`), which builds the tab list itself and hands it to its parts as `tabs`: the
+// body's element gets a stand-in that adds one Bathysphere tab to that list while any
+// `quickAccessTabs` mount is enabled (and takes it out again when none is, or once stopped),
+// shaped like Steam's own entries (`key`, `title`, `tab`, `panel`; `qam.tabPanel` reads them). Its title and icon are the host's. Its panel lists the plugins with a Quick Access
 // panel; choosing one shows that panel in its place (in the renderer's own root, as before), and B
 // that the plugin's tree leaves unused goes back to the list. The panel renders inside Steam's own
 // tree, so its Focusables join the menu's focus tree natively; text fields open Steam's TextField
 // (bridge.ts). On unmount the original is restored, or, when something wrapped on top of us since,
-// our wrapper turns into a pass-through.
+// our wrapper turns into a pass-through; a body still drawn by the stand-in drops our tab.
 //
 // A plugin's panel is open while the menu is shown with the Bathysphere tab selected and that
 // plugin chosen: `surface.open` then, and `surface.close` when the menu hides, another tab is
 // selected or B goes back to the list. The wrapper only records what it saw during Steam's render;
 // opening and closing happen in a later task, never during the render.
-import { componentFunctions, walk, type Fiber } from "../fiber";
+import { walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import type { SteamReact, El } from "../react";
@@ -83,6 +84,21 @@ export function findElement(tree: unknown, pred: (el: Record<string, unknown>) =
   return null;
 }
 
+/** Keep on a stand-in what React and other tools read from the function it stands in for. */
+function keepStatics(from: unknown, to: AnyFn): void {
+  for (const k of ["displayName", "contextTypes", "defaultProps", "propTypes"]) {
+    const v = get(from, k);
+    if (v !== undefined) safely(() => Object.defineProperty(to, k, { value: v, configurable: true }));
+  }
+}
+
+/** The live scan's tick `n` (one per 250 ms): look at each for 10 s, then at every 8th (2 s), and
+ * at the last, 3 minutes in. */
+export function scanTick(n: number): "look" | "wait" | "last" {
+  if (n >= 720) return "last";
+  return n <= 40 || n % 8 === 0 ? "look" : "wait";
+}
+
 /** Menu renders without the tabs host before the Quick Access point pauses itself. */
 export const QAM_HOST_MISSES = 3;
 
@@ -118,18 +134,17 @@ export class QamPoint {
     if (this.wraps.length) this.d.health.set("quickAccessTab", true);
     else {
       // The menu renderer may be found only in the live page (Vite: not exported), once Steam's
-      // main window is up, which can take a while after Steam starts: look every 250 ms for 10 s,
-      // then every 2 s, for 3 minutes in all.
+      // main window is up, which can take a while after Steam starts.
       let tries = 0;
       this.scanTimer = this.d.clock.setInterval(() => {
-        tries++;
-        if (tries > 40 && tries % 8 && tries < 720) return;
+        const step = scanTick(++tries);
+        if (step === "wait") return;
         this.install();
         if (this.wraps.length) {
           this.d.clock.clearInterval(this.scanTimer);
           this.scanTimer = null;
           this.d.health.set("quickAccessTab", true);
-        } else if (tries >= 720) {
+        } else if (step === "last") {
           this.d.clock.clearInterval(this.scanTimer);
           this.scanTimer = null;
           this.fail("the Quick Access menu renderer was not found");
@@ -184,18 +199,14 @@ export class QamPoint {
       const out = Reflect.apply(prev, this, args);
       if (!state.live || point.stopped) return out;
       try {
-        return point.decorate(out, args[0]);
+        return point.decorate(out);
       } catch (e) {
         point.d.clock.setTimeout(() => point.fail(`the wrapper failed: ${String((e as Error)?.message ?? e)}`), 0);
         return out;
       }
     } as AnyFn & { [WRAPPED]?: { live: boolean } };
     fn[WRAPPED] = state;
-    // keep what React and other tools read from the function
-    for (const k of ["displayName", "contextTypes", "defaultProps", "propTypes"]) {
-      const v = get(prev, k);
-      if (v !== undefined) safely(() => Object.defineProperty(fn, k, { value: v, configurable: true }));
-    }
+    keepStatics(prev, fn);
     try {
       target[prop] = fn;
     } catch {
@@ -327,13 +338,12 @@ export class QamPoint {
    * under a portal into the menu's own view), which builds the tab list itself. The body's element
    * gets a stand-in, the same function every time, that adds our tab to what the body renders.
    */
-  decorate(out: unknown, props: unknown): unknown {
-    void props;
+  decorate(out: unknown): unknown {
     this.stats.renders++;
-    if (!this.tabs.size) return out;
+    if (out == null) return out; // the renderer draws nothing yet (its view is not up): not a miss
     const host = this.d.res.get("qam.tabsHost");
     const matches = host && host.status === "live" && typeof host.value === "function" ? (host.value as (t: unknown) => boolean) : null;
-    const body = matches && findElement(out, (x) => matches(get(x, "type")) || componentFunctions(get(x, "type")).some((f) => matches(f)));
+    const body = matches && findElement(out, (x) => matches(get(x, "type")));
     const type = body ? get(body, "type") : null;
     if (typeof type === "function") safely(() => ((body as Record<string, unknown>)["type"] = this.bodyOf(type as AnyFn)));
     if (!body || get(body, "type") === type) this.missed();
@@ -351,42 +361,57 @@ export class QamPoint {
 
   private readonly bodies = new WeakMap<AnyFn, AnyFn>();
 
-  /** The stand-in for a menu body: renders it, then adds our tab (no side effects beyond that). */
+  /**
+   * The stand-in for a menu body: renders it, then puts our tab in its list (no side effects
+   * beyond that). The body picks its tab from the list before we add ours (the stored tab only if
+   * the list holds it, else the first), so when the list changed it renders once more, through a
+   * state hook of its own that it always calls first.
+   */
   private bodyOf(type: AnyFn): AnyFn {
     let fn = this.bodies.get(type);
     if (fn) return fn;
     const point = this;
+    const useState = this.d.R.hook<(i: number) => [number, (f: (n: number) => number) => void]>("useState");
+    let again = false;
     fn = function (this: unknown, ...args: unknown[]): unknown {
+      const [, render] = useState(0);
       const out = Reflect.apply(type, this, args);
-      if (point.stopped) return out;
       try {
-        point.addTab(out, args[0]);
+        const changed = point.putTab(out, args[0]) && !again;
+        again = changed;
+        if (changed) render((n) => n + 1);
       } catch (e) {
         point.d.clock.setTimeout(() => point.fail(`the wrapper failed: ${String((e as Error)?.message ?? e)}`), 0);
       }
       return out;
     };
-    for (const k of ["displayName", "contextTypes", "defaultProps", "propTypes"]) {
-      const v = get(type, k);
-      if (v !== undefined) safely(() => Object.defineProperty(fn, k, { value: v, configurable: true }));
-    }
+    keepStatics(type, fn);
     this.bodies.set(type, fn);
     return fn;
   }
 
-  /** The body's render: the first element given the tab list as `tabs` gets the Bathysphere tab. */
-  private addTab(out: unknown, props: unknown): void {
+  /**
+   * The body's render: the first element given the tab list as `tabs` gets the Bathysphere tab, or
+   * loses it once the point stopped or no plugin has a tab. Whether the list changed.
+   */
+  private putTab(out: unknown, props: unknown): boolean {
     const el = findElement(out, (x) => Array.isArray(get(get(x, "props"), "tabs")));
-    if (!el) return this.missed();
+    if (!el) {
+      this.missed();
+      return false;
+    }
     this.missedHost = 0;
     this.sawTabsHost = true;
     const p = get(el, "props") as Record<string, unknown>;
     const list = p["tabs"] as unknown[];
-    if (!list.some((x) => get(x, "key") === TAB_KEY)) list.push({ key: TAB_KEY, title: TAB_TITLE, tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
+    const at = list.findIndex((x) => get(x, "key") === TAB_KEY);
+    if (this.stopped || !this.tabs.size) return at >= 0 && list.splice(at, 1).length > 0;
+    if (at < 0) list.push({ key: TAB_KEY, title: TAB_TITLE, tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
     this.stats.decorated++;
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
     if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
+    return at < 0;
   }
 
   /** The Bathysphere tab's icon, drawn by the host: a sphere with a porthole. */
