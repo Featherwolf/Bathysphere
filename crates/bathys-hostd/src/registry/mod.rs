@@ -155,8 +155,8 @@ pub trait Registry: Component {
     async fn disable(&self, id: &PluginId) -> RpcResult<()>;
 
     /// `plugin.uninstall {id, purge?}`: stop it, remove every installed version, its grants and
-    /// approvals and its media cache; its data (`storage`, `secrets`, `files/`) and setting
-    /// values only with `purge`. Errors: `ENOENT`.
+    /// approvals and its media cache; its data (`storage`, `secrets`, `files/`), setting
+    /// values and log only with `purge`. Errors: `ENOENT`.
     async fn uninstall(&self, id: &PluginId, purge: bool) -> RpcResult<()>;
 
     /// `plugin.rollback`: make the previous installed version current. Errors: `ENOENT` (no

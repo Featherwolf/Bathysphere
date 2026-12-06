@@ -332,8 +332,9 @@ pub trait SteamService: Component {
     /// screen, else the running game (the one before Home while Home has focus), else absent.
     fn focus_ctx(&self) -> FocusCtx;
 
-    /// The app ctx `{appid, name, isShortcut, installed}` for game-page sections and menus.
-    /// Errors: `ENOENT` for an appid Steam does not know on this device (or Home's shortcut).
+    /// The app ctx `{appid, name, isShortcut, installed}` for game-page sections and menus; a Steam app without a
+    /// manifest on this device (in the library, never installed here) has no name and is not installed.
+    /// Errors: `ENOENT` for a shortcut Steam does not know on this device, or Home's.
     async fn app_ctx(&self, appid: AppId) -> RpcResult<AppCtx>;
 
     /// The running Steam apps (Home excluded), sorted (`steam.apps.running` at sandbox start).

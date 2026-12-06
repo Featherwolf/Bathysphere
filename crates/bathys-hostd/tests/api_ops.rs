@@ -462,13 +462,24 @@ async fn enable_disable_uninstall_and_purge() {
     assert!(!cache.exists(), "media cache removed");
     let doc = h.ctx().state().snapshot();
     assert!(!doc.file.granted.contains_key(&id) && !doc.file.consented.contains_key(&id) && !doc.is_enabled(&id));
+    assert!(!doc.file.consented_api.contains_key(&id));
     assert!(doc.file.plugin_settings.contains_key(&id));
     assert!(!h.paths.plugin_dir(&id).exists());
 
+    // Purge also deletes its log, also the lines hostd read into memory, and state.json no longer names it.
     let id = h.install_dir(&dir).await;
+    let log = h.paths.plugin_log_file(&id);
+    for f in [log.clone(), log.with_extension("log.1")] {
+        std::fs::write(f, "{\"ts\":1,\"level\":\"info\",\"msg\":\"a line\"}\n").unwrap();
+    }
+    assert_eq!(home.request("plugin.logs", json!({"id": id})).await.unwrap().as_array().unwrap().len(), 2);
     home.request("plugin.uninstall", json!({"id": id, "purge": true})).await.unwrap();
     assert!(!data.exists(), "purge removes the plugin's data");
-    assert!(!h.ctx().state().snapshot().file.plugin_settings.contains_key(&id));
+    assert!(!log.exists() && !log.with_extension("log.1").exists(), "purge removes the plugin's log");
+    let state = std::fs::read_to_string(h.paths.state_file()).unwrap();
+    assert!(!state.contains(id.as_str()), "{state}");
+    let id = h.install_dir(&dir).await;
+    assert_eq!(home.request("plugin.logs", json!({"id": id})).await.unwrap(), json!([]));
     h.shutdown().await;
 }
 

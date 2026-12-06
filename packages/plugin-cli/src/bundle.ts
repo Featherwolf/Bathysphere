@@ -156,8 +156,8 @@ function decky(root: string, entry: string) {
   };
 }
 
-/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use; its XMLHttpRequest and Intl throw ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch"]);
+/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` only these members; its XMLHttpRequest and Intl throw ENOTSUP. */
+const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
 
 type AnyNode = Node & Record<string, unknown>;
 
@@ -202,7 +202,7 @@ export function checkBundle(code: string, file: string, provided: ReadonlySet<st
     return diags;
   }
   const declared = new Set<string>();
-  const refs: { name: string; node: AnyNode; call: boolean }[] = [];
+  const refs: { name: string; member: string; node: AnyNode; call: boolean }[] = [];
   const bind = (p: AnyNode | null | undefined) => {
     if (!p) return;
     if (p.type === "Identifier") declared.add(p.name as string);
@@ -251,7 +251,8 @@ export function checkBundle(code: string, file: string, provided: ReadonlySet<st
         const isProp = parent && ((parent.type === "MemberExpression" && key === "property" && !parent.computed) || ((parent.type === "Property" || parent.type === "PropertyDefinition" || parent.type === "MethodDefinition") && key === "key" && !parent.computed));
         const isLabel = parent && (parent.type === "LabeledStatement" || parent.type === "BreakStatement" || parent.type === "ContinueStatement");
         const typeofGuard = parent?.type === "UnaryExpression" && parent.operator === "typeof";
-        if (!isProp && !isLabel && !typeofGuard) refs.push({ name, node: n, call: !!parent && (parent.type === "CallExpression" || parent.type === "NewExpression") && key === "callee" });
+        const member = parent?.type === "MemberExpression" && key === "object" && !parent.computed ? `${name}.${(parent.property as AnyNode).name}` : name;
+        if (!isProp && !isLabel && !typeofGuard) refs.push({ name, member, node: n, call: !!parent && (parent.type === "CallExpression" || parent.type === "NewExpression") && key === "callee" });
         break;
       }
     }
@@ -268,13 +269,16 @@ export function checkBundle(code: string, file: string, provided: ReadonlySet<st
   }
   const reported = new Set<string>();
   for (const r of refs) {
-    if (declared.has(r.name) || reported.has(r.name) || provided.has(r.name)) continue;
+    // Of a global provided only in part (`navigator.language`), each other member used is reported.
+    const part = [...provided].filter((p) => p.startsWith(`${r.name}.`));
+    const name = part.length ? r.member : r.name;
+    if (declared.has(r.name) || reported.has(name) || provided.has(name)) continue;
     const what = UNAVAILABLE.get(r.name);
     let message: string | undefined;
-    if (what) message = `"${r.name}" (${what}) does not exist in the Bathysphere runtime; this code throws a ReferenceError when it runs`;
+    if (what) message = `"${name}" (${what}) does not exist in the Bathysphere runtime; ${part.length ? `only ${part.join(" and ")} do` : "this code throws a ReferenceError when it runs"}`;
     else if ((r.name === "eval" || r.name === "Function") && r.call) message = `${r.name}() is disabled in the Bathysphere runtime (no code from strings, SPEC §5.2)`;
     if (!message) continue;
-    reported.add(r.name);
+    reported.add(name);
     diags.push({ severity: "warning", code: "build.unavailable-global", file, ...at(r.node), message });
   }
   return diags;

@@ -312,6 +312,12 @@ pub trait Supervisor: Component {
     /// Errors: `ENOENT` for an unknown plugin.
     fn logs(&self, plugin: &PluginId, lines: Option<u32>) -> RpcResult<Vec<LogEntry>>;
 
+    /// Delete the plugin's log, on disk and in memory (`plugin.uninstall` with `purge`).
+    fn remove_logs(&self, plugin: &PluginId) -> std::io::Result<()> {
+        let _ = plugin;
+        Ok(())
+    }
+
     /// `health.isolation`: the last sandbox's report (`None` before the first).
     fn last_isolation(&self) -> Option<IsolationReport>;
 

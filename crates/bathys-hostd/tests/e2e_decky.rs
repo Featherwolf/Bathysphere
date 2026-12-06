@@ -11,10 +11,11 @@
 //! host before anything is sent. The plugin registers for app lifetime notifications when it starts. A press runs
 //! its reviewed Steam write, and arguments the write's rules do not allow never reach the shim. A press that calls
 //! `Navigation.Navigate` with its route's path opens the route page where it was pressed (`route.open`), and the
-//! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). With
-//! the tab and the page closed and no press for 2 s, a game's
-//! start reaches the plugin's callback, and the write the plugin makes from it is refused (`EPERM`). Disabling the
-//! plugin ends its registration.
+//! page draws with the path's `:appid` (§5.6); its `Navigation.NavigateBack` closes it there (`route.close`). Its
+//! game-page section draws the component of `definePlugin`'s `gamePageSections` with the section's ctx, for a game
+//! installed here and for one that is not. With the tab and the page closed, a game's start reaches the plugin's
+//! callback, and the write it makes 5 s after a press is refused (`EPERM`). Disabling the plugin ends its
+//! registration.
 
 mod e2e_support;
 mod harness;
@@ -126,6 +127,7 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
     );
     assert_eq!(lines[8]["values"], json!({"changes": ["Change the resolution a game runs at"]}));
     assert_eq!(lines[9]["values"], json!({"pages": ["Board"]}));
+    assert!(req["plugin"]["icon"].is_string(), "its icon, which its page's bar draws (docs/device-test.md, 7.5)");
 
     // On mount the frontend calls its backend: the reply comes in a tree pushed after the render reply.
     let r = home
@@ -134,8 +136,8 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
         .unwrap();
     let (inst, mut tree) = (r["inst"].clone(), r["tree"].clone());
     let mut pushes = Pushes::new();
-    if line(&tree, "greeting: ") != "greeting: hello the frontend from E2E Decky" {
-        tree = wait(&mut pushes, &mut home, "greeting: ", "hello the frontend from E2E Decky").await;
+    if line(&tree, "greeting: ") != "greeting: hello the frontend from Device Test Plugin" {
+        tree = wait(&mut pushes, &mut home, "greeting: ", "hello the frontend from Device Test Plugin").await;
     }
 
     // The plugin registered for app lifetime notifications when it started.
@@ -171,11 +173,11 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
 
     // A press runs the reviewed Steam write on a game of the fake Steam; arguments its rules do not allow never reach
     // the shim.
-    press(&mut home, &inst, &tree, "Deck").await;
-    tree = wait(&mut pushes, &mut home, "resolution: ", "1280x800").await;
+    press(&mut home, &inst, &tree, "Default").await;
+    tree = wait(&mut pushes, &mut home, "resolution: ", "Default").await;
     let is_call = |r: &ShimRequest| matches!(r, ShimRequest::Call { .. });
     let write =
-        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(620), json!("1280x800")] };
+        ShimRequest::Call { method: "Apps.SetAppResolutionOverride".into(), args: vec![json!(620), json!("Default")] };
     assert_eq!(shim_got(&link, 1, is_call).await, std::slice::from_ref(&write));
     press(&mut home, &inst, &tree, "Bad").await;
     tree = wait(&mut pushes, &mut home, "resolution: ", "refused: EINVAL").await;
@@ -196,12 +198,22 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
     let close = home.push_named("route.close", PUSH).await.expect("route.close");
     assert_eq!(close.p, json!({"plugin": ID, "id": "board"}));
 
-    // With the tab and the page closed and no press for 2 s, a game's start reaches the plugin's callback, and the
-    // write the plugin makes from it is refused.
+    // Its game-page section draws the component of `definePlugin`'s `gamePageSections` with the section's ctx, also on
+    // the page of a game never installed here.
+    for (appid, want) in [(620, "store: 620 installed"), (570, "store: 570 not installed")] {
+        let p = json!({"plugin": ID, "surface": "gamePageSection", "id": "store", "ctx": {"appid": appid}});
+        let s = home.request("surface.open", p).await.unwrap();
+        assert_eq!(line(&s["tree"], "store: "), want, "{}", s["tree"]);
+        let p = json!({"plugin": ID, "surface": "gamePageSection", "id": "store", "inst": s["inst"]});
+        home.request("surface.close", p).await.unwrap();
+    }
+
+    // With the tab and the page closed, a game's start reaches the plugin's callback, and the write Later makes 5 s
+    // after its press is refused.
+    press(&mut home, &inst, &tree, "Later").await;
     for (surface, id, inst) in [("route", "board", &r["inst"]), ("quickAccessTab", "main", &inst)] {
         home.request("surface.close", json!({"plugin": ID, "surface": surface, "id": id, "inst": inst})).await.unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(2100)).await;
     let started = json!([{"unAppID": 570, "nInstanceID": 7, "bRunning": true}]);
     let cb = ShimCallback { handles: vec![handle], args: serde_json::from_value(started).unwrap() };
     h.ctx().svc().steam.steam_callback(cb).await;
