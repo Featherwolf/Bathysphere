@@ -24,7 +24,7 @@ commands below take one of each. Download into `~/Downloads`:
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
 - `bathysphere-<version>-test-plugin.bpk`, Device Test Plugin, a small Decky-style plugin from
   Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7). Only device-test releases
-  carry it; Bathysphere releases bundle no plugins.
+  carry it; Bathysphere releases bundle no plugins. If the draft has none, skip the lines that use it.
 - `SHA256SUMS`
 
 Then Featherwolf/EnhancedGV-Bathysphere, Releases, its draft "EnhancedGV ... for Bathysphere":

@@ -3,13 +3,17 @@
 carries both tarballs and SHA256SUMS, and the test plugin only in a device-test release (Bathysphere
 releases bundle no plugins), and its notes say where EnhancedGV comes from. The
 workflow reads no secret: a plugin's keys and tokens live with the plugin (SPEC §9.4)."""
+import hashlib
 import os
 import re
 import subprocess
 import textwrap
 
+import pytest
+
 WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "release.yml")
 DRAFT = "- name: Make the draft"
+SUMS = "- name: The test plugin (device-test releases only) and the hash of SHA256SUMS"
 
 
 def _step(name: str) -> str:
@@ -24,9 +28,6 @@ def _step(name: str) -> str:
             break
         block.append(line)
     return textwrap.dedent("\n".join(block))
-
-
-import pytest
 
 
 @pytest.mark.parametrize("with_test_plugin", [True, False])
@@ -58,3 +59,26 @@ def test_the_workflow_reads_no_secret():
     for read in ["secrets.X", "secrets['X']", "toJSON(secrets)", "format('{0}', secrets.X)"]:
         assert reads.search("x: ${{ %s }}" % read), read
     assert not reads.search(open(WORKFLOW, encoding="utf-8").read())
+
+
+@pytest.mark.parametrize("with_test_plugin", [True, False])
+def test_the_build_packs_and_sums_the_test_plugin_only_for_a_device_test_release(tmp_path, with_test_plugin):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "bathysphere-0.1.0-x86_64.tar.gz").write_text("x")
+    subprocess.run("sha256sum bathysphere-0.1.0-x86_64.tar.gz >SHA256SUMS", shell=True, cwd=out, check=True)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "npm").write_text('#!/bin/sh\necho npm >>"$RUNNER_TEMP/calls"\n')
+    (tmp_path / "bin" / "node").write_text('#!/bin/sh\necho node >>"$RUNNER_TEMP/calls"\nwhile [ $# -gt 0 ]; do [ "$1" = --out ] && echo bpk >"$2"; shift; done\n')
+    for f in ("npm", "node"):
+        (tmp_path / "bin" / f).chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(tmp_path / "output"),
+           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"), "VERSION": "0.1.0", "TEST_PLUGIN": "true" if with_test_plugin else "false"}
+    r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", _step(SUMS)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    test = out / "bathysphere-0.1.0-test-plugin.bpk"
+    assert test.exists() == with_test_plugin
+    assert (tmp_path / "calls").exists() == with_test_plugin
+    sums = (out / "SHA256SUMS").read_text()
+    assert ("bathysphere-0.1.0-test-plugin.bpk" in sums) == with_test_plugin
+    assert (tmp_path / "output").read_text() == f"sums={hashlib.sha256(sums.encode()).hexdigest()}\n"
