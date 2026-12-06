@@ -332,7 +332,40 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   await host.until(() => opens() === 3, "reopened with the tab");
   await host.fake("qam(false)");
   await host.until(() => closes() === 3, "closed on hide");
+  // Shown again on our tab: the body builds its list anew and picks its tab before ours is in it;
+  // it renders once more, and our tab, with the plugin still chosen, is the one shown.
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host.until(() => opens() === 4, "reopened with a new list");
+  assert.equal(await host.value<string>(`document.querySelector(".bathysphere-l3-qam-title")?.textContent ?? ""`), "Notes");
+  // No plugin has a tab any more: ours leaves the list at the menu's next render, the menu open.
+  await host.push("l3.mounts", { points: MOUNTS.points.filter((p) => p.point !== "quickAccessTab") });
+  await host.fake(`qam(true, "notifications")`);
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`)), "our tab gone");
   assert.deepEqual(pageErrors, []);
+});
+
+test("Quick Access in a view of its own (Steam: a browser view's document): the plugin's tree and its styles are made there", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list in the view's document");
+  assert.equal(await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`${frame}.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tree in the view's document");
+  assert.deepEqual(
+    await h.value<boolean[]>(`[${frame}.querySelector(".bathysphere-l3-qam-slot [data-bathysphere-l3-render]")?.ownerDocument === ${frame}, ${frame}.adoptedStyleSheets.length > 0, document.adoptedStyleSheets.length > 0]`),
+    [true, true, false],
+  );
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });
 
 test("Quick Access tab: teardown (the shim is re-injected) restores Steam's renderer", async () => {
