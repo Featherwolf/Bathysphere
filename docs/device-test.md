@@ -17,7 +17,8 @@ first.
 ## 1. Download
 
 In Desktop Mode, in the browser, signed in to GitHub: Featherwolf/Bathysphere, Releases, the draft
-"Bathysphere <version>". Download into `~/Downloads`:
+"Bathysphere <version>". If `~/Downloads` has the files of an earlier round, move them away first: the
+commands below take one of each. Download into `~/Downloads`:
 
 - `bathysphere-<version>-x86_64.tar.gz`
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
@@ -149,8 +150,9 @@ bathys install --file ~/Downloads/bathysphere-*-test-plugin.bpk
 bathys plugins
 ```
 
-`layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt:
-read it and type `allow`. Look for: EnhancedGV's prompt names the hosts it reaches (Steam's store) and
+`layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt
+(over the EnhancedGV of an earlier round, an update's): read it and type `allow`. Look for: EnhancedGV's
+prompt names the hosts it reaches (Steam's store) and
 says it is based on github.com/Featherwolf/EnhancedGV; the test plugin's names its Python backend, the host
 `api.example.com`, the change "Change the resolution a game runs at" and its page "Board", and says it is
 based on github.com/featherwolf/e2e-decky (made up: it is a test). `bathys plugins` lists both, enabled
