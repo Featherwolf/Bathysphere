@@ -32,6 +32,7 @@ import { get, isBag, isObject, safely, type Clock, type Log } from "../util";
 export const TAB_KEY = "bathysphere-l3";
 export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
+const REACT_PORTAL = Symbol.for("react.portal");
 
 export interface QamDeps {
   root: unknown;
@@ -72,6 +73,8 @@ export function findElement(tree: unknown, pred: (el: Record<string, unknown>) =
       continue;
     }
     if (!isObject(x)) continue;
+    // a portal (createPortal: Steam draws the menu into its own view) keeps its children itself
+    if (get(x, "$$typeof") === REACT_PORTAL) stack.push(get(x, "children"));
     const props = get(x, "props");
     if (!isObject(props)) continue;
     if (pred(x)) return x;
@@ -94,6 +97,8 @@ export class QamPoint {
   /** Focus moves into the chosen panel once it is drawn (A chose it). */
   private focusPanel = false;
   private listEl: HTMLElement | null = null;
+  /** The document the menu is drawn in (Steam: its own view, not the main window's). */
+  private panelDoc: Document | null = null;
   private stopped = false;
   private failedReason: string | null = null;
   private pending: { visible: boolean; active: unknown } | null = null;
@@ -112,17 +117,19 @@ export class QamPoint {
     this.install();
     if (this.wraps.length) this.d.health.set("quickAccessTab", true);
     else {
-      // The menu renderer may be found only in the live page (Vite: not exported); keep looking
-      // for 10 s before giving up.
+      // The menu renderer may be found only in the live page (Vite: not exported), once Steam's
+      // main window is up, which can take a while after Steam starts: look every 250 ms for 10 s,
+      // then every 2 s, for 3 minutes in all.
       let tries = 0;
       this.scanTimer = this.d.clock.setInterval(() => {
         tries++;
+        if (tries > 40 && tries % 8 && tries < 720) return;
         this.install();
         if (this.wraps.length) {
           this.d.clock.clearInterval(this.scanTimer);
           this.scanTimer = null;
           this.d.health.set("quickAccessTab", true);
-        } else if (tries >= 40) {
+        } else if (tries >= 720) {
           this.d.clock.clearInterval(this.scanTimer);
           this.scanTimer = null;
           this.fail("the Quick Access menu renderer was not found");
@@ -303,7 +310,7 @@ export class QamPoint {
     const several = (p: string): boolean => this.mounts.filter((m) => m.plugin === p).length > 1;
     return R.h(
       "div",
-      { className: "bathysphere-l3-qam-list", ref: (el: HTMLElement | null) => (this.listEl = el) },
+      { className: "bathysphere-l3-qam-list", ref: (el: HTMLElement | null) => (this.listEl = el) && (this.panelDoc = el.ownerDocument) },
       [...this.tabs.values()].map((x) =>
         R.h(
           this.d.res.value("renderer.focusable"),
@@ -315,27 +322,62 @@ export class QamPoint {
     );
   };
 
-  /** Inside Steam's render: add the Bathysphere tab to the tabs host's list (no side effects beyond that). */
+  /**
+   * Inside Steam's render of the menu renderer: its output holds the menu body (`qam.tabsHost`,
+   * under a portal into the menu's own view), which builds the tab list itself. The body's element
+   * gets a stand-in, the same function every time, that adds our tab to what the body renders.
+   */
   decorate(out: unknown, props: unknown): unknown {
+    void props;
     this.stats.renders++;
     if (!this.tabs.size) return out;
     const host = this.d.res.get("qam.tabsHost");
     const matches = host && host.status === "live" && typeof host.value === "function" ? (host.value as (t: unknown) => boolean) : null;
-    const el = findElement(out, (x) => {
-      const p = get(x, "props");
-      if (!Array.isArray(get(p, "tabs"))) return false;
-      return matches ? matches(get(x, "type")) || componentFunctions(get(x, "type")).some((f) => matches(f)) : true;
-    });
-    if (!el) {
-      // Self-test (§7.3): the menu rendered and our tab had nowhere to go. A few renders in a
-      // row without the tabs host means this build's menu is not what the pack describes: pause
-      // the point (outside Steam's render) so its panels fall back to L1, rather than stay "healthy"
-      // while drawing nothing.
-      if (++this.missedHost >= QAM_HOST_MISSES && !this.stopped) {
-        this.d.clock.setTimeout(() => this.fail("the Quick Access tabs host (qam.tabsHost) was not found in the menu's render"), 0);
+    const body = matches && findElement(out, (x) => matches(get(x, "type")) || componentFunctions(get(x, "type")).some((f) => matches(f)));
+    const type = body ? get(body, "type") : null;
+    if (typeof type === "function") safely(() => ((body as Record<string, unknown>)["type"] = this.bodyOf(type as AnyFn)));
+    if (!body || get(body, "type") === type) this.missed();
+    return out;
+  }
+
+  /** Self-test (§7.3): the menu rendered and our tab had nowhere to go. A few renders in a row
+   * means this build's menu is not what the pack describes: pause the point (outside Steam's
+   * render) so its panels fall back to L1, rather than stay "healthy" while drawing nothing. */
+  private missed(): void {
+    if (++this.missedHost >= QAM_HOST_MISSES && !this.stopped) {
+      this.d.clock.setTimeout(() => this.fail("the Quick Access tabs host (qam.tabsHost) was not found in the menu's render"), 0);
+    }
+  }
+
+  private readonly bodies = new WeakMap<AnyFn, AnyFn>();
+
+  /** The stand-in for a menu body: renders it, then adds our tab (no side effects beyond that). */
+  private bodyOf(type: AnyFn): AnyFn {
+    let fn = this.bodies.get(type);
+    if (fn) return fn;
+    const point = this;
+    fn = function (this: unknown, ...args: unknown[]): unknown {
+      const out = Reflect.apply(type, this, args);
+      if (point.stopped) return out;
+      try {
+        point.addTab(out, args[0]);
+      } catch (e) {
+        point.d.clock.setTimeout(() => point.fail(`the wrapper failed: ${String((e as Error)?.message ?? e)}`), 0);
       }
       return out;
+    };
+    for (const k of ["displayName", "contextTypes", "defaultProps", "propTypes"]) {
+      const v = get(type, k);
+      if (v !== undefined) safely(() => Object.defineProperty(fn, k, { value: v, configurable: true }));
     }
+    this.bodies.set(type, fn);
+    return fn;
+  }
+
+  /** The body's render: the first element given the tab list as `tabs` gets the Bathysphere tab. */
+  private addTab(out: unknown, props: unknown): void {
+    const el = findElement(out, (x) => Array.isArray(get(get(x, "props"), "tabs")));
+    if (!el) return this.missed();
     this.missedHost = 0;
     this.sawTabsHost = true;
     const p = get(el, "props") as Record<string, unknown>;
@@ -345,7 +387,6 @@ export class QamPoint {
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
     if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
-    return out;
   }
 
   /** The Bathysphere tab's icon, drawn by the host: a sphere with a porthole. */
@@ -379,7 +420,7 @@ export class QamPoint {
     this.pending = null;
     if (!st || this.stopped) return;
     this.lastSeen = st;
-    const doc = mainDocument(this.d.root);
+    const doc = this.panelDoc ?? mainDocument(this.d.root);
     for (const t of this.tabs.values()) {
       const shown = st.visible && st.active === TAB_KEY && this.chosen === t.key;
       const s = t.surface;

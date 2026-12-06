@@ -310,7 +310,7 @@
     },
     {
       "id": "qam.tabsHost",
-      "description": "The Quick Access menu body that receives the tab list as `tabs` (with activeTab and onFocusNavDeactivated). The wrapper finds this element in the renderer's output and adds the Bathysphere tab.",
+      "description": "The Quick Access menu body: it builds the tab list itself and gives it to its parts as `tabs` (with activeTab), and takes onFocusNavDeactivated. The renderer draws it through a portal into the menu's own view; the wrapper finds its element in the renderer's output and gives it a stand-in that adds the Bathysphere tab to the list.",
       "kind": "component",
       "eras": [
         "webpack",

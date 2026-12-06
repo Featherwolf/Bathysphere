@@ -20,7 +20,7 @@
 //   it (Play) is not covered; more than 3 failed reattaches in 30 s pauses the point. A failed
 //   test reports `l3.health {point: "gamePage", ok: false}` and the point unmounts itself.
 import { EarlyNav } from "../earlynav";
-import { ancestors, fiberOf, hostAncestor, rootFiberOf, walk, type Fiber } from "../fiber";
+import { ancestors, fiberOf, hostAncestor, ret, rootFiberOf, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import { appidFromElement, captureNavFromElement, contextsAt, isCaptureLive, navNodeCheck, type NavCapture } from "../navbridge";
 import type { DomAnchorFind } from "../pack";
@@ -59,22 +59,23 @@ interface Section {
 
 /** Find the React root fiber of a document (Steam's popup body or #root). */
 export function rootFiberOfDoc(doc: Document): Fiber | null {
-  const tryEl = (el: Element | null): Fiber | null => (el ? rootFiberOf(el) : null);
-  const byId = tryEl(doc.getElementById("root"));
+  const own = doc.getElementById("root");
+  const byId = own ? rootFiberOf(own) : null;
   if (byId) return byId;
-  const body = doc.body;
-  if (!body) return null;
-  const f = tryEl(body);
-  if (f) return f;
-  for (const c of Array.from(body.children).slice(0, 32)) {
-    const g = tryEl(c);
-    if (g) return g;
-    for (const d of Array.from(c.children).slice(0, 8)) {
-      const h = tryEl(d);
-      if (h) return h;
-    }
+  // Steam draws its windows through portals from one root (`#root` in SharedJSContext): climb
+  // from this document's React nodes, passing over small roots of their own (tooltips, drag
+  // images) for the one whose container is a `#root`.
+  const all = doc.body ? doc.body.getElementsByTagName("*") : [];
+  let first: Fiber | null = null;
+  for (let i = 0; i < all.length && i < 512; i++) {
+    let f = fiberOf(all[i]);
+    for (let n = 0; f && ret(f) && n < 10_000; n++) f = ret(f);
+    const top = f ? rootFiberOf(get(get(f, "stateNode"), "containerInfo")) : null;
+    if (!top) continue;
+    if (get(get(get(top, "stateNode"), "containerInfo"), "id") === "root") return top;
+    first ??= top;
   }
-  return null;
+  return first;
 }
 
 const visible = (el: Element): boolean => (el as HTMLElement).offsetParent !== null;

@@ -184,33 +184,51 @@ const modules: Record<string, Factory> = {
         props.bActive ? props.panel : null,
       );
     }
-    function TabsHost(props: { tabs: { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode }[]; activeTab: string; onFocusNavDeactivated?: () => void; setActive: (k: string) => void }): React.ReactElement {
+    type QamTab = { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode };
+    function TabButtons(props: { tabs: QamTab[]; activeTab: string; setActive: (k: string) => void }): React.ReactElement {
+      return R.createElement(
+        F,
+        { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
+        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
+      );
+    }
+    function TabPanels(props: { tabs: QamTab[]; activeTab: string }): React.ReactElement {
+      return R.createElement(
+        F,
+        { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
+        props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
+      );
+    }
+    // As in Steam: the menu body builds its tab list itself (one memoized array) and hands it to
+    // the tab buttons and the panels.
+    function MenuBody(props: { visible: boolean; activeTab: string; setActive: (k: string) => void; onFocusNavDeactivated?: () => void }): React.ReactElement {
       void props.onFocusNavDeactivated;
+      const tabs = R.useMemo<QamTab[]>(
+        () => [
+          { key: "notifications", title: "Notifications", panel: R.createElement(F, { focusable: true, "data-label": "notif-item" }, "No notifications") },
+          { key: "settings", title: "Quick Settings", panel: R.createElement(F, { focusable: true, "data-label": "qs-item" }, "Brightness") },
+        ],
+        [],
+      );
       return R.createElement(
         F,
         { className: ["QuickAccess-Menu", "quick-access-menu"].join(" "), "flow-children": "row", "data-label": "qam" },
-        R.createElement(
-          F,
-          { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
-          props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
-        ),
-        R.createElement(
-          F,
-          { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
-          props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
-        ),
+        R.createElement(TabButtons, { tabs, activeTab: props.activeTab, setActive: props.setActive }),
+        R.createElement(TabPanels, { tabs, activeTab: props.activeTab }),
       );
     }
+    const RD = n("17001") as unknown as typeof ReactDOM;
+    // The menu's own view (Steam: a browser view), which the renderer draws the body into.
+    const view = (): HTMLElement => document.getElementById("qam-view") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "qam-view" }));
     const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void }) {
       const name = "QuickAccessMenuBrowserView";
-      const tabs = [
-        { key: "notifications", title: "Notifications", panel: R.createElement(F, { focusable: true, "data-label": "notif-item" }, "No notifications") },
-        { key: "settings", title: "Quick Settings", panel: R.createElement(F, { focusable: true, "data-label": "qs-item" }, "Brightness") },
-      ];
       return R.createElement(
         "div",
-        { className: qcls["Container"], "data-name": name, style: { display: props.visible ? "block" : "none" } },
-        R.createElement(TabsHost, { tabs, activeTab: props.activeTab, onFocusNavDeactivated: () => undefined, setActive: props.setActive }),
+        { className: qcls["Container"], "data-name": name },
+        RD.createPortal(
+          R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined })),
+          view(),
+        ),
       );
     });
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
