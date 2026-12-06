@@ -222,13 +222,13 @@ pub fn run_to_files(argv: &[String], dir: &Path) -> io::Result<Ran> {
     Ok(Ran { stdout, stderr, truncated, ..ran })
 }
 
-/// The first [`OUTPUT_MAX`] bytes of an output file: only a regular file of the helper's own
-/// uid, opened without following a symlink or waiting on a FIFO; nothing otherwise.
+/// The first [`OUTPUT_MAX`] bytes of an output file (reading no further): only a regular file of
+/// the helper's own uid, opened without following a symlink or waiting on a FIFO; nothing otherwise.
 fn output(path: &Path) -> (Vec<u8>, bool) {
     let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
     match OpenOptions::new().read(true).custom_flags(flags).open(path) {
         Ok(f) if f.metadata().is_ok_and(|m| m.is_file() && m.uid() == rustix::process::geteuid().as_raw()) => {
-            keep(Some(f))
+            keep(Some(f.take(OUTPUT_MAX as u64 + 1)))
         }
         _ => (Vec::new(), false),
     }
