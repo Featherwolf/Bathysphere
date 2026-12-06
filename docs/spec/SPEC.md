@@ -2786,7 +2786,9 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   when hostd flagged it, §3.2), its URL with a QR code, and its sha256; the fixed footer "Bathysphere never runs
   these for you." Built from the installed manifest only (an `instructions` node may only choose which steps
   show); the same card is drawn by every renderer.
-- Input: gamepads through gilrs (Steam Input gives the shortcut a virtual pad), keyboard (§6.6 keys),
+- Input: gamepads through gilrs (Steam Input gives the shortcut a virtual pad; Home reads no controller that
+  `SDL_GAMECONTROLLER_IGNORE_DEVICES` lists, or only those in `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT`, as
+  SDL does, so a press is not read twice; each pad's stick separately), keyboard (§6.6 keys),
   mouse/touch. When a `textField` gets focus, Home hands `steam://open/keyboard` to Steam (L0) to open the
   on-screen keyboard (to be confirmed by kit v1); the root-action password uses Home's own on-screen keyboard
   (§12): every printable ASCII character in a US layout with Shift, Space and Delete, used with the gamepad or
