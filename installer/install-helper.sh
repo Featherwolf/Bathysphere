@@ -60,7 +60,7 @@ bs_hi_service() {
 		'' \
 		'[Service]' \
 		'ExecStart=/var/lib/bathysphere-helper/bathys-helper' \
-		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE' \
+		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE' \
 		'NoNewPrivileges=yes' \
 		'ProtectSystem=strict' \
 		'ReadWritePaths=/var/lib/bathysphere-helper' \
