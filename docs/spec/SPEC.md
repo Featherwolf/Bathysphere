@@ -3497,8 +3497,9 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   `bathysphere-helper.socket` (`ListenStream=/run/bathysphere-helper.sock`, `SocketMode=0666`: open to every local
   uid, `Accept=no`, `WantedBy=sockets.target`), serves one request at a time and exits after 60 s idle, but not while
   it remembers a wrong password or a lockout. `bathysphere-helper.service` runs it as hardened as its work allows:
-  `CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE` (PAM's audit record,
-  `/etc/shadow` where it is mode 0, starting units through `systemd-run`, the requester's `/proc/<pid>/exe`),
+  `CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE` (PAM's audit record, `/etc/shadow`
+  where it is mode 0, the requester's `/proc/<pid>/exe`; not `CAP_SYS_ADMIN`: systemd lets uid 0 start units over
+  the bus by its uid, and the device test ran an action without it),
   `NoNewPrivileges=yes`, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/bathysphere-helper`,
   `RuntimeDirectory=bathysphere-helper` with `RuntimeDirectoryMode=0700` (the runs' output), `ProtectHome=yes`,
   `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivateNetwork=yes`, `ProtectKernelTunables=yes`,
