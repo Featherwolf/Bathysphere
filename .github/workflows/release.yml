@@ -342,7 +342,7 @@ jobs:
             echo
             echo "A draft: only people with write access to this repository see it. Publishing it makes the tag $tag at that commit. $fork"
             echo
-            echo "$test is a test plugin, not a real one: E2E Decky, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist."
+            echo "$test is a test plugin, not a real one: Device Test Plugin, hostd's end-to-end Decky fork (crates/bathys-hostd/tests/fixtures/e2e/decky of this commit), for the pages, Steam event and write of the checklist."
             echo
             echo "## Install"
             echo
