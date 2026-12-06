@@ -229,6 +229,12 @@ build_all() {
     export CARGO_ZIGBUILD_ZIG_COMMAND="$ZIG_EXE" CARGO_ZIGBUILD_ZIG_COMMAND_ARGS=
   fi
 
+  # Every crate in Cargo.lock, first, so a network failure stops the build early: the notices'
+  # cargo metadata reads them all offline, other platforms' crates and dev-dependencies too,
+  # which the builds below do not fetch.
+  step "cargo fetch"
+  (cd "$SRC" && cargo fetch --locked)
+
   step "npm: install (npm ci) and build the web UI and the shims"
   (
     cd "$SRC"
@@ -343,9 +349,6 @@ build_all() {
     "$share/decky" || die "cannot compile the Decky bridge"
 
   step "third-party notices"
-  # notices.mjs's cargo metadata reads every package in Cargo.lock, offline: other platforms'
-  # crates and dev-dependencies too, which the builds above did not fetch.
-  (cd "$SRC" && cargo fetch --locked)
   mkdir -p "$ARTS.new/LICENSES"
   local -a zigargs=(--overlay-linker host)
   if [ "$OVERLAY_MODE" = zig ]; then
