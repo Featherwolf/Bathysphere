@@ -62,6 +62,7 @@ describe("in Chromium with the web UI's CSP", () => {
       title: "EnhancedGV",
       children: [
         { type: "select", key: "lang", label: "Language", value: "auto", options: [{ value: "auto", label: "Automatic (System)" }, { value: "en", label: "English" }], onChange: "h:1" },
+        { type: "select", key: "compat", label: "Tool", value: "s", options: [{ value: "s", label: "SteamLinuxRuntime_sniper_compat" }], onChange: "h:2" },
       ],
     };
     const lines = (sel: string): Promise<number> =>
@@ -74,7 +75,25 @@ describe("in Chromium with the web UI's CSP", () => {
     let { page } = await openPage(env, { width: 330, height: 800 });
     await mount(page, tree);
     assert.equal(await lines(".bs-select .bs-ctl-label"), 1, "the label on one line");
-    assert.ok((await lines(".bs-select-value")) <= 2, "the value broken only between words");
+    // "Automatic" and "(System)" each whole: the value breaks between them if anywhere
+    const pieces = await page.evaluate(() => {
+      const t = document.querySelector(".bs-select-value")!.firstChild!;
+      return [[0, 9], [10, 18]].map(([a, b]) => {
+        const r = document.createRange();
+        r.setStart(t, a!);
+        r.setEnd(t, b!);
+        return r.getClientRects().length;
+      });
+    });
+    assert.deepEqual(pieces, [1, 1], "each word of the value on one line");
+    // a value of one long word breaks inside the control rather than run out of it
+    const out = await page.evaluate(() => {
+      const ctl = document.querySelectorAll(".bs-select")[1]!.getBoundingClientRect();
+      const r = document.createRange();
+      r.selectNodeContents(document.querySelectorAll(".bs-select-value")[1]!.firstChild!);
+      return Math.max(...Array.from(r.getClientRects()).map((c) => c.right)) - ctl.right;
+    });
+    assert.ok(out <= 0, `the long value ends ${out}px past its control`);
     await page.context().close();
     ({ page } = await openPage(env, { width: 1280, height: 800 }));
     await mount(page, tree);

@@ -265,7 +265,7 @@ test("self-test: elementFromPoint at the centre of the slot's visible part must 
   await host.until(async () => !(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`)), "unmounted");
 });
 
-test("self-test: a cover gone within 3 s of the mount (Steam sliding the page in) is not a failure", async () => {
+test("self-test: a cover gone within 3 s of the mount (Steam fading the page in) is not a failure", async () => {
   await freshPage();
   await start();
   await host.until(() => host.lastHealth("gamePage"), "gamePage health");

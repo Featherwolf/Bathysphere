@@ -163,3 +163,37 @@ test("vite: the game-page slot, the Quick Access tab and the context menu work o
   assert.deepEqual(run.p, { plugin: PLUGIN, id: "pin", ctx: { appid: 570 } });
   assert.deepEqual(pageErrors, []);
 });
+
+test("vite: where Steam's DialogButton is met only in the live page, the Bathysphere list draws its entries as Focusables", async () => {
+  // the UI chunk no longer exports the button: the resolver defers it to the live page (no value)
+  const ui = CHUNKS["/chunk~ui.js"]!.replace(", dialogButton = R(\"20002\").En", "").replace(", dialogButton as En", "");
+  assert.notEqual(ui, CHUNKS["/chunk~ui.js"]);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.route(`${ORIGIN}/**`, (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === "/fake-steam.js") return route.fulfill({ body: FAKE, headers: { "content-type": "text/javascript" } });
+    const chunk = u.pathname === "/chunk~ui.js" ? ui : CHUNKS[u.pathname];
+    if (chunk !== undefined) return route.fulfill({ body: chunk, headers: { "content-type": "text/javascript" } });
+    if (u.pathname.endsWith(".css")) return route.fulfill({ status: 404, body: "" });
+    return route.fulfill({ body: HTML, headers: { "content-type": "text/html" } });
+  });
+  await p.goto(`${ORIGIN}/routes/library/home`);
+  const h = new Hostd(await ctx.newCDPSession(p));
+  await h.until(() => h.value<boolean>(`!!window.__fake && window.__fakeViteEntry === "function"`), "the fake Vite page");
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "vite", pack: testPack("vite") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  assert.match(String((await h.until(() => h.lastHealth("resolver"), "resolver health"))["reason"]), /renderer\.dialogButton/);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  const entry = `bathysphere:${QAM_KEY}:${PLUGIN}:qam`;
+  await h.until(() => h.value<boolean>(`!!document.querySelector('[data-label="${entry}"]')`), "the entry, drawn");
+  assert.equal(await h.fake(`focusLabel(${JSON.stringify(entry)})`), true);
+  await h.fake(`press("A")`);
+  await h.until(() => h.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "A on it opens the plugin");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

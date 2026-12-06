@@ -2471,7 +2471,7 @@ decided separately (§7.2).
   appid match, nav-node capture (the captured node is an ancestor of the slot and, after mount, has a child
   inside the slot), `elementFromPoint` at the centre of the slot's visible part (its box clipped by the window
   and by the ancestors that clip it, such as the page's scroll container) hits the slot and does not cover
-  Play, by 3 s after the slot was (re)mounted (Steam slides a page in over the one it leaves; a failure names
+  Play, by 3 s after the slot was (re)mounted (Steam fades a page in under the one it leaves; a failure names
   the element hit); more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
   plugin's sub-slot.
 - Routes (Phase D): a `contributes.routes` entry is a full page in Steam's main window at
