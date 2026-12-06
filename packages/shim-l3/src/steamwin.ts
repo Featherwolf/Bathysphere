@@ -23,17 +23,17 @@ export function mainWindows(root: unknown): Window[] {
       popups = null;
     }
   }
+  // An array, a Map, or (Steam 2025: `m_mapPopups.values()`) an iterator.
   const list: unknown[] = [];
-  if (Array.isArray(popups)) list.push(...popups.slice(0, 64));
-  else if (isBag(popups) && typeof get(popups, "values") === "function") {
-    try {
-      for (const p of (popups as unknown as Map<unknown, unknown>).values()) {
-        list.push(p);
-        if (list.length >= 64) break;
-      }
-    } catch {
-      // ignore
+  try {
+    const values = !Array.isArray(popups) && get(popups, "values");
+    const all = (typeof values === "function" ? Reflect.apply(values, popups, []) : popups) as Iterable<unknown>;
+    for (const p of all) {
+      list.push(p);
+      if (list.length >= 64) break;
     }
+  } catch {
+    // ignore
   }
   for (const popup of list) {
     const gn = get(popup, "GetName");
