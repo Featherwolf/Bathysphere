@@ -105,7 +105,8 @@ and bathys-helper against the host glibc even if cargo-zigbuild is installed),
   2.39), make, perl (OpenSSL's build), pkg-config, curl, xz and strip.
 
 Network: `npm ci --prefer-offline` and `cargo --locked` need the npm and crates.io registries,
-or warm caches. `build-python.sh` downloads the Python's sources once (HTTPS only, each checked
+or warm caches. The build starts with `cargo fetch --locked`, every crate in `Cargo.lock` (about
+1 GB unpacked), because the notices read them all offline, other platforms' crates too. `build-python.sh` downloads the Python's sources once (HTTPS only, each checked
 against its pinned SHA-256 before use) and keeps them in its cache. Nothing else is downloaded.
 Without `WASI_SDK`, rquickjs-sys's build script would fetch wasi-sdk 24 (119 MB, with curl and no
 checksum) for runtime.wasm, although nothing in it is used: `.cargo/config.toml` compiles QuickJS
