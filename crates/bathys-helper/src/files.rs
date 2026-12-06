@@ -9,7 +9,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
-use rustix::fs::{fstat, openat2, FileType, Mode, OFlags, ResolveFlags, Stat, CWD};
+use rustix::fs::{fstat, openat, FileType, Mode, OFlags, Stat, CWD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -20,13 +20,15 @@ const LOG: &str = "runs.log";
 const LOG_OLD: &str = "runs.log.1";
 const LOG_MAX: u64 = 1 << 20;
 
+/// One name, never `.` or `..`: with `O_NOFOLLOW` a symlink is opened as itself, never followed,
+/// and [`root_only`] refuses it. Not `openat2`: the helper's unit sets `RestrictSUIDSGID=`, under
+/// which systemd fails `openat2` with `ENOSYS`.
 fn open_component(dir: BorrowedFd<'_>, name: &str) -> rustix::io::Result<OwnedFd> {
-    openat2(dir, name, OFlags::PATH | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::NO_SYMLINKS)
+    openat(dir, name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
 }
 
-/// Opens `path` one component at a time with `openat2` `RESOLVE_NO_SYMLINKS`, and checks that
-/// every component, from `/` to the path itself, is owned by root and not writable by group or
-/// others.
+/// Opens `path` one component at a time without following symlinks, and checks that every
+/// component, from `/` to the path itself, is owned by root and not writable by group or others.
 pub fn check_root_path(path: &str) -> Result<Stat, String> {
     let fail = |why: String| format!("{path}: {why}");
     if !path.starts_with('/') {
@@ -46,7 +48,9 @@ pub fn check_root_path(path: &str) -> Result<Stat, String> {
 
 fn root_only(fd: &OwnedFd) -> Result<Stat, String> {
     let stat = fstat(fd).map_err(|e| e.to_string())?;
-    if stat.st_uid != 0 {
+    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
+        Err("a symbolic link".into())
+    } else if stat.st_uid != 0 {
         Err("not owned by root".into())
     } else if stat.st_mode & 0o022 != 0 {
         Err("writable by group or others".into())
@@ -229,8 +233,33 @@ pub mod tests {
         symlink("/usr/bin", d.path().join("dir")).unwrap();
         for path in [d.path().join("link"), d.path().join("dir/env")] {
             let err = check_root_path(s(&path)).unwrap_err();
-            assert!(err.contains("symbolic links"), "{}: {err}", path.display());
+            assert!(err.contains("a symbolic link"), "{}: {err}", path.display());
         }
+    }
+
+    #[test]
+    fn the_paths_are_checked_where_systemd_blocks_openat2() {
+        // systemd's RestrictSUIDSGID=, which the helper's unit sets, fails openat2 with ENOSYS.
+        let rules = [(libc::SYS_openat2, vec![])].into_iter().collect();
+        let arch = std::env::consts::ARCH.try_into().unwrap();
+        let filter = seccompiler::SeccompFilter::new(
+            rules,
+            seccompiler::SeccompAction::Allow,
+            seccompiler::SeccompAction::Errno(libc::ENOSYS as u32),
+            arch,
+        )
+        .unwrap();
+        let bpf: seccompiler::BpfProgram = filter.try_into().unwrap();
+        // Its own thread: the filter stays on it.
+        std::thread::spawn(move || {
+            seccompiler::apply_filter(&bpf).unwrap();
+            let blocked = rustix::fs::openat2(CWD, "/", OFlags::PATH, Mode::empty(), rustix::fs::ResolveFlags::empty());
+            assert_eq!(blocked.unwrap_err(), rustix::io::Errno::NOSYS);
+            check_program("/usr/bin/env").unwrap();
+            assert!(check_root_path("/tmp").unwrap_err().contains("writable by group or others"));
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
