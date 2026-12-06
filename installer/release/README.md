@@ -18,7 +18,7 @@ runs it in CI and makes a draft pre-release; `docs/device-test.md` is the checkl
 | `notices/` | Upstream licence texts: toolchain libraries (musl, wasi-libc, libunwind) and crates that ship none. |
 | `test-check-release.sh` | Breaks copies of a built release in 44 ways and checks that `check-release.sh` catches each. |
 | `test-build-release.sh` | Runs `build-release.sh` in a scratch clone with a stand-in `cargo build` (copies a real build's artifacts) and checks what it does. |
-| `test_release_workflow.py` | Runs release workflow steps: the fork install on forks that try to run code through npm, the Hasheous key's step, and the draft's files and notes (pytest, in CI). |
+| `test_release_workflow.py` | Runs release workflow steps: the fork install on forks that try to run code through npm, the fork build on forks that name their own build folder, the Hasheous key's step (also through links a fork planted), the pack's check of tools/review and the key, and the draft's files and notes (pytest, in CI). |
 
 ## Cutting a pre-release
 
@@ -129,7 +129,10 @@ pack (default `main`). Its three jobs:
 - **fork** (`contents: read`): with the secret below, fetches the fork at `fork_ref` (the only step that
   reads the token), installs its npm packages, builds it with `bathys-plugin build --decky`, adds the
   Hasheous key (below) and packs it with `bathys-plugin pack --no-build` and tools/review, all from the
-  same commit as the release (`BATHYS_REVIEW_CLI` names that checkout's review). npm runs the program a
+  same commit as the release (`BATHYS_REVIEW_CLI` names that checkout's review). The build refuses a
+  fork whose `package.json` has `bathysphere` settings, so bathys-plugin builds and packs `dist/`, which
+  build writes afresh; the pack fails unless tools/review checked the package (`pack` alone only warns
+  when the review fails or is stale) and, with a key, the package holds it. npm runs the program a
   project's `.npmrc` names as git even with `--ignore-scripts`, so the install deletes the fork's `.npmrc`
   files, sets `--git=/bin/false`, and refuses a `package-lock.json` (or any `npm-shrinkwrap.json`) with a
   package that is not an npm registry tarball with its integrity (`test_release_workflow.py`). No code of
@@ -171,7 +174,8 @@ the key alone, the same value as EnhancedGV's own `HASHEOUS_CLIENT_API_KEY` secr
 that name). Only the step that writes it into the package gets the secret, after the build and before
 the pack, and it runs no program: no code of the fork, no npm and no build script. It checks the key as the
 backend does (8 to 512 of `A-Z a-z 0-9 . _ ~ + / = -`, spaces around it ignored) and fails the run
-otherwise, without printing it. GitHub hides the secret's value in the logs; the key travels only inside
+otherwise, without printing it. It writes only a new file in the `dist/` build made, never through a
+link: a fork that planted one there fails the run. GitHub hides the secret's value in the logs; the key travels only inside
 the fork's encrypted package, never in the build's files or the source tarball. Without the secret the
 fork's package has no key (IGDB artwork for non-Steam games then needs the user's own IGDB account), and
 the notes say so. The key is in the package: anyone who has the package can read it, as with
@@ -248,8 +252,8 @@ The workflow is checked with actionlint 1.7.12 (`actionlint_1.7.12_linux_amd64.t
 No symlinks, hard links, devices, absolute paths or `..`; owner and group 0; every mtime is
 `SOURCE_DATE_EPOCH`; files 0644 or 0755, directories 0755. `bathysphere-<ver>-src.tar.gz` is
 `git archive` of the commit the binaries were built from, top directory `bathysphere-<ver>/`.
-`SHA256SUMS` has one `sha256sum` line for each tarball (the release workflow adds one for the fork's
-package). The installed layout is `$prefix/bin/` and `$prefix/share/bathysphere/` as in the tarball, the
+`SHA256SUMS` has one `sha256sum` line for each tarball (the release workflow adds one for the test plugin
+and one for the fork's package). The installed layout is `$prefix/bin/` and `$prefix/share/bathysphere/` as in the tarball, the
 unit at `$XDG_CONFIG_HOME/systemd/user/bathysphere-hostd.service` and the install manifest at
 `$XDG_STATE_HOME/bathysphere/install-manifest.json`.
 

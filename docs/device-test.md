@@ -177,10 +177,11 @@ wrong; send it only if it shows nothing private.
 5. **A plugin page** (the test plugin): open E2E Decky in the Bathysphere tab. Its panel says
    `greeting: hello the frontend from E2E Decky` (its Python backend answered). Press **Board**. Look
    for: Quick Access closes as the page opens (Steam's side menus close); focus starts inside the page;
-   the bar at the top shows "E2E Decky" and "Bathysphere plugin" (it has no icon); the page says
-   `board: 570` and fills the screen below the bar, not under Steam's top bar or past the bottom edge.
-   B goes back to where you were before you opened Quick Access, with focus where it was. Open the page
-   again and press its **Back** button (the plugin's `Navigation.NavigateBack`): the same.
+   the bar at the top shows E2E Decky's icon (a white ring on green), "E2E Decky" and "Bathysphere
+   plugin"; the page says `board: 570` and fills the screen below the bar, not under Steam's top bar or
+   past the bottom edge. B goes back to where you were before you opened Quick Access, with focus where
+   it was. Open the page again and press its **Back** button (the plugin's `Navigation.NavigateBack`):
+   the same.
 6. **A Steam event and a Steam write** (the test plugin): the lines below are in E2E Decky's panel. Do
    them one after the other: it forgets them when it stops, a minute after its last panel, page or
    game-page section closed. Its other buttons are for Bathysphere's own tests.
@@ -191,11 +192,12 @@ wrong; send it only if it shows nothing private.
      Default, Steam's own setting for every game: it changes nothing unless you had chosen another
      resolution for that game. If you had, choose it there again. (With no game started since E2E Decky
      started, it writes Portal 2's, and says `refused: ENOENT` without Portal 2: start a game first.)
-   - Refused without a press: press **Later**, close Quick Access at once (the ... button) and wait 10
-     seconds on Steam's Home or Library, not on a game's page. Open the panel again. Look for:
+   - Refused without a press: first go to Steam's Home or Library, not a game's page (its section of
+     E2E Decky counts as open). Open E2E Decky's panel there, press **Later**, close Quick Access at
+     once (the ... button) and wait 10 seconds. Open the panel again. Look for:
      `resolution: refused: EPERM`. Later makes the same write 5 seconds after its press, when E2E Decky
-     shows nothing (its section on a game's page counts) and was not pressed in the last 2 seconds, so
-     Bathysphere refuses it and nothing reaches Steam.
+     shows nothing and was not pressed in the last 2 seconds, so Bathysphere refuses it and nothing
+     reaches Steam.
    - A write its rules do not allow: press **Bad**. Look for: `resolution: refused: EINVAL` (nothing
      reaches Steam).
 7. **Mode switches**: go to Desktop Mode and back to Game Mode. Items 2, 4 and 5 come back.

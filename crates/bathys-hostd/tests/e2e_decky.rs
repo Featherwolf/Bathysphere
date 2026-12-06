@@ -127,6 +127,7 @@ async fn a_decky_fork_installs_and_its_frontend_backend_page_and_steam_calls_wor
     );
     assert_eq!(lines[8]["values"], json!({"changes": ["Change the resolution a game runs at"]}));
     assert_eq!(lines[9]["values"], json!({"pages": ["Board"]}));
+    assert!(req["plugin"]["icon"].is_string(), "its icon, which its page's bar draws (docs/device-test.md, 7.5)");
 
     // On mount the frontend calls its backend: the reply comes in a tree pushed after the render reply.
     let r = home

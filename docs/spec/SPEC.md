@@ -568,7 +568,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
 
 - **Registry & lifecycle**: install (from the catalog via TUF, or a local `.bpk` while `developerMode` is on),
   enable/disable, update, rollback to the newest installed version older than the current one (rolling back again
-  goes to an older version still, never back to the newer one), uninstall (keeps data unless `purge`). Rollback is
+  goes to an older version still, never back to the newer one), uninstall (removes the plugin's grants and
+  consent records; keeps its data, setting values and log unless `purge`). Rollback is
   refused (`EPERM`) when that version is revoked, and it needs consent when that version's consent fields (§3.2)
   differ from what is granted now. A sandbox starts lazily: a surface opened (including an L3 mount), a command or
   menu run, an event named in manifest `events`, or `background: true` at session start. Runtime subscriptions
@@ -2931,7 +2932,9 @@ with git disabled, and only as npm registry tarballs with their integrity; witho
 package), and makes a draft pre-release of that commit with both tarballs, both `.bpk` files and a `SHA256SUMS`
 over all four, once the build's `SHA256SUMS` matches the build job's output. EnhancedGV's Hasheous app key goes
 into the fork's package from a second repository secret, written between the build and the pack by a step that
-runs no program; without that secret the package has no key, and the notes say so. Anyone with the package can
+runs no program, as a new file of the `dist/` the build made (never through a link; a fork may not name another
+build folder); the pack fails unless tools/review checked the package with the key in it. Without that secret the
+package has no key, and the notes say so. Anyone with the package can
 read the key: a developer-mode package may carry one, a catalog package may not (§9.3). Only the job that makes
 the draft can write, and nothing is tagged until the owner publishes it.
 `docs/device-test.md` is the checklist for the device. The musl binaries (`bathys`,
