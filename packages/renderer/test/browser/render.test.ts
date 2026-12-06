@@ -56,6 +56,33 @@ describe("in Chromium with the web UI's CSP", () => {
     }
   });
 
+  test("a select in a column as narrow as Quick Access: its label stays whole and its value goes under it, not into it", async () => {
+    const tree = {
+      type: "panel",
+      title: "EnhancedGV",
+      children: [
+        { type: "select", key: "lang", label: "Language", value: "auto", options: [{ value: "auto", label: "Automatic (System)" }, { value: "en", label: "English" }], onChange: "h:1" },
+      ],
+    };
+    const lines = (sel: string): Promise<number> =>
+      page.evaluate((q) => {
+        const el = document.querySelector(q)!;
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        return new Set(Array.from(r.getClientRects()).map((c) => Math.round(c.top))).size;
+      }, sel);
+    let { page } = await openPage(env, { width: 330, height: 800 });
+    await mount(page, tree);
+    assert.equal(await lines(".bs-select .bs-ctl-label"), 1, "the label on one line");
+    assert.ok((await lines(".bs-select-value")) <= 2, "the value broken only between words");
+    await page.context().close();
+    ({ page } = await openPage(env, { width: 1280, height: 800 }));
+    await mount(page, tree);
+    const tops = await page.evaluate(() => [".bs-select .bs-ctl-label", ".bs-select-value"].map((q) => Math.round(document.querySelector(q)!.getBoundingClientRect().top)));
+    assert.ok(Math.abs(tops[0]! - tops[1]!) < 20, `wide: the value beside its label (${tops})`);
+    await page.context().close();
+  });
+
   test("light theme and auto (prefers-color-scheme)", async () => {
     const { page } = await openPage(env, { colorScheme: "light" });
     await mount(page, sample(), { theme: "light" });

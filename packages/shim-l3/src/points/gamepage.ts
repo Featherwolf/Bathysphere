@@ -362,6 +362,7 @@ export class GamePagePoint {
 
   private unwatchHost = false;
   private navRetry = false;
+  private hitRetry = false;
   private watch(): void {
     if (!this.host) return;
     this.unwatch?.();
@@ -423,7 +424,19 @@ export class GamePagePoint {
     if (this.hitOk) return;
     const hit = slotHitTest(this.host);
     if (hit === "later") return;
-    if (hit) return this.fail(hit);
+    if (hit) {
+      // Steam slides a page in over the one it leaves, which covers the slot meanwhile: give it
+      // until 3 s after the slot was (re)mounted, as above.
+      if (this.d.clock.now() - this.mountedAt > ANCHOR_WINDOW_MS) return this.fail(hit);
+      if (!this.hitRetry) {
+        this.hitRetry = true;
+        this.d.clock.setTimeout(() => {
+          this.hitRetry = false;
+          this.postMountTests();
+        }, 100);
+      }
+      return;
+    }
     this.hitOk = true;
   }
 
@@ -529,6 +542,13 @@ const key = (m: Mount): string => `${m.plugin}\u0000${m.id}`;
  * shows, scrolled or not. "later" when no part of it is on screen yet (tested again on the next
  * pass).
  */
+/** An element for a self-test's reason: tag, id, first classes, and whether it holds the slot. */
+function describe(el: Element | null, host: HTMLElement): string {
+  if (!el) return "nothing";
+  const cls = Array.from(el.classList).slice(0, 3).map((c) => `.${c}`).join("");
+  return `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${cls}${el.contains(host) ? " (an ancestor of the slot)" : ""}`;
+}
+
 export function slotHitTest(host: HTMLElement): string | null | "later" {
   const doc = host.ownerDocument;
   const win = doc.defaultView;
@@ -543,10 +563,7 @@ export function slotHitTest(host: HTMLElement): string | null | "later" {
   }
   if (right - left < 1 || bottom - top < 1) return "later";
   const hit = doc.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-  if (!hit || !host.contains(hit)) {
-    const what = hit ? `${hit.tagName.toLowerCase()}${hit.id ? `#${hit.id}` : ""}` : "nothing";
-    return `elementFromPoint at the centre of the slot's visible part hits ${what}, not the slot`;
-  }
+  if (!hit || !host.contains(hit)) return `elementFromPoint at the centre of the slot's visible part hits ${describe(hit, host)}, not the slot`;
   for (let s = host.previousElementSibling; s; s = s.previousElementSibling) {
     const q = s.getBoundingClientRect();
     if (q.width < 1 || q.height < 1) continue;

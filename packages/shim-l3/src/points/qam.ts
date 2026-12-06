@@ -319,13 +319,14 @@ export class QamPoint {
       );
     }
     const several = (p: string): boolean => this.mounts.filter((m) => m.plugin === p).length > 1;
+    // Each plugin is one of Steam's own buttons, so it looks and takes focus like Steam's entries.
     return R.h(
       "div",
       { className: "bathysphere-l3-qam-list", ref: (el: HTMLElement | null) => (this.listEl = el) && (this.panelDoc = el.ownerDocument) },
       [...this.tabs.values()].map((x) =>
         R.h(
-          this.d.res.value("renderer.focusable"),
-          { key: x.key, className: "bathysphere-l3-qam-entry", focusable: true, onActivate: () => this.choose(x.key), "data-label": `bathysphere:${x.key}` },
+          this.d.res.value("renderer.dialogButton"),
+          { key: x.key, className: "bathysphere-l3-qam-entry", onClick: () => this.choose(x.key), "data-label": `bathysphere:${x.key}` },
           this.icon(x, 24),
           several(x.mount.plugin) ? `${x.mount.pluginName}: ${x.mount.title}` : x.mount.pluginName,
         ),

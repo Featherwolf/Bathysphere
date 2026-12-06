@@ -2471,7 +2471,8 @@ decided separately (§7.2).
   appid match, nav-node capture (the captured node is an ancestor of the slot and, after mount, has a child
   inside the slot), `elementFromPoint` at the centre of the slot's visible part (its box clipped by the window
   and by the ancestors that clip it, such as the page's scroll container) hits the slot and does not cover
-  Play; more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
+  Play, by 3 s after the slot was (re)mounted (Steam slides a page in over the one it leaves; a failure names
+  the element hit); more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
   plugin's sub-slot.
 - Routes (Phase D): a `contributes.routes` entry is a full page in Steam's main window at
   `/bathysphere/<plugin id>/<id>`, which the plugin opens with `Navigation.Navigate(<path>)` (§5.6). On
@@ -2508,7 +2509,8 @@ decided separately (§7.2).
   is looked for every 250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu
   only once its main window is up. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
   "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
-  name (`<name>: <title>` for a plugin with several), as Decky's tab does; A on one shows its tree there under the
+  name (`<name>: <title>` for a plugin with several), each one of Steam's own buttons (`renderer.dialogButton`), as
+  Decky's tab does; A on one shows its tree there under the
   plugin's name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
   unused goes back to the list, with focus on that plugin. Its text fields are Steam's TextField so the on-screen
   keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected

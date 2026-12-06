@@ -260,9 +260,23 @@ test("self-test: elementFromPoint at the centre of the slot's visible part must 
   await host.fake(`set({ coverSlot: true })`);
   await host.fake(`navigate("/routes/library/app/20")`);
   const h = await host.until(() => (host.lastHealth("gamePage")?.["ok"] === false ? host.lastHealth("gamePage") : undefined), "gamePage failure", 6000);
-  assert.match(String(h["reason"]), /elementFromPoint/);
+  assert.match(String(h["reason"]), /elementFromPoint .* hits div\.cover, not the slot/);
   // the failing point unmounted itself
   await host.until(async () => !(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`)), "unmounted");
+});
+
+test("self-test: a cover gone within 3 s of the mount (Steam sliding the page in) is not a failure", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`set({ coverSlot: true })`);
+  await host.fake(`navigate("/routes/library/app/20")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`), "mounted");
+  await page.waitForTimeout(1000);
+  await host.fake(`set({ coverSlot: false })`);
+  await page.waitForTimeout(3000);
+  assert.equal(host.lastHealth("gamePage")?.["ok"], true);
+  assert.equal(await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`), true);
 });
 
 test("more than 3 failed reattaches in 30 s pause the point", async () => {
