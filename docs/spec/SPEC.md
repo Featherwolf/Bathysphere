@@ -2787,13 +2787,14 @@ Native egui app, two modes, both clients over the unix socket (`home` or `overla
   these for you." Built from the installed manifest only (an `instructions` node may only choose which steps
   show); the same card is drawn by every renderer.
 - Frames: Home draws only when something changes, except where Steam draws its menu inside Home's window (its
-  overlay library in `LD_PRELOAD` outside gamescope: Big Picture on a desktop), where Home presents about 60 frames a
-  second so that menu keeps working; in gamescope the menu is a layer of its own.
+  overlay library in `LD_PRELOAD` and no `GAMESCOPE_WAYLAND_DISPLAY`: started from Steam on a desktop, Big Picture
+  or not), where Home presents about 60 frames a second so that menu keeps working; in Game Mode gamescope draws
+  the menu as a layer of its own.
 - Input: gamepads through gilrs (Steam Input gives the shortcut a virtual pad). Home and the overlay pick pads as
   SDL does, so a press is not read twice: Steam's virtual pad (28de:11ff) only with
   `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`, which Steam sets for what it starts, and no other pad that
   `SDL_GAMECONTROLLER_IGNORE_DEVICES` lists (or only those in `..._EXCEPT`); each pad's stick separately, and a pad
-  that goes away releases its directions. Keyboard (§6.6 keys),
+  that goes away releases every held direction. Keyboard (§6.6 keys),
   mouse/touch. When a `textField` gets focus, Home hands `steam://open/keyboard` to Steam (L0) to open the
   on-screen keyboard (to be confirmed by kit v1); the root-action password uses Home's own on-screen keyboard
   (§12): every printable ASCII character in a US layout with Shift, Space and Delete, used with the gamepad or
