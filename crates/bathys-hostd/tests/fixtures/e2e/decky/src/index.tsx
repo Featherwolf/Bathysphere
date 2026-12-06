@@ -3,8 +3,9 @@
 // @decky/ui as a Decky plugin is and built with `bathys-plugin build --decky`: it calls its backend on mount,
 // shows the events the backend emits, a large reply's length and what the backend fetched, and opens its route; its
 // game-page section draws from the section's ctx.
-// Through SteamClient it follows games starting and stopping, sets a game's resolution when one starts (as
-// plugins with per-game settings do), and a press sets it too.
+// Through SteamClient it follows games starting and stopping, and a press sets the resolution of the game that
+// started last (Portal 2 until one starts) to Default, Steam's own setting: on a device (the release's test plugin,
+// docs/device-test.md) it changes nothing but a resolution chosen for that game. Later writes 5 s after its press.
 import { addEventListener, callable, definePlugin, removeEventListener, routerHook } from "@decky/api";
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, useParams } from "@decky/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -16,7 +17,8 @@ const tick = callable<[], null>("tick");
 const big = callable<[number], string>("big");
 const fetchUrl = callable<[string], string>("fetch");
 
-let steam = { app: "none", resolution: "default" };
+let steam = { app: "none", resolution: "none" };
+let last = 620;
 const watchers = new Set<() => void>();
 const note = (s: Partial<typeof steam>) => {
   steam = { ...steam, ...s };
@@ -52,8 +54,9 @@ function Content() {
       <PanelSectionRow><ButtonItem onClick={() => big(9 << 20).then((s) => setSize(`${s.length}`))}>Big</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://api.example.com/hello").then(setFetched)}>Fetch</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => fetchUrl("https://denied.example.com/").then(setFetched)}>Denied</ButtonItem></PanelSectionRow>
-      <PanelSectionRow><ButtonItem onClick={() => setResolution(620, "1280x800")}>Deck</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => setResolution(last, "Default")}>Default</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => setResolution(570, "1280x800; rm")}>Bad</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={() => setTimeout(() => setResolution(last, "Default"), 5000)}>Later</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem onClick={() => Navigation.Navigate("/e2e-decky/board/570")}>Board</ButtonItem></PanelSectionRow>
     </PanelSection>
   );
@@ -81,8 +84,8 @@ function Store({ appid, installed }: { appid: number; installed: boolean }) {
 export default definePlugin(() => {
   routerHook.addRoute("/e2e-decky/board/:appid", Board);
   const games = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: { unAppID: number; bRunning: boolean }) => {
+    last = n.unAppID;
     note({ app: `${n.unAppID} ${n.bRunning ? "running" : "ended"}` });
-    if (n.bRunning) setResolution(n.unAppID, "1280x800");
   });
   return { name: "E2E Decky", title: <div>E2E Decky</div>, content: <Content />, gamePageSections: { store: Store }, icon: <span />, onDismount: () => games.unregister() };
 });

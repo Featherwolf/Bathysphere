@@ -2922,14 +2922,18 @@ install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python a
 LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
 Testers compare the checksum with a value sent over a separate channel. The owner makes the pre-release with the release
 workflow (`.github/workflows/release.yml`, started by hand with a version and a ref of the EnhancedGV fork): CI
-builds and checks the release of the commit it runs on, packs the fork from its private repository with that
-commit's `bathys-plugin` (read with a read-only token kept as a repository secret, in a job with no write access
-whose steps that install and pack the fork never see the token and run nothing of the fork: its npm packages are
-installed without scripts, without its `.npmrc` files and with git disabled, and only as npm registry tarballs
-with their integrity; without the secret there is no fork package), and makes a draft pre-release of that commit
-with both tarballs, the fork's `.bpk` and a `SHA256SUMS` over all three, once the build's `SHA256SUMS` matches
-the build job's output. Only the job that makes the draft can write, and nothing is tagged until the owner
-publishes it.
+builds and checks the release of the commit it runs on, packs with that commit's `bathys-plugin` the test plugin
+(hostd's end-to-end Decky fork, `crates/bathys-hostd/tests/fixtures/e2e/decky`, whose page, Steam event and write
+the device checklist tries) and the fork from its private repository (read with a read-only token kept as a
+repository secret, in a job with no write access whose steps that install, build and pack the fork never see the
+token and run nothing of the fork: its npm packages are installed without scripts, without its `.npmrc` files and
+with git disabled, and only as npm registry tarballs with their integrity; without the secret there is no fork
+package), and makes a draft pre-release of that commit with both tarballs, both `.bpk` files and a `SHA256SUMS`
+over all four, once the build's `SHA256SUMS` matches the build job's output. EnhancedGV's Hasheous app key goes
+into the fork's package from a second repository secret, written between the build and the pack by a step that
+runs no program; without that secret the package has no key, and the notes say so. Anyone with the package can
+read the key: a developer-mode package may carry one, a catalog package may not (§9.3). Only the job that makes
+the draft can write, and nothing is tagged until the owner publishes it.
 `docs/device-test.md` is the checklist for the device. The musl binaries (`bathys`,
 `bathys-hostd`, `bathys-sandbox`) are linked without symbol tables; runtime.wasm and media.wasm keep their wasm
 name sections. `.cargo/config.toml` sets `WASI_SDK=/usr`, so a clean build downloads nothing for the Rust and npm
@@ -3040,8 +3044,9 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
   validates it and the doctor report schema (`bathys-doctor-report/1`), and every probe has a fake. Phase D's first
   device test is `docs/device-test.md`: a release of the release workflow (§9.4) with the EnhancedGV fork on
   Bazzite, then SteamOS and CachyOS, for what no CI run can check (the root helper under a real systemd, the L3
-  points in Steam, the §10.2 budgets; route pages wait for a plugin that has them), ending with
-  `bathys doctor --logs` (§10.1).
+  points in Steam, the §10.2 budgets, and with the release's test plugin a route page, Steam's side menus
+  closing, `Navigation.NavigateBack`, a Steam event and a Steam write), ending with `bathys doctor --logs`
+  (§10.1).
 
 ### 10.1 Device probe kits and doctor report
 Three staged kits and an `overlay` profile, each a filter over the checklist:

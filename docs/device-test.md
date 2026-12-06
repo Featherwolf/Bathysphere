@@ -4,8 +4,9 @@
 For someone at the device, step by step: a Bazzite handheld first, then SteamOS 3.7 or later, then
 CachyOS (the differences are under "Per system"). It takes about an hour. It covers what only a device
 can test: the root helper under a real systemd, EnhancedGV's content on the game page and its dialogs,
-the Bathysphere Quick Access tab, and the budgets of SPEC §10.2. Plugin pages in Steam and Steam's side
-menus need a plugin with pages, so they wait for a later round. It ends with one report to paste back.
+the Bathysphere Quick Access tab, and the budgets of SPEC §10.2; and with the release's test plugin,
+plugin pages in Steam, Steam's side menus closing, a Steam event and a Steam write. It ends with one
+report to paste back.
 
 You need the device with its network, your password on it (a new Steam Deck has none: set one with
 `passwd`), and the draft pre-release that the release workflow made (`installer/release/README.md`,
@@ -21,6 +22,8 @@ In Desktop Mode, in the browser, signed in to GitHub: Featherwolf/Bathysphere, R
 - `bathysphere-<version>-src.tar.gz` (step 4 reads one file from it)
 - `io.github.featherwolf.enhancedgv-<its version>.bpk`, the EnhancedGV fork (the draft's notes say when
   it is missing)
+- `bathysphere-<version>-test-plugin.bpk`, the test plugin: E2E Decky, a small Decky-style plugin from
+  Bathysphere's own tests, with a page, a Steam event and a Steam write (step 7)
 - `SHA256SUMS`
 
 ## 2. Check the SHA-256
@@ -136,13 +139,16 @@ bathys settings set developerMode on
 bathys settings set layers.l2 on
 bathys settings set layers.l3 on
 bathys install --file ~/Downloads/io.github.featherwolf.enhancedgv-*.bpk
+bathys install --file ~/Downloads/bathysphere-*-test-plugin.bpk
 bathys plugins
 ```
 
-`layers.l2` shows the debug-port notice: read it and type `on`. `install` shows the consent prompt:
-read it and type `allow`. Look for: the prompt names the hosts EnhancedGV reaches (Steam's store) and
-says it is based on github.com/Featherwolf/EnhancedGV; `bathys plugins` lists EnhancedGV, enabled (its
-state is `stopped` until one of its panels or sections opens).
+`layers.l2` shows the debug-port notice: read it and type `on`. Each `install` shows the consent prompt:
+read it and type `allow`. Look for: EnhancedGV's prompt names the hosts it reaches (Steam's store) and
+says it is based on github.com/Featherwolf/EnhancedGV; E2E Decky's names its Python backend, the host
+`api.example.com`, the change "Change the resolution a game runs at" and its page "Board", and says it is
+based on github.com/featherwolf/e2e-decky (made up: it is a test). `bathys plugins` lists both, enabled
+(each is `stopped` until one of its panels, pages or sections opens).
 
 ## 6. Game Mode
 
@@ -159,20 +165,40 @@ wrong; send it only if it shows nothing private.
    (trailers and screenshots, description, features, reviews, Steam Deck compatibility, update history).
    Look for: it appears within a second or two; the D-pad moves into it and through it; a trailer plays;
    scrolling keeps the focused item in view; it never covers Play. Then leave the page and come back,
-   open two other games (one not installed), and open a game while another one runs.
-3. **Plugin dialogs and pages**: EnhancedGV opens dialogs, not full pages: "Open store view" in its
-   Quick Access panel, and a review or a news item on the game page. Look for: the dialog opens over
-   Steam with focus inside, the D-pad scrolls it, and B closes it with focus back where you pressed. A full
-   page (a plugin with pages, in a later round): focus starts inside the page; B goes back to where you
-   were; the bar at the top shows the plugin's icon, its name and "Bathysphere plugin"; the page fills the
-   screen below the bar, not under Steam's top bar or past the bottom edge, also after scrolling.
+   open two other games (one not installed), and open a game while another one runs. E2E Decky adds a
+   one-line section there too: `store: <the game's app id> installed` (or `not installed`).
+3. **Plugin dialogs**: EnhancedGV opens dialogs, not full pages: "Open store view" in its Quick Access
+   panel, and a review or a news item on the game page. Look for: the dialog opens over Steam with focus
+   inside, the D-pad scrolls it, and B closes it with focus back where you pressed.
 4. **The Bathysphere Quick Access tab**: press the Quick Access button (...). One tab with Bathysphere's
-   icon lists the plugins (EnhancedGV). A on one opens its panel with focus inside; B goes back to the
-   list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky installed:
-   Decky's tab and plugins are all still there.
-5. **Side menus** (with a plugin that has pages, in a later round): when a page opens from Quick Access or
-   from Steam's main menu, that menu closes.
-6. **Mode switches**: go to Desktop Mode and back to Game Mode. Items 2 and 4 come back.
+   icon lists the plugins (EnhancedGV and E2E Decky). A on one opens its panel with focus inside; B goes
+   back to the list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky
+   installed: Decky's tab and plugins are all still there.
+5. **A plugin page** (the test plugin): open E2E Decky in the Bathysphere tab. Its panel says
+   `greeting: hello the frontend from E2E Decky` (its Python backend answered). Press **Board**. Look
+   for: Quick Access closes as the page opens (Steam's side menus close); focus starts inside the page;
+   the bar at the top shows "E2E Decky" and "Bathysphere plugin" (it has no icon); the page says
+   `board: 570` and fills the screen below the bar, not under Steam's top bar or past the bottom edge.
+   B goes back to where you were before you opened Quick Access, with focus where it was. Open the page
+   again and press its **Back** button (the plugin's `Navigation.NavigateBack`): the same.
+6. **A Steam event and a Steam write** (the test plugin): the lines below are in E2E Decky's panel. Do
+   them one after the other: it forgets them when it stops, a minute after its last panel, page or
+   game-page section closed. Its other buttons are for Bathysphere's own tests.
+   - The event: start an installed game from its page, and quit it once it runs. Open the panel. Look
+     for: `app: <that game's app id> ended`.
+   - A write after a press: press **Default**. Look for: `resolution: Default`. It set the game resolution
+     of the game you just started (its page, the gear button, Properties, General, Game Resolution) to
+     Default, Steam's own setting for every game: it changes nothing unless you had chosen another
+     resolution for that game. If you had, choose it there again. (With no game started since E2E Decky
+     started, it writes Portal 2's, and says `refused: ENOENT` without Portal 2: start a game first.)
+   - Refused without a press: press **Later**, close Quick Access at once (the ... button) and wait 10
+     seconds on Steam's Home or Library, not on a game's page. Open the panel again. Look for:
+     `resolution: refused: EPERM`. Later makes the same write 5 seconds after its press, when E2E Decky
+     shows nothing (its section on a game's page counts) and was not pressed in the last 2 seconds, so
+     Bathysphere refuses it and nothing reaches Steam.
+   - A write its rules do not allow: press **Bad**. Look for: `resolution: refused: EINVAL` (nothing
+     reaches Steam).
+7. **Mode switches**: go to Desktop Mode and back to Game Mode. Items 2, 4 and 5 come back.
 
 ## 8. Budgets (SPEC §10.2)
 
@@ -213,6 +239,16 @@ you do not want them in the report.
 If you started sshd in step 8, stop it now, on the device: `sudo systemctl stop sshd`. While it runs,
 anyone on the network can try your password.
 
+Then uninstall the test plugin, also if you keep Bathysphere:
+
+```sh
+~/.local/lib/bathysphere/bin/bathys plugins uninstall io.github.featherwolf.e2e.decky --purge
+~/.local/lib/bathysphere/bin/bathys plugins
+```
+
+Look for: no error, and the list has EnhancedGV only. Back in Game Mode, the Bathysphere tab lists
+EnhancedGV only, and game pages have no "Store" section of E2E Decky.
+
 Open `~/bathysphere-report.txt` in a text editor and read it. Then paste back, in one message:
 
 ```
@@ -223,9 +259,10 @@ Release: <version>
 4. Helper: install-helper.sh exit code; the Active: line; Bazzite: getenforce, the label, the denials
 4a. the four lines
 4b. the four lines without CAP_SYS_ADMIN; the CapabilityBoundingSet line after
-5. EnhancedGV install: OK / the message
-7.1 to 7.6: what you saw
+5. EnhancedGV and E2E Decky install: OK / the message
+7.1 to 7.7: what you saw
 8. the two Memory: values; how fast the panel, the game page and presses felt
+9. E2E Decky uninstall: OK / the message
 then the whole of ~/bathysphere-report.txt
 ```
 
