@@ -554,7 +554,9 @@ export function slotHitTest(host: HTMLElement): string | null | "later" {
   const win = doc.defaultView;
   if (!win) return "later";
   const r = host.getBoundingClientRect();
-  let [left, top, right, bottom] = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, win.innerWidth), Math.min(r.bottom, win.innerHeight)];
+  // Steam's top bar and footer lie over the page (their heights are the variables Steam sets)
+  const bar = (v: string): number => parseFloat(win.getComputedStyle(host).getPropertyValue(v)) || 0;
+  let [left, top, right, bottom] = [Math.max(r.left, 0), Math.max(r.top, bar("--basicui-header-height")), Math.min(r.right, win.innerWidth), Math.min(r.bottom, win.innerHeight - bar("--gamepadui-current-footer-height"))];
   for (let a = host.parentElement; a && a !== doc.body; a = a.parentElement) {
     const s = win.getComputedStyle(a);
     const c = a.getBoundingClientRect();

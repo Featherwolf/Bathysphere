@@ -440,8 +440,11 @@ function App(): React.ReactElement {
   );
   return React.createElement(
     "div",
-    { className: "GamepadMode BasicUI fake-steam" },
+    // Steam's top bar and footer lie over its pages, which keep clear of them through these variables
+    { className: "GamepadMode BasicUI fake-steam", style: { "--basicui-header-height": "48px", "--gamepadui-current-footer-height": "48px" } },
     main,
+    React.createElement("div", { className: "fake-header" }),
+    React.createElement("div", { className: "fake-footer" }),
     React.createElement(BrowserView, { visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
     state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
