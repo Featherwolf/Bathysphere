@@ -158,6 +158,16 @@ Leave `"DOM"` and Node types out of `lib`/`types`: neither exists in the sandbox
 `queueMicrotask`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `structuredClone`). There is no `Intl`:
 format dates and numbers with the `date` and `number` props, which the host formats.
 
+## Choosing a look
+
+A plugin picks how it is drawn with `look` in its manifest (SPEC §3.2). `"bathysphere"`, the default, is
+everything this README shows. `"elements"` is coming: it is specified (SPEC §6.8, §6.9) but not built yet.
+
+| | Bathysphere look (`"bathysphere"`) | Element look (`"elements"`: HTML, CSS and Steam's components) |
+|---|---|---|
+| Pros | Drawn the same everywhere: Steam, Home, the overlay and the web UI. The host handles controller focus, text size and themes. The smallest trees and the fastest updates. Keeps working in Home when a Steam update pauses the in-Steam points. No CSS to write or have checked. | Full control of layout and styling. Steam's real components, so it looks native. The easiest port of a Decky plugin: the same React patterns. |
+| Cons | A fixed set of building blocks and less control over layout. It looks like Bathysphere, not exactly like Steam's own menus. | The exact look is only inside Steam; Home, the overlay and the web UI show a simplified version. It relies on in-Steam points and lookups of Steam's components, which a Steam update can pause. Bigger trees and slower updates (at most 4 trees a second into Steam). Its elements and CSS must pass the host's checks: nothing from the network, and only its own area. More to test across Steam builds. |
+
 ## How rendering works
 
 - **Surface instances.** The host keeps one instance per panel and Quick Access tab, and one per

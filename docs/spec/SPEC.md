@@ -13,7 +13,8 @@ Conventions:
 - Objects are strict. Where an object is expected (messages, params, `ctx`, nested values), an array,
   `null` or a scalar is invalid (`EINVAL`; §5.2 says which problems on the runtime pipe are protocol
   violations). Unknown fields are errors in manifests (except top-level `$schema`), broker params, hostd op
-  params and UI props. `null` never stands in for an absent field; omit the field instead. `null` is valid
+  params and UI props (element trees drop what §6.8 does not allow instead). `null` never stands in for an absent
+  field; omit the field instead. `null` is valid
   only where a shape in this spec writes `null` or `|null`. In UI trees that is only `progress.value`,
   wherever a tree travels: the runtime `tree` line, `ui.modal.open` params, the `surface.open` result and the
   `surface.tree` and `modal.open` pushes. In params: `steam.apps.launchOptions.set` `vars` values,
@@ -41,8 +42,10 @@ Conventions:
   (§5.6) and Python backends (§5.5) unchanged in the sandbox, with Decky's APIs provided by host stand-ins
   written only from Decky's public definitions (RULES.md rule 9). It is host API `1.2.0`: bathys-proto, the
   schemas and the lists and tables its tests read (§1) carry Phase D's names, except the plugin-callable list's
-  writes and registrations, which land with the first reviewed one (§7.2); hostd, the runtime, the native sandbox,
-  Home and the installer serve them as phase 3 lands.
+  writes and registrations, which land with the first reviewed one (§7.2), and the element look's names, not
+  served yet, which land with their code (manifest `look`, `render`'s `format`, the `layout` invoke, `ui.styles`,
+  `ui.ref`, the shim's `ui.layout`, `styles` and `ref`, the `elements` point and the `elements` root; §6.8, §6.9);
+  hostd, the runtime, the native sandbox, Home and the installer serve them as phase 3 lands.
 
 ## 0. What Bathysphere is
 
@@ -232,7 +235,7 @@ the package. `main` is UTF-8 without NUL.
 `homeRead`, `envRead`, `userUnits`, `systemRead`, `contributes.instructions`) are optional; a host that predates them
 refuses them as unknown fields (fail closed). A plugin that uses any v1.1 field, method or node should
 declare `api` `^1.1`. `contributes.themes` is reserved: a manifest that has it is refused in v1.1 (theming Steam's
-own UI waits for its own design; a Decky fork's CSS for its own elements is §6.9).
+own UI waits for its own design; a plugin's CSS for its own elements is §6.9).
 
 ```json
 {
@@ -481,6 +484,9 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     segment and a first segment that is neither a parameter (`:name`) nor `bathysphere` (§5.6 says which opens when a
     route's path is also a Steam page's). A `:name` segment matches one non-empty segment of the path
     `ui.navigate` is given, and its value reaches the page as the route ctx's `params` (§5.2).
+  - `look` (not served yet): `"bathysphere"`, §6 trees everywhere, or `"elements"`, element trees and the plugin's
+    CSS inside Steam (§6.8, §6.9) and §6 trees elsewhere; default `"elements"` with `upstream` (a Decky fork), else
+    `"bathysphere"`. It is not a consent field.
   ```
   "backend": "main.py",
   "programs": ["/usr/bin/ffprobe", "bin/hrir-convert"],
@@ -1135,14 +1141,14 @@ connection that has it open, and sends `surface.closed` only after the last conn
 away. `inst` is carried in `render`, `ui.event`, `surface.closed`, `tree`, `ui.refresh` and `ui.modal.open`, and
 in the §8.2 `surface.open` result, `surface.close`, `surface.tree`, `ui.event`, `ui.setting` and `link.open`.
 For `surface: "modal"` it is left out: the modal id names the instance.
-`format: "elements"` (Phase D) comes in the `render` of an instance shim-l3 opens while its `elements` point is healthy
-(§7.3): the plugin may then answer, push and open modals from it with element trees (§6.8) or §6 trees; without it,
-only §6 trees. The invoke `layout {surface, id, inst, view, boxes, layer} -> {}` (Phase D, §6.8; it joins the list
-above with its code) brings shim-l3's report for such an instance: `view` `{w, h}`, the CSS size of the window its
-mount is in; `boxes` `{<key>: [x, y, w, h, scrollLeft, scrollTop, scrollWidth, scrollHeight]}` in CSS px
-(`x` and `y` as `getBoundingClientRect` gives them) for the nodes with `ref` whose box changed; `layer` the key the
-host's layer shows, or `null`. hostd forwards at most 30 per second per instance, merging those it holds back (latest
-wins).
+`format: "elements"` (Phase D) comes in the `render` of an instance shim-l3 opens for a plugin with the element look
+(manifest `look`, §3.2) while its `elements` point is healthy (§7.3): the plugin may then answer, push and open modals
+from it with element trees (§6.8) or §6 trees; without it, only §6 trees. The invoke `layout {surface, id, inst, view,
+boxes, layer} -> {}` (Phase D, §6.8; it joins the list above with its code) brings shim-l3's report for such an
+instance: `view` `{w, h}`, the CSS size of the window its mount is in; `boxes` `{<key>: [x, y, w, h, scrollLeft,
+scrollTop, scrollWidth, scrollHeight]}` in CSS px, `x` and `y` from the mount's top left, for the nodes with `ref` and
+their element children whose box changed (at most 2,000 per report); `layer` the key the host's layer shows, or
+`null`. hostd forwards at most 30 per second per instance, merging those it holds back (latest wins).
 `ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus: Steam shows the page and menu of
 every game in the library, and one never installed on this device has no manifest, so a Steam appid hostd does not
 know there has `name` `""` and `installed` false (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
@@ -1294,7 +1300,10 @@ Rules that apply to every method:
   dir or the package root. Inline bytes in params and results obey the §5.2 inline payload rule.
 - User activation: an accepted `ui.event` for this plugin from any handler except a slider or `textField`
   `onChange` and `onIndexChange`, or a `link.open` (§8.2); for `steam.apps.launch`, also a `command.run` or
-  `menu.run`. A method that needs one consumes it (step 6 above): one activation allows one such call; a
+  `menu.run`. In an element tree (Phase D, §6.8 rule 6) only a `Click`, `ContextMenu` or `Submit` event and a
+  component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`, `onOptionsButton`,
+  `onSelected`) are one; its other events (`Load`, `AnimationEnd`, `TimeUpdate`, …) never are. A method that needs one
+  consumes it (step 6 above): one activation allows one such call; a
   `link.open`'s activation is spent on its own openUrl sheet. The window (2 s or 5 s below) does not count time
   while a host dialog of the plugin is open.
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
@@ -1553,7 +1562,8 @@ Per method:
 - (Phase D, §6.8, §6.9) `ui.styles {sheets:[string]} -> {}` and `ui.ref {surface, id, inst, key, op, args?} -> {}`
   need no permission; they join the list above and §3.3's first row with their code.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets`, within §6.9's limits (else
-  `EQUOTA`); hostd checks them and pushes the result to shim-l3.
+  `EQUOTA`), at most 2 calls per second (`ERATE`); hostd checks them, skipping a sheet whose hash it has checked
+  already, and pushes the result to shim-l3 when it changed.
 - `ui.ref`: an action on a node of an element tree (§6.8 rule 11). `surface`/`id`/`inst` name an open `elements`
   instance of this plugin or one of its modals (`surface: "modal"`, no `inst`), and `key` a node of its newest
   delivered tree (else `EINVAL`); `op` is `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`,
@@ -1561,8 +1571,9 @@ Per method:
   for `scrollIntoView`, `{left?, top?, behavior?}` for `scrollTo` and `scrollBy`. `showPopover` and
   `requestFullscreen` need a user activation of the plugin within 2 s, which they consume; `focus`, `scrollIntoView`
   and `play` of a `video` without `muted` need one, which they do not consume (else `EPERM`; checked as
-  `ui.navigate`'s). At most 20 per second per instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection
-  that shows the instance.
+  `ui.navigate`'s), except a `focus` while Steam's focus is already inside the instance's mount (shim-l3 checks it
+  and drops the action otherwise). At most 20 per second per instance (`ERATE`). hostd pushes it as `ref` to the
+  shim-l3 connection that shows the instance.
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
   (§3.2 rules, no IP literals); any other scheme → `EINVAL`. Every call needs a fresh user activation within
   2 s (else `EPERM`) and an open surface (else `EINVAL`). hostd then shows the `openUrl` sheet, a host dialog:
@@ -1782,7 +1793,9 @@ corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors an
   each commit the host instances that changed since the last one become §6 nodes again (the rest keep theirs) and
   the tree is pushed (`__bathys.pushTree`); the first tree answers `render`. For an instance whose `render` has
   `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, and refs, `document`
-  and `window` follow §6.8 rule 11. hostd validates every tree (§6.3, §6.8), so the renderer skips the SDK's own §6
+  and `window` follow §6.8 rule 11. The SDK will use this renderer and component map for a plugin with the element
+  look (§3.2; future code), so its surfaces outside Steam get the same simplified §6 drawing. hostd validates every
+  tree (§6.3, §6.8), so the renderer skips the SDK's own §6
   pass. A keyed element's host instance id is the §6 `key` of the first
   focusable node it draws (else its first node), unique in the tree and kept while React keeps the element; a
   `video` always gets one. On other instances, a ref holds an element shown in place (`isConnected`, an
@@ -1837,9 +1850,10 @@ corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors an
     `onOKActionDescription` → `actionLabel`; `onSecondaryButton` and `onOptionsButton` → `actions.secondary` and
     `actions.options`, labelled by their `…ActionDescription`, else More and Options; labels are cut to 32
     characters. A `Focusable` around controls drops its gamepad props; the reserved buttons stay the host's (§6.6);
-  - `video` → `video` (§6.4); not drawn on §6 instances, and counted by the porting report, but drawn in element
-    trees (§6.8): `svg` (react-icons included; the manifest's PNG is the plugin's icon, §6.7), `canvas`, `audio`,
-    `style`, `className` and `style` props, Decky layout props and the class maps' tokens;
+  - `video` → `video` (§6.4); not drawn on §6 instances, and counted by the porting report, but carried in element
+    trees (§6.8, where a `canvas` stays blank and an `audio` silent): `svg` (react-icons included; the manifest's
+    PNG is the plugin's icon, §6.7), `canvas`, `audio`, `style`, `className` and `style` props, Decky layout props
+    and the class maps' tokens;
   - any other component draws its children, its text a run of its own, and the porting report lists it; the map
     grows in the order the corpus (§10.2) uses components.
 
@@ -1940,8 +1954,9 @@ required on `video`, `mediaGallery` and on a `section` with `collapsible: true`,
 tree (else the tree is invalid). A `card` with `onClick`, `actions` or `details` must not contain focusable nodes
 (else the tree is invalid). Trees hostd delivers to renderers differ from plugin trees only as §6.2, §6.4 and
 §7.1 say (formatted `date`/`number`, `setting` nodes expanded to their control and current value, `data:`
-references, sanitised richText, and for shim-l3 no secret `textField` values). A Decky fork's instances in Steam may
-carry element trees instead (Phase D, §6.8), whose root is `elements`; §6.1–§6.7 are about §6 trees unless §6.8
+references, sanitised richText, and for shim-l3 no secret `textField` values). The instances in Steam of a plugin
+with the element look (a Decky fork's default, §3.2) may carry element trees instead (Phase D, §6.8), whose root is
+`elements`; §6.1–§6.7 are about §6 trees unless §6.8
 says otherwise.
 
 ### 6.1 Node types
@@ -2246,75 +2261,79 @@ screen (2.56 on a 4K TV).
 `home`, `gamepad`, `battery`, `bolt`, `cpu`, `gpu`, `fan`, `thermometer`, `deck-verified`, `deck-playable`,
 `deck-unsupported`, `deck-unknown`.
 
-### 6.8 Element trees (Decky look, Phase D)
+### 6.8 Element trees (Phase D)
 
-A Decky fork's surfaces in Steam look as they do on Decky (the owner's call after the first device test: identical,
-with CSS). The stand-ins (§5.6) send the fork's committed React host tree, its own HTML and SVG elements with their
-inline styles and class names and Decky's components by name, and its CSS (§6.9); shim-l3 draws them, Decky's
-components as Steam's own. Measured on Decky's plugin database (128 plugins at their pinned commits, 2026-12-07):
-inline `style` in 107 plugins (on Decky's components in 77), `className` in 118 (Decky's class maps in 113), plugin
-CSS in 47, react-icons in 118, inline `svg` in 28, refs with DOM methods in 33. 84% of the plugins use nothing
-outside `createPortal`, `url()`, `@font-face` and `@import` in CSS, CSS on Steam's UI outside their own and raw HTML,
-and 99% nothing outside `createPortal`. With `addGlobalComponent` (10 plugins) a later step and canvas, audio and
-iframe content (7) not drawn, these rules cover every drawing feature of 100 plugins (78%), raw HTML through
-richText. Native plugins, and every surface in Home, the overlay and the web UI, keep §6 trees.
+A plugin whose manifest `look` is `elements` (§3.2; a Decky fork's default) is drawn inside Steam from element trees:
+its own HTML and SVG elements with their inline styles and class names, the stand-ins' components by name (§5.6),
+which shim-l3 draws as Steam's own, and its CSS (§6.9). That is how a fork looks as it does on Decky (the owner's
+call after the first device test: identical, with CSS). Its surfaces in Home, the overlay and the web UI, and every
+surface of a plugin with the `bathysphere` look, keep §6 trees. Measured on Decky's plugin database at `d2e3ba8`
+(128 plugins, the template left out): inline `style` in 107 plugins (on Decky's components in 77), `className` in
+118 (Decky's class maps in 113), plugin CSS in 47, react-icons in 118, inline `svg` in 28, refs with DOM methods in
+33. 84% of the plugins use nothing outside `createPortal`, `url()`, `@font-face` and `@import` in CSS, CSS on
+Steam's UI outside their own and raw HTML, and 99% nothing outside `createPortal`. Counted by feature category,
+these rules cover every drawing feature of 100 plugins (78%), with raw HTML through richText; rule 14 names what
+they leave out.
 
-1. **Where.** `render` carries `format: "elements"` for an instance shim-l3 opens while its `elements` point is
-   healthy (§5.2, §7.3): the Quick Access panel, game-page sections and route pages. Their modals and context menus
-   (§5.6) take their format. The stand-ins then send element trees; any other plugin may answer with §6 trees.
+1. **Where.** `render` carries `format: "elements"` for an instance of such a plugin that shim-l3 opens while its
+   `elements` point is healthy (§5.2, §7.3): the Quick Access panel, game-page sections and route pages. Their
+   modals and context menus (§5.6) take their format. The plugin may still answer with a §6 tree. A Decky fork's
+   trees come from the stand-ins (§5.6); an SDK plugin with the element look will use the same renderer and
+   component map (future code).
 2. **Nodes.** The root is `{"type": "elements", "children": [Node]}`. Trees travel whole, at §6.2's rates (a diff
    format waits for a measured budget that needs one); handler ids follow §6.2. A Node is text `{key, text}`, an
    element `{key, tag, props?, children?, ref?: true, html?}` or a slot `{key, slot, children}`.
-   - `key` (1–64 bytes, unique in the tree) is the stand-ins' host instance id, kept while React keeps the element.
-   - `tag` is a lowercase HTML element (rule 4), `svg` or an SVG element inside one (rule 5), or a stand-in
-     component (rule 9), whose name starts with a capital.
-   - `props` hold strings, numbers and booleans (a component's also the JSON its typings give, rule 9), `style` (an
-     object, rule 7) and a handler id `h:<n>` for every function prop. `ref: true` marks a node a ref holds (rule 11).
+   - `key` (1–64 bytes, unique in the tree) is the renderer's host instance id, kept while React keeps the element.
+   - `tag` is a lowercase HTML element (rule 4), `svg` or an SVG element inside one (rule 5), or a component
+     (rule 9), whose name starts with a capital.
+   - `props` hold strings, numbers and booleans (a component's also the JSON rule 9 allows, nested at most 8
+     levels), `style` (an object, rule 7) and a handler id `h:<n>` for every function prop. `ref: true` marks a
+     node a ref holds (rule 11).
    - `html` is the element's `dangerouslySetInnerHTML` (≤ 256 KiB). hostd sanitises it to a `doc` (§6.4) delivered
      in its place, which shim-l3 draws inside the element as plain elements (`p`, `h1`–`h3`, `ul`, `img`, …) with
      richText's focus stops, so the plugin's CSS styles them (raw HTML stays as it was: 12 corpus plugins).
    - A slot is a component prop that takes React content (a `label`, `description` or `icon`, a tab's `content`),
      only as that component's child; `slot` is the prop's path in its typed shape, `/`-separated (`pages/2/content`).
-3. **Limits and checks.** At most 10,000 nodes (slots count, a `doc`'s do not); depth ≤ 60 (the root's children are
-   depth 1), so a tree line keeps within §5.2's 128 levels; strings ≤ 4 KiB, except data URLs that follow
-   `image.src` (≤ 256 KiB), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at most
-   5,000 handler props; §6.3's media and video limits. These are generous defaults: EnhancedGV's device test
-   measures the largest tree its game-page section pushes (a game with a full gallery, news, reviews and patch
-   notes) and the first tree of every §10.2 panel in this format, and the limits are then set with the owner at 4
-   times the largest at least. §10.2's panel open and re-render budgets hold for these trees on the same panels;
-   shim-l3's time from a tree's arrival to its paint is measured on the device, then set with the owner, as the
-   L3 points' budgets are. hostd checks every tree before delivering it: a node of another shape, a missing or
-   repeated `key`, a function prop that is not a handler id, a slot outside a component or a limit exceeded draws
-   the error card (§6.3); anything else these rules do not allow is dropped (an element with its subtree, an
-   attribute, a handler, a declaration, a CSS rule), and hostd logs the first of each kind per sandbox run in the
-   plugin's log.
+     shim-l3 draws every slot in a mount of its own (rule 10), wherever Steam puts it (a `Dropdown` option's label
+     in Steam's menu).
+3. **Limits and checks.** At most 10,000 nodes (slots count, a `use` counts the nodes it shows, a `doc`'s do not)
+   and 100 with `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
+   a tree line within §5.2's 128; strings ≤ 4 KiB, except data URLs that follow `image.src` (≤ 256 KiB, in an
+   attribute or a style value), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at
+   most 5,000 handler props; §6.3's media and video limits. They are defaults until §10.2's device measurements set
+   them. hostd checks every tree before delivering it: a node of another shape, a missing or repeated `key`, a
+   function prop that is not a handler id, a slot outside a component or a limit exceeded draws the error card
+   (§6.3). Anything else these rules do not allow is dropped (an element with its subtree, an attribute, a prop, a
+   handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
+   drawable when one part of it is refused; hostd logs the first of each kind per sandbox run in the plugin's log.
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
    A `style` element is plugin CSS (§6.9).
    - Attributes: `class`, `style`, `id`, `title`, `alt`, `role`, `aria-*`, `data-*` (not `data-bs-*`, the host's),
-     `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; on form controls `type`,
-     `value`, `checked`, `selected`, `disabled`, `readonly`, `placeholder`, `min`, `max`, `step`, `maxlength`,
-     `multiple`, `rows` and `cols`; on `video` `muted`, `loop`, `autoplay`, `playsinline` and `poster`.
-   - hostd writes every `id` with the plugin's prefix (`bs` and the first 8 hex digits of the SHA-256 of the plugin
-     id, then `-`), and every reference to one these rules keep (the `aria-*` attributes that name ids, `#id` in
-     SVG, `#id` selectors in its CSS), so none names one of Steam's.
+     `hidden`, `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; `for` on `label`;
+     `open` on `details`; on form controls `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
+     `placeholder`, `min`, `max`, `step`, `maxlength`, `multiple`, `rows` and `cols`; on `video` `muted`, `loop`,
+     `autoplay`, `playsinline` and `poster`.
+   - hostd writes every `id` with the plugin's prefix (`bs` and the first 16 hex digits of the SHA-256 of the plugin
+     id, then `-`), and every reference to one these rules keep (`for`, the `aria-*` attributes that name ids,
+     `#id` in SVG, `#id` selectors in its CSS), so none names one of Steam's.
    - URLs: `img` `src` follows `image.src` (§6.2, §6.4); `video` `src` and `poster` and a `source` `src` in it follow
      §6.4's video rules; an `a` `href` is kept only as an `https://` URL `ui.openUrl` takes and never set on Steam's
      element: activating the link sends `link.open` (§8.2), which runs the `ui.openUrl` flow as a richText link
      does. Every other URL attribute (`srcset`, `action`, `formaction`, `srcdoc`, `background`, `ping`, …) is dropped.
    - An `input` of type `file` or `image` is dropped; hostd delivers one of type `password`, like a `TextField` with
      `bIsPassword`, without its value, and shim-l3 draws the host line "Enter this in Bathysphere Home" in its place
-     (§7.3). An `audio` plays nothing and a `canvas` stays blank.
+     (§7.3). No other field can pass for one (`-webkit-text-security` is dropped, rule 7). An `audio` plays nothing
+     and a `canvas` stays blank.
    - A `video` sounds only after a user activation: hostd delivers it `muted` until a tree without `muted` comes
      within 2 s of a user activation of the plugin (§5.3), and `play` follows `ui.ref`'s rule.
 5. **SVG.** Elements `svg`, `g`, `defs`, `symbol`, `use`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
    `polygon`, `text`, `tspan`, `textPath`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`,
-   `marker`, `title`, `desc`, `animate`, `animateTransform` and `set`; attributes `class`, `style`, `id`, `role`,
-   `aria-*`, SVG's presentation and geometry attributes, `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of
-   the same tree. No value holds a `url(` other than `url(#id)` of the same tree, and an animation never sets `href`,
-   `style` or an event attribute. So there is no `foreignObject`, `script`, `image`, `a`, external `use` or filter
-   primitive.
+   `marker`, `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
+   attributes, `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree. Every attribute value
+   passes rule 7's value check, its `url()` rule included. So there is no `foreignObject`, `script`, `image`, `a`,
+   animation element, external `use` or filter primitive.
 6. **Events.** A handler prop is `on` and one of `Click`, `DoubleClick`, `ContextMenu`, `Change`, `Input`, `Submit`,
    `Focus`, `Blur`, `KeyDown`, `KeyUp`, `PointerDown`, `PointerUp`, `PointerMove`, `PointerEnter`, `PointerLeave`,
    `MouseDown`, `MouseUp`, `MouseMove`, `MouseEnter`, `MouseLeave`, `Wheel`, `Scroll`, `Load`, `Error`, `Play`,
@@ -2323,18 +2342,23 @@ richText. Native plugins, and every surface in Home, the overlay and the web UI,
    with a handler for it; its `value` (≤ 1 KiB) is the event cut down to `type` and those of `target.value`,
    `target.checked`, `key`, `code`, `repeat`, `shiftKey`, `ctrlKey`, `altKey`, `button`, `clientX`, `clientY`,
    `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has. The
-   stand-ins bubble it through their records as React does, so `stopPropagation` works; `preventDefault` comes too
+   renderer bubbles it through its records as React does, so `stopPropagation` works; `preventDefault` comes too
    late and changes nothing (the host never submits a form or follows a link). Move, wheel, scroll and `TimeUpdate`
    events are coalesced to 10 per second per element (latest wins). A component's handler gets the arguments its
-   typings give, cut down to JSON (a gamepad event to `{detail: {button}}`).
-7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the stand-ins write React's
-   camelCase names and unitless numbers as CSS, as React does. Any property; each value at most 4 KiB, without `\`,
-   `@`, `<`, `>`, `{` or `}`, set with `setProperty`, never as text. A value with `url()`, `src()`, `image-set()` or
-   `-webkit-image-set()` (function names compared decoded, as the CSS tokenizer reads them) is kept only when each
-   URL is `url(#id)` of the tree or can be rewritten to host media: a `data:` image within `image.src`'s rules or an
-   `asset:` path, delivered as its §6.4 reference, which shim-l3 replaces with the `blob:` URL of the media worker's
-   copy (`media.get`). Otherwise the declaration is dropped. `position: fixed` is allowed and confined (rule 10).
-   `animation` and `animation-name` take the plugin's keyframe names (§6.9).
+   typings give, cut down to JSON (a gamepad event to `{detail: {button}}`). Only `Click`, `ContextMenu` and
+   `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
+   `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
+7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
+   React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security` and
+   `view-transition-name`, and no `appearance: base-select`. Each value is at most 4 KiB (256 KiB with a `data:`
+   image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
+   set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
+   rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
+   reference, which shim-l3 replaces with the `blob:` URL of the media worker's copy (`media.get`). Inside
+   `image-set()`, `-webkit-image-set()`, `src()` and `cross-fade()` every image argument must be a `url()` or a
+   string rewritten so; a `var()`, `attr()` or other function there drops the declaration, as any other `url()`
+   does. `position: fixed` is allowed and confined (rule 10). `animation` and `animation-name` take the plugin's
+   keyframe names (§6.9).
 8. **Class names.** `className` passes through as `class`. Decky's class maps (`staticClasses`,
    `gamepadDialogClasses`, `quickAccessMenuClasses`, `appDetailsClasses`, `quickAccessControlsClasses`,
    `appDetailsHeaderClasses`, `scrollPanelClasses`, `gamepadSliderClasses`, `gamepadContextMenuClasses`,
@@ -2345,38 +2369,48 @@ richText. Native plugins, and every surface in Home, the overlay and the web UI,
    lookup (§7.3), so the plugin never sees Steam's names. A token shim-l3 cannot map stays as it is (it matches
    nothing of Steam's), and the porting report counts it. Steam's readable names (`DialogButton`, `Panel`,
    `Focusable`, `gpfocus`; 12 corpus plugins write them) pass as written.
-9. **Decky components.** shim-l3 draws Steam's own component where Steam has one: `DialogButton` (`…Primary`,
+9. **Components.** shim-l3 draws Steam's own component where Steam has one: `Button`, `DialogButton` (`…Primary`,
    `…Secondary`), `Focusable`, `Field`, `ToggleField`, `Toggle`, `DialogCheckbox`, `SliderField`, `Dropdown`,
    `DropdownItem`, `TextField`, `Spinner`, `SteamSpinner`, `ProgressBar`, `ProgressBarWithInfo`, `ProgressBarItem`,
-   `Marquee`, `Tabs`, `SidebarNavigation`, `DialogBody`, `DialogBodyText`, `DialogHeader`, `DialogSubHeader`,
-   `DialogFooter`, `DialogControlsSection` and `DialogControlsSectionHeader`; `Menu`, `MenuGroup` and `MenuItem`
-   through Steam's context menu (a modal whose tree is one `Menu`, §5.6); `ModalRoot` and `ConfirmModal` through
-   Steam's own modal manager. Each is found by a lookup of the pack's `elements` point (§7.3). Decky's own components
-   (`PanelSection`, `PanelSectionRow`, `ButtonItem` and the stand-ins' others) are host-written equivalents built
-   only from Steam's components and class names, written from what they render and their public props, never from
-   Decky's code (RULES.md rule 9). Props: per component those of `crates/bathys-proto/element-components.json`,
-   which compat-ci generates from the public typings at its pinned `decky_frontend_lib` revision
-   (`tools/compat-ci/sources.json`; names and kinds only); others are dropped. `style` and `className` follow rules
-   7 and 8. A component whose lookup does not resolve on a build draws as a `div` with its children, and health
-   names it (§7.3).
-10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, a modal's or
-    menu's content, the layer below) is a host element with `contain: layout paint` and `isolation: isolate`, set
-    inline with `!important`, around an element that carries `data-bs-plugin="<plugin id>"`. A `position: fixed`
-    element is therefore placed in its mount, and nothing the plugin draws paints outside it. Full screen goes
-    through the host: `showPopover()` or `requestFullscreen()` on a ref (`ui.ref`, §5.3) shows that node's subtree in
-    a host element covering the window it is in, a mount of its own shown with the Popover API in that window's top
-    layer (the host never calls `Element.requestFullscreen`, §6.4). It needs a user activation of the plugin within
-    2 s, which it consumes; a plugin has one layer; B always closes it and is the host's (so do `hidePopover`,
-    `exitFullscreen` and the node leaving the tree), and Steam's own menus (Quick Access, the Steam menu) still open
-    over it. `layout`'s `layer` (§5.2) tells the plugin, and the stand-ins fire `toggle` and `fullscreenchange` on
-    the node. `addGlobalComponent` (drawing over all of Steam; 10 corpus plugins) is a later step with its own
-    consent line. `createPortal` throws `ENOTSUP` and the porting report lists it (one corpus plugin; EnhancedGV's,
-    for its game-page node, are replaced by the game-page point, §5.6).
-11. **Refs, `document` and `window`.** On `elements` instances a ref holds the stand-ins' record of its node (focus
-    15 corpus plugins, `scrollIntoView` 8, `scrollTo` 5, `getBoundingClientRect` 4):
+   `Marquee`, `Tabs`, `SidebarNavigation`, `ScrollPanelGroup`, `DialogBody`, `DialogBodyText`, `DialogHeader`,
+   `DialogSubHeader`, `DialogFooter`, `DialogControlsSection` and `DialogControlsSectionHeader`; `Menu`, `MenuGroup`
+   and `MenuItem` through Steam's context menu (a modal whose tree is one `Menu`, §5.6); `ModalRoot`,
+   `ModalPosition`, `SimpleModal` and `ConfirmModal` through Steam's own modal manager. Each is found by a lookup of
+   the pack's `elements` point (§7.3). Decky's own components (`PanelSection`, `PanelSectionRow`, `ButtonItem` and
+   the stand-ins' others) are host-written equivalents, built from Steam's components and class names to their
+   public props, never from Decky's code (RULES.md rule 9). Props: per component, those of
+   `crates/bathys-proto/element-components.json`, a reviewed allowlist (RULES.md rule 16) started from the public
+   typings at compat-ci's pinned `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds
+   only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
+   `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
+   `className` follow rules 7 and 8. A component whose lookup does not resolve on a build draws as a `div` with its
+   children, and health names it (§7.3).
+10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
+    the content inside a modal's `ModalRoot` or a menu, the layer below) is a host element with
+    `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
+    `data-bs-plugin="<plugin id>"`. A `position: fixed` element is placed in its mount, and nothing the plugin draws
+    paints outside it (a shadow at the mount's edge is clipped too). Every element-tree modal, menu and layer has a
+    host bar outside its mount with the plugin's icon and name, which the plugin can neither cover nor style. Full
+    screen goes through the host: `showPopover()` or `requestFullscreen()` on a ref (`ui.ref`, §5.3) shows that
+    node's subtree in a host layer covering the window it is in, a mount of its own on a host-set opaque background,
+    shown with the Popover API in that window's top layer (the host never calls `Element.requestFullscreen`, §6.4).
+    It needs a user activation of the plugin within 2 s, which it consumes; a plugin has one layer. The layer takes
+    focus and makes the rest of its window inert. B always closes it and is the host's (so do `hidePopover`,
+    `exitFullscreen` and the node leaving the tree); it also closes before a host dialog or a Steam modal opens in
+    its window and when Steam's Quick Access or Steam menu opens, so none is ever under it. `layout`'s `layer`
+    (§5.2) tells the plugin, and the renderer fires `toggle` and `fullscreenchange` on the node.
+    `addGlobalComponent` (drawing over all of Steam; 10 corpus plugins) is a later step with its own consent line.
+    `createPortal` throws `ENOTSUP` and the porting report lists it (one corpus plugin; EnhancedGV's, for its
+    game-page node, are replaced by the game-page point, §5.6).
+11. **Refs, `document` and `window`.** On `elements` instances a ref holds the renderer's record of its node; a ref
+    on a component holds the record of the component's node, whose `element` is that record too (focus 15 corpus
+    plugins, `scrollIntoView` 8, `scrollTo` 5, `getBoundingClientRect` 4):
     - Records read their tag, attributes, `classList`, `dataset`, `style`, `textContent`, parent and children from
       the tree, and `querySelector`, `querySelectorAll`, `closest`, `matches` and `contains` search it (type, class,
-      id and attribute selectors with descendant and child combinators).
+      id and attribute selectors with descendant and child combinators). As §5.6's refs do today, a record is
+      `isConnected` while its tree is mounted, has its parent record as `offsetParent` while its last box is not
+      empty, the renderer's `document` as `ownerDocument` (no element focused, the plugin's `window` as
+      `defaultView`) and, as a `video`, `readyState` 4 and `networkState` 1.
     - Records change as DOM elements do (attributes, `className`, `classList`, `style`, `textContent`, and children
       appended, inserted or removed, made with `document.createElement`); a change goes out with the next tree as a
       commit's does, and React's next commit of that element wins, as in a browser (21 corpus plugins style
@@ -2384,63 +2418,88 @@ richText. Native plugins, and every surface in Home, the overlay and the web UI,
       props do.
     - `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`, `showPopover`, `hidePopover`,
       `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3).
-    - Layout reads (`getBoundingClientRect`, `offset…`, `client…`, `scroll…`) are synchronous and return the node's
-      box from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` on mount and whenever its
-      box changes, at most once a frame; so a read is about a frame old, and an empty box before the first.
-      `window.innerWidth`, `innerHeight` and the `resize` event follow `layout`'s `view` (1,280 × 800 before the
-      first).
+    - Layout reads (`getBoundingClientRect`, `offset…`, `client…`, `scroll…`) are synchronous and return the box
+      from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` and its element children (as
+      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), on mount and whenever a box changes, at most once a
+      frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
+      and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first).
     - `document.head` and `document.body` take `style` elements (plugin CSS, §6.9); appending anything else to them
       throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `getElementById` and
       `querySelector(All)` work over the plugin's element trees.
-    - Anything else throws `ENOTSUP` (`getComputedStyle`, `execCommand`, a canvas's `getContext`, …), and the
-      porting report counts it. On §6 instances refs stay as §5.6 says.
+    - Anything else throws `ENOTSUP` (`click()`, `innerHTML`, `getComputedStyle`, `execCommand`, a canvas's
+      `getContext`, …), and the porting report counts it. On §6 instances refs stay as §5.6 says.
 12. **Focus and gamepad.** Steam's components join Steam's focus tree, as the points' re-provided contexts already
     allow (§7.3); a plain element is reached only inside a `Focusable` or one of Steam's components, as on Decky.
     Gamepad and focus callbacks are handler ids with rule 6's cut-down payloads. B, Menu, Guide, Quick Access and the
-    D-pad directions stay the host's (§6.6): the props for them are dropped, and a `ModalRoot`'s or `ConfirmModal`'s
-    `onEscKeypress` or `onCancel` runs when the host closes it (§5.6). What the user types in an `input`, `textarea`
-    or `TextField` stays while it has focus, as in a text setting (§6.2).
-13. **Guarantees.** hostd's element and CSS checks and shim-l3's mounts get an adversarial review (RULES.md rule 16).
+    D-pad directions stay the host's (§6.6), so the props for them are dropped, with two mappings for the host
+    layer: while it is open, left and right on a focused `Focusable` in it go to that `Focusable`'s
+    `onGamepadDirection`, and up and down are consumed, as a host-owned fullscreen gallery's are (§6.6); and when the
+    host closes it, the `onCancelButton` of the focused `Focusable` in it, or of the nearest one around that, runs,
+    as a `ModalRoot`'s or `ConfirmModal`'s `onEscKeypress` or `onCancel` runs when the host closes the modal (§5.6).
+    What the user types in an `input`, `textarea` or `TextField` stays while it has focus, as in a text setting
+    (§6.2).
+13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
+    adversarial review (RULES.md rule 16).
     - No plugin script runs in Steam: shim-l3 makes elements through React from checked props, with no HTML or
       script sink, no `on*` string and no URL that runs code.
     - Nothing from a tree or plugin CSS reaches the network but §6.4's media (re-encoded, or `@steam-media` direct in
       Steam) and links through `ui.openUrl`.
-    - A plugin paints only inside its mounts: its panels, sections and pages, its modals and menus, which Steam's own
-      managers show, and a host layer the user opened, which B closes.
-    - Its CSS styles only its mounts (§6.9), and it never sees Steam's class names, ids or elements.
-    - Consent is unchanged: drawing this way needs no permission the plugin does not already hold.
+    - A plugin paints only inside its mounts: its panels, sections, pages and slots, its modals and menus, which
+      Steam's own managers show under a host bar naming it, and a host layer the user opened, which names it too
+      and which B closes.
+    - Its CSS styles and matches only elements inside its mounts (§6.9), and it never sees Steam's class names, ids
+      or elements.
+    - Only the user's presses count as its user activations, never its own loads, animations or videos.
+    - Consent is unchanged: drawing this way needs no permission the plugin does not already hold, whether it is a
+      Decky fork or an SDK plugin.
+14. **Not covered yet.** Named, so the porting report and the corpus measurement count them:
+    - `definePlugin`'s `titleView` and JSX `title` (45 corpus plugins): the Bathysphere tab's header stays the
+      host's plugin name (§7.3), so they are not drawn;
+    - `click()` on refs (6, mostly a `TextField`'s `.element.click()` to raise the keyboard), `innerHTML` assignment
+      (7) and `findSP().document` (2) throw `ENOTSUP`;
+    - `ReorderableList` (6) and `ColorPickerModal` (3) draw only their children;
+    - a toast's JSX icon or logo (about 15) is dropped, since `toasts.show` has none;
+    - a plugin's own MediaSource player (EnhancedGV's DASH trailers) has no element-tree form: such a `video` shows
+      its poster;
+    - `addGlobalComponent`, `createPortal`, canvas drawing, audio and iframes (above).
 
 ### 6.9 Plugin CSS (Phase D)
 
-A Decky fork's CSS styles its own elements in Steam (47 corpus plugins have some: `<style>` elements in 44, CSS put
-into the document in 8, imported CSS files in 6; `@keyframes` in 28, `!important` in 30, pseudo-classes in 20).
+A plugin with the element look styles its own elements in Steam with CSS (47 corpus plugins have some: `<style>`
+elements in 44, CSS put into the document in 8, imported CSS files in 6; `@keyframes` in 28, `!important` in 30,
+pseudo-classes in 20).
 
-1. **Sources.** `style` elements in its element trees; `style` elements it appends to the stand-ins'
+1. **Sources.** `style` elements in its element trees; `style` elements it appends to the renderer's
    `document.head` or `document.body` (`document.createElement("style")`); and CSS files its frontend imports, which
-   `bathys-plugin build --decky` bundles with their local `@import`s and adds to `document.head` when their module
-   runs (§5.6). The stand-ins send the `document` ones, the plugin's whole set, with `ui.styles` (§5.3) whenever they
+   `bathys-plugin build` bundles with their local `@import`s and adds to `document.head` when their module runs
+   (§5.6). The renderer sends the `document` ones, the plugin's whole set, with `ui.styles` (§5.3) whenever they
    change; `style` elements travel in their trees.
-2. **Checks.** hostd parses every stylesheet with a CSS parser (in Rust: the `cssparser` crate, Servo's as
-   html5ever is, or one as strict) and serialises again only what it understood: style rules (nested ones too),
-   `@keyframes`, `@media`, `@supports` and `@layer`. It drops every other at-rule (`@import`, `@font-face`,
-   `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), every rule whose selector names `:root`,
-   `html`, `body` or `:host`, and every declaration with a `url()` that §6.8 rule 7 does not rewrite. `@keyframes`
-   and `@layer` names take the plugin's prefix (§6.8 rule 4), as do `animation` and `animation-name` in its CSS and
-   inline styles and `#id` selectors, so they never meet Steam's; class tokens are mapped as §6.8 rule 8 says.
-   `!important` stays.
-3. **Scope.** hostd wraps each stylesheet in `@scope ([data-bs-plugin="<plugin id>"])`, the inner element of each of
-   the plugin's mounts (§6.8 rule 10). Its rules then style only elements inside those mounts, Steam's components
-   drawn there included, so selectors on Steam's classes under the plugin's own class (16 corpus plugins) work.
-   Rules meant for Steam's UI outside them (8 plugins' global selectors on Steam's classes, CSS Loader's themes)
-   never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2).
+2. **Checks.** hostd parses every stylesheet with a strict CSS parser and serialises again only what it understood:
+   style rules, `@keyframes`, `@media`, `@supports` and `@layer`. It drops every other at-rule (`@import`,
+   `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), the `::picker()` pseudo-element,
+   and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, `-webkit-text-security`,
+   `view-transition-name`, `appearance: base-select`). `@keyframes` and `@layer` names take the plugin's prefix
+   (§6.8 rule 4), as do `animation` and `animation-name` in its CSS and inline styles and `#id` selectors, so they
+   never meet Steam's; class tokens are mapped as §6.8 rule 8 says. `!important` stays.
+3. **Scope.** hostd flattens nested style rules (`&` becomes `:is()` of its parent's selector), then writes every
+   complex selector, at the top level or inside `:is()`, `:where()`, `:not()` or the `of` of `:nth-child()` and
+   `:nth-last-child()`, to begin with `:scope` and a descendant combinator. It drops a selector that names `:scope`
+   or `&` anywhere else, has more than 32 compound selectors, or nests functional pseudo-classes more than 4 deep. A
+   relative selector in `:has()` is then anchored inside the mount. hostd wraps each stylesheet in
+   `@scope ([data-bs-plugin="<plugin id>"])`, the inner element of each of the plugin's mounts (§6.8 rule 10), and
+   puts its prefixed `@keyframes` outside that wrapper. Its rules then style and match only elements inside those
+   mounts, Steam's components drawn there included, so selectors on Steam's classes under the plugin's own class
+   (16 corpus plugins) work, while nothing outside the mounts, Steam's DOM included, can decide whether a rule
+   applies. Rules meant for Steam's UI outside them (8 plugins' global selectors on Steam's classes, CSS Loader's
+   themes) never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2).
 4. **Limits.** A stylesheet ≤ 256 KiB; a plugin's CSS (its `ui.styles` set and the `style` elements of its delivered
-   trees) ≤ 512 KiB and ≤ 10,000 rules after the checks. `ui.styles` over them fails with `EQUOTA`; a tree that would
-   go over draws the error card.
-5. **Applying.** hostd pushes the checked set to shim-l3 with `styles {plugin, sheets}` (§7.1) when it changes and
-   after each `l3.mounts`. shim-l3 puts it, as the text of `style` elements of its own, into each document that holds
-   one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there, and a tree's checked
-   `style` element where that element is. Each host-media `url()` gets its `blob:` URL (`media.get`) before the
-   stylesheet applies.
+   trees) ≤ 512 KiB and ≤ 10,000 rules after the checks. `ui.styles` over them fails with `EQUOTA`, more than 2 a
+   second with `ERATE`; a tree that would go over draws the error card.
+5. **Applying.** hostd pushes the checked set to shim-l3 with `styles {plugin, sheets}` (§7.1, up to 4 MiB) when it
+   changes and after each `l3.mounts`. shim-l3 puts it, as the text of `style` elements of its own, into each
+   document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
+   and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
+   (`media.get`) before the stylesheet applies.
 
 ## 7. L2 contract (the shim's only view of Steam)
 
@@ -2491,7 +2550,7 @@ decided separately (§7.2).
   `Runtime.bindingCalled` from that context until the next injection.
 - Host → shim: `Runtime.callFunctionOn {objectId, functionDeclaration: "function(m){this.receive(m)}",
   arguments: [{value: "<json>"}]}` carrying a response `{id, ok, v|e}` or a push `{ev, p}`; ≤ 1 MiB, except
-  `surface.tree` and `modal.open` pushes ≤ 4 MiB and `media.get` responses ≤ 8 MiB.
+  `surface.tree`, `modal.open` and (Phase D) `styles` pushes ≤ 4 MiB and `media.get` responses ≤ 8 MiB.
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
@@ -2662,8 +2721,8 @@ decided separately (§7.2).
   (Phase D) routes. Each
   point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test passes; a
   failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this Steam build".
-  Theme tokens are not an L3 point in v1.1 (§3.2), and they colour only §6 trees. A Decky fork's own CSS styles only
-  its element trees' mounts (§6.9), and no plugin is handed Steam's class names.
+  Theme tokens are not an L3 point in v1.1 (§3.2), and they colour only §6 trees. A plugin's own CSS styles only its
+  element trees' mounts (§6.9), and no plugin is handed Steam's class names.
 - Anchor packs: shim-l3 finds Steam's UI code through JSON documents of schema `bathysphere.l3-anchors/1`
   (`packages/shim-l3/anchors/README.md` and `schema.json`); shim-l3 and compat-ci enforce the same rules, every
   pattern matching the whole string, in ASCII. A release ships one pack per bundler era in
@@ -2770,15 +2829,18 @@ decided separately (§7.2).
   dialogs, modals and tabs come from `pluginName` and `media.get`.
 - Element trees (Phase D, §6.8, §6.9): shim-l3 draws them in the same slots, tab and pages, each mount as §6.8 rule
   10 says, a modal through Steam's modal manager (`renderer.showModal`) and a `Menu` through Steam's context menu,
-  each content a mount of its own. The optional pack point `elements` holds the lookups they need: `component.<Name>`
-  for each of §6.8 rule 9's Steam components (the `renderer.*` ones serve where they match) and `classes.<map>` for
-  each class map of rule 8, a `cssClass` `classMap` lookup without `key`, which yields the whole map. Unlike other
-  points', a lookup of it that does not resolve pauses nothing: that component draws as a `div` with its children,
-  that map's tokens stay as written, and `l3.health {point: "elements", ok: true, reason}` names them. Its self-test
-  runs at start in a hidden test mount: a scoped rule applies inside it and not beside it, a `position: fixed`
-  child's box stays inside it, and the Popover API is there. A pack without the point, or a failed self-test, pauses
-  it: hostd then sends `render` without `format` to shim-l3, shim-l3 closes its element-tree instances and opens them
-  again, and Decky forks are drawn from §6 trees in Steam as before.
+  each content and each slot a mount of its own, and every modal, menu and layer under a host bar naming the plugin.
+  The optional pack point `elements` holds the lookups they need: `component.<Name>` for each of §6.8 rule 9's Steam
+  components (the `renderer.*` ones serve where they match) and `classes.<map>` for each class map of rule 8, a
+  `cssClass` `classMap` lookup without `key`, which yields the whole map. Unlike other points', a lookup of it that
+  does not resolve pauses nothing: that component draws as a `div` with its children, that map's tokens stay as
+  written, and `l3.health {point: "elements", ok: true, reason}` names them. That needs, with their code, `key`
+  optional on `classMap` lookups in `packages/shim-l3/anchors/schema.json` and compat-ci's checks, and the anchors
+  README's rule that an unresolved lookup pauses its point to except `elements`. Its self-test runs at start in a
+  hidden test mount: a scoped rule applies inside it and not beside it, a `position: fixed` child's box stays inside
+  it, and the Popover API and `inert` are there. A pack without the point, or a failed self-test, pauses it: hostd
+  then sends `render` without `format` to the plugins for shim-l3's instances, shim-l3 closes its element-tree
+  instances and opens them again, and those plugins are drawn from §6 trees in Steam.
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -3407,7 +3469,11 @@ and its test fails when a value is over the limit. A Phase D device kit runs the
 
 Panel open and cold start hold for every sample. In CI, panel open ends when hostd sends the first tree; on the
 device kit, when the renderer has drawn it. Budgets for `steam.call` and the L3 points are measured first, then set with the owner.
-Panel open and re-render also hold for element trees (§6.8), on the same panels with `format: "elements"`.
+Panel open and re-render also hold for element trees (§6.8), on the same panels with `format: "elements"`. The
+device kit also measures, for element trees, the largest tree EnhancedGV's game-page section pushes (a game with a
+full gallery, news, reviews and patch notes) and the first tree of every panel above, shim-l3's time from a tree's
+arrival to its paint, and whether 4 trees/s to shim-l3 lags focus highlights a plugin keeps in React state; §6.8's
+tree limits and that budget are then set with the owner.
 
 Compatibility (RULES.md rule 12): `tools/decky-compat` takes every plugin of Decky's plugin database at a pinned
 commit, makes a fork of it that adds only the generated manifest (§9.3), runs it in the sandbox and smoke-tests
@@ -3917,10 +3983,11 @@ languages and `requestAnimationFrame`, a ref's element reads as shown, empty and
 `dangerouslySetInnerHTML` is `richText`, and an enabled button around an image is a `card` (§5.6); and `build`
 copies a backend's `package.json` (§5.6).
 Specified from the first device test, where the owner chose that Decky forks look as they do on Decky (identical,
-with CSS), and not served yet: element trees and plugin CSS for a fork's surfaces in Steam (§6.8, §6.9), `render`'s
-`format` and the `layout` invoke (§5.2), `ui.styles` and `ui.ref` (§5.3), the shim's `ui.layout`, `styles` and
-`ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class tokens, `document`, `showContextMenu` and
-imported CSS (§5.6), all part of host API 1.2.0.
+with CSS) and that new plugins may choose that look too, and not served yet: manifest `look` (§3.2), element trees
+and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` invoke (§5.2), `ui.styles` and `ui.ref`
+(§5.3), the shim's `ui.layout`, `styles` and `ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class
+tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0;
+RULES.md rule 2 names them.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
