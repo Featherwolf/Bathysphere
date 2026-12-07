@@ -146,7 +146,7 @@ for (const [w, h] of [
           const slot = el.getBoundingClientRect();
           const overlap = !(slot.right <= play.left || slot.left >= play.right || slot.bottom <= play.top || slot.top >= play.bottom);
           const cx = (play.left + play.right) / 2, cy = (play.top + play.bottom) / 2;
-          const inView = cy > 0 && cy < innerHeight;
+          const inView = cy > document.querySelector(".fake-header").getBoundingClientRect().bottom && cy < innerHeight; // not under Steam's top bar
           const e = inView ? document.elementFromPoint(cx, cy) : null;
           return { hit: e ? (e.closest("[data-bathysphere-l3-gamepage]") ? "slot" : e.closest('[data-label="play"]') ? "play" : e.className) : "offscreen", overlap, inView, selfTest: window.__probe.slotHitTest(el) };
         })()`);

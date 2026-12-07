@@ -2173,7 +2173,9 @@ A renderer that cannot draw a node draws its fallback (video becomes its poster,
 images, richText clips become posters, any other node a host line "Not available here") and never drops
 focusable content. shim-l3 also replaces `textField {secret: true}`, `setting` nodes with `homeOnly` and bare
 `setting` nodes with host lines (§6.2, §7.3). One logical px (§6.2) is (renderer width / 1,280) CSS px, so 1 at
-1,280 px and 1.5 at 1,920 px.
+1,280 px and 1.5 at 1,920 px. Inside Steam it is a twentieth of Steam's own text size where shim-l3 draws (0.8 CSS px
+for Steam's 16 px), so body text matches Steam's: Steam keeps its text in fixed CSS px and zooms its whole page for the
+screen (2.56 on a 4K TV).
 
 ### 6.6 Navigation and buttons
 
@@ -2480,7 +2482,9 @@ decided separately (§7.2).
   top-level route switch (`route.switch`, a live component lookup: it draws the first matching route's page in a
   container element, and nothing for a path it does not know): Steam navigates as it does to its own pages. While
   the location is that path, shim-l3 draws the page from timers and the history listener, never inside Steam's
-  render: a host-owned element in the switch's container, with its own React root (`core.reactDomClient`) and
+  render: a host-owned element in the switch's container, between Steam's top bar and its footer as Steam's own
+  pages are (the heights Steam sets as `--basicui-header-height` and `--gamepadui-current-footer-height`; else the
+  whole container), with its own React root (`core.reactDomClient`) and
   every context above the container re-provided, so its Focusables join Steam's focus tree there; no router or
   render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
   and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin
