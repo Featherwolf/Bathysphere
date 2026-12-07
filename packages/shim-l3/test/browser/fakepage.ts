@@ -30,7 +30,7 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .qam-tabs { display: flex; flex-direction: column; gap: 4px; }
 .fake-header, .fake-footer { position: fixed; left: 0; width: 860px; height: 48px; z-index: 20; background: rgba(14,20,27,.9); }
 .fake-header { top: 0; }
-.fake-footer { top: 752px; }
+.fake-footer { bottom: 0; }
 .cover { position: fixed; inset: 0; background: rgba(255,0,0,0.05); z-index: 99; }
 .menu-layer { position: fixed; left: 200px; top: 200px; background: #3d4450; padding: 8px; z-index: 50; }
 .fake-modal-layer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 80; display: flex; align-items: center; justify-content: center; }

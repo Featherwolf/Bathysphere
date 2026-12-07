@@ -229,7 +229,7 @@ export class RoutePoint {
     if (!this.host) {
       const host = doc.createElement("div");
       host.setAttribute(ROUTE_ATTR, "");
-      // Below Steam's top bar and above its footer, as Steam's own pages are: Steam sets both
+      // Below Steam's top bar and above its footer, as Steam's web views are: Steam sets both
       // heights on its root as these variables.
       const inset = "var(--basicui-header-height, 0px) 0 var(--gamepadui-current-footer-height, 0px)";
       Object.assign(host.style, { position: "absolute", inset, display: "flex", flexDirection: "column", overflow: "hidden" });
