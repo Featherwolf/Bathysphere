@@ -4,7 +4,8 @@
  * (--bs-*); a host overrides tokens on .bs-root (or through the theme option) and never
  * styles nodes directly. Sizes are in logical pixels (--bs-lpx): 1 CSS px at 1280 px of
  * container width (Steam Deck, 1280x800, 7"), 1.5 CSS px at 1920 px (OXP3, 1920x1200,
- * 8.4"), so text stays the same physical size on both handhelds; never below 1 CSS px.
+ * 8.4"), so text stays the same physical size on both handhelds; never below 1 CSS px. Inside
+ * Steam, shim-l3 sets it from Steam's own text size instead (Steam zooms its page for the screen).
  * The stylesheet needs no inline styles (the web UI's CSP is `style-src 'self'`): it is
  * served as renderer.css or adopted as a constructed stylesheet.
  */

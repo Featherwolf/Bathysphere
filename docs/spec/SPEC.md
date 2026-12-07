@@ -2210,7 +2210,9 @@ A renderer that cannot draw a node draws its fallback (video becomes its poster,
 images, richText clips become posters, any other node a host line "Not available here") and never drops
 focusable content. shim-l3 also replaces `textField {secret: true}`, `setting` nodes with `homeOnly` and bare
 `setting` nodes with host lines (§6.2, §7.3). One logical px (§6.2) is (renderer width / 1,280) CSS px, so 1 at
-1,280 px and 1.5 at 1,920 px.
+1,280 px and 1.5 at 1,920 px. Inside Steam it is a twentieth of Steam's own text size in its main window (0.8 CSS px
+for Steam's 16 px), so body text matches Steam's: Steam keeps its text in fixed CSS px and zooms its whole page for the
+screen (2.56 on a 4K TV).
 
 ### 6.6 Navigation and buttons
 
@@ -2708,7 +2710,7 @@ decided separately (§7.2).
   values and `vgp_*` names match the contract), exactly one anchor within 3 s on a `/library/app/<id>` route,
   appid match, nav-node capture (the captured node is an ancestor of the slot and, after mount, has a child
   inside the slot), `elementFromPoint` at the centre of the slot's visible part (its box clipped by the window
-  and by the ancestors that clip it, such as the page's scroll container) hits the slot and does not cover
+  less Steam's top bar and footer, and by the ancestors that clip it, such as the page's scroll container) hits the slot and does not cover
   Play, by 3 s after the slot was (re)mounted (Steam fades a page in under the one it leaves; a failure names
   the element hit); more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
   plugin's sub-slot.
@@ -2718,7 +2720,9 @@ decided separately (§7.2).
   top-level route switch (`route.switch`, a live component lookup: it draws the first matching route's page in a
   container element, and nothing for a path it does not know): Steam navigates as it does to its own pages. While
   the location is that path, shim-l3 draws the page from timers and the history listener, never inside Steam's
-  render: a host-owned element in the switch's container, with its own React root (`core.reactDomClient`) and
+  render: a host-owned element in the switch's container, between Steam's top bar and its footer as Steam's web
+  views and dialogs are (the heights Steam sets as `--basicui-header-height` and `--gamepadui-current-footer-height`; else the
+  whole container), with its own React root (`core.reactDomClient`) and
   every context above the container re-provided, so its Focusables join Steam's focus tree there; no router or
   render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
   and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin

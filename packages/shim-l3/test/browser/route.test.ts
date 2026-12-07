@@ -62,6 +62,16 @@ test("route page: route.open opens the page in Steam's switch under the host bar
   await host.until(() => host.value<boolean>(`document.querySelector("[data-bathysphere-l3-route]").textContent.includes("Section board")`), "the tree");
   const bar = await host.value<string>(`document.querySelector("[data-bathysphere-l3-route] .bathysphere-l3-route-bar").textContent`);
   assert.equal(bar, "NotesBathysphere plugin");
+  // the page lies between Steam's top bar and its footer, and the bar is not under the top bar
+  // and its body text is Steam's own size (the page's 16 px), not grown with its width
+  const box = await host.value<{ top: number; bottom: number; hit: boolean; font: string }>(`(() => {
+    const r = document.querySelector("[data-bathysphere-l3-route]").getBoundingClientRect();
+    const b = document.querySelector(".bathysphere-l3-route-bar");
+    const q = b.getBoundingClientRect();
+    const font = getComputedStyle(document.querySelector("[data-bathysphere-l3-route] .bs-root")).fontSize;
+    return { top: r.top, bottom: r.bottom, hit: b.contains(document.elementFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2)), font };
+  })()`);
+  assert.deepEqual(box, { top: 48, bottom: 752, hit: true, font: "16px" });
   // focus moved into the page; Steam-style nav reaches the plugin's stops
   await host.until(() => host.value<boolean>(`!!document.activeElement?.closest("[data-bathysphere-l3-route]")`), "focus in the page");
   assert.equal(await host.fake("slotStop()"), "k:b1");
