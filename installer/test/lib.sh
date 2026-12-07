@@ -337,7 +337,7 @@ t_check_helper() {
 	t_hc='# Bathysphere root helper: written by install-helper.sh, removed by uninstall-helper.sh.'
 	printf '%s\n' "$t_hc" '[Unit]' 'Description=Bathysphere root helper' '' '[Service]' \
 		'ExecStart=/var/lib/bathysphere-helper/bathys-helper' \
-		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_SYS_PTRACE' 'NoNewPrivileges=yes' \
+		'CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE' 'NoNewPrivileges=yes' \
 		'ProtectSystem=strict' 'ReadWritePaths=/var/lib/bathysphere-helper' 'RuntimeDirectory=bathysphere-helper' \
 		'RuntimeDirectoryMode=0700' 'ProtectHome=yes' 'PrivateTmp=yes' \
 		'PrivateDevices=yes' 'PrivateNetwork=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' \
