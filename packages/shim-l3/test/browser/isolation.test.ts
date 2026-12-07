@@ -135,7 +135,7 @@ for (const [w, h] of [
       // The tree's last stop: the slot holds the tall tree, not the placeholder.
       await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage] [data-bs-stop='k:s1']")`), "the tree");
       await page.waitForTimeout(300);
-      for (const scroll of [0, 120, 400]) {
+      for (const scroll of [0, 60, 120, 400]) {
         // selfTest: shim-l3's own hit test on the slot as it is now. shim-l3 runs it until it first
         // passes, at whatever scroll position, and a failure pauses the point. Part of the slot is
         // on screen at every position here, so it must pass at each ("later" fails too).
@@ -146,7 +146,7 @@ for (const [w, h] of [
           const slot = el.getBoundingClientRect();
           const overlap = !(slot.right <= play.left || slot.left >= play.right || slot.bottom <= play.top || slot.top >= play.bottom);
           const cx = (play.left + play.right) / 2, cy = (play.top + play.bottom) / 2;
-          const inView = cy > 0 && cy < innerHeight;
+          const inView = cy > 48 && cy < innerHeight - 48; // not under Steam's top bar or footer
           const e = inView ? document.elementFromPoint(cx, cy) : null;
           return { hit: e ? (e.closest("[data-bathysphere-l3-gamepage]") ? "slot" : e.closest('[data-label="play"]') ? "play" : e.className) : "offscreen", overlap, inView, selfTest: window.__probe.slotHitTest(el) };
         })()`);
@@ -155,6 +155,16 @@ for (const [w, h] of [
         if (r.inView) assert.equal(r.hit, "play", `scroll ${scroll}: elementFromPoint at Play's centre hits ${r.hit}`);
         assert.equal(r.selfTest, null, `scroll ${scroll}: the slot's own hit test says ${r.selfTest}`);
       }
+      // A slot seen only under Steam's top bar or behind its footer is not judged yet.
+      const hidden = await host.value<(string | null)[]>(`[10, innerHeight - 40].map((top) => {
+        const el = document.createElement("div");
+        el.style.cssText = "position: fixed; left: 100px; width: 300px; height: 30px; top: " + top + "px";
+        document.querySelector(".fake-steam").append(el);
+        const r = window.__probe.slotHitTest(el);
+        el.remove();
+        return r;
+      })`);
+      assert.deepEqual(hidden, ["later", "later"]);
       assert.equal(host.lastHealth("gamePage")?.["ok"], true);
       await host.value("(() => { const sc = document.querySelector('.page-scroll'); if (sc) sc.scrollTop = 0; })()");
       await page.screenshot({ path: join(SHOTS, `isolation-gamepage-${w}x${h}.png`) });
