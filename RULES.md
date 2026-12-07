@@ -9,8 +9,9 @@ needs disagree with them, these win. They change only by an edit to this file.
    work is a declared action of a reviewed type (§12) that a small privileged helper runs after an
    administrator approves it in Home, which describes it in plain words; hardware goes through a
    Hw1 provider (§11).
-2. Plugins describe UI as declarative trees (§6) and the host draws them. No plugin code, React or
-   DOM goes into Steam's UI.
+2. Plugins describe UI as data the host checks and draws: §6 trees, and for plugins that choose
+   them, inside Steam, element trees and plugin CSS (§6.8, §6.9) kept to the plugin's own area. No
+   plugin code or React runs in Steam's UI.
 3. Each feature uses the most stable layer that can deliver it: L0, then L1, L2, L3 (§0). In-Steam
    code uses only the seams in §7; anything else is an L3 point, quarantined and health-gated.
 4. A plugin can do only what its manifest declares and the user consented to; widening a
