@@ -1571,8 +1571,9 @@ Per method:
   for `scrollIntoView`, `{left?, top?, behavior?}` for `scrollTo` and `scrollBy`. `showPopover` and
   `requestFullscreen` need a user activation of the plugin within 2 s, which they consume; `focus`, `scrollIntoView`
   and `play` of a `video` without `muted` need one, which they do not consume (else `EPERM`; checked as
-  `ui.navigate`'s), except a `focus` while Steam's focus is already inside the instance's mount (shim-l3 checks it
-  and drops the action otherwise). At most 20 per second per instance (`ERATE`). hostd pushes it as `ref` to the
+  `ui.navigate`'s), except one `focus` per move of Steam's focus that the user made, while that focus is inside
+  the instance's mount (shim-l3 checks both and drops the action otherwise), so a plugin can hand focus on but
+  not hold it. At most 20 per second per instance (`ERATE`). hostd pushes it as `ref` to the
   shim-l3 connection that shows the instance.
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
   (§3.2 rules, no IP literals); any other scheme → `EINVAL`. Every call needs a fresh user activation within
@@ -2296,7 +2297,7 @@ they leave out.
      only as that component's child; `slot` is the prop's path in its typed shape, `/`-separated (`pages/2/content`).
      shim-l3 draws every slot in a mount of its own (rule 10), wherever Steam puts it (a `Dropdown` option's label
      in Steam's menu).
-3. **Limits and checks.** At most 10,000 nodes (slots count, a `use` counts the nodes it shows, a `doc`'s do not)
+3. **Limits and checks.** At most 10,000 nodes (slots count, a `use` counts the nodes it shows, those of nested `use`s included, a `doc`'s do not)
    and 100 with `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
    a tree line within §5.2's 128; strings ≤ 4 KiB, except data URLs that follow `image.src` (≤ 256 KiB, in an
    attribute or a style value), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at
@@ -2324,7 +2325,8 @@ they leave out.
      does. Every other URL attribute (`srcset`, `action`, `formaction`, `srcdoc`, `background`, `ping`, …) is dropped.
    - An `input` of type `file` or `image` is dropped; hostd delivers one of type `password`, like a `TextField` with
      `bIsPassword`, without its value, and shim-l3 draws the host line "Enter this in Bathysphere Home" in its place
-     (§7.3). No other field can pass for one (`-webkit-text-security` is dropped, rule 7). An `audio` plays nothing
+     (§7.3). `-webkit-text-security` is dropped (rule 7); a field drawn to look like a password field is caught
+     only by the host bars and catalogue review (rule 13). An `audio` plays nothing
      and a `canvas` stays blank.
    - A `video` sounds only after a user activation: hostd delivers it `muted` until a tree without `muted` comes
      within 2 s of a user activation of the plugin (§5.3), and `play` follows `ui.ref`'s rule.
@@ -2349,8 +2351,8 @@ they leave out.
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
-   React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security` and
-   `view-transition-name`, and no `appearance: base-select`. Each value is at most 4 KiB (256 KiB with a `data:`
+   React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
+   `view-transition-name` and `will-change`, no `appearance: base-select`, and no `attr()` with a type. Each value is at most 4 KiB (256 KiB with a `data:`
    image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
    set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
    rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
@@ -2386,7 +2388,7 @@ they leave out.
    `className` follow rules 7 and 8. A component whose lookup does not resolve on a build draws as a `div` with its
    children, and health names it (§7.3).
 10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
-    the content inside a modal's `ModalRoot` or a menu, the layer below) is a host element with
+    the content of every modal component or menu, the layer below) is a host element with
     `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
     `data-bs-plugin="<plugin id>"`. A `position: fixed` element is placed in its mount, and nothing the plugin draws
     paints outside it (a shadow at the mount's edge is clipped too). Every element-tree modal, menu and layer has a
@@ -2420,8 +2422,8 @@ they leave out.
       `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3).
     - Layout reads (`getBoundingClientRect`, `offset…`, `client…`, `scroll…`) are synchronous and return the box
       from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` and its element children (as
-      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), on mount and whenever a box changes, at most once a
-      frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
+      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), at most 2,000 nodes in tree order, on mount and
+      whenever a box changes, at most once a frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
       and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first).
     - `document.head` and `document.body` take `style` elements (plugin CSS, §6.9); appending anything else to them
       throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `getElementById` and
@@ -2439,7 +2441,10 @@ they leave out.
     What the user types in an `input`, `textarea` or `TextField` stays while it has focus, as in a text setting
     (§6.2).
 13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
-    adversarial review (RULES.md rule 16).
+    adversarial review (RULES.md rule 16). Since an element-look plugin can look like Steam where no host bar is
+    drawn (a game-page section), catalogue review checks it for imitations of Steam's or Bathysphere's own UI.
+    A ref'd image's box tells the plugin the size of an image from its `media.images` hosts: accepted, as those
+    hosts already receive what its image URLs carry.
     - No plugin script runs in Steam: shim-l3 makes elements through React from checked props, with no HTML or
       script sink, no `on*` string and no URL that runs code.
     - Nothing from a tree or plugin CSS reaches the network but §6.4's media (re-encoded, or `@steam-media` direct in
@@ -2478,12 +2483,13 @@ pseudo-classes in 20).
    style rules, `@keyframes`, `@media`, `@supports` and `@layer`. It drops every other at-rule (`@import`,
    `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), the `::picker()` pseudo-element,
    and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, `-webkit-text-security`,
-   `view-transition-name`, `appearance: base-select`). `@keyframes` and `@layer` names take the plugin's prefix
+   `view-transition-name`, `will-change`, `appearance: base-select`, a typed `attr()`). `@keyframes` and `@layer` names take the plugin's prefix
    (§6.8 rule 4), as do `animation` and `animation-name` in its CSS and inline styles and `#id` selectors, so they
    never meet Steam's; class tokens are mapped as §6.8 rule 8 says. `!important` stays.
-3. **Scope.** hostd flattens nested style rules (`&` becomes `:is()` of its parent's selector), then writes every
+3. **Scope.** hostd counts compound selectors as written (a nested rule's together with its parents'), then
+   flattens nested style rules (`&` becomes `:is()` of its parent's selector) and writes every
    complex selector, at the top level or inside `:is()`, `:where()`, `:not()` or the `of` of `:nth-child()` and
-   `:nth-last-child()`, to begin with `:scope` and a descendant combinator. It drops a selector that names `:scope`
+   `:nth-last-child()`, including those inside `:has()`, to begin with `:scope` and a descendant combinator. It drops a selector that names `:scope`
    or `&` anywhere else, has more than 32 compound selectors, or nests functional pseudo-classes more than 4 deep. A
    relative selector in `:has()` is then anchored inside the mount. hostd wraps each stylesheet in
    `@scope ([data-bs-plugin="<plugin id>"])`, the inner element of each of the plugin's mounts (§6.8 rule 10), and
