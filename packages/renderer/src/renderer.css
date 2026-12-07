@@ -731,12 +731,18 @@ img.bs-icon {
 .bs-notch:first-child { transform: none; }
 .bs-notch:last-child:not(:first-child) { transform: translateX(-100%); }
 
+/* In a narrow column (Steam's Quick Access) the value goes under the label rather than squeeze
+   it: the label keeps room for a word, and the value breaks between words where it can. */
+.bs-select { flex-wrap: wrap; }
+.bs-select .bs-ctl-text { min-width: min(8em, 100%); }
+
 .bs-select-value {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
-  max-width: 55%;
+  max-width: 100%;
+  margin-inline-start: auto;
   color: var(--bs-accent);
   font-weight: 600;
   overflow-wrap: anywhere;

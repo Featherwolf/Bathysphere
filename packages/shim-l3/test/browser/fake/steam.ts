@@ -101,9 +101,9 @@ const modules: Record<string, Factory> = {
   "20002": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
-    function DialogButton(props: { onClick?: () => void; children?: React.ReactNode; disabled?: boolean }): React.ReactElement {
-      const cls = ["DialogButton", "_DialogLayout", "Secondary"].join(" ");
-      return R.createElement(F, { className: cls, focusable: true, onActivate: () => props.onClick?.(), "data-label": `button:${String(props.children)}` }, props.children);
+    function DialogButton(props: { onClick?: () => void; children?: React.ReactNode; disabled?: boolean; className?: string; "data-label"?: string }): React.ReactElement {
+      const cls = ["DialogButton", "_DialogLayout", "Secondary", props.className ?? ""].join(" ").trim();
+      return R.createElement(F, { className: cls, focusable: true, onActivate: () => props.onClick?.(), "data-label": props["data-label"] ?? `button:${String(props.children)}` }, props.children);
     }
     d(exports, { En: () => DialogButton });
   },
