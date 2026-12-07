@@ -166,7 +166,7 @@ wrong; send it only if it shows nothing private.
    for: Quick Access closes as the page opens (Steam's side menus close); focus starts inside the page;
    the bar at the top shows Device Test Plugin's icon (a white ring on green), "Device Test Plugin" and "Bathysphere
    plugin"; the page says `board: 570` and fills the screen below the bar, not under Steam's top bar or
-   past the bottom edge. B goes back to where you were before you opened Quick Access, with focus where
+   its bottom button bar, and its text is the size of Steam's own. It stays open until you leave it. B goes back to where you were before you opened Quick Access, with focus where
    it was. Open the page again and press its **Back** button (the plugin's `Navigation.NavigateBack`):
    the same.
 6. **A Steam event and a Steam write** (the test plugin): the lines below are in Device Test Plugin's panel. Do
