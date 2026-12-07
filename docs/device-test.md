@@ -68,9 +68,11 @@ In the same folder:
 ```sh
 sudo bash install-helper.sh
 systemctl status bathysphere-helper.socket --no-pager | grep Active:
+systemctl show bathysphere-helper.service -p CapabilityBoundingSet
 ```
 
-Look for: exit 0, and `Active: active (listening)`. On Bazzite (SELinux) also:
+Look for: exit 0, `Active: active (listening)`, and
+`CapabilityBoundingSet=cap_dac_read_search cap_sys_ptrace cap_audit_write`. On Bazzite (SELinux) also:
 
 ```sh
 getenforce
@@ -79,7 +81,7 @@ sudo ausearch -m avc,user_avc -ts boot 2>&1 | grep -i -e bathys -e 'not found' |
 ```
 
 Look for: `Enforcing`, a label with `bin_t`, and no output from the last line (no SELinux denial; in a
-denial, `sed` replaces your home folder and user name). Run that line again after 4a and 4b.
+denial, `sed` replaces your home folder and user name). Run that line again after 4a.
 
 ### 4a. PAM and systemd-run
 
@@ -115,30 +117,6 @@ unset BATHYS_PW
 Look for, in this order: `EPERM` "approval needed"; `"ok":true` with `"code":0`; one approval whose
 `runs` has `"outcome":"ran"`; `"ok":true`. Anything else (`wrong password` with the right one,
 `EINTERNAL`, `only an admin can approve this`, `session not active`) is a finding: copy the line.
-
-### 4b. Does the helper need CAP_SYS_ADMIN?
-
-SPEC §12 gives the helper's service `CAP_SYS_ADMIN` for starting units through `systemd-run`. This
-takes it away for one try:
-
-```sh
-sudo mkdir -p /etc/systemd/system/bathysphere-helper.service.d
-printf '[Service]\nCapabilityBoundingSet=\nCapabilityBoundingSet=CAP_AUDIT_WRITE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE\n' |
-  sudo tee /etc/systemd/system/bathysphere-helper.service.d/no-sys-admin.conf
-sudo systemctl daemon-reload
-sudo systemctl stop bathysphere-helper.service
-```
-
-Run the commands of 4a again and note the four lines. Then put it back, and check that it is back:
-
-```sh
-sudo rm -r /etc/systemd/system/bathysphere-helper.service.d
-sudo systemctl daemon-reload
-sudo systemctl stop bathysphere-helper.service
-systemctl show bathysphere-helper.service -p CapabilityBoundingSet
-```
-
-The last line names `cap_sys_admin` again.
 
 ## 5. EnhancedGV and the in-Steam layers
 
@@ -267,9 +245,8 @@ Device and system: (for example "ROG Ally, Bazzite 43"; the report's summary nam
 Release: <version>; EnhancedGV <its version>, and the Bathysphere commit that packed it if not the release's
 2. SHA-256: OK / what failed
 3. install.sh: OK / the message
-4. Helper: install-helper.sh exit code; the Active: line; Bazzite: getenforce, the label, the denials
+4. Helper: install-helper.sh exit code; the Active: and CapabilityBoundingSet lines; Bazzite: getenforce, the label, the denials
 4a. the four lines
-4b. the four lines without CAP_SYS_ADMIN; the CapabilityBoundingSet line after
 5. EnhancedGV and Device Test Plugin install: OK / the message
 7.1 to 7.7: what you saw
 8. the two Memory: values; how fast the panel, the game page and presses felt
