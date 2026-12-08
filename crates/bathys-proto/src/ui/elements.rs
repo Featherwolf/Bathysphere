@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
 
-use super::css::{check_css, Dropped, Values, MAX_SHEET_BYTES};
+use super::css::{check_css, id_refs, Dropped, Values, MAX_SHEET_BYTES};
 use super::{
     classify_image, is_data_image, HandlerId, ImgRef, UiError, UiErrorKind, MAX_REMOTE_IMAGE_URLS, MAX_RICHTEXT_HTML_BYTES,
     MAX_STRING_BYTES,
@@ -440,10 +440,11 @@ pub struct Elements {
     pub css_rules: usize,
     /// What the check dropped, for hostd's log (rule 3).
     pub dropped: Dropped,
-    /// Per id (prefixed) the `use`s of it in the tree, and per id of the tree the nodes its element
-    /// shows (its subtree, with the `use`s in it). The plugin's trees in one document share ids, and
-    /// a `use` shows the first element with its id there: hostd counts each `use` against the
-    /// largest element with its id among the plugin's trees shown with it (rule 3).
+    /// Per id (prefixed) the references to it in the tree (`href`s and `url(#id)`s), and per id of
+    /// the tree the nodes its element shows (its subtree, with what the references in it show). The
+    /// plugin's trees in one document share ids, and a reference names the first element with its id
+    /// there: hostd counts each reference against the largest element with its id among the plugin's
+    /// trees shown with it (rule 3).
     pub uses: BTreeMap<String, usize>,
     /// See `uses`.
     pub shown: BTreeMap<String, usize>,
@@ -456,9 +457,10 @@ pub fn id_prefix(plugin: &str) -> String {
     format!("bs{}-", &hex::encode(Sha256::digest(plugin.as_bytes()))[..16])
 }
 
-/// An `id` value: not empty, no ASCII whitespace.
+/// An `id` value, and an id a reference names: not empty, without `%`, spaces or controls (U+0000 to
+/// U+0020, U+007F), which a URL's fragment would decode or strip so that it names another id.
 pub(crate) fn is_id(s: &str) -> bool {
-    !s.is_empty() && !s.contains(|c: char| c.is_ascii_whitespace())
+    !s.is_empty() && !s.contains(|c: char| c == '%' || c <= ' ' || c == '\u{7f}')
 }
 
 fn tree_err(at: &str, reason: impl Into<String>) -> UiError {
@@ -515,30 +517,46 @@ fn kids(v: &Value) -> impl DoubleEndedIterator<Item = &Value> {
 /// A count per id (prefixed).
 type PerId = BTreeMap<String, usize>;
 
-/// Count what the tree shows, its nodes and those each `use` shows, and return the `use`s of each
-/// id and the nodes each id's element shows.
+/// The ids an element names: its `href` (a `use` shows what it names, a `pattern` without children
+/// paints those of the pattern it names), and each `url(#id)` in its attributes and inline style,
+/// which paints what it names (a `clipPath`, a `mask`, a gradient).
+fn refs(v: &Value) -> Vec<String> {
+    let Some(props) = v.get("props").and_then(Value::as_object) else { return Vec::new() };
+    let mut out: Vec<String> =
+        props.get("href").and_then(Value::as_str).and_then(|h| h.strip_prefix('#')).map(str::to_owned).into_iter().collect();
+    let element = v["tag"].as_str().is_some_and(|t| t.starts_with(|c: char| c.is_ascii_lowercase()));
+    let style = props.get("style").and_then(Value::as_object).into_iter().flat_map(|s| s.values());
+    for p in props.values().filter(|_| element).chain(style) {
+        out.extend(p.as_str().map(id_refs).unwrap_or_default());
+    }
+    out
+}
+
+/// Count what the tree shows, its nodes and what each reference shows (rule 3), and return the
+/// references to each id and the nodes each id's element shows.
 fn count(nodes: &[Value]) -> Result<(PerId, PerId), UiError> {
-    let over = || tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a `use` counts the nodes it shows)"));
-    let (mut ids, mut uses, mut n) = (HashMap::new(), BTreeMap::<String, usize>::new(), 0usize);
+    let over = || tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (an `href` or `url(#id)` counts the nodes its element shows)"));
+    let (mut ids, mut named, mut uses, mut n) = (HashMap::new(), HashMap::new(), PerId::new(), 0usize);
     let mut stack: Vec<&Value> = nodes.iter().collect();
     while let Some(v) = stack.pop() {
         n += 1;
         if let Some(id) = v.pointer("/props/id").and_then(Value::as_str) {
             ids.insert(id, v);
         }
-        if let Some(id) = v.pointer("/props/href").and_then(Value::as_str).and_then(|h| h.strip_prefix('#')).filter(|_| v["tag"] == "use") {
-            *uses.entry(id.to_owned()).or_insert(0) += 1;
+        let r = refs(v);
+        for id in &r {
+            *uses.entry(id.clone()).or_insert(0) += 1;
         }
+        named.insert(v as *const Value, r);
         stack.extend(kids(v));
     }
-    // What an element shows: itself, its subtree, and what the `use`s in it show; past the limit,
-    // the count stops.
+    // What an element shows: itself, its subtree, and what the references in it show; past the
+    // limit, the count stops.
     let shows = |root: &Value| {
         let (mut stack, mut n) = (vec![root], 1);
         while let Some(v) = stack.pop() {
-            let target =
-                v.pointer("/props/href").and_then(Value::as_str).and_then(|h| ids.get(h.strip_prefix('#')?)).filter(|_| v["tag"] == "use");
-            for m in kids(v).chain(target.copied()) {
+            let targets = named.get(&(v as *const Value)).into_iter().flatten().filter_map(|id| ids.get(id.as_str()).copied());
+            for m in kids(v).chain(targets) {
                 n += 1;
                 if n > MAX_ELEMENT_NODES {
                     return n;
@@ -944,7 +962,9 @@ impl<'a> Walk<'a> {
             A::IdRef if is_id(s) => Some(format!("{p}{s}")),
             A::Id | A::IdRef => None,
             A::IdRefs => {
-                Some(s.split_ascii_whitespace().map(|i| format!("{p}{i}")).collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty())
+                let ids: Vec<&str> = s.split_ascii_whitespace().collect();
+                (!ids.is_empty() && ids.iter().all(|i| is_id(i)))
+                    .then(|| ids.iter().map(|i| format!("{p}{i}")).collect::<Vec<_>>().join(" "))
             }
             A::Href => s.strip_prefix('#').filter(|i| is_id(i) && self.names.is_none_or(|n| n.contains(*i))).map(|i| format!("#{p}{i}")),
             A::Image => self.image(at, s)?,

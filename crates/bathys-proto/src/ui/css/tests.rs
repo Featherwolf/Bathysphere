@@ -532,3 +532,55 @@ fn what_is_dropped_is_reported() {
     let d: Vec<(&str, &str)> = s.dropped.0.iter().map(|(k, w)| (*k, w.as_str())).collect();
     assert_eq!(d, [("rule", "@import"), ("declaration", "will-change:x"), ("selector", ":root")]);
 }
+
+/// Re-check, hole 1: in a stylesheet `url(#id)` in `clip-path` and `mask*` is dropped (nested clips
+/// and masks multiply painting, and a stylesheet's references cannot be counted); `fill` and
+/// `stroke` keep theirs.
+#[test]
+fn stylesheets_clip_and_mask_by_no_id() {
+    let p = p();
+    assert_eq!(
+        scoped(".a{clip-path:url(#c);mask:url(#m);-webkit-mask-image:url(#m);mask-image:image-set(\"#m\" 1x);fill:url(#g);stroke:url(#g)}"),
+        format!(":scope .a{{fill:url(\"#{p}g\");stroke:url(\"#{p}g\")}}")
+    );
+    assert_eq!(value("clip-path", "url(#g)"), Some(format!("url(\"#{p}g\")")), "in a tree, the reference is counted instead");
+}
+
+/// Re-check, hole 2: an id with `%`, a space or a control names another id once a URL's fragment
+/// is decoded or stripped.
+#[test]
+fn ids_with_percent_spaces_or_controls_are_no_ids() {
+    assert_eq!(sheet("#\\25 78{x:y}#a\\1 {x:y}#b\\20 {x:y}"), "");
+    for raw in ["url(#%78)", "url(\"#g \")", "url(\"#g\\1 \")"] {
+        assert_eq!(value("fill", raw), None, "{raw}");
+    }
+}
+
+/// Re-check, hole 3: `cursor` takes keywords only, so no `var()` brings an image in.
+#[test]
+fn cursor_takes_keywords_only() {
+    assert_eq!(value("cursor", "var(--c), auto"), None);
+    assert_eq!(value("cursor", "pointer"), Some("pointer".into()));
+    assert_eq!(scoped(&format!("a{{--c:url({DATA});cursor:var(--c),auto}}")), format!(":scope a{{--c:url(\"{}\")}}", data_ref(DATA)));
+}
+
+/// Re-check, hole 4: what the drop report holds cannot forge a log line and stays short.
+#[test]
+fn drop_entries_are_escaped_and_short() {
+    let s = check_css(ID, "@\\a INJECTED\\1b [31m line{}a{b:c}", &mut Fake::default()).unwrap();
+    assert_eq!(s.dropped.0, [("rule", "@\\u{a}injected\\u{1b}".to_owned())]);
+    for css in [
+        format!("@{}{{}}", "x".repeat(200_000)),
+        format!("@{}\\1b {{}}", "x".repeat(77)),
+        format!("a{{cursor:url(\u{202e}{})}}", "y".repeat(500)),
+        format!("\u{2028}{}{{x:y}}", ":x".repeat(300)),
+    ] {
+        let s = check_css(ID, &css, &mut Fake::default()).unwrap();
+        assert!(
+            !s.dropped.0.is_empty()
+                && s.dropped.0.iter().all(|(_, w)| w.len() <= 80 && w.bytes().all(|b| b == b' ' || b.is_ascii_graphic())),
+            "{:?}",
+            s.dropped
+        );
+    }
+}
