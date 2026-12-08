@@ -14,11 +14,15 @@
 // (bridge.ts). On unmount the original is restored, or, when something wrapped on top of us since,
 // our wrapper turns into a pass-through; a body still drawn by the stand-in drops our tab.
 //
+// Another loader may have replaced the renderer's type before us (its wrapper hides the markers):
+// the renderer is then found from the menu's tab panels (`drawn`), and its body's element may carry
+// that loader's stand-in. For 3 minutes the point wraps again whatever replaced our wrapper.
+//
 // A plugin's panel is open while the menu is shown with the Bathysphere tab selected and that
 // plugin chosen: `surface.open` then, and `surface.close` when the menu hides, another tab is
 // selected or B goes back to the list. The wrapper only records what it saw during Steam's render;
 // opening and closing happen in a later task, never during the render.
-import { walk, type Fiber } from "../fiber";
+import { ancestors, TAG, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import type { SteamReact, El } from "../react";
@@ -27,13 +31,15 @@ import { liveType, type Resolution } from "../resolver";
 import { mainDocument } from "../steamwin";
 import type { Mount, SurfaceInstance, Surfaces } from "../surfaces";
 import { rootFiberOfDoc } from "./gamepage";
-import { get, isBag, isObject, safely, type Clock, type Log } from "../util";
+import { get, hasOwn, isBag, isObject, safely, type Clock, type Log } from "../util";
 
 /** The Bathysphere tab's key and title (the host's, never a plugin's). */
 export const TAB_KEY = "bathysphere-l3";
 export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
 const REACT_PORTAL = Symbol.for("react.portal");
+/** The menu renderers' lookups, found by their own markers. */
+const RENDERERS = ["qam.browserView", "qam.embedded"];
 
 export interface QamDeps {
   root: unknown;
@@ -128,29 +134,27 @@ export class QamPoint {
   constructor(private readonly d: QamDeps) {}
 
   start(): void {
-    const pt = this.d.res.point("quickAccessTab");
+    // A renderer whose markers another loader's wrapper hides is found from the tab panels instead.
+    const pt = this.d.res.point("quickAccessTab", RENDERERS);
     if (!pt.ok) return this.fail(pt.reason ?? "lookups failed");
-    this.install();
-    if (this.wraps.length) this.d.health.set("quickAccessTab", true);
-    else {
-      // The menu renderer may be found only in the live page (Vite: not exported), once Steam's
-      // main window is up, which can take a while after Steam starts.
-      let tries = 0;
-      this.scanTimer = this.d.clock.setInterval(() => {
-        const step = scanTick(++tries);
-        if (step === "wait") return;
-        this.install();
-        if (this.wraps.length) {
-          this.d.clock.clearInterval(this.scanTimer);
-          this.scanTimer = null;
-          this.d.health.set("quickAccessTab", true);
-        } else if (step === "last") {
-          this.d.clock.clearInterval(this.scanTimer);
-          this.scanTimer = null;
-          this.fail("the Quick Access menu renderer was not found");
-        }
-      }, 250);
-    }
+    // The menu renderer may be found only in the live page (Vite: not exported), once Steam's main
+    // window is up, which can take a while after Steam starts; and another loader may replace its
+    // type after us. So look for 3 minutes, wrapping what is not ours.
+    let tries = 0;
+    const look = (): void => {
+      this.install();
+      if (this.wraps.length) this.d.health.set("quickAccessTab", true);
+    };
+    look();
+    this.scanTimer = this.d.clock.setInterval(() => {
+      const step = scanTick(++tries);
+      if (step === "wait") return;
+      look();
+      if (step !== "last") return;
+      this.d.clock.clearInterval(this.scanTimer);
+      this.scanTimer = null;
+      if (!this.wraps.length) this.fail("the Quick Access menu renderer was not found");
+    }, 250);
   }
 
   get failed(): string | null {
@@ -168,7 +172,7 @@ export class QamPoint {
   /** The menu renderers to wrap: module values, else (Vite, live fallback) the live fiber types. */
   private targets(): unknown[] {
     const out: unknown[] = [];
-    for (const id of ["qam.browserView", "qam.embedded"]) {
+    for (const id of RENDERERS) {
       const r = this.d.res.get(id);
       if (!r) continue;
       if (r.status === "resolved") out.push(r.value);
@@ -181,13 +185,47 @@ export class QamPoint {
     return out;
   }
 
+  /**
+   * The menu renderers drawn on the page, found from their tab panels (`qam.tabPanel`, Steam's own):
+   * up past the part the body hands its list to (the first fiber whose `tabs` is an array; below it
+   * each tab has a memo of its own), the nearest memo is the renderer, whatever its type now is.
+   */
+  private drawn(): unknown[] {
+    const r = this.d.res.get("qam.tabPanel");
+    const doc = mainDocument(this.d.root);
+    if (r?.status !== "live" || typeof r.value !== "function" || !doc) return [];
+    const isPanel = r.value as (t: unknown) => boolean;
+    const out = new Set<unknown>();
+    walk(rootFiberOfDoc(doc), (f) => {
+      if (!isPanel(get(f, "type"))) return;
+      let past = false;
+      for (const x of ancestors(f)) {
+        const tag = get(x, "tag");
+        if (past && (tag === TAG.MemoComponent || tag === TAG.SimpleMemoComponent)) {
+          out.add(get(x, "elementType"));
+          break;
+        }
+        past ||= Array.isArray(get(get(x, "memoizedProps"), "tabs"));
+      }
+      return false;
+    });
+    return [...out];
+  }
+
   private install(): void {
-    for (const t of this.targets()) {
-      if (this.wraps.some((w) => w.target === t)) continue;
-      // memo/observer wrappers: replace the inner `type` (what Decky's TabsHook patches)
-      if (isBag(t) && typeof get(t, "type") === "function") this.wrap(t as Record<string, unknown>, "type");
+    for (const t of new Set([...this.targets(), ...this.drawn()])) {
+      // memo/observer wrappers: replace the inner `type` (what Decky's TabsHook patches), unless it is ours
+      if (isBag(t) && typeof get(t, "type") === "function" && !this.wraps.some((w) => w.fn === get(t, "type"))) this.wrap(t as Record<string, unknown>, "type");
     }
     this.refreshLiveFibers();
+  }
+
+  /** Is `fn` Steam's own menu renderer (it holds a renderer lookup's markers), not another loader's wrapper? */
+  private steams(fn: unknown): boolean {
+    return RENDERERS.some((id) => {
+      const lk = this.d.res.lookups.get(id);
+      return lk?.kind === "component" && this.d.res.componentMatches(lk, fn);
+    });
   }
 
   private wrap(target: Record<string, unknown>, prop: "type"): void {
@@ -195,11 +233,12 @@ export class QamPoint {
     if ((prev as { [WRAPPED]?: unknown })[WRAPPED]) return; // another instance's wrapper (it is being torn down)
     const point = this;
     const state = { live: true };
+    const foreign = !this.steams(prev);
     const fn = function (this: unknown, ...args: unknown[]): unknown {
       const out = Reflect.apply(prev, this, args);
       if (!state.live || point.stopped) return out;
       try {
-        return point.decorate(out);
+        return point.decorate(out, foreign);
       } catch (e) {
         point.d.clock.setTimeout(() => point.fail(`the wrapper failed: ${String((e as Error)?.message ?? e)}`), 0);
         return out;
@@ -222,8 +261,8 @@ export class QamPoint {
     if (!doc || !this.wraps.length) return;
     walk(rootFiberOfDoc(doc), (f: Fiber) => {
       const et = get(f, "elementType");
-      const w = this.wraps.find((x) => x.target === et);
-      if (w && get(f, "type") === w.prev) {
+      const w = this.wraps.find((x) => x.target === et && x.prev === get(f, "type"));
+      if (w) {
         safely(() => {
           (f as Record<string, unknown>)["type"] = w.fn;
           const alt = get(f, "alternate");
@@ -341,13 +380,18 @@ export class QamPoint {
    * Inside Steam's render of the menu renderer: its output holds the menu body (`qam.tabsHost`,
    * under a portal into the menu's own view), which builds the tab list itself. The body's element
    * gets a stand-in, the same function every time, that adds our tab to what the body renders.
+   * `foreign`: our wrapper calls another loader's, which may have put a stand-in of its own on the
+   * body's element; that element still has the body's props (`onFocusNavDeactivated`).
    */
-  decorate(out: unknown): unknown {
+  decorate(out: unknown, foreign = false): unknown {
     this.stats.renders++;
     if (out == null) return out; // the renderer draws nothing yet (its view is not up): not a miss
     const host = this.d.res.get("qam.tabsHost");
     const matches = host && host.status === "live" && typeof host.value === "function" ? (host.value as (t: unknown) => boolean) : null;
-    const body = matches && findElement(out, (x) => matches(get(x, "type")));
+    const body =
+      matches &&
+      (findElement(out, (x) => matches(get(x, "type"))) ??
+        (foreign ? findElement(out, (x) => typeof get(x, "type") === "function" && hasOwn(get(x, "props"), "onFocusNavDeactivated")) : null));
     const type = body ? get(body, "type") : null;
     if (typeof type === "function") safely(() => ((body as Record<string, unknown>)["type"] = this.bodyOf(type as AnyFn)));
     if (!body || get(body, "type") === type) this.missed();

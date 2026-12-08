@@ -8,7 +8,8 @@
 // page rebuild (reattach within the grace, root still mounted, no new surface.open), early-press
 // replay, the self-tests that fail (no anchor, appid mismatch, a covered slot, more than three
 // failed reattaches in 30 s), the Quick Access tab (chain-safe wrapper, open/close with the
-// selected tab, restore on teardown) and the library context menu (entry, menu.run).
+// selected tab, restore on teardown, beside another loader's wrapper put on before or after ours)
+// and the library context menu (entry, menu.run).
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -390,6 +391,38 @@ test("Quick Access tab: teardown (the shim is re-injected) restores Steam's rend
   await host.fake("qam(true)");
   await page.waitForTimeout(100);
   assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="qamtab:${QAM_KEY}"]')`), false, "no tab after teardown");
+});
+
+// Another loader's Quick Access tab (Decky's on the device, key 999): its wrapper replaces the renderer's type.
+const OTHER_TABS = ["qamtab:notifications", "qamtab:settings", "qamtab:999", `qamtab:${QAM_KEY}`];
+const qamTabs = (): Promise<string[]> => host.value<string[]>(`[...document.querySelectorAll(".qam-tab")].map((t) => t.dataset.label)`);
+
+test("Quick Access beside another loader's tab, its wrapper there first: found from the tab panels, both tabs show, A opens ours", async () => {
+  await freshPage();
+  await host.fake("otherLoader()");
+  await start();
+  assert.equal((await host.until(() => host.lastHealth("quickAccessTab"), "qam health"))["ok"], true, JSON.stringify(host.lastHealth("quickAccessTab")));
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "our list");
+  assert.deepEqual(await qamTabs(), OTHER_TABS);
+  assert.equal(await host.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
+  await host.fake(`press("A")`);
+  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
+  assert.equal(host.lastHealth("quickAccessTab")?.["ok"], true);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Quick Access: another loader's wrapper put on the renderer after ours drops our tab; the next look wraps it again", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  await host.fake("qam(true)");
+  await host.until(async () => (await qamTabs()).includes(`qamtab:${QAM_KEY}`), "our tab");
+  await host.fake("otherLoader()");
+  await host.until(async () => (await host.fake("qam(true)"), (await qamTabs()).length === 4), "both tabs again");
+  assert.deepEqual(await qamTabs(), OTHER_TABS);
+  assert.equal(host.lastHealth("quickAccessTab")?.["ok"], true);
+  assert.deepEqual(pageErrors, []);
 });
 
 test("library context menu: our entry is added and runs menu.run with the appid", async () => {

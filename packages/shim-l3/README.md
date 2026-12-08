@@ -141,7 +141,13 @@ the plugins with a Quick Access mount (icon and name; a plugin with several tabs
 on the other points, and moves focus into it; B that the plugin's tree leaves unused goes back to
 the list, with focus on that plugin. The chosen plugin's surface is open while the Bathysphere tab
 is selected and the menu visible, and closes otherwise (and on B); it opens again when the tab is
-shown again. On teardown the previous `type` is restored. Self-test: when the menu renders 3 times
+shown again. On teardown the previous `type` is restored. When another loader's wrapper replaced
+the renderer's `type` first (its markers gone), the renderer is found from the menu's tab panels
+(`qam.tabPanel`): up past the part holding the `tabs` list, the nearest memo; its `type` is wrapped
+whatever it is, and the body's element, which may carry that loader's stand-in, is the one with the
+body's props (`onFocusNavDeactivated`). For 3 minutes after injection (every 250 ms for 10 s, then
+every 2 s) the point wraps again a renderer whose `type` is no longer ours, never our own wrapper;
+health is ok once a renderer is wrapped, and fails when neither way finds one. Self-test: when the menu renders 3 times
 in a row, with our tab to add, and the tabs host is not in its output, the point pauses ("the Quick
 Access tabs host (qam.tabsHost) was not found in the menu's render") so its panels fall back to L1
 instead of the point staying healthy while drawing nothing.
