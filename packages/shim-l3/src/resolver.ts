@@ -228,11 +228,11 @@ export class Resolution {
     return r && r.status === "resolved" ? (r.value as T) : undefined;
   }
 
-  /** A pack point's state: every lookup it lists resolved (or deferred to the live page). */
-  point(name: string): { ok: boolean; reason?: string } {
+  /** A pack point's state: every lookup it lists, but those `optional`, resolved (or deferred to the live page). */
+  point(name: string, optional: readonly string[] = []): { ok: boolean; reason?: string } {
     const pt = this.pack.points[name];
     if (!pt) return { ok: false, reason: `the pack has no point ${name}` };
-    const bad = pt.lookups.map((id) => this.results.get(id)).filter((r): r is LookupResult => !!r && FAILED.has(r.status));
+    const bad = pt.lookups.map((id) => this.results.get(id)).filter((r): r is LookupResult => !!r && FAILED.has(r.status) && !optional.includes(r.id));
     if (!bad.length) return { ok: true };
     return { ok: false, reason: bad.map((r) => `${r.id} ${r.status}${r.reason ? ` (${r.reason})` : ""}`).join("; ") };
   }

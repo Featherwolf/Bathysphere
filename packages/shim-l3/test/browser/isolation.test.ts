@@ -72,7 +72,8 @@ async function start(context: BrowserContext, pack: unknown): Promise<{ host: Ho
   const status = await o.host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack });
   assert.match(status, /started/);
   await o.host.push("l3.mounts", MOUNTS);
-  for (const p of ["resolver", "gamePage", "quickAccessTab", "contextMenu"]) await o.host.until(() => o.host.lastHealth(p), `${p} health`);
+  // (Quick Access health comes once the menu has drawn our tab: `works` opens it)
+  for (const p of ["resolver", "gamePage", "contextMenu"]) await o.host.until(() => o.host.lastHealth(p), `${p} health`);
   return o;
 }
 
