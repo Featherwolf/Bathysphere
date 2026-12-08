@@ -703,7 +703,7 @@ fn the_spec_lists_these_names_and_limits() {
     assert_eq!(spec_at_rules, sorted);
     for (n, text) in [
         (MAX_ELEMENT_NODES, "At most 10,000 nodes"),
-        (MAX_REFS, "and 100 with `ref`"),
+        (MAX_REFS, "At most 100 nodes have `ref`"),
         (MAX_ELEMENT_DEPTH, "depth ≤ 56"),
         (MAX_ELEMENT_TREE_BYTES / 1024, "≤ 960 KiB serialised"),
         (MAX_ELEMENT_HANDLERS, "at most 5,000 handler props"),
@@ -749,7 +749,7 @@ fn references_count_against_the_largest_element_with_their_id() {
     };
     let r = check(json!([icon("a"), icon("b")])).unwrap();
     assert_eq!(r.tree["children"][1]["children"][0]["props"], json!({"clip-path": format!("url(\"#{p}clip0_1_2\")")}));
-    assert_eq!(r.uses, BTreeMap::from([(format!("{p}clip0_1_2"), 8), (format!("{p}paint0_linear_1_2"), 2)]));
+    assert_eq!(r.uses, BTreeMap::from([(format!("{p}clip0_1_2"), 2), (format!("{p}paint0_linear_1_2"), 2)]));
     assert!(r.dropped.0.is_empty());
     // A small element first with the id does not hide a large one.
     let rects: Vec<Value> = (0..4000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
@@ -938,11 +938,11 @@ fn clip_and_mask_contents_clip_and_mask_nothing() {
     assert_eq!(t[0]["children"][3]["props"]["style"]["clip-path"], "inherit");
 }
 
-/// Third pass, hole 3: a clip or mask is drawn for each node that inherits it, so it counts once
-/// for each node under the element that references it. The probe: 200 rects inheriting a clip of
-/// 200 rects.
+/// Third pass, hole 3, and fourth pass, hole 3: a clip or mask is drawn for its element and each
+/// descendant that inherits it, so it counts once for each. The probes: 200 rects inheriting a
+/// clip of 200 rects (refused), and a plot of 5,000 circles under a one-rect clip (0.37 s, kept).
 #[test]
-fn a_clip_counts_once_per_node_under_its_element() {
+fn a_clip_counts_once_per_node_that_inherits_it() {
     let rects = |p: &str, style: Value| -> Vec<Value> {
         (0..200).map(|i| json!({"key": format!("{p}{i}"), "tag": "rect", "props": {"style": style}})).collect()
     };
@@ -953,14 +953,30 @@ fn a_clip_counts_once_per_node_under_its_element() {
         ]}])
     };
     assert_eq!(fails(tree(json!({"clip-path": "inherit"}))), (String::new(), "invalid-tree"));
-    assert_eq!(fails(tree(json!({}))), (String::new(), "invalid-tree"));
-    // One clip rect over 200 rects is 201 more.
+    assert_eq!(fails(tree(json!({"all": "inherit"}))), (String::new(), "invalid-tree"));
+    assert_eq!(fails(tree(json!({"-webkit-clip-path": "var(--c)"}))), (String::new(), "invalid-tree"));
+    assert_eq!(check(tree(json!({}))).unwrap().uses[&format!("{}m", p())], 1);
+    // The plot: once.
+    let dots: Vec<Value> = (0..5000).map(|i| json!({"key": format!("p{i}"), "tag": "circle", "props": {"r": "1"}})).collect();
     let r = check(json!([{"key": "s", "tag": "svg", "children": [
-        {"key": "m", "tag": "clipPath", "props": {"id": "m"}, "children": [{"key": "r", "tag": "rect"}]},
-        {"key": "g", "tag": "g", "props": {"clip-path": "url(#m)"}, "children": rects("t", json!({}))},
+        {"key": "c", "tag": "clipPath", "props": {"id": "plot"}, "children": [{"key": "cr", "tag": "rect", "props": {"width": "100"}}]},
+        {"key": "g", "tag": "g", "props": {"clip-path": "url(#plot)"}, "children": dots},
     ]}]))
     .unwrap();
-    assert_eq!((r.uses[&format!("{}m", p())], r.shown[&format!("{}m", p())]), (201, 2));
+    assert_eq!((r.uses[&format!("{}plot", p())], r.shown[&format!("{}plot", p())]), (1, 2));
+    // A `use` that inherits brings in what inherits in its target.
+    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "c", "tag": "clipPath", "props": {"id": "c"}, "children": [{"key": "cr", "tag": "rect"}]},
+        {"key": "t", "tag": "g", "props": {"id": "t", "clip-path": "inherit"}, "children": rects("x", json!({"clip-path": "inherit"}))},
+        {"key": "t2", "tag": "g", "props": {"id": "t2"}, "children": rects("y", json!({"clip-path": "inherit"}))},
+        {"key": "g", "tag": "g", "props": {"clip-path": "url(#c)"}, "children": [
+            {"key": "u", "tag": "use", "props": {"href": "#t", "style": {"clip-path": "inherit"}}},
+            {"key": "u2", "tag": "use", "props": {"href": "#t2", "style": {"clip-path": "inherit"}}},
+        ]},
+    ]}]))
+    .unwrap();
+    // The group, `u` and what inherits in `t`; `u2`, whose target does not inherit.
+    assert_eq!(r.uses[&format!("{}c", p())], 1 + 202 + 1);
 }
 
 /// Third pass, hole 5: a reference in a cycle is dropped, as browsers ignore it, and the tree drawn.
@@ -982,4 +998,64 @@ fn references_in_cycles_are_dropped() {
     assert_eq!(svg[3]["props"]["style"], json!({"stroke": "red"}));
     assert_eq!(svg[4]["props"], json!({"href": format!("#{}a", p())}));
     assert_eq!(r.dropped.0, [("reference", "t: href".to_owned())]);
+}
+
+/// Fourth pass, hole 1: a `fill` or `stroke` naming a `pattern` paints it once for each node its
+/// element shows, set on the element or inherited; a gradient once. The probe: a group filled
+/// with a pattern of 1,900 circles around 6,000 rects (107 s a paint in Chrome).
+#[test]
+fn pattern_fills_count_once_per_node_that_paints_them() {
+    let shapes = |p: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{p}{i}"), "tag": tag})).collect() };
+    let tree = |pat: usize, rects: usize, fill: Value| {
+        json!([{"key": "s", "tag": "svg", "children": [
+            {"key": "p", "tag": "pattern", "props": {"id": "p"}, "children": shapes("c", "circle", pat)},
+            {"key": "lg", "tag": "linearGradient", "props": {"id": "lg"}, "children": shapes("st", "stop", 2)},
+            {"key": "g", "tag": "g", "props": fill, "children": shapes("r", "rect", rects)},
+        ]}])
+    };
+    assert_eq!(fails(tree(1900, 6000, json!({"fill": "url(#p)"}))), (String::new(), "invalid-tree"));
+    assert_eq!(fails(tree(60, 160, json!({"style": {"stroke": "url(#p)"}}))), (String::new(), "invalid-tree"));
+    let r = check(tree(20, 160, json!({"fill": "url(#p)"}))).unwrap();
+    assert_eq!(r.uses[&format!("{}p", p())], 161);
+    // A gradient paints once: SDH-CssLoader's inline gradient fill.
+    let r = check(tree(1, 9000, json!({"style": {"fill": "url(#lg)"}}))).unwrap();
+    assert_eq!(r.uses[&format!("{}lg", p())], 1);
+    // Pattern and mask contents inherit from where they are, and are painted wherever they are
+    // used: an element that holds one names no pattern, and in a pattern nothing clips or masks.
+    let t = out(json!([{"key": "s", "tag": "svg", "props": {"fill": "url(#q)", "stroke": "url(#lg)"}, "children": [
+        {"key": "q", "tag": "pattern", "props": {"id": "q", "clip-path": "url(#q)", "style": {"mask": "inherit"}}, "children": shapes("c", "circle", 2)},
+        {"key": "lg", "tag": "linearGradient", "props": {"id": "lg"}},
+        {"key": "m", "tag": "g", "props": {"style": {"fill": "url(#q)"}}, "children": [{"key": "mk", "tag": "mask", "props": {"id": "mk"}}]},
+    ]}]));
+    assert_eq!(t[0]["props"], json!({"stroke": format!("url(\"#{}lg\")", p())}));
+    assert_eq!(t[0]["children"][0]["props"], json!({"id": format!("{}q", p()), "style": {}}));
+    assert_eq!(t[0]["children"][2]["props"], json!({"style": {}}));
+    // `url(#id)` names an element only as a `fill`, `stroke`, clip or mask, not in a function.
+    let t = out(json!([{"key": "d", "tag": "div", "props": {"style": {
+        "background-image": "url(#p)", "filter": "url(#p)", "mask-image": "image-set(\"#p\" 1x)", "mask": "url(#p)"}}, "children": [
+        {"key": "s", "tag": "svg", "children": [{"key": "p", "tag": "mask", "props": {"id": "p", "filter": "url(#p)"}}]}]}]));
+    assert_eq!(t[0]["props"]["style"], json!({"mask": format!("url(\"#{}p\")", p())}));
+    assert!(t[0]["children"][0]["children"][0]["props"].get("filter").is_none());
+}
+
+/// Fourth pass, hole 2: a text counts one node per 64 bytes. The probe: a 4 KiB text shown by
+/// 3,300 `use`s (1.97 s a paint).
+#[test]
+fn text_counts_by_its_length() {
+    let text = |n: usize| {
+        let mut kids =
+            vec![json!({"key": "t", "tag": "text", "props": {"id": "t"}, "children": [{"key": "tt", "text": "MW ".repeat(1365)}]})];
+        kids.extend((0..n).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": "#t"}})));
+        json!([{"key": "s", "tag": "svg", "children": kids}])
+    };
+    assert_eq!(fails(text(3300)), (String::new(), "invalid-tree"));
+    assert_eq!(check(text(100)).unwrap().shown[&format!("{}t", p())], 65);
+    // A stylesheet's text has its own limits: 200 KB of it and 7,000 rects pass.
+    let css = format!("a{{{}}}", (0..50).map(|i| format!("--v{i}:\"{}\"", "x".repeat(4000))).collect::<Vec<_>>().join(";"));
+    let rects: Vec<Value> = (0..7000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
+    let r = check(
+        json!([{"key": "st", "tag": "style", "children": [{"key": "c", "text": css}]}, {"key": "s", "tag": "svg", "children": rects}]),
+    )
+    .unwrap();
+    assert!(r.css_bytes > 200_000);
 }

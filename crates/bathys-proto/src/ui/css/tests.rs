@@ -533,16 +533,21 @@ fn what_is_dropped_is_reported() {
     assert_eq!(d, [("rule", "@import"), ("declaration", "will-change:x"), ("selector", ":root")]);
 }
 
-/// Re-check, hole 1: in a stylesheet `url(#id)` in `clip-path` and `mask*` is dropped (nested clips
-/// and masks multiply painting, and a stylesheet's references cannot be counted); `fill` and
-/// `stroke` keep theirs.
+/// Re-check, hole 1, and fourth pass, hole 1: a stylesheet names no element with `url(#id)`, in
+/// clips, masks, `fill` and `stroke` alike (nested clips, masks and patterns multiply painting, and
+/// a rule cannot be counted per element).
 #[test]
 fn stylesheets_clip_and_mask_by_no_id() {
     let p = p();
     assert_eq!(
-        scoped(".a{clip-path:url(#c);mask:url(#m);-webkit-mask-image:url(#m);mask-image:image-set(\"#m\" 1x);fill:url(#g);stroke:url(#g)}"),
-        format!(":scope .a{{fill:url(\"#{p}g\");stroke:url(\"#{p}g\")}}")
+        sheet(
+            ".a{clip-path:url(#c);mask:url(#m);-webkit-mask-image:url(#m);mask-image:image-set(\"#m\" 1x);fill:url(#g);stroke:url(#g) red}"
+        ),
+        ""
     );
+    // The probe: `rect.f{fill:url(#p)}` over 4,900 rects, `p` holding 4,900 circles (over 150 s).
+    assert_eq!(sheet("rect.f{fill:url(#p)}"), "");
+    assert_eq!(scoped("a{fill:red;stroke:var(--c)}"), ":scope a{fill:red;stroke:var(--c)}");
     assert_eq!(value("clip-path", "url(#g)"), Some(format!("url(\"#{p}g\")")), "in a tree, the reference is counted instead");
 }
 

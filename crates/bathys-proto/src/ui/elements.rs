@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
 
-use super::css::{check_css, clips, id_refs, Dropped, Values, MAX_SHEET_BYTES};
+use super::css::{check_css, clips, id_refs, paints, Dropped, Values, MAX_SHEET_BYTES};
 use super::{
     classify_image, is_data_image, HandlerId, ImgRef, UiError, UiErrorKind, MAX_REMOTE_IMAGE_URLS, MAX_RICHTEXT_HTML_BYTES,
     MAX_STRING_BYTES,
@@ -518,18 +518,28 @@ fn kids(v: &Value) -> impl DoubleEndedIterator<Item = &Value> {
 /// A count per id (prefixed).
 type PerId = BTreeMap<String, usize>;
 
-/// A reference to an id (rule 3): the attribute, or the declaration of the inline style, that
-/// holds it, and whether it clips or masks.
+/// How a reference reaches what paints with it (rule 3).
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// `href`: its element shows the target once.
+    Href,
+    /// `fill`, `stroke`: inherited, so every node its element shows may paint with it.
+    Paint,
+    /// `clip-path`, `mask*`: not inherited, so its element and the descendants that say `inherit`.
+    Clip,
+}
+
+/// A reference to an id: the attribute, or the declaration of the inline style, that holds it.
 struct Ref {
     prop: String,
     decl: Option<String>,
     id: String,
-    clip: bool,
+    kind: Kind,
 }
 
-/// The references an element makes: its `href` (a `use` shows what it names, a `pattern` without
-/// children paints those of the pattern it names), and each `url(#id)` in its attributes and inline
-/// style, which paints what it names (a `clipPath`, a `mask`, a gradient).
+/// The references a node makes: its `href` (a `use` shows what it names, a `pattern` without
+/// children paints those of the pattern it names), and each `url(#id)` of its `fill`, `stroke`,
+/// `clip-path` and `mask*`, as attributes or in its inline style.
 fn refs(v: &Value) -> Vec<Ref> {
     let Some(props) = v.get("props").and_then(Value::as_object) else { return Vec::new() };
     let element = v["tag"].as_str().is_some_and(|t| t.starts_with(|c: char| c.is_ascii_lowercase()));
@@ -541,43 +551,78 @@ fn refs(v: &Value) -> Vec<Ref> {
             _ => Vec::new(),
         };
         for (decl, x) in decls {
+            let kind = match decl.unwrap_or(prop).as_str() {
+                "href" if decl.is_none() => Kind::Href,
+                n if paints(n) => Kind::Paint,
+                n if clips(n) => Kind::Clip,
+                _ => continue,
+            };
             let Some(s) = x.as_str() else { continue };
-            let ids = match s.strip_prefix('#') {
-                Some(id) if prop == "href" => vec![id.to_owned()],
+            let ids = match kind {
+                Kind::Href => s.strip_prefix('#').map(str::to_owned).into_iter().collect(),
                 _ => id_refs(s),
             };
-            let clip = clips(decl.unwrap_or(prop));
-            out.extend(ids.into_iter().map(|id| Ref { prop: prop.clone(), decl: decl.cloned(), id, clip }));
+            out.extend(ids.into_iter().map(|id| Ref { prop: prop.clone(), decl: decl.cloned(), id, kind }));
         }
     }
     out
 }
 
-/// Count what the tree shows (rule 3). An element shows itself, its subtree and what its
-/// references show; a clip or mask reference shows its target once for each node that could
-/// inherit it, counted as what the element's subtree and `href` show. A reference names the
-/// largest element with its id. References in a cycle are dropped. Returns the times each id is
-/// shown and what each id's largest element shows.
+/// A node of the count.
+struct El {
+    kids: Vec<usize>,
+    refs: Vec<Ref>,
+    /// What the node itself counts: a text one node per 64 bytes, rounded up.
+    w: usize,
+    /// It says `inherit` (or `var()`) to a clip or mask.
+    inh: bool,
+    pattern: bool,
+    /// A `pattern` or `mask`.
+    paints: bool,
+    /// One is under it: their contents inherit its `fill` and `stroke` and are painted wherever
+    /// they are used, which its own count does not see, so it names no pattern there.
+    holds: bool,
+}
+
+/// Count what the tree shows (rule 3): a node shows itself, its subtree and what its references
+/// show. A reference shows its target once per node that paints with it: an `href` once; a
+/// `fill` or `stroke` once per node its element shows if it names a `pattern`, else once; a clip or
+/// mask once for its element and each descendant that inherits it (through a `use` too). A
+/// reference names the largest element with its id. References in a cycle, and pattern fills
+/// where [`El::holds`], are dropped. Returns the times each id is shown and what each id's largest
+/// element shows.
 fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), UiError> {
-    // The graph: the elements in document order, then one vertex per id with an edge to each
-    // element with it; an element has an edge to each child and to the id of each reference.
-    fn index(v: &Value, els: &mut Vec<(Vec<usize>, Vec<Ref>)>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
+    // The graph: the nodes in document order, then one vertex per id with an edge to each element
+    // with it; a node has an edge to each child and to the id of each reference.
+    fn index(v: &Value, css: bool, els: &mut Vec<El>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
+        let says = |n: &str, x: &Value| {
+            (clips(n) || n == "all") && x.as_str().is_some_and(|s| ["inherit", "var("].iter().any(|k| s.to_ascii_lowercase().contains(k)))
+        };
+        let props = v.get("props").and_then(Value::as_object).into_iter().flatten();
+        let inh = props.clone().any(|(n, x)| says(n, x))
+            || props.filter(|(n, _)| *n == "style").filter_map(|(_, s)| s.as_object()).flatten().any(|(n, x)| says(n, x));
+        let tag = v["tag"].as_str();
+        let w = v["text"].as_str().filter(|_| !css).map_or(1, |t| t.len().div_ceil(64).max(1));
         let i = els.len();
-        els.push((Vec::new(), refs(v)));
+        let (pattern, paints) = (tag == Some("pattern"), matches!(tag, Some("pattern" | "mask")));
+        els.push(El { kids: Vec::new(), refs: refs(v), w, inh, pattern, paints, holds: false });
         if let Some(id) = v.pointer("/props/id").and_then(Value::as_str) {
             ids.entry(id.to_owned()).or_default().push(i);
         }
-        els[i].0 = kids(v).map(|k| index(k, els, ids)).collect();
+        let kids: Vec<usize> = kids(v).map(|k| index(k, tag == Some("style"), els, ids)).collect();
+        els[i].holds = kids.iter().any(|k| els[*k].paints || els[*k].holds);
+        els[i].kids = kids;
         i
     }
     let (mut els, mut ids) = (Vec::new(), HashMap::new());
-    let roots: Vec<usize> = nodes.iter().map(|v| index(v, &mut els, &mut ids)).collect();
+    let roots: Vec<usize> = nodes.iter().map(|v| index(v, false, &mut els, &mut ids)).collect();
     let names: Vec<&String> = ids.keys().collect();
     let vertex: HashMap<&String, usize> = names.iter().enumerate().map(|(j, id)| (*id, els.len() + j)).collect();
+    let pattern: Vec<bool> = names.iter().map(|id| ids[*id].iter().any(|e| els[*e].pattern)).collect();
     let target = |r: &Ref| vertex.get(&r.id).copied();
     let edges = |v: usize| -> Vec<usize> {
         match els.get(v) {
-            Some((kids, refs)) => kids.iter().copied().chain(refs.iter().filter_map(target)).collect(),
+            Some(e) => e.kids.iter().copied().chain(e.refs.iter().filter_map(target)).collect(),
             None => ids[names[v - els.len()]].clone(),
         }
     };
@@ -621,9 +666,14 @@ fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), U
             }
         }
     }
-    let live = |v: usize, r: &Ref| target(r).filter(|t| comp[*t] != comp[v]);
-    // What each vertex shows, past the limit no more, children and targets first.
+    let live = |v: usize, r: &Ref| {
+        target(r).filter(|t| comp[*t] != comp[v] && !(r.kind == Kind::Paint && els[v].holds && pattern[*t - els.len()]))
+    };
+    // Per vertex: what it shows; the nodes that paint with what it inherits; and what inherits its
+    // clip or mask (of an id, from a `use` of it). Past the limit no more; children and targets
+    // first.
     let cap = MAX_ELEMENT_NODES + 1;
+    let add = |a: usize, b: usize| a.saturating_add(b).min(cap);
     let (mut shows, mut uses) = (vec![None; n], PerId::new());
     for s in 0..n {
         let mut todo = vec![(s, false)];
@@ -635,7 +685,7 @@ fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), U
                 todo.push((v, true));
                 todo.extend(
                     match els.get(v) {
-                        Some((kids, refs)) => kids.iter().copied().chain(refs.iter().filter_map(|r| live(v, r))).collect(),
+                        Some(e) => e.kids.iter().copied().chain(e.refs.iter().filter_map(|r| live(v, r))).collect(),
                         None => edges(v),
                     }
                     .into_iter()
@@ -643,39 +693,48 @@ fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), U
                 );
                 continue;
             }
-            let got = |w: usize| shows[w].unwrap_or(0);
+            let got = |w: usize| shows[w].unwrap_or((0, 0, 0));
             shows[v] = Some(match els.get(v) {
-                None => edges(v).into_iter().map(got).max().unwrap_or(0),
-                Some((kids, refs)) => {
-                    // What can inherit a clip or mask: what the subtree and a `use`'s `href` show.
-                    let mut body = kids.iter().fold(1, |n: usize, k| n.saturating_add(got(*k)).min(cap));
-                    for t in refs.iter().filter(|r| r.prop == "href").filter_map(|r| live(v, r)) {
-                        body = body.saturating_add(got(t)).min(cap);
+                None => edges(v).into_iter().fold((0, 0, 0), |(t, p, i), e| {
+                    let (et, ep, ei) = got(e);
+                    (t.max(et), p.max(ep), if els[e].inh { i.max(ei) } else { i })
+                }),
+                Some(e) => {
+                    let (mut t, mut p, mut i) = (e.w, e.w, 1);
+                    for k in &e.kids {
+                        let (kt, kp, ki) = got(*k);
+                        (t, p, i) = (add(t, kt), add(p, kp), if els[*k].inh { add(i, ki) } else { i });
                     }
-                    let mut all = body;
-                    for r in refs {
-                        if let Some(t) = live(v, r) {
-                            let k = if r.clip { body } else { 1 };
-                            let u = uses.entry(r.id.clone()).or_default();
-                            *u = u.saturating_add(k);
-                            if r.prop != "href" {
-                                all = all.saturating_add(k.saturating_mul(got(t))).min(cap);
-                            }
+                    for x in e.refs.iter().filter(|r| r.kind == Kind::Href).filter_map(|r| live(v, r)) {
+                        let (xt, xp, xi) = got(x);
+                        (t, p, i) = (add(t, xt), add(p, xp), add(i, xi));
+                    }
+                    for r in &e.refs {
+                        let Some(x) = live(v, r) else { continue };
+                        let times = match r.kind {
+                            Kind::Paint if pattern[x - els.len()] => p,
+                            Kind::Clip => i,
+                            _ => 1,
+                        };
+                        let u = uses.entry(r.id.clone()).or_default();
+                        *u = u.saturating_add(times);
+                        if r.kind != Kind::Href {
+                            t = add(t, times.saturating_mul(got(x).0));
                         }
                     }
-                    all
+                    (t, p, i)
                 }
             });
         }
     }
-    let total = roots.iter().fold(0, |n: usize, r| n.saturating_add(shows[*r].unwrap_or(0)));
+    let total = roots.iter().fold(0, |n: usize, r| n.saturating_add(shows[*r].map_or(0, |s| s.0)));
     if total > MAX_ELEMENT_NODES {
         return Err(tree_err(
             "",
-            format!("more than {MAX_ELEMENT_NODES} nodes (a reference counts what it shows, a clip or mask once per node of its element)"),
+            format!("more than {MAX_ELEMENT_NODES} nodes (a reference counts what it shows once per node that paints with it)"),
         ));
     }
-    // Drop the references in cycles, as browsers ignore them.
+    // Drop the references in cycles, as browsers ignore them, and the pattern fills above.
     fn strip(v: &mut Value, i: &mut usize, cut: &HashMap<usize, Vec<&Ref>>, dropped: &mut Dropped) {
         if let (Some(rs), Some(props)) = (cut.get(i), v.get_mut("props").and_then(Value::as_object_mut)) {
             for r in rs {
@@ -693,8 +752,8 @@ fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), U
         }
     }
     let mut cut: HashMap<usize, Vec<&Ref>> = HashMap::new();
-    for (v, (_, refs)) in els.iter().enumerate() {
-        for r in refs.iter().filter(|r| target(r).is_some() && live(v, r).is_none()) {
+    for (v, e) in els.iter().enumerate() {
+        for r in e.refs.iter().filter(|r| target(r).is_some() && live(v, r).is_none()) {
             cut.entry(v).or_default().push(r);
         }
     }
@@ -702,7 +761,7 @@ fn count(nodes: &mut [Value], dropped: &mut Dropped) -> Result<(PerId, PerId), U
     for v in nodes.iter_mut() {
         strip(v, &mut i, &cut, dropped);
     }
-    Ok((uses, names.iter().map(|id| ((*id).clone(), shows[vertex[*id]].unwrap_or(0))).collect()))
+    Ok((uses, names.iter().map(|id| ((*id).clone(), shows[vertex[*id]].map_or(0, |s| s.0))).collect()))
 }
 
 /// Where a node is.
@@ -713,7 +772,7 @@ struct Cx {
     video: bool,
     /// A child of a `style`.
     style: bool,
-    /// In a `clipPath` or `mask`, which clip and mask nothing (rule 5).
+    /// In a `clipPath`, `mask` or `pattern`, which clip and mask nothing (rule 5).
     clip: bool,
     comp: Comp,
 }
@@ -970,7 +1029,7 @@ impl<'a> Walk<'a> {
             let kind = props.get("type").and_then(Value::as_str).map(str::to_ascii_lowercase);
             let t = t.filter(|t| !(*t == "input" && matches!(kind.as_deref(), Some("file" | "image"))));
             let svg = cx.svg || t == Some("svg");
-            let clip = cx.clip || matches!(t, Some("clipPath" | "mask"));
+            let clip = cx.clip || matches!(t, Some("clipPath" | "mask" | "pattern"));
             let props = match t {
                 Some("style") if !props.is_empty() => {
                     self.drop("attribute", &format!("{at}/props"));
@@ -1125,7 +1184,7 @@ impl<'a> Walk<'a> {
     }
 
     /// An inline `style` (rule 7): CSS property names (custom properties too) to strings; in a
-    /// `clipPath` or `mask` (`clip`), no clip, mask or `all`.
+    /// `clipPath`, `mask` or `pattern` (`clip`), no clip, mask or `all`.
     fn style(&mut self, at: &str, s: &Map<String, Value>, clip: bool) -> Value {
         let mut out = Map::new();
         for (k, v) in s {

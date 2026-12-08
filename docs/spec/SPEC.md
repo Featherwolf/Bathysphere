@@ -2300,8 +2300,18 @@ they leave out.
      only as that component's child; `slot` is the prop's path in its typed shape, `/`-separated (`pages/2/content`).
      shim-l3 draws every slot in a mount of its own (rule 10), wherever Steam puts it (a `Dropdown` option's label
      in Steam's menu).
-3. **Limits and checks.** At most 10,000 nodes (slots count, a `doc`'s do not; a reference to an id, an `href` (a `use`, a `pattern` that paints the children of the one it names) or a `url(#id)` in an attribute or inline style, counts the nodes the element it names shows, those of nested references included, and a `clip-path` or `mask` reference counts them once for each node that could inherit it, counted as what its element's subtree and `href` show; a reference names the largest element with its id in the tree; a reference in a cycle is dropped, as browsers ignore it)
-   and 100 with `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
+3. **Limits and checks.** At most 10,000 nodes (slots count, a text one per 64 bytes, rounded up, except a `style` element's; a `doc`'s do not count).
+   A reference the browser resolves when it paints costs (the elements that paint with it) × (the nodes its target shows,
+   those of nested references included); a reference names the largest element with its id in the tree, and one in a
+   cycle is dropped, as browsers ignore it. By kind: an `href` paints its target once (a `use`; a `pattern` or gradient
+   that takes the children or stops of the one it names; a `textPath`); `fill` and `stroke`, which descendants inherit,
+   paint a `pattern` once for every node their element shows (any descendant may inherit them: an author rule can make
+   it, over its attribute or inline style) and anything else once (a gradient does not multiply painting); `clip-path`
+   and `mask*`, which are not inherited, paint once for their element and once for each descendant that says `inherit`
+   (or `var()`, or `all` so) to them, through `use`s too. A `pattern` or `mask`'s contents inherit from where it is and
+   are painted wherever it is used, which that count does not see, so an element that holds one names no `pattern`
+   with `fill` or `stroke`. Markers are dropped (rule 5), as are filters (`filter: url(#id)` could name no filter
+   element) and `url(#id)` anywhere else (rule 7). At most 100 nodes have `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
    a tree line within §5.2's 128; strings ≤ 4 KiB, except data URLs that follow `image.src` (≤ 256 KiB, in an
    attribute or a style value), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at
    most 5,000 handler props; §6.3's media and video limits. They are defaults until §10.2's device measurements set
@@ -2360,8 +2370,8 @@ they leave out.
    element the checks keep, as for `url(#id)`). Every attribute value passes rule 7's value check, its `url()` rule
    included. So there is no `foreignObject`, `script`, `image`, `a`, animation element, external `use`, filter
    primitive or `marker` (markers inside markers multiply what one path draws: no `marker-*` attribute or property
-   either). Clips and masks inside clips and masks multiply it too, however they are spelt, so a `clipPath` or `mask`
-   and everything in it take no `clip-path` or `mask` attribute and no `clip-path`, `mask` or `all` property (their
+   either). Clips and masks inside clips, masks and patterns multiply it too, however they are spelt, so a `clipPath`,
+   `mask` or `pattern` and everything in it take no `clip-path` or `mask` attribute and no `clip-path`, `mask` or `all` property (their
    `-webkit-` forms included; `mask-type` stays).
 6. **Events.** A handler prop is `on` and one of `Click`, `DoubleClick`, `ContextMenu`, `Change`, `Input`, `Submit`,
    `Focus`, `Blur`, `KeyDown`, `KeyUp`, `PointerDown`, `PointerUp`, `PointerMove`, `PointerEnter`, `PointerLeave`,
@@ -2386,7 +2396,8 @@ they leave out.
    elements, which such global names can reach, or draw outside its mounts), no `appearance: base-select` (no
    `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
    or `anchor-size()`, no `url()`, `var()` or other function in `cursor` (a cursor image is drawn outside the mount), and no
-   `url(#id)` in a custom property (no `var()` hides a reference). Each value is at most 4 KiB (256 KiB with a `data:`
+   `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
+   no `var()` hides one), where rule 3 counts it. Each value is at most 4 KiB (256 KiB with a `data:`
    image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
    set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
    rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
@@ -2525,8 +2536,7 @@ pseudo-classes in 20).
    `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), an `@media` or `@supports`
    whose condition holds a `url()`, the `::picker()` pseudo-element,
    and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, its properties and functions,
-   `appearance: base-select`, a typed `attr()`, an `@` outside a string, as in an inline value); a `url(#id)` may name any id, which takes the prefix, but not in `clip-path` or a `mask` property (`-webkit-`
-   forms included). A stylesheet's rules cannot be told apart by subtree as §6.8 rule 5 does, so nothing passes a
+   `appearance: base-select`, a typed `attr()`, an `@` outside a string, as in an inline value); no `url(#id)` names an element (rule 3 counts what a reference paints per element, which a rule cannot be). A stylesheet's rules cannot be told apart by subtree as §6.8 rule 5 does, so nothing passes a
    reference on to a clip or mask: those properties take no `var()`, `inherit`, `unset`, `revert` or `revert-layer`, and
    `all` is dropped. `@keyframes`
    and `@layer` names take the plugin's prefix
@@ -4049,10 +4059,10 @@ and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` inv
 tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0;
 RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
 (`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took and its
-reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, references counted against
-the largest element with their id and across a plugin's trees, a clip or mask counted once per node that could inherit
-it, references in cycles dropped, nothing that clips or masks in clip and mask contents, no reference passed on to a
-stylesheet's clips and masks, no `url(#id)` in custom properties, no function in `cursor`, drop reports escaped); hostd
+reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
+elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
+length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
+stylesheets or custom properties, no function in `cursor`, drop reports escaped); hostd
 does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
