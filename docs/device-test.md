@@ -160,7 +160,9 @@ wrong; send it only if it shows nothing private.
 4. **The Bathysphere Quick Access tab**: press the Quick Access button (...). One tab with Bathysphere's
    icon lists the plugins (EnhancedGV and Device Test Plugin). A on one opens its panel with focus inside; B goes
    back to the list with focus on that plugin. A text field brings up the on-screen keyboard. With Decky
-   installed: Decky's tab and plugins are all still there.
+   running: Decky's tab and Bathysphere's both show, in the tab strip and their panels, and Decky's plugins are
+   all still there. `bathys health` lists `quickAccessTab` only once Quick Access has been opened with a plugin
+   tab in it.
 5. **A plugin page** (the test plugin): open Device Test Plugin in the Bathysphere tab. Its panel says
    `greeting: hello the frontend from Device Test Plugin` (its Python backend answered). Press **Board**. Look
    for: Quick Access closes as the page opens (Steam's side menus close); focus starts inside the page;
