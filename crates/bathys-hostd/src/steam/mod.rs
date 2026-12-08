@@ -104,8 +104,10 @@ pub struct SteamTiming {
     pub readback: Duration,
     /// Steam must have run this long before hostd restarts it (§4: 90 s).
     pub min_steam_uptime: Duration,
-    /// A reload this soon after an injection counts towards the crash breaker (§4: 60 s).
+    /// A reload or Steam exit this soon after an injection counts towards the crash breaker (§4: 60 s) ...
     pub breaker_early: Duration,
+    /// ... when Steam's main process had run this long at the injection, or was not found (§4: 2 minutes).
+    pub breaker_steam_uptime: Duration,
     /// The crash breaker's window (§4: 10 minutes).
     pub breaker_window: Duration,
     /// How long the shim may take to say `hello` after an injection.
@@ -129,6 +131,7 @@ impl Default for SteamTiming {
             readback: Duration::from_millis(bathys_proto::rpc::broker::limits::LAUNCH_OPTIONS_READBACK_MS),
             min_steam_uptime: Duration::from_secs(90),
             breaker_early: Duration::from_secs(60),
+            breaker_steam_uptime: Duration::from_secs(120),
             breaker_window: Duration::from_secs(600),
             hello_timeout: Duration::from_secs(10),
             l3_poll: Duration::from_secs(2),

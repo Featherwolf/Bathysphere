@@ -6,8 +6,10 @@
 //! endpoint refuses foreign origins, injects with `Runtime` methods only (a per-injection binding
 //! name and nonce), answers the shim's ops, routes `shim.event`s, counts bad payloads, follows
 //! reloads with a fresh injection (removing the old binding) that registers live registrations again, and trips the
-//! crash breaker: `layers.l3` off after the second early reload, `layers.l2` off after the third, the plugin whose
-//! request was last sent (here its registration, sent again) suspended and its registration ended.
+//! crash breaker: `layers.l3` off after the second early reload or Steam exit that counts (one of an injection into a
+//! Steam at least 2 minutes old, or whose main process was not found), `layers.l2` off after the third, health naming
+//! the breaker until the setting is turned on again, the plugin whose request was last sent (here its registration,
+//! sent again) suspended and its registration ended.
 //!
 //! The tests use `tests/fixtures/steam/shim-double.js` (the bundle's injection contract with an
 //! in-page fake Steam), the L3 doubles below ([`SHIM_L3_HOST_DOUBLE`]: the same contract plus the
@@ -177,6 +179,21 @@ fn granted() -> Vec<Permission> {
     vec![Permission::SteamShim, Permission::SteamAppsRead, Permission::SteamAppsLaunchOptions]
 }
 
+/// Steam's main process (pid 77, started at boot) in the harness's `/proc`, `age` seconds after boot.
+fn steam_aged(h: &Harness, age: u32) {
+    let proc = h.root().join("proc");
+    std::fs::create_dir_all(proc.join("77")).unwrap();
+    std::fs::write(proc.join("77/stat"), "77 (steam) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n").unwrap();
+    std::fs::write(proc.join("uptime"), format!("{age}.00 0.00\n")).unwrap();
+}
+
+/// The health reason of a layer the crash breaker turned off.
+const TRIPPED: &str = "turned off by the crash breaker";
+
+fn reason(h: bathys_proto::api::LayerHealth) -> String {
+    h.reason.unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------------------------
@@ -195,6 +212,7 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
     open_tab(chrome.port, DECOY_URL).await;
     page_target(chrome.port, DECOY_URL).await;
     let h = host(chrome.port, fixture("shim-double.js")).await;
+    steam_aged(&h, 30);
     let ctx = h.ctx().clone();
     let svc = ctx.svc().steam.clone();
     assert_eq!(ctx.layer_health().l2.state, LayerState::Off, "nothing before layers.l2");
@@ -285,24 +303,39 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
     assert_eq!(dropped, 3, "wrong nonce, not JSON, bad nonce format");
     assert_eq!(svc.running_apps(), vec![AppId(620)], "a forged app.stopped did nothing");
 
-    // Reload 1: a fresh injection with a new binding, the old one removed.
-    page.eval_lossy("location.reload(), true").await;
-    let b2 = page
-        .until(
-            &format!("window.__double && window.__double.state.binding !== '{b1}' && window.__double.state.binding"),
-            "re-injection",
-        )
-        .await;
-    let b2 = b2.as_str().unwrap().to_owned();
-    assert_eq!(page.eval(&format!("typeof window['{b1}']")).await, "undefined", "the old binding was removed");
-    assert_eq!(page.eval(&format!("typeof window['{b2}']")).await, "function");
-    wait_layer(&ctx, false, &[LayerState::Ok]).await;
-    assert!(ctx.settings().layers.l3, "one early reload trips nothing");
+    // Three reloads, each a fresh injection with a new binding, the old one removed; before each, Steam changes to what
+    // the next injection finds: 30 s old, then 1,000 s old (as after a suspend, which ages Steam's clock but not the
+    // injection's), then no main process. The first two lose injections into a Steam 30 s old and count for nothing
+    // (Steam reloads its UI by itself while it starts); the third counts, and one trips nothing.
+    let mut b2 = b1;
+    for next in [Some(30), Some(1000), None] {
+        match next {
+            Some(age) => steam_aged(&h, age),
+            None => std::fs::remove_dir_all(h.root().join("proc/77")).unwrap(),
+        }
+        page.eval_lossy("location.reload(), true").await;
+        let next = page
+            .until(
+                &format!(
+                    "window.__double && window.__double.state.binding !== '{b2}' && window.__double.state.binding"
+                ),
+                "re-injection",
+            )
+            .await;
+        let next = next.as_str().unwrap().to_owned();
+        assert_eq!(page.eval(&format!("typeof window['{b2}']")).await, "undefined", "the old binding was removed");
+        assert_eq!(page.eval(&format!("typeof window['{next}']")).await, "function");
+        b2 = next;
+        wait_layer(&ctx, false, &[LayerState::Ok]).await;
+        assert!(ctx.settings().layers.l3, "only an injection into a Steam 2 minutes old counts; one trips nothing");
+    }
     assert!(svc.running_apps().is_empty() || svc.running_apps() == vec![AppId(620)]);
 
-    // The registration again in this injection (its plugin's only request here), then reload 2: layers.l3 off, its
-    // plugin suspended and the registration ended.
+    // The registration again in this injection (its plugin's only request here), then the second counted reload (its
+    // injection found no Steam main process, which counts): layers.l3 off, its plugin suspended and the registration
+    // ended.
     page.until(&format!("{registers}.length === 1"), "the registration sent again").await;
+    steam_aged(&h, 1000);
     page.eval_lossy("location.reload(), true").await;
     let suspended = next_event(&mut sub, "the suspension", |e| match e {
         Event::ShimCallsSuspended { plugin } => Some(plugin.clone()),
@@ -312,19 +345,76 @@ async fn injection_ops_reloads_and_the_crash_breaker_body() {
     assert_eq!(suspended.as_str(), PLUGIN);
     wait_for("layers.l3 off", || !ctx.settings().layers.l3).await;
     assert!(ctx.settings().layers.l2);
-    page.until(&format!("window.__double && window.__double.state.binding !== '{b2}'"), "the third injection").await;
+    page.until(&format!("window.__double && window.__double.state.binding !== '{b2}'"), "the next injection").await;
     wait_layer(&ctx, false, &[LayerState::Ok]).await;
+    assert!(reason(ctx.layer_health().l3).starts_with(TRIPPED), "{:?}", ctx.layer_health().l3);
     let e = broker.call(&call, "steam.call", &json!({"method": "Apps.GetPlaytime", "args": [620]})).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Eperm, "suspended plugins are refused");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(page.eval(registers).await, json!([]), "not registered again");
 
-    // Reload 3: layers.l2 off, no more injections.
+    // The third counted reload: layers.l2 off, no more injections.
     page.eval_lossy("location.reload(), true").await;
     wait_for("layers.l2 off", || !ctx.settings().layers.l2).await;
     wait_layer(&ctx, false, &[LayerState::Off]).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(page.eval("typeof window.__double").await, "undefined", "not injected again");
+    assert!(reason(ctx.layer_health().l2).starts_with(TRIPPED), "{:?}", ctx.layer_health().l2);
+    assert!(reason(ctx.layer_health().l3).starts_with(TRIPPED), "{:?}", ctx.layer_health().l3);
+
+    // Each setting turned on again ends its breaker reason.
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    assert!(!reason(ctx.layer_health().l2).starts_with(TRIPPED), "{:?}", ctx.layer_health().l2);
+    assert!(reason(ctx.layer_health().l3).starts_with(TRIPPED), "{:?}", ctx.layer_health().l3);
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    assert!(!reason(ctx.layer_health().l3).starts_with(TRIPPED), "{:?}", ctx.layer_health().l3);
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn early_steam_exits_count_only_for_a_steam_2_minutes_old() {
+    tokio::time::timeout(TEST_TIME, early_steam_exits_count_only_for_a_steam_2_minutes_old_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn early_steam_exits_count_only_for_a_steam_2_minutes_old_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    // hostd checks the listener in a `/proc` of links to the real one, whose `net` can be taken away: the DevTools
+    // listener is gone, as when Steam exits, and comes back when it starts again.
+    let mirror = tempfile::tempdir().unwrap();
+    for e in std::fs::read_dir("/proc").unwrap().flatten() {
+        let name = e.file_name();
+        if name == "net" || name.to_str().is_some_and(|n| n.parse::<u32>().is_ok()) {
+            std::os::unix::fs::symlink(e.path(), mirror.path().join(&name)).unwrap();
+        }
+    }
+    let root = mirror.path().to_owned();
+    let h = host_with(chrome.port, fixture("shim-double.js"), move |c| c.steam.listener.proc_root = root).await;
+    steam_aged(&h, 30);
+    let ctx = h.ctx().clone();
+    let svc = ctx.svc().steam.clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let page = Driver::attach(chrome.port, STEAM_URL).await;
+    let mut b = page.until("window.__double && window.__double.state.binding", "the first injection").await;
+    // Four exits; before each, Steam changes to what the next injection finds. The first two lose injections into a
+    // Steam 30 s old (people quit Steam soon after starting it) and count for nothing; the next two count and trip L3.
+    for (i, next) in [30, 1000, 1000, 1000].into_iter().enumerate() {
+        steam_aged(&h, next);
+        std::fs::rename(mirror.path().join("net"), mirror.path().join("net.off")).unwrap();
+        step("Steam exits", async {
+            while svc.health().await.cdp.bind != CdpBind::Closed {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        std::fs::rename(mirror.path().join("net.off"), mirror.path().join("net")).unwrap();
+        let expr = format!("window.__double && window.__double.state.binding !== {b} && window.__double.state.binding");
+        b = page.until(&expr, "the injection after Steam started again").await;
+        assert_eq!(ctx.settings().layers.l3, i < 3, "after exit {}", i + 1);
+    }
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
