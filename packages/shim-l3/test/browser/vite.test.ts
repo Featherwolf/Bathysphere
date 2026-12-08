@@ -123,7 +123,8 @@ test("vite: the resolver resolves the pack over the page's chunks; the unexporte
   assert.equal(res["ok"], true, JSON.stringify(res));
   assert.equal(res["reason"], undefined, "the shipped Vite pack resolves without a degraded note");
   for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media"]) {
-    const h = await host.until(() => host.lastHealth(p), `${p} health`);
+    // Quick Access health comes once the menu has drawn our tab: the menu is opened until it has
+    const h = await host.until(async () => (p === "quickAccessTab" && (await host.fake("qam(true)")), host.lastHealth(p)), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
   }
   // the lazy chunk was read as text (to scan it) but never imported, so it never ran
@@ -220,7 +221,9 @@ test("vite: another loader's wrapper on the renderer before shim-l3 hides its ma
   await h.until(() => h.ops("hello").length > 0, "hello");
   assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "vite", pack: testPack("vite") }), /started/);
   await h.push("l3.mounts", MOUNTS);
-  assert.equal((await h.until(() => h.lastHealth("quickAccessTab"), "qam health"))["ok"], true);
+  const qh = await h.until(async () => (await h.fake("qam(true)"), h.lastHealth("quickAccessTab")), "qam health");
+  assert.equal(qh["ok"], true, JSON.stringify(qh));
+  assert.match(String(qh["reason"]), /found from its tab panels/);
   await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   const entry = `bathysphere:${QAM_KEY}:${PLUGIN}:qam`;
   await h.until(() => h.value<boolean>(`!!document.querySelector('[data-label="${entry}"]')`), "the plugin in the Bathysphere tab");

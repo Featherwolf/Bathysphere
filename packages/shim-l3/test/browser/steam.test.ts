@@ -45,6 +45,9 @@ async function start(pack: unknown = testPack("webpack")): Promise<void> {
   await host.push("l3.mounts", MOUNTS);
 }
 
+/** Quick Access health comes once the menu has drawn our tab: open the menu until it has. */
+const qamHealth = (): Promise<Record<string, unknown>> => host.until(async () => (await host.fake("qam(true)"), host.lastHealth("quickAccessTab")), "qam health");
+
 before(async () => {
   browser = await playwright.chromium.launch();
   context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
@@ -60,7 +63,7 @@ test("the resolver resolves the pack on the webpack registry and every point rep
   const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
   assert.equal(res["ok"], true, JSON.stringify(res));
   for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media", "route"]) {
-    const h = await host.until(() => host.lastHealth(p), `${p} health`);
+    const h = p === "quickAccessTab" ? await qamHealth() : await host.until(() => host.lastHealth(p), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
   }
   // nothing of shim-l3 on window, the probe chunk was taken out of webpackChunksteamui again
@@ -82,7 +85,7 @@ test("a pack without core.reactDomClient pauses only the game page, with the rea
   const g = await host.until(() => host.lastHealth("gamePage"), "gamePage health");
   assert.equal(g["ok"], false);
   assert.match(String(g["reason"]), /core\.reactDomClient/);
-  assert.equal((await host.until(() => host.lastHealth("quickAccessTab"), "qam health"))["ok"], true);
+  assert.equal((await qamHealth())["ok"], true);
   assert.equal((await host.until(() => host.lastHealth("resolver"), "resolver"))["ok"], true);
 });
 
@@ -308,7 +311,7 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   await start();
   const timer = { plugin: "io.github.bob.timer", pluginName: "Timer", point: "quickAccessTab", id: "main", title: "Timer" };
   await host.push("l3.mounts", { points: [...MOUNTS.points, timer] });
-  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  await qamHealth();
   const opens = (): number => host.ops("surface.open").filter((m) => m.p["surface"] === "quickAccessTab").length;
   const closes = (): number => host.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length;
   await host.fake("qam(true)");
@@ -395,33 +398,72 @@ test("Quick Access tab: teardown (the shim is re-injected) restores Steam's rend
 
 // Another loader's Quick Access tab (Decky's on the device, key 999): its wrapper replaces the renderer's type.
 const OTHER_TABS = ["qamtab:notifications", "qamtab:settings", "qamtab:999", `qamtab:${QAM_KEY}`];
+const OUR_TABS = ["qamtab:notifications", "qamtab:settings", `qamtab:${QAM_KEY}`];
 const qamTabs = (): Promise<string[]> => host.value<string[]>(`[...document.querySelectorAll(".qam-tab")].map((t) => t.dataset.label)`);
+/** The menu, drawn again until its tab buttons are `want` (the point looks every 2 s). */
+const tabsBecome = (want: string[], what: string): Promise<boolean> =>
+  host.until(async () => (await host.fake("qam(true)"), JSON.stringify(await qamTabs()) === JSON.stringify(want)), what);
+/** Our tab's panel is in the panels too, and A on the plugin opens it. */
+async function ourPanelOpens(): Promise<void> {
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".qam-panel .bathysphere-l3-qam-list")`), "our list in the panels");
+  assert.equal(await host.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
+  await host.fake(`press("A")`);
+  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
+}
 
 test("Quick Access beside another loader's tab, its wrapper there first: found from the tab panels, both tabs show, A opens ours", async () => {
   await freshPage();
   await host.fake("otherLoader()");
   await start();
-  assert.equal((await host.until(() => host.lastHealth("quickAccessTab"), "qam health"))["ok"], true, JSON.stringify(host.lastHealth("quickAccessTab")));
-  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
-  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "our list");
+  const h = await qamHealth();
+  assert.equal(h["ok"], true, JSON.stringify(h));
+  assert.match(String(h["reason"]), /found from its tab panels/);
   assert.deepEqual(await qamTabs(), OTHER_TABS);
-  assert.equal(await host.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
-  await host.fake(`press("A")`);
-  await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
+  await ourPanelOpens();
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Quick Access: another loader's wrapper put on after ours, around Steam's renderer, drops our tab; the next check wraps it again", async () => {
+  await freshPage();
+  await start();
+  assert.equal((await qamHealth())["reason"], undefined, "found by its marker");
+  await tabsBecome(OUR_TABS, "our tab");
+  await host.fake("otherLoader()");
+  await tabsBecome(OTHER_TABS, "both tabs again");
+  await host.until(() => host.lastHealth("quickAccessTab")?.["reason"] === "wrapped again over another loader's wrapper", "health after the menu drew our tab again");
+  await ourPanelOpens();
+  // the loader unpatches (Steam's renderer back on the memo) while ours is on top: its stale
+  // wrapper leaves the menu, ours stays
+  await host.fake(`otherLoader("off")`);
+  await tabsBecome(OUR_TABS, "only our tab");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Quick Access: another loader's wrapper put on around ours finds Steam's body; ours goes on top again, both tabs show", async () => {
+  await freshPage();
+  await start();
+  await qamHealth();
+  await tabsBecome(OUR_TABS, "our tab");
+  await host.fake(`otherLoader("current")`);
+  await tabsBecome(OTHER_TABS, "both tabs");
+  await ourPanelOpens();
   assert.equal(host.lastHealth("quickAccessTab")?.["ok"], true);
   assert.deepEqual(pageErrors, []);
 });
 
-test("Quick Access: another loader's wrapper put on the renderer after ours drops our tab; the next look wraps it again", async () => {
+test("Quick Access: only the menu renderer is wrapped, not the memos below it; another window's modal root drawing on its own leaves the point healthy", async () => {
   await freshPage();
   await start();
-  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
-  await host.fake("qam(true)");
-  await host.until(async () => (await qamTabs()).includes(`qamtab:${QAM_KEY}`), "our tab");
-  await host.fake("otherLoader()");
-  await host.until(async () => (await host.fake("qam(true)"), (await qamTabs()).length === 4), "both tabs again");
-  assert.deepEqual(await qamTabs(), OTHER_TABS);
-  assert.equal(host.lastHealth("quickAccessTab")?.["ok"], true);
+  await qamHealth();
+  await host.fake("qam(false)");
+  for (let i = 0; i < 4; i++) {
+    await host.fake("tick()");
+    await page.waitForTimeout(50);
+  }
+  await page.waitForTimeout(200);
+  assert.deepEqual(host.lastHealth("quickAccessTab"), { point: "quickAccessTab", ok: true });
+  await tabsBecome(OUR_TABS, "our tab");
   assert.deepEqual(pageErrors, []);
 });
 
@@ -442,7 +484,7 @@ test("library context menu: our entry is added and runs menu.run with the appid"
 test("shim-l3 installs once per injection: a second load is inert (one tab, one slot)", async () => {
   await freshPage();
   await start();
-  await host.until(() => host.lastHealth("quickAccessTab"), "qam health");
+  await qamHealth();
   const n = host.ops("l3.health").length;
   assert.equal(await host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), "inert: no port");
   await host.push("l3.mounts", MOUNTS);

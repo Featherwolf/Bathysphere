@@ -143,11 +143,16 @@ the list, with focus on that plugin. The chosen plugin's surface is open while t
 is selected and the menu visible, and closes otherwise (and on B); it opens again when the tab is
 shown again. On teardown the previous `type` is restored. When another loader's wrapper replaced
 the renderer's `type` first (its markers gone), the renderer is found from the menu's tab panels
-(`qam.tabPanel`): up past the part holding the `tabs` list, the nearest memo; its `type` is wrapped
-whatever it is, and the body's element, which may carry that loader's stand-in, is the one with the
-body's props (`onFocusNavDeactivated`). For 3 minutes after injection (every 250 ms for 10 s, then
-every 2 s) the point wraps again a renderer whose `type` is no longer ours, never our own wrapper;
-health is ok once a renderer is wrapped, and fails when neither way finds one. Self-test: when the menu renders 3 times
+(`qam.tabPanel`): up past the body's own fiber (its props hold `onFocusNavDeactivated`, whatever
+function another loader gives it; below it are Steam's per-tab memos and the modal manager's root
+memo), the nearest memo. Its `type` is wrapped whatever it is, and the body's element, which may
+carry that loader's stand-in, is the one with the body's props. The wrapper acts only while it is
+the memo's `type` (outermost). The renderer is looked for for 3 minutes after injection (every
+250 ms for 10 s, then every 2 s); then, every 2 s for the injection, the point reads each wrapped
+memo's `type` and, when it is no longer our newest wrapper, wraps it again on top (never over one of
+ours) and moves the menu's fibers to it; more than 10 times in a minute pauses the point. Health is
+ok once the menu, through our outermost wrapper, has drawn the list with our tab, with a detail when
+the renderer was found from its tab panels or wrapped again. Self-test: when the menu renders 3 times
 in a row, with our tab to add, and the tabs host is not in its output, the point pauses ("the Quick
 Access tabs host (qam.tabsHost) was not found in the menu's render") so its panels fall back to L1
 instead of the point staying healthy while drawing nothing.
