@@ -104,9 +104,9 @@ pub struct SteamTiming {
     pub readback: Duration,
     /// Steam must have run this long before hostd restarts it (§4: 90 s).
     pub min_steam_uptime: Duration,
-    /// A reload this soon after an injection counts towards the crash breaker (§4: 60 s) ...
+    /// A reload or Steam exit this soon after an injection counts towards the crash breaker (§4: 60 s) ...
     pub breaker_early: Duration,
-    /// ... when Steam's main process had run this long at the injection (§4: 2 minutes).
+    /// ... when Steam's main process had run this long at the injection, or was not found (§4: 2 minutes).
     pub breaker_steam_uptime: Duration,
     /// The crash breaker's window (§4: 10 minutes).
     pub breaker_window: Duration,

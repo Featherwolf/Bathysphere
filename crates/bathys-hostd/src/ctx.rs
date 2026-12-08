@@ -343,12 +343,17 @@ impl HostCtx {
         Ok(())
     }
 
-    /// The crash breaker turns `l` off (§4); health says so until the setting is turned on again.
+    /// The crash breaker turns `l` off (§4), and L3 with L2; health says so for each layer it
+    /// turned off until that setting is turned on again.
     pub fn breaker_off(&self, l: Layer) -> RpcResult<()> {
-        if self.layer_switched_on(l) {
-            self.tripped().insert(l);
+        let off: Vec<Layer> =
+            [Layer::L2, Layer::L3].into_iter().filter(|&m| m >= l && self.layer_switched_on(m)).collect();
+        self.tripped().extend(&off);
+        let r = self.set_setting(if l == Layer::L2 { "layers.l2" } else { "layers.l3" }, &Value::Bool(false));
+        if r.is_err() {
+            self.tripped().retain(|m| !off.contains(m));
         }
-        self.set_setting(if l == Layer::L2 { "layers.l2" } else { "layers.l3" }, &Value::Bool(false))
+        r
     }
 
     fn tripped(&self) -> std::sync::MutexGuard<'_, BTreeSet<Layer>> {
@@ -531,14 +536,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_crash_breaker_is_named_only_for_a_layer_it_turned_off() {
+    async fn the_crash_breaker_is_named_only_for_the_layers_it_turned_off() {
         let d = tempfile::tempdir().unwrap();
         let ctx = test_ctx(d.path(), false);
-        ctx.set_setting("layers.l2", &Value::Bool(true)).unwrap();
+        let on = |key| ctx.set_setting(key, &Value::Bool(true)).unwrap();
+        let reasons = || {
+            let h = ctx.layer_health();
+            [h.l2.reason.unwrap_or_default(), h.l3.reason.unwrap_or_default()]
+        };
+        on("layers.l2");
         // L3 was already off: the breaker's first trip turns nothing off.
         ctx.breaker_off(Layer::L3).unwrap();
         ctx.set_layer_health(Layer::L3, LayerHealth { state: LayerState::Ok, reason: None });
         assert_eq!(ctx.layer_health().l3.reason.as_deref(), Some("turned off in settings"));
+        // Turning L2 off turns L3 off with it.
+        on("layers.l3");
+        ctx.breaker_off(Layer::L2).unwrap();
+        assert!(reasons().iter().all(|r| r.starts_with("turned off by the crash breaker")), "{:?}", reasons());
+        // A trip whose setting cannot be written marks nothing: the next off is the user's.
+        on("layers.l2");
+        on("layers.l3");
+        let file = ctx.paths().state_file();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(ctx.breaker_off(Layer::L2).is_err());
+        std::fs::remove_dir(&file).unwrap();
+        ctx.set_setting("layers.l2", &Value::Bool(false)).unwrap();
+        assert_eq!(reasons(), ["turned off in settings"; 2]);
     }
 
     #[tokio::test]

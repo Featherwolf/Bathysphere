@@ -5,7 +5,7 @@
 //! result shapes), keeps the Steam context (running apps, focus, Home's shortcut, locale),
 //! drives the shim link and L3, and applies the §4 rules that belong to the shim: the debug flag
 //! follows `layers.l2`, the crash breaker turns `layers.l3`, then `layers.l2` off after early
-//! reloads and suspends the plugin whose `steam.call` was last in flight, and L2/L3 health is
+//! reloads or exits and suspends the plugin whose `steam.call` was last in flight, and L2/L3 health is
 //! reported through [`HostCtx::set_layer_health`].
 //!
 //! Background work (started in [`Component::start`], stopped in [`Component::shutdown`]): the
@@ -243,6 +243,8 @@ impl SteamSvc {
                     request_timeout: cfg.timing.internal_timeout,
                     hello_timeout: cfg.timing.hello_timeout,
                     early: cfg.timing.breaker_early,
+                    steam_age: cfg.timing.breaker_steam_uptime,
+                    steam: steam.clone(),
                 },
             )
         });
@@ -1419,9 +1421,9 @@ impl LinkEvents for Svc {
         self.refresh_l3().await;
     }
 
-    async fn on_lost(&self, inj: InjectionInfo, early: bool, _reason: LostReason) {
-        // An injection that never said hello is not current, but its early loss still counts
-        // towards the crash breaker.
+    async fn on_lost(&self, inj: InjectionInfo, counted: bool, _reason: LostReason) {
+        // An injection that never said hello is not current, but its loss still counts towards
+        // the crash breaker.
         let current = {
             let mut st = lock(&self.st);
             if st.inj == Some(inj) {
@@ -1447,12 +1449,7 @@ impl LinkEvents for Svc {
             }
             None => None,
         };
-        // §4: Steam reloads its UI by itself while it starts, so a reload counts only when
-        // Steam's main process is running and had run for `breaker_steam_uptime` at the injection.
-        let need = self.cfg.timing.breaker_steam_uptime + inj.at.elapsed();
-        let steam = self.steam.clone();
-        let uptime = move || restart::process_uptime(&steam.config().proc_root, steam.proc().steam_pid()?);
-        if early && tokio::task::spawn_blocking(uptime).await.ok().flatten().is_some_and(|u| u >= need) {
+        if counted {
             self.breaker(at).await;
         }
         self.refresh_l2_health();
