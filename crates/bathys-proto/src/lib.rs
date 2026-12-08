@@ -14,7 +14,7 @@
 //! | [`rpc`] | §5.2, §5.3, §5.5 | runtime and backend stdio messages, error codes, line codec, broker params and results |
 //! | [`launch_options`] | §3.2, §5.3 | the launch-options parser and rewriter hostd uses |
 //! | [`navigate`] | §5.6 | what a `ui.navigate` path opens: a declared route, a reviewed Steam page, or nothing |
-//! | [`ui`] | §6 | UI tree validation (authored and delivered), rich text, typed [`ui::Node`] trees |
+//! | [`ui`] | §6 | UI tree validation (authored and delivered), rich text, typed [`ui::Node`] trees; element trees and plugin CSS ([`ui::elements`], [`ui::css`], §6.8, §6.9) |
 //! | [`callable`] | §7, §7.2 | the plugin-callable allowlist, the L2 contract, `steam.call`/`steam.store.get` checks |
 //! | [`shim`] | §7.1 | the shim's CDP transport: target matching, shim ops and host pushes |
 //! | [`api`] | §8 | hostd WebSocket API: requests, responses, pushes, typed op params/results, settings |
