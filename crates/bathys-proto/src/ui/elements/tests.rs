@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::ui::data_ref;
+use std::collections::BTreeMap;
 
 pub(crate) const ID: &str = "io.example.notes";
 
@@ -221,6 +222,7 @@ fn svg_keeps_its_elements_and_drops_the_rest() {
         "Button",
         "iframe",
         "discard",
+        "marker",
     ] {
         assert!(svg(json!([{"key": "x", "tag": tag, "children": [{"key": "t", "text": "x"}]}])).get("children").is_none(), "{tag}");
     }
@@ -258,6 +260,9 @@ fn svg_attributes_pass_the_value_check() {
         json!({"style": "fill:red"}),
         json!({"aria-label": "a <b>"}),
         json!({"values": "0;1"}),
+        json!({"marker-mid": "url(#g)"}),
+        json!({"marker-start": "none"}),
+        json!({"cursor": "url(data:image/png;base64,iVBORw0KGgo=) 1 1, auto"}),
     ] {
         assert_eq!(attrs(props.clone()), json!({}), "{props}");
     }
@@ -514,6 +519,11 @@ fn inline_styles_follow_rule_7() {
         ("WillChange", json!("x")),
         ("will-change ", json!("x")),
         ("color", json!(1)),
+        ("marker-mid", json!("url(#m)")),
+        ("cursor", json!("url(data:image/png;base64,iVBORw0KGgo=), auto")),
+        ("animation-timeline", json!("scroll(root)")),
+        ("container-name", json!("x")),
+        ("top", json!("anchor(--a top)")),
     ] {
         assert_eq!(st(one(k, v.clone())), json!({}), "{k}: {v}");
     }
@@ -602,8 +612,10 @@ fn slots_name_node_props_of_their_component() {
 fn element_components_json_is_well_formed() {
     fn kind_ok(k: &Value) -> bool {
         match k {
-            Value::String(s) => ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str()),
-            Value::Array(a) => a.len() == 1 && kind_ok(&a[0]),
+            Value::String(s) => {
+                s.starts_with('=') || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+            }
+            Value::Array(a) => !a.is_empty() && a.iter().all(kind_ok),
             Value::Object(o) => o.values().all(kind_ok),
             _ => false,
         }
@@ -658,6 +670,33 @@ fn the_spec_lists_these_names_and_limits() {
     components.dedup();
     assert_eq!(components, COMPONENTS.keys().cloned().collect::<Vec<_>>());
     assert_eq!(ticks(&s, "Any property but ", ", no `appearance"), crate::ui::css::DROPPED_PROPERTIES);
+    let attrs: Vec<&str> = ticks(&s, "- Attributes: ", "; `for` on")
+        .into_iter()
+        .filter(|a| !["style", "id", "aria-*", "data-*", "data-bs-*"].contains(a))
+        .collect();
+    assert_eq!(attrs, HTML_ATTRIBUTES);
+    assert_eq!(ticks(&s, "on form controls (", ")"), FORM_CONTROLS);
+    assert_eq!(ticks(&s, "`textarea`): ", "; on `video` "), FORM_ATTRIBUTES);
+    assert_eq!(ticks(&s, "; on `video` ", " and `poster`"), VIDEO_ATTRIBUTES);
+    let svg: Vec<&str> =
+        ticks(&s, "presentation and geometry attributes (", ")").into_iter().chain(["viewBox", "preserveAspectRatio"]).collect();
+    assert_eq!(svg, SVG_ATTRIBUTES);
+    let fns = |from: &str, to: &str| -> Vec<String> {
+        let mut f: Vec<String> = ticks(&s, from, to).into_iter().map(|f| f.trim_end_matches("()").to_owned()).collect();
+        f.sort();
+        f
+    };
+    let mut images: Vec<String> = crate::ui::css::IMAGE_FUNCTIONS.iter().chain(&["src"]).map(|f| f.to_string()).collect();
+    images.sort();
+    assert_eq!(fns("(`media.get`). Inside ", " every image"), images);
+    let sorted = |l: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = l.iter().map(|f| f.to_string()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(fns("a function there but ", " in `animation`"), sorted(crate::ui::css::TIMING_FUNCTIONS));
+    assert_eq!(fns("no `attr()` with a type, no ", ", and no `url()`"), sorted(crate::ui::css::DROPPED_FUNCTIONS));
+    assert!(s.contains(&format!("`key` (1–{MAX_KEY_BYTES} bytes")));
     let at_rules: Vec<String> = crate::ui::css::AT_RULES.iter().map(|a| format!("@{a}")).collect();
     let mut spec_at_rules = ticks(&s, "only what it understood: style rules, ", ". It drops");
     spec_at_rules.sort();
@@ -676,9 +715,105 @@ fn the_spec_lists_these_names_and_limits() {
         (crate::ui::css::MAX_PLUGIN_CSS_RULES, "≤ 512 KiB and ≤ 10,000 rules"),
         (crate::ui::css::MAX_COMPOUNDS, "more than 32 compound selectors"),
         (crate::ui::css::MAX_PSEUDO_NESTING, "more than 4 deep"),
+        (crate::ui::css::MAX_BLOCK_NESTING, "nested more than 32 deep"),
     ] {
         let digits: String = n.to_string();
         let grouped = if n >= 1000 { format!("{},{}", &digits[..digits.len() - 3], &digits[digits.len() - 3..]) } else { digits };
         assert!(s.contains(text) && text.contains(&grouped), "{text}: {n}");
     }
+}
+
+/// Adversarial review, hole 2: the 9-node tree of nested markers is delivered without them.
+#[test]
+fn markers_are_not_drawn() {
+    let line = |k: &str| json!({"key": k, "tag": "polyline", "props": {"points": "0 0 9 0", "marker-mid": "url(#m)", "style": {"marker": "url(#m)"}}});
+    let t = out(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "m", "tag": "marker", "props": {"id": "m", "markerWidth": 10, "orient": "auto"}, "children": [line("l1")]},
+        line("l0"),
+    ]}]));
+    assert_eq!(t[0]["children"], json!([{"key": "l0", "tag": "polyline", "props": {"points": "0 0 9 0", "style": {}}}]));
+}
+
+/// Adversarial review, hole 3: an id is unique in a tree, and the check reports each id's `use`s
+/// and what its element shows, for hostd to count `use`s across the plugin's trees.
+#[test]
+fn ids_are_unique_and_uses_are_reported_per_id() {
+    let p = p();
+    let twice = json!([{"key": "s", "tag": "svg", "children": [{"key": "a", "tag": "g", "props": {"id": "x"}}, {"key": "b", "tag": "g", "props": {"id": "x"}}]}]);
+    assert_eq!(fails(twice), ("/children/0/children/1/props/id".into(), "invalid-tree"));
+    assert_eq!(
+        fails(json!([{"key": "a", "tag": "div", "props": {"id": "x"}}, {"key": "b", "tag": "span", "props": {"id": "x"}}])).1,
+        "invalid-tree"
+    );
+    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "g", "tag": "g", "props": {"id": "x"}, "children": [{"key": "r1", "tag": "rect"}, {"key": "r2", "tag": "rect"}]},
+        {"key": "u1", "tag": "use", "props": {"href": "#x"}},
+        {"key": "u2", "tag": "use", "props": {"href": "#x"}},
+        {"key": "h", "tag": "g", "props": {"id": "y"}, "children": [{"key": "u3", "tag": "use", "props": {"href": "#x"}}]},
+    ]}]))
+    .unwrap();
+    assert_eq!(r.uses, BTreeMap::from([(format!("{p}x"), 3)]));
+    assert_eq!(r.shown, BTreeMap::from([(format!("{p}x"), 3), (format!("{p}y"), 5)]));
+}
+
+/// Adversarial review, hole 6, and the first review's component gaps and finding 5.
+#[test]
+fn component_props_from_the_reviews() {
+    let options = json!({"focusable": false, "rgOptions": [{"label": "G", "options": [{"data": 1, "label": "a", "x": {"y": 2}}]}]});
+    assert_eq!(
+        props("Dropdown", options),
+        json!({"focusable": false, "rgOptions": [{"label": "G", "options": [{"data": 1, "label": "a"}]}]})
+    );
+    assert_eq!(props("MenuItem", json!({"onClick": "h:1", "selected": true})), json!({"onClick": "h:1", "selected": true}));
+    assert_eq!(props("ModalRoot", json!({"onOK": "h:2"})), json!({"onOK": "h:2"}));
+    assert_eq!(
+        props("PanelSectionRow", json!({"className": "a", "style": {"color": "red"}})),
+        json!({"className": "a", "style": {"color": "red"}})
+    );
+    let r = check(json!([{"key": "m", "tag": "MenuItem", "props": {"onClick": "h:7"}}])).unwrap();
+    assert_eq!(r.handlers, [(HandlerId(7), true)]);
+    // `SidebarNavigation`'s pages may be `'separator'`; another string drops them.
+    let pages = json!({"pages": [{"identifier": "a"}, "separator", {"identifier": "b"}]});
+    assert_eq!(props("SidebarNavigation", pages.clone()), pages);
+    assert_eq!(props("SidebarNavigation", json!({"pages": ["other"]})), json!({}));
+    let t = out(
+        json!([{"key": "n", "tag": "SidebarNavigation", "props": pages, "children": [{"key": "s", "slot": "pages/2/content", "children": []}]}]),
+    );
+    assert_eq!(t[0]["children"][0]["slot"], "pages/2/content");
+}
+
+/// First review, finding 6.
+#[test]
+fn what_is_dropped_is_reported() {
+    let r = check(json!([
+        {"key": "a", "tag": "script"},
+        {"key": "b", "tag": "div", "props": {"onclick": "x", "onFoo": "h:1", "style": {"will-change": "x"}}, "html": "<p>", "children": [{"key": "t", "text": "x"}]},
+        {"key": "c", "tag": "Toggle", "props": {"route": "/x"}},
+        {"key": "s", "tag": "style", "children": [{"key": "u", "text": "@import 'x';"}]},
+    ]))
+    .unwrap();
+    let d: BTreeMap<&str, &str> = r.dropped.0.iter().map(|(k, w)| (*k, w.as_str())).collect();
+    assert_eq!(
+        d,
+        BTreeMap::from([
+            ("element", "/children/0"),
+            ("handler", "/children/1/props/onFoo"),
+            ("attribute", "/children/1/props/onclick"),
+            ("declaration", "/children/1/props/style/will-change"),
+            ("prop", "/children/1/html"),
+            ("rule", "/children/3: @import"),
+        ])
+    );
+}
+
+/// First review's nits: a data URL's 256 KiB only for a real one, `aria-*` from WAI-ARIA 1.2 only,
+/// and no `doc` on a void element.
+#[test]
+fn nits_from_the_first_review() {
+    let fake = format!("url(data:image/png;base64,{})", "!".repeat(5000));
+    assert_eq!(fails(json!([{"key": "a", "tag": "div", "props": {"style": {"background": fake}}}])).1, "string-too-long");
+    let both = format!("{} url(data:image/png;base64,iVBORw0KGgo=)", "x".repeat(5000));
+    assert_eq!(fails(json!([{"key": "a", "tag": "div", "props": {"style": {"background": both}}}])).1, "string-too-long");
+    assert_eq!(props("div", json!({"aria-foo": "x", "aria-actions": "a", "aria-label": "L"})), json!({"aria-label": "L"}));
+    assert!(out(json!([{"key": "i", "tag": "img", "html": "<p>x</p>"}]))[0].get("doc").is_none());
 }

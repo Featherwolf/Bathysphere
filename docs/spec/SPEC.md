@@ -2310,17 +2310,22 @@ they leave out.
    (§6.3; `invalid-tree`, or §6's `duplicate-key`, `invalid-handler`, `string-too-long`, `tree-too-large` and
    `too-many-remote-images` where they fit). Anything else these rules do not allow is dropped (an element with its subtree, an attribute, a prop, a
    handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
-   drawable when one part of it is refused; hostd logs the first of each kind per sandbox run in the plugin's log.
+   drawable when one part of it is refused; the checks report the first of each kind with where it was, and hostd
+   logs the first of each kind per sandbox run in the plugin's log. An `id` used twice in a tree refuses it. The
+   plugin's trees shown in one document share their ids, and a `use` shows the first element with its id there: so
+   hostd counts each `use` against the largest element with its id among those trees (the checks report each tree's
+   `use`s per id and the nodes each of its ids' elements shows).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
    A `style` element is plugin CSS (§6.9): its text, delivered checked as its one text child; its attributes, `html`
    and other children are dropped.
-   - Attributes: `class`, `style`, `id`, `title`, `alt`, `role`, `aria-*`, `data-*` (not `data-bs-*`, the host's),
-     `hidden`, `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; `for` on `label`;
-     `open` on `details`; on form controls `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
+   - Attributes: `class`, `style`, `id`, `title`, `alt`, `role`, `aria-*` (WAI-ARIA 1.2's), `data-*` (not `data-bs-*`,
+     the host's), `hidden`, `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; `for` on
+     `label`; `open` on `details`; on form controls (`button`, `fieldset`, `input`, `meter`, `optgroup`, `option`,
+     `output`, `progress`, `select` and `textarea`): `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
      `placeholder`, `min`, `max`, `step`, `maxlength`, `multiple`, `rows` and `cols`; on `video` `muted`, `loop`,
-     `autoplay`, `playsinline` and `poster`.
+     `autoplay`, `playsinline` and `poster`. A void element (`img`, `input`, `br`, …) takes no `html`.
    - hostd writes every `id` (not empty, without whitespace; another is dropped) with the plugin's prefix (`bs` and the first 16 hex digits of the SHA-256 of the plugin
      id, then `-`), and every reference to one these rules keep (`for`, the `aria-*` attributes that name ids,
      `#id` in SVG, `#id` selectors in its CSS), so none names one of Steam's.
@@ -2337,11 +2342,24 @@ they leave out.
      within 2 s of a user activation of the plugin (§5.3), and `play` follows `ui.ref`'s rule.
 5. **SVG.** Elements `svg`, `g`, `defs`, `symbol`, `use`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
    `polygon`, `text`, `tspan`, `textPath`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`,
-   `marker`, `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
-   attributes, `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree (of an element the checks
-   keep, as for `url(#id)`). Every attribute value
-   passes rule 7's value check, its `url()` rule included. So there is no `foreignObject`, `script`, `image`, `a`,
-   animation element, external `use` or filter primitive.
+   `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
+   attributes (`alignment-baseline`, `baseline-shift`, `clip-path`, `clip-rule`, `color`, `color-interpolation`,
+   `color-interpolation-filters`, `cursor`, `direction`, `display`, `dominant-baseline`, `fill`, `fill-opacity`,
+   `fill-rule`, `filter`, `flood-color`, `flood-opacity`, `font-family`, `font-size`, `font-size-adjust`,
+   `font-stretch`, `font-style`, `font-variant`, `font-weight`, `image-rendering`, `letter-spacing`,
+   `lighting-color`, `mask`, `mask-type`, `opacity`, `overflow`, `paint-order`, `pointer-events`, `shape-rendering`,
+   `stop-color`, `stop-opacity`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`,
+   `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `text-anchor`, `text-decoration`,
+   `text-overflow`, `text-rendering`, `transform`, `transform-origin`, `unicode-bidi`, `vector-effect`, `visibility`,
+   `white-space`, `word-spacing`, `writing-mode`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `x1`,
+   `y1`, `x2`, `y2`, `fx`, `fy`, `fr`, `d`, `points`, `pathLength`, `dx`, `dy`, `rotate`, `textLength`,
+   `lengthAdjust`, `startOffset`, `method`, `spacing`, `side`, `offset`, `gradientUnits`, `gradientTransform`,
+   `spreadMethod`, `patternUnits`, `patternContentUnits`, `patternTransform`, `clipPathUnits`, `maskUnits`,
+   `maskContentUnits`, `refX` and `refY`), `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree (of an
+   element the checks keep, as for `url(#id)`). Every attribute value passes rule 7's value check, its `url()` rule
+   included. So there is no `foreignObject`, `script`, `image`, `a`, animation element, external `use`, filter
+   primitive or `marker` (markers inside markers multiply what one path draws: no `marker-*` attribute or property
+   either).
 6. **Events.** A handler prop is `on` and one of `Click`, `DoubleClick`, `ContextMenu`, `Change`, `Input`, `Submit`,
    `Focus`, `Blur`, `KeyDown`, `KeyUp`, `PointerDown`, `PointerUp`, `PointerMove`, `PointerEnter`, `PointerLeave`,
    `MouseDown`, `MouseUp`, `MouseMove`, `MouseEnter`, `MouseLeave`, `Wheel`, `Scroll`, `Load`, `Error`, `Play`,
@@ -2358,8 +2376,13 @@ they leave out.
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
-   `view-transition-name` and `will-change`, no `appearance: base-select` (no `base-select` anywhere in a value, so a
-   custom property cannot carry it), and no `attr()` with a type. Each value is at most 4 KiB (256 KiB with a `data:`
+   `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
+   `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`,
+   `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`, `container-name`, `marker`,
+   `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, name what is outside the plugin's
+   elements, which such global names can reach, or draw outside its mounts), no `appearance: base-select` (no
+   `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
+   or `anchor-size()`, and no `url()` or image in `cursor` (a cursor is drawn outside the mount). Each value is at most 4 KiB (256 KiB with a `data:`
    image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
    set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
    rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
@@ -2367,8 +2390,9 @@ they leave out.
    `image-set()`, `-webkit-image-set()`, `src()`, `cross-fade()`, `-webkit-cross-fade()` and `image()` every image
    argument must be a `url()` or a string rewritten so; a `var()`, `attr()` or other function there (`type()`
    included) drops the declaration, as any other `url()` does. `position: fixed` is allowed and confined (rule 10).
-   `animation` and `animation-name` take the plugin's keyframe names (§6.9): every name in them takes the prefix, and
-   a function there but `cubic-bezier()`, `steps()` and `linear()` (`var()` and `attr()` included) drops the
+   `animation` and `animation-name` (and their `-webkit-` forms) take the plugin's keyframe names (§6.9): every name
+   in them takes the prefix (in `animation-name` every ident but `none` and the CSS-wide keywords), and a function
+   there but `cubic-bezier()`, `steps()` and `linear()` in `animation` (`var()` and `attr()` included) drops the
    declaration, so no name reaches them unprefixed.
 8. **Class names.** `className` passes through as `class`. Decky's class maps (`staticClasses`,
    `gamepadDialogClasses`, `quickAccessMenuClasses`, `appDetailsClasses`, `quickAccessControlsClasses`,
@@ -2489,17 +2513,23 @@ pseudo-classes in 20).
    `bathys-plugin build` bundles with their local `@import`s and adds to `document.head` when their module runs
    (§5.6). The renderer sends the `document` ones, the plugin's whole set, with `ui.styles` (§5.3) whenever they
    change; `style` elements travel in their trees.
-2. **Checks.** hostd parses every stylesheet with a strict CSS parser and serialises again only what it understood:
-   style rules, `@keyframes`, `@media`, `@supports` and `@layer`. It drops every other at-rule (`@import`,
+2. **Checks.** hostd parses every stylesheet with a strict CSS parser, reading its rules as CSS Syntax does (`<!--`
+   and `-->` skipped at the top level; in a list of rules a `;` belongs to the next rule's prelude, which it makes
+   invalid), and serialises again only what it understood:
+   style rules, `@keyframes`, `@media`, `@supports` and `@layer`. Blocks and functions nested more than 32 deep are
+   not understood. It drops every other at-rule (`@import`,
    `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), an `@media` or `@supports`
    whose condition holds a `url()`, the `::picker()` pseudo-element,
-   and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, `-webkit-text-security`,
-   `view-transition-name`, `will-change`, `appearance: base-select`, a typed `attr()`). `@keyframes` and `@layer` names take the plugin's prefix
+   and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, its properties and functions,
+   `appearance: base-select`, a typed `attr()`, an `@` outside a string, as in an inline value); a `url(#id)` may name any id, which takes the prefix. `@keyframes`
+   and `@layer` names take the plugin's prefix
    (§6.8 rule 4), as do `animation` and `animation-name` in its CSS and inline styles and `#id` selectors, so they
    never meet Steam's; class tokens are mapped as §6.8 rule 8 says. `!important` stays.
 3. **Scope.** hostd counts compound selectors as written (a nested rule's together with its parents': an `&`,
    written or implied, counts its parent's), then flattens nested style rules (`&` becomes `:is()` of its parent's
-   selector; declarations after a nested rule keep their place, as a rule of their own) and writes every
+   selector, and a nested selector that begins with a combinator is relative to `&`; declarations after a nested
+   rule keep their place, as a rule of their own; once a stylesheet's `&`s have copied 512 KiB of parent selectors,
+   rules with `&` are dropped) and writes every
    complex selector, at the top level or inside `:is()`, `:where()`, `:not()` or the `of` of `:nth-child()` and
    `:nth-last-child()`, including those inside `:has()`, to begin with `:scope` and a descendant combinator. It drops a selector that names `:scope`
    or `&` anywhere else, begins with a combinator outside a nested rule, uses a pseudo-class or pseudo-element not on
@@ -2509,7 +2539,8 @@ pseudo-classes in 20).
    relative selector in `:has()` is then anchored inside the mount. hostd wraps each stylesheet in
    `@scope ([data-bs-plugin="<plugin id>"])`, the inner element of each of the plugin's mounts (§6.8 rule 10), and
    puts its prefixed `@keyframes` outside that wrapper, in copies of the `@media`, `@supports` and `@layer` rules
-   around them (`@keyframes` and `@layer` statements in a style rule are dropped). Its rules then style and match only elements inside those
+   around them, after an `@layer` statement of the stylesheet's layer names in source order, which keeps the layers'
+   order (`@keyframes` and `@layer` statements in a style rule are dropped). Its rules then style and match only elements inside those
    mounts, Steam's components drawn there included, so selectors on Steam's classes under the plugin's own class
    (16 corpus plugins) work, while nothing outside the mounts, Steam's DOM included, can decide whether a rule
    applies. Rules meant for Steam's UI outside them (8 plugins' global selectors on Steam's classes, CSS Loader's
@@ -4010,8 +4041,9 @@ and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` inv
 (§5.3), the shim's `ui.layout`, `styles` and `ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class
 tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0;
 RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
-(`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took; hostd does
-not serve them yet.
+(`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took and its
+reviews' fixes (no `marker`, global names dropped, ids unique in a tree, `use` counted across a plugin's trees); hostd
+does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

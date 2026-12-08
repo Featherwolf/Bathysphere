@@ -3,10 +3,10 @@
 //! rule 7).
 //!
 //! A CSS Syntax Level 3 tokenizer and component-value parser, written for these checks, reads
-//! every stylesheet and value. Only what the checks understood is written again, by a writer whose
-//! output tokenizes back to the same tokens: it decodes nothing the plugin escaped into its own
-//! escapes, and puts a comment between two tokens that would otherwise merge (CSS Syntax's
-//! serialisation table). [`check_css`] keeps style rules, `@keyframes`, `@media`, `@supports` and
+//! every stylesheet and value; escapes are decoded. Only what the checks understood is written
+//! again, by a writer that escapes what needs it and puts a comment between two tokens that would
+//! otherwise merge (CSS Syntax's serialisation table), so what it writes tokenizes back to the
+//! tokens it wrote. [`check_css`] keeps style rules, `@keyframes`, `@media`, `@supports` and
 //! `@layer`, flattens nesting, anchors every complex selector at `:scope`, prefixes ids, keyframe
 //! and layer names, and wraps the sheet in `@scope` for the plugin's mounts, with its keyframes
 //! outside.
@@ -15,8 +15,8 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use super::elements::{id_prefix, is_id, Host};
-use super::{classify_image, is_data_ref, ImgRef, MAX_IMAGE_DATA_BYTES};
-use crate::rules::{is_base64, is_image_path};
+use super::{classify_image, is_data_image, is_data_ref, ImgRef};
+use crate::rules::is_image_path;
 
 /// Maximum size of one stylesheet (§6.9 rule 4).
 pub const MAX_SHEET_BYTES: usize = 256 * 1024;
@@ -29,23 +29,47 @@ pub const MAX_COMPOUNDS: usize = 32;
 /// Maximum nesting of functional pseudo-classes (after nesting is flattened).
 pub const MAX_PSEUDO_NESTING: usize = 4;
 /// Blocks and functions nested deeper are not understood: their declaration or rule is dropped.
-const MAX_BLOCK_NESTING: usize = 32;
+pub const MAX_BLOCK_NESTING: usize = 32;
 
-/// Declarations of these properties are dropped (§6.8 rule 7).
-pub const DROPPED_PROPERTIES: &[&str] = &["-webkit-text-security", "view-transition-name", "will-change"];
+/// Declarations of these properties are dropped (§6.8 rule 7): they hide text as a password, name
+/// what is outside the plugin's elements (timelines, anchors, containers, view transitions), or
+/// draw outside its mounts (markers).
+pub const DROPPED_PROPERTIES: &[&str] = &[
+    "-webkit-text-security",
+    "view-transition-name",
+    "will-change",
+    "animation-timeline",
+    "scroll-timeline",
+    "scroll-timeline-axis",
+    "scroll-timeline-name",
+    "view-timeline",
+    "view-timeline-axis",
+    "view-timeline-inset",
+    "view-timeline-name",
+    "timeline-scope",
+    "anchor-name",
+    "anchor-scope",
+    "position-anchor",
+    "container",
+    "container-name",
+    "marker",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+];
+/// Functions that drop their declaration: they name an anchor outside the plugin's elements.
+pub const DROPPED_FUNCTIONS: &[&str] = &["anchor", "anchor-size"];
 /// The at-rules a stylesheet keeps (§6.9 rule 2); every other is dropped.
 pub const AT_RULES: &[&str] = &["keyframes", "media", "supports", "layer"];
 /// Functions whose image arguments must be a `url()` or a string hostd rewrites (§6.8 rule 7),
 /// with `src()` (one string, as `url()`).
-const IMAGE_FUNCTIONS: &[&str] = &["image-set", "-webkit-image-set", "cross-fade", "-webkit-cross-fade", "image"];
-/// Idents of `animation` and `animation-name` that are not keyframe names.
+pub const IMAGE_FUNCTIONS: &[&str] = &["image-set", "-webkit-image-set", "cross-fade", "-webkit-cross-fade", "image"];
+/// The only functions `animation` keeps.
+pub const TIMING_FUNCTIONS: &[&str] = &["cubic-bezier", "steps", "linear"];
+/// The idents of `animation-name` that are not keyframe names.
+const NAME_KEYWORDS: &[&str] = &["none", "initial", "inherit", "unset", "revert", "revert-layer"];
+/// The other idents of `animation` that are not keyframe names.
 const ANIMATION_KEYWORDS: &[&str] = &[
-    "none",
-    "initial",
-    "inherit",
-    "unset",
-    "revert",
-    "revert-layer",
     "auto",
     "ease",
     "ease-in",
@@ -147,8 +171,10 @@ enum T {
     Comma,
     Open(char),
     Close(char),
-    /// A bad string or URL, `<!--` or `-->`: never kept.
+    /// A bad string or URL: never kept.
     Bad,
+    /// `<!--` or `-->`: skipped at a stylesheet's top level, never kept elsewhere.
+    Cdx,
 }
 
 fn is_ws(c: char) -> bool {
@@ -231,11 +257,11 @@ impl Lexer {
             '+' | '-' | '.' if self.number_at() => self.numeric(),
             '-' if self.at(1) == '-' && self.at(2) == '>' => {
                 self.i += 3;
-                T::Bad
+                T::Cdx
             }
             '<' if self.at(1) == '!' && self.at(2) == '-' && self.at(3) == '-' => {
                 self.i += 4;
-                T::Bad
+                T::Cdx
             }
             '@' if self.ident_at(1) => {
                 self.i += 1;
@@ -513,7 +539,6 @@ fn ident(out: &mut String, s: &str, start: bool) {
     let dash = start && s.starts_with('-');
     for (i, c) in s.chars().enumerate() {
         match c {
-            '\0' => out.push('\u{FFFD}'),
             '\u{1}'..='\u{1f}' | '\u{7f}' => hex(out, c),
             '0'..='9' if start && (i == 0 || (i == 1 && dash)) => hex(out, c),
             c if name_char(c) => out.push(c),
@@ -529,7 +554,6 @@ fn string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
-            '\0' => out.push('\u{FFFD}'),
             '\u{1}'..='\u{1f}' | '\u{7f}' => hex(out, c),
             '"' | '\\' => {
                 out.push('\\');
@@ -584,7 +608,7 @@ fn token(out: &mut String, t: &T) {
         T::Colon => out.push(':'),
         T::Semi => out.push(';'),
         T::Comma => out.push(','),
-        T::Bad => {}
+        T::Bad | T::Cdx => {}
     }
 }
 
@@ -594,7 +618,12 @@ fn glue(a: &T, b: &Cv) -> bool {
     let word = matches!(b, Cv::Func(..) | Cv::T(Ident(_) | Url(_) | Num(_) | Pct(_) | Dim(..) | Delim('-')));
     let number = matches!(b, Cv::T(Num(_) | Pct(_) | Dim(..)));
     match a {
-        Ident(s) => word || matches!(b, Cv::Block('(', _)) || (s == "--" && *b == Cv::T(Delim('>'))),
+        // `u+…` would read as a unicode-range to a tokenizer that has them.
+        Ident(s) => {
+            word || matches!(b, Cv::Block('(', _))
+                || (s == "--" && *b == Cv::T(Delim('>')))
+                || (s.eq_ignore_ascii_case("u") && *b == Cv::T(Delim('+')))
+        }
         At(_) | Hash(..) | Dim(..) | Delim('#' | '-') => word,
         Num(_) => (word && *b != Cv::T(Delim('-'))) || *b == Cv::T(Delim('%')),
         Delim('@') => matches!(b, Cv::Func(..) | Cv::T(Ident(_) | Url(_) | Delim('-'))),
@@ -636,21 +665,15 @@ fn write(out: &mut String, cvs: &[Cv]) {
 // Values (§6.8 rule 7)
 // ---------------------------------------------------------------------------------------------
 
-/// Is `s` a `data:` URL within `image.src`'s rules (§6.2)?
-pub(crate) fn is_data_image(s: &str) -> bool {
-    s.len() <= MAX_IMAGE_DATA_BYTES
-        && ["png", "jpeg", "webp"].iter().any(|m| {
-            s.strip_prefix("data:image/").and_then(|r| r.strip_prefix(m)).and_then(|r| r.strip_prefix(";base64,")).is_some_and(is_base64)
-        })
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Plain,
     /// Inside an image function: strings are URLs, and no function but `url()` and `src()`.
     Image,
-    /// `animation` and `animation-name`: names take the prefix, and no function but the timing ones.
+    /// `animation`: names take the prefix, and no function but the timing ones.
     Anim,
+    /// `animation-name`: every ident but `none` and the CSS-wide keywords is a name, and no function.
+    Name,
 }
 
 /// Rule 7's check of values, with what their URLs may become.
@@ -664,14 +687,15 @@ pub(crate) struct Values<'a> {
 impl Values<'_> {
     /// One inline style value or SVG attribute value of property or attribute `prop` (lowercase,
     /// or a custom property): what to deliver, or `None` to drop it. A value the check does not
-    /// change is delivered as written.
+    /// change is delivered as written, unless it holds a `u+`, which the writer separates from what
+    /// follows (a tokenizer with unicode-range tokens would read `u+a` and then `url(` in `u+aurl(`).
     pub fn inline(&mut self, prop: &str, raw: &str) -> Option<String> {
         if raw.contains(['\\', '@', '<', '>', '{', '}']) {
             return None;
         }
         let cvs = parse(raw);
         let out = self.value(prop, &cvs)?;
-        Some(if out == cvs {
+        Some(if out == cvs && !raw.to_ascii_lowercase().contains("u+") {
             raw.to_owned()
         } else {
             let mut s = String::new();
@@ -681,10 +705,16 @@ impl Values<'_> {
     }
 
     fn value(&mut self, prop: &str, cvs: &[Cv]) -> Option<Vec<Cv>> {
-        if DROPPED_PROPERTIES.contains(&prop) {
+        // A cursor image is drawn outside the mount.
+        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !plain(cvs)) {
             return None;
         }
-        self.cvs(cvs, if prop == "animation" || prop == "animation-name" { Mode::Anim } else { Mode::Plain })
+        let mode = match prop.strip_prefix("-webkit-").unwrap_or(prop) {
+            "animation" => Mode::Anim,
+            "animation-name" => Mode::Name,
+            _ => Mode::Plain,
+        };
+        self.cvs(cvs, mode)
     }
 
     fn cvs(&mut self, cvs: &[Cv], mode: Mode) -> Option<Vec<Cv>> {
@@ -694,14 +724,19 @@ impl Values<'_> {
     fn cv(&mut self, cv: &Cv, mode: Mode) -> Option<Cv> {
         let prefix = self.prefix;
         let prefixed = |s: &str| format!("{prefix}{s}");
+        let anim = matches!(mode, Mode::Anim | Mode::Name);
+        let keyword = |s: &str| {
+            let s = s.to_ascii_lowercase();
+            NAME_KEYWORDS.contains(&s.as_str()) || (mode == Mode::Anim && ANIMATION_KEYWORDS.contains(&s.as_str()))
+        };
         Some(match cv {
             Cv::T(T::Url(u)) => url(self.url(u)?),
-            Cv::T(T::Bad | T::Delim('\\') | T::Semi | T::At(_) | T::Open(_) | T::Close(_)) | Cv::Block('{', _) => return None,
-            Cv::T(T::Ident(s)) if s.eq_ignore_ascii_case("base-select") => return None,
-            Cv::T(T::Ident(s)) if mode == Mode::Anim && !ANIMATION_KEYWORDS.contains(&s.to_ascii_lowercase().as_str()) => {
-                Cv::T(T::Ident(prefixed(s)))
+            Cv::T(T::Bad | T::Cdx | T::Delim('\\' | '@') | T::Semi | T::At(_) | T::Open(_) | T::Close(_)) | Cv::Block('{', _) => {
+                return None
             }
-            Cv::T(T::Str(s)) if mode == Mode::Anim => Cv::T(T::Str(prefixed(s))),
+            Cv::T(T::Ident(s)) if s.eq_ignore_ascii_case("base-select") => return None,
+            Cv::T(T::Ident(s)) if anim && !keyword(s) => Cv::T(T::Ident(prefixed(s))),
+            Cv::T(T::Str(s)) if anim => Cv::T(T::Str(prefixed(s))),
             Cv::T(T::Str(s)) if mode == Mode::Image => Cv::T(T::Str(self.url(s)?)),
             Cv::T(t) => Cv::T(t.clone()),
             Cv::Block(c, inner) => Cv::Block(*c, self.cvs(inner, mode)?),
@@ -713,8 +748,8 @@ impl Values<'_> {
                         _ => return None,
                     },
                     _ if mode == Mode::Image => return None,
-                    "cubic-bezier" | "steps" | "linear" if mode == Mode::Anim => Cv::Func(n, self.cvs(args, Mode::Plain)?),
-                    _ if mode == Mode::Anim => return None,
+                    t if mode == Mode::Anim && TIMING_FUNCTIONS.contains(&t) => Cv::Func(n, self.cvs(args, Mode::Plain)?),
+                    t if anim || DROPPED_FUNCTIONS.contains(&t) => return None,
                     // Untyped only: a name, then nothing or a comma and the fallback.
                     "attr" => {
                         let mut it = args.iter().filter(|c| **c != Cv::T(T::Ws));
@@ -791,12 +826,16 @@ struct Parent {
     text: String,
 }
 
-fn nests(c: &Complex) -> bool {
-    c.iter().flat_map(|k| &k.simples).any(|s| match s {
-        Simple::Nest => true,
-        Simple::Func(_, l, _) => l.iter().any(nests),
-        _ => false,
-    })
+/// The `&`s in `c`.
+fn nests(c: &Complex) -> usize {
+    c.iter()
+        .flat_map(|k| &k.simples)
+        .map(|s| match s {
+            Simple::Nest => 1,
+            Simple::Func(_, l, _) => l.iter().map(nests).sum(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Compound selectors of `c` as written, an `&` counting as its parent's, and how deep its
@@ -826,6 +865,32 @@ fn measure(c: &Complex, parent: Option<&Parent>) -> (usize, usize) {
         }
     }
     (n, d)
+}
+
+/// A complex selector of a style rule, measured and with its `&`s expanded, or `None` to drop it.
+/// Nested, it is relative to its parent's (`.b` and `> .b` mean `& .b` and `& > .b`); `expanded`
+/// counts the parent text its `&`s copy, which stops at a plugin's CSS limit.
+fn flatten(mut c: Complex, parent: Option<&Parent>, expanded: &mut usize) -> Option<(Complex, usize, usize)> {
+    match parent {
+        None if nests(&c) > 0 => return None,
+        Some(_) if nests(&c) == 0 || c[0].comb.is_some() => {
+            c[0].comb.get_or_insert(' ');
+            c.insert(0, Compound { comb: None, simples: vec![Simple::Nest] });
+        }
+        _ => {}
+    }
+    let (n, d) = measure(&c, parent);
+    if n > MAX_COMPOUNDS || d > MAX_PSEUDO_NESTING {
+        return None;
+    }
+    if let Some(p) = parent {
+        *expanded += nests(&c) * p.text.len();
+        if *expanded > MAX_PLUGIN_CSS_BYTES {
+            return None;
+        }
+        expand(&mut c, &p.sels);
+    }
+    Some((c, n, d))
 }
 
 fn expand(c: &mut Complex, parent: &[Complex]) {
@@ -889,9 +954,9 @@ fn allowed(n: &str, list: &[&'static str]) -> Option<&'static str> {
 /// `An+B`, written as `a`n `+` `b`; `None` if it is not one.
 fn anb(cvs: &[Cv]) -> Option<String> {
     let mut s = String::new();
-    for cv in cvs {
+    for cv in trim(cvs) {
         match cv {
-            Cv::T(T::Ws) => {}
+            Cv::T(T::Ws) => s.push(' '),
             Cv::T(T::Num(r) | T::Ident(r)) => s.push_str(r),
             Cv::T(T::Dim(r, u)) => {
                 s.push_str(r);
@@ -905,9 +970,12 @@ fn anb(cvs: &[Cv]) -> Option<String> {
     let (a, b): (i32, i32) = match s.as_str() {
         "odd" => (2, 1),
         "even" => (2, 0),
+        // Whitespace only around the sign before B (`2n + 1`); in `An` or a number (`2 n`, `+ n`) it
+        // does not parse.
         _ => match s.split_once('n') {
             None => (0, s.parse().ok()?),
             Some((a, b)) => {
+                let b = b.replace(' ', "");
                 let a = match a {
                     "" | "+" => 1,
                     "-" => -1,
@@ -960,6 +1028,32 @@ fn attr(b: &[Cv]) -> Option<String> {
 // Stylesheets (§6.9)
 // ---------------------------------------------------------------------------------------------
 
+/// What a check dropped (§6.8 rule 3): the first of each kind (`element`, `attribute`, `prop`,
+/// `handler`, `declaration`, `rule`, `selector`) and where, a JSON pointer in a tree, what was
+/// written in a stylesheet. hostd logs them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dropped(pub Vec<(&'static str, String)>);
+
+impl Dropped {
+    pub(crate) fn add(&mut self, kind: &'static str, at: impl FnOnce() -> String) {
+        if !self.0.iter().any(|(k, _)| *k == kind) {
+            self.0.push((kind, at()));
+        }
+    }
+}
+
+/// What was dropped, as written, cut to 80 bytes.
+fn brief(cvs: &[Cv]) -> String {
+    let mut s = String::new();
+    write(&mut s, trim(cvs));
+    let mut end = s.len().min(80);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s
+}
+
 /// A checked stylesheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
@@ -967,6 +1061,8 @@ pub struct Sheet {
     pub text: String,
     /// Its rules: style rules, keyframes, and `@media`, `@supports` and `@layer` rules.
     pub rules: usize,
+    /// What the check dropped.
+    pub dropped: Dropped,
 }
 
 /// Check one stylesheet of `plugin` (§6.9): the stylesheet hostd delivers, or `None` when it is
@@ -977,17 +1073,26 @@ pub fn check_css(plugin: &str, css: &str, host: &mut dyn Host) -> Option<Sheet> 
         return None;
     }
     let prefix = id_prefix(plugin);
-    let mut c = Css { v: Values { prefix: &prefix, host, ids: None }, bytes: 0 };
-    let rules = c.block(&parse(css), None);
+    let v = Values { prefix: &prefix, host, ids: None };
+    let mut c =
+        Css { v, bytes: 0, expanded: 0, layer: Some(String::new()), layers: Vec::new(), seen: HashSet::new(), dropped: Dropped::default() };
+    let rules = c.block(&parse(css), None, List::Top);
     let (mut text, mut inner, mut n) = (String::new(), String::new(), 0);
     emit(&rules, true, &mut text, &mut n);
+    // Keyframes hoisted in their `@layer` rules would order those layers first: the source's order
+    // comes before them.
+    if !text.is_empty() && !c.layers.is_empty() {
+        text.insert_str(0, &format!("@layer {};", c.layers.join(",")));
+        n += 1;
+    }
     emit(&rules, false, &mut inner, &mut n);
     if !inner.is_empty() {
         text.push_str("@scope ([data-bs-plugin=");
         string(&mut text, plugin);
         let _ = write!(text, "]){{{inner}}}");
     }
-    (c.bytes <= MAX_PLUGIN_CSS_BYTES && text.len() <= MAX_PLUGIN_CSS_BYTES && n <= MAX_PLUGIN_CSS_RULES).then_some(Sheet { text, rules: n })
+    let ok = c.bytes <= MAX_PLUGIN_CSS_BYTES && text.len() <= MAX_PLUGIN_CSS_BYTES && n <= MAX_PLUGIN_CSS_RULES;
+    ok.then_some(Sheet { text, rules: n, dropped: c.dropped })
 }
 
 enum Rule {
@@ -1020,17 +1125,36 @@ fn emit(rules: &[Rule], kf: bool, out: &mut String, n: &mut usize) {
     }
 }
 
-/// The items of a block: what comes before each `;` or `{}` block, and the block.
-fn items(mut rest: &[Cv]) -> Vec<(&[Cv], Option<&[Cv]>)> {
+/// What a block holds, as CSS Syntax reads it: a stylesheet's rules (`<!--` and `-->` skipped),
+/// another rule list (`@media` and `@supports` outside style rules, `@keyframes`), or a style
+/// rule's declarations and nested rules.
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    Top,
+    Rules,
+    Decls,
+}
+
+/// The items of a block: what comes before each `{}` block (or `;`, for an at-rule or in a
+/// declaration list), and the block. In a rule list a `;` is part of the next rule's prelude, which
+/// it makes invalid, as in browsers.
+fn items(mut rest: &[Cv], list: List) -> Vec<(&[Cv], Option<&[Cv]>)> {
     let mut out = Vec::new();
     loop {
-        while let [Cv::T(T::Ws | T::Semi), r @ ..] = rest {
+        while let [first, r @ ..] = rest {
+            match first {
+                Cv::T(T::Ws) => {}
+                Cv::T(T::Semi) if list == List::Decls => {}
+                Cv::T(T::Cdx) if list == List::Top => {}
+                _ => break,
+            }
             rest = r;
         }
         if rest.is_empty() {
             return out;
         }
-        let end = rest.iter().position(|c| matches!(c, Cv::T(T::Semi) | Cv::Block('{', _))).unwrap_or(rest.len());
+        let semi = list == List::Decls || matches!(rest[0], Cv::T(T::At(_)));
+        let end = rest.iter().position(|c| matches!(c, Cv::Block('{', _)) || (semi && *c == Cv::T(T::Semi))).unwrap_or(rest.len());
         let body = match rest.get(end) {
             Some(Cv::Block('{', b)) => Some(&b[..]),
             _ => None,
@@ -1040,18 +1164,39 @@ fn items(mut rest: &[Cv]) -> Vec<(&[Cv], Option<&[Cv]>)> {
     }
 }
 
+/// Is there no URL or image in `cvs` (and nothing else a value drops)?
 fn plain(cvs: &[Cv]) -> bool {
     cvs.iter().all(|cv| match cv {
-        Cv::T(t) => !matches!(t, T::Url(_) | T::Bad | T::Delim('\\') | T::At(_) | T::Close(_)),
+        Cv::T(t) => !matches!(t, T::Url(_) | T::Bad | T::Cdx | T::Delim('\\' | '@') | T::At(_) | T::Close(_)),
         Cv::Block(c, b) => *c != '{' && plain(b),
-        Cv::Func(n, b) => !n.eq_ignore_ascii_case("url") && !n.eq_ignore_ascii_case("src") && plain(b),
+        Cv::Func(n, b) => {
+            let n = n.to_ascii_lowercase();
+            n != "url" && n != "src" && !IMAGE_FUNCTIONS.contains(&n.as_str()) && plain(b)
+        }
     })
+}
+
+/// A layer's full name in the one around it.
+fn layer_path(outer: &str, name: &str) -> String {
+    if outer.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{outer}.{name}")
+    }
 }
 
 struct Css<'a> {
     v: Values<'a>,
     /// Written so far; past a plugin's limit nothing more is read.
     bytes: usize,
+    /// Parent text copied into `&`s so far; past a plugin's limit, rules with `&` are dropped.
+    expanded: usize,
+    /// The `@layer` the parser is in: `""` outside any, `None` in an anonymous one.
+    layer: Option<String>,
+    /// The layers' full names in source order.
+    layers: Vec<String>,
+    seen: HashSet<String>,
+    dropped: Dropped,
 }
 
 impl Css<'_> {
@@ -1062,21 +1207,26 @@ impl Css<'_> {
 
     /// A stylesheet, or the block of a rule: in a style rule (`parent`), its declarations
     /// become rules of the parent's selectors, in order with its nested rules.
-    fn block(&mut self, cvs: &[Cv], parent: Option<&Parent>) -> Vec<Rule> {
+    fn block(&mut self, cvs: &[Cv], parent: Option<&Parent>, list: List) -> Vec<Rule> {
         let (mut out, mut decls) = (Vec::new(), Vec::new());
-        for (head, body) in items(cvs) {
+        for (head, body) in items(cvs, list) {
             if self.bytes > MAX_PLUGIN_CSS_BYTES {
                 break;
             }
             let rules = match (head, body) {
                 ([Cv::T(T::At(name)), prelude @ ..], _) => self.at_rule(name, trim(prelude), body, parent),
                 (_, Some(b)) => match self.selectors(head, parent) {
-                    Some(p) => self.block(b, Some(&p)),
-                    None => continue,
+                    Some(p) => self.block(b, Some(&p), List::Decls),
+                    None => {
+                        self.dropped.add("rule", || brief(head));
+                        continue;
+                    }
                 },
                 (_, None) => {
-                    if parent.is_some() {
-                        decls.extend(self.decl(head));
+                    match (parent, self.decl(head)) {
+                        (Some(_), Some(d)) => decls.push(d),
+                        (Some(_), None) => self.dropped.add("declaration", || brief(head)),
+                        (None, _) => self.dropped.add("rule", || brief(head)),
                     }
                     continue;
                 }
@@ -1100,21 +1250,32 @@ impl Css<'_> {
 
     fn at_rule(&mut self, name: &str, prelude: &[Cv], body: Option<&[Cv]>, parent: Option<&Parent>) -> Vec<Rule> {
         let name = name.to_ascii_lowercase();
-        let head = match (name.as_str(), body) {
-            ("media" | "supports", Some(_)) if plain(prelude) => {
+        let outer = self.layer.clone();
+        let head = match (name.as_str(), body, self.layers(prelude)) {
+            ("media" | "supports", Some(_), _) if plain(prelude) => {
                 let mut h = format!("@{name} ");
                 write(&mut h, prelude);
                 h
             }
-            ("layer", _) => match (self.layers(prelude), body) {
-                (Some(n), None) if parent.is_none() && !n.is_empty() => return vec![self.text(format!("@layer {n};"))],
-                (Some(n), Some(_)) if !n.contains(',') => format!("@layer {n}").trim_end().to_owned(),
-                _ => return vec![],
-            },
-            ("keyframes", Some(b)) if parent.is_none() => return self.keyframes(prelude, b).into_iter().collect(),
-            _ => return vec![],
+            ("layer", None, Some(names)) if parent.is_none() && !names.is_empty() => {
+                self.order(&names);
+                let t = format!("@layer {};", names.join(","));
+                return vec![self.text(t)];
+            }
+            ("layer", Some(_), Some(names)) if names.len() <= 1 => {
+                self.order(&names);
+                // In an anonymous layer, no name can be reached.
+                self.layer = names.first().zip(outer.as_deref()).map(|(n, o)| layer_path(o, n));
+                format!("@layer {}", names.concat()).trim_end().to_owned()
+            }
+            ("keyframes", Some(b), _) if parent.is_none() => return self.keyframes(prelude, b).into_iter().collect(),
+            _ => {
+                self.dropped.add("rule", || format!("@{name}"));
+                return vec![];
+            }
         };
-        let inner = self.block(body.unwrap_or_default(), parent);
+        let inner = self.block(body.unwrap_or_default(), parent, if parent.is_some() { List::Decls } else { List::Rules });
+        self.layer = outer;
         if inner.is_empty() {
             vec![]
         } else {
@@ -1122,17 +1283,25 @@ impl Css<'_> {
         }
     }
 
-    /// `@layer` names, the first segment of each prefixed; `""` for none.
-    fn layers(&self, cvs: &[Cv]) -> Option<String> {
-        let mut out = String::new();
-        if cvs.is_empty() {
-            return Some(out);
-        }
-        for (i, part) in cvs.split(|c| *c == Cv::T(T::Comma)).enumerate() {
-            let part = trim(part);
-            if i > 0 {
-                out.push(',');
+    /// Note `@layer` names in source order, with their full names.
+    fn order(&mut self, names: &[String]) {
+        let Some(outer) = &self.layer else { return };
+        for n in names {
+            let full = layer_path(outer, n);
+            if self.seen.insert(full.clone()) {
+                self.layers.push(full);
             }
+        }
+    }
+
+    /// `@layer` names, the first segment of each prefixed, as written; none for an anonymous layer.
+    fn layers(&self, cvs: &[Cv]) -> Option<Vec<String>> {
+        if cvs.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut names = Vec::new();
+        for part in cvs.split(|c| *c == Cv::T(T::Comma)) {
+            let (part, mut out) = (trim(part), String::new());
             for (j, cv) in part.iter().enumerate() {
                 match (j % 2, cv) {
                     (0, Cv::T(T::Ident(n))) => ident(&mut out, &if j == 0 { format!("{}{n}", self.v.prefix) } else { n.clone() }, true),
@@ -1143,17 +1312,20 @@ impl Css<'_> {
             if part.len().is_multiple_of(2) {
                 return None;
             }
+            names.push(out);
         }
-        Some(out)
+        Some(names)
     }
 
     fn keyframes(&mut self, prelude: &[Cv], body: &[Cv]) -> Option<Rule> {
-        let [Cv::T(T::Ident(name) | T::Str(name))] = prelude else { return None };
+        let [Cv::T(T::Ident(name) | T::Str(name))] = prelude else {
+            self.dropped.add("rule", || "@keyframes".into());
+            return None;
+        };
         let mut out = String::from("@keyframes ");
         ident(&mut out, &format!("{}{name}", self.v.prefix), true);
         out.push('{');
-        for (head, body) in items(body) {
-            let Some(b) = body else { continue };
+        for (head, body) in items(body, List::Rules) {
             let sels: Option<Vec<String>> = trim(head)
                 .split(|c| *c == Cv::T(T::Comma))
                 .map(|s| match trim(s) {
@@ -1162,8 +1334,17 @@ impl Css<'_> {
                     _ => None,
                 })
                 .collect();
-            let Some(sels) = sels else { continue };
-            let decls: Vec<String> = items(b).into_iter().filter(|(_, b)| b.is_none()).filter_map(|(h, _)| self.decl(h)).collect();
+            let (Some(b), Some(sels)) = (body, sels) else {
+                self.dropped.add("rule", || brief(head));
+                continue;
+            };
+            let mut decls = Vec::new();
+            for (h, b) in items(b, List::Decls) {
+                match (b, self.decl(h)) {
+                    (None, Some(d)) => decls.push(d),
+                    _ => self.dropped.add("declaration", || brief(h)),
+                }
+            }
             let _ = write!(out, "{}{{{}}}", sels.join(","), decls.join(";"));
         }
         out.push('}');
@@ -1194,30 +1375,19 @@ impl Css<'_> {
         Some(s)
     }
 
-    /// A style rule's selector list: each complex selector parsed, measured, flattened, or
-    /// dropped. `None` when none is left.
-    fn selectors(&self, cvs: &[Cv], parent: Option<&Parent>) -> Option<Parent> {
+    /// A style rule's selector list: each complex selector parsed and flattened, or dropped.
+    /// `None` when none is left.
+    fn selectors(&mut self, cvs: &[Cv], parent: Option<&Parent>) -> Option<Parent> {
         let (mut sels, mut count, mut depth) = (Vec::new(), 0, 0);
         for part in cvs.split(|c| *c == Cv::T(T::Comma)) {
-            let Some(mut c) = self.complex(part, parent.is_some()) else { continue };
-            match parent {
-                None if nests(&c) => continue,
-                Some(_) if !nests(&c) => {
-                    c[0].comb.get_or_insert(' ');
-                    c.insert(0, Compound { comb: None, simples: vec![Simple::Nest] });
+            match self.complex(part, parent.is_some()).and_then(|c| flatten(c, parent, &mut self.expanded)) {
+                Some((c, n, d)) => {
+                    count += n;
+                    depth = depth.max(d);
+                    sels.push(c);
                 }
-                _ => {}
+                None => self.dropped.add("selector", || brief(part)),
             }
-            let (n, d) = measure(&c, parent);
-            if n > MAX_COMPOUNDS || d > MAX_PSEUDO_NESTING {
-                continue;
-            }
-            if let Some(p) = parent {
-                expand(&mut c, &p.sels);
-            }
-            count += n;
-            depth = depth.max(d);
-            sels.push(c);
         }
         if sels.is_empty() {
             return None;
