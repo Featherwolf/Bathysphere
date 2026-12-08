@@ -70,7 +70,7 @@ describe("SPEC §6 tables", () => {
   });
 
   test("§6.7: every icon name of the SPEC is accepted, and only those", () => {
-    const s = spec.slice(spec.indexOf("### 6.7 Icons"), spec.indexOf("## 7. L2 contract"));
+    const s = spec.slice(spec.indexOf("### 6.7 Icons"), spec.indexOf("### 6.8"));
     const names = s.split("`").filter((_, i) => i % 2 === 1).filter((n) => n !== "icon");
     assert.deepEqual([...ICON_NAMES], names);
   });
