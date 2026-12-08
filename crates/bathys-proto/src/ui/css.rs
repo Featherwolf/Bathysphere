@@ -681,15 +681,16 @@ pub(crate) struct Values<'a> {
     pub prefix: &'a str,
     pub host: &'a mut dyn Host,
     /// The ids `url(#id)` may name: in an element tree, its own; `None` in a stylesheet (any id,
-    /// but not in `clip-path` and `mask*`, whose nesting multiplies painting and cannot be counted
-    /// there).
+    /// but see [`clips`]).
     pub ids: Option<&'a HashSet<String>>,
 }
 
-/// Does `prop` clip or mask, so that its `url(#id)`s nest painting?
-fn clips(prop: &str) -> bool {
+/// Does `prop` clip or mask (`mask-type` takes keywords only)? Nested clips and masks multiply
+/// painting, so a stylesheet, whose rules cannot be counted per element, gives them no reference:
+/// no `url(#id)`, `var()`, `inherit`, `unset`, `revert` or `revert-layer`, and no `all`.
+pub(crate) fn clips(prop: &str) -> bool {
     let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
-    p == "clip-path" || p.starts_with("mask")
+    p == "clip-path" || (p.starts_with("mask") && p != "mask-type")
 }
 
 impl Values<'_> {
@@ -715,7 +716,18 @@ impl Values<'_> {
     fn value(&mut self, prop: &str, cvs: &[Cv]) -> Option<Vec<Cv>> {
         // A cursor image is drawn outside the mount: `cursor` takes keywords only, no function.
         let keywords = cvs.iter().all(|c| matches!(c, Cv::T(T::Ident(_) | T::Ws | T::Comma)));
-        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || (self.ids.is_none() && clips(prop) && names_id(cvs)) {
+        let passed = |c: &Cv| match c {
+            Cv::T(T::Ident(s)) => ["inherit", "unset", "revert", "revert-layer"].iter().any(|k| s.eq_ignore_ascii_case(k)),
+            Cv::Func(n, _) => n.eq_ignore_ascii_case("var"),
+            _ => false,
+        };
+        let sheet = self.ids.is_none() && (prop == "all" || (clips(prop) && (names_id(cvs, false) || any(cvs, &passed))));
+        // A custom property names no id, so that no `var()` hides a reference.
+        if DROPPED_PROPERTIES.contains(&prop)
+            || (prop == "cursor" && !keywords)
+            || (prop.starts_with("--") && names_id(cvs, false))
+            || sheet
+        {
             return None;
         }
         let mode = match prop.strip_prefix("-webkit-").unwrap_or(prop) {
@@ -793,12 +805,22 @@ impl Values<'_> {
 }
 
 /// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
-fn names_id(cvs: &[Cv]) -> bool {
+fn names_id(cvs: &[Cv], image: bool) -> bool {
     cvs.iter().any(|c| match c {
-        Cv::T(T::Url(u) | T::Str(u)) => u.starts_with('#'),
-        Cv::Block(_, b) | Cv::Func(_, b) => names_id(b),
+        Cv::T(T::Url(u)) => u.starts_with('#'),
+        Cv::T(T::Str(u)) => image && u.starts_with('#'),
+        Cv::Block(_, b) => names_id(b, image),
+        Cv::Func(n, b) => {
+            let n = n.to_ascii_lowercase();
+            names_id(b, image || n == "url" || n == "src" || IMAGE_FUNCTIONS.contains(&n.as_str()))
+        }
         _ => false,
     })
+}
+
+/// Does a component value, or one nested in it, satisfy `f`?
+fn any(cvs: &[Cv], f: &dyn Fn(&Cv) -> bool) -> bool {
+    cvs.iter().any(|c| f(c) || matches!(c, Cv::Block(_, b) | Cv::Func(_, b) if any(b, f)))
 }
 
 /// The ids a written value names with `url("#id")` (what the check writes for `url(#id)`).

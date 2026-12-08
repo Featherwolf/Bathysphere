@@ -584,3 +584,29 @@ fn drop_entries_are_escaped_and_short() {
         );
     }
 }
+
+/// Third pass, holes 1 and 2: stylesheet rules cannot be told apart by subtree, so no clip or mask
+/// gets a reference passed on (`var()`, `inherit`, `unset`, `revert`, `all`), and no custom
+/// property names an id. The probe's stylesheet clips three levels through `var()` (20 s a frame).
+#[test]
+fn stylesheets_pass_clips_and_masks_no_reference() {
+    assert_eq!(sheet("svg{--m1:url(#m1);--m2:url(#m2)}#m1>rect{clip-path:var(--m2)}.top>rect{clip-path:var(--m1)}"), "");
+    for d in [
+        "clip-path:inherit",
+        "clip-path:UNSET",
+        "-webkit-clip-path:revert",
+        "mask:revert-layer",
+        "mask-image:var(--g)",
+        "mask:linear-gradient(red,var(--c))",
+        "all:inherit",
+        "all:unset",
+        "--i:image-set(\"#m\" 1x)",
+        "--u:url(#m)",
+    ] {
+        assert_eq!(sheet(&format!("a{{{d}}}")), "", "{d}");
+    }
+    let kept = "a{clip-path:circle(5px);mask-image:linear-gradient(red,blue);mask-type:alpha;--s:\"#1\";clip-path:initial}";
+    assert_eq!(scoped(kept), format!(":scope {kept}"));
+    assert_eq!(value("--u", "url(#g)"), None, "in a tree too");
+    assert_eq!(value("mask", "linear-gradient(red,var(--c))").as_deref(), Some("linear-gradient(red,var(--c))"), "a tree counts its own");
+}
