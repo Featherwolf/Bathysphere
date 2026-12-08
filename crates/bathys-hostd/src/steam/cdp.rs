@@ -40,8 +40,9 @@
 //! functionDeclaration: "function(m){this.receive(m)}", arguments: [{value: "<json>"}]}`, within
 //! the §7.1 size limits.
 //!
-//! The link reports an injection's end with whether it came within 60 s of the injection
-//! (`early`, for the §4 crash breaker), unless hostd itself restarted Steam.
+//! The link reports an injection's end with whether it counts towards the §4 crash breaker: a
+//! reload or Steam exit within 60 s of an injection into a Steam that had run for 2 minutes (or
+//! whose main process was not found), unless hostd itself restarted Steam.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -61,12 +62,13 @@ use bathys_proto::shim::{
     HelloParams, HelloResult, ShimContract, ShimResultParams, DROP_LIMIT, DROP_WINDOW_MS, RECEIVE_FUNCTION,
 };
 use bathys_steam::cdp::{CdpEndpoint, CdpEvent, CdpSession, EvaluateOptions};
+use bathys_steam::Steam;
 
 use crate::clients::ClientSink;
 use crate::ctx::HostCtx;
-use crate::steam::listener;
 use crate::steam::shim::{ShimLink, ShimRequest};
 use crate::steam::ListenerPolicy;
+use crate::steam::{listener, restart};
 use crate::types::{internal, not_supported, rpc_err, ConnId, Endpoint, Layer, RpcResult};
 
 /// The Origin hostd sends once per Steam start to see whether Steam refuses foreign origins.
@@ -95,8 +97,12 @@ pub struct CdpLinkConfig {
     pub request_timeout: Duration,
     /// How long the shim may take to say `hello`.
     pub hello_timeout: Duration,
-    /// An injection lost this soon counts towards the crash breaker (§4: 60 s).
+    /// An injection lost this soon counts towards the crash breaker (§4: 60 s) ...
     pub early: Duration,
+    /// ... when Steam's main process had run this long at the injection, or was not found (§4: 2 minutes).
+    pub steam_age: Duration,
+    /// Steam, whose main process's age is read at each injection.
+    pub steam: Steam,
 }
 
 /// Why an injection ended.
@@ -131,9 +137,8 @@ pub trait LinkEvents: Send + Sync {
     async fn on_request(&self, inj: InjectionInfo, op: &str, p: Value) -> RpcResult<Value>;
     /// The shim said `hello` in this injection.
     async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
-    /// The injection is gone (`early`: within the breaker window of the injection and not
-    /// caused by a restart hostd made).
-    async fn on_lost(&self, inj: InjectionInfo, early: bool, reason: LostReason);
+    /// The injection is gone (`counted`: towards the crash breaker, see the module documentation).
+    async fn on_lost(&self, inj: InjectionInfo, counted: bool, reason: LostReason);
     /// Something in `health.cdp` or the link status changed.
     fn on_status(&self);
 }
@@ -180,6 +185,8 @@ struct Injection {
     hello: Option<HelloParams>,
     conn: ConnId,
     injected_at: Instant,
+    /// How long Steam's main process had run at the injection (`None`: not found).
+    steam_age: Option<Duration>,
     out: mpsc::Sender<Outgoing>,
     tasks: Vec<JoinHandle<()>>,
     drops: HashMap<i64, VecDeque<Instant>>,
@@ -714,6 +721,9 @@ impl Inner {
         let binding = format!("b{}", random_hex(16)?);
         let nonce = random_hex(32)?;
         let source = injection_source(&bundle, &binding, &nonce)?;
+        let steam = this.cfg.steam.clone();
+        let age = move || restart::process_uptime(&steam.config().proc_root, steam.proc().steam_pid()?);
+        let steam_age = tokio::task::spawn_blocking(age).await.ok().flatten();
         let t = this.cfg.request_timeout;
         let session = CdpSession::connect_with_timeout(&ws, t).await.map_err(|e| cdp_err("connect", &e))?;
         // The listener could have changed hands since it was checked: the far end of this
@@ -807,6 +817,7 @@ impl Inner {
                 hello: None,
                 conn,
                 injected_at: Instant::now(),
+                steam_age,
                 out: out_tx,
                 tasks: vec![collector, writer, reader],
                 drops: HashMap::new(),
@@ -1037,6 +1048,11 @@ impl Inner {
         let early = matches!(reason, LostReason::Reload | LostReason::SteamExit)
             && !expected
             && inj.injected_at.elapsed() < this.cfg.early;
+        // §4: Steam reloads its UI by itself while it starts, and people quit it soon after.
+        let counted = early && inj.steam_age.is_none_or(|a| a >= this.cfg.steam_age);
+        if counted && inj.steam_age.is_none() {
+            tracing::warn!(injection = inj.n, "Steam's main process was not found at the injection: the loss counts");
+        }
         // Stop the instance through its handler (it unregisters from Steam, closes shim-l3's port
         // and answers nothing more); a dead object (reload) or a gone session fails at once.
         if !inj.session.is_closed() {
@@ -1044,9 +1060,10 @@ impl Inner {
             let _ = call_on(&inj.session, &inj.handler, STOP_FUNCTION, json!([]), t, "stop").await;
         }
         inj.session.close().await;
-        tracing::info!(injection = inj.n, ?reason, early, "shim injection ended");
+        let steam_age_s = inj.steam_age.map(|a| a.as_secs());
+        tracing::info!(injection = inj.n, ?reason, early, counted, ?steam_age_s, "shim injection ended");
         if let Some(ev) = this.events() {
-            ev.on_lost(inj.info(), early, reason).await;
+            ev.on_lost(inj.info(), counted, reason).await;
         }
         this.set_status(LinkStatus::Disabled);
     }
