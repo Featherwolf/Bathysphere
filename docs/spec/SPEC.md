@@ -2809,20 +2809,27 @@ decided separately (§7.2).
   that calls whatever else is installed and, while any `quickAccessTabs` contribution is enabled, adds one
   Bathysphere tab (Phase D; v1.1 added one tab per contribution), and restores the original on unmount. When
   another loader's wrapper replaced the renderer's type first, hiding its markers, shim-l3 finds the renderer from
-  the menu's tab panels (`qam.tabPanel`): up past the part the body hands its list to (the first whose `tabs` is an
-  array), the nearest memo. It wraps that memo's type, whatever it is, so its wrapper is the outermost and both
-  loaders' tabs show; the body's element, which may then carry that loader's stand-in, is the one with the body's
-  props (`onFocusNavDeactivated`). The renderer
+  the menu's tab panels (`qam.tabPanel`): up past the body's own fiber, the one whose props hold
+  `onFocusNavDeactivated` whatever function another loader gives it, the nearest memo (below the body are memos of
+  Steam's own: one per tab, and the modal manager's root, which other windows use too). It wraps that memo's type,
+  whatever it is, so its wrapper is the outermost and both loaders' tabs show; the body's element, which may then
+  carry that loader's stand-in, is the one with the body's props. The wrapper acts only while it is the renderer's
+  type: wrapped by another loader, it leaves the render as it is, so that loader meets the body as Steam made it.
+  The renderer
   draws the menu body (`qam.tabsHost`) through a portal into the menu's own view, and the body builds the tab list
   itself: in the renderer's output the body's element gets a stand-in, the same function every render, that renders
   the body and adds the tab to the list it hands to its parts (the first element whose `tabs` is an array), or takes
   it out when no contribution is enabled or the point stopped. The body picks its tab from the list before the
   stand-in adds ours, so when the list changed the stand-in renders once more. The renderers are looked for every
   250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu only once its main
-  window is up; each look wraps again a renderer whose type is no longer shim-l3's wrapper (another loader replaced
-  it), never shim-l3's own wrapper. The point reports ok once it has wrapped a renderer, and fails when neither way
-  finds one in those 3 minutes; after them it stops looking, and a renderer replaced later loses the tab until the
-  next injection. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
+  window is up; the point fails when neither way finds one. Then, for the rest of the injection, every 2 s it reads
+  each wrapped renderer's type and, when that is no longer its newest wrapper (another loader replaced or wrapped
+  it; Decky reloads its frontend at runtime), wraps it again on top, never over one of its own wrappers, and moves
+  the menu's fibers to the new wrapper; more than 10 times in a minute pauses the point ("another loader replaced
+  the Quick Access menu renderer more than 10 times in a minute"). The point reports ok once the menu, through its
+  outermost wrapper, has drawn the list with the tab in it, with the detail `found from its tab panels: another
+  loader's wrapper hides its marker` or `wrapped again over another loader's wrapper` when so; after it wraps
+  again, the reason says the tab is back at the menu's next render. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
   "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
   name (`<name>: <title>` for a plugin with several), each one of Steam's own buttons (`renderer.dialogButton`), as
   Decky's tab does; A on one shows its tree there under the
@@ -2831,7 +2838,7 @@ decided separately (§7.2).
   keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected
   and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
   to the list, and `surface.open` when the tab is shown again with the plugin still chosen. The point's self-test
-  and `l3.health` are as before.
+  is as before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this
