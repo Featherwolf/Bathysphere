@@ -2807,14 +2807,22 @@ decided separately (§7.2).
   game-page content is a section like any other plugin's, drawn in its sub-slot (`gamePageSections`, §5.6).
 - The Quick Access tab uses one chain-safe wrapper around the menu renderer (`qam.browserView` or `qam.embedded`)
   that calls whatever else is installed and, while any `quickAccessTabs` contribution is enabled, adds one
-  Bathysphere tab (Phase D; v1.1 added one tab per contribution), and restores the original on unmount. The renderer
+  Bathysphere tab (Phase D; v1.1 added one tab per contribution), and restores the original on unmount. When
+  another loader's wrapper replaced the renderer's type first, hiding its markers, shim-l3 finds the renderer from
+  the menu's tab panels (`qam.tabPanel`): up past the part the body hands its list to (the first whose `tabs` is an
+  array), the nearest memo. It wraps that memo's type, whatever it is, so its wrapper is the outermost and both
+  loaders' tabs show; the body's element, which may then carry that loader's stand-in, is the one with the body's
+  props (`onFocusNavDeactivated`). The renderer
   draws the menu body (`qam.tabsHost`) through a portal into the menu's own view, and the body builds the tab list
   itself: in the renderer's output the body's element gets a stand-in, the same function every render, that renders
   the body and adds the tab to the list it hands to its parts (the first element whose `tabs` is an array), or takes
   it out when no contribution is enabled or the point stopped. The body picks its tab from the list before the
-  stand-in adds ours, so when the list changed the stand-in renders once more. A renderer met only in the live page
-  is looked for every 250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu
-  only once its main window is up. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
+  stand-in adds ours, so when the list changed the stand-in renders once more. The renderers are looked for every
+  250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu only once its main
+  window is up; each look wraps again a renderer whose type is no longer shim-l3's wrapper (another loader replaced
+  it), never shim-l3's own wrapper. The point reports ok once it has wrapped a renderer, and fails when neither way
+  finds one in those 3 minutes; after them it stops looking, and a renderer replaced later loses the tab until the
+  next injection. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
   "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
   name (`<name>: <title>` for a plugin with several), each one of Steam's own buttons (`renderer.dialogButton`), as
   Decky's tab does; A on one shows its tree there under the

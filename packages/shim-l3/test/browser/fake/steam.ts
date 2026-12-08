@@ -247,6 +247,32 @@ const modules: Record<string, Factory> = {
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
       return R.createElement("div", { "data-name": "QuickAccessMenuEmbedded" });
     });
+    // Another loader that started with Steam, as measured with Decky running: it replaces the
+    // renderer memo's `type` with a function (without the renderer's marker) that calls Steam's
+    // renderer and gives the body's element a stand-in of its own, which calls the body and adds
+    // the loader's tab (key 999) to the first tab list in its output.
+    type El = { props?: Record<string, unknown>; children?: unknown; type?: unknown };
+    const first = (x: unknown, ok: (e: El) => boolean): El | null => {
+      if (Array.isArray(x)) return x.reduce<El | null>((f, y) => f ?? first(y, ok), null);
+      if (!x || typeof x !== "object") return null;
+      const e = x as El;
+      return e.props && ok(e) ? e : first(e.props ? e.props["children"] : e.children, ok);
+    };
+    const steamRenderer = (BrowserView as unknown as { type: (p: unknown) => unknown }).type;
+    const otherBody = (props: Parameters<typeof MenuBody>[0]): React.ReactElement => {
+      const out = MenuBody(props);
+      const list = first(out, (e) => Array.isArray(e.props!["tabs"]))?.props!["tabs"] as QamTab[] | undefined;
+      if (list && !list.some((t) => (t.key as unknown) === 999)) list.push({ key: 999 as unknown as string, title: "Loader", panel: R.createElement(F, { focusable: true, "data-label": "loader-item" }, "Loader") });
+      return out;
+    };
+    W["__fakeOtherLoader"] = (): void => {
+      (BrowserView as unknown as { type: (p: unknown) => unknown }).type = (p: unknown) => {
+        const out = steamRenderer(p);
+        const body = first(out, (e) => e.type === MenuBody);
+        if (body) body.type = otherBody;
+        return out;
+      };
+    };
     d(exports, { Gt: () => BrowserView, pZ: () => Embedded });
   },
   // the library game page
@@ -377,6 +403,7 @@ interface AppState {
   overviewAppid: number | null;
   noAnchorProp: boolean;
   coverSlot: boolean;
+  qamGen: number;
 }
 // react-router's history under Steam's basename /routes; B on a node that leaves it unused goes
 // back, as the root of Steam's focus tree does
@@ -410,7 +437,7 @@ document.addEventListener("vgp_oncancel", (e) => {
   e.preventDefault();
   hist.goBack();
 });
-const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false };
+const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false, qamGen: 0 };
 let rerender: () => void = () => undefined;
 
 function App(): React.ReactElement {
@@ -445,7 +472,7 @@ function App(): React.ReactElement {
     main,
     React.createElement("div", { className: "fake-header" }),
     React.createElement("div", { className: "fake-footer" }),
-    React.createElement(BrowserView, { visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
+    React.createElement(BrowserView, { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
     state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
   );
@@ -472,6 +499,13 @@ const fake = {
   },
   qamShown(): boolean {
     return state.qamVisible;
+  },
+  /** Another loader wraps the Quick Access renderer (Steam's own, kept from its start); the menu is made anew. */
+  otherLoader(): void {
+    req("30001");
+    (W["__fakeOtherLoader"] as () => void)();
+    state.qamGen++;
+    rerender();
   },
   press(p: Press): boolean {
     return tree.press(p).consumed;

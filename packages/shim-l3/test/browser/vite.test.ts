@@ -8,7 +8,8 @@
 // Covered: bundler detection, chunk discovery (module script, modulepreload, resource timing,
 // static imports), import() of loaded chunks only, React through the CommonJS wrappers, the
 // unexported renderer met in the live page (the shipped Vite pack gives it live reach, so nothing is
-// degraded), CSS-module classes, and the three points working on top of it.
+// degraded), CSS-module classes, the three points working on top of it, and the Quick Access
+// renderer found from its tab panels when another loader's wrapper hides its marker.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -194,6 +195,39 @@ test("vite: where Steam's DialogButton is met only in the live page, the Bathysp
   assert.equal(await h.fake(`focusLabel(${JSON.stringify(entry)})`), true);
   await h.fake(`press("A")`);
   await h.until(() => h.ops("surface.open").find((m) => m.p["surface"] === "quickAccessTab"), "A on it opens the plugin");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("vite: another loader's wrapper on the renderer before shim-l3 hides its marker; found from the tab panels, both tabs show", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.route(`${ORIGIN}/**`, (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === "/fake-steam.js") return route.fulfill({ body: FAKE, headers: { "content-type": "text/javascript" } });
+    const chunk = CHUNKS[u.pathname];
+    if (chunk !== undefined) return route.fulfill({ body: chunk, headers: { "content-type": "text/javascript" } });
+    if (u.pathname.endsWith(".css")) return route.fulfill({ status: 404, body: "" });
+    return route.fulfill({ body: HTML, headers: { "content-type": "text/html" } });
+  });
+  await p.goto(`${ORIGIN}/routes/library/home`);
+  const h = new Hostd(await ctx.newCDPSession(p));
+  await h.until(() => h.value<boolean>(`!!window.__fake && window.__fakeViteEntry === "function"`), "the fake Vite page");
+  await h.fake("otherLoader()");
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "vite", pack: testPack("vite") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  assert.equal((await h.until(() => h.lastHealth("quickAccessTab"), "qam health"))["ok"], true);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  const entry = `bathysphere:${QAM_KEY}:${PLUGIN}:qam`;
+  await h.until(() => h.value<boolean>(`!!document.querySelector('[data-label="${entry}"]')`), "the plugin in the Bathysphere tab");
+  assert.deepEqual(await h.value<string[]>(`[...document.querySelectorAll(".qam-tab")].map((t) => t.dataset.label)`), ["qamtab:notifications", "qamtab:settings", "qamtab:999", `qamtab:${QAM_KEY}`]);
+  assert.equal(await h.fake(`focusLabel(${JSON.stringify(entry)})`), true);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
   assert.deepEqual(errors, []);
   await ctx.close();
 });
