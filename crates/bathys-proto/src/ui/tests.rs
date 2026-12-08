@@ -304,7 +304,7 @@ fn error_card_is_a_valid_tree() {
 #[test]
 fn icon_names_match_spec() {
     let spec = include_str!("../../../../docs/spec/SPEC.md");
-    let s = &spec[spec.find("### 6.7 Icons").unwrap()..spec.find("## 7. L2 contract").unwrap()];
+    let s = &spec[spec.find("### 6.7 Icons").unwrap()..spec.find("### 6.8").unwrap()];
     let names: Vec<&str> = s.split('`').skip(1).step_by(2).filter(|n| *n != "icon").collect();
     for n in &names {
         let tree = json!({"type": "panel", "children": [{"type": "button", "label": "x", "icon": n, "onClick": "h:1"}]});

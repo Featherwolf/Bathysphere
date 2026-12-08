@@ -172,7 +172,8 @@ Next, in the order the owner agreed:
   icon, the page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
   #30 lists EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for
   its gallery.
-- Decky plugins drawn as they look on Decky (the owner's call in the device test: identical, with CSS). The
+- Decky plugins drawn as they look on Decky (the owner's call in the device test: identical, with CSS; SPEC §6.8
+  and §6.9, specified in #41, where new plugins may choose this look too). The
   stand-ins hand the host each plugin's own elements, inline styles, class names and CSS, and Decky's components;
   in Steam, shim-l3 draws them with Steam's own components, the plugin's CSS checked (nothing loaded from the
   network) and kept to the plugin's own area, and full-screen views and popups go through the host. The first
