@@ -680,14 +680,18 @@ enum Mode {
 pub(crate) struct Values<'a> {
     pub prefix: &'a str,
     pub host: &'a mut dyn Host,
-    /// The ids `url(#id)` may name: in an element tree, its own; `None` in a stylesheet (any id,
-    /// but see [`clips`]).
+    /// The ids `url(#id)` may name: in an element tree, its own; `None` in a stylesheet (none).
     pub ids: Option<&'a HashSet<String>>,
 }
 
+/// Does `prop` paint with what it names (`fill` and `stroke`, which descendants inherit)?
+pub(crate) fn paints(prop: &str) -> bool {
+    prop == "fill" || prop == "stroke"
+}
+
 /// Does `prop` clip or mask (`mask-type` takes keywords only)? Nested clips and masks multiply
-/// painting, so a stylesheet, whose rules cannot be counted per element, gives them no reference:
-/// no `url(#id)`, `var()`, `inherit`, `unset`, `revert` or `revert-layer`, and no `all`.
+/// painting, so a stylesheet, whose rules cannot be counted per element, passes them no reference:
+/// no `var()`, `inherit`, `unset`, `revert` or `revert-layer`, and no `all`.
 pub(crate) fn clips(prop: &str) -> bool {
     let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
     p == "clip-path" || (p.starts_with("mask") && p != "mask-type")
@@ -721,13 +725,17 @@ impl Values<'_> {
             Cv::Func(n, _) => n.eq_ignore_ascii_case("var"),
             _ => false,
         };
-        let sheet = self.ids.is_none() && (prop == "all" || (clips(prop) && (names_id(cvs, false) || any(cvs, &passed))));
-        // A custom property names no id, so that no `var()` hides a reference.
-        if DROPPED_PROPERTIES.contains(&prop)
-            || (prop == "cursor" && !keywords)
-            || (prop.starts_with("--") && names_id(cvs, false))
-            || sheet
-        {
+        let sheet = self.ids.is_none() && (prop == "all" || (clips(prop) && any(cvs, &passed)));
+        // `url(#id)` names an element only as a value of `fill`, `stroke`, `clip-path` or `mask*` in
+        // a tree, which counts what it paints (rule 3): not in a function, a custom property (no
+        // `var()` hides one) or a stylesheet, whose rules cannot be counted per element.
+        let nested = cvs.iter().any(|c| match c {
+            Cv::Func(n, _) if n.eq_ignore_ascii_case("url") || n.eq_ignore_ascii_case("src") => false,
+            Cv::Block(..) | Cv::Func(..) => names_id(std::slice::from_ref(c), false),
+            _ => false,
+        });
+        let id = names_id(cvs, false) && (self.ids.is_none() || nested || !(paints(prop) || clips(prop)));
+        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet {
             return None;
         }
         let mode = match prop.strip_prefix("-webkit-").unwrap_or(prop) {
