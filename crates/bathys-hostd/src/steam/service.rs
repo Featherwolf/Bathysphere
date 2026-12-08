@@ -762,7 +762,7 @@ impl Svc {
             layer = key,
             "crash breaker: Steam's UI reloaded shortly after injection; turning the layer off"
         );
-        if let Err(e) = self.ctx.set_setting(key, &json!(false)) {
+        if let Err(e) = self.ctx.breaker_off(layer) {
             tracing::error!(code = e.code.as_str(), "crash breaker could not turn the layer off");
         }
         if let Some(p) = plugin {
@@ -1447,7 +1447,12 @@ impl LinkEvents for Svc {
             }
             None => None,
         };
-        if early {
+        // §4: Steam reloads its UI by itself while it starts, so a reload counts only when
+        // Steam's main process is running and had run for `breaker_steam_uptime` at the injection.
+        let need = self.cfg.timing.breaker_steam_uptime + inj.at.elapsed();
+        let steam = self.steam.clone();
+        let uptime = move || restart::process_uptime(&steam.config().proc_root, steam.proc().steam_pid()?);
+        if early && tokio::task::spawn_blocking(uptime).await.ok().flatten().is_some_and(|u| u >= need) {
             self.breaker(at).await;
         }
         self.refresh_l2_health();

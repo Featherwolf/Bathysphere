@@ -702,8 +702,14 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   execution context is destroyed. Other CDP clients may be attached (Decky, other tools' helpers): never
   assume exclusive use, never call `RestartJSContext` or kill steamwebhelper, re-inject after another client
   reloads the target, and use only the `Runtime` domain.
-- **Crash breaker**: if SharedJSContext reloads, or Steam's main process exits, within 60 s after an
-  injection twice within 10 minutes, hostd turns `layers.l3` off. A third time, it turns `layers.l2` off. Each
+- **Crash breaker**: if SharedJSContext reloads within 60 s after an injection twice within 10 minutes, hostd
+  turns `layers.l3` off. A third time, it turns `layers.l2` off. A reload counts only while Steam's main process
+  runs and had run for at least 2 minutes at the injection: Steam reloads SharedJSContext by itself while it
+  starts, so a crash loop at Steam's start is caught once Steam is 2 minutes old. Steam's main process exiting
+  never counts (code in Steam's UI cannot make it exit; people quit Steam, e.g. to install), nor does a restart
+  hostd made. While a layer is off because the breaker turned it off since hostd started, its health reason is
+  "turned off by the crash breaker: Steam's UI reloaded twice soon after Bathysphere connected (hostd.log has
+  the times)" instead of "turned off in settings", until its setting is turned on again. Each
   trip also suspends `steam.call` and `steam.store.get` for one plugin: the one whose request of those methods
   was in flight when the injection was lost (the latest started, when several were), else the one that last
   sent such a request to the shim during the lost injection; a registration a new injection gets again (§7.2)
@@ -3378,7 +3384,8 @@ kept data separately. The TUF catalog (§9.1–§9.3) is still built and tested 
 - Sandbox: `--selftest escape` covers every syscall of the §5.1 never-list and the fd closing; a test measures the RSS of
   an idle and a busy plugin against `MemoryMax`; media.wasm framing tests in `crates/bathys-media`.
 - Steam restart rule test against a fake tracker file, a fake `steam-launcher.service`, a fake Steam uptime and a fake
-  running game; crash-breaker and safe-mode tests against a fake target that reloads after injection.
+  running game; crash-breaker and safe-mode tests against a fake target that reloads after injection, a fake
+  Steam uptime and a DevTools listener that goes away (Steam exiting).
 - richText and delivered trees: the sanitiser and every renderer against `schemas/fixtures/richtext/` (`doc`
   shapes validated with `schemas/richtext-doc.schema.json`), and `validate_delivered` and every renderer
   against `schemas/fixtures/ui-trees/delivered/` and `delivered-invalid/` (§6.4); media.wasm fuzzed with
