@@ -680,8 +680,16 @@ enum Mode {
 pub(crate) struct Values<'a> {
     pub prefix: &'a str,
     pub host: &'a mut dyn Host,
-    /// The ids `url(#id)` may name: in an element tree, its own; `None` in a stylesheet (any id).
+    /// The ids `url(#id)` may name: in an element tree, its own; `None` in a stylesheet (any id,
+    /// but not in `clip-path` and `mask*`, whose nesting multiplies painting and cannot be counted
+    /// there).
     pub ids: Option<&'a HashSet<String>>,
+}
+
+/// Does `prop` clip or mask, so that its `url(#id)`s nest painting?
+fn clips(prop: &str) -> bool {
+    let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
+    p == "clip-path" || p.starts_with("mask")
 }
 
 impl Values<'_> {
@@ -705,8 +713,9 @@ impl Values<'_> {
     }
 
     fn value(&mut self, prop: &str, cvs: &[Cv]) -> Option<Vec<Cv>> {
-        // A cursor image is drawn outside the mount.
-        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !plain(cvs)) {
+        // A cursor image is drawn outside the mount: `cursor` takes keywords only, no function.
+        let keywords = cvs.iter().all(|c| matches!(c, Cv::T(T::Ident(_) | T::Ws | T::Comma)));
+        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || (self.ids.is_none() && clips(prop) && names_id(cvs)) {
             return None;
         }
         let mode = match prop.strip_prefix("-webkit-").unwrap_or(prop) {
@@ -781,6 +790,36 @@ impl Values<'_> {
         }
         self.host.media(u).filter(|r| is_data_ref(r) || r.strip_prefix("asset:").is_some_and(is_image_path))
     }
+}
+
+/// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
+fn names_id(cvs: &[Cv]) -> bool {
+    cvs.iter().any(|c| match c {
+        Cv::T(T::Url(u) | T::Str(u)) => u.starts_with('#'),
+        Cv::Block(_, b) | Cv::Func(_, b) => names_id(b),
+        _ => false,
+    })
+}
+
+/// The ids a written value names with `url("#id")` (what the check writes for `url(#id)`).
+pub(crate) fn id_refs(value: &str) -> Vec<String> {
+    fn walk(cvs: &[Cv], out: &mut Vec<String>) {
+        for c in cvs {
+            match c {
+                Cv::Func(n, args) if n == "url" || n == "src" => out.extend(match args.as_slice() {
+                    [Cv::T(T::Str(u))] => u.strip_prefix('#').map(str::to_owned),
+                    _ => None,
+                }),
+                Cv::Block(_, b) | Cv::Func(_, b) => walk(b, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if value.contains("(\"#") {
+        walk(&parse(value), &mut out);
+    }
+    out
 }
 
 fn url(u: String) -> Cv {
@@ -1035,22 +1074,33 @@ fn attr(b: &[Cv]) -> Option<String> {
 pub struct Dropped(pub Vec<(&'static str, String)>);
 
 impl Dropped {
+    /// Note a drop of `kind`, unless one is noted already. Where it was is kept to 80 bytes of
+    /// printable ASCII: other characters are written `\u{…}`, so nothing the plugin wrote can forge a
+    /// log line.
     pub(crate) fn add(&mut self, kind: &'static str, at: impl FnOnce() -> String) {
-        if !self.0.iter().any(|(k, _)| *k == kind) {
-            self.0.push((kind, at()));
+        if self.0.iter().any(|(k, _)| *k == kind) {
+            return;
         }
+        let mut s = String::new();
+        for c in at().chars() {
+            if c == ' ' || c.is_ascii_graphic() {
+                s.push(c);
+            } else {
+                let _ = write!(s, "\\u{{{:x}}}", c as u32);
+            }
+            if s.len() >= 80 {
+                break;
+            }
+        }
+        s.truncate(80);
+        self.0.push((kind, s));
     }
 }
 
-/// What was dropped, as written, cut to 80 bytes.
+/// What was dropped, as written.
 fn brief(cvs: &[Cv]) -> String {
     let mut s = String::new();
     write(&mut s, trim(cvs));
-    let mut end = s.len().min(80);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s.truncate(end);
     s
 }
 
@@ -1444,7 +1494,7 @@ impl Css<'_> {
             [Cv::T(T::Ident(n)), ..] => (Simple::Type(n.clone()), 1),
             [Cv::T(T::Delim('*')), ..] => (Simple::Any, 1),
             [Cv::T(T::Delim('&')), ..] => (Simple::Nest, 1),
-            [Cv::T(T::Hash(n, true)), ..] => (Simple::Id(format!("{}{n}", self.v.prefix)), 1),
+            [Cv::T(T::Hash(n, true)), ..] if is_id(n) => (Simple::Id(format!("{}{n}", self.v.prefix)), 1),
             [Cv::T(T::Delim('.')), Cv::T(T::Ident(n)), ..] => (Simple::Class(n.clone()), 2),
             [Cv::Block('[', b), ..] => (Simple::Written(attr(b)?), 1),
             [Cv::T(T::Colon), Cv::T(T::Colon), Cv::T(T::Ident(n)), ..] => {

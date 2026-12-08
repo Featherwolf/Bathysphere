@@ -817,3 +817,73 @@ fn nits_from_the_first_review() {
     assert_eq!(props("div", json!({"aria-foo": "x", "aria-actions": "a", "aria-label": "L"})), json!({"aria-label": "L"}));
     assert!(out(json!([{"key": "i", "tag": "img", "html": "<p>x</p>"}]))[0].get("doc").is_none());
 }
+
+/// Re-check, hole 1: nested `clip-path`s multiply painting as markers did, so each `url(#id)` in
+/// an attribute or inline style counts what it paints, as a `use` does.
+#[test]
+fn paint_references_count_what_they_paint() {
+    // The probe: three `clipPath`s of 160 rects, each rect clipped by the next, and 160 more.
+    let rects = |p: &str, to: Option<&str>| -> Vec<Value> {
+        (0..160)
+            .map(|i| {
+                let mut props = json!({"width": "5", "height": "5"});
+                if let Some(to) = to {
+                    props["clip-path"] = json!(format!("url(#{to})"));
+                }
+                json!({"key": format!("{p}{i}"), "tag": "rect", "props": props})
+            })
+            .collect()
+    };
+    let def = |id: &str, to: Option<&str>| json!({"key": id, "tag": "clipPath", "props": {"id": id}, "children": rects(id, to)});
+    let mut kids = vec![def("m3", None), def("m2", Some("m3")), def("m1", Some("m2"))];
+    kids.extend(rects("top", Some("m1")));
+    assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids}])), (String::new(), "invalid-tree"));
+    // A pattern without children paints those of the pattern its `href` names.
+    let mut kids = vec![
+        json!({"key": "big", "tag": "pattern", "props": {"id": "big"}, "children": rects("b", None)}),
+        json!({"key": "a", "tag": "pattern", "props": {"id": "a", "href": "#big"}}),
+    ];
+    kids.extend((0..100).map(|i| json!({"key": format!("r{i}"), "tag": "rect", "props": {"fill": "url(#a)"}})));
+    assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids}])), (String::new(), "invalid-tree"));
+    // Inline styles count too, and every reference is reported for hostd.
+    let p = p();
+    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "g", "tag": "linearGradient", "props": {"id": "g"}, "children": [{"key": "a", "tag": "stop"}, {"key": "b", "tag": "stop"}]},
+        {"key": "r", "tag": "rect", "props": {"fill": "url(#g)", "style": {"stroke": "url(#g)", "mask": "url(#g)"}}},
+    ]}]))
+    .unwrap();
+    assert_eq!(r.uses, BTreeMap::from([(format!("{p}g"), 3)]));
+    assert_eq!(r.shown[&format!("{p}g")], 3);
+}
+
+/// Re-check, hole 2: an id that a URL's fragment would decode or strip is no id, so `%78` cannot
+/// stand in for `x`.
+#[test]
+fn ids_a_url_would_decode_or_strip_are_dropped() {
+    for leaf in ["%78", "x\u{1}", " x", "x\u{7f}"] {
+        let rects: Vec<Value> = (0..4000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
+        let mut kids = vec![
+            json!({"key": "big", "tag": "g", "props": {"id": "x"}, "children": rects}),
+            json!({"key": "leaf", "tag": "g", "props": {"id": leaf}}),
+        ];
+        kids.extend((0..2000).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": format!("#{leaf}")}})));
+        let r = check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap();
+        assert!(r.uses.is_empty() && r.tree["children"][0]["children"][1].get("props").is_none(), "{leaf:?}");
+    }
+    assert_eq!(props("label", json!({"id": "a%62", "for": "b\u{0}", "aria-labelledby": "a b\u{7f}"})), json!({}));
+}
+
+/// Re-check, holes 3 and 4: no `var()` in `cursor`, and drop entries that forge no log line.
+#[test]
+fn cursor_and_drop_entries() {
+    let data = "url(data:image/png;base64,iVBORw0KGgo=)";
+    assert_eq!(
+        props("div", json!({"style": {"--c": data, "cursor": "var(--c), auto"}}))["style"],
+        json!({"--c": format!("url(\"{}\")", data_ref("data:image/png;base64,iVBORw0KGgo="))})
+    );
+    let svg = out(json!([{"key": "s", "tag": "svg", "children": [{"key": "r", "tag": "rect", "props": {"cursor": "var(--c), auto"}}]}]));
+    assert!(svg[0]["children"][0].get("props").is_none());
+    let r = check(json!([{"key": "d", "tag": "div", "props": {format!("x\nERROR forged \u{1b}[31m{}", "y".repeat(3000)): "1"}}])).unwrap();
+    let (_, at) = &r.dropped.0[0];
+    assert!(at.len() <= 80 && at.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) && at.contains("\\u{a}"), "{at}");
+}
