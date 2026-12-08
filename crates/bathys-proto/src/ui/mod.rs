@@ -22,6 +22,8 @@
 //! `actions` or `details` contains no focusable node; plus the prop rules of §6.2 and the limits
 //! of §6.3.
 
+pub mod css;
+pub mod elements;
 mod node;
 pub mod richtext;
 mod setting;
@@ -661,6 +663,8 @@ pub enum UiErrorKind {
     FocusableInCard,
     /// An `instructions` id or `setting` key the plugin does not have.
     UnknownReference(String),
+    /// An element tree that breaks a rule of §6.8 other than a prop's (its shape, a limit).
+    InvalidTree(String),
 }
 
 impl UiErrorKind {
@@ -687,6 +691,7 @@ impl UiErrorKind {
             UiErrorKind::DuplicateKey(_) => "duplicate-key",
             UiErrorKind::FocusableInCard => "focusable-in-card",
             UiErrorKind::UnknownReference(_) => "unknown-reference",
+            UiErrorKind::InvalidTree(_) => "invalid-tree",
         }
     }
 }
@@ -713,7 +718,7 @@ impl fmt::Display for UiErrorKind {
             UiErrorKind::InvalidHandler(h) => write!(f, "invalid handler id `{h}` (expected `h:<n>`)"),
             UiErrorKind::DuplicateKey(k) => write!(f, "key `{k}` is used twice in the tree"),
             UiErrorKind::FocusableInCard => f.write_str("a card with onClick, actions or details must not contain focusable nodes"),
-            UiErrorKind::UnknownReference(r) => write!(f, "{r}"),
+            UiErrorKind::UnknownReference(r) | UiErrorKind::InvalidTree(r) => write!(f, "{r}"),
         }
     }
 }

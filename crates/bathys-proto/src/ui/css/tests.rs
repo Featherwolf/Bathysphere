@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::ui::data_ref;
+use crate::ui::elements::tests::{Fake, ID};
+
+const DATA: &str = "data:image/png;base64,iVBORw0KGgo=";
+
+fn p() -> String {
+    id_prefix(ID)
+}
+
+fn sheet(css: &str) -> String {
+    check_css(ID, css, &mut Fake::default()).expect("within the limits").text
+}
+
+/// What the stylesheet keeps inside its `@scope` wrapper.
+fn scoped(css: &str) -> String {
+    let t = sheet(css);
+    let head = format!("@scope ([data-bs-plugin=\"{ID}\"]){{");
+    match t.strip_prefix(&head).and_then(|s| s.strip_suffix('}')) {
+        Some(inner) => inner.to_owned(),
+        None if t.is_empty() => t,
+        None => panic!("not one wrapped sheet: {t}"),
+    }
+}
+
+/// One inline value, in a tree whose only id is `g`.
+fn value(prop: &str, raw: &str) -> Option<String> {
+    let ids: HashSet<String> = ["g".to_owned()].into();
+    Values { prefix: &p(), host: &mut Fake::default(), ids: Some(&ids) }.inline(prop, raw)
+}
+
+fn written(cvs: &[Cv]) -> String {
+    let mut s = String::new();
+    write(&mut s, cvs);
+    s
+}
+
+#[test]
+fn the_tokenizer_decodes_escapes_as_browsers_do() {
+    use T::*;
+    let s = |v: &str| v.to_owned();
+    assert_eq!(tokenize("\\75 rl(https://x)"), [Url(s("https://x"))]);
+    assert_eq!(tokenize("u\\72 l(x)"), [Url(s("x"))]);
+    assert_eq!(tokenize("URL( \"x\" )"), [Func(s("URL")), Ws, Str(s("x")), Ws, Close(')')]);
+    assert_eq!(tokenize("u/**/rl(x)"), [Ident(s("u")), Func(s("rl")), Ident(s("x")), Close(')')]);
+    assert_eq!(tokenize("url(a b) url(a\"b) url(a(b)"), [Bad, Ws, Bad, Ws, Bad]);
+    assert_eq!(tokenize("\"a\nb\""), [Bad, Ws, Ident(s("b")), Str(s(""))]);
+    assert_eq!(
+        tokenize("1\\65 5 1e5 1e-5 2n+1"),
+        [Dim(s("1"), s("e5")), Ws, Num(s("1e5")), Ws, Num(s("1e-5")), Ws, Dim(s("2"), s("n")), Num(s("+1"))]
+    );
+    assert_eq!(tokenize("#1a #a1 #-1"), [Hash(s("1a"), false), Ws, Hash(s("a1"), true), Ws, Hash(s("-1"), false)]);
+    assert_eq!(tokenize("--> <!-- @\\69mport \\"), [Bad, Ws, Bad, Ws, At(s("import")), Ws, Ident(s("\u{FFFD}"))]);
+    // An escape takes one whitespace after it.
+    assert_eq!(tokenize("\\0 \\110000 \\d800 a\0"), [Ident(s("\u{FFFD}\u{FFFD}\u{FFFD}a\u{FFFD}"))]);
+}
+
+#[test]
+fn the_writer_keeps_tokens_apart() {
+    for (css, out) in [
+        ("a/**/b", "a/**/b"),
+        ("a/**/(", "a/**/()"),
+        ("#\\2d", "#\\-"),
+        ("1\\65 5", "1\\65 5"),
+        ("1\\65-5", "1\\65 -5"),
+        ("-/**/1", "-/**/1"),
+        ("#/**/a", "#/**/a"),
+        ("@/**/a", "@/**/a"),
+        ("+/**/1", "+/**/1"),
+        ("//**/*", "//**/*"),
+        ("</**/!--", "</**/!--"),
+        ("--/**/>", "--/**/>"),
+        ("1/**/%", "1/**/%"),
+        ("\\31 a", "\\31 a"),
+        ("\"a\\\"\\\\\"", "\"a\\\"\\\\\""),
+        ("'\u{1}'", "\"\\1 \""),
+    ] {
+        assert_eq!(written(&parse(css)), out, "{css}");
+        assert_eq!(parse(out), parse(css), "{css}");
+    }
+}
+
+/// xorshift64*.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) % n as u64) as usize
+    }
+
+    fn text(&mut self, parts: &[&str], max: usize) -> String {
+        (0..self.below(max) + 1).map(|_| parts[self.below(parts.len())]).collect()
+    }
+}
+
+fn understood(cvs: &[Cv]) -> bool {
+    cvs.iter().all(|c| match c {
+        Cv::T(t) => !matches!(t, T::Bad | T::Url(_) | T::Delim('\\')),
+        Cv::Block(_, b) | Cv::Func(_, b) => understood(b),
+    })
+}
+
+#[test]
+fn written_tokens_read_back_the_same() {
+    let parts = [
+        "a", "-", "--", "1", ".", "+", "e", "E", "5", "%", "#", "@", "/", "*", "\\", "\\65 ", "\\2d ", "(", ")", "[", "]", "{", "}", " ",
+        "\"", "'", ",", ":", ";", "!", "<", ">", "u", "url(", "\n", "é", "\u{1}", "x", "_", "0", "n", "&", "|", "=", "~", "^", "$", "/**/",
+        "/**/", "/**/", "/**/",
+    ];
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut checked = 0;
+    for _ in 0..40_000 {
+        let s = rng.text(&parts, 14);
+        let a = parse(&s);
+        if understood(&a) {
+            let out = written(&a);
+            assert_eq!(parse(&out), a, "{s:?} was written {out:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 10_000, "{checked}");
+}
+
+#[test]
+fn values_rewrite_only_host_media_and_the_trees_ids() {
+    let p = p();
+    assert_eq!(value("color", "red"), Some("red".into()));
+    assert_eq!(value("background", &format!("url({DATA}) no-repeat")), Some(format!("url(\"{}\") no-repeat", data_ref(DATA))));
+    assert_eq!(value("background", "url( 'asset:img/a.png' )"), Some("url(\"asset:img/a.png\")".into()));
+    assert_eq!(value("fill", "url(#g)"), Some(format!("url(\"#{p}g\")")));
+    assert_eq!(
+        value("mask", &format!("image-set(\"{DATA}\" 1x, url(asset:a.png) 2x)")),
+        Some(format!("image-set(\"{}\" 1x, url(\"asset:a.png\") 2x)", data_ref(DATA)))
+    );
+    assert_eq!(value("background", "src(\"asset:a.png\")"), Some("src(\"asset:a.png\")".into()));
+    for (prop, raw) in [
+        ("background", "url(https://img.example.com/a.png)"),
+        ("background", "url(javascript:alert(1))"),
+        ("background", "url(\"javascript:alert(1)\")"),
+        ("background", "url(\"data:text/html,<b>\")"),
+        ("background", "url(\"data:text/html;base64,PGI+\")"),
+        ("background", "url(data:image/svg+xml;base64,PHN2Zz4=)"),
+        ("background", "url(asset:../a.png)"),
+        ("background", "url(a.png)"),
+        ("background", "url(#nothere)"),
+        ("background", "url(#)"),
+        ("background", "url(\"x\" y)"),
+        ("background", "image-set(var(--u) 1x)"),
+        ("background", "image-set(\"https://x/a.png\" 1x)"),
+        ("background", "image-set(url(asset:a.png) type(\"image/png\"))"),
+        ("background", "-webkit-image-set(attr(data-u) 1x)"),
+        ("background", "src(var(--u))"),
+        ("background", "src(\"asset:a.png\" modifier)"),
+        ("background", "cross-fade(url(asset:a.png), linear-gradient(red, blue))"),
+        ("background", "-webkit-cross-fade(url(asset:a.png), image-set(url(asset:b.png) 1x), 50%)"),
+        ("background", "image(\"https://x/a.png\")"),
+        ("background", "URL(https://x)"),
+        ("background", "\\75 rl(https://x)"),
+        ("background", "u\\72 l(https://x)"),
+        ("content", "attr(data-x type(<url>))"),
+        ("content", "attr(data-x url)"),
+        ("width", "attr(data-w px)"),
+        ("content", "attr(data-x string, \"\")"),
+        ("content", "attr()"),
+        ("will-change", "transform"),
+        ("-webkit-text-security", "disc"),
+        ("view-transition-name", "a"),
+        ("appearance", "base-select"),
+        ("--x", "Base-Select"),
+        ("animation", "var(--a) 1s"),
+        ("animation-name", "env(x)"),
+        ("animation", "attr(data-a)"),
+        ("color", "red}x{color:blue"),
+        ("color", "@import"),
+        ("color", "red;x:y"),
+    ] {
+        assert_eq!(value(prop, raw), None, "{prop}: {raw}");
+    }
+    // Comments in a function's name make another function: not a URL, so kept as written.
+    assert_eq!(value("background", "u/**/rl(https://x)"), Some("u/**/rl(https://x)".into()));
+    assert_eq!(value("content", "attr(data-x, \"-\")"), Some("attr(data-x, \"-\")".into()));
+    assert_eq!(
+        value("animation", "\"a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"),
+        Some(format!("\"{p}a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"))
+    );
+}
+
+#[test]
+fn every_other_at_rule_is_dropped() {
+    for css in [
+        "@import url(x);",
+        "@import \"x\";",
+        "@IMPORT 'x';",
+        "@\\69mport 'x';",
+        "@font-face{font-family:x;src:url(asset:a.png)}",
+        "@namespace svg url(http://www.w3.org/2000/svg);",
+        "@property --x{syntax:'*';inherits:false}",
+        "@container (min-width: 1px){.a{color:red}}",
+        "@counter-style x{system:cyclic}",
+        "@page{margin:0}",
+        "@scope (.a){.b{color:red}}",
+        "@charset \"utf-8\";",
+        "@-webkit-keyframes x{from{color:red}}",
+        "@starting-style{.a{color:red}}",
+        "@font-feature-values x{@swash{a:1}}",
+        "@media (min-width: url(x)){.a{color:red}}",
+        "@supports (background: url(x)){.a{color:red}}",
+        "@media (x){}",
+        "@layer a,b{.a{color:red}}",
+        "@keyframes{from{color:red}}",
+        "color:red;",
+    ] {
+        assert_eq!(sheet(css), "", "{css}");
+        assert_eq!(scoped(&format!("{css}.k{{color:red}}")), ":scope .k{color:red}", "{css}");
+    }
+}
+
+#[test]
+fn media_supports_layer_and_keyframes_are_kept() {
+    let p = p();
+    assert_eq!(
+        scoped("@media (min-width: 640px) and (max-width:1px){.a{color:red}}"),
+        "@media (min-width: 640px) and (max-width:1px){:scope .a{color:red}}"
+    );
+    assert_eq!(
+        scoped("@supports (display: grid) and selector(:has(a)){.a{color:red}}"),
+        "@supports (display: grid) and selector(:has(a)){:scope .a{color:red}}"
+    );
+    assert_eq!(
+        scoped("@layer base, x.y;@layer base{.a{color:red}}@layer{.b{color:red}}"),
+        format!("@layer {p}base,{p}x.y;@layer {p}base{{:scope .a{{color:red}}}}@layer{{:scope .b{{color:red}}}}")
+    );
+    // Keyframes take the prefix, as do animation names, and go outside `@scope`, with the group rules around them.
+    let css = "@keyframes spin{from{transform:rotate(0)}50%,to{transform:rotate(1turn)}}@media (x){@keyframes \"fade in\"{0%{opacity:0}}.b{animation:\"fade in\" 1s}}.a{animation:spin 1s linear infinite;animation-name:spin,none}";
+    assert_eq!(
+        sheet(css),
+        format!(
+            "@keyframes {p}spin{{from{{transform:rotate(0)}}50%,to{{transform:rotate(1turn)}}}}@media (x){{@keyframes {p}fade\\ in{{0%{{opacity:0}}}}}}@scope ([data-bs-plugin=\"{ID}\"]){{@media (x){{:scope .b{{animation:\"{p}fade in\" 1s}}}}:scope .a{{animation:{p}spin 1s linear infinite;animation-name:{p}spin,none}}}}"
+        )
+    );
+}
+
+#[test]
+fn declarations_follow_rule_7_and_keep_important() {
+    assert_eq!(
+        scoped(&format!(".a{{color:red!important;background:url({DATA});will-change:transform;-WEBKIT-text-security:disc;WILL\\-CHANGE:x;--Var:1px;x;:y;{{z}}}}")),
+        format!(":scope .a{{color:red!important;background:url(\"{}\");--Var:1px}}", data_ref(DATA))
+    );
+    assert_eq!(scoped("select{appearance:base-select;color:red}select::picker(select){color:red}"), ":scope select{color:red}");
+    assert_eq!(scoped(".a{color:red ! IMPORTANT}"), ":scope .a{color:red!important}");
+}
+
+#[test]
+fn every_selector_is_anchored_inside_the_mount() {
+    let p = p();
+    for (css, out) in [
+        (".a .b,div>p{x:y}", ":scope .a .b,:scope div>p{x:y}"),
+        ("#x.y{x:y}", &format!(":scope #{p}x.y{{x:y}}")),
+        ("::before,:hover{x:y}", ":scope ::before,:scope :hover{x:y}"),
+        ("[data-x=\"1\" i],[a],[b^=c]{x:y}", ":scope [data-x=\"1\" i],:scope [a],:scope [b^=\"c\"]{x:y}"),
+        (":is(.a .b) .c{x:y}", ":scope :is(:scope .a .b) .c{x:y}"),
+        (":where(.a):not(.b, .c){x:y}", ":scope :where(:scope .a):not(:scope .b,:scope .c){x:y}"),
+        ("li:nth-child(2n+1 of .a .b){x:y}", ":scope li:nth-child(2n + 1 of :scope .a .b){x:y}"),
+        (
+            "li:nth-last-child( -n + 3 ):nth-of-type(odd):nth-last-of-type(even):nth-child(5){x:y}",
+            ":scope li:nth-last-child(-1n + 3):nth-of-type(2n + 1):nth-last-of-type(2n):nth-child(5){x:y}",
+        ),
+        (".a:has(> b:not(.SteamX *)){x:y}", ":scope .a:has(>b:not(:scope .SteamX *)){x:y}"),
+        (".a:has(.b :is(.c)){x:y}", ":scope .a:has(.b :is(:scope .c)){x:y}"),
+        ("::-webkit-scrollbar-thumb:hover{x:y}", ":scope ::-webkit-scrollbar-thumb:hover{x:y}"),
+    ] {
+        assert_eq!(scoped(css), out, "{css}");
+    }
+}
+
+#[test]
+fn selectors_naming_scope_or_nest_and_others_not_understood_are_dropped() {
+    for css in [
+        ":scope .a{x:y}",
+        ".a :scope{x:y}",
+        ":is(:scope){x:y}",
+        "* :has(img[src*=\"/avatars/3f\"]) :scope .p{x:y}",
+        ".a:not(:SCOPE){x:y}",
+        "&{x:y}",
+        "& .a{x:y}",
+        ".a &{x:y}",
+        ":is(&){x:y}",
+        "> .a{x:y}",
+        ".a >{x:y}",
+        ".a > > .b{x:y}",
+        "select::picker(select){x:y}",
+        "::part(x),::slotted(x),::backdrop,::cue{x:y}",
+        ":host,:host(.a),:root,:lang(en),:dir(rtl),:visited,:target{x:y}",
+        ":is(){x:y}",
+        ":nth-child(2n5),:nth-child(1.5),:nth-child(n of){x:y}",
+        "svg|a,[ns|a]{x:y}",
+        "#1a{x:y}",
+        ".a[x=]{x:y}",
+    ] {
+        assert_eq!(sheet(css), "", "{css}");
+    }
+    assert_eq!(scoped(".ok,:scope .no{x:y}"), ":scope .ok{x:y}");
+    assert_eq!(scoped("[a]div{x:y}.b{x:y}"), ":scope .b{x:y}");
+}
+
+#[test]
+fn nesting_is_flattened_in_order() {
+    assert_eq!(
+        scoped(".a{color:red;&:hover{color:blue}.b{x:y}> .c{x:y}color:green;@media (x){color:pink;.d{x:y}}}"),
+        ":scope .a{color:red}:scope :is(:scope .a):hover{color:blue}:scope :is(:scope .a) .b{x:y}:scope :is(:scope .a)>.c{x:y}:scope .a{color:green}@media (x){:scope .a{color:pink}:scope :is(:scope .a) .d{x:y}}"
+    );
+    assert_eq!(scoped(".a,.b{.c &{x:y}}"), ":scope .c :is(:scope .a,:scope .b){x:y}");
+    // A nested rule that is dropped does not split its parent's declarations.
+    assert_eq!(scoped(".a{color:red;:scope{x:y}color:blue}"), ":scope .a{color:red;color:blue}");
+    // @keyframes and @layer statements only outside style rules.
+    assert_eq!(scoped(".a{@keyframes k{from{x:y}}@layer l;color:red}"), ":scope .a{color:red}");
+}
+
+#[test]
+fn compounds_and_pseudo_class_nesting_have_caps() {
+    let compounds = |n: usize| format!("{}{{x:y}}", vec![".a"; n].join(" "));
+    assert_ne!(sheet(&compounds(MAX_COMPOUNDS)), "");
+    assert_eq!(sheet(&compounds(MAX_COMPOUNDS + 1)), "");
+    // Compounds inside functional pseudo-classes count too.
+    assert_eq!(sheet(&format!(":is({}){{x:y}}", vec![".a"; MAX_COMPOUNDS].join(" "))), "");
+    let nested = |n: usize| format!("{}.a{}{{x:y}}", ":is(".repeat(n), ")".repeat(n));
+    assert_ne!(sheet(&nested(MAX_PSEUDO_NESTING)), "");
+    assert_eq!(sheet(&nested(MAX_PSEUDO_NESTING + 1)), "");
+    // A nested rule counts its parents' compounds, and `&` becomes `:is()`: five levels of
+    // nesting are kept, six are not.
+    let levels = |n: usize| format!("{}x:y{}", ".a{".repeat(n), "}".repeat(n));
+    assert!(sheet(&levels(5)).contains(":scope :is(:scope :is(:scope :is(:scope :is(:scope .a) .a) .a) .a) .a{x:y}"));
+    assert!(!sheet(&levels(6)).contains(":is(:is(:is(:is(:is("));
+    // `& & & &` counts four times its parent's compounds: the third level is dropped before it
+    // is written.
+    let fan = ".a{& & & &{x:y;& & & &{x:y;& & & &{x:y}}}}";
+    let out = scoped(fan);
+    assert_eq!(out.matches("{x:y}").count(), 2, "{out}");
+    assert!(out.len() < 1000, "{out}");
+}
+
+#[test]
+fn the_limits_are_kept() {
+    let fill = |n: usize| format!("/*{}*/", "x".repeat(n - 4));
+    assert!(check_css(ID, &fill(MAX_SHEET_BYTES), &mut Fake::default()).is_some());
+    assert!(check_css(ID, &fill(MAX_SHEET_BYTES + 1), &mut Fake::default()).is_none());
+    let rules = |n: usize| ".a{x:y}".repeat(n);
+    assert_eq!(check_css(ID, &rules(MAX_PLUGIN_CSS_RULES), &mut Fake::default()).map(|s| s.rules), Some(MAX_PLUGIN_CSS_RULES));
+    assert!(check_css(ID, &rules(MAX_PLUGIN_CSS_RULES + 1), &mut Fake::default()).is_none());
+    // A long selector list repeated by every split of its declarations goes over 512 KiB.
+    let list = (0..2000).map(|i| format!(".a{i}")).collect::<Vec<_>>().join(",");
+    let body = "x:y;@media (x){z:w}".repeat(100);
+    assert!(check_css(ID, &format!("{list}{{{body}}}"), &mut Fake::default()).is_none());
+    // Blocks nested deeper than 32 are not understood.
+    let deep = |n: usize| format!(".a{{x:{}y{}}}", "f(".repeat(n), ")".repeat(n));
+    assert_ne!(sheet(&deep(MAX_BLOCK_NESTING - 2)), "");
+    assert_eq!(sheet(&deep(MAX_BLOCK_NESTING)), "");
+}
+
+/// Every `url(` and `src(` the output holds is one hostd's rewriter gave or an id of the plugin.
+fn urls_ok(cvs: &[Cv], given: &[String], prefix: &str) -> bool {
+    cvs.iter().all(|c| match c {
+        Cv::T(T::Url(_) | T::Bad) => false,
+        Cv::T(_) => true,
+        Cv::Func(n, args) if n.eq_ignore_ascii_case("url") || n.eq_ignore_ascii_case("src") => match args.as_slice() {
+            [Cv::T(T::Str(u))] => given.contains(u) || u.strip_prefix('#').is_some_and(|i| i.starts_with(prefix)),
+            _ => false,
+        },
+        Cv::Block(_, b) | Cv::Func(_, b) => urls_ok(b, given, prefix),
+    })
+}
+
+#[test]
+fn checked_sheets_read_back_the_same_and_hold_only_rewritten_urls() {
+    let parts = [
+        ".a",
+        "#b",
+        "div",
+        "&",
+        ":scope",
+        ":is(",
+        ":has(",
+        ":not(",
+        ":nth-child(2n of ",
+        ")",
+        ">",
+        " ",
+        ",",
+        "{",
+        "}",
+        ";",
+        "color:red",
+        "background:",
+        "url(",
+        DATA,
+        "asset:a.png",
+        "https://x/a.png",
+        "#g",
+        "\\75 rl(",
+        "u\\72 l(",
+        "U/**/RL(",
+        "image-set(",
+        "\"",
+        "'",
+        "src(",
+        "var(--u)",
+        "attr(x url)",
+        "@media (x)",
+        "@import ",
+        "@keyframes k",
+        "@layer l",
+        "@font-face",
+        "animation:k 1s",
+        "from",
+        "50%",
+        "!important",
+        "/*",
+        "*/",
+        "\\",
+        "\n",
+        "::before",
+        "[x=",
+        "]",
+        "--v:",
+        "will-change:x",
+        "<",
+        "-->",
+        "e",
+        "1",
+    ];
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let prefix = p();
+    for _ in 0..4_000 {
+        let css = rng.text(&parts, 40);
+        let mut host = Fake::default();
+        let Some(s) = check_css(ID, &css, &mut host) else { continue };
+        let cvs = parse(&s.text);
+        assert_eq!(written(&cvs), s.text, "{css:?}");
+        assert!(urls_ok(&cvs, &host.0, &prefix), "{css:?} → {}", s.text);
+    }
+}

@@ -1,0 +1,950 @@
+// SPDX-License-Identifier: MIT
+//! Element trees (§6.8): [`check_elements`] turns a plugin's element tree into the tree hostd
+//! delivers to shim-l3, or refuses it with the error card's [`UiError`].
+//!
+//! A node of another shape, a missing or repeated `key`, a function prop that is not a handler
+//! id, a slot outside a component and a limit exceeded refuse the tree; anything else the rules
+//! do not allow is dropped (an element with its subtree, an attribute, a prop, a handler, a
+//! declaration). Element props are attributes, named as in HTML and SVG (`class`, `for`,
+//! `stroke-width`); a component's props are its own, from the reviewed allowlist
+//! `element-components.json`. hostd supplies what needs its state through [`Host`]: host media
+//! for image URLs, and the sanitised `doc` of an element's `html`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use serde_json::{json, Map, Value};
+
+use super::css::{check_css, is_data_image, Values, MAX_SHEET_BYTES};
+use super::{
+    classify_image, HandlerId, ImgRef, UiError, UiErrorKind, MAX_IMAGE_DATA_BYTES, MAX_REMOTE_IMAGE_URLS, MAX_RICHTEXT_HTML_BYTES,
+    MAX_STRING_BYTES,
+};
+use crate::rpc::broker::check_open_url;
+use crate::rules::{check_media_url, is_image_path};
+use crate::strict::escape;
+
+/// Maximum nodes in a tree (slots count, and a `use` the nodes it shows, nested `use`s included).
+pub const MAX_ELEMENT_NODES: usize = 10_000;
+/// Maximum nodes with `ref`.
+pub const MAX_REFS: usize = 100;
+/// Maximum depth (the root's children are depth 1).
+pub const MAX_ELEMENT_DEPTH: usize = 56;
+/// Maximum compact JSON size of an element tree.
+pub const MAX_ELEMENT_TREE_BYTES: usize = 960 * 1024;
+/// Maximum handler props in a tree.
+pub const MAX_ELEMENT_HANDLERS: usize = 5_000;
+/// Maximum nesting of a prop's JSON.
+pub const MAX_PROP_NESTING: usize = 8;
+/// Maximum length of a `key`.
+pub const MAX_KEY_BYTES: usize = 64;
+
+/// HTML elements dropped with their subtree (rule 4).
+pub const BLOCKED_ELEMENTS: &[&str] = &[
+    "script", "iframe", "frame", "frameset", "object", "embed", "link", "meta", "base", "template", "noscript", "portal", "math", "html",
+    "head", "body", "title",
+];
+/// The other elements of the HTML standard; any other lowercase name draws as a `span`.
+const HTML_ELEMENTS: &[&str] = &[
+    "a",
+    "abbr",
+    "address",
+    "area",
+    "article",
+    "aside",
+    "audio",
+    "b",
+    "bdi",
+    "bdo",
+    "blockquote",
+    "br",
+    "button",
+    "canvas",
+    "caption",
+    "cite",
+    "code",
+    "col",
+    "colgroup",
+    "data",
+    "datalist",
+    "dd",
+    "del",
+    "details",
+    "dfn",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "hr",
+    "i",
+    "img",
+    "input",
+    "ins",
+    "kbd",
+    "label",
+    "legend",
+    "li",
+    "main",
+    "map",
+    "mark",
+    "menu",
+    "meter",
+    "nav",
+    "ol",
+    "optgroup",
+    "option",
+    "output",
+    "p",
+    "picture",
+    "pre",
+    "progress",
+    "q",
+    "rp",
+    "rt",
+    "ruby",
+    "s",
+    "samp",
+    "search",
+    "section",
+    "select",
+    "slot",
+    "small",
+    "source",
+    "span",
+    "strong",
+    "style",
+    "sub",
+    "summary",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "time",
+    "tr",
+    "track",
+    "u",
+    "ul",
+    "var",
+    "video",
+    "wbr",
+];
+/// SVG elements (rule 5); others inside an `svg` are dropped with their subtree.
+pub const SVG_ELEMENTS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "symbol",
+    "use",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "textPath",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "pattern",
+    "clipPath",
+    "mask",
+    "marker",
+    "title",
+    "desc",
+];
+/// Attributes of every HTML element (with `aria-*` and `data-*`).
+const HTML_ATTRIBUTES: &[&str] =
+    &["class", "title", "alt", "role", "hidden", "tabindex", "width", "height", "colspan", "rowspan", "draggable", "dir", "lang"];
+/// Form controls, and their attributes.
+const FORM_CONTROLS: &[&str] = &["button", "fieldset", "input", "meter", "optgroup", "option", "output", "progress", "select", "textarea"];
+const FORM_ATTRIBUTES: &[&str] = &[
+    "type",
+    "value",
+    "checked",
+    "selected",
+    "disabled",
+    "readonly",
+    "placeholder",
+    "min",
+    "max",
+    "step",
+    "maxlength",
+    "multiple",
+    "rows",
+    "cols",
+];
+/// The `aria-*` attributes that name ids.
+const ARIA_ID_REFS: &[&str] = &[
+    "aria-activedescendant",
+    "aria-controls",
+    "aria-describedby",
+    "aria-details",
+    "aria-errormessage",
+    "aria-flowto",
+    "aria-labelledby",
+    "aria-owns",
+];
+/// SVG's presentation and geometry attributes, with `viewBox` and `preserveAspectRatio`.
+const SVG_ATTRIBUTES: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "clip-path",
+    "clip-rule",
+    "color",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "cursor",
+    "direction",
+    "display",
+    "dominant-baseline",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "font-family",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "image-rendering",
+    "letter-spacing",
+    "lighting-color",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "mask-type",
+    "opacity",
+    "overflow",
+    "paint-order",
+    "pointer-events",
+    "shape-rendering",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "text-overflow",
+    "text-rendering",
+    "transform",
+    "transform-origin",
+    "unicode-bidi",
+    "vector-effect",
+    "visibility",
+    "white-space",
+    "word-spacing",
+    "writing-mode",
+    "x",
+    "y",
+    "width",
+    "height",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "fx",
+    "fy",
+    "fr",
+    "d",
+    "points",
+    "pathLength",
+    "dx",
+    "dy",
+    "rotate",
+    "textLength",
+    "lengthAdjust",
+    "startOffset",
+    "method",
+    "spacing",
+    "side",
+    "offset",
+    "gradientUnits",
+    "gradientTransform",
+    "spreadMethod",
+    "patternUnits",
+    "patternContentUnits",
+    "patternTransform",
+    "clipPathUnits",
+    "maskUnits",
+    "maskContentUnits",
+    "markerUnits",
+    "markerWidth",
+    "markerHeight",
+    "refX",
+    "refY",
+    "orient",
+    "viewBox",
+    "preserveAspectRatio",
+];
+/// Element events (`on` and one of these, rule 6).
+pub const EVENTS: &[&str] = &[
+    "Click",
+    "DoubleClick",
+    "ContextMenu",
+    "Change",
+    "Input",
+    "Submit",
+    "Focus",
+    "Blur",
+    "KeyDown",
+    "KeyUp",
+    "PointerDown",
+    "PointerUp",
+    "PointerMove",
+    "PointerEnter",
+    "PointerLeave",
+    "MouseDown",
+    "MouseUp",
+    "MouseMove",
+    "MouseEnter",
+    "MouseLeave",
+    "Wheel",
+    "Scroll",
+    "Load",
+    "Error",
+    "Play",
+    "Pause",
+    "Ended",
+    "TimeUpdate",
+    "LoadedData",
+    "LoadedMetadata",
+    "CanPlay",
+    "AnimationEnd",
+    "TransitionEnd",
+    "Toggle",
+];
+/// The element events that are user activations (§5.3).
+pub const ACTIVATION_EVENTS: &[&str] = &["Click", "ContextMenu", "Submit"];
+/// A component's press props: user activations.
+pub const PRESS_PROPS: &[&str] = &["onClick", "onActivate", "onOKButton", "onSecondaryButton", "onOptionsButton", "onSelected"];
+
+/// `element-components.json`: per component, its props and their kinds.
+pub static COMPONENTS: LazyLock<Map<String, Value>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../element-components.json")).expect("element-components.json is an object"));
+
+/// What hostd supplies to the element-tree and CSS checks.
+pub trait Host {
+    /// The reference hostd delivers for an image URL that passed `image.src`'s rules (§6.2):
+    /// `data-sha256:<hex>` for a `data:` URL, the `asset:` path, or (an `img` `src` or `video`
+    /// `poster`) the `https://` URL; `None` drops it. CSS takes only the first two.
+    fn media(&mut self, url: &str) -> Option<String>;
+    /// The sanitised `doc` (§6.4) of an element's `html`, or why it is refused.
+    fn doc(&mut self, html: &str) -> Result<Value, String>;
+}
+
+/// The checks' first pass, which only learns the tree's ids.
+struct NoHost;
+
+impl Host for NoHost {
+    fn media(&mut self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn doc(&mut self, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+}
+
+/// A checked element tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Elements {
+    /// The tree hostd delivers.
+    pub tree: Value,
+    /// Its handler ids, each with whether its event is a user activation (rule 6).
+    pub handlers: Vec<(HandlerId, bool)>,
+    /// The size of its checked `style` elements, which count toward a plugin's CSS (§6.9 rule 4).
+    pub css_bytes: usize,
+    /// Their rules.
+    pub css_rules: usize,
+}
+
+/// The prefix of a plugin's ids, keyframe and layer names: `bs`, the first 16 hex digits of the
+/// SHA-256 of its id, and `-`.
+pub fn id_prefix(plugin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("bs{}-", &hex::encode(Sha256::digest(plugin.as_bytes()))[..16])
+}
+
+/// An `id` value: not empty, no ASCII whitespace.
+pub(crate) fn is_id(s: &str) -> bool {
+    !s.is_empty() && !s.contains(|c: char| c.is_ascii_whitespace())
+}
+
+fn tree_err(at: &str, reason: impl Into<String>) -> UiError {
+    UiError { pointer: at.to_owned(), kind: UiErrorKind::InvalidTree(reason.into()) }
+}
+
+/// The limit of a string in an image attribute, an SVG attribute or a style value.
+fn value_limit(s: &str) -> usize {
+    if s.contains("data:image/") {
+        MAX_IMAGE_DATA_BYTES
+    } else {
+        MAX_STRING_BYTES
+    }
+}
+
+fn small(_: &str) -> usize {
+    MAX_STRING_BYTES
+}
+
+/// The event of a handler prop (`onClick` → `Click`).
+fn event(prop: &str) -> Option<&str> {
+    prop.strip_prefix("on").filter(|e| e.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// Check `plugin`'s element tree (§6.8) and return it as hostd delivers it.
+pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result<Elements, UiError> {
+    let bytes = crate::strict::js_json_len(tree);
+    if bytes > MAX_ELEMENT_TREE_BYTES {
+        return Err(UiError { pointer: String::new(), kind: UiErrorKind::TreeTooLarge { bytes, max: MAX_ELEMENT_TREE_BYTES } });
+    }
+    let children = match tree.as_object() {
+        Some(o) if o.len() == 2 && o.get("type") == Some(&Value::from("elements")) => o.get("children").and_then(Value::as_array),
+        _ => None,
+    }
+    .ok_or_else(|| tree_err("", "the root must be {\"type\": \"elements\", \"children\": [...]}"))?;
+    // `href` and `url(#id)` name ids of elements the check keeps, which the first pass learns.
+    let mut none = NoHost;
+    let mut first = Walk::new(plugin, &mut none, None);
+    first.children(children, "", 0, Cx::default())?;
+    let ids = first.ids;
+    let mut w = Walk::new(plugin, host, Some(&ids));
+    let children = w.children(children, "", 0, Cx::default())?;
+    count(&children)?;
+    Ok(Elements { tree: json!({"type": "elements", "children": children}), handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1 })
+}
+
+/// A node's children.
+fn kids(v: &Value) -> impl DoubleEndedIterator<Item = &Value> {
+    v.get("children").and_then(Value::as_array).into_iter().flatten()
+}
+
+/// Count what the tree shows: its nodes, and those each `use` shows.
+fn count(nodes: &[Value]) -> Result<(), UiError> {
+    let over = |n: usize| {
+        if n > MAX_ELEMENT_NODES {
+            return Err(tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a `use` counts the nodes it shows)")));
+        }
+        Ok(())
+    };
+    let (mut ids, mut uses, mut n) = (HashMap::new(), Vec::new(), 0);
+    let mut stack: Vec<&Value> = nodes.iter().rev().collect();
+    while let Some(v) = stack.pop() {
+        n += 1;
+        over(n)?;
+        if let Some(id) = v.pointer("/props/id").and_then(Value::as_str) {
+            ids.entry(id).or_insert(v);
+        }
+        if v["tag"] == "use" {
+            uses.push(v);
+        }
+        stack.extend(kids(v).rev());
+    }
+    let target = |v: &Value| v.pointer("/props/href").and_then(Value::as_str).and_then(|h| ids.get(h.strip_prefix('#')?).copied());
+    let mut stack: Vec<&Value> = uses.into_iter().filter_map(target).collect();
+    n += stack.len();
+    over(n)?;
+    while let Some(v) = stack.pop() {
+        for m in kids(v).chain(if v["tag"] == "use" { target(v) } else { None }) {
+            n += 1;
+            over(n)?;
+            stack.push(m);
+        }
+    }
+    Ok(())
+}
+
+/// Where a node is.
+#[derive(Clone, Copy, Default)]
+struct Cx {
+    svg: bool,
+    /// A child of a `video`.
+    video: bool,
+    /// A child of a `style`.
+    style: bool,
+    comp: Comp,
+}
+
+/// The component a node is a child of.
+#[derive(Clone, Copy, Default)]
+enum Comp {
+    #[default]
+    None,
+    /// One not in `element-components.json`: its slots are dropped.
+    Unknown,
+    Known(&'static Map<String, Value>),
+}
+
+/// What an attribute's value is.
+#[derive(Clone, Copy, PartialEq)]
+enum A {
+    Keep,
+    Id,
+    /// `for`.
+    IdRef,
+    /// The `aria-*` attributes that name ids.
+    IdRefs,
+    /// `img` `src`, `video` `poster`: `image.src`'s rules.
+    Image,
+    /// `video` `src`, a `source` `src` in a `video`: §6.4's video rules.
+    Video,
+    /// `a` `href`: a URL `ui.openUrl` takes.
+    Link,
+    /// SVG `href`: `#id` of the tree.
+    Href,
+}
+
+fn attribute(tag: &str, svg: bool, in_video: bool, name: &str) -> Option<A> {
+    let aria = name.strip_prefix("aria-").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_lowercase()));
+    let data = name.strip_prefix("data-").is_some_and(|r| {
+        !r.is_empty() && !r.starts_with("bs-") && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+    });
+    Some(match name {
+        "id" => A::Id,
+        _ if aria && ARIA_ID_REFS.contains(&name) => A::IdRefs,
+        _ if aria => A::Keep,
+        "href" if svg => A::Href,
+        _ if svg => (name == "class" || name == "role" || SVG_ATTRIBUTES.contains(&name)).then_some(A::Keep)?,
+        "for" if tag == "label" => A::IdRef,
+        "open" if tag == "details" => A::Keep,
+        "src" if tag == "img" => A::Image,
+        "poster" if tag == "video" => A::Image,
+        "src" if tag == "video" || (tag == "source" && in_video) => A::Video,
+        "muted" | "loop" | "autoplay" | "playsinline" if tag == "video" => A::Keep,
+        "href" if tag == "a" => A::Link,
+        _ if data || HTML_ATTRIBUTES.contains(&name) || (FORM_ATTRIBUTES.contains(&name) && FORM_CONTROLS.contains(&tag)) => A::Keep,
+        _ => return None,
+    })
+}
+
+/// Does a slot's path name a `node` prop of the component?
+fn slot_ok(spec: &Map<String, Value>, path: &str) -> bool {
+    let mut segs = path.split('/');
+    let Some(mut kind) = segs.next().and_then(|s| spec.get(s)) else { return false };
+    for seg in segs {
+        kind = match kind {
+            Value::Array(k) if seg.parse::<u16>().is_ok_and(|n| n.to_string() == seg) => &k[0],
+            Value::Object(f) => match f.get(seg) {
+                Some(k) => k,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+    kind == "node"
+}
+
+struct Walk<'a> {
+    plugin: &'a str,
+    prefix: String,
+    host: &'a mut dyn Host,
+    /// The ids `href` and `url(#id)` may name; `None` in the first pass.
+    names: Option<&'a HashSet<String>>,
+    /// The ids of the elements kept.
+    ids: HashSet<String>,
+    keys: HashSet<String>,
+    refs: usize,
+    remote: HashSet<String>,
+    handlers: Vec<(HandlerId, bool)>,
+    css: (usize, usize),
+}
+
+impl<'a> Walk<'a> {
+    fn new(plugin: &'a str, host: &'a mut dyn Host, names: Option<&'a HashSet<String>>) -> Self {
+        Walk {
+            plugin,
+            prefix: id_prefix(plugin),
+            host,
+            names,
+            ids: HashSet::new(),
+            keys: HashSet::new(),
+            refs: 0,
+            remote: HashSet::new(),
+            handlers: Vec::new(),
+            css: (0, 0),
+        }
+    }
+
+    fn values(&mut self) -> Values<'_> {
+        Values { prefix: &self.prefix, host: &mut *self.host, ids: self.names }
+    }
+
+    fn string(&self, at: &str, s: &str, max: usize) -> Result<(), UiError> {
+        if s.len() > max {
+            return Err(UiError { pointer: at.to_owned(), kind: UiErrorKind::StringTooLong { bytes: s.len(), max } });
+        }
+        Ok(())
+    }
+
+    /// A prop's JSON: its strings within `max`, nested at most [`MAX_PROP_NESTING`] levels.
+    fn json(&self, at: &str, v: &Value, depth: usize, max: fn(&str) -> usize) -> Result<(), UiError> {
+        if (v.is_array() || v.is_object()) && depth >= MAX_PROP_NESTING {
+            return Err(tree_err(at, format!("a prop is nested more than {MAX_PROP_NESTING} levels")));
+        }
+        match v {
+            Value::String(s) => self.string(at, s, max(s)),
+            Value::Array(a) => a.iter().enumerate().try_for_each(|(i, x)| self.json(&format!("{at}/{i}"), x, depth + 1, max)),
+            Value::Object(o) => o.iter().try_for_each(|(k, x)| {
+                let at = format!("{at}/{}", escape(k));
+                self.string(&at, k, MAX_STRING_BYTES)?;
+                self.json(&at, x, depth + 1, max)
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    fn children(&mut self, c: &[Value], at: &str, depth: usize, cx: Cx) -> Result<Vec<Value>, UiError> {
+        let mut out = Vec::new();
+        for (i, v) in c.iter().enumerate() {
+            out.extend(self.node(v, &format!("{at}/children/{i}"), depth + 1, cx)?);
+        }
+        Ok(out)
+    }
+
+    /// A handler prop: an error unless it holds a handler id; kept if `keep`.
+    fn handler(&mut self, at: &str, v: &Value, keep: bool, activation: bool) -> Result<Option<Value>, UiError> {
+        let Value::String(s) = v else { return Ok(None) };
+        let h = s.parse::<HandlerId>().map_err(|_| UiError { pointer: at.to_owned(), kind: UiErrorKind::InvalidHandler(s.clone()) })?;
+        if !keep {
+            return Ok(None);
+        }
+        self.handlers.push((h, activation));
+        if self.handlers.len() > MAX_ELEMENT_HANDLERS {
+            return Err(tree_err(at, format!("more than {MAX_ELEMENT_HANDLERS} handler props")));
+        }
+        Ok(Some(v.clone()))
+    }
+
+    fn node(&mut self, v: &Value, at: &str, depth: usize, cx: Cx) -> Result<Option<Value>, UiError> {
+        let Some(o) = v.as_object() else { return Err(tree_err(at, "a node must be an object")) };
+        if depth > MAX_ELEMENT_DEPTH {
+            return Err(tree_err(at, format!("deeper than {MAX_ELEMENT_DEPTH} levels")));
+        }
+        let key = match o.get("key") {
+            Some(Value::String(k)) if (1..=MAX_KEY_BYTES).contains(&k.len()) => k,
+            _ => return Err(tree_err(&format!("{at}/key"), format!("a node needs a `key` of 1 to {MAX_KEY_BYTES} bytes"))),
+        };
+        if !self.keys.insert(key.clone()) {
+            return Err(UiError { pointer: format!("{at}/key"), kind: UiErrorKind::DuplicateKey(key.clone()) });
+        }
+        let fields: &[&str] = if o.contains_key("text") {
+            &["key", "text"]
+        } else if o.contains_key("slot") {
+            &["key", "slot", "children"]
+        } else {
+            &["key", "tag", "props", "children", "ref", "html"]
+        };
+        if let Some(f) = o.keys().find(|f| !fields.contains(&f.as_str())) {
+            return Err(tree_err(&format!("{at}/{}", escape(f)), format!("a node of this shape has no `{f}`")));
+        }
+        let string = |f: &str| match o.get(f) {
+            None => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s)),
+            Some(_) => Err(tree_err(&format!("{at}/{f}"), format!("`{f}` must be a string"))),
+        };
+        let children = match o.get("children") {
+            None => &[][..],
+            Some(Value::Array(c)) => c,
+            Some(_) => return Err(tree_err(&format!("{at}/children"), "`children` must be an array")),
+        };
+        if let Some(t) = string("text")? {
+            self.string(&format!("{at}/text"), t, if cx.style { MAX_SHEET_BYTES } else { MAX_STRING_BYTES })?;
+            return Ok(Some(json!({"key": key, "text": t})));
+        }
+        if let Some(path) = string("slot")? {
+            self.string(&format!("{at}/slot"), path, MAX_STRING_BYTES)?;
+            match cx.comp {
+                Comp::None => return Err(tree_err(at, "a slot must be a child of a component")),
+                Comp::Known(spec) if slot_ok(spec, path) => {}
+                _ => return Ok(None),
+            };
+            let kids = self.children(children, at, depth, Cx::default())?;
+            return Ok(Some(json!({"key": key, "slot": path, "children": kids})));
+        }
+        let Some(tag) = string("tag")? else { return Err(tree_err(&format!("{at}/tag"), "an element needs a `tag`")) };
+        self.string(&format!("{at}/tag"), tag, MAX_STRING_BYTES)?;
+        let refd = match o.get("ref") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return Err(tree_err(&format!("{at}/ref"), "`ref` must be `true`")),
+        };
+        let empty = Map::new();
+        let props = match o.get("props") {
+            None => &empty,
+            Some(Value::Object(p)) => p,
+            Some(_) => return Err(tree_err(&format!("{at}/props"), "`props` must be an object")),
+        };
+        let html = string("html")?;
+        if let Some(h) = html {
+            self.string(&format!("{at}/html"), h, MAX_RICHTEXT_HTML_BYTES)?;
+        }
+        if refd {
+            self.refs += 1;
+            if self.refs > MAX_REFS {
+                return Err(tree_err(&format!("{at}/ref"), format!("more than {MAX_REFS} nodes with `ref`")));
+            }
+        }
+        if cx.style {
+            return Ok(None);
+        }
+        let (tag, props, kids_cx, element) = if tag.starts_with(|c: char| c.is_ascii_uppercase()) && !cx.svg {
+            match COMPONENTS.get(tag.as_str()) {
+                Some(Value::Object(spec)) => {
+                    (tag.as_str(), self.component(at, spec, props)?, Cx { comp: Comp::Known(spec), ..Cx::default() }, false)
+                }
+                _ => ("div", Map::new(), Cx { comp: Comp::Unknown, ..Cx::default() }, false),
+            }
+        } else {
+            let t = if cx.svg || tag == "svg" {
+                SVG_ELEMENTS.iter().copied().find(|t| *t == tag.as_str())
+            } else if BLOCKED_ELEMENTS.contains(&tag.as_str()) {
+                None
+            } else {
+                Some(HTML_ELEMENTS.iter().copied().find(|t| *t == tag.as_str()).unwrap_or("span"))
+            };
+            let Some(t) = t else { return Ok(None) };
+            let svg = cx.svg || t == "svg";
+            let kind = props.get("type").and_then(Value::as_str).map(str::to_ascii_lowercase);
+            if t == "input" && matches!(kind.as_deref(), Some("file" | "image")) {
+                return Ok(None);
+            }
+            let props =
+                if t == "style" { Map::new() } else { self.attributes(at, t, svg, cx.video, props, kind.as_deref() == Some("password"))? };
+            (t, props, Cx { svg, video: t == "video", style: t == "style", comp: Comp::None }, !svg)
+        };
+        let mut kids = self.children(children, at, depth, kids_cx)?;
+        if tag == "style" {
+            let css: String = kids.iter().filter_map(|k| k["text"].as_str()).collect();
+            self.string(at, &css, MAX_SHEET_BYTES)?;
+            let sheet = check_css(self.plugin, &css, &mut *self.host)
+                .ok_or_else(|| tree_err(at, "the stylesheet goes over a plugin's CSS limits"))?;
+            self.css = (self.css.0 + sheet.text.len(), self.css.1 + sheet.rules);
+            kids = kids.first().map(|k| json!({"key": k["key"], "text": sheet.text})).into_iter().collect();
+        }
+        let mut out = Map::new();
+        out.insert("key".into(), key.clone().into());
+        out.insert("tag".into(), tag.into());
+        if !props.is_empty() {
+            out.insert("props".into(), Value::Object(props));
+        }
+        // An element's `html` is the host's rich text, in place of children.
+        if let Some(h) = html.filter(|_| element && tag != "style" && kids.is_empty()) {
+            let doc = self.host.doc(h).map_err(|reason| UiError {
+                pointer: format!("{at}/html"),
+                kind: UiErrorKind::InvalidProp { prop: "html".into(), reason },
+            })?;
+            out.insert("doc".into(), doc);
+        }
+        if !kids.is_empty() {
+            out.insert("children".into(), Value::Array(kids));
+        }
+        if refd {
+            out.insert("ref".into(), true.into());
+        }
+        Ok(Some(Value::Object(out)))
+    }
+
+    fn attributes(
+        &mut self,
+        at: &str,
+        tag: &str,
+        svg: bool,
+        in_video: bool,
+        props: &Map<String, Value>,
+        password: bool,
+    ) -> Result<Map<String, Value>, UiError> {
+        let mut out = Map::new();
+        for (name, v) in props {
+            let at = format!("{at}/props/{}", escape(name));
+            self.string(&at, name, MAX_STRING_BYTES)?;
+            let kind = attribute(tag, svg, in_video, name);
+            let big = kind == Some(A::Image) || (svg && kind.is_some()) || name == "style";
+            self.json(&at, v, 0, if big { value_limit } else { small })?;
+            let kept = if let Some(e) = event(name) {
+                self.handler(&at, v, EVENTS.contains(&e), ACTIVATION_EVENTS.contains(&e))?
+            } else if name == "style" {
+                v.as_object().map(|s| self.style(s))
+            } else {
+                match kind {
+                    Some(k) if !(password && name == "value") => self.attribute(&at, k, svg, name, v)?,
+                    _ => None,
+                }
+            };
+            if let Some(v) = kept {
+                out.insert(name.clone(), v);
+            }
+        }
+        Ok(out)
+    }
+
+    fn attribute(&mut self, at: &str, kind: A, svg: bool, name: &str, v: &Value) -> Result<Option<Value>, UiError> {
+        let s = match v {
+            Value::String(s) => s.as_str(),
+            Value::Number(_) | Value::Bool(_) if kind == A::Keep => return Ok(Some(v.clone())),
+            _ => return Ok(None),
+        };
+        // Rule 5: every SVG attribute value passes rule 7's value check.
+        let checked = if svg {
+            match self.values().inline(name, s) {
+                Some(c) => c,
+                None => return Ok(None),
+            }
+        } else {
+            s.to_owned()
+        };
+        let p = self.prefix.clone();
+        Ok(match kind {
+            A::Keep => Some(checked),
+            A::Id => is_id(s).then(|| {
+                self.ids.insert(s.to_owned());
+                format!("{p}{s}")
+            }),
+            A::IdRef => is_id(s).then(|| format!("{p}{s}")),
+            A::IdRefs => {
+                Some(s.split_ascii_whitespace().map(|i| format!("{p}{i}")).collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty())
+            }
+            A::Href => s.strip_prefix('#').filter(|i| is_id(i) && self.names.is_none_or(|n| n.contains(*i))).map(|i| format!("#{p}{i}")),
+            A::Image => self.image(at, s)?,
+            A::Video => check_media_url(s).is_ok().then(|| s.to_owned()),
+            A::Link => check_open_url(s).is_ok().then(|| s.to_owned()),
+        }
+        .map(Value::String))
+    }
+
+    /// An image URL (`image.src`'s rules) as hostd delivers it.
+    fn image(&mut self, at: &str, s: &str) -> Result<Option<String>, UiError> {
+        let ok = match classify_image(s) {
+            Some(ImgRef::Asset(p)) => is_image_path(p),
+            Some(ImgRef::Data) => is_data_image(s),
+            Some(ImgRef::Remote) => check_media_url(s).is_ok(),
+            _ => false,
+        };
+        let Some(r) = self.host.media(s).filter(|_| ok) else { return Ok(None) };
+        match classify_image(&r) {
+            Some(ImgRef::DataRef) => {}
+            Some(ImgRef::Asset(p)) if is_image_path(p) => {}
+            Some(ImgRef::Remote) if check_media_url(&r).is_ok() => {
+                if self.remote.insert(r.clone()) && self.remote.len() > MAX_REMOTE_IMAGE_URLS {
+                    return Err(UiError { pointer: at.to_owned(), kind: UiErrorKind::TooManyRemoteImages });
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(r))
+    }
+
+    /// An inline `style` (rule 7): CSS property names (custom properties too) to strings.
+    fn style(&mut self, s: &Map<String, Value>) -> Value {
+        let mut out = Map::new();
+        for (k, v) in s {
+            let Value::String(v) = v else { continue };
+            let custom = k.len() > 2 && k.starts_with("--") && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            let plain = k.trim_start_matches('-').starts_with(|c: char| c.is_ascii_lowercase())
+                && !k.starts_with("--")
+                && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if custom || plain {
+                if let Some(v) = self.values().inline(k, v) {
+                    out.insert(k.clone(), Value::String(v));
+                }
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// A component's props, as `element-components.json` lists them (rule 9).
+    fn component(&mut self, at: &str, spec: &Map<String, Value>, props: &Map<String, Value>) -> Result<Map<String, Value>, UiError> {
+        let mut out = Map::new();
+        for (name, v) in props {
+            let at = format!("{at}/props/{}", escape(name));
+            self.string(&at, name, MAX_STRING_BYTES)?;
+            self.json(&at, v, 0, if name == "style" { value_limit } else { small })?;
+            if let Some(v) = spec.get(name).map(|kind| self.prop(&at, kind, v, PRESS_PROPS.contains(&name.as_str()))).transpose()?.flatten()
+            {
+                out.insert(name.clone(), v);
+            }
+        }
+        // A password field is delivered without its value (rule 4).
+        if out.get("bIsPassword") == Some(&Value::Bool(true)) {
+            out.remove("value");
+            out.remove("defaultValue");
+        }
+        Ok(out)
+    }
+
+    fn prop(&mut self, at: &str, kind: &Value, v: &Value, press: bool) -> Result<Option<Value>, UiError> {
+        Ok(match (kind, v) {
+            (Value::String(k), _) => match (k.as_str(), v) {
+                ("string" | "class", Value::String(_))
+                | ("number", Value::Number(_))
+                | ("boolean", Value::Bool(_))
+                | ("node", Value::String(_) | Value::Number(_))
+                | ("json", _) => Some(v.clone()),
+                ("handler", _) => self.handler(at, v, true, press)?,
+                ("style", Value::Object(s)) => Some(self.style(s)),
+                _ => None,
+            },
+            (Value::Array(k), Value::Array(items)) => {
+                let mut out = Vec::new();
+                for (i, x) in items.iter().enumerate() {
+                    match self.prop(&format!("{at}/{i}"), &k[0], x, false)? {
+                        Some(x) => out.push(x),
+                        None => return Ok(None),
+                    }
+                }
+                Some(Value::Array(out))
+            }
+            (Value::Object(fields), Value::Object(o)) => {
+                let mut out = Map::new();
+                for (f, x) in o {
+                    if let Some(k) = fields.get(f) {
+                        if let Some(x) = self.prop(&format!("{at}/{}", escape(f)), k, x, false)? {
+                            out.insert(f.clone(), x);
+                        }
+                    }
+                }
+                Some(Value::Object(out))
+            }
+            _ => None,
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
