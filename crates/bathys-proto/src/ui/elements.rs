@@ -10,14 +10,14 @@
 //! `element-components.json`. hostd supplies what needs its state through [`Host`]: host media
 //! for image URLs, and the sanitised `doc` of an element's `html`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
 
-use super::css::{check_css, is_data_image, Values, MAX_SHEET_BYTES};
+use super::css::{check_css, Dropped, Values, MAX_SHEET_BYTES};
 use super::{
-    classify_image, HandlerId, ImgRef, UiError, UiErrorKind, MAX_IMAGE_DATA_BYTES, MAX_REMOTE_IMAGE_URLS, MAX_RICHTEXT_HTML_BYTES,
+    classify_image, is_data_image, HandlerId, ImgRef, UiError, UiErrorKind, MAX_REMOTE_IMAGE_URLS, MAX_RICHTEXT_HTML_BYTES,
     MAX_STRING_BYTES,
 };
 use crate::rpc::broker::check_open_url;
@@ -146,7 +146,8 @@ const HTML_ELEMENTS: &[&str] = &[
     "video",
     "wbr",
 ];
-/// SVG elements (rule 5); others inside an `svg` are dropped with their subtree.
+/// SVG elements (rule 5); others inside an `svg` are dropped with their subtree. No `marker`: markers
+/// inside markers multiply what one path draws.
 pub const SVG_ELEMENTS: &[&str] = &[
     "svg",
     "g",
@@ -169,16 +170,17 @@ pub const SVG_ELEMENTS: &[&str] = &[
     "pattern",
     "clipPath",
     "mask",
-    "marker",
     "title",
     "desc",
 ];
 /// Attributes of every HTML element (with `aria-*` and `data-*`).
-const HTML_ATTRIBUTES: &[&str] =
+pub const HTML_ATTRIBUTES: &[&str] =
     &["class", "title", "alt", "role", "hidden", "tabindex", "width", "height", "colspan", "rowspan", "draggable", "dir", "lang"];
-/// Form controls, and their attributes.
-const FORM_CONTROLS: &[&str] = &["button", "fieldset", "input", "meter", "optgroup", "option", "output", "progress", "select", "textarea"];
-const FORM_ATTRIBUTES: &[&str] = &[
+/// Form controls.
+pub const FORM_CONTROLS: &[&str] =
+    &["button", "fieldset", "input", "meter", "optgroup", "option", "output", "progress", "select", "textarea"];
+/// The attributes of form controls.
+pub const FORM_ATTRIBUTES: &[&str] = &[
     "type",
     "value",
     "checked",
@@ -194,6 +196,56 @@ const FORM_ATTRIBUTES: &[&str] = &[
     "rows",
     "cols",
 ];
+/// `video`'s own attributes, with `src` and `poster`.
+pub const VIDEO_ATTRIBUTES: &[&str] = &["muted", "loop", "autoplay", "playsinline"];
+/// Void elements, which take no `html`.
+const VOID_ELEMENTS: &[&str] = &["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"];
+/// The `aria-*` attributes of WAI-ARIA 1.2 that do not name ids; any other is dropped.
+const ARIA_ATTRIBUTES: &[&str] = &[
+    "aria-atomic",
+    "aria-autocomplete",
+    "aria-braillelabel",
+    "aria-brailleroledescription",
+    "aria-busy",
+    "aria-checked",
+    "aria-colcount",
+    "aria-colindex",
+    "aria-colindextext",
+    "aria-colspan",
+    "aria-current",
+    "aria-description",
+    "aria-disabled",
+    "aria-expanded",
+    "aria-haspopup",
+    "aria-hidden",
+    "aria-invalid",
+    "aria-keyshortcuts",
+    "aria-label",
+    "aria-level",
+    "aria-live",
+    "aria-modal",
+    "aria-multiline",
+    "aria-multiselectable",
+    "aria-orientation",
+    "aria-placeholder",
+    "aria-posinset",
+    "aria-pressed",
+    "aria-readonly",
+    "aria-relevant",
+    "aria-required",
+    "aria-roledescription",
+    "aria-rowcount",
+    "aria-rowindex",
+    "aria-rowindextext",
+    "aria-rowspan",
+    "aria-selected",
+    "aria-setsize",
+    "aria-sort",
+    "aria-valuemax",
+    "aria-valuemin",
+    "aria-valuenow",
+    "aria-valuetext",
+];
 /// The `aria-*` attributes that name ids.
 const ARIA_ID_REFS: &[&str] = &[
     "aria-activedescendant",
@@ -206,7 +258,7 @@ const ARIA_ID_REFS: &[&str] = &[
     "aria-owns",
 ];
 /// SVG's presentation and geometry attributes, with `viewBox` and `preserveAspectRatio`.
-const SVG_ATTRIBUTES: &[&str] = &[
+pub const SVG_ATTRIBUTES: &[&str] = &[
     "alignment-baseline",
     "baseline-shift",
     "clip-path",
@@ -234,9 +286,6 @@ const SVG_ATTRIBUTES: &[&str] = &[
     "image-rendering",
     "letter-spacing",
     "lighting-color",
-    "marker-end",
-    "marker-mid",
-    "marker-start",
     "mask",
     "mask-type",
     "opacity",
@@ -304,12 +353,8 @@ const SVG_ATTRIBUTES: &[&str] = &[
     "clipPathUnits",
     "maskUnits",
     "maskContentUnits",
-    "markerUnits",
-    "markerWidth",
-    "markerHeight",
     "refX",
     "refY",
-    "orient",
     "viewBox",
     "preserveAspectRatio",
 ];
@@ -393,6 +438,15 @@ pub struct Elements {
     pub css_bytes: usize,
     /// Their rules.
     pub css_rules: usize,
+    /// What the check dropped, for hostd's log (rule 3).
+    pub dropped: Dropped,
+    /// Per id (prefixed) the `use`s of it in the tree, and per id of the tree the nodes its element
+    /// shows (its subtree, with the `use`s in it). The plugin's trees in one document share ids, and
+    /// a `use` shows the first element with its id there: hostd counts each `use` against the
+    /// largest element with its id among the plugin's trees shown with it (rule 3).
+    pub uses: BTreeMap<String, usize>,
+    /// See `uses`.
+    pub shown: BTreeMap<String, usize>,
 }
 
 /// The prefix of a plugin's ids, keyframe and layer names: `bs`, the first 16 hex digits of the
@@ -411,17 +465,17 @@ fn tree_err(at: &str, reason: impl Into<String>) -> UiError {
     UiError { pointer: at.to_owned(), kind: UiErrorKind::InvalidTree(reason.into()) }
 }
 
-/// The limit of a string in an image attribute, an SVG attribute or a style value.
-fn value_limit(s: &str) -> usize {
-    if s.contains("data:image/") {
-        MAX_IMAGE_DATA_BYTES
-    } else {
-        MAX_STRING_BYTES
+/// Is a string of an image attribute, an SVG attribute or a style value within 4 KiB once its
+/// `data:` image URLs within `image.src`'s rules (each 256 KiB at most) are left out (rule 3)?
+fn within(s: &str) -> bool {
+    let (mut rest, mut other) = (s, 0);
+    while let Some(i) = rest.find("data:image/") {
+        let url = &rest[i..];
+        let n = url.find(|c: char| matches!(c, ')' | '"' | '\'') || c.is_ascii_whitespace()).unwrap_or(url.len());
+        other += if is_data_image(&url[..n]) { i } else { i + n };
+        rest = &url[n..];
     }
-}
-
-fn small(_: &str) -> usize {
-    MAX_STRING_BYTES
+    other + rest.len() <= MAX_STRING_BYTES
 }
 
 /// The event of a handler prop (`onClick` → `Click`).
@@ -440,15 +494,17 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
         _ => None,
     }
     .ok_or_else(|| tree_err("", "the root must be {\"type\": \"elements\", \"children\": [...]}"))?;
-    // `href` and `url(#id)` name ids of elements the check keeps, which the first pass learns.
+    // `href` and `url(#id)` name ids of elements the check keeps, which a first pass learns (it
+    // leaves the CSS to the second).
     let mut none = NoHost;
     let mut first = Walk::new(plugin, &mut none, None);
     first.children(children, "", 0, Cx::default())?;
     let ids = first.ids;
     let mut w = Walk::new(plugin, host, Some(&ids));
     let children = w.children(children, "", 0, Cx::default())?;
-    count(&children)?;
-    Ok(Elements { tree: json!({"type": "elements", "children": children}), handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1 })
+    let (uses, shown) = count(&children)?;
+    let tree = json!({"type": "elements", "children": children});
+    Ok(Elements { tree, handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1, dropped: w.dropped, uses, shown })
 }
 
 /// A node's children.
@@ -456,39 +512,52 @@ fn kids(v: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     v.get("children").and_then(Value::as_array).into_iter().flatten()
 }
 
-/// Count what the tree shows: its nodes, and those each `use` shows.
-fn count(nodes: &[Value]) -> Result<(), UiError> {
-    let over = |n: usize| {
-        if n > MAX_ELEMENT_NODES {
-            return Err(tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a `use` counts the nodes it shows)")));
-        }
-        Ok(())
-    };
-    let (mut ids, mut uses, mut n) = (HashMap::new(), Vec::new(), 0);
-    let mut stack: Vec<&Value> = nodes.iter().rev().collect();
+/// A count per id (prefixed).
+type PerId = BTreeMap<String, usize>;
+
+/// Count what the tree shows, its nodes and those each `use` shows, and return the `use`s of each
+/// id and the nodes each id's element shows.
+fn count(nodes: &[Value]) -> Result<(PerId, PerId), UiError> {
+    let over = || tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a `use` counts the nodes it shows)"));
+    let (mut ids, mut uses, mut n) = (HashMap::new(), BTreeMap::<String, usize>::new(), 0usize);
+    let mut stack: Vec<&Value> = nodes.iter().collect();
     while let Some(v) = stack.pop() {
         n += 1;
-        over(n)?;
         if let Some(id) = v.pointer("/props/id").and_then(Value::as_str) {
-            ids.entry(id).or_insert(v);
+            ids.insert(id, v);
         }
-        if v["tag"] == "use" {
-            uses.push(v);
+        if let Some(id) = v.pointer("/props/href").and_then(Value::as_str).and_then(|h| h.strip_prefix('#')).filter(|_| v["tag"] == "use") {
+            *uses.entry(id.to_owned()).or_insert(0) += 1;
         }
-        stack.extend(kids(v).rev());
+        stack.extend(kids(v));
     }
-    let target = |v: &Value| v.pointer("/props/href").and_then(Value::as_str).and_then(|h| ids.get(h.strip_prefix('#')?).copied());
-    let mut stack: Vec<&Value> = uses.into_iter().filter_map(target).collect();
-    n += stack.len();
-    over(n)?;
-    while let Some(v) = stack.pop() {
-        for m in kids(v).chain(if v["tag"] == "use" { target(v) } else { None }) {
-            n += 1;
-            over(n)?;
-            stack.push(m);
+    // What an element shows: itself, its subtree, and what the `use`s in it show; past the limit,
+    // the count stops.
+    let shows = |root: &Value| {
+        let (mut stack, mut n) = (vec![root], 1);
+        while let Some(v) = stack.pop() {
+            let target =
+                v.pointer("/props/href").and_then(Value::as_str).and_then(|h| ids.get(h.strip_prefix('#')?)).filter(|_| v["tag"] == "use");
+            for m in kids(v).chain(target.copied()) {
+                n += 1;
+                if n > MAX_ELEMENT_NODES {
+                    return n;
+                }
+                stack.push(m);
+            }
+        }
+        n
+    };
+    for (id, k) in &uses {
+        n = n.saturating_add(k.saturating_mul(ids.get(id.as_str()).map_or(0, |v| shows(v))));
+        if n > MAX_ELEMENT_NODES {
+            return Err(over());
         }
     }
-    Ok(())
+    if n > MAX_ELEMENT_NODES {
+        return Err(over());
+    }
+    Ok((uses, ids.iter().map(|(id, v)| ((*id).to_owned(), shows(v))).collect()))
 }
 
 /// Where a node is.
@@ -532,13 +601,13 @@ enum A {
 }
 
 fn attribute(tag: &str, svg: bool, in_video: bool, name: &str) -> Option<A> {
-    let aria = name.strip_prefix("aria-").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_lowercase()));
+    let aria = ARIA_ATTRIBUTES.contains(&name);
     let data = name.strip_prefix("data-").is_some_and(|r| {
         !r.is_empty() && !r.starts_with("bs-") && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
     });
     Some(match name {
         "id" => A::Id,
-        _ if aria && ARIA_ID_REFS.contains(&name) => A::IdRefs,
+        _ if ARIA_ID_REFS.contains(&name) => A::IdRefs,
         _ if aria => A::Keep,
         "href" if svg => A::Href,
         _ if svg => (name == "class" || name == "role" || SVG_ATTRIBUTES.contains(&name)).then_some(A::Keep)?,
@@ -547,28 +616,24 @@ fn attribute(tag: &str, svg: bool, in_video: bool, name: &str) -> Option<A> {
         "src" if tag == "img" => A::Image,
         "poster" if tag == "video" => A::Image,
         "src" if tag == "video" || (tag == "source" && in_video) => A::Video,
-        "muted" | "loop" | "autoplay" | "playsinline" if tag == "video" => A::Keep,
+        _ if tag == "video" && VIDEO_ATTRIBUTES.contains(&name) => A::Keep,
         "href" if tag == "a" => A::Link,
         _ if data || HTML_ATTRIBUTES.contains(&name) || (FORM_ATTRIBUTES.contains(&name) && FORM_CONTROLS.contains(&tag)) => A::Keep,
         _ => return None,
     })
 }
 
-/// Does a slot's path name a `node` prop of the component?
-fn slot_ok(spec: &Map<String, Value>, path: &str) -> bool {
-    let mut segs = path.split('/');
-    let Some(mut kind) = segs.next().and_then(|s| spec.get(s)) else { return false };
-    for seg in segs {
-        kind = match kind {
-            Value::Array(k) if seg.parse::<u16>().is_ok_and(|n| n.to_string() == seg) => &k[0],
-            Value::Object(f) => match f.get(seg) {
-                Some(k) => k,
-                None => return false,
-            },
-            _ => return false,
-        };
+/// Does a slot's path, its segments after the first, name a `node` in `kind` (an array's kinds
+/// are alternatives)?
+fn slot_ok(kind: &Value, path: &[&str]) -> bool {
+    match (kind, path) {
+        (k, []) => k == "node",
+        (Value::Object(f), [seg, rest @ ..]) => f.get(*seg).is_some_and(|k| slot_ok(k, rest)),
+        (Value::Array(ks), [seg, rest @ ..]) => {
+            seg.parse::<u16>().is_ok_and(|n| n.to_string() == *seg) && ks.iter().any(|k| slot_ok(k, rest))
+        }
+        _ => false,
     }
-    kind == "node"
 }
 
 struct Walk<'a> {
@@ -584,6 +649,7 @@ struct Walk<'a> {
     remote: HashSet<String>,
     handlers: Vec<(HandlerId, bool)>,
     css: (usize, usize),
+    dropped: Dropped,
 }
 
 impl<'a> Walk<'a> {
@@ -599,11 +665,16 @@ impl<'a> Walk<'a> {
             remote: HashSet::new(),
             handlers: Vec::new(),
             css: (0, 0),
+            dropped: Dropped::default(),
         }
     }
 
     fn values(&mut self) -> Values<'_> {
         Values { prefix: &self.prefix, host: &mut *self.host, ids: self.names }
+    }
+
+    fn drop(&mut self, kind: &'static str, at: &str) {
+        self.dropped.add(kind, || at.to_owned());
     }
 
     fn string(&self, at: &str, s: &str, max: usize) -> Result<(), UiError> {
@@ -613,18 +684,20 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// A prop's JSON: its strings within `max`, nested at most [`MAX_PROP_NESTING`] levels.
-    fn json(&self, at: &str, v: &Value, depth: usize, max: fn(&str) -> usize) -> Result<(), UiError> {
+    /// A prop's JSON: its strings within 4 KiB (`data` URLs left out when `data`, see [`within`]),
+    /// nested at most [`MAX_PROP_NESTING`] levels.
+    fn json(&self, at: &str, v: &Value, depth: usize, data: bool) -> Result<(), UiError> {
         if (v.is_array() || v.is_object()) && depth >= MAX_PROP_NESTING {
             return Err(tree_err(at, format!("a prop is nested more than {MAX_PROP_NESTING} levels")));
         }
         match v {
-            Value::String(s) => self.string(at, s, max(s)),
-            Value::Array(a) => a.iter().enumerate().try_for_each(|(i, x)| self.json(&format!("{at}/{i}"), x, depth + 1, max)),
+            Value::String(s) if data && within(s) => Ok(()),
+            Value::String(s) => self.string(at, s, MAX_STRING_BYTES),
+            Value::Array(a) => a.iter().enumerate().try_for_each(|(i, x)| self.json(&format!("{at}/{i}"), x, depth + 1, data)),
             Value::Object(o) => o.iter().try_for_each(|(k, x)| {
                 let at = format!("{at}/{}", escape(k));
                 self.string(&at, k, MAX_STRING_BYTES)?;
-                self.json(&at, x, depth + 1, max)
+                self.json(&at, x, depth + 1, data)
             }),
             _ => Ok(()),
         }
@@ -690,10 +763,14 @@ impl<'a> Walk<'a> {
         }
         if let Some(path) = string("slot")? {
             self.string(&format!("{at}/slot"), path, MAX_STRING_BYTES)?;
+            let (first, rest) = path.split_once('/').map_or((path.as_str(), vec![]), |(f, r)| (f, r.split('/').collect()));
             match cx.comp {
                 Comp::None => return Err(tree_err(at, "a slot must be a child of a component")),
-                Comp::Known(spec) if slot_ok(spec, path) => {}
-                _ => return Ok(None),
+                Comp::Known(spec) if spec.get(first).is_some_and(|k| slot_ok(k, &rest)) => {}
+                _ => {
+                    self.drop("element", at);
+                    return Ok(None);
+                }
             };
             let kids = self.children(children, at, depth, Cx::default())?;
             return Ok(Some(json!({"key": key, "slot": path, "children": kids})));
@@ -721,15 +798,19 @@ impl<'a> Walk<'a> {
                 return Err(tree_err(&format!("{at}/ref"), format!("more than {MAX_REFS} nodes with `ref`")));
             }
         }
-        if cx.style {
-            return Ok(None);
-        }
-        let (tag, props, kids_cx, element) = if tag.starts_with(|c: char| c.is_ascii_uppercase()) && !cx.svg {
+        let (tag, props, kids_cx, element) = if cx.style {
+            (None, Map::new(), Cx::default(), false)
+        } else if tag.starts_with(|c: char| c.is_ascii_uppercase()) && !cx.svg {
             match COMPONENTS.get(tag.as_str()) {
                 Some(Value::Object(spec)) => {
-                    (tag.as_str(), self.component(at, spec, props)?, Cx { comp: Comp::Known(spec), ..Cx::default() }, false)
+                    (Some(tag.as_str()), self.component(at, spec, props)?, Cx { comp: Comp::Known(spec), ..Cx::default() }, false)
                 }
-                _ => ("div", Map::new(), Cx { comp: Comp::Unknown, ..Cx::default() }, false),
+                _ => {
+                    if !props.is_empty() {
+                        self.drop("prop", &format!("{at}/props"));
+                    }
+                    (Some("div"), Map::new(), Cx { comp: Comp::Unknown, ..Cx::default() }, false)
+                }
             }
         } else {
             let t = if cx.svg || tag == "svg" {
@@ -739,23 +820,34 @@ impl<'a> Walk<'a> {
             } else {
                 Some(HTML_ELEMENTS.iter().copied().find(|t| *t == tag.as_str()).unwrap_or("span"))
             };
-            let Some(t) = t else { return Ok(None) };
-            let svg = cx.svg || t == "svg";
             let kind = props.get("type").and_then(Value::as_str).map(str::to_ascii_lowercase);
-            if t == "input" && matches!(kind.as_deref(), Some("file" | "image")) {
-                return Ok(None);
-            }
-            let props =
-                if t == "style" { Map::new() } else { self.attributes(at, t, svg, cx.video, props, kind.as_deref() == Some("password"))? };
-            (t, props, Cx { svg, video: t == "video", style: t == "style", comp: Comp::None }, !svg)
+            let t = t.filter(|t| !(*t == "input" && matches!(kind.as_deref(), Some("file" | "image"))));
+            let svg = cx.svg || t == Some("svg");
+            let props = match t {
+                Some("style") if !props.is_empty() => {
+                    self.drop("attribute", &format!("{at}/props"));
+                    Map::new()
+                }
+                Some(t) => self.attributes(at, t, svg, cx.video, props, kind.as_deref() == Some("password"))?,
+                None => Map::new(),
+            };
+            (t, props, Cx { svg, video: t == Some("video"), style: t == Some("style"), comp: Comp::None }, !svg)
+        };
+        let Some(tag) = tag else {
+            self.drop("element", at);
+            return Ok(None);
         };
         let mut kids = self.children(children, at, depth, kids_cx)?;
-        if tag == "style" {
+        // The second pass checks the CSS.
+        if tag == "style" && self.names.is_some() {
             let css: String = kids.iter().filter_map(|k| k["text"].as_str()).collect();
             self.string(at, &css, MAX_SHEET_BYTES)?;
             let sheet = check_css(self.plugin, &css, &mut *self.host)
                 .ok_or_else(|| tree_err(at, "the stylesheet goes over a plugin's CSS limits"))?;
             self.css = (self.css.0 + sheet.text.len(), self.css.1 + sheet.rules);
+            for (k, w) in sheet.dropped.0 {
+                self.dropped.add(k, || format!("{at}: {w}"));
+            }
             kids = kids.first().map(|k| json!({"key": k["key"], "text": sheet.text})).into_iter().collect();
         }
         let mut out = Map::new();
@@ -765,12 +857,16 @@ impl<'a> Walk<'a> {
             out.insert("props".into(), Value::Object(props));
         }
         // An element's `html` is the host's rich text, in place of children.
-        if let Some(h) = html.filter(|_| element && tag != "style" && kids.is_empty()) {
-            let doc = self.host.doc(h).map_err(|reason| UiError {
-                pointer: format!("{at}/html"),
-                kind: UiErrorKind::InvalidProp { prop: "html".into(), reason },
-            })?;
-            out.insert("doc".into(), doc);
+        match html {
+            Some(h) if element && tag != "style" && !VOID_ELEMENTS.contains(&tag) && kids.is_empty() => {
+                let doc = self.host.doc(h).map_err(|reason| UiError {
+                    pointer: format!("{at}/html"),
+                    kind: UiErrorKind::InvalidProp { prop: "html".into(), reason },
+                })?;
+                out.insert("doc".into(), doc);
+            }
+            Some(_) => self.drop("prop", &format!("{at}/html")),
+            None => {}
         }
         if !kids.is_empty() {
             out.insert("children".into(), Value::Array(kids));
@@ -795,20 +891,27 @@ impl<'a> Walk<'a> {
             let at = format!("{at}/props/{}", escape(name));
             self.string(&at, name, MAX_STRING_BYTES)?;
             let kind = attribute(tag, svg, in_video, name);
-            let big = kind == Some(A::Image) || (svg && kind.is_some()) || name == "style";
-            self.json(&at, v, 0, if big { value_limit } else { small })?;
+            self.json(&at, v, 0, kind == Some(A::Image) || (svg && kind.is_some()) || name == "style")?;
             let kept = if let Some(e) = event(name) {
-                self.handler(&at, v, EVENTS.contains(&e), ACTIVATION_EVENTS.contains(&e))?
+                let kept = self.handler(&at, v, EVENTS.contains(&e), ACTIVATION_EVENTS.contains(&e))?;
+                if kept.is_none() {
+                    self.drop("handler", &at);
+                }
+                kept
             } else if name == "style" {
-                v.as_object().map(|s| self.style(s))
+                v.as_object().map(|s| self.style(&at, s))
             } else {
                 match kind {
                     Some(k) if !(password && name == "value") => self.attribute(&at, k, svg, name, v)?,
                     _ => None,
                 }
             };
-            if let Some(v) = kept {
-                out.insert(name.clone(), v);
+            match kept {
+                Some(v) => {
+                    out.insert(name.clone(), v);
+                }
+                None if event(name).is_none() && !(password && name == "value") => self.drop("attribute", &at),
+                None => {}
             }
         }
         Ok(out)
@@ -832,11 +935,14 @@ impl<'a> Walk<'a> {
         let p = self.prefix.clone();
         Ok(match kind {
             A::Keep => Some(checked),
-            A::Id => is_id(s).then(|| {
-                self.ids.insert(s.to_owned());
-                format!("{p}{s}")
-            }),
-            A::IdRef => is_id(s).then(|| format!("{p}{s}")),
+            A::Id if is_id(s) => {
+                if !self.ids.insert(s.to_owned()) {
+                    return Err(tree_err(at, format!("the id `{s}` is used twice in the tree")));
+                }
+                Some(format!("{p}{s}"))
+            }
+            A::IdRef if is_id(s) => Some(format!("{p}{s}")),
+            A::Id | A::IdRef => None,
             A::IdRefs => {
                 Some(s.split_ascii_whitespace().map(|i| format!("{p}{i}")).collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty())
             }
@@ -871,18 +977,18 @@ impl<'a> Walk<'a> {
     }
 
     /// An inline `style` (rule 7): CSS property names (custom properties too) to strings.
-    fn style(&mut self, s: &Map<String, Value>) -> Value {
+    fn style(&mut self, at: &str, s: &Map<String, Value>) -> Value {
         let mut out = Map::new();
         for (k, v) in s {
-            let Value::String(v) = v else { continue };
             let custom = k.len() > 2 && k.starts_with("--") && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
             let plain = k.trim_start_matches('-').starts_with(|c: char| c.is_ascii_lowercase())
                 && !k.starts_with("--")
                 && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-            if custom || plain {
-                if let Some(v) = self.values().inline(k, v) {
+            match v.as_str().filter(|_| custom || plain).and_then(|v| self.values().inline(k, v)) {
+                Some(v) => {
                     out.insert(k.clone(), Value::String(v));
                 }
+                None => self.drop("declaration", &format!("{at}/{}", escape(k))),
             }
         }
         Value::Object(out)
@@ -894,10 +1000,12 @@ impl<'a> Walk<'a> {
         for (name, v) in props {
             let at = format!("{at}/props/{}", escape(name));
             self.string(&at, name, MAX_STRING_BYTES)?;
-            self.json(&at, v, 0, if name == "style" { value_limit } else { small })?;
-            if let Some(v) = spec.get(name).map(|kind| self.prop(&at, kind, v, PRESS_PROPS.contains(&name.as_str()))).transpose()?.flatten()
-            {
-                out.insert(name.clone(), v);
+            self.json(&at, v, 0, name == "style")?;
+            match spec.get(name).map(|kind| self.prop(&at, kind, v, PRESS_PROPS.contains(&name.as_str()))).transpose()?.flatten() {
+                Some(v) => {
+                    out.insert(name.clone(), v);
+                }
+                None => self.drop("prop", &at),
             }
         }
         // A password field is delivered without its value (rule 4).
@@ -908,6 +1016,7 @@ impl<'a> Walk<'a> {
         Ok(out)
     }
 
+    /// A component prop of `kind` (`element-components.json`): what to deliver, or `None` to drop it.
     fn prop(&mut self, at: &str, kind: &Value, v: &Value, press: bool) -> Result<Option<Value>, UiError> {
         Ok(match (kind, v) {
             (Value::String(k), _) => match (k.as_str(), v) {
@@ -917,26 +1026,37 @@ impl<'a> Walk<'a> {
                 | ("node", Value::String(_) | Value::Number(_))
                 | ("json", _) => Some(v.clone()),
                 ("handler", _) => self.handler(at, v, true, press)?,
-                ("style", Value::Object(s)) => Some(self.style(s)),
+                ("style", Value::Object(s)) => Some(self.style(at, s)),
+                // `=word`: that string.
+                (k, Value::String(x)) if k.strip_prefix('=') == Some(x.as_str()) => Some(v.clone()),
                 _ => None,
             },
-            (Value::Array(k), Value::Array(items)) => {
+            // The items of an array take the first of its kinds that fits; one that fits none drops the array.
+            (Value::Array(kinds), Value::Array(items)) => {
                 let mut out = Vec::new();
                 for (i, x) in items.iter().enumerate() {
-                    match self.prop(&format!("{at}/{i}"), &k[0], x, false)? {
-                        Some(x) => out.push(x),
-                        None => return Ok(None),
+                    let at = format!("{at}/{i}");
+                    let mut kept = None;
+                    for k in kinds {
+                        kept = self.prop(&at, k, x, false)?;
+                        if kept.is_some() {
+                            break;
+                        }
                     }
+                    let Some(x) = kept else { return Ok(None) };
+                    out.push(x);
                 }
                 Some(Value::Array(out))
             }
             (Value::Object(fields), Value::Object(o)) => {
                 let mut out = Map::new();
                 for (f, x) in o {
-                    if let Some(k) = fields.get(f) {
-                        if let Some(x) = self.prop(&format!("{at}/{}", escape(f)), k, x, false)? {
+                    let at = format!("{at}/{}", escape(f));
+                    match fields.get(f).map(|k| self.prop(&at, k, x, false)).transpose()?.flatten() {
+                        Some(x) => {
                             out.insert(f.clone(), x);
                         }
+                        None => self.drop("prop", &at),
                     }
                 }
                 Some(Value::Object(out))

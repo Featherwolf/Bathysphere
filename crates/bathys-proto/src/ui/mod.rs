@@ -938,10 +938,7 @@ impl Validator<'_> {
                 if self.delivered() {
                     return err(pp, invalid(name, "delivered trees carry data-sha256: references, not data URLs"));
                 }
-                let b64 = ["png", "jpeg", "webp"]
-                    .iter()
-                    .find_map(|m| s.strip_prefix("data:image/").and_then(|r| r.strip_prefix(m)).and_then(|r| r.strip_prefix(";base64,")));
-                match b64 {
+                match data_image_payload(s) {
                     Some(b) if crate::rules::is_base64(b) => Ok(()),
                     Some(_) => err(pp, invalid(name, "data URL payload is not padded base64")),
                     None => err(pp, invalid(name, "data URL must be data:image/png|jpeg|webp;base64,…")),
@@ -1643,6 +1640,16 @@ fn delivered_setting_checks(obj: &Map<String, Value>, pointer: &str) -> Result<(
 /// General_Category Cf (format characters), from the generated Unicode tables.
 pub(crate) fn is_format_char(c: char) -> bool {
     crate::rules::is_format(c)
+}
+
+/// The payload of a `data:image/png|jpeg|webp;base64,` URL.
+fn data_image_payload(s: &str) -> Option<&str> {
+    ["png", "jpeg", "webp"].iter().find_map(|m| s.strip_prefix("data:image/")?.strip_prefix(m)?.strip_prefix(";base64,"))
+}
+
+/// Is `s` a `data:` URL within `image.src`'s rules (§6.2)?
+pub(crate) fn is_data_image(s: &str) -> bool {
+    s.len() <= MAX_IMAGE_DATA_BYTES && data_image_payload(s).is_some_and(crate::rules::is_base64)
 }
 
 pub(crate) fn classify_image(s: &str) -> Option<ImgRef<'_>> {

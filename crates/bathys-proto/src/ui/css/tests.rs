@@ -51,7 +51,7 @@ fn the_tokenizer_decodes_escapes_as_browsers_do() {
         [Dim(s("1"), s("e5")), Ws, Num(s("1e5")), Ws, Num(s("1e-5")), Ws, Dim(s("2"), s("n")), Num(s("+1"))]
     );
     assert_eq!(tokenize("#1a #a1 #-1"), [Hash(s("1a"), false), Ws, Hash(s("a1"), true), Ws, Hash(s("-1"), false)]);
-    assert_eq!(tokenize("--> <!-- @\\69mport \\"), [Bad, Ws, Bad, Ws, At(s("import")), Ws, Ident(s("\u{FFFD}"))]);
+    assert_eq!(tokenize("--> <!-- @\\69mport \\"), [Cdx, Ws, Cdx, Ws, At(s("import")), Ws, Ident(s("\u{FFFD}"))]);
     // An escape takes one whitespace after it.
     assert_eq!(tokenize("\\0 \\110000 \\d800 a\0"), [Ident(s("\u{FFFD}\u{FFFD}\u{FFFD}a\u{FFFD}"))]);
 }
@@ -75,6 +75,8 @@ fn the_writer_keeps_tokens_apart() {
         ("\\31 a", "\\31 a"),
         ("\"a\\\"\\\\\"", "\"a\\\"\\\\\""),
         ("'\u{1}'", "\"\\1 \""),
+        // `u+a…` would be a unicode-range to a tokenizer that has them, and `url(` would follow.
+        ("u/**/+aurl(\"x\")", "u/**/+aurl(\"x\")"),
     ] {
         assert_eq!(written(&parse(css)), out, "{css}");
         assert_eq!(parse(out), parse(css), "{css}");
@@ -101,7 +103,7 @@ impl Rng {
 
 fn understood(cvs: &[Cv]) -> bool {
     cvs.iter().all(|c| match c {
-        Cv::T(t) => !matches!(t, T::Bad | T::Url(_) | T::Delim('\\')),
+        Cv::T(t) => !matches!(t, T::Bad | T::Cdx | T::Url(_) | T::Delim('\\')),
         Cv::Block(_, b) | Cv::Func(_, b) => understood(b),
     })
 }
@@ -189,6 +191,9 @@ fn values_rewrite_only_host_media_and_the_trees_ids() {
         value("animation", "\"a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"),
         Some(format!("\"{p}a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"))
     );
+    // Adversarial review, hole 8: a `u+` kept as written would read as a unicode-range and `url(`.
+    assert_eq!(value("--x", "u+aurl(x)"), Some("u/**/+aurl(x)".into()));
+    assert_eq!(value("fill", "U+aurl(x)"), Some("U/**/+aurl(x)".into()));
 }
 
 #[test]
@@ -214,7 +219,6 @@ fn every_other_at_rule_is_dropped() {
         "@media (x){}",
         "@layer a,b{.a{color:red}}",
         "@keyframes{from{color:red}}",
-        "color:red;",
     ] {
         assert_eq!(sheet(css), "", "{css}");
         assert_eq!(scoped(&format!("{css}.k{{color:red}}")), ":scope .k{color:red}", "{css}");
@@ -444,4 +448,87 @@ fn checked_sheets_read_back_the_same_and_hold_only_rewritten_urls() {
         assert_eq!(written(&cvs), s.text, "{css:?}");
         assert!(urls_ok(&cvs, &host.0, &prefix), "{css:?} → {}", s.text);
     }
+}
+
+/// Adversarial review, hole 1: each `&` copies its parent's selector. Under a long parent, the
+/// copies stop at a plugin's CSS limit and the rest of the `&` rules are dropped.
+#[test]
+fn nested_ampersands_copy_their_parent_within_a_budget() {
+    let parent: String = (0..20).map(|i| format!(".c{i}{}", "a".repeat(4000))).collect();
+    let s = check_css(ID, &format!("{parent}{{x:y;{}}}", "&{}".repeat(50)), &mut Fake::default()).expect("within the limits");
+    assert!(s.text.contains("{x:y}") && s.dropped.0.iter().any(|(k, _)| *k == "selector"), "{:?}", s.dropped);
+}
+
+/// First review, finding 2, and adversarial review, hole 4.
+#[test]
+fn animation_names_and_their_webkit_forms_take_the_prefix() {
+    let p = p();
+    assert_eq!(
+        value("animation-name", "linear, ease, running, none, inherit"),
+        Some(format!("{p}linear, {p}ease, {p}running, none, inherit"))
+    );
+    assert_eq!(value("-webkit-animation", "spin 1s linear"), Some(format!("{p}spin 1s linear")));
+    assert_eq!(value("-webkit-animation-name", "spin"), Some(format!("{p}spin")));
+    assert_eq!(value("animation-name", "steps(2)"), None);
+}
+
+/// Adversarial review, holes 2, 5 and 7.
+#[test]
+fn global_names_cursor_images_and_markers_are_dropped() {
+    for prop in DROPPED_PROPERTIES {
+        assert_eq!(value(prop, "x"), None, "{prop}");
+    }
+    for (prop, raw) in [
+        ("top", "anchor(--a top)".to_owned()),
+        ("width", "anchor-size(--a width)".into()),
+        ("cursor", format!("url({DATA}) 1 1, auto")),
+        ("cursor", format!("image-set(\"{DATA}\" 1x), auto")),
+        ("cursor", "-webkit-image-set(url(asset:a.png) 1x), auto".into()),
+    ] {
+        assert_eq!(value(prop, &raw), None, "{prop}: {raw}");
+    }
+    assert_eq!(value("cursor", "pointer"), Some("pointer".into()));
+    assert_eq!(scoped(&format!(".a{{cursor:url({DATA}),auto;marker:url(#m);anchor-name:--a;color:red}}")), ":scope .a{color:red}");
+}
+
+/// First review, finding 3: rule lists read as CSS Syntax reads them.
+#[test]
+fn rules_are_read_as_browsers_read_them() {
+    assert_eq!(scoped("<!-- .a{x:y} --> .b{x:y}"), ":scope .a{x:y}:scope .b{x:y}");
+    assert_eq!(scoped(".a{x:y};.b{x:y}.c{x:y}"), ":scope .a{x:y}:scope .c{x:y}");
+    assert_eq!(scoped("@media (x){.a{x:y};.b{x:y}<!--.c{x:y}}.d{x:y}"), "@media (x){:scope .a{x:y}}:scope .d{x:y}");
+    assert_eq!(scoped("@import 'x';.a{x:y}"), ":scope .a{x:y}");
+    assert_eq!(scoped(".a{;x:y;;z:w;}"), ":scope .a{x:y;z:w}");
+    // `@` outside a string has no use in a value or a condition.
+    assert_eq!(scoped(".a{x:y @1;content:\"@\"}@media @1{.b{x:y}}"), ":scope .a{content:\"@\"}");
+}
+
+/// First review, finding 4: keyframes hoisted in their layers keep the layers' order.
+#[test]
+fn hoisted_keyframes_keep_the_layers_order() {
+    let p = p();
+    let kf = format!("@layer {p}a{{@layer {p}b{{@keyframes {p}k{{from{{x:y}}}}}}}}");
+    let scope = format!("@scope ([data-bs-plugin=\"{ID}\"]){{@layer {p}a{{@layer {p}c{{:scope .x{{x:y}}}}}}}}");
+    assert_eq!(
+        sheet("@layer a{@layer c{.x{x:y}}@layer b{@keyframes k{from{x:y}}}}"),
+        format!("@layer {p}a,{p}a.{p}c,{p}a.{p}b;{kf}{scope}")
+    );
+}
+
+/// First review's nits: `> &` is `& > &`, and `An+B` takes whitespace only around B's sign.
+#[test]
+fn nested_combinators_and_an_b_follow_the_grammar() {
+    assert_eq!(scoped(".a{> &{x:y}}"), ":scope :is(:scope .a)>:is(:scope .a){x:y}");
+    assert_eq!(scoped("li:nth-child(2n+ 1),li:nth-child(2n - 1){x:y}"), ":scope li:nth-child(2n + 1),:scope li:nth-child(2n - 1){x:y}");
+    for sel in [":nth-child(2 n)", ":nth-child(+ n)", ":nth-child(+ 5)", ":nth-child(- n+1)"] {
+        assert_eq!(sheet(&format!("{sel}{{x:y}}")), "", "{sel}");
+    }
+}
+
+/// First review, finding 6.
+#[test]
+fn what_is_dropped_is_reported() {
+    let s = check_css(ID, "@import 'x';.a{will-change:x;color:red}:root{x:y}.b,:host{x:y}", &mut Fake::default()).unwrap();
+    let d: Vec<(&str, &str)> = s.dropped.0.iter().map(|(k, w)| (*k, w.as_str())).collect();
+    assert_eq!(d, [("rule", "@import"), ("declaration", "will-change:x"), ("selector", ":root")]);
 }

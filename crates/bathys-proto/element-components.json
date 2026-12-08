@@ -152,6 +152,7 @@
   "Dropdown": {
     "className": "class",
     "disabled": "boolean",
+    "focusable": "boolean",
     "menuLabel": "string",
     "onChange": "handler",
     "onMenuOpened": "handler",
@@ -160,7 +161,12 @@
       {
         "data": "json",
         "label": "node",
-        "options": "json"
+        "options": [
+          {
+            "data": "json",
+            "label": "node"
+          }
+        ]
       }
     ],
     "selectedOption": "json",
@@ -173,6 +179,7 @@
     "className": "class",
     "description": "node",
     "disabled": "boolean",
+    "focusable": "boolean",
     "highlightOnFocus": "boolean",
     "icon": "node",
     "indentLevel": "number",
@@ -186,7 +193,12 @@
       {
         "data": "json",
         "label": "node",
-        "options": "json"
+        "options": [
+          {
+            "data": "json",
+            "label": "node"
+          }
+        ]
       }
     ],
     "selectedOption": "json",
@@ -269,7 +281,9 @@
   "MenuItem": {
     "bInteractableItem": "boolean",
     "disabled": "boolean",
+    "onClick": "handler",
     "onSelected": "handler",
+    "selected": "boolean",
     "tone": "string"
   },
   "ModalPosition": {},
@@ -283,13 +297,17 @@
     "className": "class",
     "modalClassName": "class",
     "onCancel": "handler",
-    "onEscKeypress": "handler"
+    "onEscKeypress": "handler",
+    "onOK": "handler"
   },
   "PanelSection": {
     "spinner": "boolean",
     "title": "string"
   },
-  "PanelSectionRow": {},
+  "PanelSectionRow": {
+    "className": "class",
+    "style": "style"
+  },
   "ProgressBar": {
     "focusable": "boolean",
     "indeterminate": "boolean",
@@ -336,7 +354,8 @@
         "padding": "string",
         "title": "node",
         "visible": "boolean"
-      }
+      },
+      "=separator"
     ],
     "showTitle": "boolean",
     "title": "node"
