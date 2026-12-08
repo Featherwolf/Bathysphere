@@ -178,10 +178,25 @@ const modules: Record<string, Factory> = {
       ? { QuickAccessMenu: "_fakeQam", Title: "_fakeQamTitle", Container: "z-7owsLBLxU-", ViewPlaceholder: "_fakeQamPlaceholder" }
       : { QuickAccessMenu: "_fakeQam", Title: "_fakeQamTitle", Container: "_fakeQamContainer", ViewPlaceholder: "_fakeQamPlaceholder" };
   },
+  // Steam's modal manager root: a memo, around the Quick Access menu's content and other windows'
+  // (here one that re-renders on its own, through window.__fake.tick())
+  "20008": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const ModalManagerRoot = R.memo(function ModalManagerRootImpl(props: { children?: React.ReactNode }) {
+      return R.createElement(R.Fragment, null, props.children);
+    });
+    function OtherWindow(): React.ReactElement {
+      const [n, set] = R.useState(0);
+      W["__fakeTick"] = () => set((x) => x + 1);
+      return R.createElement(ModalManagerRoot, null, R.createElement("span", { hidden: true }, String(n)));
+    }
+    d(exports, { root: () => ModalManagerRoot, other: () => OtherWindow });
+  },
   // the Quick Access menu
   "30001": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    const ModalManagerRoot = n("20008")["root"] as React.FC<{ children?: React.ReactNode }>;
     const qcls = n("20007") as Record<string, string>;
     function TabPanel(props: { panel: React.ReactNode; title: React.ReactNode; bActive: boolean; tabKey: string }): React.ReactElement {
       return R.createElement(
@@ -191,6 +206,10 @@ const modules: Record<string, Factory> = {
         props.bActive ? props.panel : null,
       );
     }
+    // as in Steam, each tab's panel is drawn through a memo of its own
+    const TabSlot = R.memo(function TabSlotImpl(props: Parameters<typeof TabPanel>[0]) {
+      return R.createElement(TabPanel, props);
+    });
     type QamTab = { key: string; title: React.ReactNode; tab?: React.ReactNode; panel: React.ReactNode };
     function TabButtons(props: { tabs: QamTab[]; activeTab: string; setActive: (k: string) => void }): React.ReactElement {
       return R.createElement(
@@ -203,12 +222,13 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         F,
         { "flow-children": "column", className: "qam-panel", "data-label": "qam-panel" },
-        props.tabs.map((t) => R.createElement(TabPanel, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
+        props.tabs.map((t) => R.createElement(TabSlot, { key: t.key, tabKey: t.key, panel: t.panel, title: t.title, bActive: t.key === props.activeTab })),
       );
     }
     // As in Steam: the menu body builds its tab list itself (one memoized array, built again when
     // what it depends on changes, here whether the menu is shown), takes the stored tab only if the
-    // list holds it (else the first), and hands both to the tab buttons and the panels.
+    // list holds it (else the first), and hands both to the tab buttons and the panels, all inside
+    // the modal manager's root.
     function MenuBody(props: { visible: boolean; activeTab: string; setActive: (k: string) => void; onFocusNavDeactivated?: () => void }): React.ReactElement {
       void props.onFocusNavDeactivated;
       const tabs = R.useMemo<QamTab[]>(
@@ -220,10 +240,14 @@ const modules: Record<string, Factory> = {
       );
       const activeTab = tabs.some((t) => t.key === props.activeTab) ? props.activeTab : tabs[0]!.key;
       return R.createElement(
-        F,
-        { className: ["QuickAccess-Menu", "quick-access-menu"].join(" "), "flow-children": "row", "data-label": "qam" },
-        R.createElement(TabButtons, { tabs, activeTab, setActive: props.setActive }),
-        R.createElement(TabPanels, { tabs, activeTab }),
+        ModalManagerRoot,
+        null,
+        R.createElement(
+          F,
+          { className: ["QuickAccess-Menu", "quick-access-menu"].join(" "), "flow-children": "row", "data-label": "qam" },
+          R.createElement(TabButtons, { tabs, activeTab, setActive: props.setActive }),
+          R.createElement(TabPanels, { tabs, activeTab }),
+        ),
       );
     }
     const RD = n("17001") as unknown as typeof ReactDOM;
@@ -247,6 +271,35 @@ const modules: Record<string, Factory> = {
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
       return R.createElement("div", { "data-name": "QuickAccessMenuEmbedded" });
     });
+    // Another loader that started with Steam, as measured with Decky running: it replaces the
+    // renderer memo's `type` with a function (without the renderer's marker) that calls Steam's
+    // renderer (kept since its start) or, chain-safe, the `type` it found, and gives the body's
+    // element, found by its function, a stand-in of its own, which calls the body and adds the
+    // loader's tab (key 999) to the first tab list in its output. Unpatching puts Steam's back.
+    type El = { props?: Record<string, unknown>; children?: unknown; type?: unknown };
+    const first = (x: unknown, ok: (e: El) => boolean): El | null => {
+      if (Array.isArray(x)) return x.reduce<El | null>((f, y) => f ?? first(y, ok), null);
+      if (!x || typeof x !== "object") return null;
+      const e = x as El;
+      return e.props && ok(e) ? e : first(e.props ? e.props["children"] : e.children, ok);
+    };
+    const steamRenderer = (BrowserView as unknown as { type: (p: unknown) => unknown }).type;
+    const otherBody = (props: Parameters<typeof MenuBody>[0]): React.ReactElement => {
+      const out = MenuBody(props);
+      const list = first(out, (e) => Array.isArray(e.props!["tabs"]))?.props!["tabs"] as QamTab[] | undefined;
+      if (list && !list.some((t) => (t.key as unknown) === 999)) list.push({ key: 999 as unknown as string, title: "Loader", panel: R.createElement(F, { focusable: true, "data-label": "loader-item" }, "Loader") });
+      return out;
+    };
+    W["__fakeOtherLoader"] = (mode: "steam" | "current" | "off"): void => {
+      const memo = BrowserView as unknown as { type: (p: unknown) => unknown };
+      const inner = mode === "current" ? memo.type : steamRenderer;
+      memo.type = mode === "off" ? steamRenderer : (p: unknown) => {
+        const out = inner(p);
+        const body = first(out, (e) => e.type === MenuBody);
+        if (body) body.type = otherBody;
+        return out;
+      };
+    };
     d(exports, { Gt: () => BrowserView, pZ: () => Embedded });
   },
   // the library game page
@@ -377,6 +430,7 @@ interface AppState {
   overviewAppid: number | null;
   noAnchorProp: boolean;
   coverSlot: boolean;
+  qamGen: number;
 }
 // react-router's history under Steam's basename /routes; B on a node that leaves it unused goes
 // back, as the root of Steam's focus tree does
@@ -410,7 +464,7 @@ document.addEventListener("vgp_oncancel", (e) => {
   e.preventDefault();
   hist.goBack();
 });
-const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false };
+const state: AppState = { path: location.pathname, gen: 0, qamVisible: false, qamTab: "notifications", menuFor: null, anchorMode: "", overviewAppid: null, noAnchorProp: false, coverSlot: false, qamGen: 0 };
 let rerender: () => void = () => undefined;
 
 function App(): React.ReactElement {
@@ -445,7 +499,8 @@ function App(): React.ReactElement {
     main,
     React.createElement("div", { className: "fake-header" }),
     React.createElement("div", { className: "fake-footer" }),
-    React.createElement(BrowserView, { visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
+    React.createElement(req("20008")["other"] as React.FC),
+    React.createElement(BrowserView, { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
     state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
   );
@@ -472,6 +527,21 @@ const fake = {
   },
   qamShown(): boolean {
     return state.qamVisible;
+  },
+  /**
+   * Another loader wraps the Quick Access renderer: Steam's own, kept from its start ("steam"), or
+   * the one it finds ("current"), and the menu is made anew; or it unpatches ("off"), and the menu
+   * on screen is left as it is.
+   */
+  otherLoader(mode: "steam" | "current" | "off" = "steam"): void {
+    req("30001");
+    (W["__fakeOtherLoader"] as (m: string) => void)(mode);
+    if (mode !== "off") state.qamGen++;
+    rerender();
+  },
+  /** Another window's modal manager root renders, on its own. */
+  tick(): void {
+    (W["__fakeTick"] as () => void)();
   },
   press(p: Press): boolean {
     return tree.press(p).consumed;
