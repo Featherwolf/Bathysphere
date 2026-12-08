@@ -294,8 +294,6 @@ fn a_use_shows_only_its_trees_ids_and_counts_what_it_shows() {
     };
     assert!(check(levels(3)).is_ok());
     assert_eq!(fails(levels(4)), (String::new(), "invalid-tree"));
-    let cycle = json!([{"key": "s", "tag": "svg", "children": [{"key": "g", "tag": "g", "props": {"id": "g"}, "children": [{"key": "u", "tag": "use", "props": {"href": "#g"}}]}]}]);
-    assert_eq!(fails(cycle).1, "invalid-tree");
 }
 
 #[test]
@@ -695,7 +693,7 @@ fn the_spec_lists_these_names_and_limits() {
         v
     };
     assert_eq!(fns("a function there but ", " in `animation`"), sorted(crate::ui::css::TIMING_FUNCTIONS));
-    assert_eq!(fns("no `attr()` with a type, no ", ", and no `url()`"), sorted(crate::ui::css::DROPPED_FUNCTIONS));
+    assert_eq!(fns("no `attr()` with a type, no ", ", no `url()`, `var()`"), sorted(crate::ui::css::DROPPED_FUNCTIONS));
     assert!(s.contains(&format!("`key` (1–{MAX_KEY_BYTES} bytes")));
     let at_rules: Vec<String> = crate::ui::css::AT_RULES.iter().map(|a| format!("@{a}")).collect();
     let mut spec_at_rules = ticks(&s, "only what it understood: style rules, ", ". It drops");
@@ -734,17 +732,36 @@ fn markers_are_not_drawn() {
     assert_eq!(t[0]["children"], json!([{"key": "l0", "tag": "polyline", "props": {"points": "0 0 9 0", "style": {}}}]));
 }
 
-/// Adversarial review, hole 3: an id is unique in a tree, and the check reports each id's `use`s
-/// and what its element shows, for hostd to count `use`s across the plugin's trees.
+/// Adversarial review, hole 3, and third pass, hole 4: the check reports each id's references and
+/// what its element shows, for hostd to count them across the plugin's trees; a repeated id is
+/// kept, and its references count against its largest element.
 #[test]
-fn ids_are_unique_and_uses_are_reported_per_id() {
+fn references_count_against_the_largest_element_with_their_id() {
     let p = p();
-    let twice = json!([{"key": "s", "tag": "svg", "children": [{"key": "a", "tag": "g", "props": {"id": "x"}}, {"key": "b", "tag": "g", "props": {"id": "x"}}]}]);
-    assert_eq!(fails(twice), ("/children/0/children/1/props/id".into(), "invalid-tree"));
-    assert_eq!(
-        fails(json!([{"key": "a", "tag": "div", "props": {"id": "x"}}, {"key": "b", "tag": "span", "props": {"id": "x"}}])).1,
-        "invalid-tree"
-    );
+    // The probe: a Figma export (fixed ids) drawn twice in one tree.
+    let icon = |k: &str| {
+        json!({"key": format!("{k}s"), "tag": "svg", "props": {"viewBox": "0 0 24 24"}, "children": [
+            {"key": format!("{k}g"), "tag": "g", "props": {"clip-path": "url(#clip0_1_2)"}, "children": [
+                {"key": format!("{k}p"), "tag": "path", "props": {"d": "M0 0h24v24H0z", "fill": "url(#paint0_linear_1_2)"}}]},
+            {"key": format!("{k}d"), "tag": "defs", "children": [
+                {"key": format!("{k}lg"), "tag": "linearGradient", "props": {"id": "paint0_linear_1_2"}, "children": [{"key": format!("{k}st"), "tag": "stop"}]},
+                {"key": format!("{k}cp"), "tag": "clipPath", "props": {"id": "clip0_1_2"}, "children": [{"key": format!("{k}r"), "tag": "rect", "props": {"width": "24", "height": "24"}}]}]}]})
+    };
+    let r = check(json!([icon("a"), icon("b")])).unwrap();
+    assert_eq!(r.tree["children"][1]["children"][0]["props"], json!({"clip-path": format!("url(\"#{p}clip0_1_2\")")}));
+    assert_eq!(r.uses, BTreeMap::from([(format!("{p}clip0_1_2"), 8), (format!("{p}paint0_linear_1_2"), 2)]));
+    assert!(r.dropped.0.is_empty());
+    // A small element first with the id does not hide a large one.
+    let rects: Vec<Value> = (0..4000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
+    let mut kids = vec![
+        json!({"key": "a", "tag": "g", "props": {"id": "x"}}),
+        json!({"key": "b", "tag": "g", "props": {"id": "x"}, "children": rects}),
+    ];
+    kids.extend((0..2000).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": "#x"}})));
+    assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids.clone()}])), (String::new(), "invalid-tree"));
+    // Nor when a reference inside the large one is a cycle, which is dropped.
+    kids[1]["children"][0]["props"] = json!({"fill": "url(#x)"});
+    assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids}])), (String::new(), "invalid-tree"));
     let r = check(json!([{"key": "s", "tag": "svg", "children": [
         {"key": "g", "tag": "g", "props": {"id": "x"}, "children": [{"key": "r1", "tag": "rect"}, {"key": "r2", "tag": "rect"}]},
         {"key": "u1", "tag": "use", "props": {"href": "#x"}},
@@ -886,4 +903,83 @@ fn cursor_and_drop_entries() {
     let r = check(json!([{"key": "d", "tag": "div", "props": {format!("x\nERROR forged \u{1b}[31m{}", "y".repeat(3000)): "1"}}])).unwrap();
     let (_, at) = &r.dropped.0[0];
     assert!(at.len() <= 80 && at.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) && at.contains("\\u{a}"), "{at}");
+}
+
+/// Third pass, hole 1: in a `clipPath` or `mask`, the element itself included, nothing clips or
+/// masks, however it is spelt; and hole 2: a custom property names no id. The probe: three levels
+/// of 100 rects, each clipped by the next through `var()` (20 s a frame in Chrome).
+#[test]
+fn clip_and_mask_contents_clip_and_mask_nothing() {
+    let rects = |p: &str, style: Value| -> Vec<Value> {
+        (0..100).map(|i| json!({"key": format!("{p}{i}"), "tag": "rect", "props": {"width": "5", "style": style}})).collect()
+    };
+    let level = |id: &str, next: &str| json!({"key": id, "tag": "clipPath", "props": {"id": id}, "children": rects(id, json!({"clip-path": format!("var(--{next})")}))});
+    let mut kids = vec![level("m3", "none"), level("m2", "m3"), level("m1", "m2")];
+    kids.extend(rects("t", json!({"clip-path": "var(--m1)"})));
+    let vars = json!({"--m1": "url(#m1)", "--m2": "url(#m2)", "--m3": "url(#m3)", "--fine": "\"#1\""});
+    let r = check(json!([{"key": "s", "tag": "svg", "props": {"style": vars}, "children": kids}])).unwrap();
+    let svg = &r.tree["children"][0];
+    assert_eq!(svg["props"]["style"], json!({"--fine": "\"#1\""}));
+    assert_eq!(svg["children"][1]["children"][0]["props"], json!({"width": "5", "style": {}}));
+    assert_eq!(svg["children"][3]["props"]["style"], json!({"clip-path": "var(--m1)"}));
+    // The probe's other spellings: a `clipPath` clipped itself, its rects inheriting or set
+    // through `all`; `mask` attributes and properties; `mask-type` stays.
+    let t = out(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "g", "tag": "rect", "props": {"id": "g"}},
+        {"key": "c", "tag": "clipPath", "props": {"id": "c", "clip-path": "url(#g)", "mask": "url(#g)", "style": {"-webkit-mask-image": "url(#g)"}}, "children": [
+            {"key": "r", "tag": "rect", "props": {"clip-path": "inherit", "style": {"clip-path": "inherit", "all": "inherit", "fill": "red"}}}]},
+        {"key": "m", "tag": "mask", "props": {"id": "m", "mask-type": "alpha", "style": {"mask-type": "alpha", "mask": "var(--x)"}}},
+        {"key": "o", "tag": "rect", "props": {"clip-path": "url(#c)", "style": {"mask": "url(#m)", "clip-path": "inherit"}}},
+    ]}]));
+    assert_eq!(t[0]["children"][1]["props"], json!({"id": format!("{}c", p()), "style": {}}));
+    assert_eq!(t[0]["children"][1]["children"][0]["props"], json!({"style": {"fill": "red"}}));
+    assert_eq!(t[0]["children"][2]["props"]["mask-type"], "alpha");
+    assert_eq!(t[0]["children"][2]["props"]["style"], json!({"mask-type": "alpha"}));
+    assert_eq!(t[0]["children"][3]["props"]["style"]["clip-path"], "inherit");
+}
+
+/// Third pass, hole 3: a clip or mask is drawn for each node that inherits it, so it counts once
+/// for each node under the element that references it. The probe: 200 rects inheriting a clip of
+/// 200 rects.
+#[test]
+fn a_clip_counts_once_per_node_under_its_element() {
+    let rects = |p: &str, style: Value| -> Vec<Value> {
+        (0..200).map(|i| json!({"key": format!("{p}{i}"), "tag": "rect", "props": {"style": style}})).collect()
+    };
+    let tree = |inherit: Value| {
+        json!([{"key": "s", "tag": "svg", "children": [
+            {"key": "m", "tag": "clipPath", "props": {"id": "m"}, "children": rects("m", json!({}))},
+            {"key": "g", "tag": "g", "props": {"clip-path": "url(#m)"}, "children": rects("t", inherit)},
+        ]}])
+    };
+    assert_eq!(fails(tree(json!({"clip-path": "inherit"}))), (String::new(), "invalid-tree"));
+    assert_eq!(fails(tree(json!({}))), (String::new(), "invalid-tree"));
+    // One clip rect over 200 rects is 201 more.
+    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "m", "tag": "clipPath", "props": {"id": "m"}, "children": [{"key": "r", "tag": "rect"}]},
+        {"key": "g", "tag": "g", "props": {"clip-path": "url(#m)"}, "children": rects("t", json!({}))},
+    ]}]))
+    .unwrap();
+    assert_eq!((r.uses[&format!("{}m", p())], r.shown[&format!("{}m", p())]), (201, 2));
+}
+
+/// Third pass, hole 5: a reference in a cycle is dropped, as browsers ignore it, and the tree drawn.
+#[test]
+fn references_in_cycles_are_dropped() {
+    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "g", "tag": "g", "props": {"id": "layer1"}, "children": [{"key": "t", "tag": "textPath", "props": {"href": "#layer1"}}]},
+        {"key": "a", "tag": "g", "props": {"id": "a", "clip-path": "url(#b)"}, "children": [{"key": "u", "tag": "use", "props": {"href": "#a", "x": "1"}}]},
+        {"key": "b", "tag": "clipPath", "props": {"id": "b"}, "children": [{"key": "v", "tag": "use", "props": {"href": "#a"}}]},
+        {"key": "c", "tag": "rect", "props": {"id": "c", "style": {"fill": "url(#c)", "stroke": "red"}}},
+        {"key": "w", "tag": "use", "props": {"href": "#a"}},
+    ]}]))
+    .unwrap();
+    let svg = &r.tree["children"][0]["children"];
+    assert_eq!(svg[0]["children"][0]["props"], json!({}));
+    assert_eq!(svg[1]["props"], json!({"id": format!("{}a", p())}));
+    assert_eq!(svg[1]["children"][0]["props"], json!({"x": "1"}));
+    assert_eq!(svg[2]["children"][0]["props"], json!({}));
+    assert_eq!(svg[3]["props"]["style"], json!({"stroke": "red"}));
+    assert_eq!(svg[4]["props"], json!({"href": format!("#{}a", p())}));
+    assert_eq!(r.dropped.0, [("reference", "t: href".to_owned())]);
 }
