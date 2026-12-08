@@ -77,6 +77,8 @@ struct Inner {
     gamescope_env_file: PathBuf,
     gamescope_env: RwLock<Vec<(&'static str, String)>>,
     host_ui: Mutex<BTreeSet<HostUiSource>>,
+    /// Layers the crash breaker turned off in this run, until their setting is turned on (§4).
+    tripped: Mutex<BTreeSet<Layer>>,
     services: OnceLock<Services>,
     shutdown: watch::Sender<Option<ShutdownReason>>,
 }
@@ -99,9 +101,13 @@ fn layer(state: LayerState, reason: Option<&str>) -> LayerHealth {
 }
 
 /// The L2/L3 health that follows from the settings alone: off (with why) or waiting for M3.
-fn layer_from_settings(on: bool, safe: bool) -> LayerHealth {
+fn layer_from_settings(on: bool, safe: bool, tripped: bool) -> LayerHealth {
     if safe {
         layer(LayerState::Off, Some("safe mode"))
+    } else if tripped {
+        let why = "turned off by the crash breaker: Steam's UI reloaded twice soon after Bathysphere connected \
+                   (hostd.log has the times)";
+        layer(LayerState::Off, Some(why))
     } else if !on {
         layer(LayerState::Off, Some("turned off in settings"))
     } else {
@@ -123,8 +129,8 @@ impl HostCtx {
         let health = LayersHealth {
             l0: layer(LayerState::Ok, None),
             l1: layer(LayerState::Ok, None),
-            l2: layer_from_settings(settings.layers.l2, safe),
-            l3: layer_from_settings(settings.layers.l3, safe),
+            l2: layer_from_settings(settings.layers.l2, safe, false),
+            l3: layer_from_settings(settings.layers.l3, safe, false),
         };
         let bus = EventBus::new();
         let ctx = HostCtx(Arc::new(Inner {
@@ -140,6 +146,7 @@ impl HostCtx {
             gamescope_env_file: opts.gamescope_env_file,
             gamescope_env: RwLock::new(Vec::new()),
             host_ui: Mutex::new(BTreeSet::new()),
+            tripped: Mutex::new(BTreeSet::new()),
             services: OnceLock::new(),
             shutdown: watch::channel(None).0,
         }));
@@ -263,7 +270,11 @@ impl HostCtx {
     /// not L0's health) and emit [`Event::HealthChanged`] when it changed. While a layer is
     /// switched off its health stays `off`, whatever is reported.
     pub fn set_layer_health(&self, l: Layer, h: LayerHealth) {
-        let h = if self.layer_switched_on(l) { h } else { layer_from_settings(false, self.0.safe_mode.on()) };
+        let h = if self.layer_switched_on(l) {
+            h
+        } else {
+            layer_from_settings(false, self.0.safe_mode.on(), self.tripped().contains(&l))
+        };
         let changed = self.0.layers.send_if_modified(|all| {
             let slot = match l {
                 Layer::L0 => &mut all.l0,
@@ -321,11 +332,10 @@ impl HostCtx {
                 .collect::<Vec<_>>())
         })?;
         let s = self.settings();
-        let safe = self.0.safe_mode.on();
         for key in changed {
             match key.as_str() {
-                "layers.l2" => self.force_layer(Layer::L2, layer_from_settings(s.layers.l2, safe)),
-                "layers.l3" => self.force_layer(Layer::L3, layer_from_settings(s.layers.l3, safe)),
+                "layers.l2" => self.force_layer(Layer::L2, s.layers.l2),
+                "layers.l3" => self.force_layer(Layer::L3, s.layers.l3),
                 _ => {}
             }
             self.emit(Event::SettingChanged { key });
@@ -333,7 +343,23 @@ impl HostCtx {
         Ok(())
     }
 
-    fn force_layer(&self, l: Layer, h: LayerHealth) {
+    /// The crash breaker turns `l` off (§4); health says so until the setting is turned on again.
+    pub fn breaker_off(&self, l: Layer) -> RpcResult<()> {
+        if self.layer_switched_on(l) {
+            self.tripped().insert(l);
+        }
+        self.set_setting(if l == Layer::L2 { "layers.l2" } else { "layers.l3" }, &Value::Bool(false))
+    }
+
+    fn tripped(&self) -> std::sync::MutexGuard<'_, BTreeSet<Layer>> {
+        self.0.tripped.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn force_layer(&self, l: Layer, on: bool) {
+        if on {
+            self.tripped().remove(&l);
+        }
+        let h = layer_from_settings(on, self.0.safe_mode.on(), self.tripped().contains(&l));
         let changed = self.0.layers.send_if_modified(|all| {
             let slot = if l == Layer::L2 { &mut all.l2 } else { &mut all.l3 };
             let changed = *slot != h;
@@ -502,6 +528,17 @@ mod tests {
         // Persisted.
         let reread = StateStore::load(&ctx.paths().state_file(), 0).unwrap().0;
         assert!(!reread.read(|d| d.file.settings.layers.l2));
+    }
+
+    #[tokio::test]
+    async fn the_crash_breaker_is_named_only_for_a_layer_it_turned_off() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = test_ctx(d.path(), false);
+        ctx.set_setting("layers.l2", &Value::Bool(true)).unwrap();
+        // L3 was already off: the breaker's first trip turns nothing off.
+        ctx.breaker_off(Layer::L3).unwrap();
+        ctx.set_layer_health(Layer::L3, LayerHealth { state: LayerState::Ok, reason: None });
+        assert_eq!(ctx.layer_health().l3.reason.as_deref(), Some("turned off in settings"));
     }
 
     #[tokio::test]

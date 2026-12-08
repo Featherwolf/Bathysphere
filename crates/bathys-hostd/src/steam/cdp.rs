@@ -40,7 +40,7 @@
 //! functionDeclaration: "function(m){this.receive(m)}", arguments: [{value: "<json>"}]}`, within
 //! the §7.1 size limits.
 //!
-//! The link reports an injection's end with whether it came within 60 s of the injection
+//! The link reports an injection's end with whether it was a reload within 60 s of the injection
 //! (`early`, for the §4 crash breaker), unless hostd itself restarted Steam.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -120,6 +120,8 @@ pub struct InjectionInfo {
     pub n: u64,
     /// The renderer connection registered for it.
     pub conn: ConnId,
+    /// When it was injected.
+    pub at: Instant,
 }
 
 /// What the link tells the service.
@@ -131,7 +133,7 @@ pub trait LinkEvents: Send + Sync {
     async fn on_request(&self, inj: InjectionInfo, op: &str, p: Value) -> RpcResult<Value>;
     /// The shim said `hello` in this injection.
     async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
-    /// The injection is gone (`early`: within the breaker window of the injection and not
+    /// The injection is gone (`early`: a reload within the breaker window of the injection, not
     /// caused by a restart hostd made).
     async fn on_lost(&self, inj: InjectionInfo, early: bool, reason: LostReason);
     /// Something in `health.cdp` or the link status changed.
@@ -188,7 +190,7 @@ struct Injection {
 
 impl Injection {
     fn info(&self) -> InjectionInfo {
-        InjectionInfo { n: self.n, conn: self.conn }
+        InjectionInfo { n: self.n, conn: self.conn, at: self.injected_at }
     }
 }
 
@@ -1034,9 +1036,7 @@ impl Inner {
             t.abort();
         }
         this.ctx.clients().unregister(inj.conn);
-        let early = matches!(reason, LostReason::Reload | LostReason::SteamExit)
-            && !expected
-            && inj.injected_at.elapsed() < this.cfg.early;
+        let early = reason == LostReason::Reload && !expected && inj.injected_at.elapsed() < this.cfg.early;
         // Stop the instance through its handler (it unregisters from Steam, closes shim-l3's port
         // and answers nothing more); a dead object (reload) or a gone session fails at once.
         if !inj.session.is_closed() {
