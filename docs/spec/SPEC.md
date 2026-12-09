@@ -2295,36 +2295,67 @@ they leave out.
    - `key` (1–64 bytes, unique in the tree) is the renderer's host instance id, kept while React keeps the element.
    - `tag` is a lowercase HTML element (rule 4), `svg` or an SVG element inside one (rule 5), or a component
      (rule 9), whose name starts with a capital.
-   - `props` hold strings, numbers and booleans (a component's also the JSON rule 9 allows, nested at most 8
+   - An element's `props` are its attributes, named as in HTML and SVG (`class`, `for`, `tabindex`, `stroke-width`:
+     the renderer writes React's names so, as React DOM does), and its handlers; a component's are its own. `props`
+     hold strings, numbers and booleans (a component's also the JSON rule 9 allows, nested at most 8
      levels), `style` (an object, rule 7) and a handler id `h:<n>` for every function prop. `ref: true` marks a
      node a ref holds (rule 11).
-   - `html` is the element's `dangerouslySetInnerHTML` (≤ 256 KiB). hostd sanitises it to a `doc` (§6.4) delivered
+   - `html` is the element's `dangerouslySetInnerHTML` (≤ 256 KiB), kept on an HTML element without children and
+     dropped elsewhere. hostd sanitises it to a `doc` (§6.4) delivered
      in its place, which shim-l3 draws inside the element as plain elements (`p`, `h1`–`h3`, `ul`, `img`, …) with
      richText's focus stops, so the plugin's CSS styles them (raw HTML stays as it was: 12 corpus plugins).
    - A slot is a component prop that takes React content (a `label`, `description` or `icon`, a tab's `content`),
      only as that component's child; `slot` is the prop's path in its typed shape, `/`-separated (`pages/2/content`).
      shim-l3 draws every slot in a mount of its own (rule 10), wherever Steam puts it (a `Dropdown` option's label
      in Steam's menu).
-3. **Limits and checks.** At most 10,000 nodes (slots count, a `use` counts the nodes it shows, those of nested `use`s included, a `doc`'s do not)
-   and 100 with `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
+3. **Limits and checks.** At most 10,000 nodes (slots and texts count, a `doc`'s do not).
+   A reference the browser resolves when it paints costs (the elements that paint with it) × (the nodes its target shows,
+   those of nested references included, and a text there one node per 64 bytes, rounded up, as it is drawn again; drawn
+   once, a text counts one, its size bounded by the tree's); a reference names the largest element with its id in the tree, and one in a
+   cycle is dropped, as browsers ignore it. By kind: an `href` paints its target once (a `use`; a `pattern` or gradient
+   that takes the children or stops of the one it names; a `textPath`); `fill` and `stroke`, which descendants inherit,
+   paint a `pattern` once for every node their element shows (any descendant may inherit them: an author rule can make
+   it, over its attribute or inline style) and anything else once (a gradient does not multiply painting); `clip-path`
+   and `mask*`, which are not inherited, paint once for their element and once for each descendant that says `inherit`
+   (or `var()`, or `all` so) to them, through `use`s too. A `pattern` or `mask`'s contents inherit from where it is and
+   are painted wherever it is used, which that count does not see, so an element that holds one names nothing with
+   `fill` or `stroke` (what it names may be a `pattern` in another of the plugin's trees). Markers are dropped (rule 5), as are filters (`filter: url(#id)` could name no filter
+   element) and `url(#id)` anywhere else (rule 7). At most 100 nodes have `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
    a tree line within §5.2's 128; strings ≤ 4 KiB, except data URLs that follow `image.src` (≤ 256 KiB, in an
    attribute or a style value), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at
    most 5,000 handler props; §6.3's media and video limits. They are defaults until §10.2's device measurements set
    them. hostd checks every tree before delivering it: a node of another shape, a missing or repeated `key`, a
    function prop that is not a handler id, a slot outside a component or a limit exceeded draws the error card
-   (§6.3). Anything else these rules do not allow is dropped (an element with its subtree, an attribute, a prop, a
+   (§6.3; `invalid-tree`, or §6's `duplicate-key`, `invalid-handler`, `string-too-long`, `tree-too-large` and
+   `too-many-remote-images` where they fit). Anything else these rules do not allow is dropped (an element with its subtree, an attribute, a prop, a
    handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
-   drawable when one part of it is refused; hostd logs the first of each kind per sandbox run in the plugin's log.
+   drawable when one part of it is refused; the checks report the first of each kind with where it was (control and non-ASCII characters written `\u{…}`, cut to 80 bytes), and hostd
+   logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
+   plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
+   names the first element with its id there, wherever it is reached from. So hostd counts them as one tree, with this
+   count (bathys-proto's `count_document`), each time one of them changes: a reference names the largest element with
+   its id in any of them; together they may show what each shows alone and 10,000 more (what this catches is a
+   reference that multiplies across them, not their sizes, and an empty tree adds nothing); and a cycle through several
+   trees refuses the document, since Chrome resolves an id to one element and the delivered trees keep their
+   references. A change that would take them over, or close such a cycle, draws its tree's error card. Other plugins'
+   trees never join, as their ids carry other prefixes. hostd puts at most 8 of a plugin's trees in one document
+   (`count_document` refuses more, so a ninth draws its error card): a route page, up to four game-page sections, a
+   dialog, a context menu and the host layer, of which Steam's main window holds the most. Eight trees at the size limit, with 61,600 references between
+   them, take about 80 ms and 13 MiB in a release build, less than checking one of them (§10.2 measures it on the
+   device).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
-   A `style` element is plugin CSS (§6.9).
-   - Attributes: `class`, `style`, `id`, `title`, `alt`, `role`, `aria-*`, `data-*` (not `data-bs-*`, the host's),
-     `hidden`, `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; `for` on `label`;
-     `open` on `details`; on form controls `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
+   A `style` element is plugin CSS (§6.9): its text, delivered checked as its one text child; its attributes, `html`
+   and other children are dropped.
+   - Attributes: `class`, `style`, `id`, `title`, `alt`, `role`, `aria-*` (WAI-ARIA 1.2's), `data-*` (not `data-bs-*`,
+     the host's), `hidden`, `tabindex`, `width`, `height`, `colspan`, `rowspan`, `draggable`, `dir` and `lang`; `for` on
+     `label`; `open` on `details`; on form controls (`button`, `fieldset`, `input`, `meter`, `optgroup`, `option`,
+     `output`, `progress`, `select` and `textarea`): `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
      `placeholder`, `min`, `max`, `step`, `maxlength`, `multiple`, `rows` and `cols`; on `video` `muted`, `loop`,
-     `autoplay`, `playsinline` and `poster`.
-   - hostd writes every `id` with the plugin's prefix (`bs` and the first 16 hex digits of the SHA-256 of the plugin
+     `autoplay`, `playsinline` and `poster`. A void element (`img`, `input`, `br`, …) takes no `html`.
+   - hostd writes every `id` (not empty, without `%`, spaces or control characters, which a URL's fragment would decode or
+     strip into another id; another is dropped, as is a reference to one; an id may repeat, rule 3) with the plugin's prefix (`bs` and the first 16 hex digits of the SHA-256 of the plugin
      id, then `-`), and every reference to one these rules keep (`for`, the `aria-*` attributes that name ids,
      `#id` in SVG, `#id` selectors in its CSS), so none names one of Steam's.
    - URLs: `img` `src` follows `image.src` (§6.2, §6.4); `video` `src` and `poster` and a `source` `src` in it follow
@@ -2340,10 +2371,26 @@ they leave out.
      within 2 s of a user activation of the plugin (§5.3), and `play` follows `ui.ref`'s rule.
 5. **SVG.** Elements `svg`, `g`, `defs`, `symbol`, `use`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
    `polygon`, `text`, `tspan`, `textPath`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`,
-   `marker`, `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
-   attributes, `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree. Every attribute value
-   passes rule 7's value check, its `url()` rule included. So there is no `foreignObject`, `script`, `image`, `a`,
-   animation element, external `use` or filter primitive.
+   `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
+   attributes (`alignment-baseline`, `baseline-shift`, `clip-path`, `clip-rule`, `color`, `color-interpolation`,
+   `color-interpolation-filters`, `cursor`, `direction`, `display`, `dominant-baseline`, `fill`, `fill-opacity`,
+   `fill-rule`, `filter`, `flood-color`, `flood-opacity`, `font-family`, `font-size`, `font-size-adjust`,
+   `font-stretch`, `font-style`, `font-variant`, `font-weight`, `image-rendering`, `letter-spacing`,
+   `lighting-color`, `mask`, `mask-type`, `opacity`, `overflow`, `paint-order`, `pointer-events`, `shape-rendering`,
+   `stop-color`, `stop-opacity`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`,
+   `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `text-anchor`, `text-decoration`,
+   `text-overflow`, `text-rendering`, `transform`, `transform-origin`, `unicode-bidi`, `vector-effect`, `visibility`,
+   `white-space`, `word-spacing`, `writing-mode`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `x1`,
+   `y1`, `x2`, `y2`, `fx`, `fy`, `fr`, `d`, `points`, `dx`, `dy`, `rotate`, `textLength`,
+   `lengthAdjust`, `startOffset`, `method`, `spacing`, `side`, `offset`, `gradientUnits`, `gradientTransform`,
+   `spreadMethod`, `patternUnits`, `patternContentUnits`, `patternTransform`, `clipPathUnits`, `maskUnits`,
+   `maskContentUnits`, `refX` and `refY`), `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree (of an
+   element the checks keep, as for `url(#id)`). Every attribute value passes rule 7's value check, its `url()` rule
+   included. So there is no `foreignObject`, `script`, `image`, `a`, animation element, external `use`, filter
+   primitive or `marker` (markers inside markers multiply what one path draws: no `marker-*` attribute or property
+   either), and no `pathLength`, which sets a dashed stroke's dash count apart from its size (rule 15). Clips and masks inside clips, masks and patterns multiply it too, however they are spelt, so a `clipPath`,
+   `mask` or `pattern` and everything in it take no `clip-path` or `mask` attribute and no `clip-path`, `mask` or `all` property (their
+   `-webkit-` forms included; `mask-type` stays).
 6. **Events.** A handler prop is `on` and one of `Click`, `DoubleClick`, `ContextMenu`, `Change`, `Input`, `Submit`,
    `Focus`, `Blur`, `KeyDown`, `KeyUp`, `PointerDown`, `PointerUp`, `PointerMove`, `PointerEnter`, `PointerLeave`,
    `MouseDown`, `MouseUp`, `MouseMove`, `MouseEnter`, `MouseLeave`, `Wheel`, `Scroll`, `Load`, `Error`, `Play`,
@@ -2360,15 +2407,26 @@ they leave out.
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
-   `view-transition-name` and `will-change`, no `appearance: base-select`, and no `attr()` with a type. Each value is at most 4 KiB (256 KiB with a `data:`
+   `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
+   `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`,
+   `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`, `container-name`, `marker`,
+   `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, name what is outside the plugin's
+   elements, which such global names can reach, or draw outside its mounts), no `appearance: base-select` (no
+   `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
+   or `anchor-size()`, no `url()`, `var()` or other function in `cursor` (a cursor image is drawn outside the mount), and no
+   `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
+   no `var()` hides one), where rule 3 counts it. Each value is at most 4 KiB (256 KiB with a `data:`
    image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
-   set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
+   set with `setProperty`, never as text; a value the check writes must read back as itself, or it is dropped. A `url()` is kept only when it is `url(#id)` of the tree or can be
    rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
    reference, which shim-l3 replaces with the `blob:` URL of the media worker's copy (`media.get`). Inside
-   `image-set()`, `-webkit-image-set()`, `src()` and `cross-fade()` every image argument must be a `url()` or a
-   string rewritten so; a `var()`, `attr()` or other function there drops the declaration, as any other `url()`
-   does. `position: fixed` is allowed and confined (rule 10). `animation` and `animation-name` take the plugin's
-   keyframe names (§6.9).
+   `image-set()`, `-webkit-image-set()`, `src()`, `cross-fade()`, `-webkit-cross-fade()` and `image()` every image
+   argument must be a `url()` or a string rewritten so; a `var()`, `attr()` or other function there (`type()`
+   included) drops the declaration, as any other `url()` does. `position: fixed` is allowed and confined (rule 10).
+   `animation` and `animation-name` (and their `-webkit-` forms) take the plugin's keyframe names (§6.9): every name
+   in them takes the prefix (in `animation-name` every ident but `none` and the CSS-wide keywords), and a function
+   there but `cubic-bezier()`, `steps()` and `linear()` in `animation` (`var()` and `attr()` included) drops the
+   declaration, so no name reaches them unprefixed.
 8. **Class names.** `className` passes through as `class`. Decky's class maps (`staticClasses`,
    `gamepadDialogClasses`, `quickAccessMenuClasses`, `appDetailsClasses`, `quickAccessControlsClasses`,
    `appDetailsHeaderClasses`, `scrollPanelClasses`, `gamepadSliderClasses`, `gamepadContextMenuClasses`,
@@ -2389,12 +2447,13 @@ they leave out.
    the pack's `elements` point (§7.3). Decky's own components (`PanelSection`, `PanelSectionRow`, `ButtonItem` and
    the stand-ins' others) are host-written equivalents, built from Steam's components and class names to their
    public props, never from Decky's code (RULES.md rule 9). Props: per component, those of
-   `crates/bathys-proto/element-components.json`, a reviewed allowlist (RULES.md rule 16) started from the public
-   typings at compat-ci's pinned `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds
-   only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
+   `crates/bathys-proto/element-components.json`, a reviewed allowlist (RULES.md rule 16) written from §5.6's map
+   and the components' public prop names, which review checks against the public typings at compat-ci's pinned
+   `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
-   `className` follow rules 7 and 8. A component whose lookup does not resolve on a build draws as a `div` with its
-   children, and health names it (§7.3).
+   `className` follow rules 7 and 8. hostd delivers a component the allowlist does not name as a `div` with its
+   children (its props and slots dropped). A component whose lookup does not resolve on a build draws as a `div`
+   with its children, and health names it (§7.3).
 10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
     the content of every modal component or menu, the layer below) is a host element with
     `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
@@ -2462,6 +2521,7 @@ they leave out.
       and which B closes.
     - Its CSS styles and matches only elements inside its mounts (§6.9), and it never sees Steam's class names, ids
       or elements.
+    - What it draws in a mount stays within rule 15's paint budget, and a mount that holds up a frame is hidden.
     - Only the user's presses count as its user activations, never its own loads, animations or videos.
     - Consent is unchanged: drawing this way needs no permission the plugin does not already hold, whether it is a
       Decky fork or an SDK plugin.
@@ -2476,6 +2536,57 @@ they leave out.
       its poster;
     - `addGlobalComponent`, `createPortal`, canvas drawing, audio and iframes (above).
 
+15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
+    cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
+    they are drawn, from the browser's own computed styles. It is a stability guard: the security boundary is the static
+    checks, `@scope` and egress. shim-l3 reads, for the mount's elements, the computed `filter`, `backdrop-filter`,
+    `mix-blend-mode`, `transform`, `perspective`, `mask-image`, backgrounds, `box-shadow` and `text-shadow`, the box of
+    each, and the dash count of each dashed stroke (`getTotalLength()` over the period of its `stroke-dasharray`). It
+    reads them before the mount is shown, counting what an element can reach later too, since an animated effect
+    arrives without an event (it still reads `none` at `animationstart`):
+    - an element whose `animation-name` names `@keyframes` counts with the largest budgeted effect across all of
+      them, and one whose `transition-property` covers a budgeted property, or is `all`, with that property's largest
+      value in the plugin's stylesheets;
+    - rules with user-action and input-state pseudo-classes count as matching: `:hover`, `:active`, `:focus`,
+      `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
+      `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
+      `:read-only`, `:read-write`, `:open` and `:closed`.
+
+    It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
+    children, listeners on the media queries the plugin's stylesheets use, a `ResizeObserver`, and `animationstart`,
+    `transitionrun`, `pointerover`, `pointerdown`, `focusin`, `focusout`, `change` and `input` inside the mount.
+    An element that a `use`, a `pattern` or a `mask` shows again draws none of these effects: shim-l3 sets them to
+    `none !important` inline on the original, which the copies take (no corpus plugin draws `use` sprites or patterns).
+    Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
+    - 4 elements with a `backdrop-filter` or a `mix-blend-mode` other than `normal` (1 at a time: a modal backdrop or a
+      badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
+    - 64 elements with a `filter` that blurs (`blur()`, `drop-shadow()`) (one per list item: SDH-PlayTime's game
+      cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each library tile's badge);
+    - 64 elements with a 3D transform (`perspective`, `translateZ()`, `rotateX()` and the like) or a `mask-image`,
+      each drawn on a layer of its own (a few elements each, in 5 and 2 plugins);
+    - 256 elements with any other `filter` (Deck-Shelves' `brightness()` on each card, up to 20 a shelf);
+    - a blur radius of 64px in any `blur()` or `drop-shadow()` and in a `box-shadow` or `text-shadow` (50px:
+      SDH-PlayTime's `card.css`, Junk-Store and MangoPeel's backdrop; shadows to 32px), and 8 shadows in one
+      `box-shadow` or `text-shadow` (2);
+    - 1,000 dashes in a stroke and 10,000 in the mount (about 40: a `3 3` reference line across a chart in Docky,
+      decky-speed-test and steamstatus-decky; decky-translator's progress ring has 1);
+    - 128 elements with a `text-shadow` (one per card or row: Deck-Shelves' card labels, up to 20 a shelf, and
+      SDH-PlayTime's achievement rows);
+    - a painted area of 16 times the mount's: the sum, over its elements, of each box's area inside the mount times its
+      layers, where a solid or image background counts 1, a gradient 4 and each text shadow 2 (about 4: a full page
+      of panels and cards, each background with at most one gradient, in 97 corpus uses).
+
+    Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
+    `!important` on those elements) and reports each kind as a drop, which hostd logs as it logs the checks' (rule
+    3). As a backstop, a frame longer than 100 ms after a mount is shown, updated or re-measured turns the plugin's
+    element look off (its mounts show their error card) and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
+    `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
+    measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
+    `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
+    31.7 s, 10,000 stacked mount-sized radial gradients 51 s, 20 gradient layers on each of 2,000 elements 97 s, eight
+    64px text shadows on 2,000 elements 9.9 s, 300 elements animating to `backdrop-filter: blur(20px)` 48.5 s;
+    `box-shadow` measured cheap), so step 5 measures them again on the device.
+
 ### 6.9 Plugin CSS (Phase D)
 
 A plugin with the element look styles its own elements in Steam with CSS (47 corpus plugins have some: `<style>`
@@ -2487,25 +2598,44 @@ pseudo-classes in 20).
    `bathys-plugin build` bundles with their local `@import`s and adds to `document.head` when their module runs
    (§5.6). The renderer sends the `document` ones, the plugin's whole set, with `ui.styles` (§5.3) whenever they
    change; `style` elements travel in their trees.
-2. **Checks.** hostd parses every stylesheet with a strict CSS parser and serialises again only what it understood:
-   style rules, `@keyframes`, `@media`, `@supports` and `@layer`. It drops every other at-rule (`@import`,
-   `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), the `::picker()` pseudo-element,
-   and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, `-webkit-text-security`,
-   `view-transition-name`, `will-change`, `appearance: base-select`, a typed `attr()`). `@keyframes` and `@layer` names take the plugin's prefix
+2. **Checks.** hostd parses every stylesheet with a strict CSS parser, reading its rules as CSS Syntax does (`<!--`
+   and `-->` skipped at the top level; in a list of rules a `;` belongs to the next rule's prelude, which it makes
+   invalid), and serialises again only what it understood:
+   style rules, `@keyframes`, `@media`, `@supports` and `@layer`. Blocks and functions nested more than 32 deep are
+   not understood. It drops every other at-rule (`@import`,
+   `@font-face`, `@scope`, `@property`, `@container`, `@counter-style`, `@page`, …), an `@media` or `@supports`
+   whose condition holds a `url()`, the `::picker()` pseudo-element,
+   and declarations as §6.8 rule 7 drops them (a `url()` it does not rewrite, its properties and functions,
+   `appearance: base-select`, a typed `attr()`, an `@` outside a string, as in an inline value); no `url(#id)` names an element (rule 3 counts what a reference paints per element, which a rule cannot be). A stylesheet's rules cannot be told apart by subtree as §6.8 rule 5 does, so nothing passes a
+   reference on to a clip or mask: those properties take no `var()`, `inherit`, `unset`, `revert` or `revert-layer`, and
+   `all` is dropped. `@keyframes`
+   and `@layer` names take the plugin's prefix
    (§6.8 rule 4), as do `animation` and `animation-name` in its CSS and inline styles and `#id` selectors, so they
    never meet Steam's; class tokens are mapped as §6.8 rule 8 says. `!important` stays.
-3. **Scope.** hostd counts compound selectors as written (a nested rule's together with its parents'), then
-   flattens nested style rules (`&` becomes `:is()` of its parent's selector) and writes every
+3. **Scope.** hostd counts compound selectors as written (a nested rule's together with its parents': an `&`,
+   written or implied, counts its parent's), then flattens nested style rules (`&` becomes `:is()` of its parent's
+   selector, and a nested selector that begins with a combinator is relative to `&`; declarations after a nested
+   rule keep their place, as a rule of their own; once a stylesheet's `&`s have copied 512 KiB of parent selectors,
+   rules with `&` are dropped) and writes every
    complex selector, at the top level or inside `:is()`, `:where()`, `:not()` or the `of` of `:nth-child()` and
    `:nth-last-child()`, including those inside `:has()`, to begin with `:scope` and a descendant combinator. It drops a selector that names `:scope`
-   or `&` anywhere else, has more than 32 compound selectors, or nests functional pseudo-classes more than 4 deep. A
+   or `&` anywhere else, begins with a combinator outside a nested rule, uses a pseudo-class or pseudo-element not on
+   bathys-proto's reviewed lists (`ui::css`; none that matches by what is outside the element and its subtree, such
+   as `:root`, `:host()`, `:lang()`, `:dir()`, `:visited` or `:target`), has more than 32 compound selectors, or
+   nests functional pseudo-classes more than 4 deep (each `&` counting as its `:is()`). A
    relative selector in `:has()` is then anchored inside the mount. hostd wraps each stylesheet in
    `@scope ([data-bs-plugin="<plugin id>"])`, the inner element of each of the plugin's mounts (§6.8 rule 10), and
-   puts its prefixed `@keyframes` outside that wrapper. Its rules then style and match only elements inside those
+   puts its prefixed `@keyframes` outside that wrapper, in copies of the `@media`, `@supports` and `@layer` rules
+   around them, after an `@layer` statement of the stylesheet's layer names in source order, which keeps the layers'
+   order (`@keyframes` and `@layer` statements in a style rule are dropped). Its rules then style and match only elements inside those
    mounts, Steam's components drawn there included, so selectors on Steam's classes under the plugin's own class
    (16 corpus plugins) work, while nothing outside the mounts, Steam's DOM included, can decide whether a rule
    applies. Rules meant for Steam's UI outside them (8 plugins' global selectors on Steam's classes, CSS Loader's
-   themes) never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2).
+   themes) never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2). hostd writes no rule head by
+   trimming or joining text: each is written token by token, and a declaration it writes must read back as itself, or
+   it is dropped. Failing closed, it then reads the whole written stylesheet back with the same tokenizer and refuses
+   it unless its top level is exactly `@layer` statements, the prefixed `@keyframes` in their group rules, and one
+   `@scope` with the plugin's prelude that ends the input.
 4. **Limits.** A stylesheet ≤ 256 KiB; a plugin's CSS (its `ui.styles` set and the `style` elements of its delivered
    trees) ≤ 512 KiB and ≤ 10,000 rules after the checks. `ui.styles` over them fails with `EQUOTA`, more than 2 a
    second with `ERATE`; a tree that would go over draws the error card.
@@ -2513,7 +2643,8 @@ pseudo-classes in 20).
    changes and after each `l3.mounts`. shim-l3 puts it, as the text of `style` elements of its own, into each
    document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
    and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
-   (`media.get`) before the stylesheet applies.
+   (`media.get`) before the stylesheet applies. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
+   elements, in every state.
 
 ## 7. L2 contract (the shim's only view of Steam)
 
@@ -4017,7 +4148,16 @@ with CSS) and that new plugins may choose that look too, and not served yet: man
 and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` invoke (§5.2), `ui.styles` and `ui.ref`
 (§5.3), the shim's `ui.layout`, `styles` and `ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class
 tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0;
-RULES.md rule 2 names them.
+RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
+(`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took and its
+reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
+elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
+length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
+stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, a plugin's trees in one
+document counted as one, at most 8 of them, against their own counts and 10,000 more, a cycle through them refused, text counted by length
+only where it is drawn again, and the written stylesheet read back and refused unless all but its keyframes are in
+`@scope`), and rule 15's paint budget, which shim-l3 applies at draw time
+from step 4; hostd does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
