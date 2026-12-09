@@ -709,6 +709,7 @@ fn the_spec_lists_these_names_and_limits() {
     for (n, text) in [
         (MAX_ELEMENT_NODES, "At most 10,000 nodes"),
         (MAX_REFS, "At most 100 nodes have `ref`"),
+        (MAX_DOCUMENT_TREES, "at most 8 of a plugin's trees in one document"),
         (MAX_ELEMENT_DEPTH, "depth ≤ 56"),
         (MAX_ELEMENT_TREE_BYTES / 1024, "≤ 960 KiB serialised"),
         (MAX_ELEMENT_HANDLERS, "at most 5,000 handler props"),
@@ -1144,9 +1145,12 @@ fn empty_trees_add_nothing_to_a_document() {
     .unwrap();
     let empty = check(json!([])).unwrap();
     let mut trees = vec![&a, &b];
-    trees.extend(std::iter::repeat_n(&empty, 120));
+    trees.extend(std::iter::repeat_n(&empty, 6));
     assert_eq!(count_document(&trees).unwrap_err().kind.code(), "invalid-tree");
     assert_eq!(count_document(&[&empty, &empty]).unwrap(), 0);
+    // Seventh pass: at most 8 trees in one document, however small.
+    assert_eq!(count_document(&[&empty; 8]).unwrap(), 0);
+    assert_eq!(count_document(&[&empty; 9]).unwrap_err().kind.code(), "invalid-tree");
 }
 
 /// Sixth pass, finding 4: text drawn once counts one node, however long (deckfaqs' long `<pre>`
