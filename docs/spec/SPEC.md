@@ -1153,13 +1153,17 @@ For `surface: "modal"` it is left out: the modal id names the instance.
 `format: "elements"` (Phase D) comes in the `render` of an instance shim-l3 opens for a plugin with the element look
 (manifest `look`, §3.2) while its `elements` point is healthy (§7.3): the plugin may then answer, push and open modals
 from it with element trees (§6.8) or §6 trees; without it, only §6 trees. The point is healthy once shim-l3 reported it
-ok in the current injection, and the instance keeps its format while it is open. The invoke `layout {surface, id, inst,
+ok in the current injection, and the instance keeps its format while it is open: when the point stops being healthy,
+hostd closes the plugin's element-tree instances as if shim-l3 had closed them (`surface.closed`, their modals too),
+and shim-l3, which reported it, opens them again for §6 trees. The invoke `layout {surface, id, inst,
 view, boxes, layer} -> {}` (Phase D, §6.8) brings shim-l3's report for such an instance, or its modal (`surface:
 "modal"`, no `inst`): `view` `{w, h}`, the CSS size of the window its mount is in; `boxes` `{<key>: [x, y, w, h,
 scrollLeft, scrollTop, scrollWidth, scrollHeight]}` in CSS px, `x` and `y` from the mount's top left, for the nodes with
-`ref` and their element children whose box changed (at most 2,000 per report); `layer` the key the host's layer shows,
-or `null`. hostd forwards at most 30 per second per instance, one at a time, merging those it holds back (`view` and
-`layer` the latest's, `boxes` joined, the latest's alone once they would be more than 2,000); the reply is not used.
+`ref` and their element children whose box changed (at most 2,000 per report, each `key` 1–64 bytes); `layer` the key
+the host's layer shows, or `null`. hostd keeps the boxes of nodes the instance's newest tree delivered to that
+connection holds and forwards at most 30 per second per instance, one at a time, merging those it holds back (`view`
+and `layer` the latest's, `boxes` joined, the latest's alone once they would be more than 2,000, so a report stays
+within a line); the reply is not used.
 `ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus: Steam shows the page and menu of
 every game in the library, and one never installed on this device has no manifest, so a Steam appid hostd does not
 know there has `name` `""` and `installed` false (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
@@ -1323,7 +1327,8 @@ Rules that apply to every method:
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
   per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `system.sensors.read` 2/s;
-  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance. The
+  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance; (Phase D)
+  `ui.styles` 2/s and `ui.ref` 20/s per surface instance. The
   `system.*.set` methods are `system.tdp.set`, `system.gpu.set`, `system.gpu.powerProfile.set`,
   `system.gpu.range.set`, `system.profile.set`, `system.cpuBoost.set`, `system.cpuGovernor.set`,
   `system.energy.set`, `system.boost.set`, `system.epp.set`, `system.cpuLimits.set`, `system.socBalance.set`,
@@ -1573,12 +1578,14 @@ Per method:
   parent surface, closes it and sends `surface.closed {surface: "modal", id}`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
-  §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); hostd checks them,
-  skipping a sheet whose text it has checked already in the set, and pushes the result to shim-l3 when it changed
-  (§6.9 rule 5). The set belongs to the sandbox run: it is empty again when the run ends.
+  §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
+  the element look (manifest `look`, §3.2) may call it (else `EPERM`). hostd checks them, skipping a sheet whose text it
+  has checked already in the set, and pushes the result to shim-l3 when it changed (§6.9 rule 5). The set belongs to
+  the sandbox run that set it: it is empty again when the run ends, and a call of a run that ended, still waiting for
+  its check or not, is `EPERM` and sets nothing.
 - `ui.ref`: an action on a node of an element tree (§6.8 rule 11). `surface`/`id`/`inst` name an open `elements`
-  instance of this plugin or one of its modals (`surface: "modal"`, no `inst`), and `key` a node of its newest
-  delivered tree (else `EINVAL`); `op` is `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`,
+  instance of this plugin or one of its modals (`surface: "modal"`, no `inst`), and `key` a node with `ref: true` in
+  its newest delivered tree (else `EINVAL`); `op` is `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`,
   `showPopover`, `hidePopover`, `requestFullscreen` or `exitFullscreen`; `args` only `{block?, inline?, behavior?}`
   for `scrollIntoView`, `{left?, top?, behavior?}` for `scrollTo` and `scrollBy` (`block` and `inline` `start`,
   `center`, `end` or `nearest`, `behavior` `auto`, `instant` or `smooth`, `left` and `top` numbers). `showPopover` and
@@ -2292,7 +2299,8 @@ they leave out.
 
 1. **Where.** `render` carries `format: "elements"` for an instance of such a plugin that shim-l3 opens while its
    `elements` point is healthy (§5.2, §7.3): the Quick Access panel, game-page sections and route pages. Their
-   modals and context menus (§5.6) take their format, in Steam's main window. The plugin may still answer with a §6
+   modals and context menus (§5.6) take their format, in Steam's main window (rule 3 counts the Quick Access tab's in
+   its menu's document too). The plugin may still answer with a §6
    tree. A Decky fork's
    trees come from the stand-ins (§5.6); an SDK plugin with the element look will use the same renderer and
    component map (future code).
@@ -2334,7 +2342,8 @@ they leave out.
    defaults until §10.2's device measurements set them. hostd checks every tree before delivering it, off its async
    runtime: a plugin's checks (its trees and `ui.styles`) run one at a time, within a quarter of one core on average
    once a second's worth is used, so no plugin holds up hostd or another plugin (a tree of 1 MiB takes about 220 ms
-   to check), and a tree still waiting is not checked once a newer one for its instance or modal came: a node of
+   to check), and a tree still waiting is not checked once a newer one for its instance or modal came; a check that
+   fails draws the error card ("the check failed", logged). A node of
    another shape, a missing or repeated `key`, a
    function prop that is not a handler id, a slot outside a component or a limit exceeded draws the error card
    (§6.3; `invalid-tree`, or §6's `duplicate-key`, `invalid-handler`, `string-too-long`, `tree-too-large` and
@@ -2344,9 +2353,13 @@ they leave out.
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
    plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
    names the first element with its id there, wherever it is reached from (hostd puts a Quick Access tab's tree in
-   the Quick Access menu's, and game-page sections', route pages' and modals' in Steam's main window). So hostd
-   counts them as one tree, with this
-   count (bathys-proto's `count_document`), each time one of them changes: a reference names the largest element with
+   the Quick Access menu's, and game-page sections', route pages' and modals' in Steam's main window; what Steam may
+   draw in another window than its opener's, the Quick Access tab's modal and a Quick Access tree with a slot, it
+   counts in both, failing closed until shim-l3 reports where each is drawn). So hostd counts them as one tree, with
+   this
+   count (bathys-proto's `count_document`), each time one of them changes, with the trees the document shows: a tree
+   joins the count when it is delivered as its instance's or modal's newest, never while it is only checked, and the
+   plugin's checks take turns, so the trees counted together are the trees delivered together: a reference names the largest element with
    its id in any of them; together they may show what each shows alone and 10,000 more (what this catches is a
    reference that multiplies across them, not their sizes, and an empty tree adds nothing); and a cycle through several
    trees refuses the document, since Chrome resolves an id to one element and the delivered trees keep their
@@ -2381,8 +2394,9 @@ they leave out.
      only by the host bars and catalogue review (rule 13). An `audio` plays nothing
      and a `canvas` stays blank.
    - A `video` sounds only after a user activation: hostd delivers it `muted` until a tree without `muted` comes
-     within 2 s of a user activation of the plugin (§5.3), and then without it while the plugin's trees leave
-     `muted` out of that `key`; `play` follows `ui.ref`'s rule.
+     within 2 s of a user activation of the plugin (§5.3; whether it did is decided when hostd reads the tree, not
+     when its check runs), and then without it while the plugin's trees leave `muted` out of that `key` with the same
+     sources (its `src` and its `source` children's); `play` follows `ui.ref`'s rule.
 5. **SVG.** Elements `svg`, `g`, `defs`, `symbol`, `use`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
    `polygon`, `text`, `tspan`, `textPath`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`,
    `title` and `desc`; attributes `class`, `style`, `id`, `role`, `aria-*`, SVG's presentation and geometry
@@ -2420,6 +2434,10 @@ they leave out.
    `Click`, `ContextMenu` and
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
+   hostd takes a `ui.event` as one only when every tree delivered to that connection that holds its handler (its
+   newest and the one before, §6.2) holds it as a press, so a handler id a newer tree turns into a press does not
+   make an event of the tree before one, and when its `value`'s `type`, if it has one, is `click`, `contextmenu` or
+   `submit`.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
    `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
@@ -2655,8 +2673,9 @@ pseudo-classes in 20).
    trees) ≤ 512 KiB and ≤ 10,000 rules after the checks. `ui.styles` over them fails with `EQUOTA`, more than 2 a
    second with `ERATE`; a tree that would go over draws the error card.
 5. **Applying.** hostd pushes the checked set to shim-l3 with `styles {plugin, sheets}` (§7.1, up to 4 MiB; `sheets`
-   each checked stylesheet's text, in the set's order) for a plugin of the latest `l3.mounts`, when it changes (an
-   empty set too, as when the sandbox run ends) and after each `l3.mounts` (a set that is not empty). shim-l3 puts it,
+   each checked stylesheet's text, in the set's order) for a plugin of the latest `l3.mounts` while the `elements`
+   point is healthy (§5.2), when it changes (an empty set too, as when the sandbox run ends), after each `l3.mounts`
+   and when the point becomes healthy (a set that is not empty). shim-l3 puts it,
    as the text of `style` elements of its own, into each
    document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
    and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
@@ -2712,7 +2731,10 @@ decided separately (§7.2).
   `Runtime.bindingCalled` from that context until the next injection.
 - Host → shim: `Runtime.callFunctionOn {objectId, functionDeclaration: "function(m){this.receive(m)}",
   arguments: [{value: "<json>"}]}` carrying a response `{id, ok, v|e}` or a push `{ev, p}`; ≤ 1 MiB, except
-  `surface.tree`, `modal.open` and (Phase D) `styles` pushes ≤ 4 MiB and `media.get` responses ≤ 8 MiB.
+  `surface.tree`, `modal.open` and (Phase D) `styles` pushes and `surface.open` responses ≤ 4 MiB (a delivered tree
+  is ≤ 2 MiB, §6.3, and a stylesheet set's JSON at most 6 bytes for each of its 512 KiB, §6.9) and `media.get`
+  responses ≤ 8 MiB. A `surface.open` whose answer cannot be sent closes the instance it opened, as `surface.close`
+  would, and a push that cannot be sent ends the connection (each of its instances closes).
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
@@ -4181,7 +4203,13 @@ from step 4. Then (2b) hostd serves them: manifest `look`, `format: "elements"` 
 `elements` point is healthy, each tree checked off its async runtime within a per-plugin budget and counted with the
 plugin's trees in its document and its CSS, host media and rich text for the checks, videos muted until a press, drops
 logged, `ui.styles`, `ui.ref` and `layout`, and the `styles` and `ref` pushes (§5.2, §5.3, §6.8, §6.9, §7.1, §7.3);
-the stand-ins and shim-l3 do not use them yet.
+the stand-ins and shim-l3 do not use them yet. Its reviews' fixes: only trees delivered together are counted together,
+and what may move to Steam's main window is counted there too; a press is an activation only when every tree holding
+its handler holds a press, with a press's `type`; `surface.open` answers up to 4 MiB, and an instance whose answer
+cannot be sent closes; `ui.styles` is for the element look and ends with its run, and its push waits for a healthy
+`elements` point, whose loss closes the element-tree instances; a video's sound is decided when its tree comes, by key
+and source; a failed check draws the error card; `layout` boxes only of the tree's nodes, keys of at most 64 bytes;
+`ui.ref` only on a node with `ref: true`.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

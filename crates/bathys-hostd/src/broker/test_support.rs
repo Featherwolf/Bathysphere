@@ -128,6 +128,11 @@ impl Supervisor for FakeSupervisor {
     fn set_route_params(&self, _plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
         self.route_params.lock().unwrap().push((id.to_owned(), params));
     }
+    /// The dialog target shows the node; key `loud` is a video with sound.
+    fn ref_target(&self, _plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
+        let target = *self.target.lock().unwrap();
+        target.map(|c| (c, p.key == "loud")).ok_or_else(|| rpc_err(ErrorCode::Einval, "nothing shown"))
+    }
     fn route_pages(&self, _plugin: &PluginId) -> Vec<(ConnId, String)> {
         self.route_pages.lock().unwrap().clone()
     }

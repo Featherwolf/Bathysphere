@@ -318,9 +318,17 @@ fn typed_invokes() {
         json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"k": [0, 0]}, "layer": null}),
         json!({"surface": "route", "id": "big", "inst": 3, "view": null, "boxes": {}, "layer": null}),
         json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": many, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"k".repeat(65): [0, 0, 0, 0, 0, 0, 0, 0]}, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"": [0, 0, 0, 0, 0, 0, 0, 0]}, "layer": null}),
     ] {
         assert!(Invoke::from_parts("layout", bad.clone()).is_err(), "{bad}");
     }
+    // The largest report, 2,000 boxes of keys of 64 bytes at the longest numbers, fits one line.
+    let key = |i: usize| format!("{i:0>64}");
+    let worst: serde_json::Map<String, Value> = (0..2000).map(|i| (key(i), json!(vec![-1.234_567_890_123_456_7e-300_f64; 8]))).collect();
+    let layout = json!({"surface": "modal", "id": "m:1", "view": {"w": 1, "h": 1}, "boxes": worst, "layer": key(0)});
+    let line = encode_line(&HostToRuntime::invoke(u64::MAX, &ok("layout", layout))).unwrap();
+    assert!(line.len() < MAX_LINE_BYTES, "{}", line.len());
     ok("ui.event", json!({"surface": "modal", "id": "m:2", "handler": "h:1", "value": true}));
     ok("ui.event", json!({"surface": "panel", "id": "main", "inst": 1, "handler": "h:1"}));
     assert!(Invoke::from_parts("ui.event", json!({"surface": "panel", "id": "main", "handler": "h:1"})).is_err());

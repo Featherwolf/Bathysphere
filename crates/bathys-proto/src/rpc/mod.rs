@@ -1116,11 +1116,15 @@ pub struct LayoutParams {
 pub const MAX_LAYOUT_BOXES: usize = 2000;
 
 impl LayoutParams {
-    /// The rules serde does not check: `inst` exactly when not a modal, at most [`MAX_LAYOUT_BOXES`] boxes.
+    /// The rules serde does not check: `inst` exactly when not a modal, at most [`MAX_LAYOUT_BOXES`] boxes, each `key`
+    /// a node `key` (1 to 64 bytes); so a report, merged ones too, stays well inside a line.
     pub fn check(&self) -> Result<(), String> {
         check_inst(self.surface, self.inst)?;
         if self.boxes.len() > MAX_LAYOUT_BOXES {
             return Err(format!("at most {MAX_LAYOUT_BOXES} boxes"));
+        }
+        if self.boxes.keys().any(|k| !(1..=crate::ui::elements::MAX_KEY_BYTES).contains(&k.len())) {
+            return Err("a box's key is 1 to 64 bytes".into());
         }
         Ok(())
     }
