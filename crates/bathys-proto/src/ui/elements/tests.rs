@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::ui::data_ref;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const ID: &str = "io.example.notes";
 
@@ -1016,18 +1016,20 @@ fn pattern_fills_count_once_per_node_that_paints_them() {
     assert_eq!(fails(tree(1900, 6000, json!({"fill": "url(#p)"}))), (String::new(), "invalid-tree"));
     assert_eq!(fails(tree(60, 160, json!({"style": {"stroke": "url(#p)"}}))), (String::new(), "invalid-tree"));
     let r = check(tree(20, 160, json!({"fill": "url(#p)"}))).unwrap();
-    assert_eq!(r.uses[&format!("{}p", p())], 161);
+    assert_eq!((r.uses[&format!("{}p", p())], r.paints[&format!("{}p", p())]), (1, 161));
+    assert_eq!(r.patterns, BTreeSet::from([format!("{}p", p())]));
     // A gradient paints once: SDH-CssLoader's inline gradient fill.
     let r = check(tree(1, 9000, json!({"style": {"fill": "url(#lg)"}}))).unwrap();
     assert_eq!(r.uses[&format!("{}lg", p())], 1);
     // Pattern and mask contents inherit from where they are, and are painted wherever they are
-    // used: an element that holds one names no pattern, and in a pattern nothing clips or masks.
+    // used: an element that holds one names nothing with `fill` or `stroke` (a gradient here may be
+    // a pattern in another tree), and in a pattern nothing clips or masks.
     let t = out(json!([{"key": "s", "tag": "svg", "props": {"fill": "url(#q)", "stroke": "url(#lg)"}, "children": [
         {"key": "q", "tag": "pattern", "props": {"id": "q", "clip-path": "url(#q)", "style": {"mask": "inherit"}}, "children": shapes("c", "circle", 2)},
         {"key": "lg", "tag": "linearGradient", "props": {"id": "lg"}},
         {"key": "m", "tag": "g", "props": {"style": {"fill": "url(#q)"}}, "children": [{"key": "mk", "tag": "mask", "props": {"id": "mk"}}]},
     ]}]));
-    assert_eq!(t[0]["props"], json!({"stroke": format!("url(\"#{}lg\")", p())}));
+    assert_eq!(t[0]["props"], json!({}));
     assert_eq!(t[0]["children"][0]["props"], json!({"id": format!("{}q", p()), "style": {}}));
     assert_eq!(t[0]["children"][2]["props"], json!({"style": {}}));
     // `url(#id)` names an element only as a `fill`, `stroke`, clip or mask, not in a function.
@@ -1058,4 +1060,33 @@ fn text_counts_by_its_length() {
     )
     .unwrap();
     assert!(r.css_bytes > 200_000);
+}
+
+/// Fifth pass, finding 1 (a): no `pathLength`, which sets a dashed stroke's dash count apart from
+/// its size. The probe: 50 paths of a million dashes each (33 s a paint).
+#[test]
+fn path_length_is_dropped() {
+    let t = out(json!([{"key": "s", "tag": "svg", "children": [{"key": "p", "tag": "path", "props": {
+        "d": "M0 0C400 0 800 800 1280 0", "pathLength": "1", "stroke-dasharray": "3 3", "style": {"pathLength": "1"}}}]}]));
+    assert_eq!(t[0]["children"][0]["props"], json!({"d": "M0 0C400 0 800 800 1280 0", "stroke-dasharray": "3 3", "style": {}}));
+}
+
+/// Fifth pass, finding 2: hostd charges a tree's `fill` and `stroke` painters against a `pattern`
+/// with the same id in another tree, so the check reports them, and which ids are patterns.
+#[test]
+fn fills_report_their_painters_for_patterns_in_other_trees() {
+    let p = p();
+    let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
+    let a = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "x", "tag": "pattern", "props": {"id": "x"}, "children": shapes("c", "circle", 1900)}]}]))
+    .unwrap();
+    let b = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "lg", "tag": "linearGradient", "props": {"id": "x"}},
+        {"key": "g", "tag": "g", "props": {"fill": "url(#x)"}, "children": shapes("t", "rect", 6000)}]}]))
+    .unwrap();
+    let x = format!("{p}x");
+    assert_eq!((a.patterns.contains(&x), a.shown[&x]), (true, 1901));
+    assert_eq!((b.patterns.contains(&x), b.uses[&x], b.paints[&x], b.shown[&x]), (false, 1, 6001, 1));
+    // hostd's rule (rule 3): (uses + paints, as `x` is a pattern in a tree) × the largest `shown`.
+    assert!((b.uses[&x] + b.paints[&x]) * a.shown[&x].max(b.shown[&x]) > MAX_ELEMENT_NODES);
 }

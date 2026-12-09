@@ -2309,8 +2309,8 @@ they leave out.
    it, over its attribute or inline style) and anything else once (a gradient does not multiply painting); `clip-path`
    and `mask*`, which are not inherited, paint once for their element and once for each descendant that says `inherit`
    (or `var()`, or `all` so) to them, through `use`s too. A `pattern` or `mask`'s contents inherit from where it is and
-   are painted wherever it is used, which that count does not see, so an element that holds one names no `pattern`
-   with `fill` or `stroke`. Markers are dropped (rule 5), as are filters (`filter: url(#id)` could name no filter
+   are painted wherever it is used, which that count does not see, so an element that holds one names nothing with
+   `fill` or `stroke` (what it names may be a `pattern` in another of the plugin's trees). Markers are dropped (rule 5), as are filters (`filter: url(#id)` could name no filter
    element) and `url(#id)` anywhere else (rule 7). At most 100 nodes have `ref`; depth ≤ 56 (the root's children are depth 1), which with props nested at most 8 levels keeps
    a tree line within §5.2's 128; strings ≤ 4 KiB, except data URLs that follow `image.src` (≤ 256 KiB, in an
    attribute or a style value), `html` and a `style` element's text (≤ 256 KiB each); ≤ 960 KiB serialised; at
@@ -2322,9 +2322,11 @@ they leave out.
    handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
    drawable when one part of it is refused; the checks report the first of each kind with where it was (control and non-ASCII characters written `\u{…}`, cut to 80 bytes), and hostd
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
-   plugin's trees shown in one document share their ids, and a reference names the first element with its id there: so
-   hostd counts each reference against the largest element with its id among those trees (the checks report the times each tree's
-   references show each id and the nodes each of its ids' elements shows).
+   plugin's trees shown in one document share their ids, and a reference names the first element with its id there. So
+   the checks report, per id, the times the tree's references show it if it is no `pattern` (`uses`), the nodes that
+   paint with its `fill` and `stroke` references to it (`paints`), what its largest element shows (`shown`) and whether
+   that element is a `pattern`; and hostd adds to those trees' own counts, for each id, the trees' `uses`, plus their
+   `paints` if the element with that id is a `pattern` in any of them, times the largest `shown` among them.
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
@@ -2363,14 +2365,14 @@ they leave out.
    `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `text-anchor`, `text-decoration`,
    `text-overflow`, `text-rendering`, `transform`, `transform-origin`, `unicode-bidi`, `vector-effect`, `visibility`,
    `white-space`, `word-spacing`, `writing-mode`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `x1`,
-   `y1`, `x2`, `y2`, `fx`, `fy`, `fr`, `d`, `points`, `pathLength`, `dx`, `dy`, `rotate`, `textLength`,
+   `y1`, `x2`, `y2`, `fx`, `fy`, `fr`, `d`, `points`, `dx`, `dy`, `rotate`, `textLength`,
    `lengthAdjust`, `startOffset`, `method`, `spacing`, `side`, `offset`, `gradientUnits`, `gradientTransform`,
    `spreadMethod`, `patternUnits`, `patternContentUnits`, `patternTransform`, `clipPathUnits`, `maskUnits`,
    `maskContentUnits`, `refX` and `refY`), `viewBox`, `preserveAspectRatio`, and `href` only as `#id` of the same tree (of an
    element the checks keep, as for `url(#id)`). Every attribute value passes rule 7's value check, its `url()` rule
    included. So there is no `foreignObject`, `script`, `image`, `a`, animation element, external `use`, filter
    primitive or `marker` (markers inside markers multiply what one path draws: no `marker-*` attribute or property
-   either). Clips and masks inside clips, masks and patterns multiply it too, however they are spelt, so a `clipPath`,
+   either), and no `pathLength`, which sets a dashed stroke's dash count apart from its size (rule 15). Clips and masks inside clips, masks and patterns multiply it too, however they are spelt, so a `clipPath`,
    `mask` or `pattern` and everything in it take no `clip-path` or `mask` attribute and no `clip-path`, `mask` or `all` property (their
    `-webkit-` forms included; `mask-type` stays).
 6. **Events.** A handler prop is `on` and one of `Click`, `DoubleClick`, `ContextMenu`, `Change`, `Input`, `Submit`,
@@ -2503,6 +2505,7 @@ they leave out.
       and which B closes.
     - Its CSS styles and matches only elements inside its mounts (§6.9), and it never sees Steam's class names, ids
       or elements.
+    - What it draws in a mount stays within rule 15's paint budget, and a mount that holds up a frame is hidden.
     - Only the user's presses count as its user activations, never its own loads, animations or videos.
     - Consent is unchanged: drawing this way needs no permission the plugin does not already hold, whether it is a
       Decky fork or an SDK plugin.
@@ -2516,6 +2519,37 @@ they leave out.
     - a plugin's own MediaSource player (EnhancedGV's DASH trailers) has no element-tree form: such a `video` shows
       its poster;
     - `addGlobalComponent`, `createPortal`, canvas drawing, audio and iframes (above).
+
+15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
+    cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
+    they are drawn, from the browser's own computed styles. Before a mount is shown, and after each update to it, it
+    reads for the mount's elements the computed `filter`, `backdrop-filter`, `mix-blend-mode`, `transform`,
+    `perspective`, `mask-image`, `box-shadow` and `text-shadow`, and the dash count of each dashed stroke
+    (`getTotalLength()` over the period of its `stroke-dasharray`). It also counts each element that a rule of the
+    plugin's CSS gives such an effect in another state: the rule's selector matched with its dynamic pseudo-classes
+    (`:hover`, `:focus`, `:focus-within`, `:active`, `:checked` and the like) removed, and rules that animate or
+    transition the effect. Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
+    - 4 elements with a `backdrop-filter` or a `mix-blend-mode` other than `normal` (1 at a time: a modal backdrop or a
+      badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
+    - 64 elements with a `filter` that blurs (`blur()`, `drop-shadow()`) (one per list item: SDH-PlayTime's game
+      cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each library tile's badge);
+    - 64 elements with a 3D transform (`perspective`, `translateZ()`, `rotateX()` and the like) or a `mask-image`,
+      each drawn on a layer of its own (a few elements each, in 5 and 2 plugins);
+    - 256 elements with any other `filter` (Deck-Shelves' `brightness()` on each card, up to 20 a shelf);
+    - a blur radius of 64px in any `blur()` or `drop-shadow()` and in a `box-shadow` or `text-shadow` (50px:
+      SDH-PlayTime's `card.css`, Junk-Store and MangoPeel's backdrop; shadows to 32px), and 8 shadows in one
+      `box-shadow` or `text-shadow` (2);
+    - 1,000 dashes in a stroke and 10,000 in the mount (about 40: a `3 3` reference line across a chart in Docky,
+      decky-speed-test and steamstatus-decky; decky-translator's progress ring has 1).
+
+    Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
+    `!important` on those elements) and reports each kind as a drop, which hostd logs as it logs the checks' (rule
+    3). As a backstop, a frame longer than 100 ms after a mount is shown or updated hides that mount behind its error
+    card, and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
+    `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
+    measurements of the fifth adversarial pass (a thousand mount-sized `backdrop-filter`s took 125 s, `blur(20px)` on
+    2,000 elements 18 s, fifty strokes of a million dashes 33 s; `box-shadow` measured cheap), so step 5 measures
+    them again on the device.
 
 ### 6.9 Plugin CSS (Phase D)
 
@@ -2569,7 +2603,8 @@ pseudo-classes in 20).
    changes and after each `l3.mounts`. shim-l3 puts it, as the text of `style` elements of its own, into each
    document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
    and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
-   (`media.get`) before the stylesheet applies.
+   (`media.get`) before the stylesheet applies. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
+   elements, in every state.
 
 ## 7. L2 contract (the shim's only view of Steam)
 
@@ -4062,8 +4097,9 @@ RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-prot
 reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
 length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
-stylesheets or custom properties, no function in `cursor`, drop reports escaped); hostd
-does not serve them yet.
+stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, `fill` and `stroke`
+painters reported per id for a `pattern` in another tree), and rule 15's paint budget, which shim-l3 applies at draw time
+from step 4; hostd does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
