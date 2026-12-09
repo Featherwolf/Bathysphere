@@ -274,7 +274,7 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
         }
         methods::UiStyles::NAME => {
             let q = b::parse_params::<methods::UiStyles>(&p)?;
-            sup.set_styles(plugin, q.sheets).await?;
+            sup.set_styles(plugin, call.run, q.sheets).await?;
             b::result_value::<methods::UiStyles>(&b::Empty {})
         }
         methods::UiRef::NAME => {
@@ -733,6 +733,47 @@ mod tests {
         tokio::time::advance(Duration::from_millis(2100)).await;
         assert_eq!(nav(menus).await.unwrap_err().code, ErrorCode::Eperm);
         assert_eq!(shim.pushes().len(), 3);
+    }
+
+    /// §5.3 `ui.ref`: `showPopover` and `requestFullscreen` spend a user activation of the last 2 s; `scrollIntoView`
+    /// and `play` of a video with sound need one and keep it, `play` of a muted one needs none; `focus` without one
+    /// reaches shim-l3 marked `noActivation`.
+    #[tokio::test(start_paused = true)]
+    async fn refs_need_the_activation_their_action_needs() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        let r = |key: &str, op: &str| {
+            call(&env, &c, "ui.ref", json!({"surface": "route", "id": "page", "inst": 1, "key": key, "op": op}))
+        };
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let refused = |e: RpcResult<Value>| e.unwrap_err().code == ErrorCode::Eperm;
+        assert!(refused(r("card", "scrollIntoView").await) && refused(r("loud", "play").await));
+        assert!(refused(r("card", "showPopover").await) && refused(r("card", "requestFullscreen").await));
+        r("quiet", "play").await.unwrap();
+        r("card", "focus").await.unwrap();
+        press();
+        r("card", "scrollIntoView").await.unwrap();
+        r("loud", "play").await.unwrap();
+        r("card", "focus").await.unwrap();
+        r("card", "requestFullscreen").await.unwrap();
+        assert!(refused(r("card", "showPopover").await), "spent");
+        assert!(refused(r("card", "scrollIntoView").await));
+        press();
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        assert!(refused(r("loud", "play").await), "2 s old");
+        let ops: Vec<(Value, Value)> =
+            shim.pushes().into_iter().map(|(_, p)| (p["op"].clone(), p["noActivation"].clone())).collect();
+        let want = [
+            ("play", Value::Null),
+            ("focus", json!(true)),
+            ("scrollIntoView", Value::Null),
+            ("play", Value::Null),
+            ("focus", Value::Null),
+            ("requestFullscreen", Value::Null),
+        ];
+        assert_eq!(ops, want.map(|(o, n)| (json!(o), n)));
     }
 
     #[tokio::test(start_paused = true)]

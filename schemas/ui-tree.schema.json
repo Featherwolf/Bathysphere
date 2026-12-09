@@ -3,8 +3,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/schemas/ui-tree.schema.json",
   "title": "Bathysphere UI tree (host API 1.2)",
-  "description": "A plugin UI tree, SPEC.md \u00a76. The root of a surface or modal tree is a `panel`.",
+  "description": "A plugin UI tree, SPEC.md \u00a76. The root of a surface or modal tree is a `panel`; an element tree's (\u00a76.8) is `elements`.",
   "x-rust-only": [
+    "an element tree's nodes, limits and drops are bathys-proto's (`ui::elements`, \u00a76.8)",
     "at most 2000 nodes, depth 32, 500 handlers; strings at most 4096 bytes; tree at most 524288 bytes (more with richText)",
     "handler ids, keys and tab ids unique; select, tabs and chips values one of their options; slider and progress ranges",
     "no control characters; image and video sources per \u00a76.4 (hosts need the plugin's media context)",
@@ -2017,16 +2018,36 @@
       ]
     }
   },
-  "allOf": [
+  "anyOf": [
     {
-      "$ref": "#/$defs/node"
+      "allOf": [
+        {
+          "$ref": "#/$defs/node"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "panel"
+            }
+          }
+        }
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "type": {
-          "const": "panel"
+          "const": "elements"
+        },
+        "children": {
+          "type": "array"
         }
-      }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "children"
+      ]
     }
   ]
 }

@@ -54,6 +54,20 @@ fn compare_fixtures(kind: &str, schema_file: &str, rust_ok: impl Fn(&Value, &str
     }
 }
 
+/// Element trees (§6.8) travel where §6 trees do: the tree schema and the runtime's `tree` line take their root,
+/// whose checks are bathys-proto's (`ui::elements`).
+#[test]
+fn element_trees_pass_the_tree_schemas() {
+    let reg = registry();
+    let tree = json!({"type": "elements", "children": [{"key": "p", "tag": "p", "children": [{"key": "t", "text": "hi"}]}]});
+    let v = validator(&reg, "ui-tree.schema.json");
+    assert!(v.is_valid(&tree), "{}", schema_errors(&v, &tree));
+    assert!(!v.is_valid(&json!({"type": "elements"})) && !v.is_valid(&json!({"type": "elements", "children": [], "x": 1})));
+    let line = json!({"t": "tree", "surface": "quickAccessTab", "id": "tab", "inst": 3, "tree": tree});
+    let v = validator(&reg, "runtime-protocol.schema.json");
+    assert!(v.is_valid(&line), "{}", schema_errors(&v, &line));
+}
+
 #[test]
 fn manifest_fixtures_same_verdict() {
     compare_fixtures("manifests", "manifest.schema.json", |_, text| Manifest::parse(text).is_ok());

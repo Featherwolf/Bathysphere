@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use super::*;
+use crate::broker::UserActivation;
 use crate::clients::ClientSink;
-use crate::supervisor::surfaces::{Class, ConnMeta, Instance, Pending};
+use crate::supervisor::surfaces::{Class, ConnMeta, Instance, Pending, Shown};
 use crate::supervisor::SupervisorConfig;
-use crate::types::{Endpoint, FocusCtx, RenderCtx};
+use crate::types::{Endpoint, FocusCtx, RenderCtx, Surface};
+use bathys_proto::api::Push;
 use bathys_proto::rpc::broker::RefOp;
+use bathys_proto::rpc::View;
+use bathys_proto::ui::data_ref;
 use bathys_proto::ui::elements::id_prefix;
 use serde_json::json;
 
@@ -13,6 +17,16 @@ const M: &str = r#"{"manifestVersion":1,"id":"io.example.elements.t","name":"Ele
     "contributes":{"quickAccessTabs":[{"id":"tab","title":"Tab"}],"gamePageSections":[{"id":"s","title":"S"}],
     "routes":[{"id":"page","title":"Page","path":"/page"}]}}"#;
 const DATA: &str = "data:image/png;base64,iVBORw0KGgo=";
+const WEBM: &str = "https://video.akamai.steamstatic.com/a.webm";
+
+/// Faults [`check`] meets in tests: a tree whose first node's key is `panic` panics it; `slow`, holds it 300 ms more.
+pub(super) fn fault(tree: &Value) {
+    match tree["children"][0]["key"].as_str() {
+        Some("panic") => panic!("a fault in the check"),
+        Some("slow") => std::thread::sleep(std::time::Duration::from_millis(300)),
+        _ => {}
+    }
+}
 
 fn plugin() -> Arc<PluginCtx> {
     crate::testing::plugin_ctx(M, &[])
@@ -22,15 +36,32 @@ fn tree(children: Value) -> Value {
     json!({"type": "elements", "children": children})
 }
 
+/// Check `t` in `doc` with the plugin's `others` there, `css` used, the videos `allowed` to sound.
+fn run_in(
+    t: &Value,
+    doc: Doc,
+    others: &[(Doc, Arc<Elements>)],
+    css: CssUse,
+    allowed: &[(&str, &str)],
+    activated: bool,
+) -> (Delivered, Option<Arc<Elements>>) {
+    let allowed = allowed.iter().map(|(k, s)| (k.to_string(), s.to_string())).collect();
+    let cx = Context { doc, others: others.to_vec(), css, allowed, activated };
+    let d = check(&plugin(), &MediaGroups::builtin(), t, &cx);
+    let e = d.elements.as_ref().map(|(_, e)| e.clone());
+    (d, e)
+}
+
+/// [`run_in`] Steam's main window.
 fn run(
     t: &Value,
     others: &[Arc<Elements>],
     css: CssUse,
-    allowed: &[&str],
+    allowed: &[(&str, &str)],
     activated: bool,
 ) -> (Delivered, Option<Arc<Elements>>) {
-    let allowed = allowed.iter().map(|s| s.to_string()).collect();
-    check(&plugin(), &MediaGroups::builtin(), t, others, css, &allowed, activated)
+    let others: Vec<(Doc, Arc<Elements>)> = others.iter().map(|e| (Doc::Main, e.clone())).collect();
+    run_in(t, Doc::Main, &others, css, allowed, activated)
 }
 
 /// An `svg` whose `g#from` uses `#to`, beside an empty `g#to`.
@@ -48,7 +79,7 @@ fn a_tree_is_delivered_with_host_media_rich_text_and_its_handlers() {
         {"key": "far", "tag": "img", "props": {"src": "https://img.example.com/a.png"}},
         {"key": "a", "tag": "a", "props": {"href": "https://example.com/news", "onClick": "h:1"}},
         {"key": "doc", "tag": "div", "html": "<p><a href=\"https://example.com/doc\">d</a></p>"},
-        {"key": "v", "tag": "video", "props": {"src": "https://video.akamai.steamstatic.com/a.webm", "onLoadedData": "h:2"}},
+        {"key": "v", "tag": "video", "props": {"src": WEBM, "onLoadedData": "h:2"}},
         {"key": "x", "tag": "div", "props": {"srcset": "x"}},
     ]));
     let (d, e) = run(&t, &[], (0, 0), &[], false);
@@ -69,14 +100,16 @@ fn a_tree_is_delivered_with_host_media_rich_text_and_its_handlers() {
     assert_eq!(e.dropped.0[0].0, "attribute");
     assert_eq!(d.tree_for(true), &e.tree, "the delivered tree is the checked one, for every renderer");
 
-    // A video sounds after a user activation, and stays so while the plugin leaves `muted` out.
+    // A video sounds after a user activation, and stays so while the plugin leaves `muted` out of its key and source.
     let (d, _) = run(&t, &[], (0, 0), &[], true);
     assert!(d.tree["children"][5]["props"].get("muted").is_none());
-    let (d, _) = run(&t, &[], (0, 0), &["v"], false);
+    let (d, _) = run(&t, &[], (0, 0), &[("v", WEBM)], false);
     assert!(d.tree["children"][5]["props"].get("muted").is_none());
-    assert_eq!(unmuted(&d.tree), ["v".to_owned()].into_iter().collect());
+    assert_eq!(unmuted(&d.tree), [("v".to_owned(), WEBM.to_owned())].into_iter().collect());
+    let (d, _) = run(&t, &[], (0, 0), &[("v", "https://video.akamai.steamstatic.com/b.webm")], false);
+    assert_eq!(d.tree["children"][5]["props"]["muted"], true, "another source under the same key");
     let quiet = tree(json!([{"key": "v", "tag": "video", "props": {"muted": true}}, {"key": "w", "tag": "video"}]));
-    let (d, _) = run(&quiet, &[], (0, 0), &["v"], false);
+    let (d, _) = run(&quiet, &[], (0, 0), &[("v", "")], false);
     assert_eq!(
         (&d.tree["children"][0]["props"], &d.tree["children"][1]["props"]),
         (&json!({"muted": true}), &json!({"muted": true}))
@@ -104,6 +137,54 @@ fn trees_are_counted_with_their_document_and_the_plugins_css() {
     let (d, _) = run(&styled, &[], (MAX_PLUGIN_CSS_BYTES - 10, 0), &[], false);
     assert!(refused(&d).contains("CSS"), "{}", refused(&d));
     assert!(run(&styled, &[], (0, MAX_PLUGIN_CSS_RULES), &[], false).1.is_none());
+}
+
+/// §6.8 rule 3: what the Quick Access menu holds that Steam may draw in its main window (a slot) is counted in both
+/// documents, and what is counted in both counts against either.
+#[test]
+fn what_may_move_is_counted_in_both_documents() {
+    let a = run(&icon("x", "y"), &[], (0, 0), &[], false).1.unwrap();
+    let refused = |t: &Value, doc: Doc, others: &[(Doc, Arc<Elements>)]| {
+        run_in(t, doc, others, (0, 0), &[], false).0.error.is_some_and(|e| e.to_string().contains("cycle"))
+    };
+    let main = [(Doc::Main, a.clone())];
+    assert!(!refused(&icon("y", "x"), Doc::QuickAccess, &main), "the Quick Access menu's document is another");
+    let mut slotted = icon("y", "x");
+    slotted["children"].as_array_mut().unwrap().push(json!({"key": "c", "tag": "Field", "props": {"label": "L"},
+        "children": [{"key": "sl", "slot": "description", "children": [{"key": "b", "tag": "b"}]}]}));
+    assert!(refused(&slotted, Doc::QuickAccess, &main));
+    let (d, _) = run_in(&slotted, Doc::QuickAccess, &[], (0, 0), &[], false);
+    assert_eq!(d.elements.unwrap().0, Doc::Both);
+    assert!(refused(&icon("y", "x"), Doc::QuickAccess, &[(Doc::Both, a.clone())]));
+    assert!(refused(&icon("y", "x"), Doc::Both, &[(Doc::QuickAccess, a)]));
+}
+
+/// What hostd sends shim-l3 fits its message limits (§7.1): the largest delivered tree in a `surface.open` answer, and
+/// the plugin's largest stylesheet set in a `styles` push, whose JSON may write a byte in up to 6 (`\u0001`).
+#[test]
+fn the_largest_answers_and_pushes_fit_their_messages() {
+    use bathys_proto::shim::{host_message_limit, op_names, push_names, StylesPush};
+    // Each id an `aria-*` attribute names takes the plugin's prefix: 4 KB in, 42 KB delivered.
+    let ids = vec!["a"; 2000].join(" ");
+    let kids: Vec<Value> =
+        (0..40).map(|i| json!({"key": format!("d{i}"), "tag": "div", "props": {"aria-labelledby": ids}})).collect();
+    let (d, e) = run(&tree(Value::Array(kids)), &[], (0, 0), &[], false);
+    assert!(e.is_some(), "{:?}", d.error);
+    let answer = serde_json::to_string(&json!({"id": 1, "ok": true, "v": {"inst": 1, "tree": d.tree}})).unwrap();
+    assert!(
+        answer.len() > 1024 * 1024 && answer.len() <= host_message_limit(op_names::SURFACE_OPEN),
+        "{}",
+        answer.len()
+    );
+    assert!(MAX_DELIVERED_TREE_BYTES + 1024 <= host_message_limit(op_names::SURFACE_OPEN));
+    // `"` in a CSS string is written `\"`, which JSON writes in twice as many bytes: a push of about 1 MiB.
+    let body = "\\\"".repeat(131_030);
+    let sheets: Vec<String> = (0..2).map(|i| format!(".a{i}{{content:\"{body}\"}}")).collect();
+    let (set, _) = check_sheets(&plugin(), &MediaGroups::builtin(), &sheets, &[], (0, 0)).unwrap();
+    let push = StylesPush { plugin: plugin().id.clone(), sheets: set.iter().map(|s| s.text.clone()).collect() };
+    let json = serde_json::to_string(&Push::new(push_names::STYLES, &push)).unwrap();
+    assert!(json.len() > 1000 * 1024 && json.len() <= host_message_limit(push_names::STYLES), "{}", json.len());
+    assert!(MAX_PLUGIN_CSS_BYTES * 6 + 64 * 16 + 1024 <= host_message_limit(push_names::STYLES));
 }
 
 #[test]
@@ -193,8 +274,10 @@ impl Setup {
         self.core.lock().slot(&self.pctx.id).instances.insert(inst, i);
     }
 
+    /// A tree the plugin pushes, as `on_tree` takes it.
     fn push(&self, inst: u64, t: Value) -> u64 {
-        let pending = Arc::new(Pending::plugin(self.core.next_tree_seq(), t, self.pctx.clone(), "en".into()));
+        let pending = Pending::plugin(self.core.next_tree_seq(), t, self.pctx.clone(), "en".into());
+        let pending = Arc::new(pending.activated(self.core.fresh(&self.pctx)));
         let seq = pending.seq;
         let mut st = self.core.lock();
         self.core.publish(st.slot(&self.pctx.id), &self.pctx.id, Target::Inst(inst), pending, &mut Vec::new());
@@ -280,21 +363,22 @@ async fn stylesheets_and_refs() {
     let s = setup();
     s.open(1, SurfaceKind::Route);
     let css = |t: &str| vec![t.to_owned()];
-    s.core.set_styles(&s.pctx, css("p { color: red }")).await.unwrap();
+    s.core.set_styles(&s.pctx, RunId(1), css("p { color: red }")).await.unwrap();
     let sheets = s.core.styles(&s.pctx.id);
     assert!(sheets[0].starts_with("@scope") && sheets[0].contains("color"), "{sheets:?}");
     let rules = |n: usize| ".b{color:blue}".repeat(n);
-    let e = s.core.set_styles(&s.pctx, vec![rules(5000), rules(5000), rules(1)]).await.unwrap_err();
+    let e = s.core.set_styles(&s.pctx, RunId(1), vec![rules(5000), rules(5000), rules(1)]).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Equota, "10,001 rules");
     assert_eq!(s.core.styles(&s.pctx.id), sheets, "a refused set changes nothing");
     // A tree's style elements count with the set: over 10,000 rules, the tree draws its error card.
-    s.core.set_styles(&s.pctx, vec![rules(5000), rules(5000)]).await.unwrap();
+    s.core.set_styles(&s.pctx, RunId(1), vec![rules(5000), rules(5000)]).await.unwrap();
     s.push(1, tree(json!([{"key": "st", "tag": "style", "children": [{"key": "c", "text": "p{color:red}"}]}])));
     assert_eq!(s.delivered(1, 1).await[0]["type"], "panel");
-    // `ui.ref` names a node of the newest delivered tree.
+    // `ui.ref` names a node a ref holds in the newest delivered tree.
     s.push(
         1,
-        tree(json!([{"key": "v", "tag": "video"}, {"key": "p", "tag": "p", "children": [{"key": "t", "text": "x"}]}])),
+        tree(json!([{"key": "v", "tag": "video", "ref": true}, {"key": "p", "tag": "p", "ref": true,
+            "children": [{"key": "t", "text": "x"}]}, {"key": "q", "tag": "p"}])),
     );
     s.delivered(1, 2).await;
     let at = |key: &str| RefParams {
@@ -307,13 +391,156 @@ async fn stylesheets_and_refs() {
     };
     assert_eq!(s.core.ref_target(&s.pctx.id, &at("v")).unwrap(), (s.conn, false), "delivered muted");
     assert_eq!(s.core.ref_target(&s.pctx.id, &at("p")).unwrap(), (s.conn, false));
-    for missing in ["t", "nope"] {
+    for missing in ["t", "q", "nope"] {
         assert_eq!(s.core.ref_target(&s.pctx.id, &at(missing)).unwrap_err().code, ErrorCode::Einval, "{missing}");
     }
     let other = RefParams { inst: Some(2), ..at("v") };
     assert_eq!(s.core.ref_target(&s.pctx.id, &other).unwrap_err().code, ErrorCode::Einval);
     // The run ends: its stylesheets and logged drops go with it.
-    s.core.styles_ended(&s.pctx.id);
+    s.core.styles_ended(&s.pctx.id, RunId(1));
     assert!(s.core.styles(&s.pctx.id).is_empty());
     let _ = &s.ctx;
+}
+
+/// §5.3: `ui.styles` is for the element look, and a call whose sandbox run ended while it waited is refused and sets
+/// nothing, as is a later one from that run. The CSS images of a set are served while it is set, with no tree (§6.4).
+#[tokio::test(start_paused = true)]
+async fn stylesheets_are_for_the_element_look_and_end_with_their_run() {
+    let s = setup();
+    let plain = r#"{"manifestVersion":1,"id":"io.example.plain","name":"Plain","version":"1.0.0","description":"d",
+        "api":"^1.1","contributes":{"quickAccessTabs":[{"id":"tab","title":"Tab"}]}}"#;
+    let p = crate::testing::plugin_ctx(plain, &[]);
+    let sheet = format!(".a {{ background: url(\"{DATA}\") }}");
+    let e = s.core.set_styles(&p, RunId(1), vec![sheet.clone()]).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Eperm);
+    assert!(s.core.styles(&p.id).is_empty());
+
+    let checks = s.core.lock().slot(&s.pctx.id).checks.clone();
+    checks.lock().await.owed = Duration::from_secs(3);
+    let (core, pctx, waiting) = (s.core.clone(), s.pctx.clone(), sheet.clone());
+    let t = tokio::spawn(async move { core.set_styles(&pctx, RunId(1), vec![waiting]).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.core.styles_ended(&s.pctx.id, RunId(1));
+    assert_eq!(t.await.unwrap().unwrap_err().code, ErrorCode::Eperm);
+    let r = data_ref(DATA);
+    assert!(s.core.styles(&s.pctx.id).is_empty() && !s.core.delivered_media(&s.pctx.id, &r));
+    let e = s.core.set_styles(&s.pctx, RunId(1), vec![sheet.clone()]).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Eperm);
+
+    s.core.set_styles(&s.pctx, RunId(2), vec![sheet]).await.unwrap();
+    assert!(s.core.delivered_media(&s.pctx.id, &r));
+    assert_eq!(s.core.delivered_data_url(&s.pctx.id, r.trim_start_matches("data-sha256:")).as_deref(), Some(DATA));
+    s.core.styles_ended(&s.pctx.id, RunId(2));
+    assert!(!s.core.delivered_media(&s.pctx.id, &r));
+}
+
+/// §6.8 rule 3: a tree is counted with the trees its document shows, never with one checked but not shown. Instance
+/// 1 shows X; a slow tree for it is checked, then replaced by X again while Y for instance 2 waits its turn. Y is
+/// counted with X, and refused where X and Y together are (a cycle, or a `use` multiplying a large group).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_trees_shown_together_are_counted_together() {
+    let uses: Vec<Value> =
+        (0..2000).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": "#a"}})).collect();
+    let x = tree(json!([{"key": "s", "tag": "svg", "children": [{"key": "g", "tag": "g", "props": {"id": "a"}},
+        {"key": "us", "tag": "g", "children": uses}]}]));
+    let rects: Vec<Value> =
+        (0..9000).map(|i| json!({"key": format!("r{i}"), "tag": "rect", "props": {"width": "1"}})).collect();
+    let y = tree(json!([{"key": "s", "tag": "svg", "children": [{"key": "g", "tag": "g", "props": {"id": "a"},
+        "children": rects}]}]));
+    for (x, y) in [(icon("x", "y"), icon("y", "x")), (x, y)] {
+        let (ex, ey) = (run(&x, &[], (0, 0), &[], false).1.unwrap(), run(&y, &[], (0, 0), &[], false).1.unwrap());
+        assert!(count_document(&[&ex, &ey]).is_err());
+        let s = setup();
+        s.open(1, SurfaceKind::GamePageSection);
+        s.open(2, SurfaceKind::Route);
+        s.push(1, x.clone());
+        assert_eq!(s.delivered(1, 1).await[0]["type"], "elements");
+        s.push(1, tree(json!([{"key": "slow", "tag": "p"}])));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        s.push(2, y);
+        s.push(1, x);
+        let two = s.delivered(2, 1).await;
+        assert_eq!(two[0]["type"], "panel", "Y is refused: {}", two[0]);
+        assert_eq!(s.delivered(1, 2).await[1]["type"], "elements", "X again");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(s.rec.trees(1).len(), 2, "the slow tree is never delivered");
+        let st = s.core.lock();
+        assert!(st.slots[&s.pctx.id].instances[&2].shown.checked.is_none());
+    }
+}
+
+/// A check that fails draws the error card, which the plugin's log explains; the instance does not wait for it.
+#[tokio::test]
+async fn a_failed_check_draws_the_error_card() {
+    let s = setup();
+    s.open(1, SurfaceKind::Route);
+    s.push(1, tree(json!([{"key": "panic", "tag": "p"}])));
+    let got = s.delivered(1, 1).await;
+    assert_eq!(got[0]["type"], "panel");
+    assert!(got[0].to_string().contains("the check failed"), "{}", got[0]);
+    assert!(s.log().iter().any(|l| l.contains("the check failed")), "{:?}", s.log());
+}
+
+/// §6.8 rule 4: whether a video may sound is decided when its tree comes, not when its turn to be checked does; then
+/// it keeps its sound while its key and source stay.
+#[tokio::test(start_paused = true)]
+async fn a_video_sounds_after_an_activation_fresh_when_its_tree_came() {
+    let s = setup();
+    s.open(1, SurfaceKind::Route);
+    let video = |src: &str| tree(json!([{"key": "v", "tag": "video", "props": {"src": src}}]));
+    let checks = s.core.lock().slot(&s.pctx.id).checks.clone();
+    checks.lock().await.owed = Duration::from_secs(2);
+    let press = UserActivation::UiEvent { node_type: "elements".into(), prop: "press".into() };
+    s.ctx.svc().broker.record_activation(&s.pctx.id, press);
+    let t0 = Instant::now();
+    s.push(1, video(WEBM));
+    let got = s.delivered(1, 1).await;
+    assert!(t0.elapsed() >= Duration::from_secs(3), "checked after the 2 s: {:?}", t0.elapsed());
+    assert!(got[0]["children"][0]["props"].get("muted").is_none(), "{}", got[0]);
+    s.push(1, video(WEBM));
+    assert!(s.delivered(1, 2).await[1]["children"][0]["props"].get("muted").is_none());
+    s.push(1, video("https://video.akamai.steamstatic.com/b.webm"));
+    assert_eq!(s.delivered(1, 3).await[2]["children"][0]["props"]["muted"], true);
+}
+
+/// §5.2: `layout` carries boxes of the target's nodes only, merged with those held back up to 2,000 (`view` and
+/// `layer` the latest's); a §6 tree's target has none.
+#[tokio::test]
+async fn layouts_are_merged_and_kept_to_the_targets_nodes() {
+    let s = setup();
+    s.open(1, SurfaceKind::Route);
+    let keys: Vec<Value> = (0..1100).map(|i| json!({"key": format!("k{i}"), "tag": "p"})).collect();
+    s.push(1, tree(Value::Array(keys)));
+    s.delivered(1, 1).await;
+    let l = |w: f64, keys: std::ops::Range<usize>, x: f64| LayoutParams {
+        surface: Surface::Route,
+        id: "tab".into(),
+        inst: Some(1),
+        view: View { w, h: 800.0 },
+        boxes: keys.map(|i| (format!("k{i}"), [x, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0])).collect(),
+        layer: Some(format!("k{w}")),
+    };
+    let held = |s: &Setup| {
+        let st = s.core.lock();
+        let held = st.slots[&s.pctx.id].instances[&1].shown.layouts.as_ref().unwrap().0.clone();
+        let next = held.next.lock().unwrap().clone().unwrap();
+        next
+    };
+    let mut one = l(1.0, 0..2, 1.0);
+    one.boxes.insert("nope".into(), [0.0; 8]);
+    s.core.layout(s.conn, &s.pctx.id, one).unwrap();
+    s.core.layout(s.conn, &s.pctx.id, l(2.0, 1..1000, 2.0)).unwrap();
+    let next = held(&s);
+    assert_eq!((next.view.w, next.layer.as_deref(), next.boxes.len()), (2.0, Some("k2"), 1000));
+    assert_eq!((next.boxes["k0"][0], next.boxes["k1"][0]), (1.0, 2.0), "joined, the latest's box wins");
+    assert!(!next.boxes.contains_key("nope"), "a key the tree does not hold");
+    s.core.layout(s.conn, &s.pctx.id, l(3.0, 0..1001, 3.0)).unwrap();
+    assert_eq!(held(&s).boxes.len(), 1001, "over 2,000 together: the latest alone");
+
+    s.push(1, json!({"type": "panel", "children": []}));
+    s.delivered(1, 2).await;
+    s.core.lock().slot(&s.pctx.id).instances.get_mut(&1).unwrap().shown.elements = None;
+    assert_eq!(s.core.layout(s.conn, &s.pctx.id, l(4.0, 0..1, 4.0)).unwrap_err().code, ErrorCode::Einval);
+    let other = ConnId(s.conn.0 + 1);
+    assert_eq!(s.core.layout(other, &s.pctx.id, l(4.0, 0..1, 4.0)).unwrap_err().code, ErrorCode::Eperm);
 }

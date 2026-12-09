@@ -1656,7 +1656,8 @@ pub struct ModalOpenParams {
     /// The parent surface instance.
     #[serde(deserialize_with = "crate::strict::safe_int")]
     pub inst: u64,
-    /// The modal's tree (§6, root `panel`), validated by the host.
+    /// The modal's tree (§6, root `panel`; or §6.8, root `elements`, when the parent is an element-tree instance),
+    /// checked by the host.
     pub tree: Value,
 }
 

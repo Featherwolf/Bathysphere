@@ -295,14 +295,20 @@ pub trait Supervisor: Component {
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()>;
 
     /// `ui.modal.open`: `parent` names an open, non-modal instance of the plugin (`EINVAL`);
-    /// a second modal is `EBUSY`. Validates and delivers `tree` (root `panel`) to the parent's
+    /// a second modal is `EBUSY`. Validates and delivers `tree` (root `panel`, or `elements` when the parent is an
+    /// element-tree instance) to the parent's
     /// most recent connection (`modal.open` push) and returns the new modal id `m:<n>`.
     async fn open_modal(&self, parent: &SurfaceRef, tree: Value) -> RpcResult<String>;
 
-    /// `ui.styles` (§5.3, §6.9): check the plugin's document stylesheets and push them to shim-l3 when they changed.
-    /// `EQUOTA` over §6.9's limits.
-    async fn set_styles(&self, plugin: &Arc<PluginCtx>, sheets: Vec<String>) -> RpcResult<()> {
-        let _ = (plugin, sheets);
+    /// `ui.styles` (§5.3, §6.9) from sandbox run `run`: check the plugin's document stylesheets and push them to
+    /// shim-l3 when they changed. `EQUOTA` over §6.9's limits, `EPERM` without the element look or once `run` ended.
+    async fn set_styles(
+        &self,
+        plugin: &Arc<PluginCtx>,
+        run: crate::types::RunId,
+        sheets: Vec<String>,
+    ) -> RpcResult<()> {
+        let _ = (plugin, run, sheets);
         Err(crate::types::not_supported("stylesheets"))
     }
 
@@ -317,6 +323,12 @@ pub trait Supervisor: Component {
     fn ref_target(&self, plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
         let _ = (plugin, p);
         Err(crate::types::rpc_err(crate::types::ErrorCode::Einval, "no element tree is open"))
+    }
+
+    /// The element-tree instances `conn` shows (§5.2), to close when shim-l3's `elements` point stops being healthy.
+    fn element_instances(&self, conn: ConnId) -> Vec<bathys_proto::api::SurfaceCloseParams> {
+        let _ = conn;
+        Vec::new()
     }
 
     /// shim-l3's `ui.layout` (§7.1) from `conn`: forwarded to the plugin as `layout` (§5.2). `EPERM` when `conn` does

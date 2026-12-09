@@ -404,9 +404,12 @@ def ui_tree_schema():
     return schema(
         "ui-tree.schema.json",
         "Bathysphere UI tree (host API 1.2)",
-        "A plugin UI tree, SPEC.md §6. The root of a surface or modal tree is a `panel`.",
-        {"$defs": defs, "allOf": [ref("node"), {"properties": {"type": {"const": "panel"}}}]},
+        "A plugin UI tree, SPEC.md §6. The root of a surface or modal tree is a `panel`; an element tree's (§6.8) is "
+        "`elements`.",
+        {"$defs": defs, "anyOf": [{"allOf": [ref("node"), {"properties": {"type": {"const": "panel"}}}]},
+                                  obj({"type": {"const": "elements"}, "children": {"type": "array"}}, ["type", "children"])]},
         rust_only=[
+            "an element tree's nodes, limits and drops are bathys-proto's (`ui::elements`, §6.8)",
             f"at most {ui['maxNodes']} nodes, depth {ui['maxDepth']}, {ui['maxHandlers']} handlers; strings at most {ui['maxStringBytes']} bytes; tree at most {ui['maxTreeBytes']} bytes (more with richText)",
             "handler ids, keys and tab ids unique; select, tabs and chips values one of their options; slider and progress ranges",
             "no control characters; image and video sources per §6.4 (hosts need the plugin's media context)",

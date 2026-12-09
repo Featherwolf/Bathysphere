@@ -122,8 +122,13 @@ impl Supervisor for BasicSupervisor {
         self.core.open_modal(parent, tree).await
     }
 
-    async fn set_styles(&self, plugin: &Arc<PluginCtx>, sheets: Vec<String>) -> RpcResult<()> {
-        self.core.set_styles(plugin, sheets).await
+    async fn set_styles(
+        &self,
+        plugin: &Arc<PluginCtx>,
+        run: crate::types::RunId,
+        sheets: Vec<String>,
+    ) -> RpcResult<()> {
+        self.core.set_styles(plugin, run, sheets).await
     }
 
     fn styles(&self, plugin: &PluginId) -> Vec<String> {
@@ -132,6 +137,10 @@ impl Supervisor for BasicSupervisor {
 
     fn ref_target(&self, plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
         self.core.ref_target(plugin, p)
+    }
+
+    fn element_instances(&self, conn: ConnId) -> Vec<bathys_proto::api::SurfaceCloseParams> {
+        self.core.element_instances(conn)
     }
 
     fn layout(&self, conn: ConnId, plugin: &PluginId, l: bathys_proto::rpc::LayoutParams) -> RpcResult<()> {

@@ -37,6 +37,7 @@ use bathys_proto::api::{
 };
 use bathys_proto::manifest::Look;
 use bathys_proto::rpc::broker::Opened;
+use bathys_proto::rpc::broker::{methods, BrokerMethod};
 use bathys_proto::rpc::{
     CommandParams, Invoke, LogLevel, MenuParams, RenderParams, RouteCtx, SurfaceClosedParams, TreeFormat,
     UiEventParams as InvokeUiEvent, SHIM_TREES_PER_SECOND, TREES_PER_SECOND,
@@ -45,7 +46,7 @@ use bathys_proto::ui::elements::{Elements, MAX_EVENT_VALUE_BYTES};
 use bathys_proto::ui::NodeType;
 
 use super::deliver::{deliver, status_card, DeliverCtx, Delivered, HandlerInfo};
-use super::elements::{Doc, Held};
+use super::elements::{Checking, Doc, Held, ACTIVATION_MS};
 use super::lifecycle::{Core, Slot, StartPolicy};
 use super::run::InvokeFail;
 use super::DialogTarget;
@@ -129,10 +130,12 @@ pub struct Pending {
     raw: Option<Value>,
     plugin: Option<Arc<PluginCtx>>,
     locale: String,
-    delivered: OnceLock<Arc<Delivered>>,
+    pub(super) delivered: OnceLock<Arc<Delivered>>,
     /// The target's [`Shown::settings_gen`] when the settings were read for the conversion (the
     /// lowest, if it was converted more than once at the same time); set before `delivered`.
     read_gen: AtomicU64,
+    /// A user activation of the plugin was fresh when the tree came (§6.8 rule 4).
+    pub(super) activated: bool,
 }
 
 impl Pending {
@@ -140,7 +143,8 @@ impl Pending {
     pub fn host(seq: u64, d: Delivered) -> Pending {
         let cell = OnceLock::new();
         let _ = cell.set(Arc::new(d));
-        Pending { seq, raw: None, plugin: None, locale: String::new(), delivered: cell, read_gen: AtomicU64::new(0) }
+        let read_gen = AtomicU64::new(0);
+        Pending { seq, raw: None, plugin: None, locale: String::new(), delivered: cell, read_gen, activated: false }
     }
 
     /// A plugin tree.
@@ -152,13 +156,20 @@ impl Pending {
             locale,
             delivered: OnceLock::new(),
             read_gen: AtomicU64::new(u64::MAX),
+            activated: false,
         }
+    }
+
+    /// Note whether a user activation of the plugin was fresh when the tree came.
+    pub(super) fn activated(mut self, fresh: bool) -> Pending {
+        self.activated = fresh;
+        self
     }
 
     /// The same plugin tree as `seq`, to be converted afresh (`None` for a host tree).
     fn again(&self, seq: u64) -> Option<Pending> {
         let (raw, plugin) = (self.raw.clone()?, self.plugin.clone()?);
-        Some(Pending::plugin(seq, raw, plugin, self.locale.clone()))
+        Some(Pending::plugin(seq, raw, plugin, self.locale.clone()).activated(self.activated))
     }
 }
 
@@ -192,8 +203,9 @@ pub struct Shown {
     settings_missed: Vec<(u64, Option<String>)>,
     /// An element-tree target (`format: "elements"`, §6.8): the document it is drawn in.
     pub elements: Option<Doc>,
-    /// Its latest element tree that passed the checks and the counts (§6.8 rule 3, §6.9 rule 4).
-    pub checked: Option<Arc<Elements>>,
+    /// The element tree of its latest delivered tree, with its document, counted with the plugin's other trees there
+    /// (§6.8 rule 3, §6.9 rule 4).
+    pub checked: Option<(Doc, Arc<Elements>)>,
     /// Its `layout` reports held back, and their forwarder.
     pub(super) layouts: Option<(Arc<Held>, TaskGuard)>,
 }
@@ -205,8 +217,24 @@ impl Shown {
         s
     }
 
+    /// The handler `h` of a tree delivered to `conn`; an element tree's is a press only when every tree holding it
+    /// marks it one (§6.8 rule 6).
     fn handler(&self, conn: ConnId, h: u64) -> Option<HandlerInfo> {
-        self.views.get(&conn)?.both().find_map(|d| d.handlers.get(&h).cloned())
+        let mut found = self.views.get(&conn)?.both().filter_map(|d| d.handlers.get(&h));
+        let first = found.next()?.clone();
+        Some(match found.any(|i| i.prop == "event") {
+            true => HandlerInfo { prop: "event", ..first },
+            false => first,
+        })
+    }
+
+    /// Deliver `d`, converted from tree `seq`, to `conn`; when it is the latest tree, its element tree is the one
+    /// counted ([`Shown::checked`]).
+    fn show(&mut self, conn: ConnId, seq: u64, d: &Arc<Delivered>) {
+        self.views.entry(conn).or_default().push(d.clone());
+        if self.latest.as_ref().is_none_or(|l| l.seq == seq) {
+            self.checked = d.elements.clone();
+        }
     }
 
     /// A setting of the plugin changed (`key`; `None`: possibly any).
@@ -318,6 +346,13 @@ fn value_fits(info: &HandlerInfo, v: Option<&Value>) -> bool {
     }
 }
 
+/// Is an accepted `ui.event` for `info` with `value` a user activation? Of an element tree's events only a press is
+/// (§6.8 rule 6), and only with a press's `type` when its value has one.
+fn activates(info: &HandlerInfo, value: Option<&Value>) -> bool {
+    let kind = value.and_then(|v| v.get("type")).and_then(Value::as_str);
+    info.prop != "event" && kind.is_none_or(|t| matches!(t, "click" | "contextmenu" | "submit"))
+}
+
 impl Core {
     fn conn_meta(&self, conn: ConnId) -> Option<ConnMeta> {
         let info = self.ctx.clients().info(conn)?;
@@ -333,6 +368,17 @@ impl Core {
             return Err(rpc_err(ErrorCode::Eperm, "Bathysphere is in safe mode: plugins do not run"));
         }
         self.ctx.svc().registry.runnable(plugin)
+    }
+
+    /// Is a user activation of the plugin fresh for a video's sound (§6.8 rule 4)?
+    pub(super) fn fresh(&self, plugin: &PluginCtx) -> bool {
+        plugin.manifest.look() == Look::Elements
+            && self.ctx.svc().broker.has_activation(&plugin.id, methods::UiRef::NAME, ACTIVATION_MS)
+    }
+
+    /// A tree `run` sent as tree `seq`.
+    fn plugin_tree(&self, seq: u64, tree: Value, run: &super::run::RunShared) -> Pending {
+        Pending::plugin(seq, tree, run.plugin.clone(), run.locale.bcp47.clone()).activated(self.fresh(&run.plugin))
     }
 
     fn tree_push(plugin: &PluginId, target: &Target, kind: Option<SurfaceKind>, id: &str, tree: Value) -> Push {
@@ -413,26 +459,27 @@ impl Core {
     }
 
     /// Convert `pending` (once) with the target's section state; an element tree of an element target is checked
-    /// instead ([`Core::check_tree`], §6.8).
-    async fn materialize(self: &Arc<Self>, plugin: &PluginId, target: &Target, pending: &Pending) -> Arc<Delivered> {
+    /// instead ([`Core::check_tree`], §6.8), and the plugin's turn to check is held until the caller has stored it.
+    async fn materialize(
+        self: &Arc<Self>,
+        plugin: &PluginId,
+        target: &Target,
+        pending: &Pending,
+    ) -> (Arc<Delivered>, Option<Checking>) {
         if let Some(d) = pending.delivered.get() {
-            return d.clone();
+            return (d.clone(), None);
         }
         let (Some(raw), Some(pctx)) = (&pending.raw, &pending.plugin) else {
-            return Arc::new(Delivered::host(Value::Null));
+            return (Arc::new(Delivered::host(Value::Null)), None);
         };
-        if self.lock().slots.get(plugin).and_then(|s| shown(s, target)).is_some_and(|s| s.elements.is_some()) {
-            if raw.get("type").and_then(Value::as_str) == Some("elements") {
-                return match self.check_tree(plugin, target, pending.seq, raw, pctx).await {
-                    Some(d) => pending.delivered.get_or_init(|| Arc::new(d)).clone(),
-                    // Replaced while it waited (the newer tree follows), or the target is gone.
-                    None => Arc::new(status_card(pctx.name(), "neutral", &format!("{} is loading.", pctx.name()))),
-                };
-            }
-            // A §6 tree adds nothing to its document's count or the plugin's CSS (§6.8 rule 3).
-            if let Some(sh) = self.lock().slots.get_mut(plugin).and_then(|s| shown_mut(s, target)) {
-                sh.checked = None;
-            }
+        let elements =
+            self.lock().slots.get(plugin).and_then(|s| shown(s, target)).is_some_and(|s| s.elements.is_some());
+        if elements && raw.get("type").and_then(Value::as_str) == Some("elements") {
+            return match self.check_tree(plugin, target, pending, raw, pctx).await {
+                Some((d, turn)) => (d, Some(turn)),
+                // Replaced while it waited (the newer tree follows), or the target is gone.
+                None => (Arc::new(status_card(pctx.name(), "neutral", &format!("{} is loading.", pctx.name()))), None),
+            };
         }
         // The change count is taken before the settings are read: a change after the read
         // counts after it, and `Shown::misses` sees it.
@@ -475,7 +522,7 @@ impl Core {
         }
         pending.read_gen.fetch_min(read_gen, Ordering::AcqRel);
         let _ = pending.delivered.set(Arc::new(d));
-        pending.delivered.get().cloned().unwrap_or_else(|| Arc::new(Delivered::host(Value::Null)))
+        (pending.delivered.get().cloned().unwrap_or_else(|| Arc::new(Delivered::host(Value::Null))), None)
     }
 
     /// Convert the first tree of a new instance or modal and make it the newest tree of the
@@ -495,7 +542,7 @@ impl Core {
         };
         let mut reconverts = 0;
         loop {
-            let d = self.materialize(plugin, target, &pending).await;
+            let (d, _turn) = self.materialize(plugin, target, &pending).await;
             let mut pushes = Vec::new();
             let mut st = self.lock();
             let Some(slot) = st.slots.get_mut(plugin) else {
@@ -524,8 +571,9 @@ impl Core {
                     continue;
                 }
             }
-            sh.views.entry(conn).or_default().push(d.clone());
+            let seq = pending.seq;
             sh.latest = Some(pending);
+            sh.show(conn, seq, &d);
             if let Target::Inst(n) = target {
                 if let Some(tx) = slot.instances.get_mut(n).and_then(|i| i.opening.take()) {
                     let _ = tx.send(Some(Ok(())));
@@ -552,7 +600,7 @@ impl Core {
         class: Class,
         pending: &Arc<Pending>,
     ) -> bool {
-        let d = self.materialize(plugin, target, pending).await;
+        let (d, _turn) = self.materialize(plugin, target, pending).await;
         let pushes = {
             let mut st = self.lock();
             let Some(slot) = st.slots.get_mut(plugin) else { return false };
@@ -563,14 +611,11 @@ impl Core {
                 return true;
             }
             let mut pushes = Vec::new();
-            for (conn, meta) in &sh.conns {
-                if meta.class == class {
-                    sh.views.entry(*conn).or_default().push(d.clone());
-                    pushes.push((
-                        *conn,
-                        Self::tree_push(plugin, target, kind, &id, d.tree_for(class == Class::Shim).clone()),
-                    ));
-                }
+            let conns: Vec<ConnId> = sh.conns.iter().filter(|(_, m)| m.class == class).map(|(c, _)| *c).collect();
+            for conn in conns {
+                sh.show(conn, pending.seq, &d);
+                pushes
+                    .push((conn, Self::tree_push(plugin, target, kind, &id, d.tree_for(class == Class::Shim).clone())));
             }
             // A setting it shows changed while it was converted: it is delivered again.
             self.settle_settings(slot, plugin, target, &mut pushes);
@@ -860,7 +905,7 @@ impl Core {
         let Some((run, kind, id, ctx, format)) = job else { return };
         let inv = Invoke::Render(RenderParams { surface: kind, id, inst, ctx, format });
         let pending = match run.invoke(&inv, self.config.timing.render_timeout, None).await {
-            Ok((tree, seq)) => Pending::plugin(seq, tree, run.plugin.clone(), run.locale.bcp47.clone()),
+            Ok((tree, seq)) => self.plugin_tree(seq, tree, &run),
             Err(e) => {
                 let e = e.into_rpc();
                 self.host_log(plugin, LogLevel::Warn, &format!("render failed: {}: {}", e.code, e.message));
@@ -895,6 +940,7 @@ impl Core {
         tree: Value,
     ) {
         let plugin = &run.plugin.id;
+        let fresh = self.fresh(&run.plugin);
         let mut pushes = Vec::new();
         let mut st = self.lock();
         let Some(slot) = st.slots.get_mut(plugin) else { return };
@@ -912,8 +958,8 @@ impl Core {
                 _ => return,
             }
         };
-        let pending =
-            Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
+        let pending = Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone());
+        let pending = Arc::new(pending.activated(fresh));
         if let Target::Inst(n) = &target {
             if let Some(i) = slot.instances.get_mut(n) {
                 i.pushed = pending.seq;
@@ -1030,12 +1076,12 @@ impl Core {
                         ))
                     });
                     let target = Target::Inst(inst);
-                    let d = self.materialize(&p.plugin, &target, &latest).await;
+                    let (d, _turn) = self.materialize(&p.plugin, &target, &latest).await;
                     let mut pushes = Vec::new();
                     let mut st = self.lock();
                     if let Some(slot) = st.slots.get_mut(&p.plugin) {
                         if let Some(i) = slot.instances.get_mut(&inst) {
-                            i.shown.views.entry(conn).or_default().push(d.clone());
+                            i.shown.show(conn, latest.seq, &d);
                         }
                         self.settle_settings(slot, &p.plugin, &target, &mut pushes);
                     }
@@ -1061,8 +1107,7 @@ impl Core {
                     });
                     match run.invoke(&inv, self.config.timing.render_timeout, None).await {
                         Ok((tree, seq)) => {
-                            let pending =
-                                Arc::new(Pending::plugin(seq, tree, run.plugin.clone(), run.locale.bcp47.clone()));
+                            let pending = Arc::new(self.plugin_tree(seq, tree, &run));
                             let d = self.first_tree(&p.plugin, &Target::Inst(inst), conn, pending).await?;
                             return Ok(SurfaceOpenResult { inst, tree: d.tree_for(shim).clone() });
                         }
@@ -1175,8 +1220,7 @@ impl Core {
             info
         };
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
-        // §6.8 rule 6: of an element tree's events, only a press is a user activation.
-        if info.prop != "event" {
+        if activates(&info, p.value.as_ref()) {
             let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
             self.ctx
                 .svc()
@@ -1303,6 +1347,21 @@ impl Core {
         })
     }
 
+    /// [`super::Supervisor::element_instances`].
+    pub fn element_instances(&self, conn: ConnId) -> Vec<SurfaceCloseParams> {
+        let st = self.lock();
+        let insts = st.slots.iter().flat_map(|(plugin, s)| s.instances.values().map(move |i| (plugin, i)));
+        insts
+            .filter(|(_, i)| i.shown.elements.is_some() && i.shown.conns.contains_key(&conn))
+            .map(|(plugin, i)| SurfaceCloseParams {
+                plugin: plugin.clone(),
+                surface: i.kind.into(),
+                id: i.id.clone(),
+                inst: Some(i.inst),
+            })
+            .collect()
+    }
+
     /// Has the plugin any open surface?
     pub fn has_open_surface(&self, plugin: &PluginId) -> bool {
         self.lock().slots.get(plugin).is_some_and(Slot::shows_anything)
@@ -1418,6 +1477,7 @@ impl Core {
     pub async fn open_modal(self: &Arc<Self>, parent: &SurfaceRef, tree: Value) -> RpcResult<String> {
         let plugin = parent.plugin.clone();
         let not_parent = || rpc_err(ErrorCode::Einval, "the parent surface instance is not open");
+        let fresh = self.runnable(&plugin).is_ok_and(|p| self.fresh(&p));
         let (id, conn, meta, kind, parent_id, inst, pending) = {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&plugin).ok_or_else(not_parent)?;
@@ -1446,8 +1506,9 @@ impl Core {
             slot.modal_seq += 1;
             let id = format!("m:{}", slot.modal_seq);
             let mut shown = Shown::with(conn, meta);
-            // §6.8 rule 1: the modal of an element-tree instance takes its format, in Steam's main window.
-            shown.elements = i.shown.elements.map(|_| Doc::Main);
+            // §6.8 rules 1 and 3: the modal of an element-tree instance takes its format, in Steam's main window; one
+            // the Quick Access menu opens is counted there too.
+            shown.elements = i.shown.elements.map(|d| if d == Doc::Main { Doc::Main } else { Doc::Both });
             self.watch_settings(&run.plugin, &Target::Modal(id.clone()), &mut shown);
             slot.modal = Some(Modal {
                 id: id.clone(),
@@ -1458,9 +1519,8 @@ impl Core {
                 conn,
                 shown,
             });
-            let pending =
-                Arc::new(Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone()));
-            (id, conn, meta, kind, parent_id, inst, pending)
+            let pending = Pending::plugin(self.next_tree_seq(), tree, run.plugin.clone(), run.locale.bcp47.clone());
+            (id, conn, meta, kind, parent_id, inst, Arc::new(pending.activated(fresh)))
         };
         let d = self.first_tree(&plugin, &Target::Modal(id.clone()), conn, pending).await?;
         let push = ModalOpenPush {
@@ -1609,7 +1669,7 @@ mod tests {
                 },
             );
         }
-        let d = core.materialize(&pctx.id, &Target::Inst(inst), &pending).await;
+        let (d, _) = core.materialize(&pctx.id, &Target::Inst(inst), &pending).await;
         let mut st = core.lock();
         let i = st.slot(&pctx.id).instances.get_mut(&inst).unwrap();
         i.shown.views.entry(conn).or_default().push(d.clone());
@@ -1882,5 +1942,39 @@ mod tests {
         assert!(!value_fits(&info(NodeType::MediaGallery, "onIndexChange"), Some(&json!(-1))));
         assert!(value_fits(&info(NodeType::Section, "onToggle"), Some(&json!(false))));
         assert!(value_fits(&info(NodeType::ListItem, "actions"), None));
+    }
+
+    /// §6.8 rule 6: an element tree's event takes any JSON value of at most 1 KiB, and only a press is a user
+    /// activation: one every tree delivered to the connection that holds its handler marks a press, with a press's
+    /// `type` when its value has one.
+    #[test]
+    fn element_events_and_presses() {
+        use serde_json::json;
+        let el = |prop| HandlerInfo { node_type: None, prop, section_key: None };
+        assert!(value_fits(&el("event"), None));
+        assert!(value_fits(&el("press"), Some(&json!({"type": "click", "button": 0}))));
+        let text = |n| Value::String("x".repeat(n));
+        assert!(value_fits(&el("event"), Some(&text(MAX_EVENT_VALUE_BYTES - 2))), "1 KiB with its quotes");
+        assert!(!value_fits(&el("event"), Some(&text(MAX_EVENT_VALUE_BYTES - 1))));
+        for kind in ["click", "contextmenu", "submit"] {
+            assert!(activates(&el("press"), Some(&json!({ "type": kind }))), "{kind}");
+        }
+        assert!(activates(&el("press"), Some(&json!({"detail": {"button": 1}}))), "a component's press");
+        assert!(!activates(&el("press"), Some(&json!({"type": "timeupdate", "currentTime": 1.5}))));
+        assert!(!activates(&el("press"), Some(&json!({"type": "dblclick"}))));
+        assert!(!activates(&el("event"), Some(&json!({"type": "click"}))));
+        assert!(activates(&info(NodeType::Button, "onClick"), None));
+        assert!(activates(&info(NodeType::TextField, "onSubmit"), Some(&json!("t"))));
+        let tree = |prop| {
+            let mut d = Delivered::host(Value::Null);
+            d.handlers.insert(5, el(prop));
+            Arc::new(d)
+        };
+        let (mut sh, conn) = (Shown::default(), ConnId(1));
+        sh.show(conn, 1, &tree("event"));
+        sh.show(conn, 2, &tree("press"));
+        assert_eq!(sh.handler(conn, 5).unwrap().prop, "event", "the tree before holds it as an event");
+        sh.show(conn, 3, &tree("press"));
+        assert_eq!(sh.handler(conn, 5).unwrap().prop, "press");
     }
 }

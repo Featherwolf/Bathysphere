@@ -139,6 +139,9 @@ pub trait LinkEvents: Send + Sync {
     async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
     /// The injection is gone (`counted`: towards the crash breaker, see the module documentation).
     async fn on_lost(&self, inj: InjectionInfo, counted: bool, reason: LostReason);
+    /// The answer `v` to the `surface.open` request `p` could not be sent (§7.1): shim-l3 never learns the instance, so
+    /// it is closed again.
+    async fn on_unanswered(&self, inj: InjectionInfo, p: Value, v: Value);
     /// Something in `health.cdp` or the link status changed.
     fn on_status(&self);
 }
@@ -959,7 +962,7 @@ impl Inner {
             Next::Nothing => {}
             Next::Refuse(id, e) => {
                 if let Some(id) = id {
-                    this.send_json(n, response_json(id, &Err(e)), false);
+                    this.send_json(n, response_json(id, &Err(e)), "");
                 }
             }
             Next::Hello(info, id, r) => {
@@ -972,7 +975,7 @@ impl Inner {
                         })
                         .unwrap_or(Value::Null)
                     });
-                    this.send_json(n, response_json(id, &v.map_err(|e| e.clone())), false);
+                    this.send_json(n, response_json(id, &v.map_err(|e| e.clone())), op_names::HELLO);
                 }
                 if let (true, Ok(h)) = (ok, r) {
                     this.set_status(LinkStatus::Ready);
@@ -985,10 +988,9 @@ impl Inner {
                 let Some(ev) = this.events() else { return };
                 let weak = Arc::downgrade(this);
                 tokio::spawn(async move {
+                    let open = (op == op_names::SURFACE_OPEN).then(|| p.clone());
                     let r = ev.on_request(info, &op, p).await;
-                    if let (Some(id), Some(inner)) = (id, weak.upgrade()) {
-                        inner.send_json(info.n, response_json(id, &r), op == op_names::MEDIA_GET);
-                    }
+                    answer(weak.upgrade(), &*ev, info, id, &op, open, r).await;
                 });
             }
         }
@@ -1000,9 +1002,9 @@ impl Inner {
         }
     }
 
-    /// Queue a JSON message for injection `n` (`media`: a `media.get` response, 8 MiB limit).
-    fn send_json(&self, n: u64, json: String, media: bool) -> bool {
-        if json.len() > host_message_limit(None, media) {
+    /// Queue the response to an `op` request for injection `n`, within its limit.
+    fn send_json(&self, n: u64, json: String, op: &str) -> bool {
+        if json.len() > host_message_limit(op) {
             return false;
         }
         let st = lock(&self.state);
@@ -1020,7 +1022,7 @@ impl Inner {
             Ok(j) => j,
             Err(_) => return false,
         };
-        if json.len() > host_message_limit(Some(&push.ev), false) {
+        if json.len() > host_message_limit(&push.ev) {
             return false;
         }
         let st = lock(&self.state);
@@ -1146,7 +1148,7 @@ impl ShimLink for CdpLink {
                     return Err(internal(e.to_string()));
                 }
             };
-            let sent = json.len() <= host_message_limit(None, false)
+            let sent = json.len() <= host_message_limit(push_names::SHIM_CALL)
                 && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.try_send(Outgoing { json, done: None }).is_ok());
             if !sent {
                 st.pending.remove(&id);
@@ -1177,6 +1179,23 @@ impl ShimLink for CdpLink {
             other_clients: st.other_clients.clone(),
             dropped: st.dropped,
         }
+    }
+}
+
+/// Answer request `id` (`op`) of injection `info` with `r`; an open (`open`: its params) whose answer can't be sent is
+/// closed again ([`LinkEvents::on_unanswered`]), so no instance stays open that shim-l3 does not know.
+async fn answer(
+    inner: Option<Arc<Inner>>,
+    ev: &dyn LinkEvents,
+    info: InjectionInfo,
+    id: Option<u64>,
+    op: &str,
+    open: Option<Value>,
+    r: RpcResult<Value>,
+) {
+    let sent = id.zip(inner).is_some_and(|(id, inner)| inner.send_json(info.n, response_json(id, &r), op));
+    if let (false, Some(p), Ok(v)) = (sent, open, r) {
+        ev.on_unanswered(info, p, v).await;
     }
 }
 
@@ -1255,6 +1274,46 @@ mod tests {
         ] {
             assert_eq!(p(bad.clone()), None, "{bad}");
         }
+    }
+
+    /// Records what the link tells it.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<(Value, Value)>>);
+
+    #[async_trait]
+    impl LinkEvents for Told {
+        async fn on_request(&self, _: InjectionInfo, _: &str, _: Value) -> RpcResult<Value> {
+            Ok(Value::Null)
+        }
+        async fn on_hello(&self, _: InjectionInfo, _: HelloParams) {}
+        async fn on_lost(&self, _: InjectionInfo, _: bool, _: LostReason) {}
+        fn on_status(&self) {}
+        async fn on_unanswered(&self, _: InjectionInfo, p: Value, v: Value) {
+            self.0.lock().unwrap().push((p, v));
+        }
+    }
+
+    /// An open whose answer can't be sent (the injection is gone, the queue is full, the answer is over 4 MiB) is
+    /// closed again; an error, or another op, is not.
+    #[tokio::test]
+    async fn an_open_that_cannot_be_answered_is_closed() {
+        let told = Told::default();
+        let info = InjectionInfo { n: 1, conn: ConnId(7) };
+        let p = json!({"plugin": "io.example.p", "surface": "route", "id": "page", "ctx": {}});
+        answer(None, &told, info, Some(3), op_names::SURFACE_OPEN, Some(p.clone()), Ok(json!({"inst": 4, "tree": {}})))
+            .await;
+        answer(
+            None,
+            &told,
+            info,
+            Some(4),
+            op_names::SURFACE_OPEN,
+            Some(p.clone()),
+            Err(rpc_err(ErrorCode::Ebusy, "x")),
+        )
+        .await;
+        answer(None, &told, info, Some(5), op_names::UI_EVENT, None, Ok(json!({}))).await;
+        assert_eq!(*told.0.lock().unwrap(), [(p, json!({"inst": 4, "tree": {}}))]);
     }
 
     #[test]

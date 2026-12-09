@@ -101,6 +101,8 @@ pub struct Slot {
     pub styles: Vec<Arc<super::elements::StyleSheet>>,
     /// The kinds of drop logged in this sandbox run (§6.8 rule 3).
     pub drops_logged: HashSet<&'static str>,
+    /// The newest sandbox run that ended (its [`RunId`]; 0: none): `ui.styles` of a run up to it is refused.
+    pub ended_run: u64,
 }
 
 impl Slot {
@@ -577,7 +579,7 @@ impl Core {
         }
         self.ctx.svc().broker.run_ended(&plugin, run.id);
         self.ctx.svc().steam.run_ended(&plugin, run.id);
-        self.styles_ended(&plugin);
+        self.styles_ended(&plugin, run.id);
         if end.expected {
             self.ctx.emit(Event::PluginStateChanged { plugin });
         } else {

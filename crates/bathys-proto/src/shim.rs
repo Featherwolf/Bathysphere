@@ -687,11 +687,13 @@ pub struct L3Mounts {
 /// `plugin.instructions` result.
 pub type PluginInstructions = Vec<InstructionView>;
 
-/// The size limit of a host → shim message (§7.1).
-pub fn host_message_limit(push: Option<&str>, media_response: bool) -> usize {
-    match push {
-        Some(push_names::SURFACE_TREE | push_names::MODAL_OPEN) => MAX_TREE_PUSH_BYTES,
-        _ if media_response => MAX_MEDIA_RESPONSE_BYTES,
+/// The size limit of a host → shim message (§7.1): a push by its name, a response by its request's op. A tree (the
+/// `surface.open` answer, `surface.tree` and `modal.open`) and the plugin's checked CSS (`styles`) may be 4 MiB, which
+/// holds the largest tree hostd delivers (2 MiB) and the largest CSS (512 KiB, each byte at most 6 in JSON).
+pub fn host_message_limit(name: &str) -> usize {
+    match name {
+        push_names::SURFACE_TREE | push_names::MODAL_OPEN | push_names::STYLES | op_names::SURFACE_OPEN => MAX_TREE_PUSH_BYTES,
+        op_names::MEDIA_GET => MAX_MEDIA_RESPONSE_BYTES,
         _ => MAX_HOST_MESSAGE_BYTES,
     }
 }
@@ -845,8 +847,11 @@ mod tests {
         assert!(check_host_push("sideMenus.close", &json!({})).is_ok());
         assert!(check_host_push("sideMenus.close", &json!({"x": 1})).is_err());
         assert!(check_host_push("nope", &json!({})).is_err());
-        assert_eq!(host_message_limit(Some("surface.tree"), false), MAX_TREE_PUSH_BYTES);
-        assert_eq!(host_message_limit(None, true), MAX_MEDIA_RESPONSE_BYTES);
-        assert_eq!(host_message_limit(Some("l3.mounts"), false), MAX_HOST_MESSAGE_BYTES);
+        for tree in ["surface.tree", "modal.open", "styles", "surface.open"] {
+            assert_eq!(host_message_limit(tree), MAX_TREE_PUSH_BYTES, "{tree}");
+        }
+        assert_eq!(host_message_limit("media.get"), MAX_MEDIA_RESPONSE_BYTES);
+        assert_eq!(host_message_limit("l3.mounts"), MAX_HOST_MESSAGE_BYTES);
+        assert_eq!(host_message_limit("ui.event"), MAX_HOST_MESSAGE_BYTES);
     }
 }
