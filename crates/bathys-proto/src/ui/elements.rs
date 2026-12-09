@@ -495,7 +495,7 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
     let ids = first.ids;
     let mut w = Walk::new(plugin, host, Some(&ids));
     let mut children = w.children(children, "", 0, Cx::default())?;
-    let (_, cut) = count(&children.iter().collect::<Vec<_>>())?;
+    let (_, cut) = count(&children.iter().collect::<Vec<_>>(), MAX_ELEMENT_NODES)?;
     let mut i = 0;
     for v in &mut children {
         strip(v, &mut i, &cut, &mut w.dropped);
@@ -506,10 +506,13 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
 
 /// Count a plugin's delivered trees that share one document (Steam's main window, the Quick
 /// Access menu's) as one tree (rule 3): they share its ids, so a reference in one names the
-/// largest element with its id in any of them, and together they show at most
-/// [`MAX_ELEMENT_NODES`]. hostd runs it whenever one of them changes. Returns what they show.
+/// largest element with its id in any of them. Each keeps its own [`MAX_ELEMENT_NODES`], so
+/// together they show at most that many times the number of trees: what this catches is a
+/// reference that multiplies across them. hostd runs it whenever one of them changes. Returns
+/// what they show.
 pub fn count_document(trees: &[&Value]) -> Result<usize, UiError> {
-    count(&trees.iter().flat_map(|t| kids(t)).collect::<Vec<_>>()).map(|(total, _)| total)
+    let nodes: Vec<&Value> = trees.iter().flat_map(|t| kids(t)).collect();
+    count(&nodes, MAX_ELEMENT_NODES.saturating_mul(trees.len())).map(|(total, _)| total)
 }
 
 /// Drop the references [`count`] cut (in cycles, which browsers ignore, and the fills and strokes
@@ -610,10 +613,8 @@ struct El {
 /// mask once for its element and each descendant that inherits it (through a `use` too). A
 /// reference names the largest element with its id. Returns the total, and the references to drop
 /// (in cycles, and fills and strokes where [`El::holds`]) by node in document order.
-fn count(nodes: &[&Value]) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError> {
-    let over = || {
-        tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a reference counts what it shows once per node that paints with it)"))
-    };
+fn count(nodes: &[&Value], max: usize) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError> {
+    let over = || tree_err("", format!("more than {max} nodes (a reference counts what it shows once per node that paints with it)"));
     // The graph: the nodes in document order, then one vertex per id with an edge to each element
     // with it; a node has an edge to each child and to the id of each reference.
     fn index(v: &Value, css: bool, els: &mut Vec<El>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
@@ -639,7 +640,7 @@ fn count(nodes: &[&Value]) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError>
     let (mut els, mut ids) = (Vec::new(), HashMap::new());
     let roots: Vec<usize> = nodes.iter().map(|v| index(v, false, &mut els, &mut ids)).collect();
     // Each node counts at least itself.
-    if els.iter().fold(0, |n: usize, e| n.saturating_add(e.w)) > MAX_ELEMENT_NODES {
+    if els.iter().fold(0, |n: usize, e| n.saturating_add(e.w)) > max {
         return Err(over());
     }
     let names: Vec<&String> = ids.keys().collect();
@@ -696,7 +697,7 @@ fn count(nodes: &[&Value]) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError>
     // Per vertex: what it shows; the nodes that paint with what it inherits; and what inherits its
     // clip or mask (of an id, from a `use` of it). Past the limit no more; children and targets
     // first.
-    let cap = MAX_ELEMENT_NODES + 1;
+    let cap = max.saturating_add(1);
     let add = |a: usize, b: usize| a.saturating_add(b).min(cap);
     let mut shows = vec![None; n];
     for s in 0..n {
@@ -750,7 +751,7 @@ fn count(nodes: &[&Value]) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError>
         }
     }
     let total = roots.iter().fold(0, |n: usize, r| n.saturating_add(shows[*r].map_or(0, |s| s.0)));
-    if total > MAX_ELEMENT_NODES {
+    if total > max {
         return Err(over());
     }
     let mut cut: HashMap<usize, Vec<Ref>> = HashMap::new();

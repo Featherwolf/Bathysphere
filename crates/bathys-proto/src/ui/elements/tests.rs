@@ -1073,7 +1073,7 @@ fn path_length_is_dropped() {
 
 /// Fifth pass, finding 2, and its sequel: a plugin's trees in one document share its ids, so
 /// they are counted as one tree, where a reference names the largest element with its id in any
-/// of them, however often it is reached.
+/// of them, however often it is reached, against 10,000 nodes for each tree.
 #[test]
 fn a_documents_trees_are_counted_as_one() {
     let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
@@ -1098,8 +1098,11 @@ fn a_documents_trees_are_counted_as_one() {
     let reach = svg(kids);
     assert_eq!(count_document(&[&reach]).unwrap(), 1 + 1 + 33 + 30 * 34);
     assert_eq!(count_document(&[&reach, &pattern(250)]).unwrap_err().kind.code(), "invalid-tree");
-    // Trees that name nothing in each other add up, within one tree's limit.
-    let (a, b) = (svg(shapes("a", "rect", 4000)), svg(shapes("b", "circle", 4000)));
-    assert_eq!(count_document(&[&a, &b]).unwrap(), 2 * 4001);
-    assert!(count_document(&[&a, &b, &svg(shapes("c", "rect", 2000))]).is_err());
+    // Each tree keeps its own limit: two of about 9,000 nodes that name nothing in each other pass
+    // together (a game-page section, a Quick Access panel and a dialog can share Steam's window).
+    let (a, b) = (svg(shapes("a", "rect", 9000)), svg(shapes("b", "circle", 9000)));
+    assert_eq!(count_document(&[&a, &b]).unwrap(), 2 * 9001);
+    assert_eq!(count_document(&[&a, &b, &svg(shapes("c", "rect", 9000))]).unwrap(), 3 * 9001);
+    // What multiplies across them is still caught, by trees passed as well.
+    assert!(count_document(&[&a, &b, &reach, &pattern(250)]).is_err());
 }
