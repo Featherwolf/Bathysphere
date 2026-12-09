@@ -18,6 +18,13 @@ use super::elements::{id_prefix, is_id, Host};
 use super::{classify_image, is_data_image, is_data_ref, ImgRef};
 use crate::rules::is_image_path;
 
+#[cfg(test)]
+thread_local! {
+    /// Writer faults a test turns on, to see the self-checks refuse what a faulty writer writes:
+    /// the old trimmed `@layer` head, and a written value or declaration ending in a stray `}`.
+    pub(crate) static FAULT: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
 /// Maximum size of one stylesheet (§6.9 rule 4).
 pub const MAX_SHEET_BYTES: usize = 256 * 1024;
 /// Maximum size of a plugin's checked CSS (its `ui.styles` set and its trees' `style` elements).
@@ -713,6 +720,10 @@ impl Values<'_> {
         }
         let mut s = String::new();
         write(&mut s, &out);
+        #[cfg(test)]
+        if FAULT.get().1 {
+            s.push('}');
+        }
         // Read back, it is this one value, with nothing that ends the declaration.
         (parse(&s) == out).then_some(s)
     }
@@ -1378,7 +1389,10 @@ impl Css<'_> {
                 self.order(&names);
                 // In an anonymous layer, no name can be reached.
                 self.layer = names.first().zip(outer.as_deref()).map(|(n, o)| layer_path(o, n));
-                names.first().map_or("@layer".into(), |n| format!("@layer {n}"))
+                let head = names.first().map_or("@layer".into(), |n| format!("@layer {n}"));
+                #[cfg(test)]
+                let head = if FAULT.get().0 { head.trim_end().to_owned() } else { head };
+                head
             }
             ("keyframes", Some(b), _) if parent.is_none() => return self.keyframes(prelude, b).into_iter().collect(),
             _ => {
@@ -1484,6 +1498,10 @@ impl Css<'_> {
         }
         let mut s = String::new();
         write(&mut s, &out);
+        #[cfg(test)]
+        if FAULT.get().1 {
+            s.push('}');
+        }
         // Read back, it is this one declaration.
         (parse(&s) == out).then_some(s)
     }

@@ -667,3 +667,33 @@ fn the_self_check_refuses_rules_outside_scope() {
         assert!(shaped(&good, ID), "{good}");
     }
 }
+
+/// With a writer fault, what it writes.
+fn faulty<R>(fault: (bool, bool), f: impl FnOnce() -> R) -> R {
+    FAULT.set(fault);
+    let r = f();
+    FAULT.set((false, false));
+    r
+}
+
+/// Sixth pass, the Critical hole: with the old trimmed `@layer` head brought back, `check_css`
+/// refuses the probe's sheet rather than deliver a rule outside `@scope`.
+#[test]
+fn the_self_check_refuses_a_faulty_writers_sheet() {
+    let css = "@layer b\\ {.a{c:d}}*{visibility:hidden !important}";
+    // The faulty writer lets the `*` rule out of `@scope`; the self-check refuses it.
+    assert!(faulty((true, false), || write_css(ID, css, &mut Fake::default())).is_some_and(|s| !shaped(&s.text, ID)));
+    assert!(faulty((true, false), || check_css(ID, css, &mut Fake::default())).is_none());
+    assert!(check_css(ID, css, &mut Fake::default()).is_some());
+}
+
+/// A written inline value, or a stylesheet's declaration, that does not read back as itself is
+/// dropped: here a faulty writer ends each with a `}`.
+#[test]
+fn values_that_do_not_read_back_are_dropped() {
+    assert_eq!(value("animation-name", "spin"), Some(format!("{}spin", p())));
+    assert_eq!(faulty((false, true), || value("animation-name", "spin")), None);
+    let s =
+        faulty((false, true), || check_css(ID, "a{animation-name:spin;color:red}", &mut Fake::default())).expect("the sheet, without them");
+    assert_eq!((s.text.as_str(), s.dropped.0[0].0), ("", "declaration"));
+}
