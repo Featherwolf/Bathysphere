@@ -868,7 +868,9 @@
                         "type": [
                           "boolean",
                           "number",
-                          "string"
+                          "string",
+                          "object",
+                          "array"
                         ]
                       }
                     },
@@ -3042,7 +3044,9 @@
               "type": [
                 "boolean",
                 "number",
-                "string"
+                "string",
+                "object",
+                "array"
               ]
             }
           },

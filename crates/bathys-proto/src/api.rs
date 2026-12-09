@@ -1138,6 +1138,8 @@ pub enum L3Point {
     Media,
     /// Full pages in Steam's main window (Phase D, `contributes.routes`).
     Route,
+    /// Element trees and plugin CSS (Phase D, §6.8, §6.9): its failure pauses nothing.
+    Elements,
 }
 
 /// One point's status.
@@ -2049,12 +2051,7 @@ pub struct UiEventParams {
 impl Check for UiEventParams {
     fn check(&self) -> Result<(), RpcError> {
         check_bound(self.surface, self.inst)?;
-        match &self.value {
-            Some(v) if !(v.is_boolean() || v.is_number() || v.is_string()) => {
-                Err(RpcError::invalid("`value` must be a boolean, number or string"))
-            }
-            _ => Ok(()),
-        }
+        self.value.as_ref().map_or(Ok(()), crate::ui::elements::check_event_value).map_err(RpcError::invalid)
     }
 }
 

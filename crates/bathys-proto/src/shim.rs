@@ -148,6 +148,8 @@ pub mod op_names {
     pub const COPY_DONE: &str = "copy.done";
     /// `shim.callback {handles, args}` (Phase D, §7.2): a callback of a plugin registration.
     pub const SHIM_CALLBACK: &str = "shim.callback";
+    /// `ui.layout {plugin, surface, id, inst?, view, boxes, layer}` (Phase D, §6.8): forwarded as `layout`.
+    pub const UI_LAYOUT: &str = "ui.layout";
     /// All shim ops in §7.1 order.
     pub const ALL: &[&str] = &[
         HELLO,
@@ -165,6 +167,7 @@ pub mod op_names {
         MEDIA_GET,
         PLUGIN_INSTRUCTIONS,
         COPY_DONE,
+        UI_LAYOUT,
     ];
 }
 
@@ -198,6 +201,10 @@ pub mod push_names {
     pub const ROUTE_CLOSE: &str = "route.close";
     /// `sideMenus.close {}` (Phase D, §7.3)
     pub const SIDE_MENUS_CLOSE: &str = "sideMenus.close";
+    /// `styles {plugin, sheets}` (Phase D, §6.9)
+    pub const STYLES: &str = "styles";
+    /// `ref {plugin, surface, id, inst?, key, op, args?, noActivation?}` (Phase D, §5.3 `ui.ref`)
+    pub const REF: &str = "ref";
     /// All host pushes in §7.1 order.
     pub const ALL: &[&str] = &[
         SHIM_CALL,
@@ -214,6 +221,8 @@ pub mod push_names {
         ROUTE_OPEN,
         ROUTE_CLOSE,
         SIDE_MENUS_CLOSE,
+        STYLES,
+        REF,
     ];
 }
 
@@ -496,6 +505,11 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
         }
         op_names::PLUGIN_INSTRUCTIONS => de::<PluginParams>(p),
         op_names::COPY_DONE => api::normalize_params(api::op_names::COPY_DONE, p),
+        op_names::UI_LAYOUT => ui_layout(p).and_then(|(plugin, l)| {
+            let mut v = serde_json::to_value(l).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))?;
+            v["plugin"] = serde_json::to_value(plugin).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))?;
+            Ok(v)
+        }),
         op_names::SHIM_CALLBACK => {
             crate::strict::params_object(p).map_err(RpcError::invalid)?;
             crate::strict::check_nulls(p, &[crate::strict::NullRule::Below("/args")]).map_err(RpcError::invalid)?;
@@ -504,6 +518,43 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
         }
         other => Err(RpcError::invalid(format!("unknown shim op `{other}`"))),
     }
+}
+
+/// `ui.layout` params (Phase D, §6.8): the plugin and the params of the `layout` invoke hostd forwards.
+pub fn ui_layout(p: &Value) -> Result<(PluginId, crate::rpc::LayoutParams), RpcError> {
+    crate::strict::params_object(p).map_err(RpcError::invalid)?;
+    crate::strict::check_nulls(p, &[crate::strict::NullRule::Below("/layer")]).map_err(RpcError::invalid)?;
+    let mut rest = p.as_object().cloned().unwrap_or_default();
+    let plugin = rest.remove("plugin").ok_or_else(|| RpcError::invalid("missing `plugin`"))?;
+    let plugin: PluginId = serde_json::from_value(plugin).map_err(|e| RpcError::invalid(e.to_string()))?;
+    let l: crate::rpc::LayoutParams = serde_json::from_value(Value::Object(rest)).map_err(|e| RpcError::invalid(e.to_string()))?;
+    l.check().map_err(RpcError::invalid)?;
+    Ok((plugin, l))
+}
+
+/// `styles` push (Phase D, §6.9): the plugin's checked `ui.styles` set, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StylesPush {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Each checked stylesheet's text.
+    pub sheets: Vec<String>,
+}
+
+/// `ref` push (Phase D, §5.3 `ui.ref`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefPush {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// The `ui.ref` params.
+    #[serde(flatten)]
+    pub r#ref: crate::rpc::broker::RefParams,
+    /// A `focus` without a user activation: shim-l3 runs it only as the one focus after a move of Steam's focus that
+    /// the user made, while that focus is inside the instance's mount.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_activation: bool,
 }
 
 /// `shim.call` push.

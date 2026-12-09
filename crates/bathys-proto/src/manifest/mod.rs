@@ -309,6 +309,9 @@ pub struct Manifest {
     /// The Decky plugin this package is a fork of (Phase D, §9.3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream: Option<Upstream>,
+    /// How it is drawn inside Steam, as written ([`Manifest::look`] applies the default; Phase D, §6.8).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
     /// User-facing settings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingDef>,
@@ -450,6 +453,11 @@ impl Manifest {
         }));
         out.extend(c.routes.iter().map(|r| SurfaceDecl { kind: SurfaceKind::Route, id: &r.id, title: &r.title, icon: None }));
         out
+    }
+
+    /// Its `look` (§3.2): as written, else `elements` for a Decky fork (`upstream`) and `bathysphere` otherwise.
+    pub fn look(&self) -> Look {
+        self.look.unwrap_or(if self.upstream.is_some() { Look::Elements } else { Look::Bathysphere })
     }
 
     /// Does the manifest declare surface `kind`/`id`?
@@ -957,6 +965,16 @@ pub struct SteamWrite {
     /// The write may run without a user action or an open surface.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+}
+
+/// `look` (Phase D, §3.2): how the plugin is drawn inside Steam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// §6 trees everywhere.
+    Bathysphere,
+    /// Element trees and the plugin's CSS inside Steam (§6.8, §6.9), §6 trees elsewhere.
+    Elements,
 }
 
 /// `upstream` (Phase D, §9.3): the Decky plugin this package is a fork of.

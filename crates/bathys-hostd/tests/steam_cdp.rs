@@ -704,6 +704,157 @@ async fn l3_pack_shim_l3_health_and_mounts_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
+const LOOK: &str = "io.example.steam.look";
+
+/// The element look plugin (§6.8, §6.9): its trees in Steam are element trees while shim-l3's `elements` point is
+/// healthy. Its Quick Access tab sets its document stylesheets; a game-page section and a route page each pass the
+/// checks alone, and together close a cycle in Steam's main window. A press asks for a popover and focus, a pointer
+/// entering for a popover; `layout` and the answers show in its next tree.
+const LOOK_JS: &str = r##"const b = globalThis.__bathys;
+let laid = "", refs = [];
+const icon = (from, to) => [{ key: "s", tag: "svg", children: [
+  { key: "f", tag: "g", props: { id: from }, children: [{ key: "u", tag: "use", props: { href: "#" + to } }] },
+  { key: "t", tag: "g", props: { id: to } }] }];
+const tab = () => ({ type: "elements", children: [
+  { key: "st", tag: "style", children: [{ key: "css", text: ".card { color: red }" }] },
+  { key: "card", tag: "div", ref: true, props: { class: "card", id: "c", onClick: "h:1", onMouseEnter: "h:2" },
+    children: [{ key: "t", text: "laid " + laid + " refs " + refs.join(",") }] },
+  { key: "v", tag: "video", props: { src: "https://video.akamai.steamstatic.com/a.webm" } }] });
+const ref = async (p, op) => {
+  try { await b.call("ui.ref", { surface: p.surface, id: p.id, inst: p.inst, key: "card", op }); refs.push(op); }
+  catch (e) { refs.push(e.code); }
+};
+b.onInvoke(async (m, p) => {
+  if (m === "render") {
+    if (p.format !== "elements") return { type: "panel", children: [{ type: "text", text: "a §6 tree" }] };
+    if (p.surface === "gamePageSection") return { type: "elements", children: icon("x", "y") };
+    if (p.surface === "route") return { type: "elements", children: icon("y", "x") };
+    await b.call("ui.styles", { sheets: ["p { color: blue }"] });
+    return tab();
+  }
+  if (m === "layout") laid = String(p.view.w);
+  if (m === "ui.event" && p.handler === "h:1") { await ref(p, "showPopover"); await ref(p, "focus"); }
+  if (m === "ui.event" && p.handler === "h:2") await ref(p, "showPopover");
+  if (m === "layout" || m === "ui.event") b.pushTree(p.surface, p.id, tab(), p.inst);
+  return {};
+});"##;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_element_look_plugin_is_checked_counted_and_sent() {
+    tokio::time::timeout(TEST_TIME, an_element_look_plugin_is_checked_counted_and_sent_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn an_element_look_plugin_is_checked_counted_and_sent_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let packs = tempfile::tempdir().unwrap();
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), packs.path().join("dev"), None, |_| {}).await;
+    let m = harness::manifest(
+        LOOK,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}],
+            "gamePageSections": [{"id": "notes", "title": "Notes"}], "routes": [{"id": "page", "title": "Page", "path": "/look"}]}}),
+    );
+    h.install_dir(&h.write_plugin("look", &m, LOOK_JS, &[])).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    step("mounts", page.until(&format!("window.__double.state.received.some(m => m.ev === 'l3.mounts' && m.p.points.some(p => p.plugin === '{LOOK}'))"), "the plugin's mounts")).await;
+    let request = |op: &'static str, p: String| {
+        let page = &page;
+        async move {
+            let id = step("request", page.eval(&format!("window.__double.request('{op}', {p})"))).await;
+            step("answer", page.until(&format!("window.__double.state.responses[{id}]"), op)).await
+        }
+    };
+    let open = |surface: &'static str, id: &'static str, ctx: &'static str| {
+        request("surface.open", format!("{{plugin: '{LOOK}', surface: '{surface}', id: '{id}', ctx: {ctx}}}"))
+    };
+    let pushed = |what: &'static str, filter: String| {
+        let page = &page;
+        async move {
+            let expr = format!("(() => {{ const m = window.__double.state.received.filter(m => {filter}); return m.length ? m[m.length - 1].p : null; }})()");
+            step(what, page.until(&expr, what)).await
+        }
+    };
+
+    // Until the `elements` point reports healthy, the plugin draws §6 trees in Steam (§5.2).
+    let r = open("quickAccessTab", "tab", "{}").await;
+    assert_eq!(r["v"]["tree"]["type"], "panel", "{r}");
+    let inst = r["v"]["inst"].clone();
+    request("surface.close", format!("{{plugin: '{LOOK}', surface: 'quickAccessTab', id: 'tab', inst: {inst}}}")).await;
+    step("report", page.eval("window.__l3.report('elements', true), true")).await;
+    for _ in 0..200 {
+        if ctx.svc().steam.elements_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ctx.svc().steam.elements_ok());
+    let health = step("health", ctx.svc().steam.health()).await;
+    assert!(
+        health.l3.points.iter().any(|p| p.point == bathys_proto::api::L3Point::Elements && p.ok),
+        "{:?}",
+        health.l3.points
+    );
+
+    // Then its Quick Access tab is an element tree, checked: ids prefixed, the style element scoped, the video muted.
+    let r = open("quickAccessTab", "tab", "{}").await;
+    let (inst, tree) = (r["v"]["inst"].clone(), r["v"]["tree"].clone());
+    assert_eq!(tree["type"], "elements", "{r}");
+    let prefix = bathys_proto::ui::elements::id_prefix(LOOK);
+    assert_eq!(tree["children"][1]["props"]["id"], format!("{prefix}c"));
+    assert_eq!(tree["children"][1]["ref"], true);
+    assert!(tree["children"][0]["children"][0]["text"].as_str().unwrap().starts_with("@scope"), "{tree}");
+    assert_eq!(tree["children"][2]["props"]["muted"], true);
+    // Its document stylesheets reach shim-l3 checked (§6.9 rule 5).
+    let styles = pushed("styles", format!("m.ev === 'styles' && m.p.plugin === '{LOOK}'")).await;
+    let sheet = styles["sheets"][0].as_str().unwrap();
+    assert!(sheet.starts_with("@scope") && sheet.contains("blue"), "{sheet}");
+
+    // shim-l3's layout reaches the plugin as `layout`.
+    let layout = format!(
+        "{{plugin: '{LOOK}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, view: {{w: 1280, h: 800}}, boxes: {{card: [0, 0, 600, 40, 0, 0, 600, 40]}}, layer: null}}"
+    );
+    assert_eq!(request("ui.layout", layout).await["ok"], true);
+    let laid =
+        format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('laid 1280')");
+    pushed("the tree after layout", laid).await;
+
+    // A pointer entering is no user activation: no popover. A press is: a popover, and then a focus without one,
+    // which goes to shim-l3 marked for its focus rule.
+    let event = |h: &str, value: &str| {
+        format!(
+            "{{plugin: '{LOOK}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, handler: '{h}', value: {value}}}"
+        )
+    };
+    assert_eq!(request("ui.event", event("h:2", "{type: 'mouseenter'}")).await["ok"], true);
+    assert_eq!(request("ui.event", event("h:1", "{type: 'click', button: 0}")).await["ok"], true);
+    let refs = format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('refs EPERM,showPopover,focus')");
+    pushed("the answers", refs).await;
+    let popover = pushed("ref", "m.ev === 'ref' && m.p.op === 'showPopover'".into()).await;
+    assert_eq!(
+        popover,
+        json!({"plugin": LOOK, "surface": "quickAccessTab", "id": "tab", "inst": inst, "key": "card", "op": "showPopover"})
+    );
+    let focus = pushed("ref", "m.ev === 'ref' && m.p.op === 'focus'".into()).await;
+    assert_eq!(focus["noActivation"], true);
+    assert_eq!(step("refs", page.eval("window.__double.state.received.filter(m => m.ev === 'ref').length")).await, 2);
+
+    // A game-page section and a route page pass alone; in Steam's main window together they close a cycle, so the
+    // second draws its error card (§6.8 rule 3).
+    let section = open("gamePageSection", "notes", "{appid: 620}").await;
+    assert_eq!(section["v"]["tree"]["type"], "elements", "{section}");
+    let route = open("route", "page", "{}").await;
+    assert_eq!(route["v"]["tree"]["type"], "panel", "{route}");
+    assert!(route["v"]["tree"].to_string().contains("cycle"), "{route}");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leaving_the_game_page_ends_its_focus() {
     tokio::time::timeout(TEST_TIME, leaving_the_game_page_ends_its_focus_body()).await.expect("the test finishes");

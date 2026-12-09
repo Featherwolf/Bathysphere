@@ -667,6 +667,8 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   await host.ui.modal.close(modal.id);
   await host.ui.openUrl("https://store.steampowered.com/app/570/");
   await host.ui.navigate("/library/app/570");
+  await host.ui.styles([".card { color: red; }"]);
+  await host.ui.ref(parent, "strip", "scrollTo", { left: 120.5, behavior: "smooth" });
   await host.backend.call("get_notes", 570, null);
   await host.actions.run("ntp-on");
 }

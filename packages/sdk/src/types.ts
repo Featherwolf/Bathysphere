@@ -797,6 +797,29 @@ export interface HardwareProfiles {
 /** `source` of `session.env.read`. */
 export type EnvSource = "session" | "steam";
 
+/** An action of `host.ui.ref` on a node of an element tree (Phase D, §6.8 rule 11). */
+export type RefOp =
+  | "focus"
+  | "blur"
+  | "scrollIntoView"
+  | "scrollTo"
+  | "scrollBy"
+  | "play"
+  | "pause"
+  | "showPopover"
+  | "hidePopover"
+  | "requestFullscreen"
+  | "exitFullscreen";
+
+/** `host.ui.ref`'s arguments: `block`, `inline` and `behavior` for `scrollIntoView`, `left`, `top` and `behavior` for `scrollTo` and `scrollBy`. */
+export interface RefArgs {
+  block?: "start" | "center" | "end" | "nearest";
+  inline?: "start" | "center" | "end" | "nearest";
+  behavior?: "auto" | "instant" | "smooth";
+  left?: number;
+  top?: number;
+}
+
 /** One declared unit of `systemd.user.units`, as systemd reports it. */
 export interface UserUnit {
   unit: string;

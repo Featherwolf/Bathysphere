@@ -208,7 +208,9 @@ fn op_params() {
     let ev =
         |value: Value| n("ui.event", &json!({"plugin": NOTES, "surface": "panel", "id": "x", "inst": 1, "handler": "h:1", "value": value}));
     assert!(ev(json!(true)).is_ok() && ev(json!(2)).is_ok() && ev(json!("s")).is_ok());
-    assert!(ev(json!({})).is_err() && ev(json!([1])).is_err() && ev(Value::Null).is_err());
+    // An element tree's event (§6.8 rule 6) is an object or array of at most 1 KiB.
+    assert!(ev(json!({"type": "click"})).is_ok() && ev(json!([1])).is_ok());
+    assert!(ev(json!({"s": "x".repeat(1024)})).is_err() && ev(Value::Null).is_err() && ev(json!({"a": null})).is_err());
     let dialog = "0123456789abcdef0123456789abcdef";
     assert!(n("dialog.answer", &json!({"dialogId": dialog, "value": null})).is_ok());
     assert!(n("dialog.answer", &json!({"dialogId": dialog, "value": true})).is_ok());

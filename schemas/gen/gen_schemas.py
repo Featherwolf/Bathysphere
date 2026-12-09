@@ -300,6 +300,7 @@ def manifest_schema():
             "actions": arr(action, 0, 16),
             "steamWrites": arr(obj({"method": {"type": "string", "pattern": STEAM_METHOD}, "background": BOOL}, ["method"]), 0, 32),
             "upstream": obj({"repo": {"type": "string", "maxLength": 512, "pattern": SOURCE_URL}, "commit": {"type": "string", "pattern": r"^[0-9a-f]{40}$"}}, ["repo", "commit"]),
+            "look": enum("bathysphere", "elements"),
             "settings": arr(settings, 0, 32),
             "tier": {"const": "sandboxed"},
         },
@@ -578,7 +579,7 @@ def hostd_api_schema():
     }
     for n in ["surface.close", "ui.event", "ui.setting", "link.open"]:
         params[n]["required"] = [r for r in params[n]["required"] if r != "inst"]
-    params["ui.event"]["properties"]["value"] = {"type": ["boolean", "number", "string"]}
+    params["ui.event"]["properties"]["value"] = {"type": ["boolean", "number", "string", "object", "array"]}
     params["dialog.answer"]["properties"]["value"] = {"anyOf": [{"type": ["boolean", "null"]}, obj({"password": STR, "everyone": BOOL}, ["password", "everyone"])]}
     params["settings.set"]["properties"]["value"] = {"type": ["boolean", "number", "string", "null"]}
     params["plugin.settings.set"]["properties"]["value"] = ANY
@@ -718,9 +719,12 @@ def shim_schema():
         "shim.result": {"type": "object", "required": ["id", "ok"]},
         "shim.event": obj({"name": enum(*sh["events"]), "payload": {"type": "object"}}, ["name", "payload"]),
         "shim.callback": obj({"handles": arr(SAFE_INT), "args": arr(ANY)}, ["handles", "args"]),
-        "l3.health": obj({"point": enum("resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route"), "ok": BOOL, "reason": STR}, ["point", "ok"]),
+        "l3.health": obj({"point": enum("resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route", "elements"), "ok": BOOL, "reason": STR}, ["point", "ok"]),
         "media.get": obj({"plugin": pid, "url": STR}, ["plugin", "url"]),
         "plugin.instructions": obj({"plugin": pid}, ["plugin"]),
+        "ui.layout": obj({"plugin": pid, "surface": enum(*T["surfaces"]), "id": STR, "inst": SAFE_INT, "view": obj({"w": NUM, "h": NUM}, ["w", "h"]),
+                          "boxes": {"type": "object", "maxProperties": 2000, "additionalProperties": arr(NUM, 8, 8)}, "layer": {"type": ["string", "null"]}},
+                         ["plugin", "surface", "id", "view", "boxes", "layer"]),
     }
     for o in ["surface.open", "surface.close", "ui.event", "ui.setting", "link.open", "menu.run", "dialog.answer", "copy.done"]:
         op_params[o] = {"$ref": BASE + f"hostd-api.schema.json#/$defs/params/properties/{o}"}
@@ -735,6 +739,11 @@ def shim_schema():
         "shim.register": obj({"id": SAFE_INT, "handle": SAFE_INT, "method": STR, "args": arr(ANY)}, ["id", "handle", "method", "args"]),
         "shim.unregister": obj({"id": SAFE_INT, "handle": SAFE_INT}, ["id", "handle"]),
         "l3.mounts": obj({"points": arr(mount)}, ["points"]),
+        "styles": obj({"plugin": pid, "sheets": arr(STR)}, ["plugin", "sheets"]),
+        "ref": obj({"plugin": pid, "surface": enum(*T["surfaces"]), "id": STR, "inst": SAFE_INT, "key": STR,
+                    "op": enum("focus", "blur", "scrollIntoView", "scrollTo", "scrollBy", "play", "pause", "showPopover", "hidePopover",
+                               "requestFullscreen", "exitFullscreen"),
+                    "args": {"type": "object"}, "noActivation": {"const": True}}, ["plugin", "surface", "id", "key", "op"]),
     }
     push = dict(obj({"ev": enum(*sh["pushes"]), "p": {"type": "object"}}, ["ev", "p"]),
                 allOf=[{"if": {"properties": {"ev": {"const": p}}}, "then": {"properties": {"p": s}}} for p, s in push_params.items()])

@@ -35,6 +35,9 @@
 //!   `data:` URLs replaced by `data-sha256:` references, `richText` sanitised into `doc`, secret
 //!   `textField` values removed for shim-l3, an error card for an invalid tree; the set of media
 //!   references currently delivered ([`Supervisor::delivered_media`]);
+//! - element trees and plugin CSS in Steam (§6.8, §6.9, [`elements`]): `format: "elements"` for shim-l3's
+//!   instances of a plugin with the element look, each tree checked off the async runtime within a per-plugin
+//!   budget and counted with the plugin's trees in its document and its CSS, `ui.styles`, `ui.ref` and `layout`;
 //! - event delivery: [`crate::events::Event::Plugin`] from the bus to every plugin whose
 //!   effective set (manifest `events` ∪ runtime subscription) has the name and whose permission
 //!   is granted; `steam.apps.running` on entering the set and at sandbox start.
@@ -52,6 +55,7 @@
 pub mod backend;
 pub mod basic;
 pub mod deliver;
+pub mod elements;
 pub mod format;
 pub mod lifecycle;
 pub mod logs;
@@ -75,7 +79,7 @@ use bathys_proto::rpc::HostEvent;
 
 use crate::ctx::HostCtx;
 use crate::launcher::{production_launcher, RefusingLauncher, RuntimeLauncher};
-use crate::types::{ConnId, DeactivateReason, PluginId, RpcResult, RuntimeStatus, SurfaceRef};
+use crate::types::{ConnId, DeactivateReason, PluginCtx, PluginId, RpcResult, RuntimeStatus, SurfaceRef};
 use crate::Component;
 
 /// M1 configuration.
@@ -294,6 +298,33 @@ pub trait Supervisor: Component {
     /// a second modal is `EBUSY`. Validates and delivers `tree` (root `panel`) to the parent's
     /// most recent connection (`modal.open` push) and returns the new modal id `m:<n>`.
     async fn open_modal(&self, parent: &SurfaceRef, tree: Value) -> RpcResult<String>;
+
+    /// `ui.styles` (§5.3, §6.9): check the plugin's document stylesheets and push them to shim-l3 when they changed.
+    /// `EQUOTA` over §6.9's limits.
+    async fn set_styles(&self, plugin: &Arc<PluginCtx>, sheets: Vec<String>) -> RpcResult<()> {
+        let _ = (plugin, sheets);
+        Err(crate::types::not_supported("stylesheets"))
+    }
+
+    /// The plugin's checked `ui.styles` set (§6.9), pushed again after each `l3.mounts`.
+    fn styles(&self, plugin: &PluginId) -> Vec<String> {
+        let _ = plugin;
+        Vec::new()
+    }
+
+    /// `ui.ref` (§5.3): the connection that shows the open element tree `p` names, and whether its node `key` is a
+    /// `video` with sound. `EINVAL` when there is none.
+    fn ref_target(&self, plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
+        let _ = (plugin, p);
+        Err(crate::types::rpc_err(crate::types::ErrorCode::Einval, "no element tree is open"))
+    }
+
+    /// shim-l3's `ui.layout` (§7.1) from `conn`: forwarded to the plugin as `layout` (§5.2). `EPERM` when `conn` does
+    /// not show that target, `EINVAL` when it is not an element tree.
+    fn layout(&self, conn: ConnId, plugin: &PluginId, l: bathys_proto::rpc::LayoutParams) -> RpcResult<()> {
+        let _ = (conn, plugin, l);
+        Err(crate::types::rpc_err(crate::types::ErrorCode::Eperm, "this connection does not have that surface open"))
+    }
 
     /// `ui.modal.close`: close it (`modal.closed` push, then `surface.closed {surface: "modal"}`);
     /// an id never issued → `EINVAL`, an already closed one → `Ok`.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open/close`, `ui.openUrl` (§5.3), the
-//! `link.open` flow and the [`Dialogs`] service ([`HostDialogs`]). Owner: M2.
+//! `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open/close`, `ui.openUrl`, `ui.navigate`, `ui.styles` and
+//! `ui.ref` (§5.3), the `link.open` flow and the [`Dialogs`] service ([`HostDialogs`]). Owner: M2.
 //!
 //! - `ui.refresh` and `ui.modal.*` delegate the surface and modal state to
 //!   [`crate::supervisor::Supervisor::refresh`] / `open_modal` / `close_modal` (the 4/s per
@@ -163,6 +163,23 @@ fn close_side_menus(sh: &Shared, plugin: &PluginId) -> RpcResult<()> {
     Ok(())
 }
 
+/// The user activation a `ui.ref` action needs (§5.3): `showPopover` and `requestFullscreen` consume one of the last
+/// 2 s; `scrollIntoView` and `play` of a video with sound need one they do not consume; `focus` without one goes on
+/// marked `noActivation`, for shim-l3 to run only after a move of Steam's focus the user made (`Ok(true)`).
+fn ref_activation(sh: &Shared, plugin: &PluginId, op: b::RefOp, sounds: bool) -> RpcResult<bool> {
+    use b::RefOp::*;
+    let window = crate::supervisor::elements::ACTIVATION_MS;
+    let ok = match op {
+        ShowPopover | RequestFullscreen => sh.limits.consume_activation(plugin, methods::UiRef::NAME, window),
+        Focus => return Ok(!sh.limits.has_activation(plugin, methods::UiRef::NAME, window)),
+        ScrollIntoView => sh.limits.has_activation(plugin, methods::UiRef::NAME, window),
+        Play if sounds => sh.limits.has_activation(plugin, methods::UiRef::NAME, window),
+        _ => true,
+    };
+    ok.then_some(false)
+        .ok_or_else(|| rpc_err(ErrorCode::Eperm, "this needs a user action of the plugin in the last 2 s"))
+}
+
 fn target(sh: &Shared, plugin: &PluginId) -> RpcResult<ConnId> {
     sh.ctx
         .svc()
@@ -254,6 +271,22 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
             let conn = target(sh, &plugin.id)?;
             let opened = open_url_flow(sh, plugin, conn, &p.url).await?;
             b::result_value::<methods::UiOpenUrl>(&Opened { opened })
+        }
+        methods::UiStyles::NAME => {
+            let q = b::parse_params::<methods::UiStyles>(&p)?;
+            sup.set_styles(plugin, q.sheets).await?;
+            b::result_value::<methods::UiStyles>(&b::Empty {})
+        }
+        methods::UiRef::NAME => {
+            let q = b::parse_params::<methods::UiRef>(&p)?;
+            let (conn, sounds) = sup.ref_target(&plugin.id, &q)?;
+            let push = bathys_proto::shim::RefPush {
+                plugin: plugin.id.clone(),
+                no_activation: ref_activation(sh, &plugin.id, q.op, sounds)?,
+                r#ref: q,
+            };
+            sh.ctx.clients().send(conn, &Push::new(bathys_proto::shim::push_names::REF, &push));
+            b::result_value::<methods::UiRef>(&b::Empty {})
         }
         methods::UiNavigate::NAME => {
             let q = b::parse_params::<methods::UiNavigate>(&p)?;

@@ -42,7 +42,8 @@ export const PROTO_TABLES = {
     "menu",
     "settings.changed",
     "backend.event",
-    "steam.callback"
+    "steam.callback",
+    "layout"
   ],
   "permissions": [
     [
@@ -505,6 +506,14 @@ export const PROTO_TABLES = {
     ],
     [
       "ui.navigate",
+      null
+    ],
+    [
+      "ui.styles",
+      null
+    ],
+    [
+      "ui.ref",
       null
     ],
     [

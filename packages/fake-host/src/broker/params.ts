@@ -206,6 +206,7 @@ export function isSteamMethodName(s: string): boolean {
 
 const FETCH_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 const SURFACE_KINDS = PROTO_TABLES.surfaceKinds;
+const SCROLL_ALIGN = ["start", "center", "end", "nearest"];
 const KNOB_NAMES = PROTO_TABLES.knobs.map((k) => k.name);
 
 function dialogCommon(p: Record<string, unknown>): void {
@@ -510,6 +511,31 @@ const SPECS: Record<string, MethodParams> = {
     const set = [p.path !== undefined, p.back === true, p.closeSideMenus === true];
     if (set.filter(Boolean).length !== 1 || Object.keys(p).length !== 1) fail("exactly one of `path`, `back: true` and `closeSideMenus: true`");
   }),
+  "ui.styles": M({ sheets: arrayOf(str) }, (p) => {
+    const sheets = p.sheets as string[];
+    if (sheets.length > 64 || sheets.some((t) => utf8Length(t) > 256 * 1024)) quota("at most 64 sheets of at most 256 KiB each");
+  }),
+  "ui.ref": M(
+    {
+      surface: oneOf([...SURFACE_KINDS, "modal"]),
+      id: str,
+      inst: opt(u64),
+      key: str,
+      op: oneOf(["focus", "blur", "scrollIntoView", "scrollTo", "scrollBy", "play", "pause", "showPopover", "hidePopover", "requestFullscreen", "exitFullscreen"]),
+      args: opt(record({ block: opt(oneOf(SCROLL_ALIGN)), inline: opt(oneOf(SCROLL_ALIGN)), behavior: opt(oneOf(["auto", "instant", "smooth"])), left: opt(f64), top: opt(f64) })),
+    },
+    (p) => {
+      if ((p.surface === "modal") !== (p.inst === undefined)) fail(p.surface === "modal" ? "a modal has no `inst`" : "missing `inst`");
+      const key = utf8Length(p.key as string);
+      if (key < 1 || key > 64) fail("`key` must be 1 to 64 bytes");
+      const a = p.args as Record<string, unknown> | undefined;
+      const fits =
+        a === undefined ||
+        (p.op === "scrollIntoView" && a.left === undefined && a.top === undefined) ||
+        ((p.op === "scrollTo" || p.op === "scrollBy") && a.block === undefined && a.inline === undefined);
+      if (!fits) fail("these `args` do not fit this `op`");
+    },
+  ),
   "backend.call": M({ method: str, args: opt(arrayOf(any)), kwargs: opt(mapOf(any)) }, (p) => {
     if (p.args !== undefined && p.kwargs !== undefined) fail("`args` and `kwargs` exclude each other");
     if (jsonBytes(p) > MAX_INLINE_BYTES) quota("the params are over the 768 KiB inline limit");

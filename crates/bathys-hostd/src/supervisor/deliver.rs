@@ -45,10 +45,11 @@ use super::richtext::{sanitize, Format, MediaRules};
 /// What a handler id stands for in a delivered tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlerInfo {
-    /// Node type that carries it.
-    pub node_type: NodeType,
+    /// Node type that carries it; `None` in an element tree (§6.8).
+    pub node_type: Option<NodeType>,
     /// Handler prop (`onClick`, `onChange`, `onSubmit`, `onToggle`, `onIndexChange`), or
-    /// `actions` for an action handler.
+    /// `actions` for an action handler; in an element tree `press` for a user activation and `event` for any
+    /// other event (§6.8 rule 6).
     pub prop: &'static str,
     /// For a collapsible section's `onToggle`: the section's key.
     pub section_key: Option<String>,
@@ -176,13 +177,15 @@ impl Conv<'_, '_> {
         for prop in HANDLER_PROPS {
             if let Some(h) = obj.get(*prop).and_then(Value::as_str).and_then(|s| s.parse::<HandlerId>().ok()) {
                 let section_key = (ty == NodeType::Section && *prop == "onToggle").then(|| key.clone()).flatten();
-                self.d.handlers.insert(h.0, HandlerInfo { node_type: ty, prop, section_key });
+                self.d.handlers.insert(h.0, HandlerInfo { node_type: Some(ty), prop, section_key });
             }
         }
         if let Some(actions) = obj.get("actions").and_then(Value::as_object) {
             for a in actions.values() {
                 if let Some(h) = a.get("handler").and_then(Value::as_str).and_then(|s| s.parse::<HandlerId>().ok()) {
-                    self.d.handlers.insert(h.0, HandlerInfo { node_type: ty, prop: "actions", section_key: None });
+                    self.d
+                        .handlers
+                        .insert(h.0, HandlerInfo { node_type: Some(ty), prop: "actions", section_key: None });
                 }
             }
         }
@@ -406,9 +409,12 @@ mod tests {
         assert_eq!(c[4]["src"], json!(r));
         assert_eq!(c[7]["chunk"], json!(1100));
         assert!(c[7].get("html").is_none());
-        assert_eq!(d.handlers[&3], HandlerInfo { node_type: NodeType::ListItem, prop: "onClick", section_key: None });
+        assert_eq!(
+            d.handlers[&3],
+            HandlerInfo { node_type: Some(NodeType::ListItem), prop: "onClick", section_key: None }
+        );
         assert_eq!(d.handlers[&4].prop, "actions");
-        assert_eq!(d.handlers[&5].node_type, NodeType::Slider);
+        assert_eq!(d.handlers[&5].node_type, Some(NodeType::Slider));
         assert!(d.settings.contains("on"));
         assert!(d.links.contains("https://a.example.com/x"));
         assert!(d.media.contains(&r) && d.media.contains("https://img.example.com/a.png"));

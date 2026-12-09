@@ -36,7 +36,8 @@
             "dialog.answer",
             "media.get",
             "plugin.instructions",
-            "copy.done"
+            "copy.done",
+            "ui.layout"
           ]
         },
         "p": {
@@ -239,7 +240,8 @@
                       "quickAccessTab",
                       "contextMenu",
                       "media",
-                      "route"
+                      "route",
+                      "elements"
                     ]
                   },
                   "ok": {
@@ -441,6 +443,88 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "ui.layout"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                  },
+                  "surface": {
+                    "enum": [
+                      "panel",
+                      "gamePageSection",
+                      "quickAccessTab",
+                      "route",
+                      "modal"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "inst": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "view": {
+                    "type": "object",
+                    "properties": {
+                      "w": {
+                        "type": "number"
+                      },
+                      "h": {
+                        "type": "number"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "w",
+                      "h"
+                    ]
+                  },
+                  "boxes": {
+                    "type": "object",
+                    "maxProperties": 2000,
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 8,
+                      "maxItems": 8
+                    }
+                  },
+                  "layer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "surface",
+                  "id",
+                  "view",
+                  "boxes",
+                  "layer"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -462,7 +546,9 @@
             "modal.closed",
             "route.open",
             "route.close",
-            "sideMenus.close"
+            "sideMenus.close",
+            "styles",
+            "ref"
           ]
         },
         "p": {
@@ -723,6 +809,110 @@
                 "additionalProperties": false,
                 "required": [
                   "points"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "styles"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                  },
+                  "sheets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "sheets"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ev": {
+                "const": "ref"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                  },
+                  "surface": {
+                    "enum": [
+                      "panel",
+                      "gamePageSection",
+                      "quickAccessTab",
+                      "route",
+                      "modal"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "inst": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "enum": [
+                      "focus",
+                      "blur",
+                      "scrollIntoView",
+                      "scrollTo",
+                      "scrollBy",
+                      "play",
+                      "pause",
+                      "showPopover",
+                      "hidePopover",
+                      "requestFullscreen",
+                      "exitFullscreen"
+                    ]
+                  },
+                  "args": {
+                    "type": "object"
+                  },
+                  "noActivation": {
+                    "const": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "surface",
+                  "id",
+                  "key",
+                  "op"
                 ]
               }
             }

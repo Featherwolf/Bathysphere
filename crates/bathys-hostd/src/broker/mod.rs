@@ -417,7 +417,7 @@ impl CoreBroker {
         caps::authorize(method, &call.plugin.granted, call.plugin.declared)
             .map_err(|d| rpc_err(d.code(), d.to_string()))?;
         let p = bathys_proto::rpc::broker::normalize_params(method, p)?;
-        let instance = (method == "ui.refresh").then(|| {
+        let instance = (method == "ui.refresh" || method == "ui.ref").then(|| {
             format!(
                 "{}/{}/{}",
                 p.get("surface").and_then(Value::as_str).unwrap_or(""),
