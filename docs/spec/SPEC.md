@@ -2334,7 +2334,8 @@ they leave out.
    defaults until §10.2's device measurements set them. hostd checks every tree before delivering it, off its async
    runtime: a plugin's checks (its trees and `ui.styles`) run one at a time, within a quarter of one core on average
    once a second's worth is used, so no plugin holds up hostd or another plugin (a tree of 1 MiB takes about 220 ms
-   to check), and a tree still waiting is not checked once a newer one for its instance or modal came: a node of another shape, a missing or repeated `key`, a
+   to check), and a tree still waiting is not checked once a newer one for its instance or modal came: a node of
+   another shape, a missing or repeated `key`, a
    function prop that is not a handler id, a slot outside a component or a limit exceeded draws the error card
    (§6.3; `invalid-tree`, or §6's `duplicate-key`, `invalid-handler`, `string-too-long`, `tree-too-large` and
    `too-many-remote-images` where they fit). Anything else these rules do not allow is dropped (an element with its subtree, an attribute, a prop, a
@@ -2415,7 +2416,8 @@ they leave out.
    renderer bubbles it through its records as React does, so `stopPropagation` works; `preventDefault` comes too
    late and changes nothing (the host never submits a form or follows a link). Move, wheel, scroll and `TimeUpdate`
    events are coalesced to 10 per second per element (latest wins). A component's handler gets the arguments its
-   typings give, cut down to JSON (a gamepad event to `{detail: {button}}`), as its `value` (≤ 1 KiB too). Only `Click`, `ContextMenu` and
+   typings give, cut down to JSON as its `value` (≤ 1 KiB too; a gamepad event to `{detail: {button}}`). Only
+   `Click`, `ContextMenu` and
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
@@ -2654,7 +2656,8 @@ pseudo-classes in 20).
    second with `ERATE`; a tree that would go over draws the error card.
 5. **Applying.** hostd pushes the checked set to shim-l3 with `styles {plugin, sheets}` (§7.1, up to 4 MiB; `sheets`
    each checked stylesheet's text, in the set's order) for a plugin of the latest `l3.mounts`, when it changes (an
-   empty set too, as when the sandbox run ends) and after each `l3.mounts` (a set that is not empty). shim-l3 puts it, as the text of `style` elements of its own, into each
+   empty set too, as when the sandbox run ends) and after each `l3.mounts` (a set that is not empty). shim-l3 puts it,
+   as the text of `style` elements of its own, into each
    document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
    and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
    (`media.get`) before the stylesheet applies. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
@@ -3016,8 +3019,8 @@ decided separately (§7.2).
   it, and the Popover API and `inert` are there. A pack without the point, or a failed self-test, pauses it: hostd
   then sends `render` without `format` to the plugins for shim-l3's instances, shim-l3 closes its element-tree
   instances and opens them again, and those plugins are drawn from §6 trees in Steam. Until the point reports ok in an
-  injection it counts as paused; health names it `element look` while it is paused, and its pause pauses no other
-  point.
+  injection it counts as paused; health names it `element look` once its self-test failed, and its pause pauses no
+  other point.
 
 ## 8. hostd API (HTTP + WebSocket)
 
