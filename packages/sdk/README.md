@@ -342,7 +342,7 @@ for more).
 | `host.systemd.user.units()` (the manifest's `userUnits`) | `systemd.user.read` |
 | `host.clipboard.write(text)` (within 2 s of a press) | `clipboard.write` |
 | `host.ui.openUrl(url)` (within 2 s of a press; the user confirms) | `ui.openUrl` |
-| `host.ui.navigate(path)`, `host.backend.call(method, ...args)` (manifest `backend`), `host.actions.run(id)` (a declared action the user approved) | none |
+| `host.ui.navigate(path)`, `host.ui.styles(sheets)` and `host.ui.ref(target, key, op, args?)` (element trees in Steam, SPEC §6.8, §6.9), `host.backend.call(method, ...args)` (manifest `backend`), `host.actions.run(id)` (a declared action the user approved) | none |
 
 ```ts
 import { host, isHostError } from "@bathysphere/sdk";

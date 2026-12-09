@@ -709,11 +709,29 @@ impl Svc {
             }
         };
         if changed {
-            let push = bathys_proto::api::Push::new(push_names::L3_MOUNTS, &L3Mounts { points });
+            let push = bathys_proto::api::Push::new(push_names::L3_MOUNTS, &L3Mounts { points: points.clone() });
             if !self.link.push(&push) {
                 // Not connected: forget it, the next injection gets a fresh push.
                 lock(&self.st).l3.pushed = None;
+                return;
             }
+            // §6.9 rule 5: each mounted plugin's checked CSS after each `l3.mounts`.
+            let mut plugins: Vec<&PluginId> = points.iter().map(|m| &m.plugin).collect();
+            plugins.dedup();
+            for p in plugins {
+                let sheets = self.ctx.svc().supervisor.styles(p);
+                if !sheets.is_empty() {
+                    self.push_styles(p, sheets);
+                }
+            }
+        }
+    }
+
+    /// `styles {plugin, sheets}` (§6.9) to shim-l3, for a plugin of the latest `l3.mounts`.
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        if self.plugin_mounted(plugin) {
+            let p = bathys_proto::shim::StylesPush { plugin: plugin.clone(), sheets };
+            self.link.push(&bathys_proto::api::Push::new(push_names::STYLES, &p));
         }
     }
 
@@ -819,6 +837,10 @@ impl Svc {
                 let r = svc.supervisor.open_surface(inj.conn, &sp).await?;
                 lock(&self.st).l3.opened.insert((sp.plugin.clone(), sp.surface, sp.id.clone(), r.inst));
                 to_value(&r)
+            }
+            op_names::UI_LAYOUT => {
+                let (plugin, l) = bathys_proto::shim::ui_layout(&p)?;
+                svc.supervisor.layout(inj.conn, &plugin, l).map(|()| json!({}))
             }
             op_names::SURFACE_CLOSE => {
                 let cp: SurfaceCloseParams =
@@ -1568,6 +1590,16 @@ impl SteamService for SteamSvc {
 
     fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
         self.inner.mounted(plugin, MountPoint::Route, id)
+    }
+
+    fn elements_ok(&self) -> bool {
+        let st = lock(&self.inner.st);
+        let ok = |p| st.l3.points.get(&p).map(|h: &PointHealth| h.ok);
+        ok(L3Point::Elements) == Some(true) && ok(L3Point::Resolver) != Some(false)
+    }
+
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        self.inner.push_styles(plugin, sheets);
     }
 
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {

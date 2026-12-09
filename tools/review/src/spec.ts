@@ -67,7 +67,7 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["ui.refresh", null], ["ui.confirm", null], ["ui.details", null], ["ui.modal.open", null], ["ui.modal.close", null],
   ["ui.openUrl", "ui.openUrl"],
   // Phase D: no permission; `backend.call` needs manifest `backend` and `actions.run` a declared action (§3.3).
-  ["ui.navigate", null], ["backend.call", null], ["actions.run", null],
+  ["ui.navigate", null], ["ui.styles", null], ["ui.ref", null], ["backend.call", null], ["actions.run", null],
 ];
 
 /** Broker methods that need no permission (§3.3 first row). `ui.openUrl` is not one of them. */

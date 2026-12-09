@@ -48,4 +48,6 @@ export const uiMethods: Record<string, MethodImpl> = {
   },
   // Phase D (§5.6): the fake host has no Steam pages or routes to open.
   "ui.navigate": () => ({}),
+  "ui.styles": () => ({}),
+  "ui.ref": () => ({}),
 };

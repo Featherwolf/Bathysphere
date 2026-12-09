@@ -40,6 +40,8 @@ pub const MAX_ELEMENT_HANDLERS: usize = 5_000;
 pub const MAX_PROP_NESTING: usize = 8;
 /// Maximum length of a `key`.
 pub const MAX_KEY_BYTES: usize = 64;
+/// Maximum compact JSON size of an event's `value` (rule 6).
+pub const MAX_EVENT_VALUE_BYTES: usize = 1024;
 
 /// HTML elements dropped with their subtree (rule 4).
 pub const BLOCKED_ELEMENTS: &[&str] = &[
@@ -473,6 +475,17 @@ fn within(s: &str) -> bool {
         rest = &url[n..];
     }
     other + rest.len() <= MAX_STRING_BYTES
+}
+
+/// A `ui.event` `value`: a boolean, number or string, or an element tree's event (rule 6), which may be an
+/// object or an array of at most [`MAX_EVENT_VALUE_BYTES`].
+pub fn check_event_value(v: &Value) -> Result<(), &'static str> {
+    match v {
+        Value::Object(_) | Value::Array(_) if crate::strict::js_json_len(v) > MAX_EVENT_VALUE_BYTES => {
+            Err("an event `value` that is an object or array is at most 1 KiB")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The event of a handler prop (`onClick` → `Click`).
@@ -1184,7 +1197,10 @@ impl<'a> Walk<'a> {
             Some(ImgRef::Remote) => check_media_url(s).is_ok(),
             _ => false,
         };
-        let Some(r) = self.host.media(s).filter(|_| ok) else { return Ok(None) };
+        if !ok {
+            return Ok(None);
+        }
+        let Some(r) = self.host.media(s) else { return Ok(None) };
         match classify_image(&r) {
             Some(ImgRef::DataRef) => {}
             Some(ImgRef::Asset(p)) if is_image_path(p) => {}

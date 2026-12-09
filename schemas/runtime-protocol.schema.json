@@ -202,7 +202,8 @@
             "menu",
             "settings.changed",
             "backend.event",
-            "steam.callback"
+            "steam.callback",
+            "layout"
           ]
         },
         "p": {
@@ -420,6 +421,8 @@
             "ui.modal.close",
             "ui.openUrl",
             "ui.navigate",
+            "ui.styles",
+            "ui.ref",
             "backend.call",
             "actions.run"
           ]
@@ -3685,6 +3688,104 @@
           "if": {
             "properties": {
               "m": {
+                "const": "ui.styles"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sheets": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "sheets"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "ui.ref"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "surface": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "id": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "inst": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "key": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "op": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "args": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "surface",
+                      "id",
+                      "key",
+                      "op"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
                 "const": "backend.call"
               }
             }
@@ -5541,6 +5642,60 @@
             }
           },
           "additionalProperties": false
+        },
+        "ui.styles": {
+          "type": "object",
+          "properties": {
+            "sheets": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "sheets"
+          ]
+        },
+        "ui.ref": {
+          "type": "object",
+          "properties": {
+            "surface": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "id": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "inst": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "key": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "op": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "args": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "surface",
+            "id",
+            "key",
+            "op"
+          ]
         },
         "backend.call": {
           "oneOf": [

@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 use super::{AppId, ErrorCode, RpcError, MAX_INLINE_PAYLOAD_BYTES};
 use crate::launch_options::LaunchWarning;
 use crate::layers::LayerFlags;
-use crate::manifest::{Manifest, PluginId, SurfaceKind};
+use crate::manifest::{Manifest, PluginId, Surface, SurfaceKind};
 use crate::rules;
 use crate::strict::NullRule;
 
@@ -130,6 +130,8 @@ pub mod limits {
     pub const DIALOG_BODY_MAX_BYTES: usize = 4096;
     /// Host dialogs: at most 32 `lines` …
     pub const DIALOG_MAX_LINES: usize = 32;
+    /// `ui.styles`: at most 64 sheets (Phase D, §5.3).
+    pub const STYLE_SHEETS_MAX: usize = 64;
     /// … of at most 200 chars.
     pub const DIALOG_LINE_MAX_CHARS: usize = 200;
     /// Host dialogs: `ok`/`cancel` 1–32 chars.
@@ -1743,6 +1745,120 @@ impl Validate for NavigateParams {
     }
 }
 
+/// `ui.styles` params (Phase D, §6.9): the plugin's document stylesheets, at most
+/// [`limits::STYLE_SHEETS_MAX`] of at most 256 KiB each (`EQUOTA`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StylesParams {
+    /// Their text.
+    pub sheets: Vec<String>,
+}
+
+impl Validate for StylesParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        if self.sheets.len() > limits::STYLE_SHEETS_MAX || self.sheets.iter().any(|s| s.len() > crate::ui::css::MAX_SHEET_BYTES) {
+            return Err(RpcError::new(ErrorCode::Equota, "at most 64 sheets of at most 256 KiB each"));
+        }
+        Ok(())
+    }
+}
+
+/// `ui.ref` params (Phase D, §6.8 rule 11): an action on node `key` of an `elements` instance's tree, or of its
+/// modal's (`surface: "modal"`, no `inst`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefParams {
+    /// Surface (`modal` with the modal id).
+    pub surface: Surface,
+    /// Contribution id or modal id.
+    pub id: String,
+    /// Surface instance (`None` exactly for modals).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::opt_safe_int")]
+    pub inst: Option<u64>,
+    /// The node's `key`.
+    pub key: String,
+    /// The action.
+    pub op: RefOp,
+    /// `{block?, inline?, behavior?}` for `scrollIntoView`, `{left?, top?, behavior?}` for `scrollTo` and `scrollBy`.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub args: Option<RefArgs>,
+}
+
+/// `ui.ref`'s `op`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(missing_docs)]
+pub enum RefOp {
+    Focus,
+    Blur,
+    ScrollIntoView,
+    ScrollTo,
+    ScrollBy,
+    Play,
+    Pause,
+    ShowPopover,
+    HidePopover,
+    RequestFullscreen,
+    ExitFullscreen,
+}
+
+/// `ui.ref`'s `args`, as the DOM methods take them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(missing_docs)]
+pub struct RefArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub block: Option<ScrollAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub inline: Option<ScrollAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub behavior: Option<ScrollBehavior>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub left: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::some")]
+    pub top: Option<f64>,
+}
+
+/// `block` and `inline` of `scrollIntoView`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
+pub enum ScrollAlign {
+    Start,
+    Center,
+    End,
+    Nearest,
+}
+
+/// `behavior` of the scroll methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
+pub enum ScrollBehavior {
+    Auto,
+    Instant,
+    Smooth,
+}
+
+impl Validate for RefParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        super::check_inst(self.surface, self.inst).map_err(RpcError::invalid)?;
+        if self.key.is_empty() || self.key.len() > crate::ui::elements::MAX_KEY_BYTES {
+            return Err(RpcError::invalid("`key` must be 1 to 64 bytes"));
+        }
+        let fits = match (self.op, &self.args) {
+            (_, None) => true,
+            (RefOp::ScrollIntoView, Some(a)) => a.left.is_none() && a.top.is_none(),
+            (RefOp::ScrollTo | RefOp::ScrollBy, Some(a)) => a.block.is_none() && a.inline.is_none(),
+            _ => false,
+        };
+        if !fits {
+            return Err(RpcError::invalid("these `args` do not fit this `op`"));
+        }
+        Ok(())
+    }
+}
+
 /// `backend.call` params (Phase D, §5.5), also the backend's `decky.call` invoke:
 /// `{method, args?}` (`callable`) or `{method, kwargs}` (`callPluginMethod`), within the inline
 /// payload rule.
@@ -2074,6 +2190,10 @@ pub mod methods {
     UiOpenUrl = "ui.openUrl": OpenUrlParams => Opened;
     /// `ui.navigate {path?, back?, closeSideMenus?} -> {}` (Phase D)
     UiNavigate = "ui.navigate": NavigateParams => Empty;
+    /// `ui.styles {sheets} -> {}` (Phase D)
+    UiStyles = "ui.styles": StylesParams => Empty;
+    /// `ui.ref {surface, id, inst?, key, op, args?} -> {}` (Phase D)
+    UiRef = "ui.ref": RefParams => Empty;
     /// `backend.call {method, args?} | {method, kwargs} -> any` (Phase D)
     BackendCall = "backend.call": BackendCallParams => Value;
     /// `actions.run {id} -> {code, stdout, stderr, truncated}` (Phase D)
