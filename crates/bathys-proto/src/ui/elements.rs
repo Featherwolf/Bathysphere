@@ -439,6 +439,8 @@ pub struct Elements {
     pub css_rules: usize,
     /// What the check dropped, for hostd's log (rule 3).
     pub dropped: Dropped,
+    /// What it shows (rule 3), for [`count_document`].
+    pub shows: usize,
 }
 
 /// The prefix of a plugin's ids, keyframe and layer names: `bs`, the first 16 hex digits of the
@@ -495,24 +497,29 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
     let ids = first.ids;
     let mut w = Walk::new(plugin, host, Some(&ids));
     let mut children = w.children(children, "", 0, Cx::default())?;
-    let (_, cut) = count(&children.iter().collect::<Vec<_>>(), MAX_ELEMENT_NODES)?;
+    let (shows, cut) = count(&children.iter().collect::<Vec<_>>(), MAX_ELEMENT_NODES)?;
     let mut i = 0;
     for v in &mut children {
         strip(v, &mut i, &cut, &mut w.dropped);
     }
     let tree = json!({"type": "elements", "children": children});
-    Ok(Elements { tree, handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1, dropped: w.dropped })
+    Ok(Elements { tree, handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1, dropped: w.dropped, shows })
 }
 
-/// Count a plugin's delivered trees that share one document (Steam's main window, the Quick
+/// Count a plugin's checked trees that share one document (Steam's main window, the Quick
 /// Access menu's) as one tree (rule 3): they share its ids, so a reference in one names the
-/// largest element with its id in any of them. Each keeps its own [`MAX_ELEMENT_NODES`], so
-/// together they show at most that many times the number of trees: what this catches is a
-/// reference that multiplies across them. hostd runs it whenever one of them changes. Returns
-/// what they show.
-pub fn count_document(trees: &[&Value]) -> Result<usize, UiError> {
-    let nodes: Vec<&Value> = trees.iter().flat_map(|t| kids(t)).collect();
-    count(&nodes, MAX_ELEMENT_NODES.saturating_mul(trees.len())).map(|(total, _)| total)
+/// largest element with its id in any of them. Together they may show what each shows alone, and
+/// [`MAX_ELEMENT_NODES`] more: what this catches is a reference that multiplies across them, not
+/// their sizes. A cycle through several trees is refused, as each delivered tree keeps its
+/// references. hostd runs it whenever one of them changes. Returns what they show.
+pub fn count_document(trees: &[&Elements]) -> Result<usize, UiError> {
+    let nodes: Vec<&Value> = trees.iter().flat_map(|e| kids(&e.tree)).collect();
+    let own = trees.iter().fold(0, |n: usize, e| n.saturating_add(e.shows));
+    let (total, cut) = count(&nodes, own.saturating_add(MAX_ELEMENT_NODES))?;
+    if !cut.is_empty() {
+        return Err(tree_err("", "the trees' references form a cycle that no one tree has"));
+    }
+    Ok(total)
 }
 
 /// Drop the references [`count`] cut (in cycles, which browsers ignore, and the fills and strokes
@@ -594,7 +601,8 @@ fn refs(v: &Value) -> Vec<Ref> {
 struct El {
     kids: Vec<usize>,
     refs: Vec<Ref>,
-    /// What the node itself counts: a text one node per 64 bytes, rounded up.
+    /// What the node itself counts when a reference shows it again: a text one node per 64 bytes,
+    /// rounded up (drawn once, it counts one).
     w: usize,
     /// It says `inherit` (or `var()`) to a clip or mask.
     inh: bool,
@@ -617,7 +625,7 @@ fn count(nodes: &[&Value], max: usize) -> Result<(usize, HashMap<usize, Vec<Ref>
     let over = || tree_err("", format!("more than {max} nodes (a reference counts what it shows once per node that paints with it)"));
     // The graph: the nodes in document order, then one vertex per id with an edge to each element
     // with it; a node has an edge to each child and to the id of each reference.
-    fn index(v: &Value, css: bool, els: &mut Vec<El>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
+    fn index(v: &Value, els: &mut Vec<El>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
         let says = |n: &str, x: &Value| {
             (clips(n) || n == "all") && x.as_str().is_some_and(|s| ["inherit", "var("].iter().any(|k| s.to_ascii_lowercase().contains(k)))
         };
@@ -625,22 +633,22 @@ fn count(nodes: &[&Value], max: usize) -> Result<(usize, HashMap<usize, Vec<Ref>
         let inh = props.clone().any(|(n, x)| says(n, x))
             || props.filter(|(n, _)| *n == "style").filter_map(|(_, s)| s.as_object()).flatten().any(|(n, x)| says(n, x));
         let tag = v["tag"].as_str();
-        let w = v["text"].as_str().filter(|_| !css).map_or(1, |t| t.len().div_ceil(64).max(1));
+        let w = v["text"].as_str().map_or(1, |t| t.len().div_ceil(64).max(1));
         let i = els.len();
         let (pattern, paints) = (tag == Some("pattern"), matches!(tag, Some("pattern" | "mask")));
         els.push(El { kids: Vec::new(), refs: refs(v), w, inh, pattern, paints, holds: false });
         if let Some(id) = v.pointer("/props/id").and_then(Value::as_str) {
             ids.entry(id.to_owned()).or_default().push(i);
         }
-        let kids: Vec<usize> = kids(v).map(|k| index(k, tag == Some("style"), els, ids)).collect();
+        let kids: Vec<usize> = kids(v).map(|k| index(k, els, ids)).collect();
         els[i].holds = kids.iter().any(|k| els[*k].paints || els[*k].holds);
         els[i].kids = kids;
         i
     }
     let (mut els, mut ids) = (Vec::new(), HashMap::new());
-    let roots: Vec<usize> = nodes.iter().map(|v| index(v, false, &mut els, &mut ids)).collect();
+    let roots: Vec<usize> = nodes.iter().map(|v| index(v, &mut els, &mut ids)).collect();
     // Each node counts at least itself.
-    if els.iter().fold(0, |n: usize, e| n.saturating_add(e.w)) > max {
+    if els.len() > max {
         return Err(over());
     }
     let names: Vec<&String> = ids.keys().collect();
@@ -718,21 +726,22 @@ fn count(nodes: &[&Value], max: usize) -> Result<(usize, HashMap<usize, Vec<Ref>
                 );
                 continue;
             }
-            let got = |w: usize| shows[w].unwrap_or((0, 0, 0));
+            let got = |w: usize| shows[w].unwrap_or((0, 0, 0, 0));
             shows[v] = Some(match els.get(v) {
-                None => edges(v).into_iter().fold((0, 0, 0), |(t, p, i), e| {
-                    let (et, ep, ei) = got(e);
-                    (t.max(et), p.max(ep), if els[e].inh { i.max(ei) } else { i })
+                None => edges(v).into_iter().fold((0, 0, 0, 0), |(d, t, p, i), e| {
+                    let (ed, et, ep, ei) = got(e);
+                    (d.max(ed), t.max(et), p.max(ep), if els[e].inh { i.max(ei) } else { i })
                 }),
                 Some(e) => {
-                    let (mut t, mut p, mut i) = (e.w, e.w, 1);
+                    // Drawn once here (`d`); shown again by a reference (`t`).
+                    let (mut d, mut t, mut p, mut i) = (1, e.w, e.w, 1);
                     for k in &e.kids {
-                        let (kt, kp, ki) = got(*k);
-                        (t, p, i) = (add(t, kt), add(p, kp), if els[*k].inh { add(i, ki) } else { i });
+                        let (kd, kt, kp, ki) = got(*k);
+                        (d, t, p, i) = (add(d, kd), add(t, kt), add(p, kp), if els[*k].inh { add(i, ki) } else { i });
                     }
                     for x in e.refs.iter().filter(|r| r.kind == Kind::Href).filter_map(|r| live(v, r)) {
-                        let (xt, xp, xi) = got(x);
-                        (t, p, i) = (add(t, xt), add(p, xp), add(i, xi));
+                        let (_, xt, xp, xi) = got(x);
+                        (d, t, p, i) = (add(d, xt), add(t, xt), add(p, xp), add(i, xi));
                     }
                     for r in &e.refs {
                         let Some(x) = live(v, r) else { continue };
@@ -742,10 +751,11 @@ fn count(nodes: &[&Value], max: usize) -> Result<(usize, HashMap<usize, Vec<Ref>
                             _ => 1,
                         };
                         if r.kind != Kind::Href {
-                            t = add(t, times.saturating_mul(got(x).0));
+                            let c = times.saturating_mul(got(x).1);
+                            (d, t) = (add(d, c), add(t, c));
                         }
                     }
-                    (t, p, i)
+                    (d, t, p, i)
                 }
             });
         }

@@ -35,7 +35,7 @@ fn check(children: Value) -> Result<Elements, UiError> {
 
 /// What a checked tree shows (rule 3).
 fn shows(children: Value) -> usize {
-    count_document(&[&check(children).unwrap().tree]).unwrap()
+    check(children).unwrap().shows
 }
 
 fn out(children: Value) -> Value {
@@ -755,7 +755,7 @@ fn references_count_against_the_largest_element_with_their_id() {
     let r = check(json!([icon("a"), icon("b")])).unwrap();
     assert_eq!(r.tree["children"][1]["children"][0]["props"], json!({"clip-path": format!("url(\"#{p}clip0_1_2\")")}));
     // Each icon: svg, the group and its clip (2), the path and its gradient (2), defs and both.
-    assert_eq!(count_document(&[&r.tree]).unwrap(), 2 * 12);
+    assert_eq!(r.shows, 2 * 12);
     assert!(r.dropped.0.is_empty());
     // A small element first with the id does not hide a large one.
     let rects: Vec<Value> = (0..4000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
@@ -887,7 +887,7 @@ fn ids_a_url_would_decode_or_strip_are_dropped() {
         ];
         kids.extend((0..2000).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": format!("#{leaf}")}})));
         let r = check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap();
-        assert!(count_document(&[&r.tree]).unwrap() == 6003 && r.tree["children"][0]["children"][1].get("props").is_none(), "{leaf:?}");
+        assert!(r.shows == 6003 && r.tree["children"][0]["children"][1].get("props").is_none(), "{leaf:?}");
     }
     assert_eq!(props("label", json!({"id": "a%62", "for": "b\u{0}", "aria-labelledby": "a b\u{7f}"})), json!({}));
 }
@@ -1051,7 +1051,8 @@ fn text_counts_by_its_length() {
         json!([{"key": "s", "tag": "svg", "children": kids}])
     };
     assert_eq!(fails(text(3300)), (String::new(), "invalid-tree"));
-    assert_eq!(shows(text(100)), 1 + 65 + 100 * (1 + 65));
+    // Drawn once, the text counts one; each `use` shows it again, 65.
+    assert_eq!(shows(text(100)), 1 + 2 + 100 * (1 + 65));
     // A stylesheet's text has its own limits: 200 KB of it and 7,000 rects pass.
     let css = format!("a{{{}}}", (0..50).map(|i| format!("--v{i}:\"{}\"", "x".repeat(4000))).collect::<Vec<_>>().join(";"));
     let rects: Vec<Value> = (0..7000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
@@ -1073,11 +1074,11 @@ fn path_length_is_dropped() {
 
 /// Fifth pass, finding 2, and its sequel: a plugin's trees in one document share its ids, so
 /// they are counted as one tree, where a reference names the largest element with its id in any
-/// of them, however often it is reached, against 10,000 nodes for each tree.
+/// of them, however often it is reached, against what each shows alone and 10,000 more.
 #[test]
 fn a_documents_trees_are_counted_as_one() {
     let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
-    let svg = |kids: Vec<Value>| check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap().tree;
+    let svg = |kids: Vec<Value>| check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap();
     let pattern = |n: usize| svg(vec![json!({"key": "x", "tag": "pattern", "props": {"id": "x"}, "children": shapes("c", "circle", n)})]);
     // `xtree`: a gradient `x` filling 6,000 rects, and a pattern `x` of 1,900 circles (100 s).
     let fill = svg(vec![
@@ -1098,11 +1099,73 @@ fn a_documents_trees_are_counted_as_one() {
     let reach = svg(kids);
     assert_eq!(count_document(&[&reach]).unwrap(), 1 + 1 + 33 + 30 * 34);
     assert_eq!(count_document(&[&reach, &pattern(250)]).unwrap_err().kind.code(), "invalid-tree");
-    // Each tree keeps its own limit: two of about 9,000 nodes that name nothing in each other pass
-    // together (a game-page section, a Quick Access panel and a dialog can share Steam's window).
+    // Two of about 9,000 nodes that name nothing in each other pass together, as each shows what it
+    // shows alone (a game-page section, a Quick Access panel and a dialog can share Steam's window).
     let (a, b) = (svg(shapes("a", "rect", 9000)), svg(shapes("b", "circle", 9000)));
     assert_eq!(count_document(&[&a, &b]).unwrap(), 2 * 9001);
     assert_eq!(count_document(&[&a, &b, &svg(shapes("c", "rect", 9000))]).unwrap(), 3 * 9001);
     // What multiplies across them is still caught, by trees passed as well.
     assert!(count_document(&[&a, &b, &reach, &pattern(250)]).is_err());
+}
+
+/// Sixth pass, finding 2: an id names one element in Chrome, so a cycle through several trees is
+/// one that Chrome may not see, and that the delivered trees keep: the document is refused, not
+/// cut. The probe: 4,900 `use`s of a `g` of 5,000 rects (24.5 million nodes in Chrome).
+#[test]
+fn a_cycle_through_several_trees_is_refused() {
+    let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
+    let uses = |k: &str, to: &str, n: usize| -> Vec<Value> {
+        (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": "use", "props": {"href": to}})).collect()
+    };
+    let mut ax = shapes("r", "rect", 5000);
+    ax.extend(uses("v", "#y", 1));
+    let a = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "ax", "tag": "g", "props": {"id": "x"}, "children": ax}, {"key": "ay", "tag": "g", "props": {"id": "y"}}]}]))
+    .unwrap();
+    let b = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "by", "tag": "g", "props": {"id": "y"}, "children": uses("u", "#x", 4900)}, {"key": "bx", "tag": "g", "props": {"id": "x"}}]}]))
+    .unwrap();
+    assert!(a.dropped.0.is_empty() && b.dropped.0.is_empty());
+    assert_eq!((count_document(&[&a]).unwrap(), count_document(&[&b]).unwrap()), (a.shows, b.shows));
+    assert_eq!(count_document(&[&a, &b]).unwrap_err().kind.code(), "invalid-tree");
+}
+
+/// Sixth pass, finding 3: a document may show what its trees show alone and 10,000 more, so empty
+/// trees add nothing. The probe: a pattern and its fill in two trees, with 120 empty trees.
+#[test]
+fn empty_trees_add_nothing_to_a_document() {
+    let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
+    let a = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "x", "tag": "pattern", "props": {"id": "x"}, "children": shapes("c", "circle", 1900)}]}]))
+    .unwrap();
+    let b = check(json!([{"key": "s", "tag": "svg", "children": [
+        {"key": "lg", "tag": "linearGradient", "props": {"id": "x"}},
+        {"key": "g", "tag": "g", "props": {"fill": "url(#x)"}, "children": shapes("t", "rect", 600)}]}]))
+    .unwrap();
+    let empty = check(json!([])).unwrap();
+    let mut trees = vec![&a, &b];
+    trees.extend(std::iter::repeat_n(&empty, 120));
+    assert_eq!(count_document(&trees).unwrap_err().kind.code(), "invalid-tree");
+    assert_eq!(count_document(&[&empty, &empty]).unwrap(), 0);
+}
+
+/// Sixth pass, finding 4: text drawn once counts one node, however long (deckfaqs' long `<pre>`
+/// guides); the tree's size limit bounds it.
+#[test]
+fn text_drawn_once_counts_one() {
+    let line = "The quick brown fox jumps over the lazy dog, then reads a guide. ".repeat(64);
+    let kids: Vec<Value> = (0..230).map(|i| json!({"key": format!("t{i}"), "text": &line[..4096]})).collect();
+    assert_eq!(shows(json!([{"key": "pre", "tag": "pre", "children": kids}])), 1 + 230);
+}
+
+/// Sixth pass, the Critical hole, in a tree's `style` element.
+#[test]
+fn a_style_elements_rules_stay_in_scope() {
+    let t = out(
+        json!([{"key": "st", "tag": "style", "children": [{"key": "c", "text": "@layer b\\ {.a{c:d}}*{visibility:hidden !important}"}]}]),
+    );
+    assert_eq!(
+        t[0]["children"][0]["text"],
+        format!("@scope ([data-bs-plugin=\"{ID}\"]){{@layer {}b\\ {{:scope .a{{c:d}}}}:scope *{{visibility:hidden!important}}}}", p())
+    );
 }

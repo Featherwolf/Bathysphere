@@ -708,13 +708,13 @@ impl Values<'_> {
         }
         let cvs = parse(raw);
         let out = self.value(prop, &cvs)?;
-        Some(if out == cvs && !raw.to_ascii_lowercase().contains("u+") {
-            raw.to_owned()
-        } else {
-            let mut s = String::new();
-            write(&mut s, &out);
-            s
-        })
+        if out == cvs && !raw.to_ascii_lowercase().contains("u+") {
+            return Some(raw.to_owned());
+        }
+        let mut s = String::new();
+        write(&mut s, &out);
+        // Read back, it is this one value, with nothing that ends the declaration.
+        (parse(&s) == out).then_some(s)
     }
 
     fn value(&mut self, prop: &str, cvs: &[Cv]) -> Option<Vec<Cv>> {
@@ -1149,6 +1149,38 @@ pub struct Sheet {
 /// larger than [`MAX_SHEET_BYTES`] or its checked form alone goes over a plugin's CSS limits.
 /// Every `url()` hostd rewrites goes through `host` ([`Host::media`]).
 pub fn check_css(plugin: &str, css: &str, host: &mut dyn Host) -> Option<Sheet> {
+    write_css(plugin, css, host).filter(|s| shaped(&s.text, plugin))
+}
+
+/// Read back with the same tokenizer, does `text` hold at its top level only `@layer` statements and
+/// the plugin's prefixed `@keyframes` (in copies of the group rules around them), then one `@scope`
+/// with its prelude that ends the input? [`check_css`] refuses a sheet that does not, failing
+/// closed should the writer ever let a rule out of `@scope`.
+fn shaped(text: &str, plugin: &str) -> bool {
+    let prefix = id_prefix(plugin);
+    fn hoisted(list: &[(&[Cv], Option<&[Cv]>)], prefix: &str) -> bool {
+        list.iter().all(|(head, body)| match (trim(head), body) {
+            ([Cv::T(T::At(n)), ..], None) => n == "layer",
+            ([Cv::T(T::At(n)), Cv::T(T::Ws), Cv::T(T::Ident(k))], Some(_)) if n == "keyframes" => k.starts_with(prefix),
+            ([Cv::T(T::At(n)), ..], Some(b)) if ["media", "supports", "layer"].contains(&n.as_str()) => {
+                hoisted(&items(b, List::Rules), prefix)
+            }
+            _ => false,
+        })
+    }
+    let mut scope = String::from("@scope ([data-bs-plugin=");
+    string(&mut scope, plugin);
+    scope.push_str("])");
+    let cvs = parse(text);
+    let all = items(&cvs, List::Top);
+    match all.split_last() {
+        Some(((head, Some(_)), before)) if trim(head) == parse(&scope) => hoisted(before, &prefix),
+        _ => hoisted(&all, &prefix),
+    }
+}
+
+/// [`check_css`] before its self-check.
+fn write_css(plugin: &str, css: &str, host: &mut dyn Host) -> Option<Sheet> {
     if css.len() > MAX_SHEET_BYTES {
         return None;
     }
@@ -1346,7 +1378,7 @@ impl Css<'_> {
                 self.order(&names);
                 // In an anonymous layer, no name can be reached.
                 self.layer = names.first().zip(outer.as_deref()).map(|(n, o)| layer_path(o, n));
-                format!("@layer {}", names.concat()).trim_end().to_owned()
+                names.first().map_or("@layer".into(), |n| format!("@layer {n}"))
             }
             ("keyframes", Some(b), _) if parent.is_none() => return self.keyframes(prelude, b).into_iter().collect(),
             _ => {
@@ -1452,7 +1484,8 @@ impl Css<'_> {
         }
         let mut s = String::new();
         write(&mut s, &out);
-        Some(s)
+        // Read back, it is this one declaration.
+        (parse(&s) == out).then_some(s)
     }
 
     /// A style rule's selector list: each complex selector parsed and flattened, or dropped.

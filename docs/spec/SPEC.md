@@ -2300,9 +2300,10 @@ they leave out.
      only as that component's child; `slot` is the prop's path in its typed shape, `/`-separated (`pages/2/content`).
      shim-l3 draws every slot in a mount of its own (rule 10), wherever Steam puts it (a `Dropdown` option's label
      in Steam's menu).
-3. **Limits and checks.** At most 10,000 nodes (slots count, a text one per 64 bytes, rounded up, except a `style` element's; a `doc`'s do not count).
+3. **Limits and checks.** At most 10,000 nodes (slots and texts count, a `doc`'s do not).
    A reference the browser resolves when it paints costs (the elements that paint with it) × (the nodes its target shows,
-   those of nested references included); a reference names the largest element with its id in the tree, and one in a
+   those of nested references included, and a text there one node per 64 bytes, rounded up, as it is drawn again; drawn
+   once, a text counts one, its size bounded by the tree's); a reference names the largest element with its id in the tree, and one in a
    cycle is dropped, as browsers ignore it. By kind: an `href` paints its target once (a `use`; a `pattern` or gradient
    that takes the children or stops of the one it names; a `textPath`); `fill` and `stroke`, which descendants inherit,
    paint a `pattern` once for every node their element shows (any descendant may inherit them: an author rule can make
@@ -2325,11 +2326,15 @@ they leave out.
    plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
    names the first element with its id there, wherever it is reached from. So hostd counts them as one tree, with this
    count (bathys-proto's `count_document`), each time one of them changes: a reference names the largest element with
-   its id in any of them, each tree keeps its own 10,000 nodes (they show at most 10,000 times their number together:
-   what this catches is a reference that multiplies across them, not their sizes), and a change that would take them
-   over draws its tree's error card. Other plugins' trees never join, as their ids carry other prefixes. Eight trees at the size limit, with 61,600 references
-   between them, take about 80 ms and 8 MiB in a release build, less than checking one of them (§10.2 measures it on
-   the device).
+   its id in any of them; together they may show what each shows alone and 10,000 more (what this catches is a
+   reference that multiplies across them, not their sizes, and an empty tree adds nothing); and a cycle through several
+   trees refuses the document, since Chrome resolves an id to one element and the delivered trees keep their
+   references. A change that would take them over, or close such a cycle, draws its tree's error card. Other plugins'
+   trees never join, as their ids carry other prefixes. hostd shows at most 8 of a plugin's trees in one document (a
+   ninth draws its error card): a route page, up to four game-page sections, a dialog, a context menu and the host
+   layer, of which Steam's main window holds the most. Eight trees at the size limit, with 61,600 references between
+   them, take about 80 ms and 13 MiB in a release build, less than checking one of them (§10.2 measures it on the
+   device).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
@@ -2404,7 +2409,7 @@ they leave out.
    `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
    no `var()` hides one), where rule 3 counts it. Each value is at most 4 KiB (256 KiB with a `data:`
    image), without `\`, `@`, `<`, `>`, `{` or `}`, read with the CSS tokenizer (function names compared decoded) and
-   set with `setProperty`, never as text. A `url()` is kept only when it is `url(#id)` of the tree or can be
+   set with `setProperty`, never as text; a value the check writes must read back as itself, or it is dropped. A `url()` is kept only when it is `url(#id)` of the tree or can be
    rewritten to host media: a `data:` image within `image.src`'s rules or an `asset:` path, delivered as its §6.4
    reference, which shim-l3 replaces with the `blob:` URL of the media worker's copy (`media.get`). Inside
    `image-set()`, `-webkit-image-set()`, `src()`, `cross-fade()`, `-webkit-cross-fade()` and `image()` every image
@@ -2525,13 +2530,16 @@ they leave out.
 
 15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
     cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
-    they are drawn, from the browser's own computed styles. Before a mount is shown, and after each update to it, it
-    reads for the mount's elements the computed `filter`, `backdrop-filter`, `mix-blend-mode`, `transform`,
-    `perspective`, `mask-image`, `box-shadow` and `text-shadow`, and the dash count of each dashed stroke
-    (`getTotalLength()` over the period of its `stroke-dasharray`). It also counts each element that a rule of the
-    plugin's CSS gives such an effect in another state: the rule's selector matched with its dynamic pseudo-classes
-    (`:hover`, `:focus`, `:focus-within`, `:active`, `:checked` and the like) removed, and rules that animate or
-    transition the effect. Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
+    they are drawn, from the browser's own computed styles. It is a stability guard: the security boundary is the static
+    checks, `@scope` and egress. shim-l3 reads, for the mount's elements, the computed `filter`, `backdrop-filter`,
+    `mix-blend-mode`, `transform`, `perspective`, `mask-image`, backgrounds, `box-shadow` and `text-shadow`, the box of
+    each, and the dash count of each dashed stroke (`getTotalLength()` over the period of its `stroke-dasharray`). It
+    reads them before the mount is shown and again on every change, rather than predicting states: a
+    `MutationObserver` on the mount's attributes, classes and children, listeners on the media queries the plugin's
+    stylesheets use, a `ResizeObserver`, focus moving in or out of the mount, and animation and transition start events.
+    An element that a `use`, a `pattern` or a `mask` shows again draws none of these effects: shim-l3 sets them to
+    `none !important` inline on the original, which the copies take (no corpus plugin draws `use` sprites or patterns).
+    Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
     - 4 elements with a `backdrop-filter` or a `mix-blend-mode` other than `normal` (1 at a time: a modal backdrop or a
       badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
     - 64 elements with a `filter` that blurs (`blur()`, `drop-shadow()`) (one per list item: SDH-PlayTime's game
@@ -2543,16 +2551,23 @@ they leave out.
       SDH-PlayTime's `card.css`, Junk-Store and MangoPeel's backdrop; shadows to 32px), and 8 shadows in one
       `box-shadow` or `text-shadow` (2);
     - 1,000 dashes in a stroke and 10,000 in the mount (about 40: a `3 3` reference line across a chart in Docky,
-      decky-speed-test and steamstatus-decky; decky-translator's progress ring has 1).
+      decky-speed-test and steamstatus-decky; decky-translator's progress ring has 1);
+    - 128 elements with a `text-shadow` (one per card or row: Deck-Shelves' card labels, up to 20 a shelf, and
+      SDH-PlayTime's achievement rows);
+    - a painted area of 16 times the mount's: the sum, over its elements, of each box's area inside the mount times its
+      layers, where a solid or image background counts 1, a gradient 4 and each text shadow 2 (about 4: a full page
+      of panels and cards, each background with at most one gradient, in 97 corpus uses).
 
     Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
     `!important` on those elements) and reports each kind as a drop, which hostd logs as it logs the checks' (rule
-    3). As a backstop, a frame longer than 100 ms after a mount is shown or updated hides that mount behind its error
-    card, and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
+    3). As a backstop, a frame longer than 100 ms after a mount is shown, updated or re-measured turns the plugin's
+    element look off (its mounts show their error card) and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
-    measurements of the fifth adversarial pass (a thousand mount-sized `backdrop-filter`s took 125 s, `blur(20px)` on
-    2,000 elements 18 s, fifty strokes of a million dashes 33 s; `box-shadow` measured cheap), so step 5 measures
-    them again on the device.
+    measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
+    `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
+    31.7 s, 10,000 stacked mount-sized radial gradients 51 s, 20 gradient layers on each of 2,000 elements 97 s, eight
+    64px text shadows on 2,000 elements 9.9 s; `box-shadow` measured cheap), so step 5 measures them again on the
+    device.
 
 ### 6.9 Plugin CSS (Phase D)
 
@@ -2598,7 +2613,11 @@ pseudo-classes in 20).
    mounts, Steam's components drawn there included, so selectors on Steam's classes under the plugin's own class
    (16 corpus plugins) work, while nothing outside the mounts, Steam's DOM included, can decide whether a rule
    applies. Rules meant for Steam's UI outside them (8 plugins' global selectors on Steam's classes, CSS Loader's
-   themes) never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2).
+   themes) never apply: theming Steam's UI is `contributes.themes`, still reserved (§3.2). hostd writes no rule head by
+   trimming or joining text: each is written token by token, and a declaration it writes must read back as itself, or
+   it is dropped. Failing closed, it then reads the whole written stylesheet back with the same tokenizer and refuses
+   it unless its top level is exactly `@layer` statements, the prefixed `@keyframes` in their group rules, and one
+   `@scope` with the plugin's prelude that ends the input.
 4. **Limits.** A stylesheet ≤ 256 KiB; a plugin's CSS (its `ui.styles` set and the `style` elements of its delivered
    trees) ≤ 512 KiB and ≤ 10,000 rules after the checks. `ui.styles` over them fails with `EQUOTA`, more than 2 a
    second with `ERATE`; a tree that would go over draws the error card.
@@ -4101,7 +4120,9 @@ reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or co
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
 length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
 stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, a plugin's trees in one
-document counted as one), and rule 15's paint budget, which shim-l3 applies at draw time
+document counted as one, against their own counts and 10,000 more, a cycle through them refused, text counted by length
+only where it is drawn again, and the written stylesheet read back and refused unless all but its keyframes are in
+`@scope`), and rule 15's paint budget, which shim-l3 applies at draw time
 from step 4; hostd does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
