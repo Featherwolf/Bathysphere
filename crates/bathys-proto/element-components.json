@@ -1,0 +1,461 @@
+{
+  "Button": {
+    "className": "class",
+    "disabled": "boolean",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "noFocusRing": "boolean",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "style": "style"
+  },
+  "ButtonItem": {
+    "bottomSeparator": "string",
+    "childrenContainerWidth": "string",
+    "childrenLayout": "string",
+    "className": "class",
+    "description": "node",
+    "disabled": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "label": "node",
+    "layout": "string",
+    "onClick": "handler",
+    "padding": "string",
+    "style": "style",
+    "tooltip": "string"
+  },
+  "ConfirmModal": {
+    "bAlertDialog": "boolean",
+    "bAllowFullSize": "boolean",
+    "bCancelDisabled": "boolean",
+    "bDestructiveWarning": "boolean",
+    "bDisableBackgroundDismiss": "boolean",
+    "bHideCloseIcon": "boolean",
+    "bMiddleDisabled": "boolean",
+    "bOKDisabled": "boolean",
+    "className": "class",
+    "modalClassName": "class",
+    "onCancel": "handler",
+    "onEscKeypress": "handler",
+    "onMiddleButton": "handler",
+    "onOK": "handler",
+    "strCancelButtonText": "node",
+    "strDescription": "node",
+    "strMiddleButtonText": "node",
+    "strOKButtonText": "node",
+    "strTitle": "node"
+  },
+  "DialogBody": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogBodyText": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogButton": {
+    "className": "class",
+    "disabled": "boolean",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "noFocusRing": "boolean",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "style": "style"
+  },
+  "DialogButtonPrimary": {
+    "className": "class",
+    "disabled": "boolean",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "noFocusRing": "boolean",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "style": "style"
+  },
+  "DialogButtonSecondary": {
+    "className": "class",
+    "disabled": "boolean",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "noFocusRing": "boolean",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "style": "style"
+  },
+  "DialogCheckbox": {
+    "bottomSeparator": "string",
+    "checked": "boolean",
+    "className": "class",
+    "controlled": "boolean",
+    "description": "node",
+    "disabled": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "label": "node",
+    "onChange": "handler",
+    "padding": "string",
+    "style": "style",
+    "tooltip": "string"
+  },
+  "DialogControlsSection": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogControlsSectionHeader": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogFooter": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogHeader": {
+    "className": "class",
+    "style": "style"
+  },
+  "DialogSubHeader": {
+    "className": "class",
+    "style": "style"
+  },
+  "Dropdown": {
+    "className": "class",
+    "disabled": "boolean",
+    "focusable": "boolean",
+    "menuLabel": "string",
+    "onChange": "handler",
+    "onMenuOpened": "handler",
+    "onMenuWillOpen": "handler",
+    "rgOptions": [
+      {
+        "data": "json",
+        "label": "node",
+        "options": [
+          {
+            "data": "json",
+            "label": "node"
+          }
+        ]
+      }
+    ],
+    "selectedOption": "json",
+    "strDefaultLabel": "string",
+    "style": "style"
+  },
+  "DropdownItem": {
+    "bottomSeparator": "string",
+    "childrenContainerWidth": "string",
+    "className": "class",
+    "description": "node",
+    "disabled": "boolean",
+    "focusable": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "label": "node",
+    "menuLabel": "string",
+    "onChange": "handler",
+    "onMenuOpened": "handler",
+    "onMenuWillOpen": "handler",
+    "padding": "string",
+    "rgOptions": [
+      {
+        "data": "json",
+        "label": "node",
+        "options": [
+          {
+            "data": "json",
+            "label": "node"
+          }
+        ]
+      }
+    ],
+    "selectedOption": "json",
+    "strDefaultLabel": "string",
+    "style": "style",
+    "tooltip": "string"
+  },
+  "Field": {
+    "bottomSeparator": "string",
+    "childrenContainerWidth": "string",
+    "childrenLayout": "string",
+    "className": "class",
+    "description": "node",
+    "disabled": "boolean",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "focusable": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "inlineWrap": "string",
+    "label": "node",
+    "noFocusRing": "boolean",
+    "onActivate": "handler",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "padding": "string",
+    "style": "style",
+    "tooltip": "string"
+  },
+  "Focusable": {
+    "childFocusDisabled": "boolean",
+    "className": "class",
+    "flow-children": "string",
+    "focusClassName": "class",
+    "focusWithinClassName": "class",
+    "focusableIfNoChildren": "boolean",
+    "noFocusRing": "boolean",
+    "onActivate": "handler",
+    "onCancelButton": "handler",
+    "onClick": "handler",
+    "onGamepadBlur": "handler",
+    "onGamepadDirection": "handler",
+    "onGamepadFocus": "handler",
+    "onOKActionDescription": "node",
+    "onOKButton": "handler",
+    "onOptionsActionDescription": "node",
+    "onOptionsButton": "handler",
+    "onSecondaryActionDescription": "node",
+    "onSecondaryButton": "handler",
+    "style": "style"
+  },
+  "Marquee": {
+    "center": "boolean",
+    "className": "class",
+    "delay": "number",
+    "direction": "string",
+    "fadeLength": "number",
+    "play": "boolean",
+    "resetOnPause": "boolean",
+    "speed": "number",
+    "style": "style"
+  },
+  "Menu": {
+    "cancelText": "node",
+    "label": "node",
+    "onCancel": "handler"
+  },
+  "MenuGroup": {
+    "disabled": "boolean",
+    "label": "node"
+  },
+  "MenuItem": {
+    "bInteractableItem": "boolean",
+    "disabled": "boolean",
+    "onClick": "handler",
+    "onSelected": "handler",
+    "selected": "boolean",
+    "tone": "string"
+  },
+  "ModalPosition": {},
+  "ModalRoot": {
+    "bAllowFullSize": "boolean",
+    "bCancelDisabled": "boolean",
+    "bDestructiveWarning": "boolean",
+    "bDisableBackgroundDismiss": "boolean",
+    "bHideCloseIcon": "boolean",
+    "bOKDisabled": "boolean",
+    "className": "class",
+    "modalClassName": "class",
+    "onCancel": "handler",
+    "onEscKeypress": "handler",
+    "onOK": "handler"
+  },
+  "PanelSection": {
+    "spinner": "boolean",
+    "title": "string"
+  },
+  "PanelSectionRow": {
+    "className": "class",
+    "style": "style"
+  },
+  "ProgressBar": {
+    "focusable": "boolean",
+    "indeterminate": "boolean",
+    "nProgress": "number",
+    "nTransitionSec": "number"
+  },
+  "ProgressBarItem": {
+    "bottomSeparator": "string",
+    "description": "node",
+    "focusable": "boolean",
+    "indentLevel": "number",
+    "indeterminate": "boolean",
+    "label": "node",
+    "layout": "string",
+    "nProgress": "number",
+    "nTransitionSec": "number"
+  },
+  "ProgressBarWithInfo": {
+    "bottomSeparator": "string",
+    "description": "node",
+    "focusable": "boolean",
+    "indentLevel": "number",
+    "indeterminate": "boolean",
+    "label": "node",
+    "layout": "string",
+    "nProgress": "number",
+    "nTransitionSec": "number",
+    "sOperationText": "node",
+    "sTimeRemaining": "node"
+  },
+  "ScrollPanelGroup": {
+    "className": "class",
+    "style": "style"
+  },
+  "SidebarNavigation": {
+    "onPageRequested": "handler",
+    "page": "string",
+    "pages": [
+      {
+        "content": "node",
+        "hideTitle": "boolean",
+        "icon": "node",
+        "identifier": "string",
+        "padding": "string",
+        "title": "node",
+        "visible": "boolean"
+      },
+      "=separator"
+    ],
+    "showTitle": "boolean",
+    "title": "node"
+  },
+  "SimpleModal": {},
+  "SliderField": {
+    "bottomSeparator": "string",
+    "className": "class",
+    "description": "node",
+    "disabled": "boolean",
+    "editableValue": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "label": "node",
+    "layout": "string",
+    "max": "number",
+    "min": "number",
+    "minimumDpadGranularity": "number",
+    "notchCount": "number",
+    "notchLabels": [
+      {
+        "label": "node",
+        "notchIndex": "number",
+        "value": "number"
+      }
+    ],
+    "notchTicksVisible": "boolean",
+    "onChange": "handler",
+    "padding": "string",
+    "resetValue": "number",
+    "showValue": "boolean",
+    "step": "number",
+    "style": "style",
+    "tooltip": "string",
+    "validValues": "string",
+    "value": "number",
+    "valueSuffix": "string"
+  },
+  "Spinner": {
+    "className": "class",
+    "style": "style"
+  },
+  "SteamSpinner": {
+    "background": "string",
+    "className": "class",
+    "style": "style"
+  },
+  "Tabs": {
+    "activeTab": "string",
+    "onShowTab": "handler",
+    "tabs": [
+      {
+        "content": "node",
+        "id": "string",
+        "title": "node"
+      }
+    ]
+  },
+  "TextField": {
+    "bAlwaysShowClearAction": "boolean",
+    "bIsPassword": "boolean",
+    "bShowClearAction": "boolean",
+    "className": "class",
+    "defaultValue": "string",
+    "description": "node",
+    "disabled": "boolean",
+    "inlineControls": "node",
+    "label": "node",
+    "mustBeEmail": "boolean",
+    "mustBeNumeric": "boolean",
+    "mustBeURL": "boolean",
+    "onBlur": "handler",
+    "onChange": "handler",
+    "onFocus": "handler",
+    "placeholder": "string",
+    "rangeMax": "number",
+    "rangeMin": "number",
+    "style": "style",
+    "tooltip": "string",
+    "value": "string"
+  },
+  "Toggle": {
+    "disabled": "boolean",
+    "onChange": "handler",
+    "value": "boolean"
+  },
+  "ToggleField": {
+    "bottomSeparator": "string",
+    "checked": "boolean",
+    "className": "class",
+    "description": "node",
+    "disabled": "boolean",
+    "highlightOnFocus": "boolean",
+    "icon": "node",
+    "indentLevel": "number",
+    "label": "node",
+    "onChange": "handler",
+    "padding": "string",
+    "style": "style",
+    "tooltip": "string"
+  }
+}
