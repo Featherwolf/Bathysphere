@@ -443,6 +443,10 @@ fn checked_sheets_read_back_the_same_and_hold_only_rewritten_urls() {
     for _ in 0..4_000 {
         let css = rng.text(&parts, 40);
         let mut host = Fake::default();
+        // The writer never needs the self-check.
+        if let Some(w) = write_css(ID, &css, &mut Fake::default()) {
+            assert!(shaped(&w.text, ID), "{css:?} → {}", w.text);
+        }
         let Some(s) = check_css(ID, &css, &mut host) else { continue };
         let cvs = parse(&s.text);
         assert_eq!(written(&cvs), s.text, "{css:?}");
@@ -614,4 +618,52 @@ fn stylesheets_pass_clips_and_masks_no_reference() {
     assert_eq!(scoped(kept), format!(":scope {kept}"));
     assert_eq!(value("--u", "url(#g)"), None, "in a tree too");
     assert_eq!(value("mask", "linear-gradient(red,var(--c))").as_deref(), Some("linear-gradient(red,var(--c))"), "a tree counts its own");
+}
+
+/// Sixth pass, the Critical hole: a block `@layer` whose name ends in an escaped space lost that
+/// space (the writer trimmed its head), so the `{` after it was escaped and the next rule landed
+/// outside `@scope`, at the top level. The writer trims nothing now.
+#[test]
+fn no_rule_leaves_scope() {
+    let p = p();
+    // The probe at the top level, as `ui.styles` and a tree's `style` element send it, and in a
+    // style rule.
+    for (css, out) in [
+        (
+            "@layer b\\ {.a{c:d}}*{visibility:hidden !important}",
+            format!("@layer {p}b\\ {{:scope .a{{c:d}}}}:scope *{{visibility:hidden!important}}"),
+        ),
+        (".x{@layer b\\ {.a{c:d}}*{x:y}}", format!("@layer {p}b\\ {{:scope :is(:scope .x) .a{{c:d}}}}:scope :is(:scope .x) *{{x:y}}")),
+        ("@layer {.a{c:d}}*{x:y}", "@layer{:scope .a{c:d}}:scope *{x:y}".into()),
+    ] {
+        assert_eq!(scoped(css), out, "{css}");
+    }
+}
+
+/// Sixth pass, the Critical hole: `check_css` reads its sheet back and refuses it unless its top
+/// level is `@layer` statements, prefixed `@keyframes` in their group rules, then one `@scope`
+/// that ends it, whatever the writer did.
+#[test]
+fn the_self_check_refuses_rules_outside_scope() {
+    let p = p();
+    let scope = format!("@scope ([data-bs-plugin=\"{ID}\"])");
+    for bad in [
+        // What the old writer wrote for the probe: the `@scope` block closes early.
+        format!("{scope}{{@layer {p}b\\{{:scope .a{{c:d}}}}:scope *{{visibility:hidden!important}}}}"),
+        format!("*{{x:y}}{scope}{{a{{b:c}}}}"),
+        format!("{scope}{{a{{b:c}}}}*{{x:y}}"),
+        format!("{scope}{{a{{b:c}}}}{scope}{{a{{b:c}}}}"),
+        format!("@media (x){{a{{b:c}}}}{scope}{{}}"),
+        "@keyframes k{from{x:y}}".into(),
+        "@scope ([data-bs-plugin=\"other\"]){a{b:c}}".into(),
+        format!("@layer {p}a{{a{{b:c}}}}"),
+    ] {
+        assert!(!shaped(&bad, ID), "{bad}");
+    }
+    for good in [
+        String::new(),
+        format!("@layer {p}a,{p}b;@keyframes {p}k{{from{{x:y}}}}@media (x){{@layer {p}a{{@keyframes {p}j{{}}}}}}{scope}{{a{{b:c}}}}"),
+    ] {
+        assert!(shaped(&good, ID), "{good}");
+    }
 }
