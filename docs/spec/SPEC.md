@@ -2324,9 +2324,10 @@ they leave out.
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
    plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
    names the first element with its id there, wherever it is reached from. So hostd counts them as one tree, with this
-   count and this limit (bathys-proto's `count_document`), each time one of them changes: a reference names the largest
-   element with its id in any of them, and a change that would take them over draws its tree's error card. Other
-   plugins' trees never join, as their ids carry other prefixes. Eight trees at the size limit, with 61,600 references
+   count (bathys-proto's `count_document`), each time one of them changes: a reference names the largest element with
+   its id in any of them, each tree keeps its own 10,000 nodes (they show at most 10,000 times their number together:
+   what this catches is a reference that multiplies across them, not their sizes), and a change that would take them
+   over draws its tree's error card. Other plugins' trees never join, as their ids carry other prefixes. Eight trees at the size limit, with 61,600 references
    between them, take about 80 ms and 8 MiB in a release build, less than checking one of them (§10.2 measures it on
    the device).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
