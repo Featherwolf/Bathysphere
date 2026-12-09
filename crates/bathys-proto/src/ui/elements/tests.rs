@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::ui::data_ref;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(crate) const ID: &str = "io.example.notes";
 
@@ -31,6 +31,11 @@ fn p() -> String {
 
 fn check(children: Value) -> Result<Elements, UiError> {
     check_elements(ID, &json!({"type": "elements", "children": children}), &mut Fake::default())
+}
+
+/// What a checked tree shows (rule 3).
+fn shows(children: Value) -> usize {
+    count_document(&[&check(children).unwrap().tree]).unwrap()
 }
 
 fn out(children: Value) -> Value {
@@ -749,7 +754,8 @@ fn references_count_against_the_largest_element_with_their_id() {
     };
     let r = check(json!([icon("a"), icon("b")])).unwrap();
     assert_eq!(r.tree["children"][1]["children"][0]["props"], json!({"clip-path": format!("url(\"#{p}clip0_1_2\")")}));
-    assert_eq!(r.uses, BTreeMap::from([(format!("{p}clip0_1_2"), 2), (format!("{p}paint0_linear_1_2"), 2)]));
+    // Each icon: svg, the group and its clip (2), the path and its gradient (2), defs and both.
+    assert_eq!(count_document(&[&r.tree]).unwrap(), 2 * 12);
     assert!(r.dropped.0.is_empty());
     // A small element first with the id does not hide a large one.
     let rects: Vec<Value> = (0..4000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
@@ -762,15 +768,14 @@ fn references_count_against_the_largest_element_with_their_id() {
     // Nor when a reference inside the large one is a cycle, which is dropped.
     kids[1]["children"][0]["props"] = json!({"fill": "url(#x)"});
     assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids}])), (String::new(), "invalid-tree"));
-    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+    // `x` shows 3; each `use` 1 and those 3; `y` 1 and its `use`.
+    let t = json!([{"key": "s", "tag": "svg", "children": [
         {"key": "g", "tag": "g", "props": {"id": "x"}, "children": [{"key": "r1", "tag": "rect"}, {"key": "r2", "tag": "rect"}]},
         {"key": "u1", "tag": "use", "props": {"href": "#x"}},
         {"key": "u2", "tag": "use", "props": {"href": "#x"}},
         {"key": "h", "tag": "g", "props": {"id": "y"}, "children": [{"key": "u3", "tag": "use", "props": {"href": "#x"}}]},
-    ]}]))
-    .unwrap();
-    assert_eq!(r.uses, BTreeMap::from([(format!("{p}x"), 3)]));
-    assert_eq!(r.shown, BTreeMap::from([(format!("{p}x"), 3), (format!("{p}y"), 5)]));
+    ]}]);
+    assert_eq!(shows(t), 1 + 3 + 4 + 4 + 5);
 }
 
 /// Adversarial review, hole 6, and the first review's component gaps and finding 5.
@@ -862,15 +867,12 @@ fn paint_references_count_what_they_paint() {
     ];
     kids.extend((0..100).map(|i| json!({"key": format!("r{i}"), "tag": "rect", "props": {"fill": "url(#a)"}})));
     assert_eq!(fails(json!([{"key": "s", "tag": "svg", "children": kids}])), (String::new(), "invalid-tree"));
-    // Inline styles count too, and every reference is reported for hostd.
-    let p = p();
-    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+    // Inline styles count too: the rect shows the gradient (3 nodes) for each of its references.
+    let t = json!([{"key": "s", "tag": "svg", "children": [
         {"key": "g", "tag": "linearGradient", "props": {"id": "g"}, "children": [{"key": "a", "tag": "stop"}, {"key": "b", "tag": "stop"}]},
         {"key": "r", "tag": "rect", "props": {"fill": "url(#g)", "style": {"stroke": "url(#g)", "mask": "url(#g)"}}},
-    ]}]))
-    .unwrap();
-    assert_eq!(r.uses, BTreeMap::from([(format!("{p}g"), 3)]));
-    assert_eq!(r.shown[&format!("{p}g")], 3);
+    ]}]);
+    assert_eq!(shows(t), 1 + 3 + (1 + 3 * 3));
 }
 
 /// Re-check, hole 2: an id that a URL's fragment would decode or strip is no id, so `%78` cannot
@@ -885,7 +887,7 @@ fn ids_a_url_would_decode_or_strip_are_dropped() {
         ];
         kids.extend((0..2000).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": format!("#{leaf}")}})));
         let r = check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap();
-        assert!(r.uses.is_empty() && r.tree["children"][0]["children"][1].get("props").is_none(), "{leaf:?}");
+        assert!(count_document(&[&r.tree]).unwrap() == 6003 && r.tree["children"][0]["children"][1].get("props").is_none(), "{leaf:?}");
     }
     assert_eq!(props("label", json!({"id": "a%62", "for": "b\u{0}", "aria-labelledby": "a b\u{7f}"})), json!({}));
 }
@@ -955,17 +957,17 @@ fn a_clip_counts_once_per_node_that_inherits_it() {
     assert_eq!(fails(tree(json!({"clip-path": "inherit"}))), (String::new(), "invalid-tree"));
     assert_eq!(fails(tree(json!({"all": "inherit"}))), (String::new(), "invalid-tree"));
     assert_eq!(fails(tree(json!({"-webkit-clip-path": "var(--c)"}))), (String::new(), "invalid-tree"));
-    assert_eq!(check(tree(json!({}))).unwrap().uses[&format!("{}m", p())], 1);
+    // Without `inherit`, the clip (201 nodes) counts once.
+    assert_eq!(shows(tree(json!({}))), 1 + 201 + 201 + 201);
     // The plot: once.
     let dots: Vec<Value> = (0..5000).map(|i| json!({"key": format!("p{i}"), "tag": "circle", "props": {"r": "1"}})).collect();
-    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+    let t = json!([{"key": "s", "tag": "svg", "children": [
         {"key": "c", "tag": "clipPath", "props": {"id": "plot"}, "children": [{"key": "cr", "tag": "rect", "props": {"width": "100"}}]},
         {"key": "g", "tag": "g", "props": {"clip-path": "url(#plot)"}, "children": dots},
-    ]}]))
-    .unwrap();
-    assert_eq!((r.uses[&format!("{}plot", p())], r.shown[&format!("{}plot", p())]), (1, 2));
+    ]}]);
+    assert_eq!(shows(t), 1 + 2 + 5001 + 2);
     // A `use` that inherits brings in what inherits in its target.
-    let r = check(json!([{"key": "s", "tag": "svg", "children": [
+    let t = json!([{"key": "s", "tag": "svg", "children": [
         {"key": "c", "tag": "clipPath", "props": {"id": "c"}, "children": [{"key": "cr", "tag": "rect"}]},
         {"key": "t", "tag": "g", "props": {"id": "t", "clip-path": "inherit"}, "children": rects("x", json!({"clip-path": "inherit"}))},
         {"key": "t2", "tag": "g", "props": {"id": "t2"}, "children": rects("y", json!({"clip-path": "inherit"}))},
@@ -973,10 +975,10 @@ fn a_clip_counts_once_per_node_that_inherits_it() {
             {"key": "u", "tag": "use", "props": {"href": "#t", "style": {"clip-path": "inherit"}}},
             {"key": "u2", "tag": "use", "props": {"href": "#t2", "style": {"clip-path": "inherit"}}},
         ]},
-    ]}]))
-    .unwrap();
-    // The group, `u` and what inherits in `t`; `u2`, whose target does not inherit.
-    assert_eq!(r.uses[&format!("{}c", p())], 1 + 202 + 1);
+    ]}]);
+    // The clip (2 nodes) counts for the group, `u` and what inherits in `t` (202), and `u2`,
+    // whose target does not inherit.
+    assert_eq!(shows(t), 1 + 2 + 201 + 201 + (1 + 202 + 202) + (1 + 202 + 1) * 2);
 }
 
 /// Third pass, hole 5: a reference in a cycle is dropped, as browsers ignore it, and the tree drawn.
@@ -1015,12 +1017,10 @@ fn pattern_fills_count_once_per_node_that_paints_them() {
     };
     assert_eq!(fails(tree(1900, 6000, json!({"fill": "url(#p)"}))), (String::new(), "invalid-tree"));
     assert_eq!(fails(tree(60, 160, json!({"style": {"stroke": "url(#p)"}}))), (String::new(), "invalid-tree"));
-    let r = check(tree(20, 160, json!({"fill": "url(#p)"}))).unwrap();
-    assert_eq!((r.uses[&format!("{}p", p())], r.paints[&format!("{}p", p())]), (1, 161));
-    assert_eq!(r.patterns, BTreeSet::from([format!("{}p", p())]));
+    // The pattern (21 nodes) once for each of the group's 161 nodes.
+    assert_eq!(shows(tree(20, 160, json!({"fill": "url(#p)"}))), 1 + 21 + 3 + 161 + 161 * 21);
     // A gradient paints once: SDH-CssLoader's inline gradient fill.
-    let r = check(tree(1, 9000, json!({"style": {"fill": "url(#lg)"}}))).unwrap();
-    assert_eq!(r.uses[&format!("{}lg", p())], 1);
+    assert_eq!(shows(tree(1, 9000, json!({"style": {"fill": "url(#lg)"}}))), 1 + 2 + 3 + 9001 + 3);
     // Pattern and mask contents inherit from where they are, and are painted wherever they are
     // used: an element that holds one names nothing with `fill` or `stroke` (a gradient here may be
     // a pattern in another tree), and in a pattern nothing clips or masks.
@@ -1051,7 +1051,7 @@ fn text_counts_by_its_length() {
         json!([{"key": "s", "tag": "svg", "children": kids}])
     };
     assert_eq!(fails(text(3300)), (String::new(), "invalid-tree"));
-    assert_eq!(check(text(100)).unwrap().shown[&format!("{}t", p())], 65);
+    assert_eq!(shows(text(100)), 1 + 65 + 100 * (1 + 65));
     // A stylesheet's text has its own limits: 200 KB of it and 7,000 rects pass.
     let css = format!("a{{{}}}", (0..50).map(|i| format!("--v{i}:\"{}\"", "x".repeat(4000))).collect::<Vec<_>>().join(";"));
     let rects: Vec<Value> = (0..7000).map(|i| json!({"key": format!("r{i}"), "tag": "rect"})).collect();
@@ -1071,22 +1071,35 @@ fn path_length_is_dropped() {
     assert_eq!(t[0]["children"][0]["props"], json!({"d": "M0 0C400 0 800 800 1280 0", "stroke-dasharray": "3 3", "style": {}}));
 }
 
-/// Fifth pass, finding 2: hostd charges a tree's `fill` and `stroke` painters against a `pattern`
-/// with the same id in another tree, so the check reports them, and which ids are patterns.
+/// Fifth pass, finding 2, and its sequel: a plugin's trees in one document share its ids, so
+/// they are counted as one tree, where a reference names the largest element with its id in any
+/// of them, however often it is reached.
 #[test]
-fn fills_report_their_painters_for_patterns_in_other_trees() {
-    let p = p();
+fn a_documents_trees_are_counted_as_one() {
     let shapes = |k: &str, tag: &str, n: usize| -> Vec<Value> { (0..n).map(|i| json!({"key": format!("{k}{i}"), "tag": tag})).collect() };
-    let a = check(json!([{"key": "s", "tag": "svg", "children": [
-        {"key": "x", "tag": "pattern", "props": {"id": "x"}, "children": shapes("c", "circle", 1900)}]}]))
-    .unwrap();
-    let b = check(json!([{"key": "s", "tag": "svg", "children": [
-        {"key": "lg", "tag": "linearGradient", "props": {"id": "x"}},
-        {"key": "g", "tag": "g", "props": {"fill": "url(#x)"}, "children": shapes("t", "rect", 6000)}]}]))
-    .unwrap();
-    let x = format!("{p}x");
-    assert_eq!((a.patterns.contains(&x), a.shown[&x]), (true, 1901));
-    assert_eq!((b.patterns.contains(&x), b.uses[&x], b.paints[&x], b.shown[&x]), (false, 1, 6001, 1));
-    // hostd's rule (rule 3): (uses + paints, as `x` is a pattern in a tree) × the largest `shown`.
-    assert!((b.uses[&x] + b.paints[&x]) * a.shown[&x].max(b.shown[&x]) > MAX_ELEMENT_NODES);
+    let svg = |kids: Vec<Value>| check(json!([{"key": "s", "tag": "svg", "children": kids}])).unwrap().tree;
+    let pattern = |n: usize| svg(vec![json!({"key": "x", "tag": "pattern", "props": {"id": "x"}, "children": shapes("c", "circle", n)})]);
+    // `xtree`: a gradient `x` filling 6,000 rects, and a pattern `x` of 1,900 circles (100 s).
+    let fill = svg(vec![
+        json!({"key": "lg", "tag": "linearGradient", "props": {"id": "x"}}),
+        json!({"key": "g", "tag": "g", "props": {"fill": "url(#x)"}, "children": shapes("t", "rect", 6000)}),
+    ]);
+    let pat = pattern(1900);
+    assert_eq!((count_document(&[&fill]).unwrap(), count_document(&[&pat]).unwrap()), (6004, 1902));
+    assert_eq!(count_document(&[&pat, &fill]).unwrap_err().kind.code(), "invalid-tree");
+    assert_eq!(count_document(&[&fill, &pat]).unwrap_err().kind.code(), "invalid-tree");
+    // `xreach`: 30 `use`s of a symbol filling 31 nodes with `x`, a pattern of 250 circles in the
+    // other tree: 232,500 circles painted, which per-id sums put at 8,348.
+    let mut kids = vec![
+        json!({"key": "lg", "tag": "linearGradient", "props": {"id": "x"}}),
+        json!({"key": "sym", "tag": "symbol", "props": {"id": "s"}, "children": [{"key": "g", "tag": "g", "props": {"fill": "url(#x)"}, "children": shapes("r", "rect", 30)}]}),
+    ];
+    kids.extend((0..30).map(|i| json!({"key": format!("u{i}"), "tag": "use", "props": {"href": "#s"}})));
+    let reach = svg(kids);
+    assert_eq!(count_document(&[&reach]).unwrap(), 1 + 1 + 33 + 30 * 34);
+    assert_eq!(count_document(&[&reach, &pattern(250)]).unwrap_err().kind.code(), "invalid-tree");
+    // Trees that name nothing in each other add up, within one tree's limit.
+    let (a, b) = (svg(shapes("a", "rect", 4000)), svg(shapes("b", "circle", 4000)));
+    assert_eq!(count_document(&[&a, &b]).unwrap(), 2 * 4001);
+    assert!(count_document(&[&a, &b, &svg(shapes("c", "rect", 2000))]).is_err());
 }

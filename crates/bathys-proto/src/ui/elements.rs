@@ -10,7 +10,7 @@
 //! `element-components.json`. hostd supplies what needs its state through [`Host`]: host media
 //! for image URLs, and the sanitised `doc` of an element's `html`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
@@ -439,19 +439,6 @@ pub struct Elements {
     pub css_rules: usize,
     /// What the check dropped, for hostd's log (rule 3).
     pub dropped: Dropped,
-    /// Per id (prefixed) the times the tree's references show it if it is no `pattern`: an `href`,
-    /// a `fill` or a `stroke` once, a clip or mask once per node that inherits it. The plugin's
-    /// trees in one document share ids, and a reference names the first element with its id there,
-    /// so hostd counts them across those trees (rule 3).
-    pub uses: BTreeMap<String, usize>,
-    /// Per id of the tree the nodes its largest element shows (its subtree, with what the
-    /// references in it show).
-    pub shown: BTreeMap<String, usize>,
-    /// Per id the nodes that paint with the tree's `fill` and `stroke` references to it, which
-    /// each paint a `pattern` once.
-    pub paints: BTreeMap<String, usize>,
-    /// The ids of the tree whose element is a `pattern`.
-    pub patterns: BTreeSet<String>,
 }
 
 /// The prefix of a plugin's ids, keyframe and layer names: `bs`, the first 16 hex digits of the
@@ -507,29 +494,47 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
     first.children(children, "", 0, Cx::default())?;
     let ids = first.ids;
     let mut w = Walk::new(plugin, host, Some(&ids));
-    let children = w.children(children, "", 0, Cx::default())?;
-    let mut e = Elements {
-        tree: json!({"type": "elements", "children": children}),
-        handlers: w.handlers,
-        css_bytes: w.css.0,
-        css_rules: w.css.1,
-        dropped: w.dropped,
-        uses: PerId::new(),
-        shown: PerId::new(),
-        paints: PerId::new(),
-        patterns: BTreeSet::new(),
-    };
-    count(&mut e)?;
-    Ok(e)
+    let mut children = w.children(children, "", 0, Cx::default())?;
+    let (_, cut) = count(&children.iter().collect::<Vec<_>>())?;
+    let mut i = 0;
+    for v in &mut children {
+        strip(v, &mut i, &cut, &mut w.dropped);
+    }
+    let tree = json!({"type": "elements", "children": children});
+    Ok(Elements { tree, handlers: w.handlers, css_bytes: w.css.0, css_rules: w.css.1, dropped: w.dropped })
+}
+
+/// Count a plugin's delivered trees that share one document (Steam's main window, the Quick
+/// Access menu's) as one tree (rule 3): they share its ids, so a reference in one names the
+/// largest element with its id in any of them, and together they show at most
+/// [`MAX_ELEMENT_NODES`]. hostd runs it whenever one of them changes. Returns what they show.
+pub fn count_document(trees: &[&Value]) -> Result<usize, UiError> {
+    count(&trees.iter().flat_map(|t| kids(t)).collect::<Vec<_>>()).map(|(total, _)| total)
+}
+
+/// Drop the references [`count`] cut (in cycles, which browsers ignore, and the fills and strokes
+/// where [`El::holds`]) from the delivered tree, numbering its nodes in document order.
+fn strip(v: &mut Value, i: &mut usize, cut: &HashMap<usize, Vec<Ref>>, dropped: &mut Dropped) {
+    if let (Some(rs), Some(props)) = (cut.get(i), v.get_mut("props").and_then(Value::as_object_mut)) {
+        for r in rs {
+            match &r.decl {
+                Some(d) => props.get_mut("style").and_then(Value::as_object_mut).and_then(|s| s.remove(d)),
+                None => props.remove(&r.prop),
+            };
+        }
+        let key = v["key"].as_str().unwrap_or_default();
+        dropped.add("reference", || format!("{key}: {}", rs[0].decl.as_ref().map_or(rs[0].prop.clone(), |d| format!("style/{d}"))));
+    }
+    *i += 1;
+    for k in v.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
+        strip(k, i, cut, dropped);
+    }
 }
 
 /// A node's children.
 fn kids(v: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     v.get("children").and_then(Value::as_array).into_iter().flatten()
 }
-
-/// A count per id (prefixed).
-type PerId = BTreeMap<String, usize>;
 
 /// How a reference reaches what paints with it (rule 3).
 #[derive(Clone, Copy, PartialEq)]
@@ -543,6 +548,7 @@ enum Kind {
 }
 
 /// A reference to an id: the attribute, or the declaration of the inline style, that holds it.
+#[derive(Clone)]
 struct Ref {
     prop: String,
     decl: Option<String>,
@@ -602,10 +608,12 @@ struct El {
 /// show. A reference shows its target once per node that paints with it: an `href` once; a
 /// `fill` or `stroke` once per node its element shows if it names a `pattern`, else once; a clip or
 /// mask once for its element and each descendant that inherits it (through a `use` too). A
-/// reference names the largest element with its id. References in a cycle, and fills and strokes
-/// where [`El::holds`], are dropped. Fills in what [`Elements`] reports per id.
-fn count(out: &mut Elements) -> Result<(), UiError> {
-    let Some(nodes) = out.tree.get_mut("children").and_then(Value::as_array_mut) else { return Ok(()) };
+/// reference names the largest element with its id. Returns the total, and the references to drop
+/// (in cycles, and fills and strokes where [`El::holds`]) by node in document order.
+fn count(nodes: &[&Value]) -> Result<(usize, HashMap<usize, Vec<Ref>>), UiError> {
+    let over = || {
+        tree_err("", format!("more than {MAX_ELEMENT_NODES} nodes (a reference counts what it shows once per node that paints with it)"))
+    };
     // The graph: the nodes in document order, then one vertex per id with an edge to each element
     // with it; a node has an edge to each child and to the id of each reference.
     fn index(v: &Value, css: bool, els: &mut Vec<El>, ids: &mut HashMap<String, Vec<usize>>) -> usize {
@@ -630,6 +638,10 @@ fn count(out: &mut Elements) -> Result<(), UiError> {
     }
     let (mut els, mut ids) = (Vec::new(), HashMap::new());
     let roots: Vec<usize> = nodes.iter().map(|v| index(v, false, &mut els, &mut ids)).collect();
+    // Each node counts at least itself.
+    if els.iter().fold(0, |n: usize, e| n.saturating_add(e.w)) > MAX_ELEMENT_NODES {
+        return Err(over());
+    }
     let names: Vec<&String> = ids.keys().collect();
     let vertex: HashMap<&String, usize> = names.iter().enumerate().map(|(j, id)| (*id, els.len() + j)).collect();
     let pattern: Vec<bool> = names.iter().map(|id| ids[*id].iter().any(|e| els[*e].pattern)).collect();
@@ -686,7 +698,7 @@ fn count(out: &mut Elements) -> Result<(), UiError> {
     // first.
     let cap = MAX_ELEMENT_NODES + 1;
     let add = |a: usize, b: usize| a.saturating_add(b).min(cap);
-    let (mut shows, mut uses, mut paints) = (vec![None; n], PerId::new(), PerId::new());
+    let mut shows = vec![None; n];
     for s in 0..n {
         let mut todo = vec![(s, false)];
         while let Some((v, done)) = todo.pop() {
@@ -728,12 +740,6 @@ fn count(out: &mut Elements) -> Result<(), UiError> {
                             Kind::Clip => i,
                             _ => 1,
                         };
-                        let u = uses.entry(r.id.clone()).or_default();
-                        *u = u.saturating_add(if r.kind == Kind::Paint { 1 } else { times });
-                        if r.kind == Kind::Paint {
-                            let n = paints.entry(r.id.clone()).or_default();
-                            *n = n.saturating_add(p);
-                        }
                         if r.kind != Kind::Href {
                             t = add(t, times.saturating_mul(got(x).0));
                         }
@@ -745,42 +751,15 @@ fn count(out: &mut Elements) -> Result<(), UiError> {
     }
     let total = roots.iter().fold(0, |n: usize, r| n.saturating_add(shows[*r].map_or(0, |s| s.0)));
     if total > MAX_ELEMENT_NODES {
-        return Err(tree_err(
-            "",
-            format!("more than {MAX_ELEMENT_NODES} nodes (a reference counts what it shows once per node that paints with it)"),
-        ));
+        return Err(over());
     }
-    // Drop the references in cycles, as browsers ignore them, and the fills and strokes above.
-    fn strip(v: &mut Value, i: &mut usize, cut: &HashMap<usize, Vec<&Ref>>, dropped: &mut Dropped) {
-        if let (Some(rs), Some(props)) = (cut.get(i), v.get_mut("props").and_then(Value::as_object_mut)) {
-            for r in rs {
-                match &r.decl {
-                    Some(d) => props.get_mut("style").and_then(Value::as_object_mut).and_then(|s| s.remove(d)),
-                    None => props.remove(&r.prop),
-                };
-            }
-            let key = v["key"].as_str().unwrap_or_default();
-            dropped.add("reference", || format!("{key}: {}", rs[0].decl.as_ref().map_or(rs[0].prop.clone(), |d| format!("style/{d}"))));
-        }
-        *i += 1;
-        for k in v.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
-            strip(k, i, cut, dropped);
-        }
-    }
-    let mut cut: HashMap<usize, Vec<&Ref>> = HashMap::new();
+    let mut cut: HashMap<usize, Vec<Ref>> = HashMap::new();
     for (v, e) in els.iter().enumerate() {
         for r in e.refs.iter().filter(|r| target(r).is_some() && live(v, r).is_none()) {
-            cut.entry(v).or_default().push(r);
+            cut.entry(v).or_default().push(r.clone());
         }
     }
-    let mut i = 0;
-    for v in nodes.iter_mut() {
-        strip(v, &mut i, &cut, &mut out.dropped);
-    }
-    out.shown = names.iter().map(|id| ((*id).clone(), shows[vertex[*id]].map_or(0, |s| s.0))).collect();
-    out.patterns = names.iter().zip(&pattern).filter(|(_, p)| **p).map(|(id, _)| (*id).clone()).collect();
-    (out.uses, out.paints) = (uses, paints);
-    Ok(())
+    Ok((total, cut))
 }
 
 /// Where a node is.

@@ -2322,11 +2322,13 @@ they leave out.
    handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
    drawable when one part of it is refused; the checks report the first of each kind with where it was (control and non-ASCII characters written `\u{…}`, cut to 80 bytes), and hostd
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
-   plugin's trees shown in one document share their ids, and a reference names the first element with its id there. So
-   the checks report, per id, the times the tree's references show it if it is no `pattern` (`uses`), the nodes that
-   paint with its `fill` and `stroke` references to it (`paints`), what its largest element shows (`shown`) and whether
-   that element is a `pattern`; and hostd adds to those trees' own counts, for each id, the trees' `uses`, plus their
-   `paints` if the element with that id is a `pattern` in any of them, times the largest `shown` among them.
+   plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
+   names the first element with its id there, wherever it is reached from. So hostd counts them as one tree, with this
+   count and this limit (bathys-proto's `count_document`), each time one of them changes: a reference names the largest
+   element with its id in any of them, and a change that would take them over draws its tree's error card. Other
+   plugins' trees never join, as their ids carry other prefixes. Eight trees at the size limit, with 61,600 references
+   between them, take about 80 ms and 8 MiB in a release build, less than checking one of them (§10.2 measures it on
+   the device).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
    `link`, `meta`, `base`, `template`, `noscript`, `portal`, `math`, `html`, `head`, `body` and `title` (dropped with
    their subtree); another lowercase name but `svg` draws as a `span` with its children. A `form` submits nothing.
@@ -4097,8 +4099,8 @@ RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-prot
 reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
 length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
-stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, `fill` and `stroke`
-painters reported per id for a `pattern` in another tree), and rule 15's paint budget, which shim-l3 applies at draw time
+stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, a plugin's trees in one
+document counted as one), and rule 15's paint budget, which shim-l3 applies at draw time
 from step 4; hostd does not serve them yet.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
