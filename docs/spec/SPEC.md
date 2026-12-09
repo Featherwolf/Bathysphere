@@ -2330,9 +2330,9 @@ they leave out.
    reference that multiplies across them, not their sizes, and an empty tree adds nothing); and a cycle through several
    trees refuses the document, since Chrome resolves an id to one element and the delivered trees keep their
    references. A change that would take them over, or close such a cycle, draws its tree's error card. Other plugins'
-   trees never join, as their ids carry other prefixes. hostd shows at most 8 of a plugin's trees in one document (a
-   ninth draws its error card): a route page, up to four game-page sections, a dialog, a context menu and the host
-   layer, of which Steam's main window holds the most. Eight trees at the size limit, with 61,600 references between
+   trees never join, as their ids carry other prefixes. hostd puts at most 8 of a plugin's trees in one document
+   (`count_document` refuses more, so a ninth draws its error card): a route page, up to four game-page sections, a
+   dialog, a context menu and the host layer, of which Steam's main window holds the most. Eight trees at the size limit, with 61,600 references between
    them, take about 80 ms and 13 MiB in a release build, less than checking one of them (§10.2 measures it on the
    device).
 4. **HTML.** Every element of the HTML standard but `script`, `iframe`, `frame`, `frameset`, `object`, `embed`,
@@ -2534,9 +2534,19 @@ they leave out.
     checks, `@scope` and egress. shim-l3 reads, for the mount's elements, the computed `filter`, `backdrop-filter`,
     `mix-blend-mode`, `transform`, `perspective`, `mask-image`, backgrounds, `box-shadow` and `text-shadow`, the box of
     each, and the dash count of each dashed stroke (`getTotalLength()` over the period of its `stroke-dasharray`). It
-    reads them before the mount is shown and again on every change, rather than predicting states: a
-    `MutationObserver` on the mount's attributes, classes and children, listeners on the media queries the plugin's
-    stylesheets use, a `ResizeObserver`, focus moving in or out of the mount, and animation and transition start events.
+    reads them before the mount is shown, counting what an element can reach later too, since an animated effect
+    arrives without an event (it still reads `none` at `animationstart`):
+    - an element whose `animation-name` names `@keyframes` counts with the largest budgeted effect across all of
+      them, and one whose `transition-property` covers a budgeted property, or is `all`, with that property's largest
+      value in the plugin's stylesheets;
+    - rules with user-action and input-state pseudo-classes count as matching: `:hover`, `:active`, `:focus`,
+      `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
+      `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
+      `:read-only`, `:read-write`, `:open` and `:closed`.
+
+    It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
+    children, listeners on the media queries the plugin's stylesheets use, a `ResizeObserver`, and `animationstart`,
+    `transitionrun`, `pointerover`, `pointerdown`, `focusin`, `focusout`, `change` and `input` inside the mount.
     An element that a `use`, a `pattern` or a `mask` shows again draws none of these effects: shim-l3 sets them to
     `none !important` inline on the original, which the copies take (no corpus plugin draws `use` sprites or patterns).
     Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
@@ -2566,8 +2576,8 @@ they leave out.
     measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
     `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
     31.7 s, 10,000 stacked mount-sized radial gradients 51 s, 20 gradient layers on each of 2,000 elements 97 s, eight
-    64px text shadows on 2,000 elements 9.9 s; `box-shadow` measured cheap), so step 5 measures them again on the
-    device.
+    64px text shadows on 2,000 elements 9.9 s, 300 elements animating to `backdrop-filter: blur(20px)` 48.5 s;
+    `box-shadow` measured cheap), so step 5 measures them again on the device.
 
 ### 6.9 Plugin CSS (Phase D)
 
@@ -4120,7 +4130,7 @@ reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or co
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
 length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
 stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, a plugin's trees in one
-document counted as one, against their own counts and 10,000 more, a cycle through them refused, text counted by length
+document counted as one, at most 8 of them, against their own counts and 10,000 more, a cycle through them refused, text counted by length
 only where it is drawn again, and the written stylesheet read back and refused unless all but its keyframes are in
 `@scope`), and rule 15's paint budget, which shim-l3 applies at draw time
 from step 4; hostd does not serve them yet.

@@ -28,6 +28,8 @@ use crate::strict::escape;
 pub const MAX_ELEMENT_NODES: usize = 10_000;
 /// Maximum nodes with `ref`.
 pub const MAX_REFS: usize = 100;
+/// Maximum trees of a plugin in one document, for [`count_document`].
+pub const MAX_DOCUMENT_TREES: usize = 8;
 /// Maximum depth (the root's children are depth 1).
 pub const MAX_ELEMENT_DEPTH: usize = 56;
 /// Maximum compact JSON size of an element tree.
@@ -511,8 +513,12 @@ pub fn check_elements(plugin: &str, tree: &Value, host: &mut dyn Host) -> Result
 /// largest element with its id in any of them. Together they may show what each shows alone, and
 /// [`MAX_ELEMENT_NODES`] more: what this catches is a reference that multiplies across them, not
 /// their sizes. A cycle through several trees is refused, as each delivered tree keeps its
-/// references. hostd runs it whenever one of them changes. Returns what they show.
+/// references, and so are more than [`MAX_DOCUMENT_TREES`] trees. hostd runs it whenever one of
+/// them changes. Returns what they show.
 pub fn count_document(trees: &[&Elements]) -> Result<usize, UiError> {
+    if trees.len() > MAX_DOCUMENT_TREES {
+        return Err(tree_err("", format!("more than {MAX_DOCUMENT_TREES} of the plugin's trees in one document")));
+    }
     let nodes: Vec<&Value> = trees.iter().flat_map(|e| kids(&e.tree)).collect();
     let own = trees.iter().fold(0, |n: usize, e| n.saturating_add(e.shows));
     let (total, cut) = count(&nodes, own.saturating_add(MAX_ELEMENT_NODES))?;
