@@ -1329,7 +1329,8 @@ Rules that apply to every method:
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
   per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `system.sensors.read` 2/s;
-  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance; (Phase D)
+  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance;
+  `ui.modal.open` 2/s; (Phase D)
   `ui.styles` 2/s and `ui.ref` 20/s per surface instance. The
   `system.*.set` methods are `system.tdp.set`, `system.gpu.set`, `system.gpu.powerProfile.set`,
   `system.gpu.range.set`, `system.profile.set`, `system.cpuBoost.set`, `system.cpuGovernor.set`,
@@ -1578,7 +1579,9 @@ Per method:
   connection that shows it, else `EINVAL`); returns `{modalId}` (`m:<n>`, n decimal). The plugin updates it with
   `tree` messages for `("modal", modalId)` and receives its `ui.event`s with that surface and id. B, or closing the
   parent surface, closes it and sends `surface.closed {surface: "modal", id}`; on an element-tree modal B and a tap
-  outside it close it at once, whatever its props say (§6.8 rule 9). (Phase D) Over the plugin's share of
+  outside it close it at once, whatever its props say (§6.8 rule 9). Once the user has closed the plugin's modal (a
+  `surface.close` from a client), `ui.modal.open` is `EPERM` until the plugin's next user activation, so a plugin
+  cannot open it again over B; one the plugin closed itself does not count. (Phase D) Over the plugin's share of
   shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
@@ -1596,9 +1599,10 @@ Per method:
   `requestFullscreen` need a user activation of the plugin within 2 s, which they consume; `scrollIntoView` and
   `play` of a `video` the newest delivered tree has without `muted` need one, which they do not consume (else
   `EPERM`); these are checked when the call runs, after its rate limit, as `closeSideMenus`'s. `focus` needs one
-  too, which it does not consume, except one `focus` per move of Steam's focus that the user made, while that focus
-  is inside the instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3
-  checks both and drops it otherwise, so a plugin can hand focus on but not hold it. At most 20 per second per
+  too, which it does not consume, except one `focus` per move of Steam's focus that the user made (with the gamepad
+  or the keyboard, never a DOM focus event, so such a `focus` cannot lead to another), while that focus is inside the
+  instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3 checks both and
+  drops it otherwise, so a plugin can hand focus on but not hold it. At most 20 per second per
   instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection that shows the instance; while that
   connection holds as many of the plugin's pushes as §7.1 lets it, `EBUSY` (Steam is busy).
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
@@ -1801,8 +1805,8 @@ write to the console) and `scheduler` to its microtask scheduler, the plugin's o
 `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined (from `plugin.json` and `package.json`), dynamic `import()` bundled
 in (the runtime still loads one module, §5.2), and imported images (png, jpg, jpeg, webp) as `asset:` references, one
 from outside `assets/` copied to `assets/<its path>`, and imported CSS files, their local `@import`s bundled in, as
-stylesheets added to the stand-ins' `document.head` when their module runs, or as their text for a default import (as
-rollup's CSS plugins give it; §6.9; other imported files, such as
+stylesheets added to the stand-ins' `document.head` when their module runs, or as their text for a default import or a
+re-export (as rollup's CSS plugins give it, the importer's parse telling which; §6.9; other imported files, such as
 fonts and video, as empty strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; importing any
 other fails the build
 (esbuild's "No matching export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
@@ -1823,14 +1827,15 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
   `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, each keyed by its host
   instance id (a text over 4 KiB in pieces keyed `<id>.<n>`), and refs, `document` and `window` follow §6.8 rule 11:
   a Decky component (a forwardRef rendering its host type, whose React key it takes) draws the React content of its
-  props, and a string prop over 4 KiB as text in pieces, in slots named by their path, after its children; every
+  props, and a string over 4 KiB in a prop of kind `node` (§6.8 rule 9) as text in pieces, in slots named by their
+  path, after its children (one in a prop of another kind is cut to 4 KiB and logged, as no slot holds it); every
   function prop gets a handler id of its own, so one function on a press
   prop and another prop keeps its press (§6.8 rule 6); a `Dropdown`'s options travel with their position as `data`,
   `selectedOption` the selected one's (−1 for none), and its `onChange` gets the plugin's option at the `data` it
   receives; a `ConfirmModal`'s `onOK`, `onCancel` and `onMiddleButton` close the modal after the plugin's (or
   alone, for a button it shows without one), as Steam's do. Attribute values are written as React DOM writes them
   (a boolean of `aria-*`, `data-*` and `draggable` as text, another `""` or left out), and an attribute over 4 KiB
-  but a `data:` URL is cut to 4 KiB and logged. A `style` element's `dangerouslySetInnerHTML` is its text. The
+  but a `data:` URL is cut to 4 KiB and logged, once per element and prop. A `style` element's `dangerouslySetInnerHTML` is its text. The
   document's stylesheets go out with `ui.styles` (§6.9) at most every 600 ms, again after an `ERATE`, and
   only for a plugin with the element look. The SDK will use this renderer and component map for a plugin with the element
   look (§3.2; future code), so its surfaces outside Steam get the same simplified §6 drawing. hostd validates every
@@ -2555,7 +2560,8 @@ they leave out.
       `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3), once a `layout` has reported
       the node's box with `ref`, so hostd has a tree that marks it (a call from an effect of the commit that mounted
       it would come before hostd's check of that tree); a node no ref holds (one a search found) is marked `ref: true`
-      in the next tree until its calls are answered, and a call it gets `EINVAL` for waits once more, for the box of
+      in the next tree until its calls are answered (while the tree holds rule 3's 100, a search's next mark waits for
+      one of them to go), and a call it gets `EINVAL` for waits once more, for the box of
       the marked tree (the one before may have come from an older tree's layout). A call fails with `EINVAL` if its
       node leaves the tree first and `ETIMEDOUT` after 5 s without a box; shim-l3 reports again, in a later report,
       the box of a node first drawn with `ref` that a report left out (past its 2,000 nodes).
@@ -4298,7 +4304,11 @@ from the parent's content; `scrollLeft` and `scrollTop` can be set; a `ui.ref` c
 5 s without a box, a search's mark goes once answered, and boxes are the tree's; a handler's `value` is nothing else
 than rule 6 lists; slots come after a component's children; a long string prop goes in a slot and a long attribute is
 cut; attribute values as React DOM writes them; `:not()`; `document.fullscreenElement`; a default CSS import gets its
-text only. shim-l3 does not draw them yet (step 4).
+text only. Then (round 2): a long string in a component prop of another kind than `node` is cut, each cut logged once;
+the importer's parse tells a CSS import's use, a re-export being one for its text; a search's marks keep a tree within
+100 nodes with `ref`; a focus move the user made is a gamepad or keyboard one; and in hostd (§5.3) a plugin's modal the
+user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. shim-l3 does not draw
+them yet (step 4).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

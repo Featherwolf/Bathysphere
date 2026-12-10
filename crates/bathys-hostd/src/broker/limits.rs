@@ -236,16 +236,17 @@ impl Limiter {
     }
 
     /// A user action of the plugin (§5.3). One that counts for no gated method (a slider or
-    /// `textField` `onChange`, `onIndexChange`) leaves the current activation alone.
-    pub fn record_activation(&self, plugin: &PluginId, a: UserActivation) {
+    /// `textField` `onChange`, `onIndexChange`) leaves the current activation alone and is `false`.
+    pub fn record_activation(&self, plugin: &PluginId, a: UserActivation) -> bool {
         if !ACTIVATION_WINDOWS.iter().any(|(m, _)| a.as_caps().counts_for(m)) {
-            return;
+            return false;
         }
         self.with(plugin, |l, now| {
             let at = l.clock.effective(now);
             l.side_menus = a.as_caps().counts_for("ui.navigate").then_some(at);
             l.activation = Some((a, at));
         });
+        true
     }
 
     /// Consume the plugin's activation for `method` if it counts for it and is at most

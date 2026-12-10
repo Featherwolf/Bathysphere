@@ -378,6 +378,14 @@ impl Core {
         self.ctx.svc().registry.runnable(plugin)
     }
 
+    /// A user action of the plugin: the broker records it, and one that counts as an activation lets its modal open
+    /// again (§5.3).
+    fn activated(&self, plugin: &PluginId, a: UserActivation) {
+        if self.ctx.svc().broker.record_activation(plugin, a) {
+            self.lock().slot(plugin).modal_shut = false;
+        }
+    }
+
     /// Is a user activation of the plugin fresh for a video's sound (§6.8 rule 4)?
     pub(super) fn fresh(&self, plugin: &PluginCtx) -> bool {
         plugin.manifest.look() == Look::Elements
@@ -1200,6 +1208,7 @@ impl Core {
             match target {
                 Target::Modal(_) => {
                     if let Some(m) = slot.modal.take() {
+                        slot.modal_shut = true;
                         pushes.push(self.modal_closed(&p.plugin, &m));
                         closed.push((Surface::Modal, m.id, None));
                     }
@@ -1258,10 +1267,8 @@ impl Core {
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         if may_press && activates(&info, p.value.as_ref()) {
             let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
-            self.ctx
-                .svc()
-                .broker
-                .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
+            let a = UserActivation::UiEvent { node_type, prop: info.prop.to_owned() };
+            self.activated(&p.plugin, a);
         }
         let inv = Invoke::UiEvent(InvokeUiEvent {
             surface: p.surface,
@@ -1341,7 +1348,7 @@ impl Core {
         };
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         self.lock().slot(&p.plugin).touch(conn);
-        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
+        self.activated(&p.plugin, UserActivation::CommandOrMenu);
         let inv = Invoke::Command(CommandParams { id: p.id.clone(), ctx });
         let pause = self.pause_check(&p.plugin);
         run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
@@ -1360,7 +1367,7 @@ impl Core {
         let ctx = self.ctx.svc().steam.app_ctx(appid).await?;
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         self.lock().slot(&p.plugin).touch(conn);
-        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
+        self.activated(&p.plugin, UserActivation::CommandOrMenu);
         let inv = Invoke::Menu(MenuParams { id: p.id.clone(), ctx });
         let pause = self.pause_check(&p.plugin);
         run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
@@ -1529,6 +1536,9 @@ impl Core {
             }
             if slot.modal.is_some() {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a modal open"));
+            }
+            if slot.modal_shut {
+                return Err(rpc_err(ErrorCode::Eperm, "the user closed its modal: it opens again after a press"));
             }
             let conn = slot
                 .recent
