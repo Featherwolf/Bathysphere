@@ -2438,8 +2438,11 @@ they leave out.
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
    hostd takes a `ui.event` as one only when the tree it was drawn from (its `rev`, §8.2) holds its handler as a
    press, so a handler id a newer tree turns into a press does not make an event of an older tree one, and when its
-   `value`'s `type`, if it has one, is `click`, `contextmenu` or `submit`. An event that names no tree, or one hostd
-   no longer holds (it keeps the newest and the one before, §6.2), still goes to the plugin, as no user activation.
+   `value`'s `type`, if it has one, is `click`, `contextmenu` or `submit`. A tree holds a handler id as a press only
+   when every prop of it that uses the id is a press prop (one id on `onOKButton` and `onGamepadFocus` is no press).
+   An event that names no tree, or one hostd no longer holds, still goes to the plugin, as no user activation; hostd
+   keeps the newest tree and the one before it, where a tree that took the place of one still queued for shim-l3
+   (§7.1) leaves that one out, as it never reached shim-l3.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
    `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
@@ -2740,11 +2743,14 @@ decided separately (§7.2).
   `surface.open` whose answer cannot be sent closes the instance it opened, as `surface.close` would. Messages wait
   in one queue per injection, in order, and one plugin can neither end the connection nor fill the queue: (Phase D) a
   plugin's `surface.tree` takes the place of its tree for the same instance or modal still queued, and its `styles`
-  of its set still queued, so the newest arrives and the queue holds one of each; its other pushes (those that
-  carry `plugin`: `ref`, `modal.*`, `dialog.*`, `route.*`) take at most 32 places, all plugins' together at most
+  of its set still queued, so the newest arrives and the queue holds one of each; what is still queued for an
+  instance or modal that closes is dropped, so queued trees are bounded by the instances a connection may show
+  (§8.2: 64) and one modal per plugin. The pushes a plugin starts (`ref`, `modal.open`, `route.open`, and the
+  `dialog.open` of its `ui.confirm` or `ui.details`) take at most 32 places for it, all plugins' together at most
   256, and one beyond that is refused (`ui.ref` fails with `EBUSY`; another is dropped) while the connection stays.
-  The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, and the pushes no
-  plugin carries) take the rest of 512 places; one beyond that ends the connection (each of its instances closes).
+  The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, its other pushes,
+  closes and the sheets of its own flows among them) take the rest of 512 places; one beyond that ends the
+  connection (each of its instances closes).
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
@@ -4226,6 +4232,9 @@ and source; a failed check draws the error card; `layout` boxes only of the tree
 (`rev`, §8.2); a plugin's pushes take a bounded share of shim-l3's queue, its trees and stylesheets coalesced, so it
 can neither end nor fill the connection; an instance still opening when the `elements` point fails is closed once
 open, and the point's recovery pushes every set, empty ones too; `layout` keys checked against each tree's key set.
+Then (round 3): a handler id is a press only when every prop of the tree that uses it is one; only the pushes a plugin
+starts take its share, closes and the host's sheets being hostd's own; what is queued for a closed target is dropped;
+a tree that replaced a queued one leaves the tree shim-l3 drew its place.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

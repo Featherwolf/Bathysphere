@@ -51,6 +51,7 @@ use super::lifecycle::{Core, Slot, StartPolicy};
 use super::run::InvokeFail;
 use super::DialogTarget;
 use crate::broker::UserActivation;
+use crate::clients::Offer;
 use crate::events::{Event, Received};
 use crate::types::{
     rpc_err, AppId, ConnId, ErrorCode, FocusCtx, Permission, PluginCtx, PluginId, RenderCtx, RpcResult, RunId, Surface,
@@ -115,8 +116,9 @@ pub struct View {
 }
 
 impl View {
-    fn push(&mut self, d: Arc<Delivered>) {
-        self.previous = self.newest.replace(d);
+    /// `d` is the newest; returns the tree that was the one before.
+    fn push(&mut self, d: Arc<Delivered>) -> Option<Arc<Delivered>> {
+        std::mem::replace(&mut self.previous, self.newest.replace(d))
     }
 
     fn both(&self) -> impl Iterator<Item = &Arc<Delivered>> {
@@ -220,7 +222,7 @@ impl Shown {
 
     /// The handler `h` of a tree delivered to `conn`, and whether its event may be a user activation: in an
     /// element-tree target only when tree `rev`, which shim-l3 drew it from, holds it (§6.8 rule 6).
-    fn handler(&self, conn: ConnId, h: u64, rev: Option<u64>) -> Option<(HandlerInfo, bool)> {
+    pub(super) fn handler(&self, conn: ConnId, h: u64, rev: Option<u64>) -> Option<(HandlerInfo, bool)> {
         let view = self.views.get(&conn)?;
         if self.elements.is_some() {
             let drawn = rev.and_then(|r| view.both().find(|d| d.rev == r));
@@ -234,11 +236,13 @@ impl Shown {
 
     /// Deliver `d`, converted from tree `seq`, to `conn`; when it is the latest tree, its element tree is the one
     /// counted ([`Shown::checked`]).
-    fn show(&mut self, conn: ConnId, seq: u64, d: &Arc<Delivered>) {
-        self.views.entry(conn).or_default().push(d.clone());
+    /// Returns the tree that was the one before it on `conn`.
+    fn show(&mut self, conn: ConnId, seq: u64, d: &Arc<Delivered>) -> Option<Arc<Delivered>> {
+        let before = self.views.entry(conn).or_default().push(d.clone());
         if self.latest.as_ref().is_none_or(|l| l.seq == seq) {
             self.checked = d.elements.clone();
         }
+        before
     }
 
     /// A setting of the plugin changed (`key`; `None`: possibly any).
@@ -627,15 +631,27 @@ impl Core {
             let conns: Vec<ConnId> = sh.conns.iter().filter(|(_, m)| m.class == class).map(|(c, _)| *c).collect();
             let rev = sh.elements.map(|_| d.rev);
             for conn in conns {
-                sh.show(conn, pending.seq, &d);
+                let before = sh.show(conn, pending.seq, &d);
                 let tree = d.tree_for(class == Class::Shim).clone();
-                pushes.push((conn, Self::tree_push(plugin, target, kind, &id, tree, rev)));
+                pushes.push((conn, Self::tree_push(plugin, target, kind, &id, tree, rev), before));
             }
             // A setting it shows changed while it was converted: it is delivered again.
-            self.settle_settings(slot, plugin, target, &mut pushes);
+            self.settle_settings(slot, plugin, target, &mut Vec::new());
             pushes
         };
-        self.send_pushes(pushes);
+        for (conn, push, before) in pushes {
+            // It took the place of a tree still queued for the connection, which never reached it: that one does not
+            // keep a place in the view, the tree before it does (§6.8 rule 6).
+            if self.ctx.clients().offer(conn, &push) != Offer::Replaced {
+                continue;
+            }
+            let mut st = self.lock();
+            let view =
+                st.slots.get_mut(plugin).and_then(|s| shown_mut(s, target)).and_then(|sh| sh.views.get_mut(&conn));
+            if let Some(v) = view.filter(|v| v.newest.as_ref().is_some_and(|n| Arc::ptr_eq(n, &d))) {
+                v.previous = before;
+            }
+        }
         true
     }
 
@@ -757,13 +773,14 @@ impl Core {
 
     /// Close the modal without telling the plugin; returns the `modal.closed` push.
     pub fn take_modal(&self, slot: &mut Slot, plugin: &PluginId) -> Vec<(ConnId, Push)> {
-        match slot.modal.take() {
-            Some(m) => vec![(
-                m.conn,
-                Push::new(push_names::MODAL_CLOSED, &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id }),
-            )],
-            None => Vec::new(),
-        }
+        slot.modal.take().map(|m| self.modal_closed(plugin, &m)).into_iter().collect()
+    }
+
+    /// The `modal.closed` push for `m`, which closed; what is still queued for it on its connection goes (§7.1).
+    fn modal_closed(&self, plugin: &PluginId, m: &Modal) -> (ConnId, Push) {
+        self.ctx.clients().forget(m.conn, plugin, Surface::Modal, &m.id, None);
+        let push = ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() };
+        (m.conn, Push::new(push_names::MODAL_CLOSED, &push))
     }
 
     /// Send `surface.closed` (no reply awaited beyond its timeout; failures logged).
@@ -804,13 +821,7 @@ impl Core {
         closed.push((Surface::from(i.kind), i.id.clone(), Some(inst)));
         if slot.modal.as_ref().is_some_and(|m| m.parent == inst) {
             if let Some(m) = slot.modal.take() {
-                pushes.push((
-                    m.conn,
-                    Push::new(
-                        push_names::MODAL_CLOSED,
-                        &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() },
-                    ),
-                ));
+                pushes.push(self.modal_closed(plugin, &m));
                 closed.push((Surface::Modal, m.id, None));
             }
         }
@@ -1190,17 +1201,13 @@ impl Core {
             match target {
                 Target::Modal(_) => {
                     if let Some(m) = slot.modal.take() {
-                        pushes.push((
-                            m.conn,
-                            Push::new(
-                                push_names::MODAL_CLOSED,
-                                &ModalClosedPush { plugin: p.plugin.clone(), modal_id: m.id.clone() },
-                            ),
-                        ));
+                        pushes.push(self.modal_closed(&p.plugin, &m));
                         closed.push((Surface::Modal, m.id, None));
                     }
                 }
                 Target::Inst(inst) => {
+                    // What is still queued for it on this connection goes (§7.1).
+                    self.ctx.clients().forget(conn, &p.plugin, p.surface, &p.id, Some(inst));
                     let empty = slot.instances.get_mut(&inst).is_some_and(|i| {
                         i.shown.conns.remove(&conn);
                         i.shown.views.remove(&conn);
@@ -1211,13 +1218,7 @@ impl Core {
                     } else if slot.modal.as_ref().is_some_and(|m| m.parent == inst && m.conn == conn) {
                         // The modal's connection closed its parent: the modal goes too.
                         if let Some(m) = slot.modal.take() {
-                            pushes.push((
-                                m.conn,
-                                Push::new(
-                                    push_names::MODAL_CLOSED,
-                                    &ModalClosedPush { plugin: p.plugin.clone(), modal_id: m.id.clone() },
-                                ),
-                            ));
+                            pushes.push(self.modal_closed(&p.plugin, &m));
                             closed.push((Surface::Modal, m.id, None));
                         }
                     }
@@ -1589,11 +1590,8 @@ impl Core {
             }
             match slot.modal.take() {
                 Some(m) if m.id == modal_id => {
-                    let push = Push::new(
-                        push_names::MODAL_CLOSED,
-                        &ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() },
-                    );
-                    (vec![(Surface::Modal, m.id, None)], vec![(m.conn, push)])
+                    let push = self.modal_closed(plugin, &m);
+                    (vec![(Surface::Modal, m.id, None)], vec![push])
                 }
                 other => {
                     slot.modal = other;

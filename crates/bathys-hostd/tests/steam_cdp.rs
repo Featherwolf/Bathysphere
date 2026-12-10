@@ -1304,8 +1304,9 @@ async fn the_element_look_follows_its_point_body() {
 
 const FLOOD: &str = "io.example.steam.flood";
 
-/// Probe J of round 2: on a press, the plugin asks every 20 ms to `pause` a node of each of its game-page sections
-/// (`ui.ref`, counting the `EBUSY` answers), and pushes each a tree every 250 ms.
+/// Probe J of round 2: on a press, the plugin opens a modal, asks every 20 ms to `pause` a node of each of its game-page
+/// sections (`ui.ref`, counting the `EBUSY` answers) and pushes each a tree every 250 ms; 5 s later it closes the modal
+/// (probe K of round 3).
 const FLOOD_JS: &str = r##"const b = globalThis.__bathys;
 const shown = {};
 let started = false, busy = 0, n = 0;
@@ -1318,6 +1319,8 @@ b.onInvoke(async (m, p) => {
   }
   if (m === "ui.event" && !started) {
     started = true;
+    const modal = await b.call("ui.modal.open", { surface: p.surface, id: p.id, inst: p.inst, tree: { type: "elements", children: [{ key: "m", tag: "p" }] } });
+    setTimeout(() => { b.call("ui.modal.close", modal).catch(() => {}); }, 5000);
     const all = () => Object.values(shown);
     setInterval(() => { for (const q of all()) b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch((e) => { if (e.code === "EBUSY") busy++; }); }, 20);
     setInterval(() => { n++; for (const q of all()) b.pushTree(q.surface, q.id, tree(), q.inst); }, 250);
@@ -1334,7 +1337,8 @@ async fn one_plugin_cannot_end_the_shim_connection() {
 
 /// §7.1 (probe J of round 2): while Steam's UI is busy for 15 s, a plugin asks for refs as fast as its limits let it
 /// and pushes trees to four game-page sections. Its refs beyond its share of shim-l3's queue are refused (`EBUSY`), its
-/// trees take the place of the ones still queued, and the connection, which another plugin uses, stays.
+/// trees take the place of the ones still queued, and the connection, which another plugin uses, stays. The close of
+/// its modal meanwhile is hostd's own message, which its share does not refuse (probe K of round 3).
 async fn one_plugin_cannot_end_the_shim_connection_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
@@ -1371,6 +1375,9 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
     let busy = "m.ev === 'surface.tree' && /busy [1-9]/.test(JSON.stringify(m.p.tree))";
     let t = shim_got(&page, "refs refused over its share", 0, busy).await;
     assert_eq!(t["plugin"], FLOOD);
+    let opened = shim_got(&page, "its modal", 0, &format!("m.ev === 'modal.open' && m.p.plugin === '{FLOOD}'")).await;
+    let closed = format!("m.ev === 'modal.closed' && m.p.modalId === '{}'", opened["modalId"].as_str().unwrap());
+    shim_got(&page, "its modal's close", 0, &closed).await;
     let r = shim_request(
         &page,
         "surface.open",
