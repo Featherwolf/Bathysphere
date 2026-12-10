@@ -167,7 +167,7 @@ starts; `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve 
 imported images become `asset:<path>` references (an image from outside `assets/` is copied to
 `assets/<its path>`, since the package holds only `assets/`), imported CSS files (their `@import`s bundled in)
 stylesheets added to the stand-ins' `document.head` when their module runs (SPEC §6.9), or their text for a default
-import (`import css from "./x.css"`), and other imported files empty strings. `window`, `document`, `localStorage`, `fetch` and `navigator`'s `language` and `languages` are the
+import (`import css from "./x.css"`) or a re-export, and other imported files empty strings. `window`, `document`, `localStorage`, `fetch` and `navigator`'s `language` and `languages` are the
 stand-in's globals there,
 so they are not reported (`XMLHttpRequest` and `Intl` are, since they throw `ENOTSUP`, and so is any other member
 of `navigator`). With a manifest `backend` (a fork's

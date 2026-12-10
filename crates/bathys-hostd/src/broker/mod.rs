@@ -176,8 +176,8 @@ pub trait Broker: Component {
     /// Record a user action of the plugin (from M1: accepted `ui.event`, `command.run`,
     /// `menu.run`). Activation-gated methods consume it within their window (§5.3; the window
     /// does not count time while a host dialog of the plugin is open). A `link.open` is not
-    /// recorded: [`Broker::open_link`] spends it on its own sheet.
-    fn record_activation(&self, plugin: &PluginId, activation: UserActivation);
+    /// recorded: [`Broker::open_link`] spends it on its own sheet. `true` when it counts as an activation.
+    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) -> bool;
 
     /// `link.open` after M1 checked the `href` against the delivered `doc`: run the
     /// `ui.openUrl` flow (§5.3) with this op as the activation, on connection `conn`. The press
@@ -506,8 +506,8 @@ impl Broker for CoreBroker {
         r
     }
 
-    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) {
-        self.sh.limits.record_activation(plugin, activation);
+    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) -> bool {
+        self.sh.limits.record_activation(plugin, activation)
     }
 
     async fn open_link(&self, plugin: &Arc<PluginCtx>, conn: ConnId, href: &str) -> RpcResult<Opened> {

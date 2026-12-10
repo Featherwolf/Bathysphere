@@ -1177,10 +1177,10 @@ const LIVE: &str = "io.example.steam.live";
 /// An element look plugin whose renders, `layout`s and closes show: its Quick Access tab holds an `svg` whose `#x`
 /// uses `#y`, and buttons open a modal (`h:1`, a paragraph; `h:5`, an `svg` whose `#y` uses `#x`), refresh (`h:2`),
 /// crash it out of memory (`h:3`) and push the tab (`h:4`). Its route page's element tree takes 1.5 s to render. Every
-/// render sets its stylesheets (at most 2 a second).
+/// render sets its stylesheets (at most 2 a second). When its modal closes, it opens it again at once.
 const LIVE_JS: &str = r##"const b = globalThis.__bathys;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let renders = 0, why = "-", app = "-", times = [], busy = false, overlap = false, last = "-";
+let renders = 0, why = "-", app = "-", times = [], busy = false, overlap = false, last = "-", parent;
 const icon = (from, to) => [{ key: "s", tag: "svg", children: [
   { key: "f", tag: "g", props: { id: from }, children: [{ key: "u", tag: "use", props: { href: "#" + to } }] },
   { key: "t", tag: "g", props: { id: to } }] }];
@@ -1208,7 +1208,7 @@ b.onInvoke(async (m, p) => {
     busy = false;
   }
   if (m === "ui.event") {
-    const at = { surface: p.surface, id: p.id, inst: p.inst };
+    const at = (parent = { surface: p.surface, id: p.id, inst: p.inst });
     if (p.handler === "h:1") await b.call("ui.modal.open", { ...at, tree: { type: "elements", children: [{ key: "m", tag: "p" }] } });
     if (p.handler === "h:5") await b.call("ui.modal.open", { ...at, tree: { type: "elements", children: icon("y", "x") } });
     if (p.handler === "h:2") { why = "refresh"; await b.call("ui.refresh", at); }
@@ -1216,6 +1216,10 @@ b.onInvoke(async (m, p) => {
     if (p.handler === "h:4") b.pushTree(p.surface, p.id, tab(), p.inst);
   }
   if (m === "surface.closed") b.log("info", "CLOSED " + p.surface + " " + (p.inst === undefined ? "-" : p.inst));
+  if (m === "surface.closed" && p.surface === "modal") {
+    const tree = { type: "elements", children: [{ key: "m", tag: "p" }] };
+    await b.call("ui.modal.open", { ...parent, tree }).then(() => b.log("info", "REOPENED"), (e) => b.log("info", "REOPEN " + e.code));
+  }
   return {};
 });"##;
 
@@ -1316,6 +1320,9 @@ async fn the_element_look_follows_its_point_body() {
     assert_eq!(m["tree"]["type"], "elements", "{m}");
     let close = |modal: &Value| format!("{{plugin: '{LIVE}', surface: 'modal', id: {modal}}}");
     assert_eq!(shim_request(&page, "surface.close", close(&m["modalId"])).await["ok"], true);
+    // §5.3: the user closed it, so the plugin's reopening it at once is refused until a press (past the 2 a second).
+    logged(&h, &id, "REOPEN EPERM").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let n3 = shim_count(&page, "true").await;
     assert_eq!(shim_request(&page, "ui.event", event(5)).await["ok"], true);
     let m = shim_got(&page, "the modal", n3, "m.ev === 'modal.open'").await;

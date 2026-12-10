@@ -40,6 +40,8 @@ export interface Inst {
   refd?: boolean;
   /** Its record's `ui.ref` calls still unanswered that marked it `ref: true` (a node a search found). */
   marks?: number;
+  /** Its props cut to 4 KiB, each logged once. */
+  cut?: Set<string>;
   /** Attributes and inline style set through its record (null: removed), each until React commits a change of it. */
   dom?: { attrs?: Record<string, string | null>; style?: Record<string, string | null> };
   /** Listeners added through its record, by handler prop. */
@@ -67,6 +69,8 @@ export interface Root {
   layer?: string | null;
   /** `ui.ref` calls waiting for shim-l3 to report their node's box with `ref`, by key. */
   pending?: Map<string, Waiting[]>;
+  /** Searches' `ui.ref` calls waiting for a mark to go, while the tree holds as many `ref: true` nodes as hostd takes; a mark going wakes them all. */
+  full?: (() => void)[];
   /** A record's change waits for the next tree. */
   queued?: boolean;
 }
@@ -319,8 +323,40 @@ function css(s: unknown): Props {
   return out;
 }
 
-/** What a component draws in a slot (rule 2): React content (an element, or a list that holds one), or a string over 4 KiB, as text in pieces. */
+/** What a component may draw in a slot (rule 2): React content (an element, or a list that holds one), or a string over 4 KiB, as text in pieces. */
 export const isNode = (v: unknown): boolean => isValidElement(v) || tooLong(v) || (Array.isArray(v) && v.some(isNode));
+/** Each component's props of kind `node` in element-components.json (rule 9), a list's fields as `list/field`. */
+export const NODE_PROPS: Props = {
+  Button: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  ButtonItem: "description icon label",
+  ConfirmModal: "strCancelButtonText strDescription strMiddleButtonText strOKButtonText strTitle",
+  DialogButton: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  DialogButtonPrimary: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  DialogButtonSecondary: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  DialogCheckbox: "description icon label",
+  Dropdown: "rgOptions/label rgOptions/options/label",
+  DropdownItem: "description icon label rgOptions/label rgOptions/options/label",
+  Field: "description icon label onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  Focusable: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  Menu: "cancelText label",
+  MenuGroup: "label",
+  ProgressBarItem: "description label",
+  ProgressBarWithInfo: "description label sOperationText sTimeRemaining",
+  SidebarNavigation: "pages/content pages/icon pages/title title",
+  SliderField: "description icon label notchLabels/label",
+  Tabs: "tabs/content tabs/title",
+  TextField: "description inlineControls label",
+  ToggleField: "description icon label",
+};
+/** Does a `type` component draw `v`, its prop at `path` (`label`, `rgOptions/2/label`), in a slot? React content, or a string over 4 KiB in a `node` prop. */
+export const inSlot = (type: string, path: string, v: unknown) =>
+  isNode(v) && (typeof v !== "string" || (NODE_PROPS[type] ?? "").split(" ").includes(path.replace(/\/\d+/g, "")));
+/** A string over 4 KiB cut to 4 KiB, as no slot holds it (rule 3), logged once per instance and prop. */
+function cut(i: Inst, name: string, v: string) {
+  if (!(i.cut ??= new Set()).has(name)) console.warn(`${i.type} ${name}: cut to 4 KiB for its element tree (§6.8 rule 3)`);
+  i.cut.add(name);
+  return pieces(v)[0];
+}
 /** A component prop as JSON: its React content (in slots) and functions left out, nested at most 8 levels (rule 3). */
 const json = (v: any, depth = 0): any =>
   isNode(v) || /^(function|symbol|bigint|undefined)$/.test(typeof v) ? undefined
@@ -343,10 +379,7 @@ function attributes(i: Inst): Props {
     else if (k !== "children" && /^(string|number|boolean)$/.test(typeof v)) {
       const name = attrName(k, svg);
       out[name] = attrValue(name, v);
-      if (tooLong(v) && !/^data:/.test(v as string)) {
-        out[name] = pieces(v as string)[0];
-        console.warn(`${i.type} ${name}: cut to 4 KiB for its element tree (§6.8 rule 3)`);
-      }
+      if (tooLong(v) && !/^data:/.test(v as string)) out[name] = cut(i, name, v as string);
       if (out[name] === undefined) delete out[name];
     }
   }
@@ -377,7 +410,7 @@ function component(i: Inst): Props {
   }
   const out: Props = {};
   for (const [k, v] of Object.entries(p)) {
-    const j = k === "children" ? undefined : typeof v === "function" ? h(i, k, run(i, k, v, options)) : k === "style" ? css(v) : json(v);
+    const j = k === "children" ? undefined : typeof v === "function" ? h(i, k, run(i, k, v, options)) : k === "style" ? css(v) : tooLong(v) && !inSlot(i.type, k, v) ? cut(i, k, v as string) : json(v);
     if (j !== undefined) out[k] = j;
   }
   return out;
@@ -692,11 +725,15 @@ class Rec {
     if (!r) throw fail("EINVAL", "the element is not in an element tree");
     const send = () => broker("ui.ref", { ...r.at, key, op, ...opt("args", args && Object.keys(args).length && args) });
     const marked = !i.refd;
-    if (marked && !i.marks) {
-      delete r.boxes?.[key];
-      touch(i);
+    if (marked) {
+      while (!i.marks && full(r)) await new Promise<void>((go) => (r.full ??= []).push(go));
+      if (rootOf(i) !== r) throw fail("EINVAL", "the element left its tree");
+      i.marks ??= 0;
+      if (!i.marks++) {
+        delete r.boxes?.[key];
+        touch(i);
+      }
     }
-    if (marked) i.marks = (i.marks ?? 0) + 1;
     try {
       if (!r.boxes?.[key]) await boxed(r, key);
       return await send().catch(async (e) => {
@@ -705,7 +742,10 @@ class Rec {
         return send();
       });
     } finally {
-      if (marked && !--i.marks!) touch(i);
+      if (marked && !--i.marks!) {
+        touch(i);
+        r.full?.splice(0).forEach((go) => go());
+      }
     }
   }
   focus() {
@@ -820,6 +860,11 @@ function styles() {
 
 /** How long a `ui.ref` call waits for its node's box. */
 const BOX_WAIT_MS = 5000;
+/** Does the tree hold as many `ref: true` nodes as hostd takes (§6.8 rule 3), a search's among them to wait for? */
+const full = (r: Root) => {
+  const refs = below(r).filter((n) => n.refd || n.marks);
+  return refs.length >= 100 && refs.some((n) => n.marks);
+};
 /** Shim-l3's next report of the node's box; `ETIMEDOUT` after BOX_WAIT_MS, or `EINVAL` if the node leaves its tree first. */
 const boxed = (r: Root, key: string) =>
   new Promise<void>((go, stop) => {

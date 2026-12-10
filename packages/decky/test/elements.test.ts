@@ -8,7 +8,8 @@ import { mock, test } from "node:test";
 import { createElement as h, Fragment, useEffect, useRef, useState } from "react";
 import "../src/globals.js";
 import * as ui from "../src/index.js";
-import { elementRoots, handlers, laid, mount, unmount, update, type Root } from "../src/renderer.js";
+import { readFileSync } from "node:fs";
+import { elementRoots, handlers, laid, mount, NODE_PROPS, unmount, update, type Root } from "../src/renderer.js";
 
 const g = globalThis as any;
 const noop = () => {};
@@ -97,6 +98,38 @@ test("Decky's components by name, with their own props, a handler id for each fu
   assert.equal(slot.slot, "description", "a string over 4 KiB goes in a slot, as text in pieces");
   assert.equal(slot.children.map((t: any) => t.text).join(""), long);
   assert.ok(slot.children.length > 1);
+});
+
+test("a string over 4 KiB in a component prop of another kind than node is cut, as no slot holds it, and logged once", async () => {
+  const warn = mock.method(console, "warn", noop);
+  try {
+    const long = "é".repeat(3000);
+    let set: (n: number) => void = noop;
+    function Form() {
+      const [n, setN] = useState(0);
+      set = setN;
+      return h(ui.TextField, { label: long, value: long + n, tooltip: long, placeholder: "short" });
+    }
+    const r = root(h(Form));
+    set(1);
+    await turn();
+    const [field] = (r.tree as any).children;
+    assert.deepEqual(field.children.map((c: any) => c.slot), ["label"], "label is a node prop");
+    assert.equal(field.props.value, "é".repeat(2048));
+    assert.equal(field.props.tooltip, "é".repeat(2048));
+    assert.equal(field.props.placeholder, "short");
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ["TextField value: cut to 4 KiB for its element tree (§6.8 rule 3)", "TextField tooltip: cut to 4 KiB for its element tree (§6.8 rule 3)"], "once per element and prop, not on every render");
+  } finally {
+    warn.mock.restore();
+  }
+});
+
+test("the components' node props are element-components.json's", () => {
+  const json = JSON.parse(readFileSync(new URL("../../../crates/bathys-proto/element-components.json", import.meta.url), "utf8"));
+  const nodes = (v: unknown, path: string): string[] =>
+    v === "node" ? [path] : Array.isArray(v) ? v.flatMap((x) => nodes(x, path)) : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => nodes(x, path ? `${path}/${k}` : k)) : [];
+  const want = Object.fromEntries(Object.entries(json).map(([c, p]) => [c, [...new Set(nodes(p, ""))].sort().join(" ")]).filter(([, p]) => p));
+  assert.deepEqual(NODE_PROPS, want);
 });
 
 test("a slot appearing remounts none of a component's children", async () => {
@@ -380,6 +413,67 @@ test("a ui.ref call stops waiting when its node leaves the tree or after 5 s; a 
   await asked;
   assert.equal(host.calls.length, 2);
   assert.deepEqual(Object.keys(r.boxes!).sort(), [li.key, ul.key].sort(), "boxes of nodes the tree holds");
+});
+
+test("searches mark no more nodes than hostd takes: with 100 nodes with ref, a search's call waits for a mark to go", async () => {
+  host.reset();
+  host.answers["ui.ref"] = () => ({});
+  let list: any;
+  let set: (n: number) => void = noop;
+  function List() {
+    const [n, setN] = useState(150);
+    set = setN;
+    const l = useRef(null);
+    useEffect(() => void (list = l.current), []);
+    return h("ul", { ref: l }, ...Array.from({ length: n }, (_, k) => h("li", { key: k }, `${k}`)));
+  }
+  const r = root(h(List));
+  const calls = list.querySelectorAll("li").map((li: any) => li.host("scrollIntoView"));
+  const gone = assert.rejects(calls.pop(), { code: "EINVAL" }, "a node that left while its call waited");
+  await turn();
+  set(149);
+  await turn();
+  const refs = (): string[] => (r.tree as any).children[0].children.filter((c: any) => c.ref).map((c: any) => c.key);
+  const box = (keys: string[]) => laid(r, { boxes: Object.fromEntries(keys.map((k) => [k, [0, 0, 1, 1, 0, 0, 1, 1]])) });
+  const first = refs();
+  assert.equal(first.length, 99, "99 and the list a ref holds");
+  box(first);
+  await turn();
+  assert.equal(host.calls.length, 99);
+  await gone;
+  const next = refs();
+  assert.equal(next.length, 50, "the rest, once the first marks went");
+  assert.ok(!next.some((k) => first.includes(k)));
+  box(next);
+  await Promise.all(calls);
+  assert.equal(host.calls.length, 149);
+
+  // 99 nodes refs hold and one search's mark: another call on the marked node does not wait; of two calls waiting, the
+  // first one's node leaves, and the second still goes.
+  host.reset();
+  let keep: (k: number[]) => void = noop;
+  function Held() {
+    const [ks, setKs] = useState([0, 1, 2]);
+    keep = setKs;
+    const l = useRef(null);
+    useEffect(() => void (list = l.current), []);
+    return h("ul", { ref: l }, ...Array.from({ length: 98 }, (_, k) => h("li", { key: `r${k}`, ref: noop })), ...ks.map((k: number) => h("p", { key: k }, `${k}`)));
+  }
+  const held = root(h(Held));
+  const [p0, p1, p2] = list.querySelectorAll("p").map((p: any) => p.host("focus"));
+  const again = list.querySelector("p").host("blur");
+  const left = assert.rejects(p1, { code: "EINVAL" });
+  await turn();
+  keep([0, 2]);
+  await turn();
+  const marked = (): string[] => (held.tree as any).children[0].children.filter((c: any) => c.tag === "p" && c.ref).map((c: any) => c.key);
+  laid(held, { boxes: Object.fromEntries(marked().map((k) => [k, [0, 0, 1, 1, 0, 0, 1, 1]])) });
+  await Promise.all([p0, again, left]);
+  assert.deepEqual((host.calls as { params: any }[]).map((c) => c.params.op), ["focus", "blur"]);
+  await turn();
+  laid(held, { boxes: Object.fromEntries(marked().map((k) => [k, [0, 0, 1, 1, 0, 0, 1, 1]])) });
+  await p2;
+  assert.equal(host.calls.length, 3);
 });
 
 test("layout reads come from the last layout report; window's size and resize follow its view; the layer's node gets toggle", async () => {

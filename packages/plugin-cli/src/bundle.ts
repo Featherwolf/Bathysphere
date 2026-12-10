@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
-import { build, type BuildFailure, type Message, type Metafile, type Plugin, type PluginBuild } from "esbuild";
+import { build, transform, type BuildFailure, type Loader, type Message, type Metafile, type Plugin, type PluginBuild } from "esbuild";
 import type { Diagnostic } from "./diagnostics.js";
 
 export interface BundleOptions {
@@ -118,7 +118,7 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
  * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
  * package holds only assets/, §3.1), imported CSS files (their `@import`s bundled in) stylesheets added to the
- * stand-ins' `document.head` when their module runs (§6.9), or their text for a default import, and other imported files
+ * stand-ins' `document.head` when their module runs (§6.9), or their text for a default import or a re-export, and other imported files
  * empty strings; JSX follows the fork's tsconfig;
  * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
  * bundled in.
@@ -140,13 +140,14 @@ function decky(root: string, entry: string) {
     setup(b) {
       b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
-      // A CSS file imported for its text (`import css from "./x.css"`, as rollup's CSS plugins give it) gets only that;
-      // one imported for its effect is added to the stand-ins' document.head.
+      // A CSS file imported for its text (`import css from "./x.css"`, as rollup's CSS plugins give it, or re-exported)
+      // gets only that; one imported for its effect is added to the stand-ins' document.head. The importer's parse says which.
       b.onResolve({ filter: /\.css$/ }, async (a) => {
         if (a.pluginData === "css" || !a.importer) return undefined;
         const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: "css" });
-        const spec = a.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const bound = new RegExp(`import\\s+[^'";]+?\\s+from\\s*['"]${spec}['"]`).test(readFileSync(a.importer, "utf8"));
+        const loader = (/\.[cm]?([jt]sx?)$/.exec(a.importer)?.[1] ?? "js") as Loader;
+        const { code } = await transform(readFileSync(a.importer, "utf8"), { loader, format: "esm", tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } } });
+        const bound = (parse(code, { ecmaVersion: "latest", sourceType: "module" }).body as any[]).some((s) => s.source?.value === a.path && (s.type === "ExportNamedDeclaration" || s.specifiers?.length));
         return r.errors.length ? { errors: r.errors } : { path: r.path, suffix: bound ? "?text" : "" };
       });
       b.onLoad({ filter: /\.css$/ }, async (a) => {

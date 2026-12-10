@@ -6,17 +6,17 @@
  * (RULES.md rule 9).
  */
 import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
-import { bg, bridge, broker, components, Elements, isNode, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
+import { bg, bridge, broker, components, Elements, inSlot, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 
 const noop = () => {};
 
-/** The React content in a component's props, each as a slot named by its path (`label`, `rgOptions/2/label`; §6.8 rule 2). */
-function slots(p: object, path = "", out: unknown[] = [], depth = 0): unknown[] {
+/** The React content in a `type` component's props, each as a slot named by its path (`label`, `rgOptions/2/label`; §6.8 rule 2). */
+function slots(type: string, p: object, path = "", out: unknown[] = [], depth = 0): unknown[] {
   for (const [k, v] of Object.entries(p)) {
     const at = path ? `${path}/${k}` : k;
     if (at === "children") continue;
-    if (isNode(v)) out.push(createElement("#slot", { key: at, slot: at }, v));
-    else if (v && typeof v === "object" && depth < 8) slots(v, at, out, depth + 1);
+    if (inSlot(type, at, v)) out.push(createElement("#slot", { key: at, slot: at }, v));
+    else if (v && typeof v === "object" && depth < 8) slots(type, v, at, out, depth + 1);
   }
   return out;
 }
@@ -45,7 +45,7 @@ export const {
 } = new Proxy({}, {
   get(_, name: string) {
     // On an element-tree root its children always come first in one list, so a slot appearing remounts nothing.
-    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref, ...(useContext(Elements) && { children: [p.children, ...slots(p)] }) }));
+    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref, ...(useContext(Elements) && { children: [p.children, ...slots(name, p)] }) }));
     components.add(c);
     return c;
   },

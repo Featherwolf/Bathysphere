@@ -563,6 +563,27 @@ async fn modals_dialog_targets_and_paused_timeouts() {
     h.shutdown().await;
 }
 
+/// §5.3: once the user closed the plugin's modal it opens again only after a user activation; the plugin's own close
+/// changes nothing.
+#[tokio::test]
+async fn a_modal_the_user_closed_opens_again_only_after_a_press() {
+    let (h, id) = start().await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let (inst, _) = open(&mut web, &id, "main").await;
+    let sup = h.ctx().svc().supervisor.clone();
+    let parent = SurfaceRef { plugin: id.clone(), surface: Surface::Panel, id: "main".into(), inst: Some(inst) };
+    let tree = json!({"type": "panel", "title": "Again", "children": []});
+    let m1 = sup.open_modal(&parent, tree.clone()).await.unwrap();
+    sup.close_modal(&id, &m1).await.unwrap();
+    let m2 = sup.open_modal(&parent, tree.clone()).await.expect("the plugin's own close does not count");
+    web.request("surface.close", json!({"plugin": id, "surface": "modal", "id": m2})).await.unwrap();
+    assert_code(sup.open_modal(&parent, tree.clone()).await.map(Value::from), ErrorCode::Eperm);
+    let press = json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": "h:1"});
+    web.request("ui.event", press).await.unwrap();
+    sup.open_modal(&parent, tree).await.expect("a press lets it open again");
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn stop_plugin_closes_surfaces_with_a_card() {
     let (h, id) = start().await;

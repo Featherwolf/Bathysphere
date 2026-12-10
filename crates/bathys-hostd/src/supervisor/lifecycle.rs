@@ -89,6 +89,8 @@ pub struct Slot {
     pub modal: Option<Modal>,
     /// Modals issued so far (`m:<n>`, n from 1).
     pub modal_seq: u64,
+    /// The user closed its modal: `ui.modal.open` is `EPERM` until its next user activation (§5.3).
+    pub modal_shut: bool,
     /// Connections that most recently sent a `ui.event`, command or `surface.open`, newest first.
     pub recent: VecDeque<ConnId>,
     /// The path parameters `ui.navigate` last opened each route with (the route ctx `params`, §5.2).

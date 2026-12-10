@@ -327,6 +327,7 @@ pub const RATE_LIMITS: &[RateLimit] = &[
     rate(&["toasts.show"], false, 10, 60_000),
     RateLimit { methods: &["ui.refresh"], shared: false, max: 4, per_ms: 1000, per_instance: true },
     rate(&["ui.styles"], false, 2, 1000),
+    rate(&["ui.modal.open"], false, 2, 1000),
     RateLimit { methods: &["ui.ref"], shared: false, max: 20, per_ms: 1000, per_instance: true },
 ];
 
@@ -603,6 +604,8 @@ mod tests {
         assert_eq!(in_flight_limits("net.fetch").next().unwrap().max, 8);
         assert_eq!(in_flight_limits("system.cpuBoost.set").next().unwrap().max, 1);
         assert!(rate_limits("ui.refresh").all(|l| l.per_instance));
+        let modal: Vec<_> = rate_limits("ui.modal.open").collect();
+        assert!(modal.len() == 1 && modal[0].max == 2 && modal[0].per_ms == 1000);
         for l in RATE_LIMITS {
             for m in l.methods {
                 assert!(method_spec(m).is_ok(), "{m}");
