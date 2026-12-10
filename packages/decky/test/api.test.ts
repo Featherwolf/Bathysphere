@@ -2,7 +2,9 @@
 // The Decky APIs as SPEC §5.6 maps them, against a stub broker.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { createElement } from "react";
 import * as decky from "../src/index.js";
+import { mount } from "../src/renderer.js";
 import { host } from "./helpers.js";
 
 beforeEach(() => host.reset());
@@ -102,6 +104,12 @@ test("helpers work as their names say; exports not provided yet throw ENOTSUP", 
   await decky.sleep(20);
   assert.ok(Date.now() - t0 >= 15);
   for (const f of [decky.openFilePicker, decky.createPortal, decky.showContextMenu, decky.findModuleChild, decky.afterPatch, decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
-  assert.equal((decky.staticClasses as any).Title, undefined, "reading a class map draws nothing and does not throw");
-  assert.equal(decky.Tabs, "Tabs", "a component the map does not know is a host type of its own name");
+  assert.equal(mount(createElement(decky.Tabs), () => {}).children[0]!.type, "Tabs", "a component the map does not know is a host type of its own name");
+});
+
+test("Decky's class maps give class tokens (§6.8 rule 8); GamepadButton numbers Steam's buttons", () => {
+  assert.equal(decky.staticClasses!.Title, "bs-staticClasses-Title");
+  assert.equal(decky.gamepadDialogClasses!.FieldLabel, "bs-gamepadDialogClasses-FieldLabel");
+  assert.equal((decky.appDetailsClasses as any)["a-b"], undefined, "only keys of [A-Za-z0-9_]");
+  assert.deepEqual([decky.GamepadButton.OK, decky.GamepadButton.DIR_LEFT, decky.GamepadButton.STEAM_QUICK_MENU, decky.GamepadButton[11]], [1, 11, 28, "DIR_LEFT"]);
 });

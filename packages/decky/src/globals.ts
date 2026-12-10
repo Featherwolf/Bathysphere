@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 /**
  * The browser globals Decky frontends expect (SPEC §5.6), set before the plugin's modules run: `window`
- * (`globalThis`, an EventTarget like a browser's), `SP_REACT`, `SP_REACTDOM`, `DFL`, minimal `Event`,
+ * (`globalThis`, an EventTarget like a browser's, whose `innerWidth`, `innerHeight` and `resize` follow `layout`),
+ * `SP_REACT`, `SP_REACTDOM`, `DFL`, the renderer's `document` (§6.8 rule 11), minimal `Event`,
  * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
- * time zone, and `Intl`, `Audio` and `XMLHttpRequest`, which throw ENOTSUP.
+ * time zone, and `Intl`, `Audio`, `XMLHttpRequest` and `getComputedStyle`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
-import { bg, bridge, broker, unsupported } from "./renderer.js";
+import { bg, bridge, broker, document, EventTarget, unsupported } from "./renderer.js";
 
 class Event {
   defaultPrevented = false;
@@ -29,26 +30,6 @@ class CustomEvent extends Event {
   constructor(type: string, init: { detail?: unknown } = {}) {
     super(type);
     this.detail = init.detail ?? null;
-  }
-}
-
-type Listener = ((e: Event) => unknown) | { handleEvent(e: Event): unknown };
-class EventTarget {
-  #listeners = new Map<string, Set<Listener>>();
-  addEventListener(type: string, listener?: Listener | null) {
-    if (listener) (this.#listeners.get(type) ?? this.#listeners.set(type, new Set()).get(type)!).add(listener);
-  }
-  removeEventListener(type: string, listener?: Listener | null) {
-    if (listener) this.#listeners.get(type)?.delete(listener);
-  }
-  dispatchEvent(e: Event) {
-    e.target ??= this;
-    e.currentTarget = this;
-    for (const l of [...(this.#listeners.get(e.type) ?? [])]) {
-      if (typeof l === "function") l.call(this, e);
-      else l.handleEvent(e);
-    }
-    return !e.defaultPrevented;
   }
 }
 
@@ -160,6 +141,9 @@ Object.assign(g, {
   SP_REACT: React,
   SP_REACTDOM: { createPortal: DFL.createPortal },
   DFL,
+  document,
+  innerWidth: 1280,
+  innerHeight: 800,
   Event,
   CustomEvent,
   EventTarget,
@@ -174,6 +158,7 @@ Object.assign(g, {
   Intl: new Proxy({}, { get: (_, name) => unsupported(`Intl.${String(name)}`) }),
   Audio: unsupported("Audio"),
   XMLHttpRequest: unsupported("XMLHttpRequest"),
+  getComputedStyle: unsupported("getComputedStyle"),
   addEventListener: win.addEventListener.bind(win),
   removeEventListener: win.removeEventListener.bind(win),
   dispatchEvent: win.dispatchEvent.bind(win),

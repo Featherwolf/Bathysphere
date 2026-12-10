@@ -5,12 +5,26 @@
  * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code
  * (RULES.md rule 9).
  */
-import { cloneElement, createContext, isValidElement, useContext, useSyncExternalStore } from "react";
-import { bg, bridge, broker, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
+import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
+import { bg, bridge, broker, components, Elements, isNode, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 
 const noop = () => {};
 
-/** Components: host types of their own name. The renderer draws those §5.6 maps; any other draws its children. */
+/** The React content in a component's props, each as a slot named by its path (`label`, `rgOptions/2/label`; §6.8 rule 2). */
+function slots(p: object, path = "", out: unknown[] = [], depth = 0): unknown[] {
+  for (const [k, v] of Object.entries(p)) {
+    const at = path ? `${path}/${k}` : k;
+    if (at === "children") continue;
+    if (isNode(v)) out.push(createElement("#slot", { key: at, slot: at }, v));
+    else if (v && typeof v === "object" && depth < 8) slots(v, at, out, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * Components: host types of their own name. The renderer draws those §5.6 maps; any other draws its children. On an
+ * element-tree root they draw the React content of their props in slots too.
+ */
 export const {
   AppAchievements, AppDetails, AppLifetimeNotification, AppOverview, Button, ButtonItem, ButtonItemProps,
   ButtonProps, ColorPickerModal, ConfirmModal, ConfirmModalProps, ControlsList, DialogBody, DialogBodyText,
@@ -18,7 +32,7 @@ export const {
   DialogControlsSection, DialogControlsSectionHeader, DialogFooter, DialogHeader, DialogLabel, DialogSubHeader,
   Dropdown, DropdownItem, DropdownItemProps, DropdownOption, DropdownProps, EHIDKeyboardKey, ELibraryAssetType,
   EResult, ESuspendResumeProgressState, EThirdPartyControllerConfiguration, EUIMode, Export, Field, FieldProps,
-  FilePickerRes, FileSelectionType, Focusable, FocusableProps, FooterLegendProps, GamepadButton, GamepadEvent,
+  FilePickerRes, FileSelectionType, Focusable, FocusableProps, FooterLegendProps, GamepadEvent,
   GamepadEventDetail, IconsModule, ItemProps, LifetimeNotification, Marquee, Menu, MenuGroup, MenuGroupProps,
   MenuItem, MenuItemProps, ModalPosition, ModalRoot, ModalRootProps, Module, MultiDropdownOption,
   NavEntryPositionPreferences, NotchLabel, Panel, PanelSection, PanelSectionProps, PanelSectionRow, Patch,
@@ -28,24 +42,44 @@ export const {
   SingleDropdownOption, SliderField, SliderFieldProps, Spinner, SteamAppOverview, SteamSpinner, SuspendProgress,
   SuspensefulImage, SystemInfo, Tab, Tabs, TabsProps, TextField, TextFieldProps, ToastData, ToastNotification,
   Toaster, Toggle, ToggleField, ToggleFieldProps, ToggleProps, Unregisterable, WindowRouter,
-} = new Proxy({}, { get: (_, name) => name }) as Record<string, string>;
+} = new Proxy({}, {
+  get(_, name: string) {
+    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref }, p.children, ...(useContext(Elements) ? slots(p) : [])));
+    components.add(c);
+    return c;
+  },
+}) as Record<string, any>;
+
+/** Steam's gamepad buttons, numbered as @decky/ui's public typings number them (a gamepad event's `detail.button`). */
+export const GamepadButton = Object.fromEntries(
+  "INVALID OK CANCEL SECONDARY OPTIONS BUMPER_LEFT BUMPER_RIGHT TRIGGER_LEFT TRIGGER_RIGHT DIR_UP DIR_DOWN DIR_LEFT DIR_RIGHT SELECT START LSTICK_CLICK RSTICK_CLICK LSTICK_TOUCH RSTICK_TOUCH LPAD_TOUCH LPAD_CLICK RPAD_TOUCH RPAD_CLICK REAR_LEFT_UPPER REAR_LEFT_LOWER REAR_RIGHT_UPPER REAR_RIGHT_LOWER STEAM_GUIDE STEAM_QUICK_MENU"
+    .split(" ")
+    .flatMap((name, n) => [[name, n], [n, name]]),
+);
+
+/** Decky's class maps: for each key the class token `bs-<map>-<key>` (§6.8 rule 8), which shim-l3 maps to Steam's class name. */
+export const {
+  achievementClasses, appDetailsClasses, appDetailsHeaderClasses, basicAppDetailsSectionStylerClasses,
+  gamepadContextMenuClasses, gamepadDialogClasses, gamepadSliderClasses, gamepadTabbedPageClasses,
+  libraryAssetImageClasses, mainMenuAppRunningClasses, playSectionClasses, quickAccessControlsClasses,
+  quickAccessMenuClasses, scrollPanelClasses, staticClasses,
+} = new Proxy({}, {
+  get: (_, map: string) => new Proxy({}, { get: (__, key) => (typeof key === "string" && /^\w+$/.test(key) ? `bs-${map}-${key}` : undefined) }),
+}) as Record<string, Record<string, string>>;
 
 /** Not provided yet (§5.6): calling one throws ENOTSUP. */
 export const {
-  achievementClasses, afterPatch, appDetailsClasses, appDetailsHeaderClasses, basicAppDetailsSectionStylerClasses,
-  beforePatch, callOriginal, classMap, createModuleMapping, createPortal, createReactTreePatcher,
+  afterPatch, beforePatch, callOriginal, classMap, createModuleMapping, createPortal, createReactTreePatcher,
   fakeRenderComponent, findClass, findClassModule, findInReactTree, findInTree, findModule, findModuleByExport,
-  findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, gamepadContextMenuClasses,
-  gamepadDialogClasses, gamepadSliderClasses, gamepadTabbedPageClasses, getFocusNavController,
-  getGamepadNavigationTrees, getReactRoot, libraryAssetImageClasses, mainMenuAppRunningClasses, openFilePicker,
-  playSectionClasses, quickAccessControlsClasses, quickAccessMenuClasses, removeHookStubs, replacePatch,
-  scrollPanelClasses, showContextMenu, staticClasses, wrapReactType,
+  findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, getFocusNavController,
+  getGamepadNavigationTrees, getReactRoot, openFilePicker, removeHookStubs, replacePatch, showContextMenu,
+  wrapReactType,
 } = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
 
-type Modal = { id?: string; closed?: boolean; close(): Promise<unknown>; cancel(): void };
-/** Set by the loader: the surface instance the user last used (a modal's parent), the modal, the Quick Access tab. */
+type Modal = { id?: string; closed?: boolean; root?: Root; close(): Promise<unknown>; cancel(): void };
+/** Set by the loader: the surface instance the user last used (a modal's parent, with its format), the modal, the Quick Access tab. */
 export const state = {
-  active: undefined as { surface: string; id: string; inst: number } | undefined,
+  active: undefined as { surface: string; id: string; inst: number; format?: string } | undefined,
   modal: undefined as Modal | undefined,
   quickAccess: false,
   watchers: new Set<() => void>(),
@@ -233,19 +267,20 @@ const dialog = (i: Root | Inst): Inst | undefined => i.children.map((c) => (/^(M
  * A modal that fails closes, since it has no render to fail.
  */
 export function showModal(element: unknown) {
-  const parent = state.active;
+  const { format, ...parent } = state.active ?? ({} as { format?: string });
   const after = state.modal?.close() ?? Promise.resolve();
   const modal: Modal = { close, cancel };
   const withClose = (e: unknown) => (isValidElement(e) ? cloneElement(e, { closeModal: close }) : e);
-  const root = mount(withClose(element), (r) => {
+  const root = (modal.root = mount(withClose(element), (r) => {
     if (modal.closed) return;
     if (r.error !== undefined) queueMicrotask(close);
     else if (modal.id) bridge().pushTree("modal", modal.id, r.tree);
-  }, close);
+  }, close, format));
   const opened: Promise<string | undefined> = after.then(async () => {
     if (modal.closed) return undefined;
     const tree = root.tree;
     modal.id = (await broker("ui.modal.open", { ...parent, tree })).modalId as string;
+    root.at = { surface: "modal", id: modal.id };
     if (root.tree !== tree) bridge().pushTree("modal", modal.id, root.tree);
     return modal.id;
   });

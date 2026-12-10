@@ -3,9 +3,11 @@
  * The React renderer of SPEC §5.6: a react-reconciler host config whose instances are plain records,
  * Decky components being host types of their own name (index.ts). Updates render in a microtask of
  * the turn that caused them (`scheduler` is ./scheduler.ts). After each commit the instances that
- * changed become §6 nodes again, the rest keep theirs, and the root's `commit` sends the tree.
+ * changed become §6 nodes again, the rest keep theirs, and the root's `commit` sends the tree. A root
+ * whose `render` has `format: "elements"` (and its modal) draws element-tree nodes instead (§6.8), its
+ * refs hold records of their nodes (rule 11), and `document` is the renderer's document.
  */
-import { Component, createElement } from "react";
+import { Component, createContext, createElement, isValidElement } from "react";
 import Reconciler from "react-reconciler";
 import { DiscreteEventPriority } from "react-reconciler/constants";
 
@@ -34,6 +36,12 @@ export interface Inst {
   typed?: string;
   /** What a ref to it holds. */
   element?: object;
+  /** In an element tree: a ref holds it (`ref: true`). */
+  refd?: boolean;
+  /** Attributes and inline style set through its record (null: removed), until React's next commit of it. */
+  dom?: { attrs?: Record<string, string | null>; style?: Record<string, string | null> };
+  /** Listeners added through its record, by handler prop. */
+  on?: Record<string, Set<any>>;
 }
 
 export interface Root {
@@ -48,6 +56,17 @@ export interface Root {
   /** Runs after every commit, with `tree` up to date. */
   commit(root: Root): void;
   close(): void;
+  /** "elements" for an element-tree root (§6.8). */
+  format?: string;
+  /** What `ui.ref` names it by: its surface instance, or its modal once open. */
+  at?: { surface: string; id: string; inst?: number };
+  /** The boxes of the last `layout` reports, by key, and the key the host's layer shows. */
+  boxes?: Record<string, number[]>;
+  layer?: string | null;
+  /** `ui.ref` calls waiting for shim-l3 to report their node's box with `ref`, by key. */
+  pending?: Map<string, (() => void)[]>;
+  /** A record's change waits for the next tree. */
+  queued?: boolean;
 }
 
 export const bridge = () => (globalThis as any).__bathys;
@@ -269,21 +288,564 @@ function items(i: Inst): Item[] {
   return i.out;
 }
 
+// Element trees (§6.8).
+
+/** React's prop names as HTML and SVG name their attributes (rule 2), as React DOM writes them. */
+const NAMES: Props = { className: "class", htmlFor: "for", xlinkHref: "href", defaultValue: "value", defaultChecked: "checked" };
+const CAMEL = /^(viewBox|preserveAspectRatio|textLength|lengthAdjust|startOffset|gradient(Units|Transform)|spreadMethod|pattern(Units|ContentUnits|Transform)|clipPathUnits|mask(Units|ContentUnits)|ref[XY])$/;
+const inSvg = (i: Inst | Root | undefined): boolean => isInst(i) && (i.type === "svg" || inSvg(i.parent));
+const attrName = (k: string, svg: boolean) => NAMES[k] ?? (!svg ? k.toLowerCase() : CAMEL.test(k) ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+/** Properties whose numbers React writes without `px`. */
+const UNITLESS = /^(animationIterationCount|aspectRatio|borderImage(Outset|Slice|Width)|box(Flex|FlexGroup|OrdinalGroup)|column(Count|s)|flex(Grow|Positive|Shrink|Negative|Order)?|grid(Area|(Row|Column)(End|Span|Start)?)|fontWeight|lineClamp|lineHeight|opacity|order|orphans|scale|tabSize|widows|zIndex|zoom|(fill|flood|stop|stroke)Opacity|stroke(Dasharray|Dashoffset|Miterlimit|Width))$/;
+
+/** An inline style (rule 7): React's camelCase names and numbers written as CSS, as React does. */
+function css(s: unknown): Props {
+  const out: Props = {};
+  for (const [k, v] of Object.entries(s && typeof s === "object" ? s : {})) {
+    if (v == null || typeof v === "boolean" || v === "") continue;
+    const custom = k.startsWith("--");
+    const px = typeof v === "number" && v !== 0 && !custom && !UNITLESS.test(k.replace(/^(Webkit|Moz|ms)([A-Z])/, (_, __, c: string) => c.toLowerCase()));
+    out[custom ? k : k.replace(/^ms(?=[A-Z])/, "-ms").replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)] = px ? `${v}px` : `${v}`;
+  }
+  return out;
+}
+
+/** React content, which a component draws in a slot (rule 2): an element, or a list that holds one. */
+export const isNode = (v: unknown): boolean => isValidElement(v) || (Array.isArray(v) && v.some(isNode));
+/** A component prop as JSON: its React content (in slots) and functions left out, nested at most 8 levels (rule 3). */
+const json = (v: any, depth = 0): any =>
+  isNode(v) || /^(function|symbol|bigint|undefined)$/.test(typeof v) ? undefined
+  : v === null || typeof v !== "object" ? v
+  : depth > 7 ? undefined
+  : Array.isArray(v) ? v.map((x) => json(x, depth + 1) ?? null)
+  : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, json(x, depth + 1)]).filter((e) => e[1] !== undefined));
+const merge = (o: Props, over: Props = {}) => {
+  for (const [k, v] of Object.entries(over)) v === null ? delete o[k] : (o[k] = v);
+  return o;
+};
+
+/** An element's props (rule 2): its attributes, inline style and a handler id for each event, its record's changes over them. */
+function attributes(i: Inst): Props {
+  const out: Props = {};
+  const svg = inSvg(i);
+  for (const [k, v] of Object.entries(i.props)) {
+    if (typeof v === "function") /^on[A-Z]/.test(k) && (out[k] = h(i, k, (e) => dispatch(i, k, e)));
+    else if (k === "style") out.style = css(v);
+    else if (k !== "children" && /^(string|number|boolean)$/.test(typeof v)) out[attrName(k, svg)] = v;
+  }
+  for (const [k, fs] of Object.entries(i.on ?? {})) if (/^on[A-Z]/.test(k) && fs.size) out[k] ??= h(i, k, (e) => dispatch(i, k, e));
+  return { ...merge(out, i.dom?.attrs), ...opt("style", i.dom?.style && merge({ ...out.style }, i.dom.style)) };
+}
+
+/**
+ * A component handler (rule 6) gets `value`: as it is, or as an event-like object when it is an object or absent; a
+ * Dropdown's `onChange` the option at its `data` position; and a ConfirmModal's buttons close the modal after, as Steam's do.
+ */
+const run = (i: Inst, k: string, f: (v: unknown) => unknown, options: unknown[]) => (v: any) => {
+  if (options.length && k === "onChange") return options[v?.data] && f(options[v.data]);
+  const r = f(v === undefined || typeof v === "object" ? { ...v, preventDefault() {}, stopPropagation() {} } : v);
+  if (i.type === "ConfirmModal" && /^on(OK|Cancel|MiddleButton)$/.test(k)) (i.props.closeModal ?? i.root.close)();
+  return r;
+};
+
+/** A component's props (rule 9): its own as JSON, a handler id for each function, a Dropdown's options by position (§5.6). */
+function component(i: Inst): Props {
+  let p = i.props;
+  const options: unknown[] = [];
+  if (/^Dropdown/.test(i.type)) {
+    const at = (os: any): any => (Array.isArray(os) ? os.map((o) => (o?.options ? { ...o, options: at(o.options) } : { ...o, data: options.push(o) - 1 })) : os);
+    p = { ...p, rgOptions: at(p.rgOptions), selectedOption: options.findIndex((o: any) => o?.data === p.selectedOption) };
+  }
+  const out: Props = {};
+  for (const [k, v] of Object.entries(p)) {
+    const j = k === "children" ? undefined : typeof v === "function" ? h(i, k, run(i, k, v, options)) : k === "style" ? css(v) : json(v);
+    if (j !== undefined) out[k] = j;
+  }
+  return out;
+}
+
+/**
+ * An instance's element-tree nodes (rule 2), keyed by its instance id: its text (in pieces of at most 4 KiB), its slot, or
+ * its element or component with its props, children and `ref`; a `style` element's text in one piece, an element's
+ * `dangerouslySetInnerHTML` as its `html` (its first 256 KiB).
+ */
+function element(i: Inst): Props[] {
+  if (i.hidden) return [];
+  if (i.out) return i.out as Props[];
+  const key = `${i.id}`;
+  let out: Props[];
+  if (i.type === "#text") out = pieces(i.text!).map((text, n) => ({ key: n ? `${key}.${n}` : key, text }));
+  else if (i.type === "#slot") out = [{ key, slot: i.props.slot, children: i.children.flatMap(element) }];
+  else {
+    const html = i.props.dangerouslySetInnerHTML?.__html;
+    const props = /^[A-Z]/.test(i.type) ? component(i) : attributes(i);
+    const children = i.type === "style" ? [{ key: `${key}.0`, text: textOf(i) }] : typeof html === "string" ? [] : i.children.flatMap(element);
+    out = [{ key, tag: i.type, ...opt("props", Object.keys(props).length && props), ...opt("children", children.length && children), ...(typeof html === "string" && { html: pieces(html, 256 << 10)[0] ?? "" }), ...opt("ref", i.refd) }];
+  }
+  i.out = out as Item[];
+  return out;
+}
+
+// Records, `document` and `window` (§6.8 rule 11).
+
+const isInst = (x: unknown): x is Inst => !!x && typeof x === "object" && "type" in x;
+export const textOf = (i: Inst): string => (i.type === "#text" ? i.text! : i.children.map(textOf).join(""));
+const below = (i: Inst | Root): Inst[] => i.children.flatMap((c) => (c.hidden ? [] : [c, ...below(c)]));
+const top = (i: Inst | Root) => {
+  while (i.parent) i = i.parent;
+  return i;
+};
+const rootOf = (i: Inst) => {
+  const t = top(i);
+  return "commit" in t ? t : undefined;
+};
+/** An attribute as a record reads it: as set through the record, else from the instance's props. */
+function attr(i: Inst, name: string): string | null {
+  const set = i.dom?.attrs?.[name];
+  if (set !== undefined) return set;
+  const svg = inSvg(i);
+  for (const [k, v] of Object.entries(i.props)) if (k !== "children" && v !== false && /^(string|number|boolean)$/.test(typeof v) && attrName(k, svg) === name) return v === true ? "" : `${v}`;
+  return null;
+}
+
+/** A matcher of the selectors records search with: type, class, id and attribute selectors, descendant and child combinators, lists. */
+function selector(s: string): (i: Inst) => boolean {
+  type Step = { comb: string; tests: ((i: Inst) => boolean)[] };
+  const alts: Step[][] = [[{ comb: "", tests: [] }]];
+  const re = /\s*([,>])\s*|\s+|(\*|[\w-]+)|#([\w-]+)|\.([\w-]+)|\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*)?\]/y;
+  const text = `${s}`.trim();
+  while (re.lastIndex < text.length) {
+    const m = re.exec(text);
+    if (!m) throw fail("ENOTSUP", `the selector "${s}" is not available in Bathysphere`);
+    const [, comb, tag, id, cls, name, ...vals] = m;
+    const alt = alts.at(-1)!;
+    const want = vals.find((x) => x !== undefined);
+    if (comb === ",") alts.push([{ comb: "", tests: [] }]);
+    else if (comb || !m[0].trim()) alt.push({ comb: comb ?? " ", tests: [] });
+    else alt.at(-1)!.tests.push(tag ? (i) => tag === "*" || i.type.toLowerCase() === tag.toLowerCase() : id ? (i) => attr(i, "id") === id : cls ? (i) => !!attr(i, "class")?.split(/\s+/).includes(cls) : (i) => attr(i, name!) !== null && (want === undefined || attr(i, name!) === want));
+  }
+  const match = (steps: Step[], k: number, i: Inst | Root | undefined): boolean => {
+    if (!isInst(i) || !steps[k]!.tests.every((t) => t(i))) return false;
+    if (k === 0) return true;
+    if (steps[k]!.comb === ">") return match(steps, k - 1, i.parent);
+    for (let a = i.parent; isInst(a); a = a.parent) if (match(steps, k - 1, a)) return true;
+    return false;
+  };
+  return (i) => i.type !== "#text" && alts.some((steps) => match(steps, steps.length - 1, i));
+}
+
+const BOX = [0, 0, 0, 0, 0, 0, 0, 0];
+const pick = (o: any, ...keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
+
+/**
+ * The record a ref holds on an element-tree root: its node's tag, attributes and children, read from the tree and changed
+ * as a DOM element's are (a change goes out with the next tree); the host's methods through `ui.ref`; layout from the
+ * last `layout` report.
+ */
+export class Rec {
+  [k: string]: any;
+  constructor(readonly i: Inst) {}
+  get element() {
+    return this;
+  }
+  get nodeType() {
+    return this.i.type === "#text" ? 3 : 1;
+  }
+  get tagName() {
+    return this.i.type.toUpperCase();
+  }
+  get nodeName() {
+    return this.tagName;
+  }
+  get id() {
+    return this.getAttribute("id") ?? "";
+  }
+  set id(v) {
+    this.setAttribute("id", v);
+  }
+  get className() {
+    return this.getAttribute("class") ?? "";
+  }
+  set className(v) {
+    this.setAttribute("class", v);
+  }
+  get classList() {
+    const list = () => this.className.split(/\s+/).filter(Boolean);
+    const put = (l: string[]) => void (this.className = [...new Set(l)].join(" "));
+    const toggle = (c: string, force?: boolean) => {
+      const on = force ?? !list().includes(c);
+      put(on ? [...list(), c] : list().filter((x) => x !== c));
+      return on;
+    };
+    return { contains: (c: string) => list().includes(c), add: (...cs: string[]) => put([...list(), ...cs]), remove: (...cs: string[]) => put(list().filter((x) => !cs.includes(x))), toggle, [Symbol.iterator]: () => list()[Symbol.iterator]() };
+  }
+  get dataset() {
+    const name = (k: string | symbol) => `data-${String(k).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+    return new Proxy({}, { get: (_, k) => this.getAttribute(name(k)) ?? undefined, set: (_, k, v) => (this.setAttribute(name(k), v), true) });
+  }
+  get style() {
+    const i = this.i;
+    const name = (k: string) => (k.startsWith("--") ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+    const get = (k: string) => (i.dom?.style?.[name(k)] === undefined ? css(i.props.style)[name(k)] ?? "" : i.dom.style[name(k)] ?? "");
+    const set = (k: string, v: unknown) => {
+      (i.dom ??= {}).style = { ...i.dom.style, [name(k)]: v == null || v === "" ? null : `${v}` };
+      touch(i);
+    };
+    const methods: Props = { setProperty: set, removeProperty: (k: string) => set(k, null), getPropertyValue: get };
+    return new Proxy(methods, { get: (t, k) => (typeof k !== "string" ? undefined : k in t ? t[k] : get(k)), set: (_, k, v) => (set(String(k), v), true) });
+  }
+  get textContent() {
+    return textOf(this.i);
+  }
+  set textContent(v) {
+    for (const c of [...this.i.children]) remove(this.i, c);
+    if (`${v ?? ""}`) place(this.i, instance("#text", {}, this.i.root, { key: null }, `${v}`));
+    touch(this.i);
+  }
+  get parentElement(): Rec | null {
+    return isInst(this.i.parent) ? rec(this.i.parent) : null;
+  }
+  get parentNode(): Rec | null {
+    return this.parentElement;
+  }
+  get children(): Rec[] {
+    return this.i.children.filter((c) => !c.hidden && !c.type.startsWith("#")).map(rec);
+  }
+  get childNodes(): Rec[] {
+    return this.i.children.filter((c) => !c.hidden && c.type !== "#slot").map(rec);
+  }
+  get firstChild(): Rec | null {
+    return this.childNodes[0] ?? null;
+  }
+  /** An HTML element's attribute names are lowercase, an SVG element's as written. */
+  attr(n: string) {
+    return inSvg(this.i) ? `${n}` : `${n}`.toLowerCase();
+  }
+  getAttribute(n: string) {
+    return attr(this.i, this.attr(n));
+  }
+  hasAttribute(n: string) {
+    return this.getAttribute(n) !== null;
+  }
+  setAttribute(n: string, v: unknown) {
+    this.set(n, `${v}`);
+  }
+  removeAttribute(n: string) {
+    this.set(n, null);
+  }
+  set(n: string, v: string | null) {
+    const i = this.i;
+    (i.dom ??= {}).attrs = { ...i.dom.attrs, [this.attr(n)]: v };
+    touch(i);
+  }
+  querySelectorAll(s: string) {
+    return below(this.i).filter(selector(s)).map(rec);
+  }
+  querySelector(s: string) {
+    return this.querySelectorAll(s)[0] ?? null;
+  }
+  matches(s: string) {
+    return selector(s)(this.i);
+  }
+  closest(s: string) {
+    const m = selector(s);
+    for (let n: Inst | Root | undefined = this.i; isInst(n); n = n.parent) if (m(n)) return rec(n);
+    return null;
+  }
+  contains(n: Rec | null) {
+    for (let x: Inst | Root | undefined = n?.i; x; x = x.parent) if (x === this.i) return true;
+    return false;
+  }
+  appendChild(n: Rec) {
+    return this.insertBefore(n, null);
+  }
+  insertBefore(n: Rec, before: Rec | null) {
+    if ((this.i === HEAD || this.i === BODY) && n.i.type !== "style") throw fail("ENOTSUP", "document.head and document.body take only style elements in Bathysphere");
+    const from = n.i.parent;
+    place(this.i, n.i, before?.i);
+    if (from && from !== this.i) touch(from);
+    touch(this.i);
+    return n;
+  }
+  removeChild(n: Rec) {
+    remove(this.i, n.i);
+    touch(this.i);
+    return n;
+  }
+  remove() {
+    const p = this.i.parent;
+    if (!p) return;
+    remove(p, this.i);
+    touch(p);
+  }
+  addEventListener(type: string, f: unknown) {
+    if (f) ((this.i.on ??= {})[propOf(type)] ??= new Set()).add(f);
+    touch(this.i);
+  }
+  removeEventListener(type: string, f: unknown) {
+    this.i.on?.[propOf(type)]?.delete(f);
+    touch(this.i);
+  }
+  get isConnected() {
+    return !!rootOf(this.i);
+  }
+  get ownerDocument(): typeof document {
+    return document;
+  }
+  get offsetParent(): Rec | null {
+    const [, , w, h] = this.box;
+    return w || h ? (this.parentElement ?? document.body) : null;
+  }
+  get readyState() {
+    return 4;
+  }
+  get networkState() {
+    return 1;
+  }
+  get box(): number[] {
+    return rootOf(this.i)?.boxes?.[this.i.id] ?? BOX;
+  }
+  getBoundingClientRect() {
+    const [x, y, width, height] = this.box as [number, number, number, number];
+    return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+  }
+  get offsetLeft() {
+    return this.box[0]! - (this.offsetParent?.box?.[0] ?? 0);
+  }
+  get offsetTop() {
+    return this.box[1]! - (this.offsetParent?.box?.[1] ?? 0);
+  }
+  get offsetWidth() {
+    return this.box[2];
+  }
+  get clientWidth() {
+    return this.box[2];
+  }
+  get offsetHeight() {
+    return this.box[3];
+  }
+  get clientHeight() {
+    return this.box[3];
+  }
+  get scrollLeft() {
+    return this.box[4];
+  }
+  get scrollTop() {
+    return this.box[5];
+  }
+  get scrollWidth() {
+    return this.box[6];
+  }
+  get scrollHeight() {
+    return this.box[7];
+  }
+  /**
+   * `ui.ref` (§5.3), once a `layout` has reported the node's box with `ref`, so hostd has the tree that marks it; a node
+   * no ref held is marked `ref: true` in the next tree first.
+   */
+  host(op: string, args?: object): Promise<unknown> {
+    const { i } = this;
+    const r = rootOf(i);
+    const key = `${i.id}`;
+    if (!r) return Promise.reject(fail("EINVAL", "the element is not in an element tree"));
+    const send = () => broker("ui.ref", { ...r.at, key, op, ...opt("args", args && Object.keys(args).length && args) });
+    if (i.refd && r.boxes?.[key]) return send();
+    if (!i.refd) {
+      i.refd = true;
+      delete r.boxes?.[key];
+      touch(i);
+    }
+    const waiting = (r.pending ??= new Map());
+    return new Promise((done, failed) => waiting.set(key, [...(waiting.get(key) ?? []), () => send().then(done, failed)]));
+  }
+  focus() {
+    bg(this.host("focus"));
+  }
+  blur() {
+    bg(this.host("blur"));
+  }
+  scrollIntoView(a?: unknown) {
+    bg(this.host("scrollIntoView", typeof a === "object" ? pick(a, "block", "inline", "behavior") : { block: a === false ? "end" : "start" }));
+  }
+  scrollTo(a?: unknown, y?: number) {
+    bg(this.host("scrollTo", typeof a === "object" ? pick(a, "left", "top", "behavior") : { left: a, top: y }));
+  }
+  scrollBy(a?: unknown, y?: number) {
+    bg(this.host("scrollBy", typeof a === "object" ? pick(a, "left", "top", "behavior") : { left: a, top: y }));
+  }
+  play() {
+    return this.host("play");
+  }
+  pause() {
+    bg(this.host("pause"));
+  }
+  showPopover() {
+    bg(this.host("showPopover"));
+  }
+  hidePopover() {
+    bg(this.host("hidePopover"));
+  }
+  requestFullscreen() {
+    return this.host("requestFullscreen");
+  }
+  exitFullscreen() {
+    return this.host("exitFullscreen");
+  }
+  click(): never {
+    return unsupported("click()")();
+  }
+  getContext(): never {
+    return unsupported("getContext()")();
+  }
+  get innerHTML(): never {
+    return unsupported("innerHTML")();
+  }
+  set innerHTML(_: unknown) {
+    unsupported("innerHTML")();
+  }
+}
+export const rec = (i: Inst): Rec => (i.element ??= new Rec(i)) as Rec;
+
+type Listener = ((e: any) => unknown) | { handleEvent(e: any): unknown };
+/** A minimal EventTarget: `window`, `document`, and the globals module's own. */
+export class EventTarget {
+  #listeners = new Map<string, Set<Listener>>();
+  addEventListener(type: string, listener?: Listener | null) {
+    if (listener) (this.#listeners.get(type) ?? this.#listeners.set(type, new Set()).get(type)!).add(listener);
+  }
+  removeEventListener(type: string, listener?: Listener | null) {
+    if (listener) this.#listeners.get(type)?.delete(listener);
+  }
+  dispatchEvent(e: any) {
+    e.target ??= this;
+    e.currentTarget = this;
+    for (const l of [...(this.#listeners.get(e.type) ?? [])]) {
+      if (typeof l === "function") l.call(this, e);
+      else l.handleEvent(e);
+    }
+    return !e.defaultPrevented;
+  }
+}
+
+/** `document.head` and `document.body`, which take style elements: the plugin's document stylesheets (§6.9). */
+const HEAD: Inst = { type: "head", props: {}, key: null, id: -1, root: undefined!, children: [], ids: {} };
+const BODY: Inst = { ...HEAD, type: "body", id: -2, children: [] };
+/** The element-tree roots, which `document` searches. */
+const elementRoots = new Set<Root>();
+const created = (type: string, text?: string) => rec(instance(type, {}, undefined!, { key: null }, text));
+const everything = () => [...elementRoots].flatMap(below);
+
+/** The renderer's document (rule 11): style elements in its head and body, and searches over the plugin's element trees. */
+export const document: EventTarget & Props = Object.assign(new EventTarget(), {
+  activeElement: null,
+  defaultView: globalThis,
+  head: rec(HEAD),
+  body: rec(BODY),
+  createElement: (tag: string) => created(`${tag}`.toLowerCase()),
+  createElementNS: (_: string, tag: string) => created(`${tag}`),
+  createTextNode: (s: unknown) => created("#text", `${s}`),
+  getElementById: (id: string) => everything().map((i) => attr(i, "id") === `${id}` && rec(i)).find(Boolean) || null,
+  querySelectorAll: (s: string) => everything().filter(selector(s)).map(rec),
+  querySelector: (s: string) => document.querySelectorAll(s)[0] ?? null,
+  execCommand: unsupported("document.execCommand"),
+});
+
+let sheetsAt = 0;
+let sheetsDue = false;
+/** Sends the document's stylesheets with `ui.styles` (§6.9), at most one every 600 ms (hostd takes 2 a second), for a plugin with the element look. */
+function styles() {
+  const m = bridge().manifest;
+  if (sheetsDue || (m.look ?? (m.upstream ? "elements" : "bathysphere")) !== "elements") return;
+  sheetsDue = true;
+  setTimeout(() => {
+    sheetsDue = false;
+    sheetsAt = Date.now();
+    const sheets = [...HEAD.children, ...BODY.children].filter((c) => c.type === "style").map(textOf);
+    broker("ui.styles", { sheets }).catch((e) => (e?.code === "ERATE" ? styles() : console.error(e)));
+  }, Math.max(0, sheetsAt + 600 - Date.now()));
+}
+
+/** A record changed: its tree goes out after the turn (with a commit's, if one comes first), or the document's stylesheets. */
+function touch(n: Inst | Root) {
+  dirty(n);
+  const t = top(n);
+  if (t === HEAD || t === BODY) styles();
+  else if ("commit" in t && !t.queued) {
+    t.queued = true;
+    queueMicrotask(() => {
+      t.queued = false;
+      if (!t.out) flush(t);
+    });
+  }
+}
+
+/** Rule 6's events, which name the handler props of listeners. */
+const EVENTS = "Click DoubleClick ContextMenu Change Input Submit Focus Blur KeyDown KeyUp PointerDown PointerUp PointerMove PointerEnter PointerLeave MouseDown MouseUp MouseMove MouseEnter MouseLeave Wheel Scroll Load Error Play Pause Ended TimeUpdate LoadedData LoadedMetadata CanPlay AnimationEnd TransitionEnd Toggle".split(" ");
+const propOf = (type: string) => `on${type === "dblclick" ? "DoubleClick" : EVENTS.find((n) => n.toLowerCase() === type) ?? type}`;
+/** The events React does not bubble. */
+const STAYS = /^on((Mouse|Pointer)(Enter|Leave)|Scroll|Load|Error|Play|Pause|Ended|TimeUpdate|LoadedData|LoadedMetadata|CanPlay|Toggle|fullscreenchange)$/;
+
+/**
+ * An element's event (rule 6): its cut-down `value` as a React event whose target is the element's record (which takes its
+ * `value`, `checked`, `paused`, `currentTime` and `duration`), run by the handler props and listeners of the element and,
+ * as React bubbles it, of the nodes around it until one stops it.
+ */
+function dispatch(i: Inst, k: string, value: unknown) {
+  const v: any = value && typeof value === "object" ? value : {};
+  const target = rec(i);
+  for (const [m, from] of [["value", v.target], ["checked", v.target], ["paused", v], ["currentTime", v], ["duration", v]]) if (from && m in from) target[m] = from[m];
+  let stopped = false;
+  const e: any = { ...v, target, nativeEvent: v, defaultPrevented: false, preventDefault: () => void (e.defaultPrevented = true), stopPropagation: () => void (stopped = true), isPropagationStopped: () => stopped, persist() {} };
+  for (let n: Inst | Root | undefined = i; isInst(n) && !stopped; n = STAYS.test(k) ? undefined : n.parent) {
+    e.currentTarget = rec(n);
+    if (typeof n.props[k] === "function") n.props[k](e);
+    n.on?.[k]?.forEach((f) => (typeof f === "function" ? f.call(e.currentTarget, e) : f.handleEvent(e)));
+  }
+}
+
+/**
+ * A `layout` report (§5.2): the boxes records read, `window`'s size and its `resize`, the host layer's `toggle` and
+ * `fullscreenchange` on its node, and the `ui.ref` calls that waited for a node's first box.
+ */
+export function laid(r: Root, { view, boxes = {}, layer }: { view?: { w: number; h: number }; boxes?: Record<string, number[]>; layer?: string | null }) {
+  Object.assign((r.boxes ??= {}), boxes);
+  for (const k of Object.keys(boxes)) {
+    const waiting = r.pending?.get(k);
+    r.pending?.delete(k);
+    waiting?.forEach((send) => send());
+  }
+  const g = globalThis as any;
+  if (view && (view.w !== g.innerWidth || view.h !== g.innerHeight)) {
+    Object.assign(g, { innerWidth: view.w, innerHeight: view.h });
+    g.dispatchEvent(new g.Event("resize"));
+  }
+  if (layer === undefined || layer === r.layer) return;
+  for (const [key, newState] of [[r.layer, "closed"], [layer, "open"]]) {
+    const i = below(r).find((n) => `${n.id}` === key);
+    if (i) for (const type of ["toggle", "fullscreenchange"]) dispatch(i, propOf(type), { type, newState });
+  }
+  r.layer = layer;
+}
+
 const dirty = (i: Inst | Root | undefined) => {
   for (; i; i = i.parent) i.out = undefined;
 };
 function place(parent: Inst | Root, child: Inst, before?: Inst) {
+  if (child.parent && child.parent !== parent) remove(child.parent, child);
   const at = parent.children.indexOf(child);
   if (at >= 0) parent.children.splice(at, 1);
-  parent.children.splice(before ? parent.children.indexOf(before) : parent.children.length, 0, child);
+  const b = before ? parent.children.indexOf(before) : -1;
+  parent.children.splice(b < 0 ? parent.children.length : b, 0, child);
   child.parent = parent;
   dirty(parent);
 }
 function remove(parent: Inst | Root, child: Inst) {
-  parent.children.splice(parent.children.indexOf(child), 1);
+  const at = parent.children.indexOf(child);
+  if (at >= 0) parent.children.splice(at, 1);
+  if (child.parent === parent) child.parent = undefined;
   dirty(parent);
 }
-const instance = (type: string, props: Props, root: Root, fiber: { key: string | null }, text?: string): Inst => ({ type, props, text, key: fiber.key, id: ++seq, root, children: [], ids: {} });
+const instance = (type: string, props: Props, root: Root, fiber: { key: string | null; ref?: unknown }, text?: string): Inst => ({ type, props, text, key: fiber.key, id: ++seq, root, children: [], ids: {}, ...opt("refd", !!fiber.ref) });
 /** A commit changed an instance when a prop other than `children` changed (its children are instances of their own). */
 const changed = (a: Props, b: Props) => Object.keys({ ...a, ...b }).some((k) => k !== "children" && a[k] !== b[k]);
 const show = (hidden: boolean) => (i: Inst) => {
@@ -303,7 +865,9 @@ const reconciler = Reconciler({
   cancelTimeout: clearTimeout,
   noTimeout: -1,
   getCurrentEventPriority: () => DiscreteEventPriority,
-  createInstance: (type: string, props: Props, root: Root, _: unknown, fiber: { key: string | null }) => instance(type, props, root, fiber),
+  // A Decky component's React key is its host instance's (index.ts renders it through a forwardRef).
+  createInstance: (type: string, props: Props, root: Root, _: unknown, fiber: { key: string | null; ref?: unknown; return?: { key: string | null; type: unknown } }) =>
+    instance(type, props, root, { key: fiber.key ?? (components.has(fiber.return?.type as object) ? fiber.return!.key : null), ref: fiber.ref }),
   createTextInstance: (s: string, root: Root) => instance("#text", {}, root, { key: null }, s),
   appendInitialChild: place,
   appendChild: place,
@@ -317,7 +881,9 @@ const reconciler = Reconciler({
   },
   prepareUpdate: (_: Inst, __: string, a: Props, b: Props) => changed(a, b) || null,
   commitUpdate: (i: Inst, _: unknown, __: string, ___: Props, props: Props) => {
+    // React's commit of an element wins over its record's changes (§6.8 rule 11).
     i.props = props;
+    i.dom = undefined;
     dirty(i);
   },
   commitTextUpdate: (i: Inst, _: string, s: string) => {
@@ -329,28 +895,18 @@ const reconciler = Reconciler({
   unhideInstance: show(false),
   unhideTextInstance: show(false),
   detachDeletedInstance: (i: Inst) => Object.values(i.ids).forEach((id) => handlers.delete(id)),
-  resetAfterCommit: (r: Root) => {
-    // Nothing may throw out of a commit: React would not restore its state, and no root would render again.
-    try {
-      if (r.error === undefined) r.tree = { type: "panel", children: nodes(kids(r)) };
-      r.commit(r);
-    } catch (e) {
-      // A tree the runtime refuses (pushTree throws) fails the root like an error React does not catch.
-      r.error = e;
-      r.commit(r);
-    }
-  },
+  resetAfterCommit: (r: Root) => flush(r),
   finalizeInitialChildren: () => false,
   shouldSetTextContent: () => false,
   getRootHostContext: () => null,
   getChildHostContext: (c: unknown) => c,
   /**
-   * A ref holds an element shown in place whose methods do nothing: the host owns focus, scrolling, layout and playback
-   * (§6.6), so as a video it has enough data (`readyState` 4). It holds no other element, and its document has none
-   * focused.
+   * On an element-tree root a ref holds its node's record (§6.8 rule 11). Elsewhere it holds an element shown in place
+   * whose methods do nothing: the host owns focus, scrolling, layout and playback (§6.6), so as a video it has enough data
+   * (`readyState` 4). It holds no other element, and its document has none focused.
    */
   getPublicInstance: (i: Inst) =>
-    (i.element ??= {
+    i.root?.format ? rec(i) : (i.element ??= {
       focus() {}, blur() {}, scrollIntoView() {}, scrollTo() {}, play: async () => {}, pause() {}, readyState: 4,
       getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
       contains: () => false, querySelector: () => null, querySelectorAll: () => [], children: [], style: {},
@@ -370,16 +926,38 @@ class Boundary extends Component {
   }
 }
 
+/** Draws the root's tree and sends it. Nothing may throw out of a commit: React would not restore its state, and no root would render again. */
+function flush(r: Root) {
+  try {
+    if (r.error === undefined) r.tree = r.format ? { type: "elements", children: r.children.flatMap(element) as Node[] } : { type: "panel", children: nodes(kids(r)) };
+    r.out = [];
+    r.commit(r);
+  } catch (e) {
+    // A tree the runtime refuses (pushTree throws) fails the root like an error React does not catch.
+    r.error = e;
+    r.commit(r);
+  }
+}
+
+/** On an element-tree root, Decky components draw their React content props in slots (index.ts). */
+export const Elements = createContext(false);
+/** The Decky components, each a forwardRef that renders its host type. */
+export const components = new WeakSet<object>();
+
 /** Renders `element` in `root` and flushes the commit. */
 export const update = (root: Root, element: unknown) =>
-  reconciler.flushSync(() => reconciler.updateContainer(createElement(Boundary, { root }, element), root.fiber, null, null));
+  reconciler.flushSync(() => reconciler.updateContainer(createElement(Boundary, { root }, createElement(Elements.Provider, { value: !!root.format }, element)), root.fiber, null, null));
 
-/** A new root (a surface instance or the modal) holding `element`, rendered and committed. */
-export function mount(element: unknown, commit: Root["commit"], close = () => {}): Root {
-  const root: Root = { id: ++seq, children: [], commit, close };
+/** A new root (a surface instance or the modal) holding `element`, rendered and committed; `format: "elements"` draws element trees. */
+export function mount(element: unknown, commit: Root["commit"], close = () => {}, format?: string): Root {
+  const root: Root = { id: ++seq, children: [], commit, close, ...opt("format", format === "elements" && format) };
+  if (root.format) elementRoots.add(root);
   root.fiber = reconciler.createContainer(root, 1, null, false, null, "", (e: unknown) => console.error(e), null);
   update(root, element);
   return root;
 }
 
-export const unmount = (root: Root) => reconciler.flushSync(() => reconciler.updateContainer(null, root.fiber, null, null));
+export const unmount = (root: Root) => {
+  elementRoots.delete(root);
+  reconciler.flushSync(() => reconciler.updateContainer(null, root.fiber, null, null));
+};

@@ -6,7 +6,7 @@
 import { host, timers, turn, valid } from "./helpers.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement as h, useEffect, useState } from "react";
+import { createElement as h, useEffect, useRef, useState } from "react";
 import * as decky from "../src/index.js";
 import { start } from "../src/loader.js";
 
@@ -292,6 +292,43 @@ test("System.RegisterForOnSuspendRequest and OnResumeFromSuspend: the listed Use
   for (const s of [5, 3, 4, 1]) await progress(21, s);
   await progress(20, 5);
   assert.deepEqual(seen, [["sleep"], ["wake"], ["sleep"]]);
+});
+
+test("a render with format elements draws an element tree, and so does its modal; layout reaches the instance and the modal", async () => {
+  host.reset();
+  const tab = { ...qam, inst: 11 };
+  const tree = await invoke("render", { ...tab, ctx: {}, format: "elements" });
+  assert.equal(tree.type, "elements");
+  assert.equal(tree.children[0].tag, "PanelSection");
+  const ask = find(tree, (n) => n.tag === "ButtonItem" && n.children?.[0]?.text === "Ask");
+  host.answers["ui.modal.open"] = () => ({ modalId: "m:9" });
+  await invoke("ui.event", { ...tab, handler: ask.props.onClick, value: { type: "click" } });
+  await turn();
+  const open = host.calls.find((c) => c.method === "ui.modal.open")!.params;
+  assert.deepEqual({ ...open, tree: undefined }, { ...tab, tree: undefined }, "the format is not a param of ui.modal.open");
+  assert.equal(open.tree.type, "elements");
+  assert.equal(open.tree.children[0].tag, "ConfirmModal");
+  const g = globalThis as any;
+  await invoke("layout", { ...tab, view: { w: 1000, h: 700 }, boxes: {}, layer: null });
+  assert.equal(g.innerWidth, 1000);
+  await invoke("layout", { surface: "modal", id: "m:9", view: { w: 900, h: 600 }, boxes: {}, layer: null });
+  assert.equal(g.innerWidth, 900);
+  // A ref in the modal: its ui.ref names the modal, once shim-l3 reported its box.
+  host.answers["ui.ref"] = () => ({});
+  function Focused() {
+    const box = useRef(null);
+    useEffect(() => box.current.focus(), []);
+    return h("div", { ref: box }, "focus me");
+  }
+  host.answers["ui.modal.open"] = () => ({ modalId: "m:10" });
+  decky.showModal(h(Focused));
+  await turn();
+  const key = host.calls.filter((c) => c.method === "ui.modal.open").at(-1)!.params.tree.children[0].key;
+  await invoke("layout", { surface: "modal", id: "m:10", view: { w: 900, h: 600 }, boxes: { [key]: [0, 0, 100, 20, 0, 0, 100, 20] }, layer: null });
+  await turn();
+  assert.deepEqual(host.calls.filter((c) => c.method === "ui.ref").map((c) => c.params), [{ surface: "modal", id: "m:10", key, op: "focus" }]);
+  await invoke("surface.closed", { surface: "modal", id: "m:10" });
+  await invoke("surface.closed", tab);
 });
 
 test("deactivate unmounts everything and calls onDismount; an unknown invoke is EINVAL", async () => {
