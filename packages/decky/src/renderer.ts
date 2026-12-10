@@ -357,13 +357,14 @@ function cut(i: Inst, name: string, v: string) {
   i.cut.add(name);
   return pieces(v)[0];
 }
-/** A component prop as JSON: its React content (in slots) and functions left out, nested at most 8 levels (rule 3). */
-const json = (v: any, depth = 0): any =>
-  isNode(v) || /^(function|symbol|bigint|undefined)$/.test(typeof v) ? undefined
+/** A component's prop at `at` as JSON: its React content (in slots) and functions left out, a string over 4 KiB no slot holds cut, nested at most 8 levels (rule 3). */
+const json = (i: Inst, at: string, v: any, depth = 0): any =>
+  tooLong(v) && !inSlot(i.type, at, v) ? cut(i, at, v)
+  : isNode(v) || /^(function|symbol|bigint|undefined)$/.test(typeof v) ? undefined
   : v === null || typeof v !== "object" ? v
   : depth > 7 ? undefined
-  : Array.isArray(v) ? v.map((x) => json(x, depth + 1) ?? null)
-  : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, json(x, depth + 1)]).filter((e) => e[1] !== undefined));
+  : Array.isArray(v) ? v.map((x, n) => json(i, `${at}/${n}`, x, depth + 1) ?? null)
+  : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, json(i, `${at}/${k}`, x, depth + 1)]).filter((e) => e[1] !== undefined));
 const merge = (o: Props, over: Props = {}) => {
   for (const [k, v] of Object.entries(over)) v === null ? delete o[k] : (o[k] = v);
   return o;
@@ -410,7 +411,7 @@ function component(i: Inst): Props {
   }
   const out: Props = {};
   for (const [k, v] of Object.entries(p)) {
-    const j = k === "children" ? undefined : typeof v === "function" ? h(i, k, run(i, k, v, options)) : k === "style" ? css(v) : tooLong(v) && !inSlot(i.type, k, v) ? cut(i, k, v as string) : json(v);
+    const j = k === "children" ? undefined : typeof v === "function" ? h(i, k, run(i, k, v, options)) : k === "style" ? css(v) : json(i, k, v);
     if (j !== undefined) out[k] = j;
   }
   return out;
@@ -726,7 +727,10 @@ class Rec {
     const send = () => broker("ui.ref", { ...r.at, key, op, ...opt("args", args && Object.keys(args).length && args) });
     const marked = !i.refd;
     if (marked) {
-      while (!i.marks && full(r)) await new Promise<void>((go) => (r.full ??= []).push(go));
+      for (let held = refs(r); !i.marks && held.length >= 100; held = refs(r)) {
+        if (!held.some((n) => n.marks)) throw fail("EBUSY", "refs hold as many nodes as an element tree takes (100)");
+        await new Promise<void>((go) => (r.full ??= []).push(go));
+      }
       if (rootOf(i) !== r) throw fail("EINVAL", "the element left its tree");
       i.marks ??= 0;
       if (!i.marks++) {
@@ -860,11 +864,8 @@ function styles() {
 
 /** How long a `ui.ref` call waits for its node's box. */
 const BOX_WAIT_MS = 5000;
-/** Does the tree hold as many `ref: true` nodes as hostd takes (§6.8 rule 3), a search's among them to wait for? */
-const full = (r: Root) => {
-  const refs = below(r).filter((n) => n.refd || n.marks);
-  return refs.length >= 100 && refs.some((n) => n.marks);
-};
+/** The tree's `ref: true` nodes, of which hostd takes 100 (§6.8 rule 3). */
+const refs = (r: Root) => below(r).filter((n) => n.refd || n.marks);
 /** Shim-l3's next report of the node's box; `ETIMEDOUT` after BOX_WAIT_MS, or `EINVAL` if the node leaves its tree first. */
 const boxed = (r: Root, key: string) =>
   new Promise<void>((go, stop) => {
@@ -1084,4 +1085,6 @@ export function mount(element: unknown, commit: Root["commit"], close = () => {}
 export const unmount = (root: Root) => {
   elementRoots.delete(root);
   reconciler.flushSync(() => reconciler.updateContainer(null, root.fiber, null, null));
+  // Calls waiting for room in its tree find their node gone (EINVAL).
+  root.full?.splice(0).forEach((go) => go());
 };

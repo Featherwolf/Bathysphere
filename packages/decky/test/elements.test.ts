@@ -108,17 +108,20 @@ test("a string over 4 KiB in a component prop of another kind than node is cut, 
     function Form() {
       const [n, setN] = useState(0);
       set = setN;
-      return h(ui.TextField, { label: long, value: long + n, tooltip: long, placeholder: "short" });
+      return h(Fragment, null, h(ui.TextField, { label: long, value: long + n, tooltip: long, placeholder: "short" }), h(ui.Tabs, { tabs: [{ id: long, title: long, content: "c" }] }));
     }
     const r = root(h(Form));
     set(1);
     await turn();
-    const [field] = (r.tree as any).children;
+    const [field, tabs] = (r.tree as any).children;
     assert.deepEqual(field.children.map((c: any) => c.slot), ["label"], "label is a node prop");
     assert.equal(field.props.value, "é".repeat(2048));
     assert.equal(field.props.tooltip, "é".repeat(2048));
     assert.equal(field.props.placeholder, "short");
-    assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ["TextField value: cut to 4 KiB for its element tree (§6.8 rule 3)", "TextField tooltip: cut to 4 KiB for its element tree (§6.8 rule 3)"], "once per element and prop, not on every render");
+    assert.equal(tabs.props.tabs[0].id, "é".repeat(2048), "a list field of another kind is cut too");
+    assert.equal(tabs.props.tabs[0].title, undefined);
+    assert.deepEqual(tabs.children.map((c: any) => c.slot), ["tabs/0/title"]);
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ["TextField value: cut to 4 KiB for its element tree (§6.8 rule 3)", "TextField tooltip: cut to 4 KiB for its element tree (§6.8 rule 3)", "Tabs tabs/0/id: cut to 4 KiB for its element tree (§6.8 rule 3)"], "once per element and prop, not on every render");
   } finally {
     warn.mock.restore();
   }
@@ -474,6 +477,30 @@ test("searches mark no more nodes than hostd takes: with 100 nodes with ref, a s
   laid(held, { boxes: Object.fromEntries(marked().map((k) => [k, [0, 0, 1, 1, 0, 0, 1, 1]])) });
   await p2;
   assert.equal(host.calls.length, 3);
+
+  // Calls still waiting for room when their root unmounts fail (EINVAL), though the mark's own call is never answered.
+  host.answers["ui.ref"] = () => new Promise(noop);
+  const doomed = root(h(Held));
+  const [sent, ...rest] = list.querySelectorAll("p").map((p: any) => p.host("focus"));
+  const waits = rest.map((w: Promise<unknown>) => assert.rejects(w, { code: "EINVAL" }));
+  await turn();
+  laid(doomed, { boxes: Object.fromEntries(((doomed.tree as any).children[0].children as any[]).filter((c) => c.tag === "p" && c.ref).map((c) => [c.key, [0, 0, 1, 1, 0, 0, 1, 1]])) });
+  await turn();
+  assert.equal(host.calls.length, 4, "the first is with hostd");
+  unmount(doomed);
+  await Promise.all(waits);
+  void sent;
+  host.answers["ui.ref"] = () => ({});
+
+  // The plugin's own refs hold 100 nodes: a search's call fails at once (EBUSY), since hostd would refuse the tree.
+  function Full() {
+    const l = useRef(null);
+    useEffect(() => void (list = l.current), []);
+    return h("ul", { ref: l }, ...Array.from({ length: 99 }, (_, k) => h("li", { key: k, ref: noop })), h("p", null, "p"));
+  }
+  root(h(Full));
+  await assert.rejects(list.querySelector("p").host("focus"), { code: "EBUSY" });
+  assert.equal(host.calls.length, 4);
 });
 
 test("layout reads come from the last layout report; window's size and resize follow its view; the layer's node gets toggle", async () => {

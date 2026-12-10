@@ -176,8 +176,15 @@ pub trait Broker: Component {
     /// Record a user action of the plugin (from M1: accepted `ui.event`, `command.run`,
     /// `menu.run`). Activation-gated methods consume it within their window (§5.3; the window
     /// does not count time while a host dialog of the plugin is open). A `link.open` is not
-    /// recorded: [`Broker::open_link`] spends it on its own sheet. `true` when it counts as an activation.
-    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) -> bool;
+    /// recorded: [`Broker::open_link`] spends it on its own sheet. One that counts lifts a dismissal.
+    fn record_activation(&self, plugin: &PluginId, activation: UserActivation);
+
+    /// The user dismissed the plugin's modal (§5.3): `ui.modal.open`, `ui.confirm` and `ui.details` are `EPERM` until
+    /// its next user activation. Host dialogs record their own.
+    fn dismiss(&self, plugin: &PluginId);
+
+    /// Is the plugin's modal or host dialog dismissed (see [`Broker::dismiss`])?
+    fn dismissed(&self, plugin: &PluginId) -> bool;
 
     /// `link.open` after M1 checked the `href` against the delivered `doc`: run the
     /// `ui.openUrl` flow (§5.3) with this op as the activation, on connection `conn`. The press
@@ -506,8 +513,16 @@ impl Broker for CoreBroker {
         r
     }
 
-    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) -> bool {
-        self.sh.limits.record_activation(plugin, activation)
+    fn record_activation(&self, plugin: &PluginId, activation: UserActivation) {
+        self.sh.limits.record_activation(plugin, activation);
+    }
+
+    fn dismiss(&self, plugin: &PluginId) {
+        self.sh.limits.dismiss(plugin);
+    }
+
+    fn dismissed(&self, plugin: &PluginId) -> bool {
+        self.sh.limits.dismissed(plugin)
     }
 
     async fn open_link(&self, plugin: &Arc<PluginCtx>, conn: ConnId, href: &str) -> RpcResult<Opened> {

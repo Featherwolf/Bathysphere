@@ -36,6 +36,7 @@ function tree(inst) {
     { type: "image", src: "data:image/png;base64,iVBORw0KGgo=", alt: "" },
     { type: "textField", label: "Token", value: "s3cret", secret: true },
     { type: "button", label: "Busy", onClick: "h:7" },
+    { type: "slider", label: "S", min: 0, max: 10, step: 1, value: 1, onChange: "h:8" },
   ]};
 }
 B.onInvoke(async (m, p) => {
@@ -563,24 +564,57 @@ async fn modals_dialog_targets_and_paused_timeouts() {
     h.shutdown().await;
 }
 
-/// §5.3: once the user closed the plugin's modal it opens again only after a user activation; the plugin's own close
-/// changes nothing.
+/// §5.3: a modal the user dismissed opens again only after a user activation: they closed it (also by the id of one the
+/// plugin had just closed), closed its parent, or their connection went. The plugin's own close and a slider's change
+/// change nothing.
 #[tokio::test]
 async fn a_modal_the_user_closed_opens_again_only_after_a_press() {
     let (h, id) = start().await;
     let mut web = h.connect(ClientKind::Web).await;
     let (inst, _) = open(&mut web, &id, "main").await;
     let sup = h.ctx().svc().supervisor.clone();
-    let parent = SurfaceRef { plugin: id.clone(), surface: Surface::Panel, id: "main".into(), inst: Some(inst) };
+    let parent = |inst| SurfaceRef { plugin: id.clone(), surface: Surface::Panel, id: "main".into(), inst: Some(inst) };
     let tree = json!({"type": "panel", "title": "Again", "children": []});
-    let m1 = sup.open_modal(&parent, tree.clone()).await.unwrap();
+    let ev = |inst: u64, handler: &str, value: Option<Value>| {
+        let mut e = json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": handler});
+        if let Some(v) = value {
+            e["value"] = v;
+        }
+        e
+    };
+    let m1 = sup.open_modal(&parent(inst), tree.clone()).await.unwrap();
     sup.close_modal(&id, &m1).await.unwrap();
-    let m2 = sup.open_modal(&parent, tree.clone()).await.expect("the plugin's own close does not count");
-    web.request("surface.close", json!({"plugin": id, "surface": "modal", "id": m2})).await.unwrap();
-    assert_code(sup.open_modal(&parent, tree.clone()).await.map(Value::from), ErrorCode::Eperm);
-    let press = json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": "h:1"});
-    web.request("ui.event", press).await.unwrap();
-    sup.open_modal(&parent, tree).await.expect("a press lets it open again");
+    let m2 = sup.open_modal(&parent(inst), tree.clone()).await.expect("the plugin's own close does not count");
+    sup.close_modal(&id, &m2).await.unwrap();
+    let b = json!({"plugin": id, "surface": "modal", "id": m2});
+    assert_code(web.request("surface.close", b).await, ErrorCode::Eperm);
+    assert_code(sup.open_modal(&parent(inst), tree.clone()).await.map(Value::from), ErrorCode::Eperm);
+    web.request("ui.event", ev(inst, "h:8", Some(json!(3)))).await.unwrap();
+    assert_code(sup.open_modal(&parent(inst), tree.clone()).await.map(Value::from), ErrorCode::Eperm);
+    web.request("ui.event", ev(inst, "h:1", None)).await.unwrap();
+    let m3 = sup.open_modal(&parent(inst), tree.clone()).await.expect("a press lets it open again");
+    web.request("surface.close", json!({"plugin": id, "surface": "modal", "id": m3})).await.unwrap();
+    assert_code(sup.open_modal(&parent(inst), tree.clone()).await.map(Value::from), ErrorCode::Eperm);
+    web.request("ui.event", ev(inst, "h:1", None)).await.unwrap();
+    sup.open_modal(&parent(inst), tree.clone()).await.unwrap();
+    // Its parent closed under it.
+    web.request("surface.close", json!({"plugin": id, "surface": "panel", "id": "main", "inst": inst})).await.unwrap();
+    let (inst, _) = open(&mut web, &id, "main").await;
+    assert_code(sup.open_modal(&parent(inst), tree.clone()).await.map(Value::from), ErrorCode::Eperm);
+    web.request("ui.event", ev(inst, "h:1", None)).await.unwrap();
+    let m = sup.open_modal(&parent(inst), tree.clone()).await.unwrap();
+    // The connection that showed it went.
+    let mut home = h.connect(ClientKind::Home).await;
+    let (inst2, _) = open(&mut home, &id, "main").await;
+    drop(web);
+    let modal = SurfaceRef { plugin: id.clone(), surface: Surface::Modal, id: m, inst: None };
+    for _ in 0..500 {
+        if !sup.is_open(&modal) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_code(sup.open_modal(&parent(inst2), tree).await.map(Value::from), ErrorCode::Eperm);
     h.shutdown().await;
 }
 

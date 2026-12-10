@@ -163,9 +163,9 @@ trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#4
 "elements"`, the checks off the async runtime within a per-plugin budget, the document count, `ui.styles`, `ui.ref`,
 `layout` and the `styles` and `ref` pushes), reviewed in six rounds and a check of round 6's fixes; 3, the stand-ins
 (#46: element trees from the stand-ins, refs as records through `ui.ref` and `layout`, the renderer's `document`,
-`ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts), with two
-rounds of review fixed, the second with hostd refusing to reopen a modal the user closed until a press; then 4,
-shim-l3; 5, the device test.
+`ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts), with three
+rounds of review fixed, the last two with hostd refusing a modal or host dialog again after the user dismissed one,
+until a press; then 4, shim-l3; 5, the device test.
 
 Next, in the order the owner agreed:
 - The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release

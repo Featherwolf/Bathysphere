@@ -1325,12 +1325,18 @@ Rules that apply to every method:
   consumes it (step 6 above): one activation allows one such call; a
   `link.open`'s activation is spent on its own openUrl sheet. The window (2 s or 5 s below) does not count time
   while a host dialog of the plugin is open.
+- Dismissal: the user dismisses a plugin's modal by a client's `surface.close` of the modal (also of one the plugin
+  has just closed itself, by an id it was issued) or of its parent, or by their connection going while it shows the
+  modal (hostd's own close of the parent, as shim-l3's points change, counts too); and a confirm or details sheet by
+  anything but a confirm's OK: Cancel, B, closing the sheet, or its connection or the plugin's last surface going.
+  Until the plugin's next user activation, `ui.modal.open`, `ui.confirm` and `ui.details` are then `EPERM`, so a
+  plugin cannot open one again over the user's close; a modal the plugin closes itself dismisses nothing.
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
   per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `system.sensors.read` 2/s;
   `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance;
-  `ui.modal.open` 2/s; (Phase D)
+  `ui.modal.open`, `ui.confirm` and `ui.details` 2/s each; (Phase D)
   `ui.styles` 2/s and `ui.ref` 20/s per surface instance. The
   `system.*.set` methods are `system.tdp.set`, `system.gpu.set`, `system.gpu.powerProfile.set`,
   `system.gpu.range.set`, `system.profile.set`, `system.cpuBoost.set`, `system.cpuGovernor.set`,
@@ -1572,17 +1578,15 @@ Per method:
   connection → `EPERM`. Limits: `title` 1–80 chars, `body` 1 B–4 KiB, `lines` ≤ 32 strings of ≤ 200 chars,
   `ok` and `cancel` 1–32 chars (`cancel` defaults to the host's "Cancel").
 - `ui.confirm`: resolves `true` for OK and `false` for Cancel, B, or the surface closing. `destructive: true`
-  draws OK as danger and puts the initial focus on Cancel.
-- `ui.details`: resolves `{}` when the user closes it.
+  draws OK as danger and puts the initial focus on Cancel. After a dismissal (above), `EPERM`.
+- `ui.details`: resolves `{}` when the user closes it. After a dismissal (above), `EPERM`.
 - `ui.modal.open`: `surface`/`id`/`inst` name an open surface instance of this plugin (not a modal); `tree` follows §6
   (root `panel`), or §6.8 when the parent is an `elements` instance (§5.2; the modal then opens on the shim-l3
   connection that shows it, else `EINVAL`); returns `{modalId}` (`m:<n>`, n decimal). The plugin updates it with
   `tree` messages for `("modal", modalId)` and receives its `ui.event`s with that surface and id. B, or closing the
   parent surface, closes it and sends `surface.closed {surface: "modal", id}`; on an element-tree modal B and a tap
-  outside it close it at once, whatever its props say (§6.8 rule 9). Once the user has closed the plugin's modal (a
-  `surface.close` from a client), `ui.modal.open` is `EPERM` until the plugin's next user activation, so a plugin
-  cannot open it again over B; one the plugin closed itself does not count. (Phase D) Over the plugin's share of
-  shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
+  outside it close it at once, whatever its props say (§6.8 rule 9). After a dismissal (above), `EPERM`. (Phase D)
+  Over the plugin's share of shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
   §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
@@ -1828,8 +1832,8 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
   instance id (a text over 4 KiB in pieces keyed `<id>.<n>`), and refs, `document` and `window` follow §6.8 rule 11:
   a Decky component (a forwardRef rendering its host type, whose React key it takes) draws the React content of its
   props, and a string over 4 KiB in a prop of kind `node` (§6.8 rule 9) as text in pieces, in slots named by their
-  path, after its children (one in a prop of another kind is cut to 4 KiB and logged, as no slot holds it); every
-  function prop gets a handler id of its own, so one function on a press
+  path, after its children (one in a prop or list field of another kind is cut to 4 KiB and logged, as no slot holds
+  it); every function prop gets a handler id of its own, so one function on a press
   prop and another prop keeps its press (§6.8 rule 6); a `Dropdown`'s options travel with their position as `data`,
   `selectedOption` the selected one's (−1 for none), and its `onChange` gets the plugin's option at the `data` it
   receives; a `ConfirmModal`'s `onOK`, `onCancel` and `onMiddleButton` close the modal after the plugin's (or
@@ -2561,7 +2565,8 @@ they leave out.
       the node's box with `ref`, so hostd has a tree that marks it (a call from an effect of the commit that mounted
       it would come before hostd's check of that tree); a node no ref holds (one a search found) is marked `ref: true`
       in the next tree until its calls are answered (while the tree holds rule 3's 100, a search's next mark waits for
-      one of them to go), and a call it gets `EINVAL` for waits once more, for the box of
+      one of them to go, and fails with `EBUSY` if refs alone hold them, or with `EINVAL` if its tree unmounts first),
+      and a call it gets `EINVAL` for waits once more, for the box of
       the marked tree (the one before may have come from an older tree's layout). A call fails with `EINVAL` if its
       node leaves the tree first and `ETIMEDOUT` after 5 s without a box; shim-l3 reports again, in a later report,
       the box of a node first drawn with `ref` that a report left out (past its 2,000 nodes).
@@ -4307,8 +4312,12 @@ cut; attribute values as React DOM writes them; `:not()`; `document.fullscreenEl
 text only. Then (round 2): a long string in a component prop of another kind than `node` is cut, each cut logged once;
 the importer's parse tells a CSS import's use, a re-export being one for its text; a search's marks keep a tree within
 100 nodes with `ref`; a focus move the user made is a gamepad or keyboard one; and in hostd (§5.3) a plugin's modal the
-user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. shim-l3 does not draw
-them yet (step 4).
+user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. Then (round 3): the
+dismissal covers host dialogs (a confirm's Cancel or B, a closed details sheet), the close of a modal's parent and an
+already closed modal's id, and `ui.confirm` and `ui.details` take 2 calls a second each; a search's call fails with
+`EBUSY` when refs alone hold 100 nodes and with `EINVAL` when its tree unmounts while it waits; a long string in a list
+field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. shim-l3 does not draw them
+yet (step 4).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
