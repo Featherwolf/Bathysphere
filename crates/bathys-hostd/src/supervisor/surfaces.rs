@@ -339,6 +339,13 @@ pub(super) fn shown<'a>(slot: &'a Slot, t: &Target) -> Option<&'a Shown> {
     }
 }
 
+/// Was `id` one of the plugin's modal ids (`m:<n>`, n from 1 to `seq`)?
+fn issued(id: &str, seq: u64) -> bool {
+    id.strip_prefix("m:")
+        .and_then(|d| d.parse().ok())
+        .is_some_and(|n: u64| (1..=seq).contains(&n) && id == format!("m:{n}"))
+}
+
 /// Is `value` of the right type for the handler (§8.2: per node type; an element tree's event, §6.8 rule 6)?
 fn value_fits(info: &HandlerInfo, v: Option<&Value>) -> bool {
     let Some(node_type) = info.node_type else {
@@ -376,14 +383,6 @@ impl Core {
             return Err(rpc_err(ErrorCode::Eperm, "Bathysphere is in safe mode: plugins do not run"));
         }
         self.ctx.svc().registry.runnable(plugin)
-    }
-
-    /// A user action of the plugin: the broker records it, and one that counts as an activation lets its modal open
-    /// again (§5.3).
-    fn activated(&self, plugin: &PluginId, a: UserActivation) {
-        if self.ctx.svc().broker.record_activation(plugin, a) {
-            self.lock().slot(plugin).modal_shut = false;
-        }
     }
 
     /// Is a user activation of the plugin fresh for a video's sound (§6.8 rule 4)?
@@ -885,6 +884,10 @@ impl Core {
                         self.close_instance(slot, plugin, inst, &mut closed, &mut pushes);
                     }
                 }
+                // §5.3: the modal went with the user's connection.
+                if closed.iter().any(|c| c.0.is_modal()) {
+                    self.ctx.svc().broker.dismiss(plugin);
+                }
                 work.push((plugin.clone(), closed, pushes, !slot.shows_anything()));
             }
         }
@@ -1202,13 +1205,16 @@ impl Core {
         let (closed, pushes, nothing_left) = {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
+            // §5.3: a client's close of the plugin's modal, even one the plugin closed a moment before, dismisses it.
+            if p.surface.is_modal() && issued(&p.id, slot.modal_seq) {
+                self.ctx.svc().broker.dismiss(&p.plugin);
+            }
             let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
             let mut closed = Vec::new();
             let mut pushes = Vec::new();
             match target {
                 Target::Modal(_) => {
                     if let Some(m) = slot.modal.take() {
-                        slot.modal_shut = true;
                         pushes.push(self.modal_closed(&p.plugin, &m));
                         closed.push((Surface::Modal, m.id, None));
                     }
@@ -1231,6 +1237,10 @@ impl Core {
                         }
                     }
                 }
+            }
+            // So does its close of the modal's parent (§5.3).
+            if closed.iter().any(|c| c.0.is_modal()) {
+                self.ctx.svc().broker.dismiss(&p.plugin);
             }
             (closed, pushes, !slot.shows_anything())
         };
@@ -1267,8 +1277,10 @@ impl Core {
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         if may_press && activates(&info, p.value.as_ref()) {
             let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
-            let a = UserActivation::UiEvent { node_type, prop: info.prop.to_owned() };
-            self.activated(&p.plugin, a);
+            self.ctx
+                .svc()
+                .broker
+                .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
         }
         let inv = Invoke::UiEvent(InvokeUiEvent {
             surface: p.surface,
@@ -1348,7 +1360,7 @@ impl Core {
         };
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         self.lock().slot(&p.plugin).touch(conn);
-        self.activated(&p.plugin, UserActivation::CommandOrMenu);
+        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
         let inv = Invoke::Command(CommandParams { id: p.id.clone(), ctx });
         let pause = self.pause_check(&p.plugin);
         run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
@@ -1367,7 +1379,7 @@ impl Core {
         let ctx = self.ctx.svc().steam.app_ctx(appid).await?;
         let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         self.lock().slot(&p.plugin).touch(conn);
-        self.activated(&p.plugin, UserActivation::CommandOrMenu);
+        self.ctx.svc().broker.record_activation(&p.plugin, UserActivation::CommandOrMenu);
         let inv = Invoke::Menu(MenuParams { id: p.id.clone(), ctx });
         let pause = self.pause_check(&p.plugin);
         run.invoke(&inv, self.config.timing.handler_timeout, Some(pause))
@@ -1537,8 +1549,11 @@ impl Core {
             if slot.modal.is_some() {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a modal open"));
             }
-            if slot.modal_shut {
-                return Err(rpc_err(ErrorCode::Eperm, "the user closed its modal: it opens again after a press"));
+            if self.ctx.svc().broker.dismissed(&plugin) {
+                return Err(rpc_err(
+                    ErrorCode::Eperm,
+                    "the user closed its modal or dialog: it opens again after a press",
+                ));
             }
             let conn = slot
                 .recent
@@ -1594,15 +1609,10 @@ impl Core {
 
     /// `ui.modal.close`.
     pub async fn close_modal(self: &Arc<Self>, plugin: &PluginId, modal_id: &str) -> RpcResult<()> {
-        let n: u64 = modal_id
-            .strip_prefix("m:")
-            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) && !(d.len() > 1 && d.starts_with('0')))
-            .and_then(|d| d.parse().ok())
-            .ok_or_else(|| rpc_err(ErrorCode::Einval, "no such modal"))?;
         let (closed, pushes) = {
             let mut st = self.lock();
             let slot = st.slot(plugin);
-            if n == 0 || n > slot.modal_seq {
+            if !issued(modal_id, slot.modal_seq) {
                 return Err(rpc_err(ErrorCode::Einval, "no such modal"));
             }
             match slot.modal.take() {

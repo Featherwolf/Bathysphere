@@ -146,8 +146,10 @@ function decky(root: string, entry: string) {
         if (a.pluginData === "css" || !a.importer) return undefined;
         const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: "css" });
         const loader = (/\.[cm]?([jt]sx?)$/.exec(a.importer)?.[1] ?? "js") as Loader;
-        const { code } = await transform(readFileSync(a.importer, "utf8"), { loader, format: "esm", tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } } });
-        const bound = (parse(code, { ecmaVersion: "latest", sourceType: "module" }).body as any[]).some((s) => s.source?.value === a.path && (s.type === "ExportNamedDeclaration" || s.specifiers?.length));
+        // Decorators lowered (TypeScript's, parameters' too, and JavaScript's), as acorn parses none; a re-export becomes an import.
+        const tsconfigRaw = { compilerOptions: { verbatimModuleSyntax: true, experimentalDecorators: true } };
+        const { code } = await transform(readFileSync(a.importer, "utf8"), { loader, format: "esm", target: "es2022", tsconfigRaw });
+        const bound = (parse(code, { ecmaVersion: "latest", sourceType: "module" }).body as any[]).some((s) => s.source?.value === a.path && s.specifiers?.length);
         return r.errors.length ? { errors: r.errors } : { path: r.path, suffix: bound ? "?text" : "" };
       });
       b.onLoad({ filter: /\.css$/ }, async (a) => {

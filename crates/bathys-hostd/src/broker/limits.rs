@@ -105,6 +105,9 @@ struct PluginLimits {
     side_menus: Option<Duration>,
     clock: DialogClock,
     last_modal: Option<String>,
+    /// The user dismissed its modal or host dialog: no `ui.modal.open`, `ui.confirm` or `ui.details` until its next
+    /// user activation (§5.3). Kept across sandbox runs.
+    dismissed: bool,
 }
 
 impl PluginLimits {
@@ -117,6 +120,7 @@ impl PluginLimits {
             side_menus: None,
             clock: DialogClock::new(now),
             last_modal: None,
+            dismissed: false,
         }
     }
 
@@ -236,17 +240,27 @@ impl Limiter {
     }
 
     /// A user action of the plugin (§5.3). One that counts for no gated method (a slider or
-    /// `textField` `onChange`, `onIndexChange`) leaves the current activation alone and is `false`.
-    pub fn record_activation(&self, plugin: &PluginId, a: UserActivation) -> bool {
+    /// `textField` `onChange`, `onIndexChange`) leaves the current activation, and a dismissal, alone.
+    pub fn record_activation(&self, plugin: &PluginId, a: UserActivation) {
         if !ACTIVATION_WINDOWS.iter().any(|(m, _)| a.as_caps().counts_for(m)) {
-            return false;
+            return;
         }
         self.with(plugin, |l, now| {
             let at = l.clock.effective(now);
             l.side_menus = a.as_caps().counts_for("ui.navigate").then_some(at);
             l.activation = Some((a, at));
+            l.dismissed = false;
         });
-        true
+    }
+
+    /// The user dismissed the plugin's modal or host dialog (§5.3).
+    pub fn dismiss(&self, plugin: &PluginId) {
+        self.with(plugin, |l, _| l.dismissed = true);
+    }
+
+    /// Did the user dismiss the plugin's modal or host dialog since its last user activation?
+    pub fn dismissed(&self, plugin: &PluginId) -> bool {
+        self.with(plugin, |l, _| l.dismissed)
     }
 
     /// Consume the plugin's activation for `method` if it counts for it and is at most
