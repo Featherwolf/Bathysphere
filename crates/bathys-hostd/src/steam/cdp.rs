@@ -36,9 +36,10 @@
 //! name, a wrong nonce, another execution context than the one of the injection's first valid
 //! `hello`, or invalid JSON is dropped and counted (`cdp.dropped`); after 100 drops in 10 s from
 //! one context, that context is ignored until the next injection. Host → shim messages go
-//! through one ordered queue per injection as `Runtime.callFunctionOn {objectId,
+//! through one ordered queue per injection ([`Outbox`]) as `Runtime.callFunctionOn {objectId,
 //! functionDeclaration: "function(m){this.receive(m)}", arguments: [{value: "<json>"}]}`, within
-//! the §7.1 size limits.
+//! the §7.1 size limits; a plugin's pushes take a bounded share of it, so no plugin can end or
+//! starve the connection.
 //!
 //! The link reports an injection's end with whether it counts towards the §4 crash breaker: a
 //! reload or Steam exit within 60 s of an injection into a Steam that had run for 2 minutes (or
@@ -64,7 +65,7 @@ use bathys_proto::shim::{
 use bathys_steam::cdp::{CdpEndpoint, CdpEvent, CdpSession, EvaluateOptions};
 use bathys_steam::Steam;
 
-use crate::clients::ClientSink;
+use crate::clients::{ClientSink, Offer};
 use crate::ctx::HostCtx;
 use crate::steam::shim::{ShimLink, ShimRequest};
 use crate::steam::ListenerPolicy;
@@ -74,8 +75,69 @@ use crate::types::{internal, not_supported, rpc_err, ConnId, Endpoint, Layer, Rp
 /// The Origin hostd sends once per Steam start to see whether Steam refuses foreign origins.
 pub const PROBE_ORIGIN: &str = "http://example.invalid";
 
-/// Host → shim messages queued per injection before pushes are refused.
+/// Host → shim messages counted per injection before one that no plugin caused ends the connection (§7.1).
 const QUEUE: usize = 512;
+/// A plugin's pushes queued per injection beside its trees and stylesheets, before more are refused (§7.1).
+const PLUGIN_SHARE: usize = 32;
+/// All plugins' such pushes together (the rest of [`QUEUE`] stays the host's).
+const PLUGINS_SHARE: usize = 256;
+
+/// One injection's host → shim messages, in order (§7.1). A plugin's `surface.tree` takes the place of its tree for the
+/// same target still queued, and its `styles` of its set still queued, so the newest arrives and the queue holds one of
+/// each; a plugin's other pushes take at most [`PLUGIN_SHARE`] places, all plugins' at most [`PLUGINS_SHARE`], beyond
+/// which they are refused ([`Offer::Refused`]); the host's messages (responses, requests, its own pushes) take the rest
+/// of [`QUEUE`], beyond which the connection ends ([`Offer::Gone`]).
+#[derive(Default)]
+struct Outbox {
+    items: Mutex<VecDeque<Item>>,
+    ready: Notify,
+}
+
+struct Item {
+    json: String,
+    /// What a newer push of the same key takes the place of: a plugin's tree for one target, or its stylesheets.
+    key: Option<String>,
+    /// The plugin whose push it is.
+    plugin: Option<String>,
+}
+
+impl Outbox {
+    fn put(&self, json: String, key: Option<String>, plugin: Option<&str>) -> Offer {
+        let mut q = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(i) = key.as_ref().and_then(|k| q.iter_mut().find(|i| i.key.as_ref() == Some(k))) {
+            i.json = json;
+            return Offer::Queued;
+        }
+        if key.is_none() {
+            let counted: Vec<Option<&str>> =
+                q.iter().filter(|i| i.key.is_none()).map(|i| i.plugin.as_deref()).collect();
+            let plugins = counted.iter().filter(|p| p.is_some()).count();
+            match plugin {
+                Some(p)
+                    if plugins >= PLUGINS_SHARE
+                        || counted.iter().filter(|o| **o == Some(p)).count() >= PLUGIN_SHARE =>
+                {
+                    return Offer::Refused
+                }
+                None if counted.len() >= QUEUE => return Offer::Gone,
+                _ => {}
+            }
+        }
+        q.push_back(Item { json, key, plugin: plugin.map(str::to_owned) });
+        self.ready.notify_one();
+        Offer::Queued
+    }
+
+    async fn take(&self) -> String {
+        loop {
+            let next = self.items.lock().unwrap_or_else(|p| p.into_inner()).pop_front();
+            if let Some(i) = next {
+                return i.json;
+            }
+            self.ready.notified().await;
+        }
+    }
+}
 
 /// The largest bundle hostd evaluates.
 const MAX_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
@@ -172,11 +234,6 @@ pub enum LinkStatus {
     Failed(String),
 }
 
-struct Outgoing {
-    json: String,
-    done: Option<oneshot::Sender<bool>>,
-}
-
 struct Injection {
     n: u64,
     target_id: String,
@@ -190,7 +247,7 @@ struct Injection {
     injected_at: Instant,
     /// How long Steam's main process had run at the injection (`None`: not found).
     steam_age: Option<Duration>,
-    out: mpsc::Sender<Outgoing>,
+    out: Arc<Outbox>,
     tasks: Vec<JoinHandle<()>>,
     drops: HashMap<i64, VecDeque<Instant>>,
     paused: HashSet<i64>,
@@ -790,10 +847,11 @@ impl Inner {
             session.close().await;
             return Err(internal("shim.js did not evaluate to its handler object"));
         };
-        let (out_tx, out_rx) = mpsc::channel::<Outgoing>(QUEUE);
+        let out = Arc::new(Outbox::default());
         let sink = Arc::new(ShimSink { inner: Arc::downgrade(this), n });
         let conn = this.ctx.clients().register(Endpoint::Shim { injection: n }, None, sink);
-        let writer = tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out_rx, t));
+        let writer =
+            tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out.clone(), t));
         let reader = {
             let weak = Arc::downgrade(this);
             tokio::spawn(async move {
@@ -821,7 +879,7 @@ impl Inner {
                 conn,
                 injected_at: Instant::now(),
                 steam_age,
-                out: out_tx,
+                out,
                 tasks: vec![collector, writer, reader],
                 drops: HashMap::new(),
                 paused: HashSet::new(),
@@ -832,31 +890,22 @@ impl Inner {
         Ok(())
     }
 
-    async fn writer(
-        weak: Weak<Inner>,
-        session: CdpSession,
-        handler: String,
-        mut rx: mpsc::Receiver<Outgoing>,
-        t: Duration,
-    ) {
-        while let Some(m) = rx.recv().await {
+    async fn writer(weak: Weak<Inner>, session: CdpSession, handler: String, out: Arc<Outbox>, t: Duration) {
+        loop {
+            let json = out.take().await;
             let r = session
                 .call_with_timeout(
                     "Runtime.callFunctionOn",
                     json!({
                         "objectId": handler,
                         "functionDeclaration": RECEIVE_FUNCTION,
-                        "arguments": [{"value": m.json}],
+                        "arguments": [{"value": json}],
                         "returnByValue": true,
                         "awaitPromise": false,
                     }),
                     t,
                 )
                 .await;
-            let ok = matches!(&r, Ok(v) if v.get("exceptionDetails").is_none());
-            if let Some(done) = m.done {
-                let _ = done.send(ok);
-            }
             if let Err(e) = &r {
                 if dead_object(e) {
                     if let Some(inner) = weak.upgrade() {
@@ -1007,29 +1056,25 @@ impl Inner {
         if json.len() > host_message_limit(op) {
             return false;
         }
-        let st = lock(&self.state);
-        match st.inj.as_ref().filter(|i| i.n == n) {
-            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
-            None => false,
-        }
+        let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n).map(|i| i.out.clone());
+        out.is_some_and(|o| o.put(json, None, None) == Offer::Queued)
     }
 
-    fn push_to(&self, n: u64, push: &Push) -> bool {
-        if !push_names::ALL.contains(&push.ev.as_str()) {
-            return false;
+    /// Queue `push` for injection `n` (§7.1): a plugin's push (`p.plugin`) within its share ([`Outbox`]).
+    fn push_to(&self, n: u64, push: &Push) -> Offer {
+        let Ok(json) = serde_json::to_string(push) else { return Offer::Gone };
+        if !push_names::ALL.contains(&push.ev.as_str()) || json.len() > host_message_limit(&push.ev) {
+            return Offer::Gone;
         }
-        let json = match serde_json::to_string(push) {
-            Ok(j) => j,
-            Err(_) => return false,
+        let p = &push.p;
+        let plugin = p.get("plugin").and_then(Value::as_str);
+        let key = match push.ev.as_str() {
+            push_names::SURFACE_TREE => Some(json!(["tree", plugin, p["surface"], p["id"], p["inst"]]).to_string()),
+            push_names::STYLES => Some(json!(["styles", plugin]).to_string()),
+            _ => None,
         };
-        if json.len() > host_message_limit(&push.ev) {
-            return false;
-        }
-        let st = lock(&self.state);
-        match st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()) {
-            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
-            None => false,
-        }
+        let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).map(|i| i.out.clone());
+        out.map_or(Offer::Gone, |o| o.put(json, key, plugin))
     }
 
     async fn teardown(this: &Arc<Inner>, reason: LostReason) {
@@ -1117,7 +1162,11 @@ impl std::fmt::Debug for ShimSink {
 
 impl ClientSink for ShimSink {
     fn send(&self, push: &Push) -> bool {
-        self.inner.upgrade().is_some_and(|i| i.push_to(self.n, push))
+        self.offer(push) != Offer::Gone
+    }
+
+    fn offer(&self, push: &Push) -> Offer {
+        self.inner.upgrade().map_or(Offer::Gone, |i| i.push_to(self.n, push))
     }
 }
 
@@ -1149,7 +1198,7 @@ impl ShimLink for CdpLink {
                 }
             };
             let sent = json.len() <= host_message_limit(push_names::SHIM_CALL)
-                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.try_send(Outgoing { json, done: None }).is_ok());
+                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.put(json, None, None) == Offer::Queued);
             if !sent {
                 st.pending.remove(&id);
                 return Err(rpc_err(ErrorCode::Ebusy, "the shim link is busy"));
@@ -1168,7 +1217,7 @@ impl ShimLink for CdpLink {
 
     fn push(&self, push: &Push) -> bool {
         let n = lock(&self.inner.state).inj.as_ref().map(|i| i.n);
-        n.is_some_and(|n| self.inner.push_to(n, push))
+        n.is_some_and(|n| self.inner.push_to(n, push) == Offer::Queued)
     }
 
     fn cdp_health(&self) -> CdpHealth {
@@ -1291,6 +1340,40 @@ mod tests {
         async fn on_unanswered(&self, _: InjectionInfo, p: Value, v: Value) {
             self.0.lock().unwrap().push((p, v));
         }
+    }
+
+    /// §7.1: a plugin's tree for one target, and its stylesheets, take the place of the ones still queued; its other
+    /// pushes take at most its share, and all plugins' at most theirs, beyond which they are refused and the connection
+    /// stays; the host's messages take the rest of the queue, beyond which the connection ends. Order is kept.
+    #[tokio::test]
+    async fn the_outbox_gives_each_plugin_a_share() {
+        let o = Outbox::default();
+        let put =
+            |json: &str, key: Option<&str>, plugin: Option<&str>| o.put(json.into(), key.map(str::to_owned), plugin);
+        assert_eq!(put("t1", Some("tree a 1"), Some("a")), Offer::Queued);
+        for i in 0..PLUGIN_SHARE {
+            assert_eq!(put(&format!("a{i}"), None, Some("a")), Offer::Queued);
+        }
+        assert_eq!(put("over", None, Some("a")), Offer::Refused, "over its share");
+        assert_eq!(put("t2", Some("tree a 1"), Some("a")), Offer::Queued, "its newest tree takes the old one's place");
+        assert_eq!(put("s1", Some("styles a"), Some("a")), Offer::Queued);
+        assert_eq!(put("s2", Some("styles a"), Some("a")), Offer::Queued);
+        for p in 1..PLUGINS_SHARE / PLUGIN_SHARE {
+            for i in 0..PLUGIN_SHARE {
+                assert_eq!(put(&format!("p{p}/{i}"), None, Some(&format!("p{p}"))), Offer::Queued);
+            }
+        }
+        assert_eq!(put("late", None, Some("late")), Offer::Refused, "all plugins' share is used");
+        for i in 0..QUEUE - PLUGINS_SHARE {
+            assert_eq!(put(&format!("h{i}"), None, None), Offer::Queued);
+        }
+        assert_eq!(put("full", None, None), Offer::Gone, "the host's messages end the connection when full");
+        assert_eq!((o.take().await, o.take().await), ("t2".to_owned(), "a0".to_owned()));
+        assert_eq!(put("again", None, Some("a")), Offer::Queued, "taking makes room");
+        let rest: Vec<String> = std::iter::from_fn(|| o.items.lock().unwrap().pop_front().map(|i| i.json)).collect();
+        assert_eq!(rest[PLUGIN_SHARE - 1], "s2");
+        assert_eq!(rest.last().map(String::as_str), Some("again"));
+        assert_eq!(rest.len(), PLUGIN_SHARE - 1 + 1 + (PLUGINS_SHARE - PLUGIN_SHARE) + (QUEUE - PLUGINS_SHARE) + 1);
     }
 
     /// An open whose answer can't be sent (the injection is gone, the queue is full, the answer is over 4 MiB) is

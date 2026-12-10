@@ -76,6 +76,11 @@ pub struct Delivered {
     pub error: Option<UiError>,
     /// An element tree that passed the checks and the counts, and the document it is counted in (§6.8 rule 3).
     pub elements: Option<(super::elements::Doc, Arc<bathys_proto::ui::elements::Elements>)>,
+    /// The node keys of that element tree (what `layout` boxes may name, §5.2).
+    pub keys: HashSet<String>,
+    /// Its revision: the seq of the tree it was delivered from, which an element target's `ui.event` names (§6.8
+    /// rule 6).
+    pub rev: u64,
 }
 
 impl Delivered {
@@ -99,6 +104,8 @@ impl Delivered {
             data_urls: HashMap::new(),
             error: None,
             elements: None,
+            keys: HashSet::new(),
+            rev: 0,
         }
     }
 

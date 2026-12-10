@@ -40,6 +40,7 @@ use bathys_proto::navigate::{self, Navigation};
 use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
 
 use super::{Dialogs, Shared};
+use crate::clients::Offer;
 use crate::ctx::HostCtx;
 use crate::events::HostUiSource;
 use crate::supervisor::DialogTarget;
@@ -285,7 +286,10 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
                 no_activation: ref_activation(sh, &plugin.id, q.op, sounds)?,
                 r#ref: q,
             };
-            sh.ctx.clients().send(conn, &Push::new(bathys_proto::shim::push_names::REF, &push));
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the action is refused, not queued.
+            if sh.ctx.clients().offer(conn, &Push::new(bathys_proto::shim::push_names::REF, &push)) == Offer::Refused {
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
+            }
             b::result_value::<methods::UiRef>(&b::Empty {})
         }
         methods::UiNavigate::NAME => {

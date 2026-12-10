@@ -583,6 +583,7 @@ def hostd_api_schema():
     for n in ["surface.close", "ui.event", "ui.setting", "link.open"]:
         params[n]["required"] = [r for r in params[n]["required"] if r != "inst"]
     params["ui.event"]["properties"]["value"] = {"type": ["boolean", "number", "string", "object", "array"]}
+    params["ui.event"]["properties"]["rev"] = SAFE_INT
     params["dialog.answer"]["properties"]["value"] = {"anyOf": [{"type": ["boolean", "null"]}, obj({"password": STR, "everyone": BOOL}, ["password", "everyone"])]}
     params["settings.set"]["properties"]["value"] = {"type": ["boolean", "number", "string", "null"]}
     params["plugin.settings.set"]["properties"]["value"] = ANY
@@ -606,6 +607,8 @@ def hostd_api_schema():
     pushes["dialog.open"]["properties"]["knob"] = enum(*KNOBS)
     pushes["hardware.changed"]["properties"]["knob"] = enum(*KNOBS)
     pushes["surface.tree"]["required"] = [r for r in pushes["surface.tree"]["required"] if r != "inst"]
+    for n in ["surface.tree", "modal.open"]:
+        pushes[n]["properties"]["rev"] = SAFE_INT
     push = dict(obj({"ev": enum(*T["pushes"]), "p": {"type": "object"}}, ["ev", "p"]),
                 allOf=[{"if": {"properties": {"ev": {"const": n}}}, "then": {"properties": {"p": s}}} for n, s in pushes.items()])
     return schema(

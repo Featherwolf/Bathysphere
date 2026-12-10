@@ -14,7 +14,9 @@
 //! - [`ClientHub::send`] reaches exactly one connection (dialogs, modals and trees go only to
 //!   the connections that show the surface, §5.3, §8.2); the sender decides who.
 //! - A sink returns `false` when its connection is gone or its queue is full; the hub then
-//!   unregisters it, which emits [`Event::ConnectionClosed`]. Pushes are never retried.
+//!   unregisters it, which emits [`Event::ConnectionClosed`]. Pushes are never retried. shim-l3's
+//!   sink may instead refuse a push a plugin caused, over that plugin's share of its queue
+//!   ([`Offer::Refused`], §7.1): the push is dropped and the connection stays.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,6 +34,26 @@ pub trait ClientSink: Send + Sync + fmt::Debug {
     /// Queue `push` for the connection without blocking. `false` = the connection is gone or
     /// cannot keep up; the hub unregisters it.
     fn send(&self, push: &Push) -> bool;
+
+    /// [`ClientSink::send`], telling apart a push refused for its plugin's share of the queue.
+    fn offer(&self, push: &Push) -> Offer {
+        if self.send(push) {
+            Offer::Queued
+        } else {
+            Offer::Gone
+        }
+    }
+}
+
+/// What became of a push offered to a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offer {
+    /// Queued (or put in place of a queued one it replaces).
+    Queued,
+    /// Dropped: the connection holds as many of the plugin's pushes as it takes; it stays.
+    Refused,
+    /// The connection is gone or cannot keep up: the hub unregisters it.
+    Gone,
 }
 
 #[derive(Debug)]
@@ -96,15 +118,18 @@ impl ClientHub {
 
     /// Send to one connection; `false` if it is gone (and then unregistered).
     pub fn send(&self, conn: ConnId, push: &Push) -> bool {
+        self.offer(conn, push) != Offer::Gone
+    }
+
+    /// [`ClientHub::send`], telling apart a push its connection refused for its plugin's share.
+    pub fn offer(&self, conn: ConnId, push: &Push) -> Offer {
         let sink = self.lock().get(&conn).map(|e| e.sink.clone());
-        match sink {
-            Some(s) if s.send(push) => true,
-            Some(_) => {
-                self.unregister(conn);
-                false
-            }
-            None => false,
+        let Some(sink) = sink else { return Offer::Gone };
+        let offer = sink.offer(push);
+        if offer == Offer::Gone {
+            self.unregister(conn);
         }
+        offer
     }
 
     /// Send to every API connection that said hello and may receive `push.ev` by class.
