@@ -3050,7 +3050,9 @@ decided separately (§7.2).
   sent with `ui.setting`; a `setting` with `homeOnly`, or one without `control`, is drawn as "Change this in
   Bathysphere Home". A `code` node's Copy button is drawn only after a device run has shown that writing the
   clipboard works in SharedJSContext; until then shim-l3 draws `code` without it. Plugin names and icons on
-  dialogs, modals and tabs come from `pluginName` and `media.get`.
+  dialogs, modals and tabs come from `pluginName` and `media.get`. A `dialog.open` for a plugin with no open,
+  unpaused surface on that connection is answered at once as its Cancel (`false`, `null` for details), so hostd
+  finishes it and the plugin's activation clock runs again.
 - Element trees (Phase D, §6.8, §6.9): shim-l3 draws them in the same slots, tab and pages, each mount as §6.8 rule
   10 says, a modal through Steam's modal manager (`renderer.showModal`) and a `Menu` through Steam's context menu,
   each content and each slot a mount of its own, and every modal, menu and layer under a host bar naming the plugin.
@@ -4246,7 +4248,7 @@ a tree that replaced a queued one leaves the tree shim-l3 drew its place. Then (
 shim-l3 has (a close whose open is still queued cancels both), take no place in the queue, a refused `ui.modal.open`
 opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
 connection. Then (round 5): a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
-leaves nothing behind.
+leaves nothing behind. Then (round 6): shim-l3 answers a dialog it has nowhere to draw as its Cancel (§7.3).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

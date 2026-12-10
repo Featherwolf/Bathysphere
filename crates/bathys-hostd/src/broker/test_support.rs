@@ -191,11 +191,19 @@ impl Supervisor for FakeSupervisor {
 
 /// A connection that records its pushes; while `refuse` is set, it refuses what it is offered, as shim-l3's queue
 /// does over a plugin's share (§7.1).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct RecSink {
     got: Mutex<Vec<Push>>,
     notify: tokio::sync::Notify,
     refuse: std::sync::atomic::AtomicBool,
+    /// Run once at the start of the next offer, before it is recorded.
+    before: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl std::fmt::Debug for RecSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecSink").finish_non_exhaustive()
+    }
 }
 
 impl ClientSink for RecSink {
@@ -204,6 +212,10 @@ impl ClientSink for RecSink {
     }
 
     fn offer(&self, push: &Push) -> crate::clients::Offer {
+        let before = self.before.lock().unwrap().take();
+        if let Some(f) = before {
+            f();
+        }
         if self.refuse.load(Ordering::Relaxed) {
             return crate::clients::Offer::Refused;
         }
@@ -225,6 +237,11 @@ impl TestConn {
     /// Refuse what the connection is offered (or stop refusing).
     pub(crate) fn refuse(&self, on: bool) {
         self.sink.refuse.store(on, Ordering::Relaxed);
+    }
+
+    /// Run `f` at the start of the next offer to the connection, before it is recorded.
+    pub(crate) fn before_offer(&self, f: impl FnOnce() + Send + 'static) {
+        *self.sink.before.lock().unwrap() = Some(Box::new(f));
     }
 
     /// Every push so far as `(ev, p)`.

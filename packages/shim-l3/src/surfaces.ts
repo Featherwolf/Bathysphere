@@ -242,7 +242,11 @@ export class Surfaces {
       const mine = [...this.all].filter((s) => s.mount.plugin === d.plugin && s.open && !s.paused);
       const target =
         (d.over ? mine.find((s) => s.modals.has(d.over!)) : undefined) ?? mine.find((s) => s.bridge.focused) ?? mine.sort((a, b) => b.lastActive - a.lastActive)[0];
-      if (!target) return;
+      // Nothing to draw it on: answered as its Cancel (§8.2), so hostd finishes it and the plugin's clock runs again.
+      if (!target) {
+        void h.request("dialog.answer", { dialogId: d.dialogId, value: d.kind === "details" ? null : false }).catch((e) => deps.log.add(`dialog.answer failed: ${String(get(e, "code") ?? e)}`));
+        return;
+      }
       target.dialogs.add(d.dialogId);
       const { plugin: _p, ...dialog } = d as unknown as Record<string, unknown>;
       target.bridge.openDialog(dialog as unknown as HostDialog);

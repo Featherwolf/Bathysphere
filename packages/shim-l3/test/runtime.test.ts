@@ -11,7 +11,8 @@ import { Host, type Port } from "../src/host";
 import { parseBoot, startL3 } from "../src/l3";
 import { isSteamMedia, Media, type BlobApi } from "../src/media";
 import { historyOf, pagePath } from "../src/points/route";
-import { parseMounts } from "../src/surfaces";
+import { parseMounts, Surfaces } from "../src/surfaces";
+import { Log } from "../src/util";
 import { HOST_LINE_SECRET, HOST_LINE_SETTING, placeholderTree, preprocess } from "../src/render/preprocess";
 
 test("preprocess: secret fields and settings become host lines, code loses Copy, text fields are indexed by the renderer's stop ids", () => {
@@ -203,6 +204,25 @@ test("host: requests resolve with v and reject with HostError; pushes are dispat
   assert.equal(h.isClosed(), true);
   assert.equal(h.send("l3.health", {}), false);
   await assert.rejects(h.request("x", {}), /closed/);
+});
+
+test("dialogs: one the plugin has no open surface to be drawn on is answered as its Cancel, so hostd finishes it", async () => {
+  let handler: (m: Record<string, unknown>) => void = () => {};
+  const asked: unknown[] = [];
+  const port: Port = {
+    send: () => true,
+    request: async (op, p) => (asked.push([op, p]), {}),
+    onMessage: (f) => (handler = f),
+    onClose: () => {},
+    isClosed: () => false,
+  };
+  new Surfaces({ host: new Host(port), media: {} as Media, log: new Log(), tokens: () => ({}) });
+  handler({ ev: "dialog.open", p: { dialogId: "d1", plugin: "io.example.p", pluginName: "P", kind: "confirm", title: "Delete?" } });
+  handler({ ev: "dialog.open", p: { dialogId: "d2", plugin: "io.example.p", pluginName: "P", kind: "details", title: "About" } });
+  assert.deepEqual(asked, [
+    ["dialog.answer", { dialogId: "d1", value: false }],
+    ["dialog.answer", { dialogId: "d2", value: null }],
+  ]);
 });
 
 test("route: l3.mounts carry route mounts, a page's path, react-router's history in a context value", () => {
