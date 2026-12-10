@@ -1388,6 +1388,123 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
+const BACK: &str = "io.example.steam.back";
+
+/// Probe L of round 4: on a press, the plugin asks every 5 ms for 8 s to go back from its page (`ui.navigate {back}`,
+/// which needs no press).
+const BACK_JS: &str = r##"const b = globalThis.__bathys;
+let started = false;
+b.onInvoke(async (m, p) => {
+  if (m === "render") return { type: "panel", children: [{ type: "button", label: "Go", onClick: "h:1" }] };
+  if (m === "ui.event" && !started) {
+    started = true;
+    const loop = setInterval(() => { b.call("ui.navigate", { back: true }).catch(() => {}); }, 5);
+    setTimeout(() => clearInterval(loop), 8000);
+  }
+  return {};
+});"##;
+
+const CYCLER: &str = "io.example.steam.cycler";
+
+/// On a press, the plugin opens a modal; then for 8 s it asks every 20 ms to `pause` a node (`ui.ref`, which fills its
+/// share of shim-l3's queue) and, one after another, closes its modal and opens another (logging the first `EBUSY`).
+const CYCLER_JS: &str = r##"const b = globalThis.__bathys;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let started = false, busy = false;
+const tab = () => ({ type: "elements", children: [{ key: "card", tag: "div", ref: true, props: { onClick: "h:1" } }] });
+const body = { type: "elements", children: [{ key: "m", tag: "p" }] };
+b.onInvoke(async (m, p) => {
+  if (m === "render") return tab();
+  if (m === "ui.event" && !started) {
+    started = true;
+    const q = { surface: p.surface, id: p.id, inst: p.inst };
+    let modal = await b.call("ui.modal.open", { ...q, tree: body }), running = true;
+    const refs = setInterval(() => { b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch(() => {}); }, 20);
+    setTimeout(() => { running = false; clearInterval(refs); }, 8000);
+    (async () => {
+      while (running) {
+        if (modal) await b.call("ui.modal.close", modal).catch(() => {});
+        modal = null;
+        try { modal = await b.call("ui.modal.open", { ...q, tree: body }); }
+        catch (e) { if (e.code === "EBUSY" && !busy) { busy = true; b.log("info", "MODAL EBUSY"); } }
+        await sleep(40);
+      }
+    })();
+  }
+  return {};
+});"##;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closes_cannot_flood_shim_l3() {
+    tokio::time::timeout(TEST_TIME, closes_cannot_flood_shim_l3_body()).await.expect("the test finishes");
+}
+
+/// §7.1 (probe L of round 4): while Steam's UI is busy for 10 s, one plugin keeps closing its page, and another keeps
+/// closing its modal and opening another with its share of shim-l3's queue full. Closes are one per target shim-l3
+/// has (a close whose open is still queued sends neither), a modal whose open is refused is not opened (`EBUSY`), and
+/// the connection, which a third plugin uses, stays.
+async fn closes_cannot_flood_shim_l3_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let back = harness::manifest(
+        BACK,
+        json!({"api": "^1.2", "contributes": {"routes": [{"id": "page", "title": "Page", "path": "/back"}]}}),
+    );
+    let cycler = harness::manifest(
+        CYCLER,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
+    );
+    let calm = harness::manifest(CALM, json!({"contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}));
+    let calm_js =
+        r#"globalThis.__bathys.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [] } : {}));"#;
+    let plugins = [("back", back, BACK_JS), ("cycler", cycler, CYCLER_JS), ("calm", calm, calm_js)];
+    let (h, _doubles, _packs, page) = element_host(&chrome, &plugins, true).await;
+    let ctx = h.ctx().clone();
+    let shims = || ctx.clients().list().into_iter().filter(|c| c.is_shim()).map(|c| c.conn).collect::<Vec<_>>();
+    let before = shims();
+    assert_eq!(before.len(), 1);
+    for (plugin, surface, id, value) in
+        [(BACK, "route", "page", ""), (CYCLER, "quickAccessTab", "tab", ", value: {type: 'click'}")]
+    {
+        let r = shim_request(
+            &page,
+            "surface.open",
+            format!("{{plugin: '{plugin}', surface: '{surface}', id: '{id}', ctx: {{}}}}"),
+        )
+        .await;
+        let press = format!(
+            "{{plugin: '{plugin}', surface: '{surface}', id: '{id}', inst: {}, handler: 'h:1'{value}}}",
+            r["v"]["inst"]
+        );
+        assert_eq!(shim_request(&page, "ui.event", press).await["ok"], true);
+    }
+    shim_got(&page, "its modal", 0, &format!("m.ev === 'modal.open' && m.p.plugin === '{CYCLER}'")).await;
+    step("stall", page.eval("setTimeout(() => { window.__n0 = window.__double.state.received.length; const t = Date.now(); while (Date.now() - t < 10000) {} }, 0), true")).await;
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(shims(), before, "the connection stays");
+    let since =
+        |ev: &str| format!("window.__double.state.received.slice(window.__n0).filter(m => m.ev === '{ev}').length");
+    let (pages, modals) = (
+        step("closes", page.eval(&since("route.close"))).await,
+        step("closes", page.eval(&since("modal.closed"))).await,
+    );
+    // One queued per target, and one more each time hostd's writer gave up waiting on Steam (5 s) and sent the next.
+    let bound = 10 / 5 + 2;
+    assert!(
+        pages.as_u64().unwrap() <= bound && modals.as_u64().unwrap() <= bound,
+        "{pages} route.close, {modals} modal.closed"
+    );
+    logged(&h, &bathys_hostd::types::PluginId::new(CYCLER).unwrap(), "MODAL EBUSY").await;
+    let r = shim_request(
+        &page,
+        "surface.open",
+        format!("{{plugin: '{CALM}', surface: 'quickAccessTab', id: 'tab', ctx: {{}}}}"),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leaving_the_game_page_ends_its_focus() {
     tokio::time::timeout(TEST_TIME, leaving_the_game_page_ends_its_focus_body()).await.expect("the test finishes");

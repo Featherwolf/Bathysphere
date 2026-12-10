@@ -1576,7 +1576,8 @@ Per method:
   (root `panel`), or §6.8 when the parent is an `elements` instance (§5.2; the modal then opens on the shim-l3
   connection that shows it, else `EINVAL`); returns `{modalId}` (`m:<n>`, n decimal). The plugin updates it with
   `tree` messages for `("modal", modalId)` and receives its `ui.event`s with that surface and id. B, or closing the
-  parent surface, closes it and sends `surface.closed {surface: "modal", id}`. `ui.modal.close`: closes it; an id that
+  parent surface, closes it and sends `surface.closed {surface: "modal", id}`. (Phase D) Over the plugin's share of
+  shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
   §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
@@ -2745,12 +2746,18 @@ decided separately (§7.2).
   plugin's `surface.tree` takes the place of its tree for the same instance or modal still queued, and its `styles`
   of its set still queued, so the newest arrives and the queue holds one of each; what is still queued for an
   instance or modal that closes is dropped, so queued trees are bounded by the instances a connection may show
-  (§8.2: 64) and one modal per plugin. The pushes a plugin starts (`ref`, `modal.open`, `route.open`, and the
-  `dialog.open` of its `ui.confirm` or `ui.details`) take at most 32 places for it, all plugins' together at most
-  256, and one beyond that is refused (`ui.ref` fails with `EBUSY`; another is dropped) while the connection stays.
-  The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, its other pushes,
-  closes and the sheets of its own flows among them) take the rest of 512 places; one beyond that ends the
-  connection (each of its instances closes).
+  (§8.2: 64) and one modal per plugin. A close (`modal.closed`, `route.close`, `dialog.closed`) drops what is queued
+  for its modal, page or dialog and takes the place of a close of it still queued; with its open still queued, it
+  cancels both, as shim-l3 never saw it. So queued closes are bounded by the targets shim-l3 has, however often a
+  plugin closes (`ui.navigate {back}` needs no press), and neither trees nor closes take a place in the queue. The
+  pushes a plugin starts (`ref`, `modal.open`, `route.open`, and the `dialog.open` of its `ui.confirm` or
+  `ui.details`) take at most 32 places for it, all plugins' together at most 256, and one beyond that is refused
+  (`ui.ref` and `ui.modal.open` fail with `EBUSY`, and no modal opens; another is dropped) while the connection
+  stays. The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, and its other
+  pushes: the sheets of its own flows, `l3.mounts`, `sideMenus.close`) take the rest of 512 places. A plugin cannot
+  fill them, since its trees and closes take no place and what it starts takes its share; should a message about a
+  plugin still not fit, it is dropped and logged, and only one about none ends the connection (each of its
+  instances closes).
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
@@ -4234,7 +4241,10 @@ can neither end nor fill the connection; an instance still opening when the `ele
 open, and the point's recovery pushes every set, empty ones too; `layout` keys checked against each tree's key set.
 Then (round 3): a handler id is a press only when every prop of the tree that uses it is one; only the pushes a plugin
 starts take its share, closes and the host's sheets being hostd's own; what is queued for a closed target is dropped;
-a tree that replaced a queued one leaves the tree shim-l3 drew its place.
+a tree that replaced a queued one leaves the tree shim-l3 drew its place. Then (round 4): closes are one per target
+shim-l3 has (a close whose open is still queued cancels both), take no place in the queue, a refused `ui.modal.open`
+opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
+connection.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
