@@ -848,7 +848,7 @@ impl Core {
             self.surface_closed(plugin, s, id, inst);
         }
         if nothing_left {
-            self.ctx.svc().dialogs.close_for_plugin(plugin);
+            self.ctx.svc().dialogs.surfaces_closed(plugin);
         }
     }
 
@@ -1250,7 +1250,7 @@ impl Core {
 
     /// `ui.event` (§8.2, §6.2).
     pub async fn ui_event(self: &Arc<Self>, conn: ConnId, p: &UiEventParams) -> RpcResult<()> {
-        let info = {
+        {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
             let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
@@ -1271,17 +1271,16 @@ impl Core {
                 }
             }
             slot.touch(conn);
-            (info, may_press)
-        };
-        let (info, may_press) = info;
-        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
-        if may_press && activates(&info, p.value.as_ref()) {
-            let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
-            self.ctx
-                .svc()
-                .broker
-                .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
+            // Under the lock, before the run is awaited: a close that came after this press stays a dismissal (§5.3).
+            if may_press && activates(&info, p.value.as_ref()) {
+                let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
+                self.ctx
+                    .svc()
+                    .broker
+                    .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
+            }
         }
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         let inv = Invoke::UiEvent(InvokeUiEvent {
             surface: p.surface,
             id: p.id.clone(),

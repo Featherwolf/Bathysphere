@@ -234,8 +234,13 @@ pub trait Dialogs: Send + Sync {
     /// idle-stop, activation windows stop counting.)
     fn has_open(&self, plugin: &PluginId) -> bool;
 
-    /// Close every dialog of the plugin (its surfaces closed or its sandbox stopped).
+    /// Close every dialog of the plugin (its sandbox stopped).
     fn close_for_plugin(&self, plugin: &PluginId);
+
+    /// The plugin's last surface closed: close its dialogs, its confirm or details sheet dismissed (§5.3).
+    fn surfaces_closed(&self, plugin: &PluginId) {
+        self.close_for_plugin(plugin);
+    }
 }
 
 /// What the media worker produced.

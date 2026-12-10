@@ -126,9 +126,9 @@ async fn a_running_game_needs_a_confirmed_dialog() {
     assert!(e.message.contains("not confirmed"), "{}", e.message);
     assert!(session.restarted().is_empty());
 
-    // Confirmed: restarted.
+    // Confirmed: restarted. The cancelled sheet opens again: hostd's own dialogs are never dismissed (§5.3).
     send_restart(&mut home, 902).await;
-    let d = home.push_named("dialog.open", Duration::from_secs(5)).await.expect("a host dialog");
+    let d = home.push_named("dialog.open", Duration::from_secs(5)).await.expect("a cancelled host sheet opens again");
     let dialog_id = d.p["dialogId"].as_str().unwrap().to_owned();
     home.send_text(&json!({"id": 903, "op": "dialog.answer", "p": {"dialogId": dialog_id, "value": true}}).to_string())
         .await;

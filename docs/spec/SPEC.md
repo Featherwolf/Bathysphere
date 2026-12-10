@@ -1330,7 +1330,9 @@ Rules that apply to every method:
   modal (hostd's own close of the parent, as shim-l3's points change, counts too); and a confirm or details sheet by
   anything but a confirm's OK: Cancel, B, closing the sheet, or its connection or the plugin's last surface going.
   Until the plugin's next user activation, `ui.modal.open`, `ui.confirm` and `ui.details` are then `EPERM`, so a
-  plugin cannot open one again over the user's close; a modal the plugin closes itself dismisses nothing.
+  plugin cannot open one again over the user's close; a modal the plugin closes itself, and a crash or stop of its
+  run, dismiss nothing, and a press counts from when hostd takes it, so one taken before the dismissal does not lift
+  it while the plugin's run is still starting.
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
@@ -4316,7 +4318,8 @@ user closed opens again only after a user activation, and `ui.modal.open` takes 
 dismissal covers host dialogs (a confirm's Cancel or B, a closed details sheet), the close of a modal's parent and an
 already closed modal's id, and `ui.confirm` and `ui.details` take 2 calls a second each; a search's call fails with
 `EBUSY` when refs alone hold 100 nodes and with `EINVAL` when its tree unmounts while it waits; a long string in a list
-field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. shim-l3 does not draw them
+field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. Then (round 4): a crash
+or stop with a dialog open dismisses nothing, and a press counts from when hostd takes it. shim-l3 does not draw them
 yet (step 4).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
