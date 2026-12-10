@@ -912,6 +912,12 @@ async fn report_elements(ctx: &bathys_hostd::HostCtx, page: &Driver, ok: bool) {
     panic!("the elements point did not turn {ok}");
 }
 
+/// Make the page busy for `ms` (Steam's UI in a long frame), from the next task on, without spinning a core: it fetches
+/// a slow page synchronously. `window.__n0` is how many messages the shim double had received then.
+fn stall(ms: u64) -> String {
+    format!("setTimeout(() => {{ window.__n0 = window.__double.state.received.length; const x = new XMLHttpRequest(); x.open('GET', '/stall/{ms}', false); try {{ x.send(); }} catch (e) {{}} }}, 0), true")
+}
+
 /// A request from the shim double, and its answer.
 async fn shim_request(page: &Driver, op: &str, p: String) -> Value {
     let id = step("request", page.eval(&format!("window.__double.request('{op}', {p})"))).await;
@@ -1306,7 +1312,7 @@ const FLOOD: &str = "io.example.steam.flood";
 
 /// Probe J of round 2: on a press, the plugin opens a modal, asks every 20 ms to `pause` a node of each of its game-page
 /// sections (`ui.ref`, counting the `EBUSY` answers) and pushes each a tree every 250 ms; 5 s later it closes the modal
-/// (probe K of round 3).
+/// (probe K of round 3), trying again until the broker's 50 calls a second, which its refs use up, let the close through.
 const FLOOD_JS: &str = r##"const b = globalThis.__bathys;
 const shown = {};
 let started = false, busy = 0, n = 0;
@@ -1320,7 +1326,8 @@ b.onInvoke(async (m, p) => {
   if (m === "ui.event" && !started) {
     started = true;
     const modal = await b.call("ui.modal.open", { surface: p.surface, id: p.id, inst: p.inst, tree: { type: "elements", children: [{ key: "m", tag: "p" }] } });
-    setTimeout(() => { b.call("ui.modal.close", modal).catch(() => {}); }, 5000);
+    const close = () => b.call("ui.modal.close", modal).then(() => b.log("info", "MODAL CLOSED"), () => setTimeout(close, 20));
+    setTimeout(close, 5000);
     const all = () => Object.values(shown);
     setInterval(() => { for (const q of all()) b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch((e) => { if (e.code === "EBUSY") busy++; }); }, 20);
     setInterval(() => { n++; for (const q of all()) b.pushTree(q.surface, q.id, tree(), q.inst); }, 250);
@@ -1368,14 +1375,14 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
     }
     let press = format!("{{plugin: '{FLOOD}', surface: 'gamePageSection', id: 's', inst: {}, handler: 'h:1', value: {{type: 'click'}}}}", insts[0]);
     assert_eq!(shim_request(&page, "ui.event", press).await["ok"], true);
-    step("stall", page.eval("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 15000) {} }, 0), true"))
-        .await;
+    let opened = shim_got(&page, "its modal", 0, &format!("m.ev === 'modal.open' && m.p.plugin === '{FLOOD}'")).await;
+    step("stall", page.eval(&stall(15_000))).await;
     tokio::time::sleep(Duration::from_secs(17)).await;
     assert_eq!(shims(), before, "the connection stays");
     let busy = "m.ev === 'surface.tree' && /busy [1-9]/.test(JSON.stringify(m.p.tree))";
     let t = shim_got(&page, "refs refused over its share", 0, busy).await;
     assert_eq!(t["plugin"], FLOOD);
-    let opened = shim_got(&page, "its modal", 0, &format!("m.ev === 'modal.open' && m.p.plugin === '{FLOOD}'")).await;
+    logged(&h, &bathys_hostd::types::PluginId::new(FLOOD).unwrap(), "MODAL CLOSED").await;
     let closed = format!("m.ev === 'modal.closed' && m.p.modalId === '{}'", opened["modalId"].as_str().unwrap());
     shim_got(&page, "its modal's close", 0, &closed).await;
     let r = shim_request(
@@ -1479,7 +1486,7 @@ async fn closes_cannot_flood_shim_l3_body() {
         assert_eq!(shim_request(&page, "ui.event", press).await["ok"], true);
     }
     shim_got(&page, "its modal", 0, &format!("m.ev === 'modal.open' && m.p.plugin === '{CYCLER}'")).await;
-    step("stall", page.eval("setTimeout(() => { window.__n0 = window.__double.state.received.length; const t = Date.now(); while (Date.now() - t < 10000) {} }, 0), true")).await;
+    step("stall", page.eval(&stall(10_000))).await;
     tokio::time::sleep(Duration::from_secs(12)).await;
     assert_eq!(shims(), before, "the connection stays");
     let since =

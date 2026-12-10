@@ -63,6 +63,11 @@ pub async fn serve(pages: Pages) -> u16 {
                 }
                 let line = String::from_utf8_lossy(&buf).lines().next().unwrap_or_default().to_owned();
                 let path = line.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_owned();
+                // `/stall/<ms>` answers after that long: a page that fetches it synchronously is busy as long, without
+                // spinning a core.
+                if let Some(ms) = path.strip_prefix("/stall/").and_then(|ms| ms.parse().ok()) {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
                 let page = pages.lock().unwrap().get(&path).cloned();
                 let (status, ctype, body) = match page {
                     Some((t, b)) => ("200 OK", t, b),
@@ -273,9 +278,10 @@ pub async fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-/// Wait until a layer's health is one of `states`; the panic names the last health seen.
+/// Wait until a layer's health is one of `states`; the panic names the last health seen. Up to 40 s: loading shim-l3
+/// may take its 5 s start and then 30 s of asking whether it ran (§7.1), as on a machine busy with other tests.
 pub async fn wait_layer(ctx: &bathys_hostd::ctx::HostCtx, l3: bool, states: &[LayerState]) {
-    for _ in 0..300 {
+    for _ in 0..800 {
         let h = ctx.layer_health();
         if states.contains(&if l3 { h.l3.state } else { h.l2.state }) {
             return;
