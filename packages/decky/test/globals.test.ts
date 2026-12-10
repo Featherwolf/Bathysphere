@@ -6,6 +6,7 @@ import React from "react";
 import { host } from "./helpers.js";
 import "./stored.js";
 import { loadLocalStorage, localDate } from "../src/globals.js";
+import { PanelSection } from "../src/index.js";
 
 const g = globalThis as any;
 /** A read at a plugin module's top level, which runs after the globals module (decky-launch-options' stores.ts makes one). */
@@ -17,7 +18,7 @@ test("window is globalThis; SP_REACT is React; SP_REACTDOM and DFL are the stand
   assert.equal(g.window, globalThis);
   assert.equal(g.SP_REACT, React);
   assert.throws(() => g.SP_REACTDOM.createPortal(), enotsup);
-  assert.equal(g.DFL.PanelSection, "PanelSection");
+  assert.equal(g.DFL.PanelSection, PanelSection);
   assert.equal(typeof g.DFL.definePlugin, "function");
 });
 

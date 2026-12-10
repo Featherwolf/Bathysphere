@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import logo from "../assets/logo.png";
 import badge from "./img/badge.png";
 import font from "./font.ttf";
+import "./look.css";
 
 const status = callable<[], string>("get_status");
 const logger = new Logger("API Fixture");
@@ -74,10 +75,10 @@ const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
 export default definePlugin((serverApi: ServerAPI) => ({ title: <div className={staticClasses.Title}>Classic</div>, content: <Content api={serverApi} />, icon: <span /> }));
 `;
 
-const fork = (id: string, name: string, files: Record<string, string | Uint8Array>, permissions: string[]) =>
+const fork = (id: string, name: string, files: Record<string, string | Uint8Array>, permissions: string[], more: object = {}) =>
   project(
     { "plugin.json": JSON.stringify({ name, author: "tester", flags: [] }), "package.json": JSON.stringify({ name: id, version: "2.0.1" }), ...files },
-    manifest({ id: `io.github.tester.${id}`, name, contributes: { quickAccessTabs: [{ id: "main", title: name }] }, permissions }),
+    manifest({ id: `io.github.tester.${id}`, name, contributes: { quickAccessTabs: [{ id: "main", title: name }] }, permissions, ...more }),
   );
 
 /** Builds with the CLI and starts the package in fake-host; `unavailable` are the globals the build reports. */
@@ -129,15 +130,17 @@ test("a fork's backend is packed: its plugin.json, package.json, the .py files b
   }
 });
 
-test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, localStorage, dynamic import(), events", async () => {
+test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, Logger, localStorage, dynamic import(), events", async () => {
   const p = fork("decky-api", "API Fixture", {
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", strict: true } }),
     "assets/logo.png": PNG,
     "src/img/badge.png": PNG,
     "src/index.tsx": API_PLUGIN,
     "src/font.ttf": "not a font",
+    "src/look.css": '@import "./base.css";\n.look { background: url(./bg.png) }\n',
+    "src/base.css": ".base { margin: 0 }\n",
     "src/lazy.ts": 'export const word = "lazy";\n',
-  }, ["storage"]);
+  }, ["storage"], { api: "^1.2", look: "elements" });
   const clock = new ManualClock();
   const host = await start(p.dir, { clock });
   try {
@@ -153,6 +156,12 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, 
     assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EPERM");
     assert.ok(findAll(tab.tree, { type: "text" }).some((n) => n.text === "Language: en"), "navigator.language is the init locale");
     assert.deepEqual(host.callsTo("backend.call").map((c) => c.params), [{ method: "get_status", args: [] }]);
+    // An imported CSS file, its @import bundled in, is a stylesheet of the stand-ins' document.head, sent with ui.styles (§6.9).
+    await clock.advance(0);
+    await host.settle();
+    const sheets = host.callsTo("ui.styles").map((c) => (c.params as { sheets: string[] }).sheets);
+    assert.equal(sheets.length, 1, JSON.stringify(sheets));
+    assert.match(sheets[0]![0]!, /\.base \{\s+margin: 0;\s+\}[^]*\.look \{\s+background: url\(\.\/bg\.png\);/);
 
     const timers = clock.pending;
     await host.click("Enabled");

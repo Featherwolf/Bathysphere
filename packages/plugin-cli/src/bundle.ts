@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
-import { build, type BuildFailure, type Message, type Metafile, type Plugin } from "esbuild";
+import { build, type BuildFailure, type Message, type Metafile, type Plugin, type PluginBuild } from "esbuild";
 import type { Diagnostic } from "./diagnostics.js";
 
 export interface BundleOptions {
@@ -117,7 +117,8 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * `decky-frontend-lib` and `react-dom` resolve to the stand-in, `react` and `react/jsx-runtime` to its
  * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
  * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
- * package holds only assets/, §3.1) and other imported files empty strings; JSX follows the fork's tsconfig;
+ * package holds only assets/, §3.1), imported CSS files (their `@import`s bundled in) stylesheets added to the
+ * stand-ins' `document.head` when their module runs (§6.9), and other imported files empty strings; JSX follows the fork's tsconfig;
  * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
  * bundled in.
  */
@@ -138,6 +139,12 @@ function decky(root: string, entry: string) {
     setup(b) {
       b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
+      b.onLoad({ filter: /\.css$/ }, async (a) => {
+        const url = { name: "url", setup: (c: PluginBuild) => c.onResolve({ filter: /.*/ }, (u) => (u.kind === "url-token" ? { external: true } : undefined)) };
+        const sheet = await build({ entryPoints: [a.path], bundle: true, write: false, logLevel: "silent", plugins: [url] });
+        const css = JSON.stringify(sheet.outputFiles[0]!.text);
+        return { contents: `const s = document.createElement("style");\ns.textContent = ${css};\ndocument.head.appendChild(s);\nexport default s.textContent;\n`, loader: "js" };
+      });
       b.onLoad({ filter: /\.[^./\\]+$/ }, (a) => {
         if (/\.([cm]?[jt]sx?|json)$/.test(a.path)) return undefined;
         if (!/\.(png|jpe?g|webp)$/.test(a.path)) return { contents: "", loader: "text" };
@@ -157,7 +164,7 @@ function decky(root: string, entry: string) {
 }
 
 /** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` only these members; its XMLHttpRequest and Intl throw ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
+const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
 
 type AnyNode = Node & Record<string, unknown>;
 

@@ -1810,15 +1810,22 @@ string; read before the plugin's modules run when the manifest requests `storage
 else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
-corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s members) throw
-`ENOTSUP`.
+corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Audio`, `XMLHttpRequest` and
+`getComputedStyle`, whose constructors and functions (`Intl`'s members) throw `ENOTSUP`.
 
 - **Renderer**: a react-reconciler host config whose instances are plain records, Decky components being host types
   of their own name; every update renders in a microtask of the turn that caused it (no Scheduler timers). After
   each commit the host instances that changed since the last one become §6 nodes again (the rest keep theirs) and
   the tree is pushed (`__bathys.pushTree`); the first tree answers `render`. For an instance whose `render` has
-  `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, and refs, `document`
-  and `window` follow §6.8 rule 11. The SDK will use this renderer and component map for a plugin with the element
+  `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, each keyed by its host
+  instance id (a text over 4 KiB in pieces keyed `<id>.<n>`), and refs, `document` and `window` follow §6.8 rule 11:
+  a Decky component (a forwardRef rendering its host type, whose React key it takes) draws the React content of its
+  props in slots, named by their path; every function prop gets a handler id of its own, so one function on a press
+  prop and another prop keeps its press (§6.8 rule 6); a `Dropdown`'s options travel with their position as `data`,
+  `selectedOption` the selected one's (−1 for none), and its `onChange` gets the plugin's option at the `data` it
+  receives; a `ConfirmModal`'s `onOK`, `onCancel` and `onMiddleButton` close the modal after the plugin's, as Steam's
+  do. The document's stylesheets go out with `ui.styles` (§6.9) at most every 600 ms, again after an `ERATE`, and
+  only for a plugin with the element look. The SDK will use this renderer and component map for a plugin with the element
   look (§3.2; future code), so its surfaces outside Steam get the same simplified §6 drawing. hostd validates every
   tree (§6.3, §6.8), so the renderer skips the SDK's own §6
   pass. A keyed element's host instance id is the §6 `key` of the first
@@ -1964,7 +1971,8 @@ corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors an
   - genuine incompatibilities (RULES.md rules 2 and 10), named by the porting report: other route patches,
     `addGlobalComponent` (until its own step, §6.8 rule 10), `afterPatch`, `findModule*`, `findInReactTree` on
     Steam's tree, `executeInTab`, `injectCssIntoTab`, portals into Steam, `WebSocket` (§5.4);
-  - small helpers (`sleep`, `joinClassNames`) work as their names say; not provided yet (throw `ENOTSUP`,
+  - small helpers (`sleep`, `joinClassNames`) work as their names say, and `GamepadButton` numbers Steam's buttons as
+    @decky/ui's typings do (a gamepad event's `detail.button`, §6.8 rule 6); not provided yet (throw `ENOTSUP`,
     listed by the porting report): `openFilePicker`, `Intl`, `Audio`, `XMLHttpRequest`, `createPortal`, and
     every other non-component export (other components: above).
 
@@ -2429,11 +2437,16 @@ they leave out.
    `Toggle`, or a component's function prop (rule 9). An event sends one `ui.event` (§8.2) for the innermost element
    with a handler for it; its `value` (≤ 1 KiB) is the event cut down to `type` and those of `target.value`,
    `target.checked`, `key`, `code`, `repeat`, `shiftKey`, `ctrlKey`, `altKey`, `button`, `clientX`, `clientY`,
-   `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has. The
-   renderer bubbles it through its records as React does, so `stopPropagation` works; `preventDefault` comes too
+   `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has (the
+   five from `scrollLeft` to `paused` its target's, beside the event's own). The
+   renderer bubbles it through its records as React does, so `stopPropagation` works, and the target's record takes
+   its `value`, `checked`, `paused`, `currentTime` and `duration`; `preventDefault` comes too
    late and changes nothing (the host never submits a form or follows a link). Move, wheel, scroll and `TimeUpdate`
-   events are coalesced to 10 per second per element (latest wins). A component's handler gets the arguments its
-   typings give, cut down to JSON as its `value` (≤ 1 KiB too; a gamepad event to `{detail: {button}}`). Only
+   events are coalesced to 10 per second per element (latest wins). The renderer passes a component's handler its
+   `value` as it is, or as an event-like object when it is an object or absent. A component's handler gets its first
+   argument cut down to JSON as its `value` (≤ 1 KiB too: a boolean, number or string as it is, a `Dropdown`'s option
+   to `{data}`, its position by §5.6, none without one, and an event as an element's, a gamepad event to
+   `{detail: {button}}`). Only
    `Click`, `ContextMenu` and
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
@@ -2492,7 +2505,8 @@ they leave out.
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
    `className` follow rules 7 and 8. hostd delivers a component the allowlist does not name as a `div` with its
    children (its props and slots dropped). A component whose lookup does not resolve on a build draws as a `div`
-   with its children, and health names it (§7.3).
+   with its children, and health names it (§7.3). A `ConfirmModal`'s button handlers close the modal through hostd
+   (§5.6), so Steam's `closeModal` there does nothing.
 10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
     the content of every modal component or menu, the layer below) is a host element with
     `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
@@ -2515,8 +2529,10 @@ they leave out.
     plugins, `scrollIntoView` 8, `scrollTo` 5, `getBoundingClientRect` 4):
     - Records read their tag, attributes, `classList`, `dataset`, `style`, `textContent`, parent and children from
       the tree, and `querySelector`, `querySelectorAll`, `closest`, `matches` and `contains` search it (type, class,
-      id and attribute selectors with descendant and child combinators). As §5.6's refs do today, a record is
-      `isConnected` while its tree is mounted, has its parent record as `offsetParent` while its last box is not
+      id and attribute selectors with descendant and child combinators, in lists; another selector throws
+      `ENOTSUP`). As §5.6's refs do today, a record is
+      `isConnected` while its tree is mounted, has its parent record (the document's `body` at the tree's top) as
+      `offsetParent` while its last box is not
       empty, the renderer's `document` as `ownerDocument` (no element focused, the plugin's `window` as
       `defaultView`) and, as a `video`, `readyState` 4 and `networkState` 1.
     - Records change as DOM elements do (attributes, `className`, `classList`, `style`, `textContent`, and children
@@ -2525,15 +2541,18 @@ they leave out.
       elements directly). `addEventListener` and `removeEventListener` add and remove rule 6's handlers as `on…`
       props do.
     - `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`, `showPopover`, `hidePopover`,
-      `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3).
+      `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3), once a `layout` has reported
+      the node's box with `ref`, so hostd has a tree that marks it (a call from an effect of the commit that mounted
+      it would come before hostd's check of that tree); a node no ref holds (one a search found) is marked `ref: true`
+      in the next tree first.
     - Layout reads (`getBoundingClientRect`, `offset…`, `client…`, `scroll…`) are synchronous and return the box
       from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` and its element children (as
-      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), at most 2,000 nodes in tree order, on mount and
-      whenever a box changes, at most once a frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
+      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), at most 2,000 nodes in tree order, on mount, when a
+      node is first drawn with `ref` and whenever a box changes, at most once a frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
       and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first).
     - `document.head` and `document.body` take `style` elements (plugin CSS, §6.9); appending anything else to them
-      throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `getElementById` and
-      `querySelector(All)` work over the plugin's element trees.
+      throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `createTextNode`,
+      `getElementById` and `querySelector(All)` work over the plugin's element trees.
     - Anything else throws `ENOTSUP` (`click()`, `innerHTML`, `getComputedStyle`, `execCommand`, a canvas's
       `getContext`, …), and the porting report counts it. On §6 instances refs stay as §5.6 says.
 12. **Focus and gamepad.** Steam's components join Steam's focus tree, as the points' re-provided contexts already
@@ -4249,6 +4268,13 @@ shim-l3 has (a close whose open is still queued cancels both), take no place in 
 opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
 connection. Then (round 5): a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
 leaves nothing behind. Then (round 6): shim-l3 answers a dialog it has nowhere to draw as its Cancel (§7.3).
+Then (3) the stand-ins send them (§5.6, §6.8, §6.9): element-tree nodes keyed by host instance ids, attributes as HTML
+and SVG name them, inline styles as CSS, Decky's components by name with their React content in slots, a handler id per
+function prop, a `Dropdown`'s options by position, refs as records whose host methods go through `ui.ref` once
+`layout` reported their box, the renderer's `document`, `window`'s size from `layout`, imported CSS files and
+`document` stylesheets through `ui.styles`, the class maps' tokens and `GamepadButton`; a component handler's `value`
+is its first argument; a `Focusable`'s `onFocus` and `onBlur` join `element-components.json` (EnhancedGV's focus
+highlights). shim-l3 does not draw them yet (step 4).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
