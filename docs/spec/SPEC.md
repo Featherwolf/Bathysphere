@@ -2752,8 +2752,9 @@ decided separately (§7.2).
   plugin closes (`ui.navigate {back}` needs no press), and neither trees nor closes take a place in the queue. The
   pushes a plugin starts (`ref`, `modal.open`, `route.open`, and the `dialog.open` of its `ui.confirm` or
   `ui.details`) take at most 32 places for it, all plugins' together at most 256, and one beyond that is refused
-  (`ui.ref` and `ui.modal.open` fail with `EBUSY`, and no modal opens; another is dropped) while the connection
-  stays. The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, and its other
+  while the connection stays: the call that started it (`ui.ref`, `ui.modal.open`, `ui.navigate` to a page,
+  `ui.confirm`, `ui.details`) fails with `EBUSY` and leaves nothing behind (no modal, no page params, no open sheet
+  pausing the plugin's activation clock; an activation it used stays used). The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, and its other
   pushes: the sheets of its own flows, `l3.mounts`, `sideMenus.close`) take the rest of 512 places. A plugin cannot
   fill them, since its trees and closes take no place and what it starts takes its share; should a message about a
   plugin still not fit, it is dropped and logged, and only one about none ends the connection (each of its
@@ -4244,7 +4245,8 @@ starts take its share, closes and the host's sheets being hostd's own; what is q
 a tree that replaced a queued one leaves the tree shim-l3 drew its place. Then (round 4): closes are one per target
 shim-l3 has (a close whose open is still queued cancels both), take no place in the queue, a refused `ui.modal.open`
 opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
-connection.
+connection. Then (round 5): a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
+leaves nothing behind.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

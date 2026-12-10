@@ -1313,6 +1313,7 @@ const FLOOD: &str = "io.example.steam.flood";
 /// Probe J of round 2: on a press, the plugin opens a modal, asks every 20 ms to `pause` a node of each of its game-page
 /// sections (`ui.ref`, counting the `EBUSY` answers) and pushes each a tree every 250 ms; 5 s later it closes the modal
 /// (probe K of round 3), trying again until the broker's 50 calls a second, which its refs use up, let the close through.
+/// It stops 13 s after the press.
 const FLOOD_JS: &str = r##"const b = globalThis.__bathys;
 const shown = {};
 let started = false, busy = 0, n = 0;
@@ -1329,13 +1330,30 @@ b.onInvoke(async (m, p) => {
     const close = () => b.call("ui.modal.close", modal).then(() => b.log("info", "MODAL CLOSED"), () => setTimeout(close, 20));
     setTimeout(close, 5000);
     const all = () => Object.values(shown);
-    setInterval(() => { for (const q of all()) b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch((e) => { if (e.code === "EBUSY") busy++; }); }, 20);
-    setInterval(() => { n++; for (const q of all()) b.pushTree(q.surface, q.id, tree(), q.inst); }, 250);
+    const loops = [
+      setInterval(() => { for (const q of all()) b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch((e) => { if (e.code === "EBUSY") busy++; }); }, 20),
+      setInterval(() => { n++; for (const q of all()) b.pushTree(q.surface, q.id, tree(), q.inst); }, 250),
+    ];
+    setTimeout(() => loops.forEach(clearInterval), 13000);
   }
   return {};
 });"##;
 
 const CALM: &str = "io.example.steam.calm";
+
+const QUIET: &str = "io.example.steam.quiet";
+
+/// An element look tab that asks to `pause` its node once, 12 s after it first renders, and logs the answer.
+const QUIET_JS: &str = r##"const b = globalThis.__bathys;
+let asked = false;
+b.onInvoke(async (m, p) => {
+  if (m === "render" && !asked) {
+    asked = true;
+    const q = { surface: p.surface, id: p.id, inst: p.inst, key: "card", op: "pause" };
+    setTimeout(() => b.call("ui.ref", q).then(() => b.log("info", "QUIET REF ok"), (e) => b.log("info", "QUIET REF " + e.code)), 12000);
+  }
+  return m === "render" ? { type: "elements", children: [{ key: "card", tag: "div", ref: true }] } : {};
+});"##;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_plugin_cannot_end_the_shim_connection() {
@@ -1345,7 +1363,8 @@ async fn one_plugin_cannot_end_the_shim_connection() {
 /// §7.1 (probe J of round 2): while Steam's UI is busy for 15 s, a plugin asks for refs as fast as its limits let it
 /// and pushes trees to four game-page sections. Its refs beyond its share of shim-l3's queue are refused (`EBUSY`), its
 /// trees take the place of the ones still queued, and the connection, which another plugin uses, stays. The close of
-/// its modal meanwhile is hostd's own message, which its share does not refuse (probe K of round 3).
+/// its modal meanwhile is hostd's own message, which its share does not refuse (probe K of round 3). The share is its
+/// own (round 5): at most 32 of its refs wait at once, and another plugin's ref still goes through.
 async fn one_plugin_cannot_end_the_shim_connection_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
@@ -1356,12 +1375,23 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
     let calm = harness::manifest(CALM, json!({"contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}));
     let calm_js =
         r#"globalThis.__bathys.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [] } : {}));"#;
-    let (h, _doubles, _packs, page) =
-        element_host(&chrome, &[("flood", flood, FLOOD_JS), ("calm", calm, calm_js)], true).await;
+    let quiet = harness::manifest(
+        QUIET,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
+    );
+    let plugins = [("flood", flood, FLOOD_JS), ("quiet", quiet, QUIET_JS), ("calm", calm, calm_js)];
+    let (h, _doubles, _packs, page) = element_host(&chrome, &plugins, true).await;
     let ctx = h.ctx().clone();
     let shims = || ctx.clients().list().into_iter().filter(|c| c.is_shim()).map(|c| c.conn).collect::<Vec<_>>();
     let before = shims();
     assert_eq!(before.len(), 1);
+    let r = shim_request(
+        &page,
+        "surface.open",
+        format!("{{plugin: '{QUIET}', surface: 'quickAccessTab', id: 'tab', ctx: {{}}}}"),
+    )
+    .await;
+    assert_eq!(r["v"]["tree"]["type"], "elements", "{r}");
     let mut insts = Vec::new();
     for appid in 10..14 {
         let r = shim_request(
@@ -1379,6 +1409,12 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
     step("stall", page.eval(&stall(15_000))).await;
     tokio::time::sleep(Duration::from_secs(17)).await;
     assert_eq!(shims(), before, "the connection stays");
+    // Its refs that waited while Steam was busy: its share, and one more each time hostd's writer gave up waiting on
+    // Steam (5 s) and sent the next. Another plugin's ref, 11 s into the stall, went through.
+    let refs = format!("window.__double.state.received.slice(window.__n0).filter(m => m.ev === 'ref' && m.p.plugin === '{FLOOD}').length");
+    let refs = step("refs", page.eval(&refs)).await.as_u64().unwrap();
+    assert!(refs <= 32 + 15 / 5 + 1, "{refs} refs of the flooding plugin");
+    assert_eq!(logged(&h, &bathys_hostd::types::PluginId::new(QUIET).unwrap(), "QUIET REF ").await, "ok");
     let busy = "m.ev === 'surface.tree' && /busy [1-9]/.test(JSON.stringify(m.p.tree))";
     let t = shim_got(&page, "refs refused over its share", 0, busy).await;
     assert_eq!(t["plugin"], FLOOD);
