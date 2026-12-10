@@ -45,10 +45,11 @@ use super::richtext::{sanitize, Format, MediaRules};
 /// What a handler id stands for in a delivered tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlerInfo {
-    /// Node type that carries it.
-    pub node_type: NodeType,
+    /// Node type that carries it; `None` in an element tree (§6.8).
+    pub node_type: Option<NodeType>,
     /// Handler prop (`onClick`, `onChange`, `onSubmit`, `onToggle`, `onIndexChange`), or
-    /// `actions` for an action handler.
+    /// `actions` for an action handler; in an element tree `press` for a user activation and `event` for any
+    /// other event (§6.8 rule 6).
     pub prop: &'static str,
     /// For a collapsible section's `onToggle`: the section's key.
     pub section_key: Option<String>,
@@ -73,6 +74,13 @@ pub struct Delivered {
     pub data_urls: HashMap<String, Arc<str>>,
     /// This is the error card of an invalid tree.
     pub error: Option<UiError>,
+    /// An element tree that passed the checks and the counts, and the document it is counted in (§6.8 rule 3).
+    pub elements: Option<(super::elements::Doc, Arc<bathys_proto::ui::elements::Elements>)>,
+    /// The node keys of that element tree (what `layout` boxes may name, §5.2).
+    pub keys: HashSet<String>,
+    /// Its revision: the seq of the tree it was delivered from, which an element target's `ui.event` names (§6.8
+    /// rule 6).
+    pub rev: u64,
 }
 
 impl Delivered {
@@ -95,7 +103,30 @@ impl Delivered {
             media: HashSet::new(),
             data_urls: HashMap::new(),
             error: None,
+            elements: None,
+            keys: HashSet::new(),
+            rev: 0,
         }
+    }
+
+    /// The reference delivered for an image URL, recorded for media serving (§6.4): a `data:` URL becomes its
+    /// `data-sha256:` reference, and the data URL is kept for `/media/` and `media.get`.
+    pub fn media_ref(&mut self, url: &str) -> String {
+        let r = if url.starts_with("data:") { data_ref(url) } else { url.to_owned() };
+        if let Some(hex) = r.strip_prefix("data-sha256:") {
+            self.data_urls.insert(hex.to_owned(), Arc::from(url));
+        }
+        self.media.insert(r.clone());
+        r
+    }
+
+    /// The sanitised `doc` of `html` in `format` (§6.4), its links and images recorded.
+    pub fn doc(&mut self, html: &str, format: Format, rules: &MediaRules<'_>) -> Result<Value, String> {
+        let s = sanitize(html, format, rules);
+        let (_, links) = richtext::validate_doc_links(&s.doc).map_err(|e| e.to_string())?;
+        self.links.extend(links);
+        self.media.extend(s.images);
+        Ok(s.doc)
     }
 }
 
@@ -176,13 +207,15 @@ impl Conv<'_, '_> {
         for prop in HANDLER_PROPS {
             if let Some(h) = obj.get(*prop).and_then(Value::as_str).and_then(|s| s.parse::<HandlerId>().ok()) {
                 let section_key = (ty == NodeType::Section && *prop == "onToggle").then(|| key.clone()).flatten();
-                self.d.handlers.insert(h.0, HandlerInfo { node_type: ty, prop, section_key });
+                self.d.handlers.insert(h.0, HandlerInfo { node_type: Some(ty), prop, section_key });
             }
         }
         if let Some(actions) = obj.get("actions").and_then(Value::as_object) {
             for a in actions.values() {
                 if let Some(h) = a.get("handler").and_then(Value::as_str).and_then(|s| s.parse::<HandlerId>().ok()) {
-                    self.d.handlers.insert(h.0, HandlerInfo { node_type: ty, prop: "actions", section_key: None });
+                    self.d
+                        .handlers
+                        .insert(h.0, HandlerInfo { node_type: Some(ty), prop: "actions", section_key: None });
                 }
             }
         }
@@ -281,15 +314,9 @@ impl Conv<'_, '_> {
 
     /// An image-rule prop: `data:` → `data-sha256:`, every reference recorded.
     fn image(&mut self, obj: &mut Map<String, Value>, prop: &str) {
-        let Some(Value::String(s)) = obj.get(prop) else { return };
-        if s.starts_with("data:") {
-            let r = data_ref(s);
-            let hex = r.trim_start_matches("data-sha256:").to_owned();
-            self.d.data_urls.insert(hex, Arc::from(s.as_str()));
-            self.d.media.insert(r.clone());
+        if let Some(Value::String(s)) = obj.get(prop) {
+            let r = self.d.media_ref(&s.clone());
             obj.insert(prop.to_owned(), Value::String(r));
-        } else {
-            self.d.media.insert(s.clone());
         }
     }
 
@@ -297,13 +324,10 @@ impl Conv<'_, '_> {
         let html = obj.get("html").and_then(Value::as_str).unwrap_or_default();
         let format = Format::from_prop(obj.get("format").and_then(Value::as_str));
         let rules = MediaRules { media: &self.cx.manifest.media, groups: self.cx.groups };
-        let s = sanitize(html, format, &rules);
-        let (_, links) = richtext::validate_doc_links(&s.doc).map_err(|e| UiError {
+        let doc = self.d.doc(html, format, &rules).map_err(|reason| UiError {
             pointer: format!("{pointer}/html"),
-            kind: UiErrorKind::InvalidProp { prop: "html".into(), reason: e.to_string() },
+            kind: UiErrorKind::InvalidProp { prop: "html".into(), reason },
         })?;
-        self.d.links.extend(links);
-        self.d.media.extend(s.images);
         let mut out = Map::new();
         out.insert("type".into(), json!("richText"));
         if let Some(k) = obj.get("key") {
@@ -314,7 +338,7 @@ impl Conv<'_, '_> {
         if let Some(c) = obj.get("clamp") {
             out.insert("clamp".into(), c.clone());
         }
-        out.insert("doc".into(), s.doc);
+        out.insert("doc".into(), doc);
         *obj = out;
         Ok(())
     }
@@ -406,9 +430,12 @@ mod tests {
         assert_eq!(c[4]["src"], json!(r));
         assert_eq!(c[7]["chunk"], json!(1100));
         assert!(c[7].get("html").is_none());
-        assert_eq!(d.handlers[&3], HandlerInfo { node_type: NodeType::ListItem, prop: "onClick", section_key: None });
+        assert_eq!(
+            d.handlers[&3],
+            HandlerInfo { node_type: Some(NodeType::ListItem), prop: "onClick", section_key: None }
+        );
         assert_eq!(d.handlers[&4].prop, "actions");
-        assert_eq!(d.handlers[&5].node_type, NodeType::Slider);
+        assert_eq!(d.handlers[&5].node_type, Some(NodeType::Slider));
         assert!(d.settings.contains("on"));
         assert!(d.links.contains("https://a.example.com/x"));
         assert!(d.media.contains(&r) && d.media.contains("https://img.example.com/a.png"));

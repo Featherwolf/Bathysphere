@@ -57,6 +57,8 @@ import type {
   LaunchOptionsChange,
   PerformanceProfileInfo,
   PluginInfo,
+  RefArgs,
+  RefOp,
   PowerConflict,
   RunningApp,
   SensorReadings,
@@ -1068,6 +1070,17 @@ export const host = {
      * nothing.
      */
     navigate: async (path: string): Promise<void> => callVoid("ui.navigate", { path: requireString("ui.navigate", "path", path) }),
+    /**
+     * `ui.styles` (Phase D, §6.9): replaces the stylesheets this plugin adds to its page (at most 64, 2 calls a
+     * second), which hostd checks and applies to its element-tree mounts in Steam.
+     */
+    styles: async (sheets: string[]): Promise<void> => callVoid("ui.styles", { sheets: requireStringArray("ui.styles", "sheets", sheets) }),
+    /**
+     * `ui.ref` (Phase D, §6.8 rule 11): `op` on node `key` of the newest element tree of `target`, an open
+     * `elements` instance (pass the render ctx).
+     */
+    ref: async (target: SurfaceRef, key: string, op: RefOp, args?: RefArgs): Promise<void> =>
+      callVoid("ui.ref", { ...surfaceRefParams("ui.ref", target), key: requireString("ui.ref", "key", key), op, ...(args ? { args } : {}) }),
   },
 
   /** Needs manifest `backend` (Phase D, §5.5; else `EPERM`). */

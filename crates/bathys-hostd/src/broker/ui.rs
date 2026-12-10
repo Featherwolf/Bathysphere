@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open/close`, `ui.openUrl` (§5.3), the
-//! `link.open` flow and the [`Dialogs`] service ([`HostDialogs`]). Owner: M2.
+//! `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open/close`, `ui.openUrl`, `ui.navigate`, `ui.styles` and
+//! `ui.ref` (§5.3), the `link.open` flow and the [`Dialogs`] service ([`HostDialogs`]). Owner: M2.
 //!
 //! - `ui.refresh` and `ui.modal.*` delegate the surface and modal state to
 //!   [`crate::supervisor::Supervisor::refresh`] / `open_modal` / `close_modal` (the 4/s per
@@ -40,6 +40,7 @@ use bathys_proto::navigate::{self, Navigation};
 use bathys_proto::rpc::broker::{self as b, methods, BrokerMethod, ModalId, Opened};
 
 use super::{Dialogs, Shared};
+use crate::clients::Offer;
 use crate::ctx::HostCtx;
 use crate::events::HostUiSource;
 use crate::supervisor::DialogTarget;
@@ -122,11 +123,13 @@ async fn navigate_to(sh: &Shared, call: &CallCtx, p: &Value) -> RpcResult<()> {
         Some(Navigation::Route(r, params)) => {
             let sup = &sh.ctx.svc().supervisor;
             let conns = sup.route_targets(plugin, &r.id)?;
-            sup.set_route_params(plugin, &r.id, params);
             let push = Push::new(push_names::ROUTE_OPEN, &RouteOpenPush { plugin: plugin.clone(), id: r.id.clone() });
-            for conn in conns {
-                sh.ctx.clients().send(conn, &push);
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the page does not open and its params stay.
+            let offers: Vec<Offer> = conns.into_iter().map(|conn| sh.ctx.clients().offer(conn, &push)).collect();
+            if offers.contains(&Offer::Refused) {
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
             }
+            sup.set_route_params(plugin, &r.id, params);
             Ok(())
         }
         Some(Navigation::SteamPage(url)) => sh.cfg.steam_urls.open(&sh.ctx, &url).await,
@@ -161,6 +164,23 @@ fn close_side_menus(sh: &Shared, plugin: &PluginId) -> RpcResult<()> {
     }
     sh.ctx.clients().send(conn, &Push::new(bathys_proto::shim::push_names::SIDE_MENUS_CLOSE, &b::Empty {}));
     Ok(())
+}
+
+/// The user activation a `ui.ref` action needs (§5.3): `showPopover` and `requestFullscreen` consume one of the last
+/// 2 s; `scrollIntoView` and `play` of a video with sound need one they do not consume; `focus` without one goes on
+/// marked `noActivation`, for shim-l3 to run only after a move of Steam's focus the user made (`Ok(true)`).
+fn ref_activation(sh: &Shared, plugin: &PluginId, op: b::RefOp, sounds: bool) -> RpcResult<bool> {
+    use b::RefOp::*;
+    let window = crate::supervisor::elements::ACTIVATION_MS;
+    let ok = match op {
+        ShowPopover | RequestFullscreen => sh.limits.consume_activation(plugin, methods::UiRef::NAME, window),
+        Focus => return Ok(!sh.limits.has_activation(plugin, methods::UiRef::NAME, window)),
+        ScrollIntoView => sh.limits.has_activation(plugin, methods::UiRef::NAME, window),
+        Play if sounds => sh.limits.has_activation(plugin, methods::UiRef::NAME, window),
+        _ => true,
+    };
+    ok.then_some(false)
+        .ok_or_else(|| rpc_err(ErrorCode::Eperm, "this needs a user action of the plugin in the last 2 s"))
 }
 
 fn target(sh: &Shared, plugin: &PluginId) -> RpcResult<ConnId> {
@@ -254,6 +274,25 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
             let conn = target(sh, &plugin.id)?;
             let opened = open_url_flow(sh, plugin, conn, &p.url).await?;
             b::result_value::<methods::UiOpenUrl>(&Opened { opened })
+        }
+        methods::UiStyles::NAME => {
+            let q = b::parse_params::<methods::UiStyles>(&p)?;
+            sup.set_styles(plugin, call.run, q.sheets).await?;
+            b::result_value::<methods::UiStyles>(&b::Empty {})
+        }
+        methods::UiRef::NAME => {
+            let q = b::parse_params::<methods::UiRef>(&p)?;
+            let (conn, sounds) = sup.ref_target(&plugin.id, &q)?;
+            let push = bathys_proto::shim::RefPush {
+                plugin: plugin.id.clone(),
+                no_activation: ref_activation(sh, &plugin.id, q.op, sounds)?,
+                r#ref: q,
+            };
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the action is refused, not queued.
+            if sh.ctx.clients().offer(conn, &Push::new(bathys_proto::shim::push_names::REF, &push)) == Offer::Refused {
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
+            }
+            b::result_value::<methods::UiRef>(&b::Empty {})
         }
         methods::UiNavigate::NAME => {
             let q = b::parse_params::<methods::UiNavigate>(&p)?;
@@ -511,9 +550,25 @@ impl HostDialogs {
             sh.limits.dialog_opened(&dialog.plugin);
         }
         let pending = Pending { dialogs: self, id: id.clone() };
-        if !self.ctx.clients().send(target, &Push::new(push_names::DIALOG_OPEN, &dialog)) {
-            drop(pending);
-            return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
+        match self.ctx.clients().offer(target, &Push::new(push_names::DIALOG_OPEN, &dialog)) {
+            Offer::Gone => {
+                drop(pending);
+                return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
+            }
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the sheet is never shown: it is gone again
+            // (its activation clock running), with nothing to close.
+            Offer::Refused => {
+                self.finish(&id, None, false);
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
+            }
+            // Finished while it was offered (its run ended): that `dialog.closed` went before the `dialog.open`, so
+            // it goes again after it.
+            Offer::Queued | Offer::Replaced => {
+                if !self.lock().by_id.contains_key(&id) {
+                    let closed = DialogClosedPush { dialog_id: id.clone() };
+                    self.ctx.clients().send(target, &Push::new(push_names::DIALOG_CLOSED, &closed));
+                }
+            }
         }
         let answer = rx.await.unwrap_or_default();
         drop(pending);
@@ -700,6 +755,133 @@ mod tests {
         tokio::time::advance(Duration::from_millis(2100)).await;
         assert_eq!(nav(menus).await.unwrap_err().code, ErrorCode::Eperm);
         assert_eq!(shim.pushes().len(), 3);
+    }
+
+    /// §7.1: a `ui.confirm` or `ui.details` sheet, or a page `ui.navigate` opens, that shim-l3's queue refuses (the
+    /// plugin's share used up while Steam is busy) is never shown: the call answers `EBUSY` at once and leaves nothing
+    /// behind. No dialog stays open to pause the plugin's activation clock, and the page's params are not set.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_sheet_or_page_answers_ebusy_and_leaves_nothing() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(
+            &M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#).replace(
+                r#""contributes":{"#,
+                r#""contributes":{"routes":[{"id":"game","title":"Game","path":"/notes/:appid"}],"#,
+            ),
+            &[],
+        );
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        press();
+        shim.refuse(true);
+        let sheets = [
+            ("ui.confirm", json!({"title": "Delete?", "body": "Really", "ok": "Delete"})),
+            ("ui.details", json!({"title": "About", "body": "Text"})),
+        ];
+        for (method, p) in sheets {
+            let answer = tokio::time::timeout(Duration::from_secs(1), call(&env, &c, method, p)).await;
+            assert_eq!(answer.expect("answered at once").unwrap_err().code, ErrorCode::Ebusy, "{method}");
+        }
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        assert!(!env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.ref", 2000), "the press aged: no clock paused");
+        press();
+        let e = call(&env, &c, "ui.navigate", json!({"path": "/notes/570"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Ebusy);
+        assert!(env.sup.route_params.lock().unwrap().is_empty() && shim.pushes().is_empty());
+        shim.refuse(false);
+        press();
+        call(&env, &c, "ui.navigate", json!({"path": "/notes/570"})).await.unwrap();
+        assert_eq!(shim.pushes(), [("route.open".to_owned(), json!({"plugin": c.plugin.id, "id": "game"}))]);
+        assert_eq!(env.sup.route_params.lock().unwrap().len(), 1);
+    }
+
+    /// shim-l3 answers a sheet it has nowhere to draw as its Cancel (`false`, `null` for details): the call ends and
+    /// the plugin's activation clock, paused while the sheet was open, runs again.
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_shim_l3_answers_as_cancel_ends_and_the_clock_runs_again() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        let fresh = || env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.ref", 2000);
+        let sheets = [
+            ("ui.confirm", json!({"title": "Delete?", "body": "Really", "ok": "Delete"}), json!(false), json!(false)),
+            ("ui.details", json!({"title": "About", "body": "Text"}), Value::Null, json!({})),
+        ];
+        for (method, p, cancel, want) in sheets {
+            env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+            let (ctx, c2) = (env.ctx.clone(), c.clone());
+            let task = tokio::spawn(async move { ctx.svc().broker.call(&c2, method, &p).await });
+            let (_, open) = shim.next_push().await;
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert!(fresh(), "{method}: the clock is paused while the sheet is open");
+            let answer = json!({"dialogId": open["dialogId"], "value": cancel});
+            env.ctx.svc().dialogs.answer(shim.conn, &serde_json::from_value(answer).unwrap()).unwrap();
+            assert_eq!(task.await.unwrap().unwrap(), want, "{method}");
+            tokio::time::advance(Duration::from_millis(2100)).await;
+            assert!(!fresh(), "{method}: the clock runs again");
+        }
+    }
+
+    /// A sheet whose run ends between hostd recording it and offering it still closes: its `dialog.closed` came
+    /// before its `dialog.open`, so it is sent again after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_finished_before_it_is_offered_is_closed_after_it() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let (ctx, plugin) = (env.ctx.clone(), c.plugin.id.clone());
+        shim.before_offer(move || ctx.svc().dialogs.close_for_plugin(&plugin));
+        assert_eq!(call(&env, &c, "ui.details", json!({"title": "About", "body": "Text"})).await.unwrap(), json!({}));
+        let pushes = shim.pushes();
+        let evs: Vec<&str> = pushes.iter().map(|(ev, _)| ev.as_str()).collect();
+        assert_eq!(evs, ["dialog.closed", "dialog.open", "dialog.closed"]);
+        assert!(pushes.iter().all(|(_, p)| p["dialogId"] == pushes[0].1["dialogId"]));
+        assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
+    }
+
+    /// §5.3 `ui.ref`: `showPopover` and `requestFullscreen` spend a user activation of the last 2 s; `scrollIntoView`
+    /// and `play` of a video with sound need one and keep it, `play` of a muted one needs none; `focus` without one
+    /// reaches shim-l3 marked `noActivation`.
+    #[tokio::test(start_paused = true)]
+    async fn refs_need_the_activation_their_action_needs() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        let r = |key: &str, op: &str| {
+            call(&env, &c, "ui.ref", json!({"surface": "route", "id": "page", "inst": 1, "key": key, "op": op}))
+        };
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let refused = |e: RpcResult<Value>| e.unwrap_err().code == ErrorCode::Eperm;
+        assert!(refused(r("card", "scrollIntoView").await) && refused(r("loud", "play").await));
+        assert!(refused(r("card", "showPopover").await) && refused(r("card", "requestFullscreen").await));
+        r("quiet", "play").await.unwrap();
+        r("card", "focus").await.unwrap();
+        press();
+        r("card", "scrollIntoView").await.unwrap();
+        r("loud", "play").await.unwrap();
+        r("card", "focus").await.unwrap();
+        r("card", "requestFullscreen").await.unwrap();
+        assert!(refused(r("card", "showPopover").await), "spent");
+        assert!(refused(r("card", "scrollIntoView").await));
+        press();
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        assert!(refused(r("loud", "play").await), "2 s old");
+        let ops: Vec<(Value, Value)> =
+            shim.pushes().into_iter().map(|(_, p)| (p["op"].clone(), p["noActivation"].clone())).collect();
+        let want = [
+            ("play", Value::Null),
+            ("focus", json!(true)),
+            ("scrollIntoView", Value::Null),
+            ("play", Value::Null),
+            ("focus", Value::Null),
+            ("requestFullscreen", Value::Null),
+        ];
+        assert_eq!(ops, want.map(|(o, n)| (json!(o), n)));
     }
 
     #[tokio::test(start_paused = true)]

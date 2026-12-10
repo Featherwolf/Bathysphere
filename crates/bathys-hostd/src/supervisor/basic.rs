@@ -17,7 +17,9 @@ use bathys_proto::rpc::HostEvent;
 use super::lifecycle::Core;
 use super::{DialogTarget, Supervisor, SupervisorConfig};
 use crate::ctx::HostCtx;
-use crate::types::{rpc_err, ConnId, DeactivateReason, ErrorCode, PluginId, RpcResult, RuntimeStatus, SurfaceRef};
+use crate::types::{
+    rpc_err, ConnId, DeactivateReason, ErrorCode, PluginCtx, PluginId, RpcResult, RuntimeStatus, SurfaceRef,
+};
 use crate::{Component, StartError};
 
 /// The supervisor.
@@ -118,6 +120,31 @@ impl Supervisor for BasicSupervisor {
 
     async fn open_modal(&self, parent: &SurfaceRef, tree: Value) -> RpcResult<String> {
         self.core.open_modal(parent, tree).await
+    }
+
+    async fn set_styles(
+        &self,
+        plugin: &Arc<PluginCtx>,
+        run: crate::types::RunId,
+        sheets: Vec<String>,
+    ) -> RpcResult<()> {
+        self.core.set_styles(plugin, run, sheets).await
+    }
+
+    fn styles(&self, plugin: &PluginId) -> Vec<String> {
+        self.core.styles(plugin)
+    }
+
+    fn ref_target(&self, plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
+        self.core.ref_target(plugin, p)
+    }
+
+    fn element_instances(&self, conn: ConnId) -> Vec<bathys_proto::api::SurfaceCloseParams> {
+        self.core.element_instances(conn)
+    }
+
+    fn layout(&self, conn: ConnId, plugin: &PluginId, l: bathys_proto::rpc::LayoutParams) -> RpcResult<()> {
+        self.core.layout(conn, plugin, l)
     }
 
     async fn close_modal(&self, plugin: &PluginId, modal_id: &str) -> RpcResult<()> {

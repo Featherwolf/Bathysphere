@@ -452,6 +452,13 @@ fn phase_d_fields() {
     assert!(m.has_surface(SurfaceKind::Route, "big") && m.declared_layers().contains(Layer::L3));
     assert!(!m.steam_writes[1].background);
     assert_eq!(passes(serde_json::to_value(&m).unwrap()), m, "the canonical form round-trips");
+    // `look` (§3.2): a fork's default is `elements`, any other plugin's `bathysphere`; written, it wins.
+    assert_eq!((m.look, m.look()), (None, Look::Elements));
+    assert_eq!(passes(d(json!({}))).look(), Look::Bathysphere);
+    let written = passes(d(json!({"look": "bathysphere", "upstream": {"repo": "https://github.com/a/b", "commit": commit}})));
+    assert_eq!(written.look(), Look::Bathysphere);
+    assert_eq!(passes(serde_json::to_value(&written).unwrap()), written);
+    assert!(fails_at(d(json!({"look": "decky"})), "/look").has("/look", IssueKind::Enum));
     // Every Phase D field needs an `api` range without host API 1.1.0.
     for (patch, at) in [
         (json!({"backend": "main.py"}), "/backend"),
@@ -460,6 +467,7 @@ fn phase_d_fields() {
         (json!({"permissions": ["steam.shim"], "steamWrites": []}), "/steamWrites"),
         (json!({"upstream": {"repo": "https://github.com/a/b", "commit": commit}}), "/upstream"),
         (json!({"contributes": {"routes": []}}), "/contributes/routes"),
+        (json!({"look": "elements"}), "/look"),
     ] {
         let e = fails_at(with(patch.clone()), at);
         assert!(e.has(at, IssueKind::Dependency), "{patch}: {e}");

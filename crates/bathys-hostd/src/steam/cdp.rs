@@ -36,9 +36,10 @@
 //! name, a wrong nonce, another execution context than the one of the injection's first valid
 //! `hello`, or invalid JSON is dropped and counted (`cdp.dropped`); after 100 drops in 10 s from
 //! one context, that context is ignored until the next injection. Host → shim messages go
-//! through one ordered queue per injection as `Runtime.callFunctionOn {objectId,
+//! through one ordered queue per injection ([`Outbox`]) as `Runtime.callFunctionOn {objectId,
 //! functionDeclaration: "function(m){this.receive(m)}", arguments: [{value: "<json>"}]}`, within
-//! the §7.1 size limits.
+//! the §7.1 size limits; a plugin's pushes take a bounded share of it, so no plugin can end or
+//! starve the connection.
 //!
 //! The link reports an injection's end with whether it counts towards the §4 crash breaker: a
 //! reload or Steam exit within 60 s of an injection into a Steam that had run for 2 minutes (or
@@ -64,7 +65,7 @@ use bathys_proto::shim::{
 use bathys_steam::cdp::{CdpEndpoint, CdpEvent, CdpSession, EvaluateOptions};
 use bathys_steam::Steam;
 
-use crate::clients::ClientSink;
+use crate::clients::{ClientSink, Offer};
 use crate::ctx::HostCtx;
 use crate::steam::shim::{ShimLink, ShimRequest};
 use crate::steam::ListenerPolicy;
@@ -74,8 +75,142 @@ use crate::types::{internal, not_supported, rpc_err, ConnId, Endpoint, Layer, Rp
 /// The Origin hostd sends once per Steam start to see whether Steam refuses foreign origins.
 pub const PROBE_ORIGIN: &str = "http://example.invalid";
 
-/// Host → shim messages queued per injection before pushes are refused.
+/// Host → shim messages counted per injection before one that no plugin caused ends the connection (§7.1).
 const QUEUE: usize = 512;
+/// A plugin's pushes queued per injection beside its trees and stylesheets, before more are refused (§7.1).
+const PLUGIN_SHARE: usize = 32;
+/// All plugins' such pushes together (the rest of [`QUEUE`] stays the host's).
+const PLUGINS_SHARE: usize = 256;
+
+/// One injection's host → shim messages, in order (§7.1). A plugin's `surface.tree` takes the place of its tree for the
+/// same target still queued, its `styles` of its set still queued, and a close of a queued close of the same modal,
+/// page or dialog, so the queue holds one of each per target; what is queued for a target that closes goes
+/// ([`Outbox::forget`], and a close), and a close whose open is still queued cancels both. So trees and closes are bounded by the targets
+/// shim-l3 has, and take no place. The pushes a plugin starts (`ref`, `modal.open`, `route.open`, the `dialog.open` of
+/// its `ui.confirm` or `ui.details`) take at most [`PLUGIN_SHARE`] places for it, all plugins' at most
+/// [`PLUGINS_SHARE`], beyond which they are refused ([`Offer::Refused`]); the host's messages (responses, requests,
+/// its own pushes) take the rest of [`QUEUE`], beyond which one about a plugin is dropped and another ends the
+/// connection ([`Offer::Gone`]).
+#[derive(Default)]
+struct Outbox {
+    items: Mutex<VecDeque<Item>>,
+    ready: Notify,
+}
+
+struct Item {
+    json: String,
+    key: Option<String>,
+    target: Option<String>,
+    share: Option<String>,
+    opens: bool,
+    closes: bool,
+}
+
+/// What a host → shim push is to the [`Outbox`].
+#[derive(Debug, Default, PartialEq)]
+struct Kind<'a> {
+    /// A newer push of the same key takes its place: a plugin's tree for one target, its stylesheets, a close.
+    key: Option<String>,
+    /// The surface instance, modal, page or dialog it is for.
+    target: Option<String>,
+    /// The plugin that started it, whose share it takes.
+    share: Option<&'a str>,
+    /// The plugin it is about.
+    plugin: Option<&'a str>,
+    /// It opens its target (a modal, page or dialog).
+    opens: bool,
+    /// It closes its target.
+    closes: bool,
+}
+
+fn queued_as(push: &Push) -> Kind<'_> {
+    let p = &push.p;
+    let plugin = p.get("plugin").and_then(Value::as_str);
+    let at = |surface: &Value, id: &Value, inst: &Value| Some(json!([plugin, surface, id, inst]).to_string());
+    let modal = || at(&json!("modal"), &p["modalId"], &Value::Null);
+    let page = || Some(json!([plugin, "page", p["id"]]).to_string());
+    let dialog = || Some(json!(["dialog", p["dialogId"]]).to_string());
+    let k = Kind { plugin, ..Kind::default() };
+    let close = |target: Option<String>| Kind {
+        key: target.as_ref().map(|t| format!("close {t}")),
+        target,
+        closes: true,
+        plugin,
+        ..Kind::default()
+    };
+    match push.ev.as_str() {
+        push_names::SURFACE_TREE => {
+            let target = at(&p["surface"], &p["id"], &p["inst"]);
+            Kind { key: target.as_ref().map(|t| format!("tree {t}")), target, ..k }
+        }
+        push_names::STYLES => Kind { key: Some(json!(["styles", plugin]).to_string()), ..k },
+        push_names::REF => Kind { target: at(&p["surface"], &p["id"], &p["inst"]), share: plugin, ..k },
+        push_names::MODAL_OPEN => Kind { target: modal(), share: plugin, opens: true, ..k },
+        push_names::ROUTE_OPEN => Kind { target: page(), share: plugin, opens: true, ..k },
+        push_names::DIALOG_OPEN => {
+            let started = matches!(p["kind"].as_str(), Some("confirm" | "details"));
+            Kind { target: dialog(), share: plugin.filter(|_| started), opens: true, ..k }
+        }
+        push_names::MODAL_CLOSED => close(modal()),
+        push_names::ROUTE_CLOSE => close(page()),
+        push_names::DIALOG_CLOSED => close(dialog()),
+        _ => k,
+    }
+}
+
+impl Outbox {
+    fn put(&self, json: String, k: Kind<'_>) -> Offer {
+        let mut q = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        if k.closes {
+            // What is queued for the target goes; with its open among it, shim-l3 never saw it: nothing to close.
+            let opened = q.iter().any(|i| i.opens && i.target == k.target);
+            q.retain(|i| i.target != k.target || i.closes);
+            if opened {
+                return Offer::Queued;
+            }
+        }
+        if let Some(i) = k.key.as_ref().and_then(|key| q.iter_mut().find(|i| i.key.as_ref() == Some(key))) {
+            i.json = json;
+            return Offer::Replaced;
+        }
+        if k.key.is_none() {
+            let counted: Vec<Option<&str>> = q.iter().filter(|i| i.key.is_none()).map(|i| i.share.as_deref()).collect();
+            let plugins = counted.iter().filter(|p| p.is_some()).count();
+            match k.share {
+                Some(p)
+                    if plugins >= PLUGINS_SHARE
+                        || counted.iter().filter(|o| **o == Some(p)).count() >= PLUGIN_SHARE =>
+                {
+                    return Offer::Refused
+                }
+                // A message about a plugin is dropped rather than end the connection (the rules above keep it from
+                // coming to this).
+                None if counted.len() >= QUEUE && k.plugin.is_some() => return Offer::Refused,
+                None if counted.len() >= QUEUE => return Offer::Gone,
+                _ => {}
+            }
+        }
+        let share = k.share.map(str::to_owned);
+        q.push_back(Item { json, key: k.key, target: k.target, share, opens: k.opens, closes: k.closes });
+        self.ready.notify_one();
+        Offer::Queued
+    }
+
+    /// Drop what is still queued for `target`, which closed.
+    fn forget(&self, target: &str) {
+        self.items.lock().unwrap_or_else(|p| p.into_inner()).retain(|i| i.target.as_deref() != Some(target));
+    }
+
+    async fn take(&self) -> String {
+        loop {
+            let next = self.items.lock().unwrap_or_else(|p| p.into_inner()).pop_front();
+            if let Some(i) = next {
+                return i.json;
+            }
+            self.ready.notified().await;
+        }
+    }
+}
 
 /// The largest bundle hostd evaluates.
 const MAX_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
@@ -139,6 +274,9 @@ pub trait LinkEvents: Send + Sync {
     async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
     /// The injection is gone (`counted`: towards the crash breaker, see the module documentation).
     async fn on_lost(&self, inj: InjectionInfo, counted: bool, reason: LostReason);
+    /// The answer `v` to the `surface.open` request `p` could not be sent (§7.1): shim-l3 never learns the instance, so
+    /// it is closed again.
+    async fn on_unanswered(&self, inj: InjectionInfo, p: Value, v: Value);
     /// Something in `health.cdp` or the link status changed.
     fn on_status(&self);
 }
@@ -169,11 +307,6 @@ pub enum LinkStatus {
     Failed(String),
 }
 
-struct Outgoing {
-    json: String,
-    done: Option<oneshot::Sender<bool>>,
-}
-
 struct Injection {
     n: u64,
     target_id: String,
@@ -187,7 +320,7 @@ struct Injection {
     injected_at: Instant,
     /// How long Steam's main process had run at the injection (`None`: not found).
     steam_age: Option<Duration>,
-    out: mpsc::Sender<Outgoing>,
+    out: Arc<Outbox>,
     tasks: Vec<JoinHandle<()>>,
     drops: HashMap<i64, VecDeque<Instant>>,
     paused: HashSet<i64>,
@@ -787,10 +920,11 @@ impl Inner {
             session.close().await;
             return Err(internal("shim.js did not evaluate to its handler object"));
         };
-        let (out_tx, out_rx) = mpsc::channel::<Outgoing>(QUEUE);
+        let out = Arc::new(Outbox::default());
         let sink = Arc::new(ShimSink { inner: Arc::downgrade(this), n });
         let conn = this.ctx.clients().register(Endpoint::Shim { injection: n }, None, sink);
-        let writer = tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out_rx, t));
+        let writer =
+            tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out.clone(), t));
         let reader = {
             let weak = Arc::downgrade(this);
             tokio::spawn(async move {
@@ -818,7 +952,7 @@ impl Inner {
                 conn,
                 injected_at: Instant::now(),
                 steam_age,
-                out: out_tx,
+                out,
                 tasks: vec![collector, writer, reader],
                 drops: HashMap::new(),
                 paused: HashSet::new(),
@@ -829,31 +963,22 @@ impl Inner {
         Ok(())
     }
 
-    async fn writer(
-        weak: Weak<Inner>,
-        session: CdpSession,
-        handler: String,
-        mut rx: mpsc::Receiver<Outgoing>,
-        t: Duration,
-    ) {
-        while let Some(m) = rx.recv().await {
+    async fn writer(weak: Weak<Inner>, session: CdpSession, handler: String, out: Arc<Outbox>, t: Duration) {
+        loop {
+            let json = out.take().await;
             let r = session
                 .call_with_timeout(
                     "Runtime.callFunctionOn",
                     json!({
                         "objectId": handler,
                         "functionDeclaration": RECEIVE_FUNCTION,
-                        "arguments": [{"value": m.json}],
+                        "arguments": [{"value": json}],
                         "returnByValue": true,
                         "awaitPromise": false,
                     }),
                     t,
                 )
                 .await;
-            let ok = matches!(&r, Ok(v) if v.get("exceptionDetails").is_none());
-            if let Some(done) = m.done {
-                let _ = done.send(ok);
-            }
             if let Err(e) = &r {
                 if dead_object(e) {
                     if let Some(inner) = weak.upgrade() {
@@ -959,7 +1084,7 @@ impl Inner {
             Next::Nothing => {}
             Next::Refuse(id, e) => {
                 if let Some(id) = id {
-                    this.send_json(n, response_json(id, &Err(e)), false);
+                    this.send_json(n, response_json(id, &Err(e)), "");
                 }
             }
             Next::Hello(info, id, r) => {
@@ -972,7 +1097,7 @@ impl Inner {
                         })
                         .unwrap_or(Value::Null)
                     });
-                    this.send_json(n, response_json(id, &v.map_err(|e| e.clone())), false);
+                    this.send_json(n, response_json(id, &v.map_err(|e| e.clone())), op_names::HELLO);
                 }
                 if let (true, Ok(h)) = (ok, r) {
                     this.set_status(LinkStatus::Ready);
@@ -985,10 +1110,9 @@ impl Inner {
                 let Some(ev) = this.events() else { return };
                 let weak = Arc::downgrade(this);
                 tokio::spawn(async move {
+                    let open = (op == op_names::SURFACE_OPEN).then(|| p.clone());
                     let r = ev.on_request(info, &op, p).await;
-                    if let (Some(id), Some(inner)) = (id, weak.upgrade()) {
-                        inner.send_json(info.n, response_json(id, &r), op == op_names::MEDIA_GET);
-                    }
+                    answer(weak.upgrade(), &*ev, info, id, &op, open, r).await;
                 });
             }
         }
@@ -1000,33 +1124,36 @@ impl Inner {
         }
     }
 
-    /// Queue a JSON message for injection `n` (`media`: a `media.get` response, 8 MiB limit).
-    fn send_json(&self, n: u64, json: String, media: bool) -> bool {
-        if json.len() > host_message_limit(None, media) {
+    /// Queue the response to an `op` request for injection `n`, within its limit.
+    fn send_json(&self, n: u64, json: String, op: &str) -> bool {
+        if json.len() > host_message_limit(op) {
             return false;
         }
-        let st = lock(&self.state);
-        match st.inj.as_ref().filter(|i| i.n == n) {
-            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
-            None => false,
-        }
+        let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n).map(|i| i.out.clone());
+        out.is_some_and(|o| o.put(json, Kind::default()) == Offer::Queued)
     }
 
-    fn push_to(&self, n: u64, push: &Push) -> bool {
-        if !push_names::ALL.contains(&push.ev.as_str()) {
-            return false;
+    /// Queue `push` for injection `n` (§7.1), a push a plugin starts within its share ([`Outbox`]).
+    fn push_to(&self, n: u64, push: &Push) -> Offer {
+        let Ok(json) = serde_json::to_string(push) else { return Offer::Gone };
+        if !push_names::ALL.contains(&push.ev.as_str()) || json.len() > host_message_limit(&push.ev) {
+            return Offer::Gone;
         }
-        let json = match serde_json::to_string(push) {
-            Ok(j) => j,
-            Err(_) => return false,
-        };
-        if json.len() > host_message_limit(Some(&push.ev), false) {
-            return false;
+        let kind = queued_as(push);
+        let host = kind.share.is_none();
+        let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).map(|i| i.out.clone());
+        let offer = out.map_or(Offer::Gone, |o| o.put(json, kind));
+        if offer == Offer::Refused && host {
+            tracing::warn!(injection = n, push = %push.ev, "shim-l3's queue is full: a push about a plugin was dropped");
         }
-        let st = lock(&self.state);
-        match st.inj.as_ref().filter(|i| i.n == n && i.hello.is_some()) {
-            Some(i) => i.out.try_send(Outgoing { json, done: None }).is_ok(),
-            None => false,
+        offer
+    }
+
+    /// [`ClientSink::forget`] for injection `n`.
+    fn forget(&self, n: u64, target: &str) {
+        let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n).map(|i| i.out.clone());
+        if let Some(o) = out {
+            o.forget(target);
         }
     }
 
@@ -1115,7 +1242,17 @@ impl std::fmt::Debug for ShimSink {
 
 impl ClientSink for ShimSink {
     fn send(&self, push: &Push) -> bool {
-        self.inner.upgrade().is_some_and(|i| i.push_to(self.n, push))
+        self.offer(push) != Offer::Gone
+    }
+
+    fn offer(&self, push: &Push) -> Offer {
+        self.inner.upgrade().map_or(Offer::Gone, |i| i.push_to(self.n, push))
+    }
+
+    fn forget(&self, plugin: &crate::types::PluginId, surface: crate::types::Surface, id: &str, inst: Option<u64>) {
+        if let Some(i) = self.inner.upgrade() {
+            i.forget(self.n, &json!([plugin, surface, id, inst]).to_string());
+        }
     }
 }
 
@@ -1146,8 +1283,8 @@ impl ShimLink for CdpLink {
                     return Err(internal(e.to_string()));
                 }
             };
-            let sent = json.len() <= host_message_limit(None, false)
-                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.try_send(Outgoing { json, done: None }).is_ok());
+            let sent = json.len() <= host_message_limit(push_names::SHIM_CALL)
+                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.put(json, Kind::default()) == Offer::Queued);
             if !sent {
                 st.pending.remove(&id);
                 return Err(rpc_err(ErrorCode::Ebusy, "the shim link is busy"));
@@ -1166,7 +1303,7 @@ impl ShimLink for CdpLink {
 
     fn push(&self, push: &Push) -> bool {
         let n = lock(&self.inner.state).inj.as_ref().map(|i| i.n);
-        n.is_some_and(|n| self.inner.push_to(n, push))
+        n.is_some_and(|n| matches!(self.inner.push_to(n, push), Offer::Queued | Offer::Replaced))
     }
 
     fn cdp_health(&self) -> CdpHealth {
@@ -1177,6 +1314,23 @@ impl ShimLink for CdpLink {
             other_clients: st.other_clients.clone(),
             dropped: st.dropped,
         }
+    }
+}
+
+/// Answer request `id` (`op`) of injection `info` with `r`; an open (`open`: its params) whose answer can't be sent is
+/// closed again ([`LinkEvents::on_unanswered`]), so no instance stays open that shim-l3 does not know.
+async fn answer(
+    inner: Option<Arc<Inner>>,
+    ev: &dyn LinkEvents,
+    info: InjectionInfo,
+    id: Option<u64>,
+    op: &str,
+    open: Option<Value>,
+    r: RpcResult<Value>,
+) {
+    let sent = id.zip(inner).is_some_and(|(id, inner)| inner.send_json(info.n, response_json(id, &r), op));
+    if let (false, Some(p), Ok(v)) = (sent, open, r) {
+        ev.on_unanswered(info, p, v).await;
     }
 }
 
@@ -1255,6 +1409,178 @@ mod tests {
         ] {
             assert_eq!(p(bad.clone()), None, "{bad}");
         }
+    }
+
+    /// Records what the link tells it.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<(Value, Value)>>);
+
+    #[async_trait]
+    impl LinkEvents for Told {
+        async fn on_request(&self, _: InjectionInfo, _: &str, _: Value) -> RpcResult<Value> {
+            Ok(Value::Null)
+        }
+        async fn on_hello(&self, _: InjectionInfo, _: HelloParams) {}
+        async fn on_lost(&self, _: InjectionInfo, _: bool, _: LostReason) {}
+        fn on_status(&self) {}
+        async fn on_unanswered(&self, _: InjectionInfo, p: Value, v: Value) {
+            self.0.lock().unwrap().push((p, v));
+        }
+    }
+
+    /// §7.1: a plugin's tree for one target, and its stylesheets, take the place of the ones still queued; its other
+    /// pushes take at most its share, and all plugins' at most theirs, beyond which they are refused and the connection
+    /// stays; the host's messages take the rest of the queue, beyond which one about a plugin is dropped and another
+    /// ends the connection. Order is kept.
+    #[tokio::test]
+    async fn the_outbox_gives_each_plugin_a_share() {
+        let o = Outbox::default();
+        let put = |json: &str, key: Option<&str>, share: Option<&str>| {
+            let target = key.map(|k| format!("target of {k}"));
+            o.put(json.into(), Kind { key: key.map(str::to_owned), target, share, ..Kind::default() })
+        };
+        assert_eq!(put("t1", Some("tree a 1"), None), Offer::Queued);
+        for i in 0..PLUGIN_SHARE {
+            assert_eq!(put(&format!("a{i}"), None, Some("a")), Offer::Queued);
+        }
+        assert_eq!(put("over", None, Some("a")), Offer::Refused, "over its share");
+        assert_eq!(put("t2", Some("tree a 1"), None), Offer::Replaced, "its newest tree takes the old one's place");
+        assert_eq!(put("s1", Some("styles a"), None), Offer::Queued);
+        assert_eq!(put("s2", Some("styles a"), None), Offer::Replaced);
+        for p in 1..PLUGINS_SHARE / PLUGIN_SHARE {
+            for i in 0..PLUGIN_SHARE {
+                assert_eq!(put(&format!("p{p}/{i}"), None, Some(&format!("p{p}"))), Offer::Queued);
+            }
+        }
+        assert_eq!(put("late", None, Some("late")), Offer::Refused, "all plugins' share is used");
+        for i in 0..QUEUE - PLUGINS_SHARE {
+            assert_eq!(put(&format!("h{i}"), None, None), Offer::Queued);
+        }
+        let about = Kind { plugin: Some("a"), ..Kind::default() };
+        assert_eq!(
+            o.put("about a".into(), about),
+            Offer::Refused,
+            "a host message about a plugin is dropped when full"
+        );
+        assert_eq!(put("full", None, None), Offer::Gone, "another ends the connection");
+        assert_eq!((o.take().await, o.take().await), ("t2".to_owned(), "a0".to_owned()));
+        assert_eq!(put("again", None, Some("a")), Offer::Queued, "taking makes room");
+        let rest: Vec<String> = std::iter::from_fn(|| o.items.lock().unwrap().pop_front().map(|i| i.json)).collect();
+        assert_eq!(rest[PLUGIN_SHARE - 1], "s2");
+        assert_eq!(rest.last().map(String::as_str), Some("again"));
+        assert_eq!(rest.len(), PLUGIN_SHARE - 1 + 1 + (PLUGINS_SHARE - PLUGIN_SHARE) + (QUEUE - PLUGINS_SHARE) + 1);
+    }
+
+    /// §7.1: the pushes a plugin starts take its share (`ref`, `modal.open`, `route.open`, its `ui.confirm` and
+    /// `ui.details` sheets); closes and the host's own sheets are the host's. What is queued for a target that closes
+    /// goes: its tree and refs (`forget`, for an instance shim-l3 closed), or what a close names.
+    #[test]
+    fn what_a_plugin_starts_takes_its_share_and_a_close_drops_its_target() {
+        use crate::types::Surface;
+        let push = |ev: &str, p: Value| Push { ev: ev.into(), p };
+        let a = "io.example.a";
+        let at = json!({"plugin": a, "surface": "route", "id": "page", "inst": 3});
+        let with = |extra: Value| {
+            let mut p = at.clone();
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let modal = json!({"plugin": a, "pluginName": "A", "modalId": "m:1", "surface": "route", "id": "page", "inst": 3, "tree": {}});
+        for (ev, p) in [
+            ("ref", with(json!({"key": "k", "op": "pause"}))),
+            ("modal.open", modal.clone()),
+            ("route.open", json!({"plugin": a, "id": "page"})),
+            ("dialog.open", json!({"dialogId": "d", "plugin": a, "pluginName": "A", "kind": "confirm", "title": "t"})),
+            ("dialog.open", json!({"dialogId": "d", "plugin": a, "pluginName": "A", "kind": "details", "title": "t"})),
+        ] {
+            assert_eq!(queued_as(&push(ev, p.clone())).share, Some(a), "{ev} {p}");
+        }
+        for (ev, p) in [
+            ("modal.closed", json!({"plugin": a, "modalId": "m:1"})),
+            ("route.close", json!({"plugin": a, "id": "page"})),
+            ("dialog.open", json!({"dialogId": "d", "plugin": a, "pluginName": "A", "kind": "openUrl", "title": "t"})),
+            ("dialog.closed", json!({"dialogId": "d"})),
+            ("surface.tree", with(json!({"tree": {}}))),
+            ("styles", json!({"plugin": a, "sheets": []})),
+        ] {
+            assert_eq!(queued_as(&push(ev, p.clone())).share, None, "{ev} {p}");
+        }
+        // The targets an instance's close names (`ShimSink::forget`) are those the pushes carry.
+        let target = |surface: Surface, id: &str, inst: Option<u64>| {
+            Some(json!([crate::types::PluginId::new(a).unwrap(), surface, id, inst]).to_string())
+        };
+        let page = target(Surface::Route, "page", Some(3));
+        assert_eq!(queued_as(&push("surface.tree", with(json!({"tree": {}})))).target, page);
+        assert_eq!(queued_as(&push("ref", with(json!({"key": "k", "op": "pause"})))).target, page);
+        let m1 = target(Surface::Modal, "m:1", None);
+        assert_eq!(queued_as(&push("modal.open", modal)).target, m1);
+        let tree = json!({"plugin": a, "surface": "modal", "id": "m:1", "tree": {}});
+        assert_eq!(queued_as(&push("surface.tree", tree)).target, m1);
+        assert_eq!(queued_as(&push("modal.closed", json!({"plugin": a, "modalId": "m:1"}))).target, m1);
+        let o = Outbox::default();
+        let put = |json: &str, ev: &str, p: Value| o.put(json.into(), queued_as(&push(ev, p)));
+        put("tree", "surface.tree", with(json!({"tree": {}})));
+        put("ref", "ref", with(json!({"key": "k", "op": "pause"})));
+        put("modal tree", "surface.tree", json!({"plugin": a, "surface": "modal", "id": "m:1", "tree": {}}));
+        put("other", "l3.mounts", json!({"points": []}));
+        o.forget(page.as_deref().unwrap());
+        assert_eq!(put("close", "modal.closed", json!({"plugin": a, "modalId": "m:1"})), Offer::Queued);
+        let rest: Vec<String> = o.items.lock().unwrap().iter().map(|i| i.json.clone()).collect();
+        assert_eq!(rest, ["other", "close"]);
+    }
+
+    /// §7.1: a close whose open is still queued cancels both, so nothing is sent for a modal, page or dialog shim-l3
+    /// never saw; a close of a target already closing takes the place of the queued one; closes take no place in the
+    /// queue, so however many a plugin causes, they are bounded by the targets shim-l3 has.
+    #[test]
+    fn closes_are_one_per_target_shim_l3_has() {
+        let push = |ev: &str, p: Value| Push { ev: ev.into(), p };
+        let a = "io.example.a";
+        let o = Outbox::default();
+        let put = |json: &str, ev: &str, p: Value| o.put(json.into(), queued_as(&push(ev, p)));
+        let modal = |n: u32| json!({"plugin": a, "pluginName": "A", "modalId": format!("m:{n}"), "surface": "route", "id": "page", "inst": 3, "tree": {}});
+        let closed = |n: u32| json!({"plugin": a, "modalId": format!("m:{n}")});
+        let dialog = json!({"dialogId": "d1", "plugin": a, "pluginName": "A", "kind": "confirm", "title": "t"});
+        for n in 1..=100 {
+            put("open", "modal.open", modal(n));
+            put("tree", "surface.tree", json!({"plugin": a, "surface": "modal", "id": format!("m:{n}"), "tree": {}}));
+            assert_eq!(put("closed", "modal.closed", closed(n)), Offer::Queued);
+        }
+        put("dialog", "dialog.open", dialog);
+        put("dialog closed", "dialog.closed", json!({"dialogId": "d1"}));
+        put("page", "route.open", json!({"plugin": a, "id": "page"}));
+        put("page closed", "route.close", json!({"plugin": a, "id": "page"}));
+        assert!(o.items.lock().unwrap().is_empty(), "shim-l3 never saw them: nothing to open or close");
+        // Targets shim-l3 has: each close queued once, whatever the plugin repeats.
+        for _ in 0..1000 {
+            assert_ne!(put("page closed", "route.close", json!({"plugin": a, "id": "seen"})), Offer::Gone);
+            assert_ne!(put("closed", "modal.closed", closed(0)), Offer::Gone);
+        }
+        let rest: Vec<String> = o.items.lock().unwrap().iter().map(|i| i.json.clone()).collect();
+        assert_eq!(rest, ["page closed", "closed"]);
+    }
+
+    /// An open whose answer can't be sent (the injection is gone, the queue is full, the answer is over 4 MiB) is
+    /// closed again; an error, or another op, is not.
+    #[tokio::test]
+    async fn an_open_that_cannot_be_answered_is_closed() {
+        let told = Told::default();
+        let info = InjectionInfo { n: 1, conn: ConnId(7) };
+        let p = json!({"plugin": "io.example.p", "surface": "route", "id": "page", "ctx": {}});
+        answer(None, &told, info, Some(3), op_names::SURFACE_OPEN, Some(p.clone()), Ok(json!({"inst": 4, "tree": {}})))
+            .await;
+        answer(
+            None,
+            &told,
+            info,
+            Some(4),
+            op_names::SURFACE_OPEN,
+            Some(p.clone()),
+            Err(rpc_err(ErrorCode::Ebusy, "x")),
+        )
+        .await;
+        answer(None, &told, info, Some(5), op_names::UI_EVENT, None, Ok(json!({}))).await;
+        assert_eq!(*told.0.lock().unwrap(), [(p, json!({"inst": 4, "tree": {}}))]);
     }
 
     #[test]

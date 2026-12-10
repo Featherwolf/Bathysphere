@@ -54,6 +54,20 @@ fn compare_fixtures(kind: &str, schema_file: &str, rust_ok: impl Fn(&Value, &str
     }
 }
 
+/// Element trees (§6.8) travel where §6 trees do: the tree schema and the runtime's `tree` line take their root,
+/// whose checks are bathys-proto's (`ui::elements`).
+#[test]
+fn element_trees_pass_the_tree_schemas() {
+    let reg = registry();
+    let tree = json!({"type": "elements", "children": [{"key": "p", "tag": "p", "children": [{"key": "t", "text": "hi"}]}]});
+    let v = validator(&reg, "ui-tree.schema.json");
+    assert!(v.is_valid(&tree), "{}", schema_errors(&v, &tree));
+    assert!(!v.is_valid(&json!({"type": "elements"})) && !v.is_valid(&json!({"type": "elements", "children": [], "x": 1})));
+    let line = json!({"t": "tree", "surface": "quickAccessTab", "id": "tab", "inst": 3, "tree": tree});
+    let v = validator(&reg, "runtime-protocol.schema.json");
+    assert!(v.is_valid(&line), "{}", schema_errors(&v, &line));
+}
+
 #[test]
 fn manifest_fixtures_same_verdict() {
     compare_fixtures("manifests", "manifest.schema.json", |_, text| Manifest::parse(text).is_ok());
@@ -238,6 +252,8 @@ fn hostd_api_same_verdict() {
         json!({"id": 12, "op": "actions.forget", "p": {"plugin": plugin, "action": "ntp-on"}}),
         json!({"id": 13, "op": "dialog.answer", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "value": {"password": "pw", "everyone": false}}}),
         json!({"id": 14, "op": "surface.open", "p": {"plugin": plugin, "surface": "route", "id": "big", "ctx": {}}}),
+        // Phase D, §6.8 rule 6: an element tree's event names the tree it was drawn from.
+        json!({"id": 15, "op": "ui.event", "p": {"plugin": plugin, "surface": "route", "id": "big", "inst": 1, "handler": "h:1", "value": {"type": "click"}, "rev": 7}}),
     ];
     for r in good {
         let op = r["op"].as_str().unwrap();
@@ -253,6 +269,8 @@ fn hostd_api_same_verdict() {
         json!({"id": 1, "op": "copy.done", "p": {"plugin": plugin, "text": "x"}}),
         json!({"id": 1, "op": "actions.forget", "p": {"action": "ntp-on"}}),
         json!({"id": 1, "op": "dialog.answer", "p": {"dialogId": "0123456789abcdef0123456789abcdef", "value": {"password": "pw"}}}),
+        json!({"id": 1, "op": "ui.event", "p": {"plugin": plugin, "surface": "route", "id": "big", "inst": 1, "handler": "h:1", "rev": -1}}),
+        json!({"id": 1, "op": "ui.event", "p": {"plugin": plugin, "surface": "route", "id": "big", "inst": 1, "handler": "h:1", "rev": "7"}}),
     ];
     for r in bad {
         let op = r["op"].as_str().unwrap();
@@ -272,6 +290,10 @@ fn hostd_api_same_verdict() {
                                           "title": "Set the clock", "prompt": [{"id": "approval.password", "values": {}}]}}),
         json!({"ev": "surface.tree", "p": {"plugin": plugin, "surface": "panel", "id": "main", "inst": 1,
                                            "tree": {"type": "panel", "children": [{"type": "progress", "value": null}]}}}),
+        json!({"ev": "surface.tree", "p": {"plugin": plugin, "surface": "route", "id": "big", "inst": 1,
+                                           "tree": {"type": "elements", "children": []}, "rev": 7}}),
+        json!({"ev": "modal.open", "p": {"plugin": plugin, "pluginName": "Notes", "modalId": "m:1", "surface": "route", "id": "big",
+                                         "inst": 1, "tree": {"type": "elements", "children": []}, "rev": 8}}),
     ];
     for p in pushes {
         assert!(api::check_push(&api::Push { ev: p["ev"].as_str().unwrap().into(), p: p["p"].clone() }).is_ok(), "Rust: {p}");

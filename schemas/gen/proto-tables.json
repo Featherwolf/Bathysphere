@@ -863,7 +863,8 @@
     "menu",
     "settings.changed",
     "backend.event",
-    "steam.callback"
+    "steam.callback",
+    "layout"
   ],
   "knobs": [
     {
@@ -1380,6 +1381,14 @@
     },
     {
       "name": "ui.navigate",
+      "permission": null
+    },
+    {
+      "name": "ui.styles",
+      "permission": null
+    },
+    {
+      "name": "ui.ref",
       "permission": null
     },
     {
@@ -2996,7 +3005,8 @@
       "dialog.answer",
       "media.get",
       "plugin.instructions",
-      "copy.done"
+      "copy.done",
+      "ui.layout"
     ],
     "pushes": [
       "shim.call",
@@ -3012,7 +3022,9 @@
       "modal.closed",
       "route.open",
       "route.close",
-      "sideMenus.close"
+      "sideMenus.close",
+      "styles",
+      "ref"
     ]
   },
   "store": {

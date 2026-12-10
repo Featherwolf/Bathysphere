@@ -810,6 +810,28 @@
       }
     },
     {
+      "m": "ui.styles",
+      "p": {
+        "sheets": [
+          ".card { color: red; }"
+        ]
+      }
+    },
+    {
+      "m": "ui.ref",
+      "p": {
+        "surface": "panel",
+        "id": "phase-a",
+        "inst": 9,
+        "key": "strip",
+        "op": "scrollTo",
+        "args": {
+          "left": 120.5,
+          "behavior": "smooth"
+        }
+      }
+    },
+    {
       "m": "backend.call",
       "p": {
         "method": "get_notes",

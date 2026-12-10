@@ -11,7 +11,7 @@
 //! Locking: one `std::sync::Mutex` over all slots, never held across an `.await` and never while
 //! calling another service; pushes are collected under the lock and sent after it.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -95,6 +95,14 @@ pub struct Slot {
     pub route_params: HashMap<String, BTreeMap<String, String>>,
     /// Manifest events waiting for the sandbox to start.
     pub queued_events: VecDeque<HostEvent>,
+    /// Its element-tree and CSS checks, one at a time within their budget (§6.8, §6.9).
+    pub checks: Arc<tokio::sync::Mutex<super::elements::Budget>>,
+    /// Its checked `ui.styles` set, for this sandbox run (§6.9).
+    pub styles: Vec<Arc<super::elements::StyleSheet>>,
+    /// The kinds of drop logged in this sandbox run (§6.8 rule 3).
+    pub drops_logged: HashSet<&'static str>,
+    /// The newest sandbox run that ended (its [`RunId`]; 0: none): `ui.styles` of a run up to it is refused.
+    pub ended_run: u64,
 }
 
 impl Slot {
@@ -571,6 +579,7 @@ impl Core {
         }
         self.ctx.svc().broker.run_ended(&plugin, run.id);
         self.ctx.svc().steam.run_ended(&plugin, run.id);
+        self.styles_ended(&plugin, run.id);
         if end.expected {
             self.ctx.emit(Event::PluginStateChanged { plugin });
         } else {

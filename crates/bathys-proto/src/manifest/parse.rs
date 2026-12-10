@@ -499,12 +499,13 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "actions",
     "steamWrites",
     "upstream",
+    "look",
     "settings",
     "tier",
 ];
 
 /// The Phase D top-level fields (§3.2); with `contributes.routes` they need `api` `^1.2`.
-const PHASE_D_FIELDS: &[&str] = &["backend", "programs", "actions", "steamWrites", "upstream"];
+const PHASE_D_FIELDS: &[&str] = &["backend", "programs", "actions", "steamWrites", "upstream", "look"];
 
 /// An action type id (§12): `^[a-z0-9]+(\.[a-z0-9-]+)+$`.
 fn is_action_type(s: &str) -> bool {
@@ -1289,6 +1290,14 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         });
         Some(Upstream { repo: repo?, commit: commit? })
     });
+    let look = obj.get("look").and_then(|v| match v.as_str() {
+        Some("bathysphere") => Some(Look::Bathysphere),
+        Some("elements") => Some(Look::Elements),
+        _ => {
+            c.push(&root.key("look"), IssueKind::Enum, "`look` must be \"bathysphere\" or \"elements\"");
+            None
+        }
+    });
     // Phase D fields need `api` `^1.2`: a range that includes host API 1.1.0 would let a 1.1 host
     // offer the plugin, which it then refuses.
     if api.as_ref().is_some_and(|r| r.matches(&semver::Version::new(1, 1, 0))) {
@@ -1369,6 +1378,7 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
         actions,
         steam_writes,
         upstream,
+        look,
         settings,
         tier,
     })

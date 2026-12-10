@@ -131,6 +131,8 @@ pub const METHODS: &[MethodSpec] = &[
     m("ui.modal.close", None),
     m("ui.openUrl", Some(P::UiOpenUrl)),
     m("ui.navigate", None),
+    m("ui.styles", None),
+    m("ui.ref", None),
     m("backend.call", None),
     m("actions.run", None),
 ];
@@ -324,6 +326,8 @@ pub const RATE_LIMITS: &[RateLimit] = &[
     rate(&["toasts.show"], false, 1, 1000),
     rate(&["toasts.show"], false, 10, 60_000),
     RateLimit { methods: &["ui.refresh"], shared: false, max: 4, per_ms: 1000, per_instance: true },
+    rate(&["ui.styles"], false, 2, 1000),
+    RateLimit { methods: &["ui.ref"], shared: false, max: 20, per_ms: 1000, per_instance: true },
 ];
 
 /// In-flight limits of §5.3 (`ERATE`).

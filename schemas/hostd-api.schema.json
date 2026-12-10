@@ -868,8 +868,15 @@
                         "type": [
                           "boolean",
                           "number",
-                          "string"
+                          "string",
+                          "object",
+                          "array"
                         ]
+                      },
+                      "rev": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
                       }
                     },
                     "additionalProperties": false,
@@ -2108,6 +2115,11 @@
                     "not": {
                       "type": "null"
                     }
+                  },
+                  "rev": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   }
                 },
                 "additionalProperties": false,
@@ -2448,6 +2460,11 @@
                     "not": {
                       "type": "null"
                     }
+                  },
+                  "rev": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   }
                 },
                 "additionalProperties": false,
@@ -3042,8 +3059,15 @@
               "type": [
                 "boolean",
                 "number",
-                "string"
+                "string",
+                "object",
+                "array"
               ]
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "additionalProperties": false,

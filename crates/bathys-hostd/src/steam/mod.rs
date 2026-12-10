@@ -378,6 +378,17 @@ pub trait SteamService: Component {
         let _ = (plugin, id);
         false
     }
+
+    /// Is shim-l3's `elements` point healthy (§7.3), so that a plugin with the element look gets element trees?
+    fn elements_ok(&self) -> bool {
+        false
+    }
+
+    /// Push the plugin's checked `ui.styles` set to shim-l3 as `styles` (§6.9), when the plugin is in the latest
+    /// `l3.mounts`.
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        let _ = (plugin, sheets);
+    }
 }
 
 /// Build M3's Steam service.
