@@ -380,7 +380,7 @@ export class Shim {
     const ev = msg.ev;
     const p = msg.p;
     if (!L2_PUSHES.includes(ev)) {
-      const limit = ev === "surface.tree" || ev === "modal.open" ? MAX_TREE_PUSH_BYTES : MAX_MESSAGE_BYTES;
+      const limit = ev === "surface.tree" || ev === "modal.open" || ev === "styles" ? MAX_TREE_PUSH_BYTES : MAX_MESSAGE_BYTES;
       if (this.port !== null && utf8Length(raw) <= limit) this.port.deliver(msg);
       return;
     }

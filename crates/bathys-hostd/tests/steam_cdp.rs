@@ -92,7 +92,9 @@ const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
     page[binding](JSON.stringify(m));
   };
   let nextId = 1;
-  const state = { binding, received: [], responses: {}, stopped: false, given: false };
+  // `drawn`: the revision of the tree drawn last for each element-tree instance or modal (`<plugin>/<inst or id>`).
+  const state = { binding, received: [], responses: {}, drawn: {}, opening: {}, stopped: false, given: false };
+  const drew = (plugin, at, rev) => { if (rev !== undefined) state.drawn[plugin + "/" + at] = rev; };
   let onMessage = null;
   const port = {
     send(op, p) { if (state.stopped) return false; send(op, p, ++nextId); return true; },
@@ -106,7 +108,13 @@ const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
       if (state.stopped) return;
       const m = JSON.parse(text);
       state.received.push(m);
-      if (m.ev === undefined) { state.responses[m.id] = m; return; }
+      if (m.ev === undefined) {
+        state.responses[m.id] = m;
+        if (m.ok && state.opening[m.id] !== undefined) drew(state.opening[m.id], m.v.inst, m.v.rev);
+        return;
+      }
+      if (m.ev === "surface.tree") drew(m.p.plugin, m.p.inst ?? m.p.id, m.p.rev);
+      if (m.ev === "modal.open") drew(m.p.plugin, m.p.modalId, m.p.rev);
       if (!["shim.call", "shim.store", "shim.internal"].includes(m.ev) && onMessage) onMessage(m);
     },
     l3port() { if (state.stopped || state.given) return null; state.given = true; return port; },
@@ -115,7 +123,15 @@ const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
   });
   page.__double = {
     state,
-    request: (op, p) => { const id = ++nextId; send(op, p, id); return id; },
+    // A `ui.event` names the tree drawn last for its instance unless it names one (`rev`, or `rev: undefined` for none).
+    request: (op, p) => {
+      const id = ++nextId;
+      if (op === "surface.open") state.opening[id] = p.plugin;
+      const drawn = state.drawn[p.plugin + "/" + (p.inst ?? p.id)];
+      if (op === "ui.event" && !("rev" in p) && drawn !== undefined) p = { ...p, rev: drawn };
+      send(op, p, id);
+      return id;
+    },
     event: (name, payload) => { send("shim.event", { name, payload }); return true; },
   };
   send("hello", { steamBuild: String(page.CLSTAMP ?? ""), bundler: "webpack", contract: { ok: true, missing: [], arity: [] } }, nextId);
@@ -936,6 +952,26 @@ b.onInvoke(async (m, p) => {
   return {};
 });"##;
 
+const FOCUS: &str = "io.example.steam.focus";
+
+/// Probe E2 of round 2: a Focusable holds h:5 as its `onGamepadFocus`, no press; on a `layout` two trees come 30 ms apart
+/// where h:5 is its `onClick`, a press. On h:5 it asks for fullscreen.
+const FOCUS_JS: &str = r##"const b = globalThis.__bathys;
+let mode = 0, refs = [];
+const tab = () => ({ type: "elements", children: [
+  { key: "f", tag: "Focusable", ref: true, props: mode === 0 ? { onGamepadFocus: "h:5" } : { onClick: "h:5" } },
+  { key: "t", tag: "p", children: [{ key: "x", text: "mode " + mode + " refs " + refs.join(",") }] }] });
+b.onInvoke(async (m, p) => {
+  if (m === "render") return p.format === "elements" ? tab() : { type: "panel", children: [] };
+  if (m === "layout") for (mode = 1; mode <= 2; mode++) { b.pushTree(p.surface, p.id, tab(), p.inst); await new Promise((r) => setTimeout(r, 30)); }
+  if (m === "ui.event" && p.handler === "h:5") {
+    try { await b.call("ui.ref", { surface: p.surface, id: p.id, inst: p.inst, key: "f", op: "requestFullscreen" }); refs.push("requestFullscreen"); }
+    catch (e) { refs.push(e.code); }
+    b.pushTree(p.surface, p.id, tab(), p.inst);
+  }
+  return {};
+});"##;
+
 const BIG: &str = "io.example.steam.big";
 
 /// A game-page section whose element tree is over 1 MiB delivered (each id an `aria-*` attribute names takes the
@@ -964,8 +1000,12 @@ async fn only_a_press_is_a_user_activation_and_a_large_tree_is_answered_body() {
         BIG,
         json!({"api": "^1.2", "look": "elements", "contributes": {"gamePageSections": [{"id": "s", "title": "S"}]}}),
     );
-    let (h, _doubles, _packs, page) =
-        element_host(&chrome, &[("press", press, PRESS_JS), ("big", big, BIG_JS)], true).await;
+    let focus = harness::manifest(
+        FOCUS,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
+    );
+    let plugins = [("press", press, PRESS_JS), ("focus", focus, FOCUS_JS), ("big", big, BIG_JS)];
+    let (h, _doubles, _packs, page) = element_host(&chrome, &plugins, true).await;
     let r = shim_request(
         &page,
         "surface.open",
@@ -974,26 +1014,55 @@ async fn only_a_press_is_a_user_activation_and_a_large_tree_is_answered_body() {
     .await;
     let inst = r["v"]["inst"].clone();
     assert_eq!(r["v"]["tree"]["type"], "elements", "{r}");
-    let event = |kind: &str| {
-        format!("{{plugin: '{PRESS}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, handler: 'h:5', value: {{type: '{kind}', currentTime: 1.5}}}}")
+    // Each event names the tree it was drawn from (`rev`; the double names the one it drew last unless told).
+    let event = |kind: &str, rev: &str| {
+        format!("{{plugin: '{PRESS}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, handler: 'h:5', value: {{type: '{kind}', currentTime: 1.5}}{rev}}}")
     };
     let tree_with = |text: &str| {
         format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('{text}')")
     };
-    assert_eq!(shim_request(&page, "ui.event", event("timeupdate")).await["ok"], true);
-    shim_got(&page, "a time update", 0, &tree_with("refs EPERM\"")).await;
-    // The plugin makes h:5 a press (here when a layout comes); a time update from the tree before is still none.
+    assert_eq!(shim_request(&page, "ui.event", event("timeupdate", "")).await["ok"], true);
+    let t1 = shim_got(&page, "a time update", 0, &tree_with("refs EPERM\"")).await;
+    assert!(t1["rev"].as_u64().is_some(), "an element tree's push names its revision: {t1}");
+    // The plugin makes h:5 a press (here when a layout comes). A time update from the tree before it, which holds h:5
+    // as an event, is still none, though hostd delivered the press since.
     let layout = format!("{{plugin: '{PRESS}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, view: {{w: 1280, h: 800}}, boxes: {{}}, layer: null}}");
     assert_eq!(shim_request(&page, "ui.layout", layout).await["ok"], true);
     shim_got(&page, "the press tree", 0, &tree_with("press true")).await;
-    assert_eq!(shim_request(&page, "ui.event", event("timeupdate")).await["ok"], true);
-    shim_got(&page, "the tree before holds an event", 0, &tree_with("refs EPERM,EPERM\"")).await;
-    // Both trees hold the press now: a time update is still none, a click is one.
-    assert_eq!(shim_request(&page, "ui.event", event("timeupdate")).await["ok"], true);
+    let from_t1 = format!(", rev: {}", t1["rev"]);
+    assert_eq!(shim_request(&page, "ui.event", event("timeupdate", &from_t1)).await["ok"], true);
+    shim_got(&page, "the tree it came from holds an event", 0, &tree_with("refs EPERM,EPERM\"")).await;
+    // From the press tree: a time update is still none (no press type), nor a click that names no tree; a click is one.
+    assert_eq!(shim_request(&page, "ui.event", event("timeupdate", "")).await["ok"], true);
     shim_got(&page, "no press type", 0, &tree_with("refs EPERM,EPERM,EPERM\"")).await;
-    assert_eq!(shim_request(&page, "ui.event", event("click")).await["ok"], true);
-    shim_got(&page, "a click", 0, &tree_with("refs EPERM,EPERM,EPERM,requestFullscreen\"")).await;
+    assert_eq!(shim_request(&page, "ui.event", event("click", ", rev: undefined")).await["ok"], true);
+    shim_got(&page, "no tree named", 0, &tree_with("refs EPERM,EPERM,EPERM,EPERM\"")).await;
+    assert_eq!(shim_request(&page, "ui.event", event("click", "")).await["ok"], true);
+    shim_got(&page, "a click", 0, &tree_with("refs EPERM,EPERM,EPERM,EPERM,requestFullscreen\"")).await;
     assert_eq!(shim_count(&page, "m.ev === 'ref'").await, 1);
+
+    // Probe E2: a component event with no `type` from the first tree, while two trees where h:5 is a press are on
+    // their way, is no press (hostd no longer holds the tree it names); the same from the newest tree is one.
+    let r = shim_request(
+        &page,
+        "surface.open",
+        format!("{{plugin: '{FOCUS}', surface: 'quickAccessTab', id: 'tab', ctx: {{}}}}"),
+    )
+    .await;
+    let (inst, t0) = (r["v"]["inst"].clone(), r["v"]["rev"].clone());
+    let layout = format!("{{plugin: '{FOCUS}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, view: {{w: 1280, h: 800}}, boxes: {{}}, layer: null}}");
+    assert_eq!(shim_request(&page, "ui.layout", layout).await["ok"], true);
+    let focus_with = |text: &str| {
+        format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('{text}')")
+    };
+    shim_got(&page, "two press trees", 0, &focus_with("mode 2 ")).await;
+    let event = |rev: &str| {
+        format!("{{plugin: '{FOCUS}', surface: 'quickAccessTab', id: 'tab', inst: {inst}, handler: 'h:5', value: {{}}{rev}}}")
+    };
+    assert_eq!(shim_request(&page, "ui.event", event(&format!(", rev: {t0}"))).await["ok"], true);
+    shim_got(&page, "from the first tree", 0, &focus_with("refs EPERM\"")).await;
+    assert_eq!(shim_request(&page, "ui.event", event("")).await["ok"], true);
+    shim_got(&page, "from the newest", 0, &focus_with("refs EPERM,requestFullscreen\"")).await;
 
     // A tree over 1 MiB delivered is answered (§7.1: a `surface.open` answer may be 4 MiB).
     let r = shim_request(
@@ -1011,7 +1080,8 @@ const LIVE: &str = "io.example.steam.live";
 
 /// An element look plugin whose renders, `layout`s and closes show: its Quick Access tab holds an `svg` whose `#x`
 /// uses `#y`, and buttons open a modal (`h:1`, a paragraph; `h:5`, an `svg` whose `#y` uses `#x`), refresh (`h:2`),
-/// crash it out of memory (`h:3`) and push the tab (`h:4`). Every render sets its stylesheets (at most 2 a second).
+/// crash it out of memory (`h:3`) and push the tab (`h:4`). Its route page's element tree takes 1.5 s to render. Every
+/// render sets its stylesheets (at most 2 a second).
 const LIVE_JS: &str = r##"const b = globalThis.__bathys;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let renders = 0, why = "-", app = "-", times = [], busy = false, overlap = false, last = "-";
@@ -1030,6 +1100,7 @@ b.onInvoke(async (m, p) => {
     renders++;
     app = p.ctx.appid === undefined ? "-" : String(p.ctx.appid);
     await b.call("ui.styles", { sheets: ["p { color: blue }"] }).catch(() => {});
+    if (p.surface === "route" && p.format === "elements") { await sleep(1500); return { type: "elements", children: [{ key: "p", tag: "p" }] }; }
     return p.format === "elements" ? tab() : { type: "panel", children: [{ type: "text", text: "§6 " + text() }] };
   }
   if (m === "layout") {
@@ -1064,7 +1135,8 @@ async fn the_element_look_follows_its_point_body() {
     let Some(chrome) = chromium(site).await else { return };
     let live = harness::manifest(
         LIVE,
-        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}),
+        json!({"api": "^1.2", "look": "elements", "contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}],
+            "routes": [{"id": "page", "title": "Page", "path": "/live"}]}}),
     );
     let (h, _doubles, _packs, page) = element_host(&chrome, &[("live", live, LIVE_JS)], false).await;
     let ctx = h.ctx().clone();
@@ -1190,10 +1262,22 @@ async fn the_element_look_follows_its_point_body() {
     assert!(t["tree"].to_string().contains("renders 1 ") || t["tree"].to_string().contains("renders 2 "), "{t}");
     shim_got(&page, "the stylesheets of the new run", n5, &format!("{styles} && m.p.sheets.length === 1")).await;
 
-    // The point stops being healthy: the element instance closes (Home's stays); shim-l3 opens it again as §6.
+    // A route page starts opening (its render takes 1.5 s), and the point stops being healthy: the element instance
+    // closes (Home's stays), and so does the page once it has opened; shim-l3 opens them again as §6.
+    let opening = step(
+        "open",
+        page.eval(&format!(
+            "window.__double.request('surface.open', {{plugin: '{LIVE}', surface: 'route', id: 'page', ctx: {{}}}})"
+        )),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     report_elements(&ctx, &page, false).await;
     let closed = logged(&h, &id, &format!("CLOSED quickAccessTab {inst}")).await;
     assert_eq!(closed, "");
+    let r = step("the page", page.until(&format!("window.__double.state.responses[{opening}]"), "the page")).await;
+    assert_eq!(r["e"]["code"], "EBUSY", "{r}");
+    logged(&h, &id, "CLOSED route ").await;
     let e = shim_request(&page, "ui.event", event(4)).await;
     assert_eq!(e["e"]["code"], "EPERM", "{e}");
     let r = shim_request(&page, "surface.open", open).await;
@@ -1205,6 +1289,95 @@ async fn the_element_look_follows_its_point_body() {
         inst: a["inst"].as_u64(),
     };
     assert!(ctx.svc().supervisor.is_open(&home_tab), "Home's instance stays");
+
+    // Its run ends while the point is not healthy, which pushes no stylesheets; once it is again, its set comes, empty.
+    let n6 = shim_count(&page, "true").await;
+    ctx.svc().supervisor.stop_plugin(&home_tab.plugin, bathys_hostd::types::DeactivateReason::Replaced).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = format!("window.__double.state.received.slice({n6}).filter(m => {styles}).length");
+    assert_eq!(step("none", page.eval(&after)).await, 0);
+    report_elements(&ctx, &page, true).await;
+    let set = shim_got(&page, "the empty set", n6, &styles).await;
+    assert_eq!(set["sheets"], json!([]), "{set}");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+const FLOOD: &str = "io.example.steam.flood";
+
+/// Probe J of round 2: on a press, the plugin asks every 20 ms to `pause` a node of each of its game-page sections
+/// (`ui.ref`, counting the `EBUSY` answers), and pushes each a tree every 250 ms.
+const FLOOD_JS: &str = r##"const b = globalThis.__bathys;
+const shown = {};
+let started = false, busy = 0, n = 0;
+const tree = () => ({ type: "elements", children: [{ key: "card", tag: "div", ref: true, props: { onClick: "h:1" },
+  children: [{ key: "t", text: "n " + n + " busy " + busy }] }] });
+b.onInvoke(async (m, p) => {
+  if (m === "render") {
+    shown[p.inst] = { surface: p.surface, id: p.id, inst: p.inst };
+    return p.format === "elements" ? tree() : { type: "panel", children: [] };
+  }
+  if (m === "ui.event" && !started) {
+    started = true;
+    const all = () => Object.values(shown);
+    setInterval(() => { for (const q of all()) b.call("ui.ref", { ...q, key: "card", op: "pause" }).catch((e) => { if (e.code === "EBUSY") busy++; }); }, 20);
+    setInterval(() => { n++; for (const q of all()) b.pushTree(q.surface, q.id, tree(), q.inst); }, 250);
+  }
+  return {};
+});"##;
+
+const CALM: &str = "io.example.steam.calm";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_plugin_cannot_end_the_shim_connection() {
+    tokio::time::timeout(TEST_TIME, one_plugin_cannot_end_the_shim_connection_body()).await.expect("the test finishes");
+}
+
+/// §7.1 (probe J of round 2): while Steam's UI is busy for 15 s, a plugin asks for refs as fast as its limits let it
+/// and pushes trees to four game-page sections. Its refs beyond its share of shim-l3's queue are refused (`EBUSY`), its
+/// trees take the place of the ones still queued, and the connection, which another plugin uses, stays.
+async fn one_plugin_cannot_end_the_shim_connection_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let flood = harness::manifest(
+        FLOOD,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"gamePageSections": [{"id": "s", "title": "S"}]}}),
+    );
+    let calm = harness::manifest(CALM, json!({"contributes": {"quickAccessTabs": [{"id": "tab", "title": "Tab"}]}}));
+    let calm_js =
+        r#"globalThis.__bathys.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [] } : {}));"#;
+    let (h, _doubles, _packs, page) =
+        element_host(&chrome, &[("flood", flood, FLOOD_JS), ("calm", calm, calm_js)], true).await;
+    let ctx = h.ctx().clone();
+    let shims = || ctx.clients().list().into_iter().filter(|c| c.is_shim()).map(|c| c.conn).collect::<Vec<_>>();
+    let before = shims();
+    assert_eq!(before.len(), 1);
+    let mut insts = Vec::new();
+    for appid in 10..14 {
+        let r = shim_request(
+            &page,
+            "surface.open",
+            format!("{{plugin: '{FLOOD}', surface: 'gamePageSection', id: 's', ctx: {{appid: {appid}}}}}"),
+        )
+        .await;
+        assert_eq!(r["v"]["tree"]["type"], "elements", "{r}");
+        insts.push(r["v"]["inst"].clone());
+    }
+    let press = format!("{{plugin: '{FLOOD}', surface: 'gamePageSection', id: 's', inst: {}, handler: 'h:1', value: {{type: 'click'}}}}", insts[0]);
+    assert_eq!(shim_request(&page, "ui.event", press).await["ok"], true);
+    step("stall", page.eval("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 15000) {} }, 0), true"))
+        .await;
+    tokio::time::sleep(Duration::from_secs(17)).await;
+    assert_eq!(shims(), before, "the connection stays");
+    let busy = "m.ev === 'surface.tree' && /busy [1-9]/.test(JSON.stringify(m.p.tree))";
+    let t = shim_got(&page, "refs refused over its share", 0, busy).await;
+    assert_eq!(t["plugin"], FLOOD);
+    let r = shim_request(
+        &page,
+        "surface.open",
+        format!("{{plugin: '{CALM}', surface: 'quickAccessTab', id: 'tab', ctx: {{}}}}"),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

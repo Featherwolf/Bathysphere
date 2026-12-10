@@ -723,18 +723,18 @@ impl Svc {
                 lock(&self.st).l3.pushed = None;
                 return;
             }
-            self.push_all_styles();
+            self.push_all_styles(false);
         }
     }
 
-    /// §6.9 rule 5: each mounted plugin's checked CSS, after each `l3.mounts` and when the `elements` point becomes
-    /// healthy.
-    fn push_all_styles(&self) {
+    /// §6.9 rule 5: each mounted plugin's checked CSS after each `l3.mounts` (a set that is not empty), and when the
+    /// `elements` point becomes healthy (`all`: every set, an empty one too, since none was pushed while it was not).
+    fn push_all_styles(&self, all: bool) {
         let mut plugins: Vec<PluginId> = lock(&self.st).l3.pushed.iter().flatten().map(|m| m.plugin.clone()).collect();
         plugins.dedup();
         for p in plugins {
             let sheets = self.ctx.svc().supervisor.styles(&p);
-            if !sheets.is_empty() {
+            if all || !sheets.is_empty() {
                 self.push_styles(&p, sheets);
             }
         }
@@ -1043,7 +1043,7 @@ impl Svc {
             }
         }
         if elements == Some(true) {
-            self.push_all_styles();
+            self.push_all_styles(true);
         }
         if changed {
             self.recompute_mounts();

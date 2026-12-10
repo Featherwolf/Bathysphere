@@ -1995,6 +1995,9 @@ pub struct SurfaceOpenResult {
     pub inst: u64,
     /// The first delivered tree (an error card if the plugin's was invalid).
     pub tree: Value,
+    /// (Phase D) For an element-tree instance or its modal: the tree's revision, which `ui.event` names (§6.8 rule 6).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_bound")]
+    pub rev: Option<u64>,
 }
 
 fn de_bound<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
@@ -2046,6 +2049,10 @@ pub struct UiEventParams {
     /// New value (`onChange`/`onSubmit`/`onToggle` bool/`onIndexChange` integer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+    /// (Phase D) For an element-tree instance or its modal: the revision of the delivered tree the handler was drawn
+    /// from; without it, or once hostd no longer holds that tree, the event is no user activation (§6.8 rule 6).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_bound")]
+    pub rev: Option<u64>,
 }
 
 impl Check for UiEventParams {
@@ -2413,6 +2420,9 @@ pub struct SurfaceTreePush {
     pub inst: Option<u64>,
     /// The delivered tree.
     pub tree: Value,
+    /// (Phase D) For an element-tree instance or its modal: the tree's revision, which `ui.event` names (§6.8 rule 6).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_bound")]
+    pub rev: Option<u64>,
 }
 
 /// `toast` push.
@@ -2547,6 +2557,9 @@ pub struct ModalOpenPush {
     pub inst: u64,
     /// The delivered tree.
     pub tree: Value,
+    /// (Phase D) For an element-tree instance or its modal: the tree's revision, which `ui.event` names (§6.8 rule 6).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_bound")]
+    pub rev: Option<u64>,
 }
 
 /// `modal.closed` push.

@@ -252,6 +252,7 @@ fn check(plugin: &PluginCtx, groups: &MediaGroups, tree: &Value, cx: &Context) -
     let info =
         |press: bool| HandlerInfo { node_type: None, prop: if press { "press" } else { "event" }, section_key: None };
     d.handlers = e.handlers.iter().map(|(h, press)| (h.0, info(*press))).collect();
+    d.keys = nodes(&e.tree).into_iter().filter_map(|n| n["key"].as_str().map(str::to_owned)).collect();
     d.tree = e.tree.clone();
     d.elements = Some((doc, Arc::new(e)));
     d
@@ -339,10 +340,11 @@ impl Core {
             Context { doc: sh.elements?, others, css, allowed, activated: pending.activated }
         };
         let (p, groups, raw) = (pctx.clone(), self.groups.clone(), raw.clone());
-        let d = match budget.run(move || check(&p, &groups, &raw, &cx)).await {
+        let mut d = match budget.run(move || check(&p, &groups, &raw, &cx)).await {
             Some(d) => d,
             None => error_delivered(pctx.name(), tree_error("the check failed")),
         };
+        d.rev = pending.seq;
         if let Some(e) = &d.error {
             self.host_log(plugin, LogLevel::Warn, &format!("invalid UI tree (error card shown): {e}"));
         }
@@ -460,8 +462,7 @@ impl Core {
             return Err(rpc_err(ErrorCode::Einval, "layouts are for element trees"));
         }
         if let Some(d) = sh.views.get(&conn).and_then(|v| v.newest.as_ref()) {
-            let keys: HashSet<&str> = nodes(&d.tree).into_iter().filter_map(|n| n["key"].as_str()).collect();
-            l.boxes.retain(|k, _| keys.contains(k.as_str()));
+            l.boxes.retain(|k, _| d.keys.contains(k));
         }
         let held = match &sh.layouts {
             Some((held, _)) => held.clone(),

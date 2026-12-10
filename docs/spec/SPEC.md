@@ -1155,7 +1155,8 @@ For `surface: "modal"` it is left out: the modal id names the instance.
 from it with element trees (§6.8) or §6 trees; without it, only §6 trees. The point is healthy once shim-l3 reported it
 ok in the current injection, and the instance keeps its format while it is open: when the point stops being healthy,
 hostd closes the plugin's element-tree instances as if shim-l3 had closed them (`surface.closed`, their modals too),
-and shim-l3, which reported it, opens them again for §6 trees. The invoke `layout {surface, id, inst,
+and shim-l3, which reported it, opens them again for §6 trees; one still opening then is closed once it has opened,
+and its `surface.open` fails with `EBUSY`. The invoke `layout {surface, id, inst,
 view, boxes, layer} -> {}` (Phase D, §6.8) brings shim-l3's report for such an instance, or its modal (`surface:
 "modal"`, no `inst`): `view` `{w, h}`, the CSS size of the window its mount is in; `boxes` `{<key>: [x, y, w, h,
 scrollLeft, scrollTop, scrollWidth, scrollHeight]}` in CSS px, `x` and `y` from the mount's top left, for the nodes with
@@ -1595,7 +1596,8 @@ Per method:
   too, which it does not consume, except one `focus` per move of Steam's focus that the user made, while that focus
   is inside the instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3
   checks both and drops it otherwise, so a plugin can hand focus on but not hold it. At most 20 per second per
-  instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection that shows the instance.
+  instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection that shows the instance; while that
+  connection holds as many of the plugin's pushes as §7.1 lets it, `EBUSY` (Steam is busy).
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
   (§3.2 rules, no IP literals); any other scheme → `EINVAL`. Every call needs a fresh user activation within
   2 s (else `EPERM`) and an open surface (else `EINVAL`). hostd then shows the `openUrl` sheet, a host dialog:
@@ -2434,10 +2436,10 @@ they leave out.
    `Click`, `ContextMenu` and
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
-   hostd takes a `ui.event` as one only when every tree delivered to that connection that holds its handler (its
-   newest and the one before, §6.2) holds it as a press, so a handler id a newer tree turns into a press does not
-   make an event of the tree before one, and when its `value`'s `type`, if it has one, is `click`, `contextmenu` or
-   `submit`.
+   hostd takes a `ui.event` as one only when the tree it was drawn from (its `rev`, §8.2) holds its handler as a
+   press, so a handler id a newer tree turns into a press does not make an event of an older tree one, and when its
+   `value`'s `type`, if it has one, is `click`, `contextmenu` or `submit`. An event that names no tree, or one hostd
+   no longer holds (it keeps the newest and the one before, §6.2), still goes to the plugin, as no user activation.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
    `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
@@ -2675,7 +2677,8 @@ pseudo-classes in 20).
 5. **Applying.** hostd pushes the checked set to shim-l3 with `styles {plugin, sheets}` (§7.1, up to 4 MiB; `sheets`
    each checked stylesheet's text, in the set's order) for a plugin of the latest `l3.mounts` while the `elements`
    point is healthy (§5.2), when it changes (an empty set too, as when the sandbox run ends), after each `l3.mounts`
-   and when the point becomes healthy (a set that is not empty). shim-l3 puts it,
+   (a set that is not empty) and when the point becomes healthy (every mounted plugin's set, an empty one too, since
+   none went while it was not). shim-l3 puts it,
    as the text of `style` elements of its own, into each
    document that holds one of the plugin's mounts (Steam's main window, the Quick Access menu's) while one is there,
    and a tree's checked `style` element where that element is. Each host-media `url()` gets its `blob:` URL
@@ -2733,8 +2736,15 @@ decided separately (§7.2).
   arguments: [{value: "<json>"}]}` carrying a response `{id, ok, v|e}` or a push `{ev, p}`; ≤ 1 MiB, except
   `surface.tree`, `modal.open` and (Phase D) `styles` pushes and `surface.open` responses ≤ 4 MiB (a delivered tree
   is ≤ 2 MiB, §6.3, and a stylesheet set's JSON at most 6 bytes for each of its 512 KiB, §6.9) and `media.get`
-  responses ≤ 8 MiB. A `surface.open` whose answer cannot be sent closes the instance it opened, as `surface.close`
-  would, and a push that cannot be sent ends the connection (each of its instances closes).
+  responses ≤ 8 MiB (control characters stay raw in a declaration's value, which JSON writes in 6 bytes each). A
+  `surface.open` whose answer cannot be sent closes the instance it opened, as `surface.close` would. Messages wait
+  in one queue per injection, in order, and one plugin can neither end the connection nor fill the queue: (Phase D) a
+  plugin's `surface.tree` takes the place of its tree for the same instance or modal still queued, and its `styles`
+  of its set still queued, so the newest arrives and the queue holds one of each; its other pushes (those that
+  carry `plugin`: `ref`, `modal.*`, `dialog.*`, `route.*`) take at most 32 places, all plugins' together at most
+  256, and one beyond that is refused (`ui.ref` fails with `EBUSY`; another is dropped) while the connection stays.
+  The host's own messages (responses, `shim.*` requests, which their in-flight limits bound, and the pushes no
+  plugin carries) take the rest of 512 places; one beyond that ends the connection (each of its instances closes).
 - When the execution context is destroyed or the target reloads, the `objectId` is dead: hostd re-injects with a
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
@@ -3112,8 +3122,8 @@ consent.answer {consentId, accept:bool, keepData?:bool} -> {}
 consent.pending {} -> [ConsentRequest]
 update.check {} -> [{id, from, to, needsConsent}] ; update.apply {id} -> {consent?}
 store.catalog {refresh?:bool} -> {plugins:[CatalogEntry], fetchedAt} ; store.search {q, category?} -> [CatalogEntry]
-surface.open {plugin, surface, id, ctx} -> {inst, tree} ; surface.close {plugin, surface, id, inst} -> {}
-ui.event {plugin, surface, id, inst, handler, value?} -> {}
+surface.open {plugin, surface, id, ctx} -> {inst, tree, rev?} ; surface.close {plugin, surface, id, inst} -> {}
+ui.event {plugin, surface, id, inst, handler, value?, rev?} -> {}
 ui.setting {plugin, surface, id, inst, key, value} -> {}
 link.open {plugin, surface, id, inst, href} -> {opened} ; copy.done {plugin} -> {}
 dialog.answer {dialogId, value} -> {}
@@ -3215,6 +3225,9 @@ Result shapes:
   `surface.close` and `ui.event` for a modal use `surface: "modal"`, `id: modalId` and no `inst`.
 - `ui.event`: `handler` must be in the newest or previous delivered tree of that instance (§6.2); `value` per node
   type (`onToggle` bool, `onIndexChange` integer), and in an element tree the cut-down event of §6.8 rule 6.
+  (Phase D) An element-tree instance's or modal's trees carry `rev` (in the `surface.open` result, `surface.tree` and
+  `modal.open`), a number hostd gives each tree it delivers, and shim-l3 sends with each `ui.event` the `rev` of the
+  tree it drew that handler from; which events are user activations follows §6.8 rule 6.
 - `ui.setting`: `key` must be in a `setting` node of the instance's delivered tree and `value` of that setting's
   type (else `EINVAL`); hostd then applies it like `plugin.settings.set` and delivers again the trees that show
   it (§6.2). From shim-l3, a `when` toggle → `EPERM`.
@@ -3244,7 +3257,7 @@ Result shapes:
   pushes go only to the target renderer connection (§5.3); `consent.request` and `doctor.progress` only to trusted
   clients.
 
-Pushes: `surface.tree {plugin, surface, id, inst, tree}`, `toast {plugin, pluginName, title, body?, durationMs?}`
+Pushes: `surface.tree {plugin, surface, id, inst, tree, rev?}`, `toast {plugin, pluginName, title, body?, durationMs?}`
 (drawn with the plugin's name and icon; `durationMs` the plugin's `toasts.show` value, else 4,000; hostd always
 sends it, and a push without it means 4,000),
 `plugins.changed {}`, `health.changed {}`, `consent.request {ConsentRequest}`,
@@ -3255,7 +3268,7 @@ confirm?, knob?, prompt?}` (`over` the modal id it covers; for `openUrl`: `url`,
 sent only to Home and overlay connections; `action` (Phase D) is a §12 root-action approval with its §4.1 lines as
 `prompt`, sent only to Home connections; a host dialog of no plugin, such as the Steam restart confirm,
 carries `plugin` `io.github.featherwolf.bathysphere` and `pluginName` `Bathysphere`, §3.2),
-`dialog.closed {dialogId}`, `modal.open {plugin, pluginName, modalId, surface, id, inst, tree}`,
+`dialog.closed {dialogId}`, `modal.open {plugin, pluginName, modalId, surface, id, inst, tree, rev?}`,
 `modal.closed {plugin, modalId}`,
 `doctor.progress {runId, id, status}`, `hardware.changed {knob}` (Phase H: that knob's entry in the hardware.state
 result changed), `consent.resolved {consentId, accepted:bool}` (sent when a pending consent request is answered
@@ -4209,7 +4222,10 @@ its handler holds a press, with a press's `type`; `surface.open` answers up to 4
 cannot be sent closes; `ui.styles` is for the element look and ends with its run, and its push waits for a healthy
 `elements` point, whose loss closes the element-tree instances; a video's sound is decided when its tree comes, by key
 and source; a failed check draws the error card; `layout` boxes only of the tree's nodes, keys of at most 64 bytes;
-`ui.ref` only on a node with `ref: true`.
+`ui.ref` only on a node with `ref: true`. Then (round 2): a press is looked up in the very tree shim-l3 drew it from
+(`rev`, §8.2); a plugin's pushes take a bounded share of shim-l3's queue, its trees and stylesheets coalesced, so it
+can neither end nor fill the connection; an instance still opening when the `elements` point fails is closed once
+open, and the point's recovery pushes every set, empty ones too; `layout` keys checked against each tree's key set.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

@@ -160,7 +160,8 @@ fn what_may_move_is_counted_in_both_documents() {
 }
 
 /// What hostd sends shim-l3 fits its message limits (§7.1): the largest delivered tree in a `surface.open` answer, and
-/// the plugin's largest stylesheet set in a `styles` push, whose JSON may write a byte in up to 6 (`\u0001`).
+/// the plugin's largest stylesheet set in a `styles` push. Checked CSS escapes control characters in strings, but keeps
+/// them raw in a declaration's value, where JSON writes each in 6 bytes (`\u0001`).
 #[test]
 fn the_largest_answers_and_pushes_fit_their_messages() {
     use bathys_proto::shim::{host_message_limit, op_names, push_names, StylesPush};
@@ -185,6 +186,59 @@ fn the_largest_answers_and_pushes_fit_their_messages() {
     let json = serde_json::to_string(&Push::new(push_names::STYLES, &push)).unwrap();
     assert!(json.len() > 1000 * 1024 && json.len() <= host_message_limit(push_names::STYLES), "{}", json.len());
     assert!(MAX_PLUGIN_CSS_BYTES * 6 + 64 * 16 + 1024 <= host_message_limit(push_names::STYLES));
+    let controls: String = (0u8..0x20).map(char::from).collect();
+    let nasty = [
+        format!(".a{{content:\"{controls}\\\"\\\\\"}}"),
+        format!(".b{controls}c{{color:red}}"),
+        format!("/*{controls}*/.c{{font-family:x{controls}y;--v:\"{controls}\"}}"),
+        format!(".d{{background:url(\"{controls}\")}} @media (min-width:1px){{.e{{content:'{controls}'}}}}"),
+    ];
+    let mut most = 0.0f64;
+    for css in nasty {
+        let (set, _) =
+            check_sheets(&plugin(), &MediaGroups::builtin(), std::slice::from_ref(&css), &[], (0, 0)).unwrap();
+        let text = &set[0].text;
+        let json = serde_json::to_string(text).unwrap().len() - 2;
+        assert!(json <= 6 * text.len(), "{css:?} → {text:?}");
+        most = most.max(json as f64 / text.len() as f64);
+    }
+    assert!(most > 2.0, "a control character in a value stays raw: {most}");
+}
+
+/// §5.2: a `layout` report's keys are checked against the keys its tree was delivered with, not by walking the tree
+/// under hostd's lock: 100 reports of 2,000 boxes take less than half of what 100 walks of a 10,000-node tree do.
+#[tokio::test]
+async fn a_layout_report_does_not_walk_the_tree() {
+    let s = setup();
+    s.open(1, SurfaceKind::Route);
+    let many: Vec<Value> = (0..4999)
+        .map(|i| json!({"key": format!("k{i}"), "tag": "p", "children": [{"key": format!("t{i}"), "text": "x"}]}))
+        .collect();
+    s.push(1, tree(Value::Array(many)));
+    s.delivered(1, 1).await;
+    let d = s.core.lock().slots[&s.pctx.id].instances[&1].shown.views[&s.conn].newest.clone().unwrap();
+    assert_eq!(d.keys.len(), 9998);
+    let report = || LayoutParams {
+        surface: Surface::Route,
+        id: "tab".into(),
+        inst: Some(1),
+        view: View { w: 1280.0, h: 800.0 },
+        boxes: (0..2000).map(|i| (format!("k{i}"), [0.0; 8])).collect(),
+        layer: None,
+    };
+    let reports: Vec<LayoutParams> = (0..100).map(|_| report()).collect();
+    let t0 = std::time::Instant::now();
+    for r in reports {
+        s.core.layout(s.conn, &s.pctx.id, r).unwrap();
+    }
+    let layouts = t0.elapsed();
+    let t0 = std::time::Instant::now();
+    for _ in 0..100 {
+        let keys: HashSet<&str> = nodes(&d.tree).into_iter().filter_map(|n| n["key"].as_str()).collect();
+        assert_eq!(keys.len(), 9998);
+    }
+    let walks = t0.elapsed();
+    assert!(layouts < walks / 2, "{layouts:?} for 100 reports, {walks:?} for 100 walks");
 }
 
 #[test]
