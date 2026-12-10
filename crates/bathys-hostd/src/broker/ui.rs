@@ -478,8 +478,8 @@ impl HostDialogs {
     }
 
     /// §5.3: the user dismissed a plugin's confirm or details sheet (anything but OK), or its connection or the plugin's
-    /// surfaces went; hostd's own (`steam.restart`'s) are never dismissed. Called under the table lock while the dialog
-    /// is still in it, so no `ui.confirm` comes in between.
+    /// last surface went (not a crash or stop); hostd's own (`steam.restart`'s) are never dismissed. Called under the
+    /// table lock while the dialog is still in it, so no `ui.confirm` comes in between.
     fn dismissed(&self, d: &OpenDialog) {
         if let (DialogKind::Confirm | DialogKind::Details, Some(sh)) = (d.kind, self.shared.upgrade()) {
             if !bathys_proto::api::is_host_plugin_id(d.plugin.as_str()) {
@@ -650,17 +650,20 @@ impl Dialogs for HostDialogs {
     }
 
     fn close_for_plugin(&self, plugin: &PluginId) {
-        let id = {
-            let t = self.lock();
-            let id = t.by_plugin.get(plugin).cloned();
-            if let Some(d) = id.as_ref().and_then(|i| t.by_id.get(i)) {
-                self.dismissed(d);
-            }
-            id
-        };
+        let id = self.lock().by_plugin.get(plugin).cloned();
         if let Some(id) = id {
             self.finish(&id, None, true);
         }
+    }
+
+    fn surfaces_closed(&self, plugin: &PluginId) {
+        {
+            let t = self.lock();
+            if let Some(d) = t.by_plugin.get(plugin).and_then(|i| t.by_id.get(i)) {
+                self.dismissed(d);
+            }
+        }
+        self.close_for_plugin(plugin);
     }
 }
 
@@ -1030,7 +1033,7 @@ mod tests {
         press();
         next().await;
         let (task, _) = ask(&home, "ui.details", &details).await;
-        env.ctx.svc().dialogs.close_for_plugin(&c.plugin.id);
+        env.ctx.svc().dialogs.surfaces_closed(&c.plugin.id);
         task.await.unwrap().unwrap();
         assert_eq!(home.next_push().await.0, "dialog.closed");
         next().await;
