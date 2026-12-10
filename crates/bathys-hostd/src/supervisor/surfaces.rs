@@ -776,9 +776,8 @@ impl Core {
         slot.modal.take().map(|m| self.modal_closed(plugin, &m)).into_iter().collect()
     }
 
-    /// The `modal.closed` push for `m`, which closed; what is still queued for it on its connection goes (§7.1).
+    /// The `modal.closed` push for `m`, which closed (shim-l3's queue drops what it still holds for the modal, §7.1).
     fn modal_closed(&self, plugin: &PluginId, m: &Modal) -> (ConnId, Push) {
-        self.ctx.clients().forget(m.conn, plugin, Surface::Modal, &m.id, None);
         let push = ModalClosedPush { plugin: plugin.clone(), modal_id: m.id.clone() };
         (m.conn, Push::new(push_names::MODAL_CLOSED, &push))
     }
@@ -1571,7 +1570,15 @@ impl Core {
             tree: d.tree_for(meta.class == Class::Shim).clone(),
             rev: elements.then_some(d.rev),
         };
-        self.ctx.clients().send(conn, &Push::new(push_names::MODAL_OPEN, &push));
+        // §7.1: over the plugin's share of shim-l3's queue (Steam busy), no modal opens.
+        if self.ctx.clients().offer(conn, &Push::new(push_names::MODAL_OPEN, &push)) == Offer::Refused {
+            let mut st = self.lock();
+            let slot = st.slot(&plugin);
+            if slot.modal.as_ref().is_some_and(|m| m.id == id) {
+                slot.modal = None;
+            }
+            return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
+        }
         Ok(id)
     }
 

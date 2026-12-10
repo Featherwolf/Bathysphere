@@ -725,5 +725,5 @@ async fn a_tree_shim_l3_never_got_keeps_no_place_and_a_close_drops_what_is_queue
     };
     s.core.close_surface(conn, &close).await.unwrap();
     let id = &s.pctx.id;
-    assert_eq!(*sink.forgot.lock().unwrap(), [format!("{id} modal m:1 None"), format!("{id} route tab Some(1)")]);
+    assert_eq!(*sink.forgot.lock().unwrap(), [format!("{id} route tab Some(1)")], "a modal's close does it itself");
 }

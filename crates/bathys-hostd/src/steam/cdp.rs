@@ -83,12 +83,14 @@ const PLUGIN_SHARE: usize = 32;
 const PLUGINS_SHARE: usize = 256;
 
 /// One injection's host → shim messages, in order (§7.1). A plugin's `surface.tree` takes the place of its tree for the
-/// same target still queued, and its `styles` of its set still queued, so the newest arrives and the queue holds one of
-/// each per open target; what is queued for a target that closes goes ([`Outbox::forget`]). The pushes a plugin starts
-/// (`ref`, `modal.open`, `route.open`, the `dialog.open` of its `ui.confirm` or `ui.details`) take at most
-/// [`PLUGIN_SHARE`] places for it, all plugins' at most [`PLUGINS_SHARE`], beyond which they are refused
-/// ([`Offer::Refused`]); the host's messages (responses, requests, its own pushes, closes among them) take the rest of
-/// [`QUEUE`], beyond which the connection ends ([`Offer::Gone`]).
+/// same target still queued, its `styles` of its set still queued, and a close of a queued close of the same modal,
+/// page or dialog, so the queue holds one of each per target; what is queued for a target that closes goes
+/// ([`Outbox::forget`], and a close), and a close whose open is still queued cancels both. So trees and closes are bounded by the targets
+/// shim-l3 has, and take no place. The pushes a plugin starts (`ref`, `modal.open`, `route.open`, the `dialog.open` of
+/// its `ui.confirm` or `ui.details`) take at most [`PLUGIN_SHARE`] places for it, all plugins' at most
+/// [`PLUGINS_SHARE`], beyond which they are refused ([`Offer::Refused`]); the host's messages (responses, requests,
+/// its own pushes) take the rest of [`QUEUE`], beyond which one about a plugin is dropped and another ends the
+/// connection ([`Offer::Gone`]).
 #[derive(Default)]
 struct Outbox {
     items: Mutex<VecDeque<Item>>,
@@ -97,55 +99,99 @@ struct Outbox {
 
 struct Item {
     json: String,
-    /// What a newer push of the same key takes the place of: a plugin's tree for one target, or its stylesheets.
     key: Option<String>,
-    /// The surface instance or modal it is for (`[plugin, surface, id, inst]`).
     target: Option<String>,
-    /// The plugin that started it, whose share it takes.
     share: Option<String>,
+    opens: bool,
+    closes: bool,
 }
 
-/// What a host → shim push is to the [`Outbox`]: its key, its target and the plugin whose share it takes.
-fn queued_as(push: &Push) -> (Option<String>, Option<String>, Option<&str>) {
+/// What a host → shim push is to the [`Outbox`].
+#[derive(Debug, Default, PartialEq)]
+struct Kind<'a> {
+    /// A newer push of the same key takes its place: a plugin's tree for one target, its stylesheets, a close.
+    key: Option<String>,
+    /// The surface instance, modal, page or dialog it is for.
+    target: Option<String>,
+    /// The plugin that started it, whose share it takes.
+    share: Option<&'a str>,
+    /// The plugin it is about.
+    plugin: Option<&'a str>,
+    /// It opens its target (a modal, page or dialog).
+    opens: bool,
+    /// It closes its target.
+    closes: bool,
+}
+
+fn queued_as(push: &Push) -> Kind<'_> {
     let p = &push.p;
     let plugin = p.get("plugin").and_then(Value::as_str);
-    let target = |surface: &Value, id: &Value, inst: &Value| Some(json!([plugin, surface, id, inst]).to_string());
+    let at = |surface: &Value, id: &Value, inst: &Value| Some(json!([plugin, surface, id, inst]).to_string());
+    let modal = || at(&json!("modal"), &p["modalId"], &Value::Null);
+    let page = || Some(json!([plugin, "page", p["id"]]).to_string());
+    let dialog = || Some(json!(["dialog", p["dialogId"]]).to_string());
+    let k = Kind { plugin, ..Kind::default() };
+    let close = |target: Option<String>| Kind {
+        key: target.as_ref().map(|t| format!("close {t}")),
+        target,
+        closes: true,
+        plugin,
+        ..Kind::default()
+    };
     match push.ev.as_str() {
         push_names::SURFACE_TREE => {
-            let t = target(&p["surface"], &p["id"], &p["inst"]);
-            (t.as_ref().map(|t| format!("tree {t}")), t, None)
+            let target = at(&p["surface"], &p["id"], &p["inst"]);
+            Kind { key: target.as_ref().map(|t| format!("tree {t}")), target, ..k }
         }
-        push_names::STYLES => (Some(json!(["styles", plugin]).to_string()), None, None),
-        push_names::REF => (None, target(&p["surface"], &p["id"], &p["inst"]), plugin),
-        push_names::MODAL_OPEN => (None, target(&json!("modal"), &p["modalId"], &Value::Null), plugin),
-        push_names::ROUTE_OPEN => (None, None, plugin),
-        push_names::DIALOG_OPEN if matches!(p["kind"].as_str(), Some("confirm" | "details")) => (None, None, plugin),
-        _ => (None, None, None),
+        push_names::STYLES => Kind { key: Some(json!(["styles", plugin]).to_string()), ..k },
+        push_names::REF => Kind { target: at(&p["surface"], &p["id"], &p["inst"]), share: plugin, ..k },
+        push_names::MODAL_OPEN => Kind { target: modal(), share: plugin, opens: true, ..k },
+        push_names::ROUTE_OPEN => Kind { target: page(), share: plugin, opens: true, ..k },
+        push_names::DIALOG_OPEN => {
+            let started = matches!(p["kind"].as_str(), Some("confirm" | "details"));
+            Kind { target: dialog(), share: plugin.filter(|_| started), opens: true, ..k }
+        }
+        push_names::MODAL_CLOSED => close(modal()),
+        push_names::ROUTE_CLOSE => close(page()),
+        push_names::DIALOG_CLOSED => close(dialog()),
+        _ => k,
     }
 }
 
 impl Outbox {
-    fn put(&self, json: String, key: Option<String>, target: Option<String>, share: Option<&str>) -> Offer {
+    fn put(&self, json: String, k: Kind<'_>) -> Offer {
         let mut q = self.items.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(i) = key.as_ref().and_then(|k| q.iter_mut().find(|i| i.key.as_ref() == Some(k))) {
+        if k.closes {
+            // What is queued for the target goes; with its open among it, shim-l3 never saw it: nothing to close.
+            let opened = q.iter().any(|i| i.opens && i.target == k.target);
+            q.retain(|i| i.target != k.target || i.closes);
+            if opened {
+                return Offer::Queued;
+            }
+        }
+        if let Some(i) = k.key.as_ref().and_then(|key| q.iter_mut().find(|i| i.key.as_ref() == Some(key))) {
             i.json = json;
             return Offer::Replaced;
         }
-        if key.is_none() {
+        if k.key.is_none() {
             let counted: Vec<Option<&str>> = q.iter().filter(|i| i.key.is_none()).map(|i| i.share.as_deref()).collect();
             let plugins = counted.iter().filter(|p| p.is_some()).count();
-            match share {
+            match k.share {
                 Some(p)
                     if plugins >= PLUGINS_SHARE
                         || counted.iter().filter(|o| **o == Some(p)).count() >= PLUGIN_SHARE =>
                 {
                     return Offer::Refused
                 }
+                // A message about a plugin is dropped rather than end the connection (the rules above keep it from
+                // coming to this).
+                None if counted.len() >= QUEUE && k.plugin.is_some() => return Offer::Refused,
                 None if counted.len() >= QUEUE => return Offer::Gone,
                 _ => {}
             }
         }
-        q.push_back(Item { json, key, target, share: share.map(str::to_owned) });
+        let share = k.share.map(str::to_owned);
+        q.push_back(Item { json, key: k.key, target: k.target, share, opens: k.opens, closes: k.closes });
         self.ready.notify_one();
         Offer::Queued
     }
@@ -1084,7 +1130,7 @@ impl Inner {
             return false;
         }
         let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n).map(|i| i.out.clone());
-        out.is_some_and(|o| o.put(json, None, None, None) == Offer::Queued)
+        out.is_some_and(|o| o.put(json, Kind::default()) == Offer::Queued)
     }
 
     /// Queue `push` for injection `n` (§7.1), a push a plugin starts within its share ([`Outbox`]).
@@ -1093,9 +1139,14 @@ impl Inner {
         if !push_names::ALL.contains(&push.ev.as_str()) || json.len() > host_message_limit(&push.ev) {
             return Offer::Gone;
         }
-        let (key, target, share) = queued_as(push);
+        let kind = queued_as(push);
+        let host = kind.share.is_none();
         let out = lock(&self.state).inj.as_ref().filter(|i| i.n == n && i.hello.is_some()).map(|i| i.out.clone());
-        out.map_or(Offer::Gone, |o| o.put(json, key, target, share))
+        let offer = out.map_or(Offer::Gone, |o| o.put(json, kind));
+        if offer == Offer::Refused && host {
+            tracing::warn!(injection = n, push = %push.ev, "shim-l3's queue is full: a push about a plugin was dropped");
+        }
+        offer
     }
 
     /// [`ClientSink::forget`] for injection `n`.
@@ -1233,7 +1284,7 @@ impl ShimLink for CdpLink {
                 }
             };
             let sent = json.len() <= host_message_limit(push_names::SHIM_CALL)
-                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.put(json, None, None, None) == Offer::Queued);
+                && st.inj.as_ref().is_some_and(|i| i.n == n && i.out.put(json, Kind::default()) == Offer::Queued);
             if !sent {
                 st.pending.remove(&id);
                 return Err(rpc_err(ErrorCode::Ebusy, "the shim link is busy"));
@@ -1379,12 +1430,14 @@ mod tests {
 
     /// §7.1: a plugin's tree for one target, and its stylesheets, take the place of the ones still queued; its other
     /// pushes take at most its share, and all plugins' at most theirs, beyond which they are refused and the connection
-    /// stays; the host's messages take the rest of the queue, beyond which the connection ends. Order is kept.
+    /// stays; the host's messages take the rest of the queue, beyond which one about a plugin is dropped and another
+    /// ends the connection. Order is kept.
     #[tokio::test]
     async fn the_outbox_gives_each_plugin_a_share() {
         let o = Outbox::default();
         let put = |json: &str, key: Option<&str>, share: Option<&str>| {
-            o.put(json.into(), key.map(str::to_owned), key.map(|k| format!("target of {k}")), share)
+            let target = key.map(|k| format!("target of {k}"));
+            o.put(json.into(), Kind { key: key.map(str::to_owned), target, share, ..Kind::default() })
         };
         assert_eq!(put("t1", Some("tree a 1"), None), Offer::Queued);
         for i in 0..PLUGIN_SHARE {
@@ -1403,7 +1456,13 @@ mod tests {
         for i in 0..QUEUE - PLUGINS_SHARE {
             assert_eq!(put(&format!("h{i}"), None, None), Offer::Queued);
         }
-        assert_eq!(put("full", None, None), Offer::Gone, "the host's messages end the connection when full");
+        let about = Kind { plugin: Some("a"), ..Kind::default() };
+        assert_eq!(
+            o.put("about a".into(), about),
+            Offer::Refused,
+            "a host message about a plugin is dropped when full"
+        );
+        assert_eq!(put("full", None, None), Offer::Gone, "another ends the connection");
         assert_eq!((o.take().await, o.take().await), ("t2".to_owned(), "a0".to_owned()));
         assert_eq!(put("again", None, Some("a")), Offer::Queued, "taking makes room");
         let rest: Vec<String> = std::iter::from_fn(|| o.items.lock().unwrap().pop_front().map(|i| i.json)).collect();
@@ -1414,7 +1473,7 @@ mod tests {
 
     /// §7.1: the pushes a plugin starts take its share (`ref`, `modal.open`, `route.open`, its `ui.confirm` and
     /// `ui.details` sheets); closes and the host's own sheets are the host's. What is queued for a target that closes
-    /// goes: its tree, its refs, its modal's open.
+    /// goes: its tree and refs (`forget`, for an instance shim-l3 closed), or what a close names.
     #[test]
     fn what_a_plugin_starts_takes_its_share_and_a_close_drops_its_target() {
         use crate::types::Surface;
@@ -1434,7 +1493,7 @@ mod tests {
             ("dialog.open", json!({"dialogId": "d", "plugin": a, "pluginName": "A", "kind": "confirm", "title": "t"})),
             ("dialog.open", json!({"dialogId": "d", "plugin": a, "pluginName": "A", "kind": "details", "title": "t"})),
         ] {
-            assert_eq!(queued_as(&push(ev, p.clone())).2, Some(a), "{ev} {p}");
+            assert_eq!(queued_as(&push(ev, p.clone())).share, Some(a), "{ev} {p}");
         }
         for (ev, p) in [
             ("modal.closed", json!({"plugin": a, "modalId": "m:1"})),
@@ -1444,27 +1503,61 @@ mod tests {
             ("surface.tree", with(json!({"tree": {}}))),
             ("styles", json!({"plugin": a, "sheets": []})),
         ] {
-            assert_eq!(queued_as(&push(ev, p.clone())).2, None, "{ev} {p}");
+            assert_eq!(queued_as(&push(ev, p.clone())).share, None, "{ev} {p}");
         }
-        // The targets a close names (`ShimSink::forget`) are those the pushes carry.
+        // The targets an instance's close names (`ShimSink::forget`) are those the pushes carry.
         let target = |surface: Surface, id: &str, inst: Option<u64>| {
             Some(json!([crate::types::PluginId::new(a).unwrap(), surface, id, inst]).to_string())
         };
         let page = target(Surface::Route, "page", Some(3));
-        assert_eq!(queued_as(&push("surface.tree", with(json!({"tree": {}})))).1, page);
-        assert_eq!(queued_as(&push("ref", with(json!({"key": "k", "op": "pause"})))).1, page);
+        assert_eq!(queued_as(&push("surface.tree", with(json!({"tree": {}})))).target, page);
+        assert_eq!(queued_as(&push("ref", with(json!({"key": "k", "op": "pause"})))).target, page);
         let m1 = target(Surface::Modal, "m:1", None);
-        assert_eq!(queued_as(&push("modal.open", modal)).1, m1);
+        assert_eq!(queued_as(&push("modal.open", modal)).target, m1);
         let tree = json!({"plugin": a, "surface": "modal", "id": "m:1", "tree": {}});
-        assert_eq!(queued_as(&push("surface.tree", tree)).1, m1);
+        assert_eq!(queued_as(&push("surface.tree", tree)).target, m1);
+        assert_eq!(queued_as(&push("modal.closed", json!({"plugin": a, "modalId": "m:1"}))).target, m1);
         let o = Outbox::default();
-        o.put("tree".into(), Some("k".into()), page.clone(), None);
-        o.put("ref".into(), None, page.clone(), Some(a));
-        o.put("modal".into(), None, m1, Some(a));
-        o.put("other".into(), None, None, None);
+        let put = |json: &str, ev: &str, p: Value| o.put(json.into(), queued_as(&push(ev, p)));
+        put("tree", "surface.tree", with(json!({"tree": {}})));
+        put("ref", "ref", with(json!({"key": "k", "op": "pause"})));
+        put("modal tree", "surface.tree", json!({"plugin": a, "surface": "modal", "id": "m:1", "tree": {}}));
+        put("other", "l3.mounts", json!({"points": []}));
         o.forget(page.as_deref().unwrap());
+        assert_eq!(put("close", "modal.closed", json!({"plugin": a, "modalId": "m:1"})), Offer::Queued);
         let rest: Vec<String> = o.items.lock().unwrap().iter().map(|i| i.json.clone()).collect();
-        assert_eq!(rest, ["modal", "other"]);
+        assert_eq!(rest, ["other", "close"]);
+    }
+
+    /// §7.1: a close whose open is still queued cancels both, so nothing is sent for a modal, page or dialog shim-l3
+    /// never saw; a close of a target already closing takes the place of the queued one; closes take no place in the
+    /// queue, so however many a plugin causes, they are bounded by the targets shim-l3 has.
+    #[test]
+    fn closes_are_one_per_target_shim_l3_has() {
+        let push = |ev: &str, p: Value| Push { ev: ev.into(), p };
+        let a = "io.example.a";
+        let o = Outbox::default();
+        let put = |json: &str, ev: &str, p: Value| o.put(json.into(), queued_as(&push(ev, p)));
+        let modal = |n: u32| json!({"plugin": a, "pluginName": "A", "modalId": format!("m:{n}"), "surface": "route", "id": "page", "inst": 3, "tree": {}});
+        let closed = |n: u32| json!({"plugin": a, "modalId": format!("m:{n}")});
+        let dialog = json!({"dialogId": "d1", "plugin": a, "pluginName": "A", "kind": "confirm", "title": "t"});
+        for n in 1..=100 {
+            put("open", "modal.open", modal(n));
+            put("tree", "surface.tree", json!({"plugin": a, "surface": "modal", "id": format!("m:{n}"), "tree": {}}));
+            assert_eq!(put("closed", "modal.closed", closed(n)), Offer::Queued);
+        }
+        put("dialog", "dialog.open", dialog);
+        put("dialog closed", "dialog.closed", json!({"dialogId": "d1"}));
+        put("page", "route.open", json!({"plugin": a, "id": "page"}));
+        put("page closed", "route.close", json!({"plugin": a, "id": "page"}));
+        assert!(o.items.lock().unwrap().is_empty(), "shim-l3 never saw them: nothing to open or close");
+        // Targets shim-l3 has: each close queued once, whatever the plugin repeats.
+        for _ in 0..1000 {
+            assert_ne!(put("page closed", "route.close", json!({"plugin": a, "id": "seen"})), Offer::Gone);
+            assert_ne!(put("closed", "modal.closed", closed(0)), Offer::Gone);
+        }
+        let rest: Vec<String> = o.items.lock().unwrap().iter().map(|i| i.json.clone()).collect();
+        assert_eq!(rest, ["page closed", "closed"]);
     }
 
     /// An open whose answer can't be sent (the injection is gone, the queue is full, the answer is over 4 MiB) is
