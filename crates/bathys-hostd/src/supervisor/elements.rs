@@ -249,9 +249,12 @@ fn check(plugin: &PluginCtx, groups: &MediaGroups, tree: &Value, cx: &Context) -
             d.links.insert(href.to_owned());
         }
     }
-    let info =
-        |press: bool| HandlerInfo { node_type: None, prop: if press { "press" } else { "event" }, section_key: None };
-    d.handlers = e.handlers.iter().map(|(h, press)| (h.0, info(*press))).collect();
+    // §6.8 rule 6: a handler id is a press only when every prop that uses it is a press prop.
+    for (h, press) in &e.handlers {
+        let press = *press && d.handlers.get(&h.0).is_none_or(|i| i.prop == "press");
+        let prop = if press { "press" } else { "event" };
+        d.handlers.insert(h.0, HandlerInfo { node_type: None, prop, section_key: None });
+    }
     d.keys = nodes(&e.tree).into_iter().filter_map(|n| n["key"].as_str().map(str::to_owned)).collect();
     d.tree = e.tree.clone();
     d.elements = Some((doc, Arc::new(e)));

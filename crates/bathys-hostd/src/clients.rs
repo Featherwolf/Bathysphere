@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use bathys_proto::api::{push_names, Push};
 
 use crate::events::{Event, EventBus};
-use crate::types::{AppId, ClientClass, ClientInfo, ClientKind, ConnId, Endpoint};
+use crate::types::{AppId, ClientClass, ClientInfo, ClientKind, ConnId, Endpoint, PluginId, Surface};
 
 /// Where pushes for one connection go. Implemented by M4 (a bounded queue drained by the
 /// WebSocket writer) and M3 (the shim's `Runtime.callFunctionOn` sender).
@@ -35,7 +35,8 @@ pub trait ClientSink: Send + Sync + fmt::Debug {
     /// cannot keep up; the hub unregisters it.
     fn send(&self, push: &Push) -> bool;
 
-    /// [`ClientSink::send`], telling apart a push refused for its plugin's share of the queue.
+    /// [`ClientSink::send`], telling apart a push refused for its plugin's share of the queue, and one that took the
+    /// place of a queued one.
     fn offer(&self, push: &Push) -> Offer {
         if self.send(push) {
             Offer::Queued
@@ -43,13 +44,20 @@ pub trait ClientSink: Send + Sync + fmt::Debug {
             Offer::Gone
         }
     }
+
+    /// Drop what is still queued for a surface instance or modal of `plugin` that closed (shim-l3, §7.1).
+    fn forget(&self, plugin: &PluginId, surface: Surface, id: &str, inst: Option<u64>) {
+        let _ = (plugin, surface, id, inst);
+    }
 }
 
 /// What became of a push offered to a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Offer {
-    /// Queued (or put in place of a queued one it replaces).
+    /// Queued.
     Queued,
+    /// Put in place of a queued one for the same target, which never reached the connection.
+    Replaced,
     /// Dropped: the connection holds as many of the plugin's pushes as it takes; it stays.
     Refused,
     /// The connection is gone or cannot keep up: the hub unregisters it.
@@ -119,6 +127,14 @@ impl ClientHub {
     /// Send to one connection; `false` if it is gone (and then unregistered).
     pub fn send(&self, conn: ConnId, push: &Push) -> bool {
         self.offer(conn, push) != Offer::Gone
+    }
+
+    /// [`ClientSink::forget`] on `conn`.
+    pub fn forget(&self, conn: ConnId, plugin: &PluginId, surface: Surface, id: &str, inst: Option<u64>) {
+        let sink = self.lock().get(&conn).map(|e| e.sink.clone());
+        if let Some(sink) = sink {
+            sink.forget(plugin, surface, id, inst);
+        }
     }
 
     /// [`ClientHub::send`], telling apart a push its connection refused for its plugin's share.

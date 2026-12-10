@@ -4,7 +4,7 @@ use crate::broker::UserActivation;
 use crate::clients::ClientSink;
 use crate::supervisor::surfaces::{Class, ConnMeta, Instance, Pending, Shown};
 use crate::supervisor::SupervisorConfig;
-use crate::types::{Endpoint, FocusCtx, RenderCtx, Surface};
+use crate::types::{Endpoint, FocusCtx, PluginId, RenderCtx, Surface};
 use bathys_proto::api::Push;
 use bathys_proto::rpc::broker::RefOp;
 use bathys_proto::rpc::View;
@@ -597,4 +597,133 @@ async fn layouts_are_merged_and_kept_to_the_targets_nodes() {
     assert_eq!(s.core.layout(s.conn, &s.pctx.id, l(4.0, 0..1, 4.0)).unwrap_err().code, ErrorCode::Einval);
     let other = ConnId(s.conn.0 + 1);
     assert_eq!(s.core.layout(other, &s.pctx.id, l(4.0, 0..1, 4.0)).unwrap_err().code, ErrorCode::Eperm);
+}
+
+/// §6.8 rule 6 (probe R3): a handler id is a press only when every prop that uses it in the tree is a press prop,
+/// whichever comes first; an event of it still reaches the plugin.
+#[test]
+fn a_handler_id_on_a_press_and_another_prop_is_no_press() {
+    let t = tree(json!([
+        {"key": "f", "tag": "Focusable", "props": {"onGamepadFocus": "h:5", "onOKButton": "h:5"}},
+        {"key": "g", "tag": "Focusable", "props": {"onActivate": "h:6", "onGamepadFocus": "h:6"}},
+        {"key": "d", "tag": "div", "props": {"onClick": "h:7", "onMouseEnter": "h:7"}},
+        {"key": "b", "tag": "Focusable", "props": {"onOKButton": "h:8", "onActivate": "h:8"}},
+        {"key": "c", "tag": "div", "props": {"onClick": "h:9"}},
+        {"key": "e", "tag": "div", "props": {"onContextMenu": "h:9", "onWheel": "h:10"}},
+        {"key": "w", "tag": "div", "props": {"onClick": "h:10"}},
+    ]));
+    let (d, e) = run(&t, &[], (0, 0), &[], false);
+    assert!(e.is_some(), "{:?}", d.error);
+    let props = [5, 6, 7, 8, 9, 10].map(|h| d.handlers[&h].prop);
+    assert_eq!(props, ["event", "event", "event", "press", "press", "event"]);
+}
+
+/// A shim-l3 connection whose writer is held up (Steam busy): while held, a tree for a target that has one queued
+/// takes its place (§7.1). It records the targets it was told closed.
+#[derive(Debug, Default)]
+struct Stalled {
+    hold: std::sync::atomic::AtomicBool,
+    queued: std::sync::Mutex<HashSet<String>>,
+    forgot: std::sync::Mutex<Vec<String>>,
+}
+
+impl ClientSink for Stalled {
+    fn send(&self, push: &Push) -> bool {
+        self.offer(push) != crate::clients::Offer::Gone
+    }
+
+    fn offer(&self, push: &Push) -> crate::clients::Offer {
+        let mut q = self.queued.lock().unwrap();
+        if !self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            q.clear();
+            return crate::clients::Offer::Queued;
+        }
+        match q.insert(format!("{} {}", push.ev, push.p["inst"])) {
+            true => crate::clients::Offer::Queued,
+            false => crate::clients::Offer::Replaced,
+        }
+    }
+
+    fn forget(&self, plugin: &PluginId, surface: Surface, id: &str, inst: Option<u64>) {
+        self.forgot.lock().unwrap().push(format!("{plugin} {} {id} {inst:?}", surface.as_str()));
+    }
+}
+
+/// §6.8 rule 6: a tree that took the place of one still queued for shim-l3 leaves the view the tree shim-l3 drew, so a
+/// press in it counts while two newer trees wait (the second in the first's place). §7.1: what is queued for an instance
+/// or modal goes when it closes.
+#[tokio::test]
+async fn a_tree_shim_l3_never_got_keeps_no_place_and_a_close_drops_what_is_queued() {
+    let s = setup();
+    let sink = Arc::new(Stalled::default());
+    let conn = s.ctx.clients().register(Endpoint::Shim { injection: 2 }, None, sink.clone());
+    let mut shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false });
+    shown.elements = Some(Doc::Main);
+    let i = Instance {
+        inst: 1,
+        kind: SurfaceKind::Route,
+        id: "tab".into(),
+        appid: None,
+        ctx: RenderCtx::Focus(FocusCtx::default()),
+        shown,
+        opening: None,
+        pushed: 0,
+    };
+    s.core.lock().slot(&s.pctx.id).instances.insert(1, i);
+    let newest = |s: &Setup| {
+        let st = s.core.lock();
+        st.slots[&s.pctx.id].instances[&1].shown.views.get(&conn).and_then(|v| v.newest.as_ref().map(|d| d.rev))
+    };
+    let deliver = |s: &Setup, n: u32| {
+        let t = tree(
+            json!([{"key": "b", "tag": "button", "props": {"onClick": "h:1"}}, {"key": "t", "text": format!("{n}")}]),
+        );
+        s.push(1, t)
+    };
+    let t0 = Instant::now();
+    let drawn = deliver(&s, 0);
+    while newest(&s) != Some(drawn) {
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    sink.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    for n in 1..=2 {
+        let rev = deliver(&s, n);
+        while newest(&s) != Some(rev) {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    let press = |rev| {
+        let st = s.core.lock();
+        st.slots[&s.pctx.id].instances[&1].shown.handler(conn, 1, Some(rev)).map(|(i, ok)| ok && i.prop == "press")
+    };
+    assert_eq!(press(drawn), Some(true), "a press in the tree shim-l3 drew counts");
+
+    {
+        let mut st = s.core.lock();
+        let slot = st.slot(&s.pctx.id);
+        slot.modal_seq = 1;
+        let shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false });
+        let m = crate::supervisor::surfaces::Modal {
+            id: "m:1".into(),
+            run: RunId(1),
+            parent: 1,
+            parent_kind: SurfaceKind::Route,
+            parent_id: "tab".into(),
+            conn,
+            shown,
+        };
+        slot.modal = Some(m);
+    }
+    s.core.close_modal(&s.pctx.id, "m:1").await.unwrap();
+    let close = bathys_proto::api::SurfaceCloseParams {
+        plugin: s.pctx.id.clone(),
+        surface: Surface::Route,
+        id: "tab".into(),
+        inst: Some(1),
+    };
+    s.core.close_surface(conn, &close).await.unwrap();
+    let id = &s.pctx.id;
+    assert_eq!(*sink.forgot.lock().unwrap(), [format!("{id} modal m:1 None"), format!("{id} route tab Some(1)")]);
 }
