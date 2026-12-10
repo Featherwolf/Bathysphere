@@ -38,7 +38,9 @@ export interface Inst {
   element?: object;
   /** In an element tree: a ref holds it (`ref: true`). */
   refd?: boolean;
-  /** Attributes and inline style set through its record (null: removed), until React's next commit of it. */
+  /** Its record's `ui.ref` calls still unanswered that marked it `ref: true` (a node a search found). */
+  marks?: number;
+  /** Attributes and inline style set through its record (null: removed), each until React commits a change of it. */
   dom?: { attrs?: Record<string, string | null>; style?: Record<string, string | null> };
   /** Listeners added through its record, by handler prop. */
   on?: Record<string, Set<any>>;
@@ -64,10 +66,12 @@ export interface Root {
   boxes?: Record<string, number[]>;
   layer?: string | null;
   /** `ui.ref` calls waiting for shim-l3 to report their node's box with `ref`, by key. */
-  pending?: Map<string, (() => void)[]>;
+  pending?: Map<string, Waiting[]>;
   /** A record's change waits for the next tree. */
   queued?: boolean;
 }
+
+type Waiting = { go(): void; stop(e: Error): void };
 
 export const bridge = () => (globalThis as any).__bathys;
 export const broker = (method: string, params: object): Promise<any> => bridge().call(method, params);
@@ -77,6 +81,7 @@ export const unsupported = (name: string) =>
   function (..._: unknown[]): never {
     throw fail("ENOTSUP", `${name} is not available in Bathysphere yet`);
   };
+const noop = () => {};
 /** Logs the failure of a call nobody waits for. */
 export const bg = (p: Promise<unknown>) => void p.catch((e) => console.error(e));
 export const opt = (k: string, v: unknown) => (v ? { [k]: v } : {});
@@ -294,7 +299,11 @@ function items(i: Inst): Item[] {
 const NAMES: Props = { className: "class", htmlFor: "for", xlinkHref: "href", defaultValue: "value", defaultChecked: "checked" };
 const CAMEL = /^(viewBox|preserveAspectRatio|textLength|lengthAdjust|startOffset|gradient(Units|Transform)|spreadMethod|pattern(Units|ContentUnits|Transform)|clipPathUnits|mask(Units|ContentUnits)|ref[XY])$/;
 const inSvg = (i: Inst | Root | undefined): boolean => isInst(i) && (i.type === "svg" || inSvg(i.parent));
-const attrName = (k: string, svg: boolean) => NAMES[k] ?? (!svg ? k.toLowerCase() : CAMEL.test(k) ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+const attrName = (k: string, svg: boolean) => NAMES[k] ?? (!svg || /^(aria-|data-|tabIndex$)/.test(k) ? k.toLowerCase() : CAMEL.test(k) ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+/** An attribute's value as React DOM writes it: a boolean of `aria-*`, `data-*` and `draggable` as text, any other present (`""`) or absent. */
+const attrValue = (name: string, v: unknown) => (typeof v !== "boolean" ? v : /^(aria-|data-|draggable$)/.test(name) ? `${v}` : v ? "" : undefined);
+/** A string over 4 KiB of UTF-8, the most an element tree's string holds (§6.8 rule 3). */
+const tooLong = (v: unknown) => typeof v === "string" && v.length > 4096 / 3 && UTF8.encode(v).length > 4096;
 /** Properties whose numbers React writes without `px`. */
 const UNITLESS = /^(animationIterationCount|aspectRatio|borderImage(Outset|Slice|Width)|box(Flex|FlexGroup|OrdinalGroup)|column(Count|s)|flex(Grow|Positive|Shrink|Negative|Order)?|grid(Area|(Row|Column)(End|Span|Start)?)|fontWeight|lineClamp|lineHeight|opacity|order|orphans|scale|tabSize|widows|zIndex|zoom|(fill|flood|stop|stroke)Opacity|stroke(Dasharray|Dashoffset|Miterlimit|Width))$/;
 
@@ -310,8 +319,8 @@ function css(s: unknown): Props {
   return out;
 }
 
-/** React content, which a component draws in a slot (rule 2): an element, or a list that holds one. */
-export const isNode = (v: unknown): boolean => isValidElement(v) || (Array.isArray(v) && v.some(isNode));
+/** What a component draws in a slot (rule 2): React content (an element, or a list that holds one), or a string over 4 KiB, as text in pieces. */
+export const isNode = (v: unknown): boolean => isValidElement(v) || tooLong(v) || (Array.isArray(v) && v.some(isNode));
 /** A component prop as JSON: its React content (in slots) and functions left out, nested at most 8 levels (rule 3). */
 const json = (v: any, depth = 0): any =>
   isNode(v) || /^(function|symbol|bigint|undefined)$/.test(typeof v) ? undefined
@@ -331,7 +340,15 @@ function attributes(i: Inst): Props {
   for (const [k, v] of Object.entries(i.props)) {
     if (typeof v === "function") /^on[A-Z]/.test(k) && (out[k] = h(i, k, (e) => dispatch(i, k, e)));
     else if (k === "style") out.style = css(v);
-    else if (k !== "children" && /^(string|number|boolean)$/.test(typeof v)) out[attrName(k, svg)] = v;
+    else if (k !== "children" && /^(string|number|boolean)$/.test(typeof v)) {
+      const name = attrName(k, svg);
+      out[name] = attrValue(name, v);
+      if (tooLong(v) && !/^data:/.test(v as string)) {
+        out[name] = pieces(v as string)[0];
+        console.warn(`${i.type} ${name}: cut to 4 KiB for its element tree (§6.8 rule 3)`);
+      }
+      if (out[name] === undefined) delete out[name];
+    }
   }
   for (const [k, fs] of Object.entries(i.on ?? {})) if (/^on[A-Z]/.test(k) && fs.size) out[k] ??= h(i, k, (e) => dispatch(i, k, e));
   return { ...merge(out, i.dom?.attrs), ...opt("style", i.dom?.style && merge({ ...out.style }, i.dom.style)) };
@@ -352,6 +369,8 @@ const run = (i: Inst, k: string, f: (v: unknown) => unknown, options: unknown[])
 function component(i: Inst): Props {
   let p = i.props;
   const options: unknown[] = [];
+  // Every button a ConfirmModal shows closes it through hostd, as its §6 drawing does.
+  if (i.type === "ConfirmModal") p = { ...p, onOK: p.onOK ?? noop, onCancel: p.onCancel ?? noop, ...(p.strMiddleButtonText && { onMiddleButton: p.onMiddleButton ?? noop }) };
   if (/^Dropdown/.test(i.type)) {
     const at = (os: any): any => (Array.isArray(os) ? os.map((o) => (o?.options ? { ...o, options: at(o.options) } : { ...o, data: options.push(o) - 1 })) : os);
     p = { ...p, rgOptions: at(p.rgOptions), selectedOption: options.findIndex((o: any) => o?.data === p.selectedOption) };
@@ -379,8 +398,9 @@ function element(i: Inst): Props[] {
   else {
     const html = i.props.dangerouslySetInnerHTML?.__html;
     const props = /^[A-Z]/.test(i.type) ? component(i) : attributes(i);
-    const children = i.type === "style" ? [{ key: `${key}.0`, text: textOf(i) }] : typeof html === "string" ? [] : i.children.flatMap(element);
-    out = [{ key, tag: i.type, ...opt("props", Object.keys(props).length && props), ...opt("children", children.length && children), ...(typeof html === "string" && { html: pieces(html, 256 << 10)[0] ?? "" }), ...opt("ref", i.refd) }];
+    const style = i.type === "style";
+    const children = style ? [{ key: `${key}.0`, text: typeof html === "string" ? html : textOf(i) }] : typeof html === "string" ? [] : i.children.flatMap(element);
+    out = [{ key, tag: i.type, ...opt("props", Object.keys(props).length && props), ...opt("children", children.length && children), ...(typeof html === "string" && !style && { html: pieces(html, 256 << 10)[0] ?? "" }), ...opt("ref", i.refd || !!i.marks) }];
   }
   i.out = out as Item[];
   return out;
@@ -389,7 +409,7 @@ function element(i: Inst): Props[] {
 // Records, `document` and `window` (§6.8 rule 11).
 
 const isInst = (x: unknown): x is Inst => !!x && typeof x === "object" && "type" in x;
-export const textOf = (i: Inst): string => (i.type === "#text" ? i.text! : i.children.map(textOf).join(""));
+const textOf = (i: Inst): string => (i.type === "#text" ? i.text! : i.children.map(textOf).join(""));
 const below = (i: Inst | Root): Inst[] => i.children.flatMap((c) => (c.hidden ? [] : [c, ...below(c)]));
 const top = (i: Inst | Root) => {
   while (i.parent) i = i.parent;
@@ -404,25 +424,29 @@ function attr(i: Inst, name: string): string | null {
   const set = i.dom?.attrs?.[name];
   if (set !== undefined) return set;
   const svg = inSvg(i);
-  for (const [k, v] of Object.entries(i.props)) if (k !== "children" && v !== false && /^(string|number|boolean)$/.test(typeof v) && attrName(k, svg) === name) return v === true ? "" : `${v}`;
+  for (const [k, v] of Object.entries(i.props)) {
+    const x = k !== "children" && /^(string|number|boolean)$/.test(typeof v) && attrName(k, svg) === name ? attrValue(name, v) : undefined;
+    if (x !== undefined) return `${x}`;
+  }
   return null;
 }
 
-/** A matcher of the selectors records search with: type, class, id and attribute selectors, descendant and child combinators, lists. */
+/** A matcher of the selectors records search with: type, class, id and attribute selectors, `:not()`, descendant and child combinators, lists. */
 function selector(s: string): (i: Inst) => boolean {
   type Step = { comb: string; tests: ((i: Inst) => boolean)[] };
   const alts: Step[][] = [[{ comb: "", tests: [] }]];
-  const re = /\s*([,>])\s*|\s+|(\*|[\w-]+)|#([\w-]+)|\.([\w-]+)|\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*)?\]/y;
+  const re = /\s*([,>])\s*|\s+|(\*|[\w-]+)|#([\w-]+)|\.([\w-]+)|\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*)?\]|:not\(([^()]*)\)/y;
   const text = `${s}`.trim();
   while (re.lastIndex < text.length) {
     const m = re.exec(text);
     if (!m) throw fail("ENOTSUP", `the selector "${s}" is not available in Bathysphere`);
-    const [, comb, tag, id, cls, name, ...vals] = m;
+    const [, comb, tag, id, cls, name, v1, v2, v3, not] = m;
     const alt = alts.at(-1)!;
-    const want = vals.find((x) => x !== undefined);
+    const want = v1 ?? v2 ?? v3;
+    const no = not === undefined ? undefined : selector(not);
     if (comb === ",") alts.push([{ comb: "", tests: [] }]);
     else if (comb || !m[0].trim()) alt.push({ comb: comb ?? " ", tests: [] });
-    else alt.at(-1)!.tests.push(tag ? (i) => tag === "*" || i.type.toLowerCase() === tag.toLowerCase() : id ? (i) => attr(i, "id") === id : cls ? (i) => !!attr(i, "class")?.split(/\s+/).includes(cls) : (i) => attr(i, name!) !== null && (want === undefined || attr(i, name!) === want));
+    else alt.at(-1)!.tests.push(no ? (i) => !no(i) : tag ? (i) => tag === "*" || i.type.toLowerCase() === tag.toLowerCase() : id ? (i) => attr(i, "id") === id : cls ? (i) => !!attr(i, "class")?.split(/\s+/).includes(cls) : (i) => attr(i, name!) !== null && (want === undefined || attr(i, name!) === want));
   }
   const match = (steps: Step[], k: number, i: Inst | Root | undefined): boolean => {
     if (!isInst(i) || !steps[k]!.tests.every((t) => t(i))) return false;
@@ -442,9 +466,17 @@ const pick = (o: any, ...keys: string[]) => Object.fromEntries(keys.filter((k) =
  * as a DOM element's are (a change goes out with the next tree); the host's methods through `ui.ref`; layout from the
  * last `layout` report.
  */
-export class Rec {
+class Rec {
   [k: string]: any;
+  #value?: string;
   constructor(readonly i: Inst) {}
+  /** What the user typed, from its events, else its `value` attribute. */
+  get value() {
+    return this.#value ?? this.getAttribute("value") ?? "";
+  }
+  set value(v) {
+    this.#value = `${v}`;
+  }
   get element() {
     return this;
   }
@@ -609,11 +641,14 @@ export class Rec {
     const [x, y, width, height] = this.box as [number, number, number, number];
     return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
   }
+  /** From the offset parent's content, so its scroll is added back. */
   get offsetLeft() {
-    return this.box[0]! - (this.offsetParent?.box?.[0] ?? 0);
+    const p = this.offsetParent?.box ?? BOX;
+    return this.box[0]! - p[0]! + p[4]!;
   }
   get offsetTop() {
-    return this.box[1]! - (this.offsetParent?.box?.[1] ?? 0);
+    const p = this.offsetParent?.box ?? BOX;
+    return this.box[1]! - p[1]! + p[5]!;
   }
   get offsetWidth() {
     return this.box[2];
@@ -630,8 +665,14 @@ export class Rec {
   get scrollLeft() {
     return this.box[4];
   }
+  set scrollLeft(left) {
+    this.scrollTo({ left });
+  }
   get scrollTop() {
     return this.box[5];
+  }
+  set scrollTop(top) {
+    this.scrollTo({ top });
   }
   get scrollWidth() {
     return this.box[6];
@@ -640,23 +681,32 @@ export class Rec {
     return this.box[7];
   }
   /**
-   * `ui.ref` (§5.3), once a `layout` has reported the node's box with `ref`, so hostd has the tree that marks it; a node
-   * no ref held is marked `ref: true` in the next tree first.
+   * `ui.ref` (§5.3), once a `layout` has reported the node's box with `ref`, so hostd has a tree that marks it. A node no
+   * ref holds (one a search found) is marked `ref: true` until its calls are answered, and a call refused (`EINVAL`) waits
+   * once more, for the box of the marked tree, as the one it had may have come from an older tree's layout.
    */
-  host(op: string, args?: object): Promise<unknown> {
+  async host(op: string, args?: object): Promise<unknown> {
     const { i } = this;
     const r = rootOf(i);
     const key = `${i.id}`;
-    if (!r) return Promise.reject(fail("EINVAL", "the element is not in an element tree"));
+    if (!r) throw fail("EINVAL", "the element is not in an element tree");
     const send = () => broker("ui.ref", { ...r.at, key, op, ...opt("args", args && Object.keys(args).length && args) });
-    if (i.refd && r.boxes?.[key]) return send();
-    if (!i.refd) {
-      i.refd = true;
+    const marked = !i.refd;
+    if (marked && !i.marks) {
       delete r.boxes?.[key];
       touch(i);
     }
-    const waiting = (r.pending ??= new Map());
-    return new Promise((done, failed) => waiting.set(key, [...(waiting.get(key) ?? []), () => send().then(done, failed)]));
+    if (marked) i.marks = (i.marks ?? 0) + 1;
+    try {
+      if (!r.boxes?.[key]) await boxed(r, key);
+      return await send().catch(async (e) => {
+        if (!marked || e?.code !== "EINVAL") throw e;
+        await boxed(r, key);
+        return send();
+      });
+    } finally {
+      if (marked && !--i.marks!) touch(i);
+    }
   }
   focus() {
     bg(this.host("focus"));
@@ -697,14 +747,16 @@ export class Rec {
   getContext(): never {
     return unsupported("getContext()")();
   }
-  get innerHTML(): never {
-    return unsupported("innerHTML")();
+  /** Only a `style` element's: its text. */
+  get innerHTML() {
+    return this.i.type === "style" ? this.textContent : unsupported("innerHTML")();
   }
-  set innerHTML(_: unknown) {
-    unsupported("innerHTML")();
+  set innerHTML(v) {
+    if (this.i.type !== "style") unsupported("innerHTML")();
+    this.textContent = v;
   }
 }
-export const rec = (i: Inst): Rec => (i.element ??= new Rec(i)) as Rec;
+const rec = (i: Inst): Rec => (i.element ??= new Rec(i)) as Rec;
 
 type Listener = ((e: any) => unknown) | { handleEvent(e: any): unknown };
 /** A minimal EventTarget: `window`, `document`, and the globals module's own. */
@@ -731,13 +783,14 @@ export class EventTarget {
 const HEAD: Inst = { type: "head", props: {}, key: null, id: -1, root: undefined!, children: [], ids: {} };
 const BODY: Inst = { ...HEAD, type: "body", id: -2, children: [] };
 /** The element-tree roots, which `document` searches. */
-const elementRoots = new Set<Root>();
+export const elementRoots = new Set<Root>();
 const created = (type: string, text?: string) => rec(instance(type, {}, undefined!, { key: null }, text));
 const everything = () => [...elementRoots].flatMap(below);
 
 /** The renderer's document (rule 11): style elements in its head and body, and searches over the plugin's element trees. */
 export const document: EventTarget & Props = Object.assign(new EventTarget(), {
   activeElement: null,
+  fullscreenElement: null,
   defaultView: globalThis,
   head: rec(HEAD),
   body: rec(BODY),
@@ -764,6 +817,20 @@ function styles() {
     broker("ui.styles", { sheets }).catch((e) => (e?.code === "ERATE" ? styles() : console.error(e)));
   }, Math.max(0, sheetsAt + 600 - Date.now()));
 }
+
+/** How long a `ui.ref` call waits for its node's box. */
+const BOX_WAIT_MS = 5000;
+/** Shim-l3's next report of the node's box; `ETIMEDOUT` after BOX_WAIT_MS, or `EINVAL` if the node leaves its tree first. */
+const boxed = (r: Root, key: string) =>
+  new Promise<void>((go, stop) => {
+    const waiting = (r.pending ??= new Map<string, Waiting[]>());
+    const w: Waiting = { go: () => (clearTimeout(timer), go()), stop: (e) => (clearTimeout(timer), stop(e)) };
+    const timer = setTimeout(() => {
+      waiting.set(key, waiting.get(key)!.filter((x) => x !== w));
+      stop(fail("ETIMEDOUT", `shim-l3 reported no box for the element in ${BOX_WAIT_MS} ms`));
+    }, BOX_WAIT_MS);
+    waiting.set(key, [...(waiting.get(key) ?? []), w]);
+  });
 
 /** A record changed: its tree goes out after the turn (with a commit's, if one comes first), or the document's stylesheets. */
 function touch(n: Inst | Root) {
@@ -808,23 +875,26 @@ function dispatch(i: Inst, k: string, value: unknown) {
  * `fullscreenchange` on its node, and the `ui.ref` calls that waited for a node's first box.
  */
 export function laid(r: Root, { view, boxes = {}, layer }: { view?: { w: number; h: number }; boxes?: Record<string, number[]>; layer?: string | null }) {
-  Object.assign((r.boxes ??= {}), boxes);
+  const live = new Set(below(r).map((n) => `${n.id}`));
+  r.boxes = Object.fromEntries(Object.entries({ ...r.boxes, ...boxes }).filter(([k]) => live.has(k)));
   for (const k of Object.keys(boxes)) {
     const waiting = r.pending?.get(k);
     r.pending?.delete(k);
-    waiting?.forEach((send) => send());
+    waiting?.forEach((w) => w.go());
   }
   const g = globalThis as any;
   if (view && (view.w !== g.innerWidth || view.h !== g.innerHeight)) {
     Object.assign(g, { innerWidth: view.w, innerHeight: view.h });
     g.dispatchEvent(new g.Event("resize"));
   }
-  if (layer === undefined || layer === r.layer) return;
+  if (layer === undefined || layer === (r.layer ?? null)) return;
   for (const [key, newState] of [[r.layer, "closed"], [layer, "open"]]) {
     const i = below(r).find((n) => `${n.id}` === key);
     if (i) for (const type of ["toggle", "fullscreenchange"]) dispatch(i, propOf(type), { type, newState });
+    if (newState === "open") document.fullscreenElement = i ? rec(i) : null;
   }
   r.layer = layer;
+  document.dispatchEvent(new g.Event("fullscreenchange"));
 }
 
 const dirty = (i: Inst | Root | undefined) => {
@@ -880,10 +950,13 @@ const reconciler = Reconciler({
     r.children.length = 0;
   },
   prepareUpdate: (_: Inst, __: string, a: Props, b: Props) => changed(a, b) || null,
-  commitUpdate: (i: Inst, _: unknown, __: string, ___: Props, props: Props) => {
-    // React's commit of an element wins over its record's changes (§6.8 rule 11).
+  commitUpdate: (i: Inst, _: unknown, __: string, old: Props, props: Props) => {
+    // React's commit of a prop wins over what the element's record set of it, as React DOM's does (§6.8 rule 11).
+    const svg = inSvg(i);
+    for (const k of Object.keys({ ...old, ...props })) if (old[k] !== props[k]) delete i.dom?.attrs?.[attrName(k, svg)];
+    const [a, b] = [css(old.style), css(props.style)];
+    for (const k of Object.keys({ ...a, ...b })) if (a[k] !== b[k]) delete i.dom?.style?.[k];
     i.props = props;
-    i.dom = undefined;
     dirty(i);
   },
   commitTextUpdate: (i: Inst, _: string, s: string) => {
@@ -894,7 +967,13 @@ const reconciler = Reconciler({
   hideTextInstance: show(true),
   unhideInstance: show(false),
   unhideTextInstance: show(false),
-  detachDeletedInstance: (i: Inst) => Object.values(i.ids).forEach((id) => handlers.delete(id)),
+  detachDeletedInstance: (i: Inst) => {
+    Object.values(i.ids).forEach((id) => handlers.delete(id));
+    const key = `${i.id}`;
+    i.root?.pending?.get(key)?.forEach((w) => w.stop(fail("EINVAL", "the element left its tree")));
+    i.root?.pending?.delete(key);
+    delete i.root?.boxes?.[key];
+  },
   resetAfterCommit: (r: Root) => flush(r),
   finalizeInitialChildren: () => false,
   shouldSetTextContent: () => false,

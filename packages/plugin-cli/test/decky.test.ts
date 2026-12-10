@@ -21,6 +21,7 @@ import logo from "../assets/logo.png";
 import badge from "./img/badge.png";
 import font from "./font.ttf";
 import "./look.css";
+import raw from "./raw.css";
 
 const status = callable<[], string>("get_status");
 const logger = new Logger("API Fixture");
@@ -36,6 +37,7 @@ function Content() {
       <PanelSectionRow><ToggleField label="Enabled" checked={on} onChange={setOn} /></PanelSectionRow>
       <PanelSectionRow><div>Status: {text}{font}</div></PanelSectionRow>
       <PanelSectionRow><div>Language: {navigator.language}</div></PanelSectionRow>
+      <PanelSectionRow><div>{"Raw: " + raw.includes("padding: 1px")}</div></PanelSectionRow>
       <img src={logo} alt="Logo" />
       <img src={badge} alt="Badge" />
       <PanelSectionRow><ButtonItem onClick={() => import("./lazy").then((m) => setText(m.word))}>Load</ButtonItem></PanelSectionRow>
@@ -139,6 +141,7 @@ test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, 
     "src/font.ttf": "not a font",
     "src/look.css": '@import "./base.css";\n.look { background: url(./bg.png) }\n',
     "src/base.css": ".base { margin: 0 }\n",
+    "src/raw.css": ".raw { padding: 1px }\n",
     "src/lazy.ts": 'export const word = "lazy";\n',
   }, ["storage"], { api: "^1.2", look: "elements" });
   const clock = new ManualClock();
@@ -156,11 +159,13 @@ test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, 
     assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EPERM");
     assert.ok(findAll(tab.tree, { type: "text" }).some((n) => n.text === "Language: en"), "navigator.language is the init locale");
     assert.deepEqual(host.callsTo("backend.call").map((c) => c.params), [{ method: "get_status", args: [] }]);
-    // An imported CSS file, its @import bundled in, is a stylesheet of the stand-ins' document.head, sent with ui.styles (§6.9).
+    // An imported CSS file, its @import bundled in, is a stylesheet of the stand-ins' document.head, sent with ui.styles
+    // (§6.9); one imported for its text (a default import) gives that, and is not added.
+    assert.ok(findAll(tab.tree, { type: "text" }).some((n) => n.text === "Raw: true"), JSON.stringify(tab.tree));
     await clock.advance(0);
     await host.settle();
     const sheets = host.callsTo("ui.styles").map((c) => (c.params as { sheets: string[] }).sheets);
-    assert.equal(sheets.length, 1, JSON.stringify(sheets));
+    assert.deepEqual(sheets.map((s) => s.length), [1], "one call, with look.css alone: raw.css was imported for its text");
     assert.match(sheets[0]![0]!, /\.base \{\s+margin: 0;\s+\}[^]*\.look \{\s+background: url\(\.\/bg\.png\);/);
 
     const timers = clock.pending;
