@@ -4,11 +4,11 @@
 // text, texts in pieces), its events and component handlers, its refs' records, `document` and `layout`.
 import { host, turn } from "./helpers.js";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { createElement as h, Fragment, useEffect, useRef, useState } from "react";
 import "../src/globals.js";
 import * as ui from "../src/index.js";
-import { handlers, laid, mount, update, type Root } from "../src/renderer.js";
+import { elementRoots, handlers, laid, mount, unmount, update, type Root } from "../src/renderer.js";
 
 const g = globalThis as any;
 const noop = () => {};
@@ -29,25 +29,40 @@ test("a root without the format keeps §6 trees; with it, the root is an element
   assert.equal(new Set(keys).size, 4, "unique in the tree");
 });
 
-test("the plugin's elements: attribute names as HTML and SVG write them, inline styles as CSS, class names, html", () => {
-  const [div, label, svg, p] = draw(
-    h("div", { className: "row x", tabIndex: 0, title: "T", "aria-label": "A", "data-id": 7, hidden: false, style: { marginTop: 4, opacity: 0.5, flexGrow: 1, WebkitLineClamp: 2, msTransform: "none", zIndex: 0, "--gap": 3, color: null } }, "Hello ", h("b", null, "world")),
+test("the plugin's elements: attribute names and boolean values as React DOM writes them, inline styles as CSS, class names, html", () => {
+  const warned: string[] = [];
+  const warn = console.warn;
+  console.warn = (m: string) => void warned.push(m);
+  const [div, label, svg, p, input, long, style, img] = draw(
+    h("div", { className: "row x", tabIndex: 0, title: "T", "aria-label": "A", "data-id": 7, hidden: true, inert: false, "aria-hidden": true, draggable: false, "data-on": true, style: { marginTop: 4, opacity: 0.5, flexGrow: 1, WebkitLineClamp: 2, msTransform: "none", zIndex: 0, "--gap": 3, color: null } }, "Hello ", h("b", null, "world")),
     h("label", { htmlFor: "name", onClick: noop }),
-    h("svg", { viewBox: "0 0 10 10", strokeWidth: 2, className: "icon" }, h("path", { d: "M0 0", fillOpacity: 0.5, strokeLinecap: "round" }), h("use", { xlinkHref: "#a" })),
+    h("svg", { viewBox: "0 0 10 10", strokeWidth: 2, className: "icon", tabIndex: -1, "data-iconName": "i", "aria-hidden": true }, h("path", { d: "M0 0", fillOpacity: 0.5, strokeLinecap: "round" }), h("use", { xlinkHref: "#a" })),
     h("p", { dangerouslySetInnerHTML: { __html: "<b>bold</b>" } }),
+    h("input", { defaultValue: "seed", defaultChecked: true, disabled: false }),
+    h("p", { dangerouslySetInnerHTML: { __html: `<p>${"é".repeat(150_000)}</p>` } }),
+    h("style", { dangerouslySetInnerHTML: { __html: ".z { margin: 0 }" } }),
+    h("img", { title: "t".repeat(5000), src: `data:image/png;base64,${"A".repeat(6000)}` }),
   );
+  console.warn = warn;
   assert.deepEqual(plain(div), {
     tag: "div",
-    props: { class: "row x", tabindex: 0, title: "T", "aria-label": "A", "data-id": 7, hidden: false, style: { "margin-top": "4px", opacity: "0.5", "flex-grow": "1", "-webkit-line-clamp": "2", "-ms-transform": "none", "z-index": "0", "--gap": "3" } },
+    props: { class: "row x", tabindex: 0, title: "T", "aria-label": "A", "data-id": 7, hidden: "", "aria-hidden": "true", draggable: "false", "data-on": "true", style: { "margin-top": "4px", opacity: "0.5", "flex-grow": "1", "-webkit-line-clamp": "2", "-ms-transform": "none", "z-index": "0", "--gap": "3" } },
     children: [{ text: "Hello " }, { tag: "b", children: [{ text: "world" }] }],
   });
   assert.deepEqual(plain(label), { tag: "label", props: { for: "name", onClick: "h" } });
   assert.deepEqual(plain(svg), {
     tag: "svg",
-    props: { viewBox: "0 0 10 10", "stroke-width": 2, class: "icon" },
+    props: { viewBox: "0 0 10 10", "stroke-width": 2, class: "icon", tabindex: -1, "data-iconname": "i", "aria-hidden": "true" },
     children: [{ tag: "path", props: { d: "M0 0", "fill-opacity": 0.5, "stroke-linecap": "round" } }, { tag: "use", props: { href: "#a" } }],
   });
   assert.deepEqual(plain(p), { tag: "p", html: "<b>bold</b>" });
+  assert.deepEqual(plain(input), { tag: "input", props: { value: "seed", checked: "" } }, "React's defaultValue and defaultChecked set value and checked");
+  const bytes = new TextEncoder().encode(long.html).length;
+  assert.ok(bytes <= 256 << 10 && bytes > (256 << 10) - 4, "html: its first 256 KiB, cut between characters");
+  assert.deepEqual(plain(style), { tag: "style", children: [{ text: ".z { margin: 0 }" }] }, "a style element's dangerouslySetInnerHTML is its text");
+  assert.equal(img.props.title, "t".repeat(4096), "an attribute over 4 KiB is cut to it");
+  assert.equal(img.props.src.length, 6022, "a data: URL is not cut (image.src takes 256 KiB)");
+  assert.deepEqual(warned, ["img title: cut to 4 KiB for its element tree (§6.8 rule 3)"]);
 });
 
 test("a style element's text is its one text child, in one piece; other texts over 4 KiB are split", () => {
@@ -75,6 +90,30 @@ test("Decky's components by name, with their own props, a handler id for each fu
   assert.equal(field.props.label, "Plain", "a string stays a prop");
   assert.deepEqual(field.children.map((c: any) => c.slot), ["icon"]);
   assert.equal(JSON.stringify(field.props.deep).split("{").length - 1, 8, "a prop nested deeper than 8 levels is cut there");
+  const long = "é".repeat(3000);
+  const [item] = draw(h(ui.Field, { label: "Short", description: long }));
+  assert.equal(item.props.description, undefined);
+  const [slot] = item.children;
+  assert.equal(slot.slot, "description", "a string over 4 KiB goes in a slot, as text in pieces");
+  assert.equal(slot.children.map((t: any) => t.text).join(""), long);
+  assert.ok(slot.children.length > 1);
+});
+
+test("a slot appearing remounts none of a component's children", async () => {
+  let bump = noop;
+  function Counter() {
+    const [n, setN] = useState(0);
+    useEffect(() => void (bump = () => setN((x: number) => x + 1)), []);
+    return h("span", null, `${n}`);
+  }
+  const row = (label: unknown) => h(ui.Field, { label }, [h(Counter, { key: "c" })]);
+  const r = root(row("Plain"));
+  bump();
+  await turn();
+  update(r, h(Fragment, null, row(h("b", null, "Bold"))));
+  const field = (r.tree as any).children[0];
+  assert.deepEqual(field.children.map((c: any) => c.slot ?? c.tag), ["span", "label"]);
+  assert.equal(field.children[0].children[0].text, "1", "the counter kept its state");
 });
 
 test("a Dropdown's options travel by position (data and selectedOption), labels in slots, and onChange gets the plugin's option", () => {
@@ -118,6 +157,11 @@ test("component handlers get value as it is, as an event-like object, or none; a
   assert.equal(typeof got.direction.stopPropagation, "function");
   assert.equal(typeof got.activate.preventDefault, "function", "an event-like object when the value is absent");
   assert.deepEqual([got.ok, closed], [true, 1]);
+  // A ConfirmModal without onOK or onCancel: every button it shows still closes it.
+  const [bare] = draw(h(ui.ConfirmModal, { strTitle: "Delete?", strMiddleButtonText: "Later", closeModal: () => closed++ }));
+  for (const k of ["onOK", "onCancel", "onMiddleButton"]) fire(bare.props[k]);
+  assert.equal(closed, 4);
+  assert.equal(draw(h(ui.ConfirmModal, { strTitle: "Sure?" }))[0].props.onMiddleButton, undefined, "no middle button, no handler");
 });
 
 test("an element's event bubbles through the records around it as React's does, until stopPropagation; its target takes its state", () => {
@@ -127,16 +171,21 @@ test("an element's event bubbles through the records around it as React's does, 
     h("div", { onClick: (e: any) => seen.push(`outer ${e.currentTarget.tagName} ${e.target.tagName}`), onMouseEnter: () => seen.push("outer enter") },
       h("button", { onClick: (e: any) => seen.push(`inner ${e.type}`), onMouseEnter: () => seen.push("inner enter") }),
       h("a", { onClick: (e: any) => (e.stopPropagation(), seen.push("stopped")) }),
-      h("input", { onChange: (e: any) => (target = e.target) }),
+      h("input", { defaultValue: "seed", onChange: (e: any) => (target = e.target), onFocus: (e: any) => (target = e.target) }),
+      h("video", { onPause: (e: any) => (target = e.target) }),
     ),
   );
-  const [button, link, input] = outer.children;
+  const [button, link, input, video] = outer.children;
   fire(button.props.onClick, { type: "click", button: 0 });
   fire(button.props.onMouseEnter, { type: "mouseenter" });
   fire(link.props.onClick, { type: "click" });
+  fire(input.props.onFocus, { type: "focus" });
+  assert.equal(target.value, "seed", "an uncontrolled input reads its value attribute until typed into");
   fire(input.props.onChange, { type: "input", target: { value: "typed" } });
   assert.deepEqual(seen, ["inner click", "outer DIV BUTTON", "inner enter", "stopped"]);
   assert.equal(target.value, "typed");
+  fire(video.props.onPause, { type: "pause", paused: true, currentTime: 3 });
+  assert.deepEqual([target.paused, target.currentTime], [true, 3]);
 });
 
 test("refs hold records: tag, attributes, classes, data, style, text and children read from the tree, and searches", () => {
@@ -152,47 +201,64 @@ test("refs hold records: tag, attributes, classes, data, style, text and childre
         closest: el.querySelector("span").closest("section").tagName, contains: el.contains(el.querySelector("span")), matches: el.matches("div.a.b"),
         element: el.element === el, connected: el.isConnected, view: el.ownerDocument.defaultView === globalThis, focused: el.ownerDocument.activeElement,
         unsupported: [() => el.click(), () => (el.innerHTML = "<b>x</b>"), () => el.getContext("2d")].map((f) => { try { f(); } catch (e: any) { return e.code; } }),
+        stops: el.querySelectorAll('[tabindex]:not([tabindex="-1"])').map((n: any) => n.tagName),
+        svg: [el.querySelector("svg").getAttribute("viewBox"), el.querySelector("svg").getAttribute("stroke-width"), el.querySelector("svg").getAttribute("strokewidth")],
       };
     }, []);
-    return h("main", null, h("div", { ref: box, className: "a b", "data-item-id": "7", style: { color: "red", width: 10 } }, h("video"), h("section", null, h("p", { className: "x" }, h("span", null, "deep")), h("i", { "data-k": "v" }))));
+    return h("main", null, h("div", { ref: box, className: "a b", "data-item-id": "7", style: { color: "red", width: 10 } }, h("video", { tabIndex: 0 }), h("section", { tabIndex: -1 }, h("p", { className: "x" }, h("span", null, "deep")), h("i", { "data-k": "v" })), h("svg", { viewBox: "0 0 1 1", strokeWidth: 2 })));
   }
   root(h(Panel));
   assert.deepEqual(read, {
-    tag: "DIV", cls: "a b", has: true, data: "7", color: "red", width: "10px", text: "deep", kids: ["VIDEO", "SECTION"], parent: "MAIN",
+    tag: "DIV", cls: "a b", has: true, data: "7", color: "red", width: "10px", text: "deep", kids: ["VIDEO", "SECTION", "SVG"], parent: "MAIN",
     videos: 1, deep: "deep", list: 2, closest: "SECTION", contains: true, matches: true, element: true, connected: true, view: true, focused: null,
-    unsupported: ["ENOTSUP", "ENOTSUP", "ENOTSUP"],
+    unsupported: ["ENOTSUP", "ENOTSUP", "ENOTSUP"], stops: ["VIDEO"], svg: ["0 0 1 1", "2", null],
   });
 });
 
-test("a record's changes go out with the next tree, made with document.createElement too; React's next commit of the element wins", async () => {
+test("a record's changes go out with the next tree, made with document.createElement too; React's commit of a prop wins over them", async () => {
   let el: any;
   let set: (n: number) => void = noop;
+  let rerender = noop;
   function Panel() {
     const [n, setN] = useState(0);
+    const [, setM] = useState(0);
     set = setN;
+    rerender = () => setM((m: number) => m + 1);
     const box = useRef(null);
     useEffect(() => void (el = box.current), []);
-    return h("div", { ref: box, className: `n${n}` }, "React's");
+    // An inline handler and a new style object on every render, as plugins write them.
+    return h("main", null, h("div", { ref: box, className: `n${n}`, onClick: () => {}, style: { color: n ? "green" : "red" } }, "React's"), h("aside"));
   }
   const r = root(h(Panel));
   el.setAttribute("aria-busy", "true");
   el.classList.add("on");
   el.style.marginLeft = "4px";
   el.style.setProperty("--x", "1");
+  el.style.color = "blue";
   const extra = g.document.createElement("span");
   extra.textContent = "mine";
   el.appendChild(extra);
   await turn();
-  const div = (r.tree as any).children[0];
-  assert.deepEqual(plain(div), {
+  const div = () => plain((r.tree as any).children[0].children[0]);
+  assert.deepEqual(div(), {
     tag: "div", ref: true,
-    props: { class: "n0 on", "aria-busy": "true", style: { "margin-left": "4px", "--x": "1" } },
+    props: { class: "n0 on", onClick: "h", "aria-busy": "true", style: { color: "blue", "margin-left": "4px", "--x": "1" } },
     children: [{ text: "React's" }, { tag: "span", children: [{ text: "mine" }] }],
   });
-  el.removeChild(extra);
+  // Moved to another parent: it leaves the first.
+  el.parentElement.querySelector("aside").appendChild(extra);
+  await turn();
+  assert.deepEqual(plain((r.tree as any).children[0].children[1]), { tag: "aside", children: [{ tag: "span", children: [{ text: "mine" }] }] });
+  assert.deepEqual(div().children, [{ text: "React's" }]);
+  extra.remove();
+  assert.deepEqual([extra.parentElement, extra.isConnected], [null, false]);
+  // A render that changes only the handler keeps every change; React's change of a prop or a style property wins over it.
+  rerender();
+  await turn();
+  assert.deepEqual(div().props, { class: "n0 on", onClick: "h", "aria-busy": "true", style: { color: "blue", "margin-left": "4px", "--x": "1" } });
   set(1);
   await turn();
-  assert.deepEqual(plain((r.tree as any).children[0]), { tag: "div", ref: true, props: { class: "n1" }, children: [{ text: "React's" }] });
+  assert.deepEqual(div().props, { class: "n1", onClick: "h", "aria-busy": "true", style: { color: "green", "margin-left": "4px", "--x": "1" } });
 });
 
 test("a record's listeners are its element's handlers, as on… props are, until removed", async () => {
@@ -242,6 +308,7 @@ test("a ref is a ref: true node; its host methods go through ui.ref once its box
   section.scrollIntoView({ block: "center", behavior: "smooth", extra: 1 });
   section.scrollTo({ left: 40, behavior: "smooth" });
   section.focus();
+  section.scrollIntoView(false);
   await turn();
   const key = (n: any) => n.key;
   assert.deepEqual((host.calls as { params: any }[]).map((c) => c.params), [
@@ -250,6 +317,7 @@ test("a ref is a ref: true node; its host methods go through ui.ref once its box
     { surface: "quickAccessTab", id: "main", inst: 1, key: key(tree.children[0]), op: "scrollIntoView", args: { block: "center", behavior: "smooth" } },
     { surface: "quickAccessTab", id: "main", inst: 1, key: key(tree.children[0]), op: "scrollTo", args: { left: 40, behavior: "smooth" } },
     { surface: "quickAccessTab", id: "main", inst: 1, key: key(tree.children[0]), op: "focus" },
+    { surface: "quickAccessTab", id: "main", inst: 1, key: key(tree.children[0]), op: "scrollIntoView", args: { block: "end" } },
   ]);
   // A node found by a search (shim-l3 reported its box as a ref's child): marked in the next tree, and its call waits for
   // the box shim-l3 reports for it with `ref`.
@@ -264,6 +332,54 @@ test("a ref is a ref: true node; its host methods go through ui.ref once its box
   laid(r, { boxes: { [ul.key]: box } });
   await turn();
   assert.deepEqual((host.calls as { params: any }[]).map((c) => c.params.key), [ul.key, ul.key]);
+  assert.equal((r.tree as any).children[0].children[1].ref, undefined, "the mark goes once its calls are answered");
+});
+
+test("a ui.ref call stops waiting when its node leaves the tree or after 5 s; a refused one waits once more; boxes are only the tree's", async () => {
+  host.reset();
+  let refuse = 1;
+  host.answers["ui.ref"] = () => {
+    if (refuse-- > 0) throw Object.assign(new Error("not a node a ref holds"), { code: "EINVAL" });
+    return {};
+  };
+  let set: (b: boolean) => void = noop;
+  let list: any;
+  let item: any;
+  function Box() {
+    const [shown, setShown] = useState(true);
+    set = setShown;
+    const l = useRef(null);
+    const i = useRef(null);
+    useEffect(() => void ((list = l.current), (item = i.current)), []);
+    return h("ul", { ref: l }, shown && h("li", { ref: i }, "a"), h("li", null, "b"));
+  }
+  const r = root(h(Box));
+  const [ul] = (r.tree as any).children;
+  const gone = assert.rejects(item.host("focus"), { code: "EINVAL" }, "its node left the tree");
+  set(false);
+  await turn();
+  await gone;
+  assert.deepEqual(host.calls, []);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const late = assert.rejects(list.host("focus"), { code: "ETIMEDOUT" });
+    mock.timers.tick(5000);
+    await late;
+  } finally {
+    mock.timers.reset();
+  }
+  // A node found by a search: refused at first (shim-l3's box came from an older tree), sent again with the next box.
+  const b = list.querySelector("li");
+  const asked = b.host("focus");
+  await turn();
+  const li = (r.tree as any).children[0].children[0];
+  laid(r, { boxes: { [li.key]: [0, 0, 1, 1, 0, 0, 1, 1], [ul.key]: [0, 0, 1, 1, 0, 0, 1, 1], gone: [0, 0, 1, 1, 0, 0, 1, 1] } });
+  await turn();
+  assert.equal(host.calls.length, 1);
+  laid(r, { boxes: { [li.key]: [0, 0, 2, 2, 0, 0, 2, 2] } });
+  await asked;
+  assert.equal(host.calls.length, 2);
+  assert.deepEqual(Object.keys(r.boxes!).sort(), [li.key, ul.key].sort(), "boxes of nodes the tree holds");
 });
 
 test("layout reads come from the last layout report; window's size and resize follow its view; the layer's node gets toggle", async () => {
@@ -274,7 +390,11 @@ test("layout reads come from the last layout report; window's size and resize fo
     useEffect(() => void (strip = s.current), []);
     return h("div", { ref: s, onToggle: (e: any) => toggles.push(e.newState) }, h("img", { src: "asset:a.png" }), h("img", { src: "asset:b.png" }));
   }
+  host.reset();
+  host.answers["ui.ref"] = () => ({});
   const r = root(h(Strip));
+  const changes: string[] = [];
+  g.document.addEventListener("fullscreenchange", () => changes.push(`document ${g.document.fullscreenElement?.tagName ?? null}`));
   assert.equal(strip.offsetParent, null, "an empty box before the first report");
   assert.deepEqual(strip.getBoundingClientRect(), { x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 });
   const [a, b] = strip.children;
@@ -282,13 +402,19 @@ test("layout reads come from the last layout report; window's size and resize fo
   g.addEventListener("resize", () => resized++);
   laid(r, { view: { w: 1280, h: 800 }, boxes: { [strip.i.id]: [10, 20, 400, 100, 30, 0, 900, 100], [b.i.id]: [210, 20, 190, 100, 0, 0, 190, 100] }, layer: null });
   assert.equal(resized, 0, "the same size as before the first report");
+  strip.addEventListener("fullscreenchange", (e: any) => changes.push(`node ${e.newState}`));
   laid(r, { view: { w: 1920, h: 1080 }, boxes: {}, layer: `${strip.i.id}` });
   assert.deepEqual([g.innerWidth, g.innerHeight, resized], [1920, 1080, 1]);
-  assert.deepEqual([strip.offsetParent !== null, strip.clientWidth, strip.scrollLeft, strip.scrollWidth, b.offsetLeft, b.offsetWidth, a.offsetWidth], [true, 400, 30, 900, 200, 190, 0]);
+  // b's box is 200 px right of the strip's, which is scrolled 30 px: from the strip's content it is 230 px in.
+  assert.deepEqual([strip.offsetParent !== null, strip.clientWidth, strip.scrollLeft, strip.scrollWidth, b.offsetLeft, b.offsetWidth, a.offsetWidth], [true, 400, 30, 900, 230, 190, 0]);
   assert.deepEqual(strip.getBoundingClientRect(), { x: 10, y: 20, width: 400, height: 100, left: 10, top: 20, right: 410, bottom: 120 });
   laid(r, { boxes: {}, layer: null });
   assert.deepEqual(toggles, ["open", "closed"]);
+  assert.deepEqual(changes, ["node open", "document DIV", "node closed", "document null"]);
+  strip.scrollLeft = 50;
+  strip.scrollTop = 7;
   await turn();
+  assert.deepEqual(host.calls.map((c) => c.params.args), [{ left: 50 }, { top: 7 }], "setting scrollLeft and scrollTop scrolls through ui.ref");
 });
 
 test("document: style elements in its head and body are the plugin's stylesheets, sent with ui.styles; searches over element trees", async () => {
@@ -327,11 +453,21 @@ test("document: style elements in its head and body are the plugin's stylesheets
   await new Promise((done) => setTimeout(done, 700));
   assert.deepEqual(host.calls, [], "only a plugin with the element look sends them");
 
-  root(h("div", { id: "found", className: "k" }, h("span", { className: "k" })));
+  const found = root(h("div", { id: "found", className: "k" }, h("span", { className: "k" })));
   assert.equal(g.document.getElementById("found").tagName, "DIV");
+  const sheet = g.document.createElement("style");
+  sheet.innerHTML = ".s {}";
+  assert.deepEqual([sheet.textContent, sheet.innerHTML], [".s {}", ".s {}"], "a style element's innerHTML is its text");
+  const gradient = g.document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+  g.document.getElementById("found").appendChild(gradient);
+  await turn();
+  assert.equal((found.tree as any).children[0].children[1].tag, "linearGradient", "createElementNS keeps the name's case");
   assert.equal(g.document.querySelectorAll(".k").length, 2);
   assert.equal(g.document.getElementById("missing"), null);
   assert.throws(() => g.document.querySelector("div:first-child"), { code: "ENOTSUP" });
+  unmount(found);
+  assert.equal(g.document.getElementById("found"), null, "an unmounted tree is not searched");
+  assert.equal(elementRoots.has(found), false, "nor kept");
   assert.throws(() => g.getComputedStyle(), { code: "ENOTSUP" });
 });
 

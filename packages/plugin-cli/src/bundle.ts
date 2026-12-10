@@ -118,7 +118,8 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
  * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
  * package holds only assets/, §3.1), imported CSS files (their `@import`s bundled in) stylesheets added to the
- * stand-ins' `document.head` when their module runs (§6.9), and other imported files empty strings; JSX follows the fork's tsconfig;
+ * stand-ins' `document.head` when their module runs (§6.9), or their text for a default import, and other imported files
+ * empty strings; JSX follows the fork's tsconfig;
  * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
  * bundled in.
  */
@@ -139,11 +140,21 @@ function decky(root: string, entry: string) {
     setup(b) {
       b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
+      // A CSS file imported for its text (`import css from "./x.css"`, as rollup's CSS plugins give it) gets only that;
+      // one imported for its effect is added to the stand-ins' document.head.
+      b.onResolve({ filter: /\.css$/ }, async (a) => {
+        if (a.pluginData === "css" || !a.importer) return undefined;
+        const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: "css" });
+        const spec = a.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const bound = new RegExp(`import\\s+[^'";]+?\\s+from\\s*['"]${spec}['"]`).test(readFileSync(a.importer, "utf8"));
+        return r.errors.length ? { errors: r.errors } : { path: r.path, suffix: bound ? "?text" : "" };
+      });
       b.onLoad({ filter: /\.css$/ }, async (a) => {
         const url = { name: "url", setup: (c: PluginBuild) => c.onResolve({ filter: /.*/ }, (u) => (u.kind === "url-token" ? { external: true } : undefined)) };
         const sheet = await build({ entryPoints: [a.path], bundle: true, write: false, logLevel: "silent", plugins: [url] });
         const css = JSON.stringify(sheet.outputFiles[0]!.text);
-        return { contents: `const s = document.createElement("style");\ns.textContent = ${css};\ndocument.head.appendChild(s);\nexport default s.textContent;\n`, loader: "js" };
+        const apply = `const s = document.createElement("style");\ns.textContent = ${css};\ndocument.head.appendChild(s);\n`;
+        return { contents: `${a.suffix === "?text" ? "" : apply}export default ${css};\n`, loader: "js" };
       });
       b.onLoad({ filter: /\.[^./\\]+$/ }, (a) => {
         if (/\.([cm]?[jt]sx?|json)$/.test(a.path)) return undefined;

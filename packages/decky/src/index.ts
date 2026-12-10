@@ -44,7 +44,8 @@ export const {
   Toaster, Toggle, ToggleField, ToggleFieldProps, ToggleProps, Unregisterable, WindowRouter,
 } = new Proxy({}, {
   get(_, name: string) {
-    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref }, p.children, ...(useContext(Elements) ? slots(p) : [])));
+    // On an element-tree root its children always come first in one list, so a slot appearing remounts nothing.
+    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref, ...(useContext(Elements) && { children: [p.children, ...slots(p)] }) }));
     components.add(c);
     return c;
   },
