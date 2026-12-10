@@ -324,6 +324,8 @@ pub struct SurfaceKey {
     pub id: String,
     /// The app of a game-page section (`None` for the other kinds).
     pub appid: Option<AppId>,
+    /// `format: "elements"` (§5.2: a separate instance for each format).
+    pub elements: bool,
 }
 
 /// What the supervisor reports about a plugin's sandbox for `plugins.list` (§8.2).

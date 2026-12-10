@@ -18,6 +18,7 @@ pub mod backend;
 pub mod broker;
 pub mod codec;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -943,9 +944,23 @@ pub mod invoke_methods {
     pub const BACKEND_EVENT: &str = "backend.event";
     /// `steam.callback {method, handle, args}` (Phase D, §7.2)
     pub const STEAM_CALLBACK: &str = "steam.callback";
+    /// `layout {surface, id, inst, view, boxes, layer}` (Phase D, §6.8)
+    pub const LAYOUT: &str = "layout";
     /// All invoke methods in §5.2 order.
-    pub const ALL: &[&str] =
-        &[ACTIVATE, DEACTIVATE, RENDER, UI_EVENT, SURFACE_CLOSED, EVENT, COMMAND, MENU, SETTINGS_CHANGED, BACKEND_EVENT, STEAM_CALLBACK];
+    pub const ALL: &[&str] = &[
+        ACTIVATE,
+        DEACTIVATE,
+        RENDER,
+        UI_EVENT,
+        SURFACE_CLOSED,
+        EVENT,
+        COMMAND,
+        MENU,
+        SETTINGS_CHANGED,
+        BACKEND_EVENT,
+        STEAM_CALLBACK,
+        LAYOUT,
+    ];
 }
 
 /// How long the host waits for the reply to an invoke (§5.2): `render` and `activate` 5 s,
@@ -1062,6 +1077,67 @@ pub struct RenderParams {
     pub inst: u64,
     /// Context (shape by surface).
     pub ctx: RenderCtx,
+    /// `elements` (Phase D, §6.8): the plugin may answer with element trees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<TreeFormat>,
+}
+
+/// `render`'s `format` (Phase D, §5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TreeFormat {
+    /// Element trees (§6.8).
+    Elements,
+}
+
+/// `layout` params (Phase D, §6.8 rule 11): shim-l3's report for an `elements` instance, or its modal (no
+/// `inst`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutParams {
+    /// Surface (`modal` with the modal id).
+    pub surface: Surface,
+    /// Contribution id or modal id.
+    pub id: String,
+    /// Surface instance (`None` exactly for modals).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::opt_safe_int")]
+    pub inst: Option<u64>,
+    /// The CSS size of the window the mount is in.
+    pub view: View,
+    /// `[x, y, w, h, scrollLeft, scrollTop, scrollWidth, scrollHeight]` in CSS px by node `key`, for the boxes
+    /// that changed (at most [`MAX_LAYOUT_BOXES`]).
+    pub boxes: BTreeMap<String, [f64; 8]>,
+    /// The key the host's layer shows, or `null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub layer: Option<String>,
+}
+
+/// At most this many boxes in one `layout` (§6.8 rule 11).
+pub const MAX_LAYOUT_BOXES: usize = 2000;
+
+impl LayoutParams {
+    /// The rules serde does not check: `inst` exactly when not a modal, at most [`MAX_LAYOUT_BOXES`] boxes, each `key`
+    /// a node `key` (1 to 64 bytes); so a report, merged ones too, stays well inside a line.
+    pub fn check(&self) -> Result<(), String> {
+        check_inst(self.surface, self.inst)?;
+        if self.boxes.len() > MAX_LAYOUT_BOXES {
+            return Err(format!("at most {MAX_LAYOUT_BOXES} boxes"));
+        }
+        if self.boxes.keys().any(|k| !(1..=crate::ui::elements::MAX_KEY_BYTES).contains(&k.len())) {
+            return Err("a box's key is 1 to 64 bytes".into());
+        }
+        Ok(())
+    }
+}
+
+/// `layout`'s `view`: a window's CSS size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    /// Width.
+    pub w: f64,
+    /// Height.
+    pub h: f64,
 }
 
 impl<'de> Deserialize<'de> for RenderParams {
@@ -1074,6 +1150,8 @@ impl<'de> Deserialize<'de> for RenderParams {
             #[serde(deserialize_with = "crate::strict::safe_int")]
             inst: u64,
             ctx: Value,
+            #[serde(default, deserialize_with = "crate::strict::some")]
+            format: Option<TreeFormat>,
         }
         let r = Raw::deserialize(d)?;
         let e = serde::de::Error::custom;
@@ -1082,7 +1160,7 @@ impl<'de> Deserialize<'de> for RenderParams {
             SurfaceKind::Route => RenderCtx::Route(serde_json::from_value(r.ctx).map_err(e)?),
             _ => RenderCtx::Focus(serde_json::from_value(r.ctx).map_err(e)?),
         };
-        Ok(RenderParams { surface: r.surface, id: r.id, inst: r.inst, ctx })
+        Ok(RenderParams { surface: r.surface, id: r.id, inst: r.inst, ctx, format: r.format })
     }
 }
 
@@ -1129,9 +1207,7 @@ impl<'de> Deserialize<'de> for UiEventParams {
         let r = RawUiEvent::deserialize(d)?;
         check_inst(r.surface, r.inst).map_err(serde::de::Error::custom)?;
         if let Some(v) = &r.value {
-            if !(v.is_boolean() || v.is_number() || v.is_string()) {
-                return Err(serde::de::Error::custom("`value` must be a boolean, number or string"));
-            }
+            crate::ui::elements::check_event_value(v).map_err(serde::de::Error::custom)?;
         }
         Ok(UiEventParams { surface: r.surface, id: r.id, inst: r.inst, handler: r.handler, value: r.value })
     }
@@ -1255,6 +1331,8 @@ pub enum Invoke {
     BackendEvent(BackendEventParams),
     /// `steam.callback` (Phase D)
     SteamCallback(SteamCallbackParams),
+    /// `layout` (Phase D)
+    Layout(LayoutParams),
 }
 
 /// Why an `invoke` could not be decoded (answer with `EINVAL`).
@@ -1284,8 +1362,11 @@ fn decode_params<T: DeserializeOwned>(method: &'static str, p: Value) -> Result<
     let bad = |reason: String| InvokeError::BadParams { method, reason };
     crate::strict::params_object(&p).map_err(|r| bad(r.into()))?;
     // Only the arguments a backend or Steam passes may hold null (plugin settings values never do).
-    let nulls: &[NullRule] =
-        if matches!(method, invoke_methods::BACKEND_EVENT | invoke_methods::STEAM_CALLBACK) { &[NullRule::Below("/args")] } else { &[] };
+    let nulls: &[NullRule] = match method {
+        invoke_methods::BACKEND_EVENT | invoke_methods::STEAM_CALLBACK => &[NullRule::Below("/args")],
+        invoke_methods::LAYOUT => &[NullRule::Below("/layer")],
+        _ => &[],
+    };
     crate::strict::check_nulls(&p, nulls).map_err(bad)?;
     serde_json::from_value(p).map_err(|e| bad(e.to_string()))
 }
@@ -1311,6 +1392,7 @@ impl Invoke {
             Invoke::SettingsChanged(_) => n::SETTINGS_CHANGED,
             Invoke::BackendEvent(_) => n::BACKEND_EVENT,
             Invoke::SteamCallback(_) => n::STEAM_CALLBACK,
+            Invoke::Layout(_) => n::LAYOUT,
         }
     }
 
@@ -1328,6 +1410,7 @@ impl Invoke {
             Invoke::SettingsChanged(p) => to_value(p),
             Invoke::BackendEvent(p) => to_value(p),
             Invoke::SteamCallback(p) => to_value(p),
+            Invoke::Layout(p) => to_value(p),
         }
     }
 
@@ -1359,6 +1442,11 @@ impl Invoke {
                     return Err(InvokeError::BadParams { method: n::STEAM_CALLBACK, reason: "`method` must be `Namespace.Method`".into() });
                 }
                 Invoke::SteamCallback(c)
+            }
+            n::LAYOUT => {
+                let l: LayoutParams = decode_params(n::LAYOUT, p)?;
+                l.check().map_err(|reason| InvokeError::BadParams { method: n::LAYOUT, reason })?;
+                Invoke::Layout(l)
             }
             other => return Err(InvokeError::UnknownMethod(other.to_owned())),
         })

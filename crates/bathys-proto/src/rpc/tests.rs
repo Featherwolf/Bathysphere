@@ -297,6 +297,38 @@ fn typed_invokes() {
     ] {
         assert!(Invoke::from_parts(m, bad.clone()).is_err(), "{m} {bad}");
     }
+    // Phase D, §6.8: `render`'s `format`, element events and `layout` (whose `layer` alone may be null).
+    let elements = json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {}, "format": "elements"});
+    assert_eq!(ok("render", elements.clone()).params(), elements);
+    ok("ui.event", json!({"surface": "route", "id": "big", "inst": 3, "handler": "h:1", "value": {"type": "click", "button": 0}}));
+    let layout = json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1280.0, "h": 800.0},
+                        "boxes": {"strip": [0.0, 10.0, 640.0, 120.0, 0.0, 0.0, 2400.0, 120.0]}, "layer": null});
+    assert_eq!(ok("layout", layout.clone()).params(), layout);
+    ok("layout", json!({"surface": "modal", "id": "m:1", "view": {"w": 1, "h": 1}, "boxes": {}, "layer": "gallery"}));
+    let many: serde_json::Map<String, Value> = (0..=2000).map(|i| (format!("k{i}"), json!([0, 0, 0, 0, 0, 0, 0, 0]))).collect();
+    for bad in [
+        json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {}, "format": "html"}),
+        json!({"surface": "quickAccessTab", "id": "qam", "inst": 2, "ctx": {}, "format": null}),
+    ] {
+        assert!(Invoke::from_parts("render", bad.clone()).is_err(), "{bad}");
+    }
+    for bad in [
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {}}),
+        json!({"surface": "route", "id": "big", "view": {"w": 1, "h": 1}, "boxes": {}, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"k": [0, 0]}, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": null, "boxes": {}, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": many, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"k".repeat(65): [0, 0, 0, 0, 0, 0, 0, 0]}, "layer": null}),
+        json!({"surface": "route", "id": "big", "inst": 3, "view": {"w": 1, "h": 1}, "boxes": {"": [0, 0, 0, 0, 0, 0, 0, 0]}, "layer": null}),
+    ] {
+        assert!(Invoke::from_parts("layout", bad.clone()).is_err(), "{bad}");
+    }
+    // The largest report, 2,000 boxes of keys of 64 bytes at the longest numbers, fits one line.
+    let key = |i: usize| format!("{i:0>64}");
+    let worst: serde_json::Map<String, Value> = (0..2000).map(|i| (key(i), json!(vec![-1.234_567_890_123_456_7e-300_f64; 8]))).collect();
+    let layout = json!({"surface": "modal", "id": "m:1", "view": {"w": 1, "h": 1}, "boxes": worst, "layer": key(0)});
+    let line = encode_line(&HostToRuntime::invoke(u64::MAX, &ok("layout", layout))).unwrap();
+    assert!(line.len() < MAX_LINE_BYTES, "{}", line.len());
     ok("ui.event", json!({"surface": "modal", "id": "m:2", "handler": "h:1", "value": true}));
     ok("ui.event", json!({"surface": "panel", "id": "main", "inst": 1, "handler": "h:1"}));
     assert!(Invoke::from_parts("ui.event", json!({"surface": "panel", "id": "main", "handler": "h:1"})).is_err());

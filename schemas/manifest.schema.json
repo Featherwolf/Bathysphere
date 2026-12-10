@@ -897,6 +897,12 @@
         "commit"
       ]
     },
+    "look": {
+      "enum": [
+        "bathysphere",
+        "elements"
+      ]
+    },
     "settings": {
       "type": "array",
       "items": {

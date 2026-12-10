@@ -80,6 +80,14 @@ struct L3State {
     copies: VecDeque<Instant>,
 }
 
+impl L3State {
+    /// Is the `elements` point healthy (§7.3), so that a plugin with the element look gets element trees?
+    fn elements_ok(&self) -> bool {
+        let ok = |p| self.points.get(&p).map(|h: &PointHealth| h.ok);
+        ok(L3Point::Elements) == Some(true) && ok(L3Point::Resolver) != Some(false)
+    }
+}
+
 #[derive(Debug)]
 struct State {
     tracker: Tracker,
@@ -709,11 +717,35 @@ impl Svc {
             }
         };
         if changed {
-            let push = bathys_proto::api::Push::new(push_names::L3_MOUNTS, &L3Mounts { points });
+            let push = bathys_proto::api::Push::new(push_names::L3_MOUNTS, &L3Mounts { points: points.clone() });
             if !self.link.push(&push) {
                 // Not connected: forget it, the next injection gets a fresh push.
                 lock(&self.st).l3.pushed = None;
+                return;
             }
+            self.push_all_styles(false);
+        }
+    }
+
+    /// §6.9 rule 5: each mounted plugin's checked CSS after each `l3.mounts` (a set that is not empty), and when the
+    /// `elements` point becomes healthy (`all`: every set, an empty one too, since none was pushed while it was not).
+    fn push_all_styles(&self, all: bool) {
+        let mut plugins: Vec<PluginId> = lock(&self.st).l3.pushed.iter().flatten().map(|m| m.plugin.clone()).collect();
+        plugins.dedup();
+        for p in plugins {
+            let sheets = self.ctx.svc().supervisor.styles(&p);
+            if all || !sheets.is_empty() {
+                self.push_styles(&p, sheets);
+            }
+        }
+    }
+
+    /// `styles {plugin, sheets}` (§6.9) to shim-l3, for a plugin of the latest `l3.mounts`, while the `elements` point
+    /// is healthy.
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        if self.plugin_mounted(plugin) && lock(&self.st).l3.elements_ok() {
+            let p = bathys_proto::shim::StylesPush { plugin: plugin.clone(), sheets };
+            self.link.push(&bathys_proto::api::Push::new(push_names::STYLES, &p));
         }
     }
 
@@ -819,6 +851,10 @@ impl Svc {
                 let r = svc.supervisor.open_surface(inj.conn, &sp).await?;
                 lock(&self.st).l3.opened.insert((sp.plugin.clone(), sp.surface, sp.id.clone(), r.inst));
                 to_value(&r)
+            }
+            op_names::UI_LAYOUT => {
+                let (plugin, l) = bathys_proto::shim::ui_layout(&p)?;
+                svc.supervisor.layout(inj.conn, &plugin, l).map(|()| json!({}))
             }
             op_names::SURFACE_CLOSE => {
                 let cp: SurfaceCloseParams =
@@ -968,13 +1004,15 @@ impl Svc {
     }
 
     async fn l3_health(&self, inj: InjectionInfo, h: L3HealthParams) {
-        let (close, changed) = {
+        let (close, changed, elements) = {
             let mut st = lock(&self.st);
             if st.l3.loaded_for != Some(inj.n) && st.l3.loading != Some(inj.n) {
                 return;
             }
             let before = l3::paused_points(&st.l3.points);
+            let elements_before = st.l3.elements_ok();
             st.l3.points.insert(h.point, PointHealth { point: h.point, ok: h.ok, reason: h.reason.clone() });
+            let elements = (elements_before != st.l3.elements_ok()).then_some(!elements_before);
             let after = l3::paused_points(&st.l3.points);
             let newly: HashSet<MountPoint> = after.difference(&before).copied().collect();
             let close: Vec<(PluginId, SurfaceKind, String, u64)> = st
@@ -987,12 +1025,25 @@ impl Svc {
             for c in &close {
                 st.l3.opened.remove(c);
             }
-            (close, before != after)
+            (close, before != after, elements)
         };
         let sup = self.ctx.svc().supervisor.clone();
-        for (plugin, kind, id, inst) in close {
-            let p = SurfaceCloseParams { plugin, surface: kind.into(), id, inst: Some(inst) };
+        let mut close: Vec<SurfaceCloseParams> = close
+            .into_iter()
+            .map(|(plugin, kind, id, inst)| SurfaceCloseParams { plugin, surface: kind.into(), id, inst: Some(inst) })
+            .collect();
+        // §5.2: the element-tree instances close when the point stops being healthy (shim-l3 opens them again).
+        if elements == Some(false) {
+            close.extend(sup.element_instances(inj.conn));
+        }
+        for p in close {
             let _ = sup.close_surface(inj.conn, &p).await;
+            if let (Some(inst), Some(kind)) = (p.inst, p.surface.kind()) {
+                lock(&self.st).l3.opened.remove(&(p.plugin, kind, p.id, inst));
+            }
+        }
+        if elements == Some(true) {
+            self.push_all_styles(true);
         }
         if changed {
             self.recompute_mounts();
@@ -1383,6 +1434,12 @@ impl Svc {
 
 #[async_trait]
 impl LinkEvents for Svc {
+    async fn on_unanswered(&self, inj: InjectionInfo, p: Value, v: Value) {
+        let (Ok(sp), Some(inst)) = (serde_json::from_value::<SurfaceOpenParams>(p), v["inst"].as_u64()) else { return };
+        let cp = SurfaceCloseParams { plugin: sp.plugin, surface: sp.surface.into(), id: sp.id, inst: Some(inst) };
+        let _ = self.ctx.svc().supervisor.close_surface(inj.conn, &cp).await;
+    }
+
     async fn on_request(&self, inj: InjectionInfo, op: &str, p: Value) -> RpcResult<Value> {
         if lock(&self.st).inj != Some(inj) {
             return Err(rpc_err(ErrorCode::Eperm, "not the current injection"));
@@ -1568,6 +1625,14 @@ impl SteamService for SteamSvc {
 
     fn route_mounted(&self, plugin: &PluginId, id: &str) -> bool {
         self.inner.mounted(plugin, MountPoint::Route, id)
+    }
+
+    fn elements_ok(&self) -> bool {
+        lock(&self.inner.st).l3.elements_ok()
+    }
+
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        self.inner.push_styles(plugin, sheets);
     }
 
     async fn open_steam_url(&self, url: &str) -> RpcResult<()> {

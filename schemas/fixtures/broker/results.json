@@ -409,6 +409,8 @@
       "opened": false
     },
     "ui.navigate": {},
+    "ui.styles": {},
+    "ui.ref": {},
     "backend.call": {
       "notes": [
         "a",

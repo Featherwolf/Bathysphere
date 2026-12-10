@@ -159,8 +159,10 @@ Done:
   commit it pins, and Bathysphere's release holds no plugin key and no token into the fork.
 
 In progress: Decky plugins drawn as they look on Decky (under Next), in steps: 2a, bathys-proto's checks of element
-trees and plugin CSS and `element-components.json` (#42); then 2b, hostd's wiring; 3, the stand-ins; 4, shim-l3; 5, the
-device test.
+trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#45: manifest `look`, `format:
+"elements"`, the checks off the async runtime within a per-plugin budget, the document count, `ui.styles`, `ui.ref`,
+`layout` and the `styles` and `ref` pushes), reviewed in six rounds and a check of round 6's fixes; then
+3, the stand-ins; 4, shim-l3; 5, the device test.
 
 Next, in the order the owner agreed:
 - The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release

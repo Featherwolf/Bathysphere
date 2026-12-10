@@ -522,6 +522,13 @@ test("shim-l3 port: once per injection from the handler, L3 ops out, L3 pushes a
   // L2 pushes never reach the port.
   await r.ask("shim.call", { id: 99, method: "System.GetOSType", args: [] });
   assert.equal(got.length, 2);
+  // §7.1: trees, modals and (Phase D) stylesheets up to 4 MiB reach shim-l3, any other push up to 1 MiB.
+  const big = "a".repeat(2 * 1024 * 1024);
+  r.push("styles", { plugin: "io.github.a.b", sheets: [big] });
+  r.push("ref", { plugin: "io.github.a.b", surface: "quickAccessTab", id: "q", inst: 1, key: big, op: "focus" });
+  r.push("styles", { plugin: "io.github.a.b", sheets: [big, big] });
+  assert.deepEqual(got.slice(2).map((m) => (m as { ev: string }).ev), ["styles"]);
+  got.length = 2;
   let closed = false;
   port.onClose(() => (closed = true));
   const open = port.request("surface.open", { plugin: "io.github.a.b", surface: "quickAccessTab", id: "q", ctx: {} });

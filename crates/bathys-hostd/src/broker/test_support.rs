@@ -128,6 +128,11 @@ impl Supervisor for FakeSupervisor {
     fn set_route_params(&self, _plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
         self.route_params.lock().unwrap().push((id.to_owned(), params));
     }
+    /// The dialog target shows the node; key `loud` is a video with sound.
+    fn ref_target(&self, _plugin: &PluginId, p: &bathys_proto::rpc::broker::RefParams) -> RpcResult<(ConnId, bool)> {
+        let target = *self.target.lock().unwrap();
+        target.map(|c| (c, p.key == "loud")).ok_or_else(|| rpc_err(ErrorCode::Einval, "nothing shown"))
+    }
     fn route_pages(&self, _plugin: &PluginId) -> Vec<(ConnId, String)> {
         self.route_pages.lock().unwrap().clone()
     }
@@ -184,18 +189,39 @@ impl Supervisor for FakeSupervisor {
     async fn clear_suspension(&self, _plugin: &PluginId) {}
 }
 
-/// A connection that records its pushes.
-#[derive(Debug, Default)]
+/// A connection that records its pushes; while `refuse` is set, it refuses what it is offered, as shim-l3's queue
+/// does over a plugin's share (§7.1).
+#[derive(Default)]
 pub(crate) struct RecSink {
     got: Mutex<Vec<Push>>,
     notify: tokio::sync::Notify,
+    refuse: std::sync::atomic::AtomicBool,
+    /// Run once at the start of the next offer, before it is recorded.
+    before: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl std::fmt::Debug for RecSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecSink").finish_non_exhaustive()
+    }
 }
 
 impl ClientSink for RecSink {
     fn send(&self, push: &Push) -> bool {
+        self.offer(push) != crate::clients::Offer::Gone
+    }
+
+    fn offer(&self, push: &Push) -> crate::clients::Offer {
+        let before = self.before.lock().unwrap().take();
+        if let Some(f) = before {
+            f();
+        }
+        if self.refuse.load(Ordering::Relaxed) {
+            return crate::clients::Offer::Refused;
+        }
         self.got.lock().unwrap().push(push.clone());
         self.notify.notify_waiters();
-        true
+        crate::clients::Offer::Queued
     }
 }
 
@@ -208,6 +234,16 @@ pub(crate) struct TestConn {
 }
 
 impl TestConn {
+    /// Refuse what the connection is offered (or stop refusing).
+    pub(crate) fn refuse(&self, on: bool) {
+        self.sink.refuse.store(on, Ordering::Relaxed);
+    }
+
+    /// Run `f` at the start of the next offer to the connection, before it is recorded.
+    pub(crate) fn before_offer(&self, f: impl FnOnce() + Send + 'static) {
+        *self.sink.before.lock().unwrap() = Some(Box::new(f));
+    }
+
     /// Every push so far as `(ev, p)`.
     pub(crate) fn pushes(&self) -> Vec<(String, Value)> {
         self.sink.got.lock().unwrap().iter().map(|p| (p.ev.clone(), p.p.clone())).collect()

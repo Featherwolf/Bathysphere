@@ -83,7 +83,7 @@ export interface ValidateOptions {
 export const TOP_KEYS = new Set([
   "$schema", "manifestVersion", "id", "name", "version", "description", "authors", "license", "source", "api", "main", "icon",
   "categories", "contributes", "permissions", "network", "media", "events", "launchOptions", "homeRead", "envRead", "userUnits",
-  "systemRead", "backend", "programs", "actions", "steamWrites", "upstream", "settings", "tier",
+  "systemRead", "backend", "programs", "actions", "steamWrites", "upstream", "look", "settings", "tier",
 ]);
 const CONTRIB_KINDS = new Set([...Object.keys(CONTRIBUTION_LAYER), "background"]);
 const ID_RE = /^[a-z0-9]+(\.[a-z0-9-]+){2,}$/;
@@ -981,6 +981,8 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
     }
   }
 
+  if (m.look !== undefined && m.look !== "bathysphere" && m.look !== "elements") add("high", "manifest.look", "/look", 'look must be "bathysphere" or "elements"', String(m.look));
+
   // contributes
   const contributes: Record<string, string[]> = {};
   const instructions: InstructionSummary[] = [];
@@ -1069,7 +1071,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   // Phase D fields need `api` `^1.2` (§3.2): a range that includes host API 1.1.0 is refused at each of them,
   // once it includes the host API (bathys-proto checks only such a range).
   if (typeof m.api === "string" && satisfies(HOST_API_VERSION, m.api) && satisfies("1.1.0", m.api)) {
-    const phaseD = ["backend", "programs", "actions", "steamWrites", "upstream"].filter((f) => m[f] !== undefined).map((f) => `/${f}`);
+    const phaseD = ["backend", "programs", "actions", "steamWrites", "upstream", "look"].filter((f) => m[f] !== undefined).map((f) => `/${f}`);
     if (isObj(c) && c.routes !== undefined) phaseD.push("/contributes/routes");
     for (const p of phaseD) add("high", "manifest.phase-d-api", p, `Phase D fields need an api range without host API 1.1.0, such as ^1.2 (api is "${m.api}")`, m.api);
   }

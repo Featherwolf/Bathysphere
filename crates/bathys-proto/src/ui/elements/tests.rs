@@ -434,6 +434,13 @@ fn urls_follow_their_rules() {
     let t = json!({"type": "elements", "children": [{"key": "i", "tag": "img", "props": {"src": "asset:drop.png"}}, {"key": "j", "tag": "img", "props": {"src": "asset:a.png", "style": {"background": "url(asset:a.png)"}}}]});
     let t = check_elements(ID, &t, &mut Odd).unwrap().tree;
     assert!(t["children"][0].get("props").is_none() && t["children"][1].get("props") == Some(&json!({"style": {}})), "{t}");
+    // hostd hears only of the URLs that pass image.src's rules: it serves what it is given (§6.4).
+    let mut host = Fake::default();
+    let refused =
+        ["http://img.example.com/a.png", "https://img.example.com:8443/a.png", "asset:a.gif", "data:image/svg+xml;base64,PHN2Zz4="];
+    let t = json!({"type": "elements", "children": refused.iter().enumerate().map(|(i, u)| json!({"key": format!("i{i}"), "tag": "img", "props": {"src": u}})).collect::<Vec<_>>()});
+    check_elements(ID, &t, &mut host).unwrap();
+    assert_eq!(host.0, Vec::<String>::new());
 }
 
 #[test]

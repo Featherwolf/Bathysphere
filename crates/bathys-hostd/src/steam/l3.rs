@@ -208,13 +208,14 @@ pub fn no_pack_reason(bundler: Bundler, clstamp: &str) -> String {
 }
 
 /// The §7.1 order of the points (health lists them in it).
-pub const POINT_ORDER: [L3Point; 6] = [
+pub const POINT_ORDER: [L3Point; 7] = [
     L3Point::Resolver,
     L3Point::GamePage,
     L3Point::QuickAccessTab,
     L3Point::ContextMenu,
     L3Point::Media,
     L3Point::Route,
+    L3Point::Elements,
 ];
 
 /// The mount point of a surface kind (panels are L1 only).
@@ -300,6 +301,7 @@ pub fn points_state(points: &HashMap<L3Point, PointHealth>) -> Option<(bool, Opt
             L3Point::ContextMenu => "context menu",
             L3Point::Media => "media",
             L3Point::Route => "pages",
+            L3Point::Elements => "element look",
         })
         .collect();
     if failed.is_empty() {
