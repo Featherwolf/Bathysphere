@@ -561,7 +561,14 @@ impl HostDialogs {
                 self.finish(&id, None, false);
                 return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
             }
-            Offer::Queued | Offer::Replaced => {}
+            // Finished while it was offered (its run ended): that `dialog.closed` went before the `dialog.open`, so
+            // it goes again after it.
+            Offer::Queued | Offer::Replaced => {
+                if !self.lock().by_id.contains_key(&id) {
+                    let closed = DialogClosedPush { dialog_id: id.clone() };
+                    self.ctx.clients().send(target, &Push::new(push_names::DIALOG_CLOSED, &closed));
+                }
+            }
         }
         let answer = rx.await.unwrap_or_default();
         drop(pending);
@@ -787,6 +794,53 @@ mod tests {
         call(&env, &c, "ui.navigate", json!({"path": "/notes/570"})).await.unwrap();
         assert_eq!(shim.pushes(), [("route.open".to_owned(), json!({"plugin": c.plugin.id, "id": "game"}))]);
         assert_eq!(env.sup.route_params.lock().unwrap().len(), 1);
+    }
+
+    /// shim-l3 answers a sheet it has nowhere to draw as its Cancel (`false`, `null` for details): the call ends and
+    /// the plugin's activation clock, paused while the sheet was open, runs again.
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_shim_l3_answers_as_cancel_ends_and_the_clock_runs_again() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        let fresh = || env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.ref", 2000);
+        let sheets = [
+            ("ui.confirm", json!({"title": "Delete?", "body": "Really", "ok": "Delete"}), json!(false), json!(false)),
+            ("ui.details", json!({"title": "About", "body": "Text"}), Value::Null, json!({})),
+        ];
+        for (method, p, cancel, want) in sheets {
+            env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+            let (ctx, c2) = (env.ctx.clone(), c.clone());
+            let task = tokio::spawn(async move { ctx.svc().broker.call(&c2, method, &p).await });
+            let (_, open) = shim.next_push().await;
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert!(fresh(), "{method}: the clock is paused while the sheet is open");
+            let answer = json!({"dialogId": open["dialogId"], "value": cancel});
+            env.ctx.svc().dialogs.answer(shim.conn, &serde_json::from_value(answer).unwrap()).unwrap();
+            assert_eq!(task.await.unwrap().unwrap(), want, "{method}");
+            tokio::time::advance(Duration::from_millis(2100)).await;
+            assert!(!fresh(), "{method}: the clock runs again");
+        }
+    }
+
+    /// A sheet whose run ends between hostd recording it and offering it still closes: its `dialog.closed` came
+    /// before its `dialog.open`, so it is sent again after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_sheet_finished_before_it_is_offered_is_closed_after_it() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(&M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#), &[]);
+        env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let (ctx, plugin) = (env.ctx.clone(), c.plugin.id.clone());
+        shim.before_offer(move || ctx.svc().dialogs.close_for_plugin(&plugin));
+        assert_eq!(call(&env, &c, "ui.details", json!({"title": "About", "body": "Text"})).await.unwrap(), json!({}));
+        let pushes = shim.pushes();
+        let evs: Vec<&str> = pushes.iter().map(|(ev, _)| ev.as_str()).collect();
+        assert_eq!(evs, ["dialog.closed", "dialog.open", "dialog.closed"]);
+        assert!(pushes.iter().all(|(_, p)| p["dialogId"] == pushes[0].1["dialogId"]));
+        assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
     }
 
     /// §5.3 `ui.ref`: `showPopover` and `requestFullscreen` spend a user activation of the last 2 s; `scrollIntoView`
