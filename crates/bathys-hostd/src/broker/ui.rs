@@ -123,11 +123,13 @@ async fn navigate_to(sh: &Shared, call: &CallCtx, p: &Value) -> RpcResult<()> {
         Some(Navigation::Route(r, params)) => {
             let sup = &sh.ctx.svc().supervisor;
             let conns = sup.route_targets(plugin, &r.id)?;
-            sup.set_route_params(plugin, &r.id, params);
             let push = Push::new(push_names::ROUTE_OPEN, &RouteOpenPush { plugin: plugin.clone(), id: r.id.clone() });
-            for conn in conns {
-                sh.ctx.clients().send(conn, &push);
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the page does not open and its params stay.
+            let offers: Vec<Offer> = conns.into_iter().map(|conn| sh.ctx.clients().offer(conn, &push)).collect();
+            if offers.contains(&Offer::Refused) {
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
             }
+            sup.set_route_params(plugin, &r.id, params);
             Ok(())
         }
         Some(Navigation::SteamPage(url)) => sh.cfg.steam_urls.open(&sh.ctx, &url).await,
@@ -548,9 +550,18 @@ impl HostDialogs {
             sh.limits.dialog_opened(&dialog.plugin);
         }
         let pending = Pending { dialogs: self, id: id.clone() };
-        if !self.ctx.clients().send(target, &Push::new(push_names::DIALOG_OPEN, &dialog)) {
-            drop(pending);
-            return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
+        match self.ctx.clients().offer(target, &Push::new(push_names::DIALOG_OPEN, &dialog)) {
+            Offer::Gone => {
+                drop(pending);
+                return Err(rpc_err(ErrorCode::Einval, "the renderer for the dialog is gone"));
+            }
+            // §7.1: over the plugin's share of shim-l3's queue (Steam busy), the sheet is never shown: it is gone again
+            // (its activation clock running), with nothing to close.
+            Offer::Refused => {
+                self.finish(&id, None, false);
+                return Err(rpc_err(ErrorCode::Ebusy, "Steam is busy: try again"));
+            }
+            Offer::Queued | Offer::Replaced => {}
         }
         let answer = rx.await.unwrap_or_default();
         drop(pending);
@@ -737,6 +748,45 @@ mod tests {
         tokio::time::advance(Duration::from_millis(2100)).await;
         assert_eq!(nav(menus).await.unwrap_err().code, ErrorCode::Eperm);
         assert_eq!(shim.pushes().len(), 3);
+    }
+
+    /// §7.1: a `ui.confirm` or `ui.details` sheet, or a page `ui.navigate` opens, that shim-l3's queue refuses (the
+    /// plugin's share used up while Steam is busy) is never shown: the call answers `EBUSY` at once and leaves nothing
+    /// behind. No dialog stays open to pause the plugin's activation clock, and the page's params are not set.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_sheet_or_page_answers_ebusy_and_leaves_nothing() {
+        let env = Env::started().await;
+        let shim = env.connect_shim();
+        env.sup.set_target(Some(shim.conn));
+        let c = env.call_ctx(
+            &M.replace(r#""api":"^1.1""#, r#""api":"^1.2""#).replace(
+                r#""contributes":{"#,
+                r#""contributes":{"routes":[{"id":"game","title":"Game","path":"/notes/:appid"}],"#,
+            ),
+            &[],
+        );
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        press();
+        shim.refuse(true);
+        let sheets = [
+            ("ui.confirm", json!({"title": "Delete?", "body": "Really", "ok": "Delete"})),
+            ("ui.details", json!({"title": "About", "body": "Text"})),
+        ];
+        for (method, p) in sheets {
+            let answer = tokio::time::timeout(Duration::from_secs(1), call(&env, &c, method, p)).await;
+            assert_eq!(answer.expect("answered at once").unwrap_err().code, ErrorCode::Ebusy, "{method}");
+        }
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        assert!(!env.ctx.svc().broker.has_activation(&c.plugin.id, "ui.ref", 2000), "the press aged: no clock paused");
+        press();
+        let e = call(&env, &c, "ui.navigate", json!({"path": "/notes/570"})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Ebusy);
+        assert!(env.sup.route_params.lock().unwrap().is_empty() && shim.pushes().is_empty());
+        shim.refuse(false);
+        press();
+        call(&env, &c, "ui.navigate", json!({"path": "/notes/570"})).await.unwrap();
+        assert_eq!(shim.pushes(), [("route.open".to_owned(), json!({"plugin": c.plugin.id, "id": "game"}))]);
+        assert_eq!(env.sup.route_params.lock().unwrap().len(), 1);
     }
 
     /// §5.3 `ui.ref`: `showPopover` and `requestFullscreen` spend a user activation of the last 2 s; `scrollIntoView`

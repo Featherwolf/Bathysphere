@@ -189,18 +189,27 @@ impl Supervisor for FakeSupervisor {
     async fn clear_suspension(&self, _plugin: &PluginId) {}
 }
 
-/// A connection that records its pushes.
+/// A connection that records its pushes; while `refuse` is set, it refuses what it is offered, as shim-l3's queue
+/// does over a plugin's share (§7.1).
 #[derive(Debug, Default)]
 pub(crate) struct RecSink {
     got: Mutex<Vec<Push>>,
     notify: tokio::sync::Notify,
+    refuse: std::sync::atomic::AtomicBool,
 }
 
 impl ClientSink for RecSink {
     fn send(&self, push: &Push) -> bool {
+        self.offer(push) != crate::clients::Offer::Gone
+    }
+
+    fn offer(&self, push: &Push) -> crate::clients::Offer {
+        if self.refuse.load(Ordering::Relaxed) {
+            return crate::clients::Offer::Refused;
+        }
         self.got.lock().unwrap().push(push.clone());
         self.notify.notify_waiters();
-        true
+        crate::clients::Offer::Queued
     }
 }
 
@@ -213,6 +222,11 @@ pub(crate) struct TestConn {
 }
 
 impl TestConn {
+    /// Refuse what the connection is offered (or stop refusing).
+    pub(crate) fn refuse(&self, on: bool) {
+        self.sink.refuse.store(on, Ordering::Relaxed);
+    }
+
     /// Every push so far as `(ev, p)`.
     pub(crate) fn pushes(&self) -> Vec<(String, Value)> {
         self.sink.got.lock().unwrap().iter().map(|p| (p.ev.clone(), p.p.clone())).collect()

@@ -161,7 +161,7 @@ Done:
 In progress: Decky plugins drawn as they look on Decky (under Next), in steps: 2a, bathys-proto's checks of element
 trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#45: manifest `look`, `format:
 "elements"`, the checks off the async runtime within a per-plugin budget, the document count, `ui.styles`, `ui.ref`,
-`layout` and the `styles` and `ref` pushes), in its fifth round of review; then 3, the stand-ins; 4, shim-l3; 5, the
+`layout` and the `styles` and `ref` pushes), in its sixth round of review; then 3, the stand-ins; 4, shim-l3; 5, the
 device test.
 
 Next, in the order the owner agreed:
