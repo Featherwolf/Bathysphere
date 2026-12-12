@@ -170,7 +170,7 @@ export class SurfaceInstance {
 
   /** A tree: an element tree goes to its target (the view switches to it), a §6 one to the bridge. */
   private draw(tree: unknown, rev: unknown, reset: boolean): void {
-    const el = this.set.deps.elements?.();
+    const el = isObject(tree) && tree["type"] === "elements" ? this.set.deps.elements?.() : null;
     const was = this.target;
     this.target ??= el ? this.newTarget(this.doc, this.surface !== "quickAccessTab", (op, p) => this.send(op, p)) : null;
     if (!this.target?.set(tree, rev)) {
@@ -182,7 +182,7 @@ export class SurfaceInstance {
   }
 
   newTarget(doc: Document, mainOnly: boolean, send: Target["send"]): Target {
-    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send);
+    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered);
   }
 
   /** The surface view follows a switch between the bridge and an element tree. */
@@ -195,7 +195,7 @@ export class SurfaceInstance {
     for (const f of [...this.subs]) f();
   }
 
-  /** What an element target says to hostd, for this instance or `modalId`. */
+  /** What a target or the renderer says to hostd, for this instance or `modalId`. */
   send(op: string, p: Record<string, unknown>, modalId?: string): void {
     if (this.state !== "open" || this.inst === null) return;
     this.lastActive = Date.now();
@@ -248,21 +248,18 @@ export class SurfaceInstance {
   private event(e: RendererEvent): void {
     if (this.state !== "open" || this.inst === null) return;
     this.lastActive = Date.now();
-    const host = this.set.deps.host;
-    const base = (modalId?: string): Record<string, unknown> =>
-      modalId ? { plugin: this.mount.plugin, surface: "modal", id: modalId } : { plugin: this.mount.plugin, surface: this.surface, id: this.mount.id, inst: this.inst };
     const fire = (op: string, p: Record<string, unknown>): void => {
-      void host.request(op, p).catch((err) => this.set.deps.log.add(`${op} failed: ${String(get(err, "code") ?? err)}`));
+      void this.set.deps.host.request(op, p).catch((err) => this.set.deps.log.add(`${op} failed: ${String(get(err, "code") ?? err)}`));
     };
     switch (e.kind) {
       case "ui.event":
-        fire("ui.event", { ...base(e.modalId), handler: e.handler, ...(e.value !== undefined ? { value: e.value } : {}) });
+        this.send("ui.event", { handler: e.handler, ...(e.value !== undefined ? { value: e.value } : {}) }, e.modalId);
         break;
       case "ui.setting":
-        fire("ui.setting", { ...base(e.modalId), key: e.key, value: e.value });
+        this.send("ui.setting", { key: e.key, value: e.value }, e.modalId);
         break;
       case "link.open":
-        fire("link.open", { ...base(e.modalId), href: e.href });
+        this.send("link.open", { href: e.href }, e.modalId);
         break;
       case "dialog.answer":
         this.dialogs.delete(e.dialogId);
@@ -271,7 +268,7 @@ export class SurfaceInstance {
         break;
       case "modal.close":
         this.modals.delete(e.modalId);
-        fire("surface.close", { plugin: this.mount.plugin, surface: "modal", id: e.modalId });
+        this.send("surface.close", {}, e.modalId);
         break;
       case "copy": {
         // A host Copy button (D-COPY-PATH): report it before the text lands, so hostd refuses
@@ -295,6 +292,9 @@ export class SurfaceInstance {
 export class Surfaces {
   private readonly all = new Set<SurfaceInstance>();
   private readonly instructions = new Map<string, InstructionData[] | "pending" | "failed">();
+  /** Plugins to draw again at the next refresh, with the media references that arrived (`null`: any). */
+  private readonly due = new Map<string, Set<string> | null>();
+  private dueTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(readonly deps: SurfaceDeps) {
     const h = deps.host;
@@ -404,12 +404,27 @@ export class Surfaces {
     return undefined;
   }
 
-  refreshPlugin(plugin: string): void {
-    for (const s of this.all) if (s.mount.plugin === plugin) s.refresh();
-    this.deps.elements?.()?.E.styles.refresh(plugin);
+  /**
+   * Draw a plugin's surfaces again (media or instructions arrived), at most once a frame; its CSS
+   * is written again only when it names a media reference that arrived.
+   */
+  refreshPlugin(plugin: string, ref?: string): void {
+    const refs = this.due.has(plugin) ? this.due.get(plugin)! : new Set<string>();
+    this.due.set(plugin, ref === undefined || refs === null ? null : refs.add(ref));
+    this.dueTimer ??= setTimeout(() => {
+      this.dueTimer = null;
+      const due = [...this.due];
+      this.due.clear();
+      for (const [p, refs] of due) {
+        for (const s of this.all) if (s.mount.plugin === p) s.refresh();
+        this.deps.elements?.()?.E.styles.refresh(p, refs);
+      }
+    }, 16);
   }
 
   closeAll(): void {
+    if (this.dueTimer !== null) clearTimeout(this.dueTimer);
+    this.dueTimer = null;
     for (const s of [...this.all]) s.close();
   }
 

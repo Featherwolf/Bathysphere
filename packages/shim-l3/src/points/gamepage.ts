@@ -19,6 +19,7 @@
 //   elementFromPoint at the centre of the slot's visible part hits the slot and the content above
 //   it (Play) is not covered; more than 3 failed reattaches in 30 s pauses the point. A failed
 //   test reports `l3.health {point: "gamePage", ok: false}` and the point unmounts itself.
+import { MOUNT_ATTR } from "../constants";
 import { EarlyNav } from "../earlynav";
 import { focusFirstStop } from "../focusutil";
 import { ancestors, fiberOf, hostAncestor, ret, rootFiberOf, walk, type Fiber } from "../fiber";
@@ -194,7 +195,8 @@ export class GamePagePoint {
     const types = new Set<unknown>();
     const cls = res.value<string>("gamePage.containerClass");
     if (typeof cls === "string") {
-      for (const el of Array.from(doc.querySelectorAll(`.${cls}`)).slice(0, 64)) {
+      // Steam's own: a plugin's element in an element-tree mount may carry the class too
+      for (const el of Array.from(doc.querySelectorAll(`.${cls}`)).filter((e) => !e.closest(`[${MOUNT_ATTR}]`)).slice(0, 64)) {
         for (const f of ancestors(fiberOf(el), 120)) {
           if (isOverview(f)) {
             overviews.add(f);

@@ -41,7 +41,7 @@ export const STEAM_COMPONENTS = [
   "Focusable", "DialogButton", "DialogButtonPrimary", "DialogButtonSecondary", "Field", "ToggleField", "Toggle", "DialogCheckbox",
   "SliderField", "Dropdown", "DropdownItem", "TextField", "Spinner", "SteamSpinner", "ProgressBar", "ProgressBarWithInfo",
   "ProgressBarItem", "Marquee", "Tabs", "SidebarNavigation", "ScrollPanelGroup", "DialogBody", "DialogBodyText", "DialogHeader",
-  "DialogSubHeader", "DialogFooter", "DialogControlsSection", "DialogControlsSectionHeader", "ModalRoot", "ModalPosition", "ConfirmModal",
+  "DialogSubHeader", "DialogFooter", "DialogControlsSection", "DialogControlsSectionHeader", "ModalRoot", "ConfirmModal",
 ] as const;
 
 /** The lookup of a component, where it is not `component.<name>`. */
@@ -140,8 +140,10 @@ export class Styles {
     this.refresh(plugin);
   }
 
-  /** Host media arrived, or the sheets changed: write the plugin's elements again. */
-  refresh(plugin: string): void {
+  /** The sheets changed, or host media arrived (`refs`; null: any): write the plugin's elements again if they use it. */
+  refresh(plugin: string, refs: Set<string> | null = null): void {
+    const css = (this.sheets.get(plugin) ?? []).join("\n");
+    if (refs && ![...refs].some((r) => css.includes(r))) return;
     for (const m of this.docs.values()) {
       const e = m.get(plugin);
       if (e) e.el.textContent = this.text(plugin, (this.sheets.get(plugin) ?? []).join("\n"));
@@ -168,6 +170,7 @@ export class Styles {
       if (--e.n > 0) return;
       e.el.remove();
       m.delete(plugin);
+      if (!m.size) this.docs.delete(doc);
     };
   }
 

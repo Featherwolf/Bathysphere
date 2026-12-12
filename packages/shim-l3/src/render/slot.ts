@@ -66,6 +66,33 @@ export interface SlotKit {
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
 }
 
+/** The error boundary, a class component of Steam's React: on an error it draws nothing and calls `onError`. */
+export function errorBoundary(R: SteamReact): unknown {
+  const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown>; state: Record<string, unknown> };
+  return class Boundary extends Base {
+    constructor(props: Record<string, unknown>) {
+      super(props);
+      this.state = { failed: false };
+    }
+    static getDerivedStateFromError(): Record<string, unknown> {
+      return { failed: true };
+    }
+    componentDidCatch(e: unknown): void {
+      const f = this.props["onError"];
+      if (typeof f === "function") {
+        try {
+          f(e);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    render(): unknown {
+      return this.state["failed"] ? null : (this.props["children"] ?? null);
+    }
+  };
+}
+
 export function slotKit(R: SteamReact, C: SteamComponents, elements: () => ElementKit | null = () => null): SlotKit {
   const useState = R.hook<(i: unknown) => [unknown, (v: unknown) => void]>("useState");
   const useLayoutEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect");
@@ -172,30 +199,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     );
   }
 
-  // The error boundary: a class component of Steam's React.
-  const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown>; state: Record<string, unknown> };
-  class Boundary extends Base {
-    constructor(props: Record<string, unknown>) {
-      super(props);
-      this.state = { failed: false };
-    }
-    static getDerivedStateFromError(): Record<string, unknown> {
-      return { failed: true };
-    }
-    componentDidCatch(e: unknown): void {
-      const f = this.props["onError"];
-      if (typeof f === "function") {
-        try {
-          f(e);
-        } catch {
-          // ignore
-        }
-      }
-    }
-    render(): unknown {
-      return this.state["failed"] ? null : (this.props["children"] ?? null);
-    }
-  }
+  const Boundary = errorBoundary(R);
 
   function openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings = { ok: "OK", cancel: "Cancel" }): boolean {
     const { ModalRoot, TextField, DialogButton, showModal } = C;

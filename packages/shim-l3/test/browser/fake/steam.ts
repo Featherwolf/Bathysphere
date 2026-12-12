@@ -164,16 +164,16 @@ const modules: Record<string, Factory> = {
           F,
           { focusable: true, className: "TextField", "data-label": `textfield:${this.props.label ?? ""}` },
           R.createElement("label", null, this.props.label),
-          R.createElement("input", { ref: this.ref, className: "fake-text-input", value: this.props.value ?? "", onChange: (e: React.ChangeEvent<HTMLInputElement>) => this.props.onChange?.({ target: { value: e.target.value } }) }),
+          R.createElement("input", { ref: this.ref, className: "fake-text-input", ...(this.props.value !== undefined ? { value: this.props.value } : { defaultValue: (this.props as { defaultValue?: string }).defaultValue }), onChange: (e: React.ChangeEvent<HTMLInputElement>) => this.props.onChange?.({ target: { value: e.target.value } }) }),
         );
       }
     }
     d(exports, { vn: () => TextField });
   },
   // Steam's dialog components the element look draws (each holds the markers of its test-pack lookup,
-  // test/elements-point.json), its modal position and confirm dialog, and two class maps. Left out,
-  // so they draw as a div with their children: SliderField, Tabs, SidebarNavigation, ScrollPanelGroup,
-  // Marquee, the spinners and progress bars.
+  // test/elements-point.json), its modal position and confirm dialog, its spinner, and two class maps.
+  // Left out, so they draw as a div with their children: SliderField, Tabs, SidebarNavigation,
+  // ScrollPanelGroup, Marquee, SteamSpinner and the progress bars.
   "60001": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
@@ -194,11 +194,11 @@ const modules: Record<string, Factory> = {
       return R.createElement(C, props);
     }
     const Field = R.forwardRef(function Field(props: Record<string, unknown>, ref): React.ReactElement {
-      const { label, description, children, className, style, onActivate, focusable, iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild } = props;
+      const { label, description, children, className, style, onActivate, focusable, iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild, childrenLayout } = props;
       void [iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild];
       return R.createElement(
         F,
-        { ref, className: ["fake-field", gpd["Field"], className].filter(Boolean).join(" "), style, focusable: !!focusable || !!onActivate, onActivate, "data-label": `field:${typeof label === "string" ? label : ""}` },
+        { ref, className: ["fake-field", gpd["Field"], childrenLayout === "below" ? "fake-below" : "", className].filter(Boolean).join(" "), style, focusable: !!focusable || !!onActivate, onActivate, "data-label": `field:${typeof label === "string" ? label : ""}` },
         label ? R.createElement("div", { className: gpd["FieldLabel"] }, label as React.ReactNode) : null,
         description ? R.createElement("div", { className: gpd["FieldDescription"] }, description as React.ReactNode) : null,
         R.createElement("div", { className: gpd["FieldChildrenInner"] }, children as React.ReactNode),
@@ -280,7 +280,12 @@ const modules: Record<string, Factory> = {
         ),
       );
     }
-    d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal });
+    // Steam's spinner icon (its markers: one of its path's numbers, and its `Spinner` prop)
+    function Spinner(props: Record<string, unknown>): React.ReactElement {
+      void props["Spinner"];
+      return R.createElement("svg", { className: "fake-spinner", viewBox: "0 0 36 36", width: 12, height: 12 }, R.createElement("path", { d: "M18 10C17.4696 10 16.9609 9.78929 16.5858 9.41421" }));
+    }
+    d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal, spn: () => Spinner });
   },
   // the gamepad dialog's and the Quick Access controls' class maps
   "60002": (m) => {

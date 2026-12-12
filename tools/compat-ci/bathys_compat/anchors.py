@@ -151,6 +151,9 @@ def _validate_find(lk: dict, where: str) -> None:
                 _str_list(f["notKeys"], f"{where}.find.notKeys", min_items=1)
             if "key" in f and _str(f["key"], f"{where}.find.key") not in keys:
                 raise PackError(f"{where}.find.key: must be one of find.keys")
+            # only a `classes.<map>` lookup yields a whole map; any other gives one class
+            if "key" not in f and not str(lk.get("id")).startswith("classes."):
+                raise PackError(f"{where}.find: missing field key")
         elif via == "cssModule":
             for key in ("file", "name", "value"):
                 if key not in f:

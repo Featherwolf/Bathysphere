@@ -35,7 +35,7 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .menu-layer { position: fixed; left: 200px; top: 200px; background: #3d4450; padding: 8px; z-index: 50; }
 .fake-modal-layer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 80; display: flex; align-items: center; justify-content: center; }
 .fake-modal-position { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-.fake-modal-dialog { background: #23262e; padding: 16px 20px; min-width: 420px; max-width: 720px; border-radius: 6px; }
+.fake-modal-dialog { background: #23262e; padding: 16px 20px; min-width: 420px; max-width: 720px; max-height: 90vh; overflow-y: auto; border-radius: 6px; }
 .fake-field { display: flex; flex-direction: column; padding: 8px 0; }
 ._fakeFieldLabel { font-weight: 600; } ._fakeFieldDescription { font-size: 13px; opacity: .7; }
 ._fakePanelSection { padding: 6px 16px; } ._fakePanelSectionTitle { font-size: 13px; text-transform: uppercase; opacity: .8; margin: 8px 0; }

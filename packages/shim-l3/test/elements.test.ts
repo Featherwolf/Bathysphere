@@ -3,8 +3,8 @@
 // (tokens in class selectors only, host media as blob: URLs), and the `value` of an event (rule 6).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Elements } from "../src/elements";
-import { componentValue, eventValue } from "../src/render/elements";
+import { Elements, Styles } from "../src/elements";
+import { componentValue, eventValue, Target, untrackMoves } from "../src/render/elements";
 import type { Resolution } from "../src/resolver";
 
 const res = (values: Record<string, unknown>): Resolution => ({ value: (id: string) => values[id] }) as unknown as Resolution;
@@ -42,7 +42,35 @@ test("values: a component's first argument and an element event, cut down to 1 K
   assert.deepEqual(componentValue("TextField", "onChange", change), { type: "change", target: { value: "Ada", checked: false }, key: "a", scrollLeft: 0, scrollTop: 3 });
   const video = { type: "timeupdate", target: { currentTime: 1.5, duration: 9, paused: false, value: undefined } };
   assert.deepEqual(eventValue(video), { type: "timeupdate", currentTime: 1.5, duration: 9, paused: false });
-  const long = eventValue({ type: "input", target: { value: "é".repeat(2000) } })!;
-  assert.ok(JSON.stringify(long).length <= 1024 && (long["target"] as { value: string }).value.length > 900, JSON.stringify(long).length.toString());
+  // 1 KiB of UTF-8, as hostd counts it: "é" is two bytes, an emoji four (never split)
+  const utf8 = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
+  for (const [c, min] of [["a", 980], ["é", 490], ["😀", 240]] as const) {
+    const long = eventValue({ type: "input", target: { value: c.repeat(1500) } })!;
+    const v = (long["target"] as { value: string }).value;
+    assert.ok(utf8(long) <= 1024 && [...v].length > min && [...v].every((x) => x === c), `${c}: ${utf8(long)} bytes, ${[...v].length}`);
+  }
   assert.equal(eventValue("not an event"), undefined);
+});
+
+test("teardown: the move trackers' listeners go, and so does a document's entry once its last plugin style leaves", () => {
+  const on = new Map<string, number>();
+  const doc = {
+    defaultView: null,
+    addEventListener: (t: string) => on.set(t, (on.get(t) ?? 0) + 1),
+    removeEventListener: (t: string) => on.set(t, on.get(t)! - 1),
+  } as unknown as Document;
+  new Target("p", doc, false, () => null, () => undefined);
+  new Target("q", doc, false, () => null, () => undefined);
+  assert.deepEqual([...on.values()], [1, 1, 1, 1], "one tracker per document");
+  untrackMoves();
+  assert.deepEqual([...on.values()], [0, 0, 0, 0]);
+  const el = { setAttribute() {}, remove() {}, textContent: "" };
+  const sdoc = { createElement: () => el, head: { appendChild() {} } } as unknown as Document;
+  const styles = new Styles(() => "");
+  const off = [styles.attach("p", sdoc), styles.attach("q", sdoc)];
+  const docs = (styles as unknown as { docs: Map<unknown, unknown> }).docs;
+  off[0]!();
+  assert.equal(docs.size, 1);
+  off[1]!();
+  assert.equal(docs.size, 0);
 });

@@ -992,6 +992,50 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
+/// §7.3: a developer pack does not turn the element look on until the paint budget and the frame backstop exist (step
+/// 4b): with one handed to shim-l3, the `elements` point it reports healthy counts as paused, and health says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_developer_pack_does_not_turn_the_element_look_on() {
+    tokio::time::timeout(TEST_TIME, a_developer_pack_does_not_turn_the_element_look_on_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn a_developer_pack_does_not_turn_the_element_look_on_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let (packs, dev) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let mut newer: Value = serde_json::from_slice(&std::fs::read(anchors().join("webpack.json")).unwrap()).unwrap();
+    newer["version"] = json!(newer["version"].as_u64().unwrap() + 1);
+    std::fs::write(dev.path().join("steamui-webpack.json"), serde_json::to_vec(&newer).unwrap()).unwrap();
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), dev.path().to_owned(), None, |_| {}).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("developerMode", &json!(true)).unwrap();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    step("l3", page.until("window.__l3 && window.__l3.boot", "shim-l3")).await;
+    step("report", page.eval("window.__l3.report('elements', true), true")).await;
+    let elements = || async {
+        let points = ctx.svc().steam.health().await.l3.points;
+        points.into_iter().find(|p| p.point == bathys_proto::api::L3Point::Elements)
+    };
+    let mut point = elements().await;
+    for _ in 0..200 {
+        if point.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        point = elements().await;
+    }
+    let point = point.expect("the elements point is reported");
+    assert_eq!((point.ok, point.reason.as_deref()), (false, Some("not taken from a developer pack yet")));
+    assert!(!ctx.svc().steam.elements_ok());
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
 /// A shim-l3 double page with the L3 doubles, `l2` and `l3` on and the plugins `(dir, manifest, js)` installed and
 /// mounted, and the `elements` point reported healthy unless `healthy` is false.
 async fn element_host(

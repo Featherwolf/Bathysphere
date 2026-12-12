@@ -137,6 +137,12 @@ export class Hostd {
     return this.send({ ev, p });
   }
 
+  /** Several pushes in one task of the page (as hostd's can land between two frames). */
+  async pushAll(list: { ev: string; p: unknown }[]): Promise<void> {
+    const r = await this.cdp.send("Runtime.callFunctionOn", { objectId: this.objectId, functionDeclaration: "function(ms){for (const m of ms) this.receive(m)}", arguments: [{ value: list.map((m) => JSON.stringify(m)) }] });
+    assert.equal(r.exceptionDetails, undefined);
+  }
+
   ops(op: string): Msg[] {
     return this.msgs.filter((m) => m.op === op);
   }

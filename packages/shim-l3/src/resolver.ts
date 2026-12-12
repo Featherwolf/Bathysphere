@@ -378,8 +378,8 @@ export async function resolve(pack: Pack, env: ResolveEnv): Promise<Resolution> 
               }
             }
             const d = distinct(maps) as Record<string, unknown>[];
-            // without `key`, the whole map (the elements point's `classes.<map>`)
-            const vals = f.key === undefined ? d : distinct(d.map((x) => get(x, f.key!)));
+            // without `key`, the whole map (the elements point's `classes.<map>`): maps with the same entries are one, as compat-ci counts them
+            const vals = f.key === undefined ? [...new Map(d.map((x) => [JSON.stringify(Object.entries(x).sort()), x])).values()] : distinct(d.map((x) => get(x, f.key!)));
             if (vals.length === 1) put({ status: "resolved", value: vals[0], via: "module" });
             else if (vals.length === 0) put({ status: "missing", reason: "no exported class map has every key" });
             else put({ status: "ambiguous", reason: `${d.length} class maps have every key` });

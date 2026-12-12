@@ -16,23 +16,30 @@
 // - Every mount is a host element with `contain: layout paint` and `isolation: isolate`, inline with
 //   `!important`, around the element carrying `data-bs-plugin`, which plugin CSS is scoped to.
 // - Events carry the `rev` of the tree their handler was drawn from (§8.2): the innermost element
-//   with a handler sends one `ui.event` (the stand-ins bubble it), cut down as rule 6 says; moves,
-//   wheels, scrolls and video time updates at most 10 a second per element.
+//   or component with a handler sends one `ui.event` (the stand-ins bubble it; the DOM event goes on
+//   to Steam's own listeners), cut down as rule 6 says; moves, wheels, scrolls and video time
+//   updates at most 10 a second per element.
 // - What the user types in an `input`, `textarea` or `TextField` stays while it has focus.
-// - Refs: the boxes of nodes with `ref` and their element children go to hostd with `ui.layout`
-//   (at most 2,000 a report, the rest in the next), and hostd's `ref` pushes run on them; a
-//   `focus` without a user activation only as the one after a gamepad or keyboard move, while
-//   Steam's focus is in the mount.
-// - Modals open through Steam's modal manager under a host bar the plugin can neither cover nor
-//   style; B and a tap outside close one at once through hostd, whatever its props say.
+// - Refs: the boxes of nodes with `ref` and their element children (a component's first host
+//   node) go to hostd with `ui.layout` (at most 10 reports a second, 2,000 boxes a report, the rest
+//   in the next), and hostd's `ref` pushes run on them; a `focus` without a user activation only
+//   once after a gamepad or keyboard move brought Steam's focus into the mount; none while a host
+//   dialog of the instance is open.
+// - Modals open through Steam's modal manager with a host bar first, which the plugin can neither
+//   cover nor style; B and a tap outside close one at once through hostd, whatever its props say,
+//   and so does an error in it. A slot has an error boundary of its own (Steam may draw it in a
+//   root of its own).
 import type { Elements } from "../elements";
 import { confine } from "../elements";
+import { MOUNT_ATTR } from "../constants";
+import { child, hostNode, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
 import type { El, SteamReact } from "../react";
 import { get, isBag, isObject } from "../util";
 import { groupBlocks, linksOf, type Block, type Inline } from "@bathysphere/renderer";
 import { HOST_LINE_SECRET } from "./preprocess";
+import { errorBoundary } from "./slot";
 
 export interface Node {
   key: string;
@@ -45,8 +52,10 @@ export interface Node {
   doc?: { blocks?: Block[] };
 }
 
-const MOUNT = "data-bathysphere-l3-mount";
+const MOUNT = MOUNT_ATTR;
 const MAX_BOXES = 2000;
+/** `ui.layout` reports at most 10 a second (rule 11). */
+const LAYOUT_MS = 100;
 const MAX_VALUE = 1024;
 /** richText's readable stops (§6.4's default chunk). */
 const CHUNK = 600;
@@ -58,6 +67,8 @@ const NAMES: Record<string, string> = { class: "className", for: "htmlFor", tabi
 const HOSTS = new Set(["onCancelButton", "onGamepadDirection", "onEscKeypress", "bCancelDisabled", "bDisableBackgroundDismiss"]);
 const CLASS_PROPS = new Set(["className", "focusClassName", "focusWithinClassName", "modalClassName"]);
 const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition"]);
+/** Void elements: React throws for one with children (hostd drops them first). */
+const VOID = new Set(["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"]);
 /** Readable-class dialog parts that Steam's components draw as headings. */
 const HEADINGS: Record<string, number> = { DialogSubHeader: 3, DialogControlsSectionHeader: 3 };
 const EVENT_FIELDS = ["key", "code", "repeat", "shiftKey", "ctrlKey", "altKey", "button", "clientX", "clientY", "deltaX", "deltaY", "newState"];
@@ -68,20 +79,35 @@ const TARGET_FIELDS = ["scrollLeft", "scrollTop", "currentTime", "duration", "pa
  * code, and props that are an HTML sink, an `on*` string or a URL that could run code.
  */
 const BLOCKED = new Set(["script", "iframe", "frame", "frameset", "object", "embed", "link", "meta", "base", "template", "noscript", "portal", "math", "html", "head", "body", "title", "foreignObject", "image"]);
-const UNSAFE = /^(on|dangerously|formaction$|action$|srcset$|srcdoc$|xlink)/i;
+const UNSAFE = /^(on|dangerously|formaction$|action$|srcset$|srcdoc$|xlink|data-bathysphere)/i;
 const isHandler = (k: string, v: unknown): v is string => /^on[A-Z]/.test(k) && !/Description$/.test(k) && typeof v === "string" && /^h:\d+$/.test(v);
 const prim = (v: unknown): boolean => ["string", "number", "boolean"].includes(typeof v);
+
+/** Its JSON's length in UTF-8 bytes, as hostd counts it. */
+export const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
 
 /** An object `value` within 1 KiB (rule 6): a long `target.value` is shortened, else the value is left out. */
 function fit(v: Record<string, unknown>): Record<string, unknown> | undefined {
   for (;;) {
-    const n = JSON.stringify(v).length;
+    const n = jsonBytes(v);
     if (n <= MAX_VALUE) return v;
     const t = v["target"] as Record<string, unknown> | undefined;
     const s = t?.["value"];
     if (typeof s !== "string" || !s) return undefined;
-    t!["value"] = s.slice(0, Math.max(0, s.length - (n - MAX_VALUE)));
+    // a code unit is at most three bytes of UTF-8 (six as a JSON escape: the loop goes on); a pair is never split
+    t!["value"] = s.slice(0, Math.max(0, s.length - Math.ceil((n - MAX_VALUE) / 3))).replace(/[\ud800-\udbff]$/, "");
   }
+}
+
+/** Native events a handler sent already: only the innermost handler of an event sends it (rule 6). */
+const sentEvents = new WeakSet<object>();
+/** True the first time a handler sees this event (or for a value that is no event). */
+function first(a: unknown): boolean {
+  const ne = isBag(a) ? (get(a, "nativeEvent") ?? a) : null;
+  if (!isBag(ne) || typeof get(ne, "type") !== "string" || typeof get(ne, "stopPropagation") !== "function") return true;
+  if (sentEvents.has(ne)) return false;
+  sentEvents.add(ne);
+  return true;
 }
 
 /** An event cut down to `type`, `target.value`/`checked`, the rule's fields and five of its target's (rule 6). */
@@ -132,18 +158,35 @@ function setPath(props: Record<string, unknown>, path: string[], v: unknown): vo
   o[path[path.length - 1]!] = v;
 }
 
-/** User moves of Steam's focus, per document: a gamepad button or a key (never a DOM focus event). */
-const moves = new WeakMap<Document, { moved: boolean }>();
-function moveTracker(doc: Document): { moved: boolean } {
+/**
+ * User moves of Steam's focus, per document: did a gamepad button or a key (never a DOM focus
+ * event or the pointer) bring the focus where it is? A focus within a second of one counts.
+ */
+interface Moves {
+  at: number;
+  byMove: boolean;
+}
+const moves = new Map<Document, { st: Moves; off: () => void }>();
+function moveTracker(doc: Document): Moves {
   let m = moves.get(doc);
   if (!m) {
-    const st = { moved: false };
-    const on = (): void => void (st.moved = true);
-    doc.addEventListener("keydown", on, true);
-    doc.addEventListener("vgp_onbuttondown", on, true);
-    moves.set(doc, (m = st));
+    const st: Moves = { at: -Infinity, byMove: false };
+    const on: [string, () => void][] = [
+      ["keydown", () => void (st.at = Date.now())],
+      ["vgp_onbuttondown", () => void (st.at = Date.now())],
+      ["pointerdown", () => void (st.at = -Infinity)],
+      ["focusin", () => void (st.byMove = Date.now() - st.at < 1000)],
+    ];
+    for (const [t, f] of on) doc.addEventListener(t, f, true);
+    moves.set(doc, (m = { st, off: () => on.forEach(([t, f]) => doc.removeEventListener(t, f, true)) }));
   }
-  return m;
+  return m.st;
+}
+
+/** Teardown: the move trackers' listeners go. */
+export function untrackMoves(): void {
+  for (const m of moves.values()) m.off();
+  moves.clear();
 }
 
 export type Send = (op: "ui.event" | "link.open" | "ui.layout", p: Record<string, unknown>) => void;
@@ -158,8 +201,10 @@ export class Target {
   order: string[] = [];
   private readonly subs = new Set<() => void>();
   private readonly sent = new Map<string, string>();
+  private readonly refs = new Map<string, (el: unknown) => void>();
   private viewSent = "";
   private frame: number | null = null;
+  private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
   closed = false;
@@ -171,6 +216,8 @@ export class Target {
     readonly mainOnly: boolean,
     readonly media: (ref: string) => string | null,
     readonly send: Send,
+    /** A host dialog of the instance is open (its focus and scrolls are the host's). */
+    readonly layered: () => boolean = () => false,
   ) {
     moveTracker(doc);
   }
@@ -216,20 +263,27 @@ export class Target {
     }, 100 - (now - c.at));
   }
 
-  /** The ref callback of a node whose box a report holds. */
+  /** The ref callback of a node whose box a report holds (one per key, so a redraw keeps it). */
   refOf(key: string): (el: unknown) => void {
-    return (el) => {
-      if (el instanceof (this.doc.defaultView?.Element ?? Element)) {
-        this.els.set(key, el);
-        this.ro?.observe(el);
-      } else if (el === null) {
-        this.els.delete(key);
-        this.sent.delete(key);
-      }
-    };
+    let f = this.refs.get(key);
+    if (!f) {
+      f = (el) => {
+        if (el instanceof (this.doc.defaultView?.Element ?? Element)) {
+          if (this.els.get(key) === el) return;
+          this.els.set(key, el);
+          this.sent.delete(key);
+          this.ro?.observe(el);
+        } else if (el === null) {
+          this.els.delete(key);
+          this.sent.delete(key);
+        }
+      };
+      this.refs.set(key, f);
+    }
+    return f;
   }
 
-  /** A mount was drawn or updated: report the boxes that changed, at most once a frame. */
+  /** A mount was drawn or updated: report the boxes that changed, at most 10 times a second. */
   laid(): void {
     const win = this.doc.defaultView;
     if (this.closed || this.frame !== null || !win) return;
@@ -237,10 +291,10 @@ export class Target {
       this.ro = new win.ResizeObserver(() => this.laid());
       for (const el of [...this.mounts, ...this.els.values()]) this.ro.observe(el);
     }
-    this.frame = win.requestAnimationFrame(() => {
+    this.frame = win.setTimeout(() => {
       this.frame = null;
       this.measure();
-    });
+    }, Math.max(16, this.lastLayout + LAYOUT_MS - Date.now()));
   }
 
   private measure(): void {
@@ -269,7 +323,10 @@ export class Target {
     }
     const view = { w: win.innerWidth, h: win.innerHeight };
     const vs = `${view.w}x${view.h}`;
-    if (n || vs !== this.viewSent) this.send("ui.layout", { view, boxes, layer: null });
+    if (n || vs !== this.viewSent) {
+      this.send("ui.layout", { view, boxes, layer: null });
+      this.lastLayout = Date.now();
+    }
     this.viewSent = vs;
     if (more) this.laid();
   }
@@ -286,12 +343,15 @@ export class Target {
     if (!el?.isConnected) return "its node is not drawn";
     const op = p["op"];
     const args = isObject(p["args"]) ? p["args"] : undefined;
+    if (/^(focus|scroll)/.test(String(op)) && this.layered()) return "a host dialog of the instance is open";
     switch (op) {
       case "focus": {
         if (p["noActivation"] === true) {
           const mv = moveTracker(this.doc);
-          if (!mv.moved || !this.focused()) return "a focus without a user activation that no user move of Steam's focus in the mount allows";
-          mv.moved = false;
+          if (!mv.byMove || !this.focused()) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
+          // once: the focus this moves is the plugin's, not the user's
+          mv.at = -Infinity;
+          mv.byMove = false;
         }
         const own = el.getAttribute("tabindex");
         if (own !== null && own !== "-1") el.focus();
@@ -323,7 +383,7 @@ export class Target {
     this.closed = true;
     this.ro?.disconnect();
     const win = this.doc.defaultView;
-    if (this.frame !== null) win?.cancelAnimationFrame(this.frame);
+    if (this.frame !== null) win?.clearTimeout(this.frame);
     for (const c of this.timers.values()) if (c.t) win?.clearTimeout(c.t as number);
     this.subs.clear();
   }
@@ -343,6 +403,37 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
   const steam = (n: string): unknown => E.steam.get(n);
   const h = (type: unknown, props: Record<string, unknown> | null, ...kids: El[]): El => R.h(type, props, ...kids);
+  const Boundary = errorBoundary(R);
+
+  /**
+   * A component's box (rule 11): its first host node, found through React's fibers once it is
+   * drawn, so a class component or one that keeps its `ref` reports one too.
+   */
+  const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown> };
+  class HostOf extends Base {
+    componentDidMount(): void {
+      this.report();
+    }
+    componentDidUpdate(): void {
+      this.report();
+    }
+    componentWillUnmount(): void {
+      (this.props["onNode"] as (el: unknown) => void)(null);
+    }
+    report(): void {
+      const f = get(this, "_reactInternals") as Fiber | undefined;
+      // the fiber React kept on the instance may be the alternate: a node still in the page wins
+      const found = [f, get(f, "alternate") as Fiber | undefined].map((x) => {
+        let el: Element | null = null;
+        walk(child(x ?? null), (n) => (el ? false : ((el = hostNode(n)), !el)), 2000);
+        return el as Element | null;
+      });
+      (this.props["onNode"] as (el: unknown) => void)(found.find((e) => e?.isConnected) ?? found[0] ?? null);
+    }
+    render(): unknown {
+      return this.props["children"] ?? null;
+    }
+  }
 
   /** A mount (§6.8 rule 10): a host element, confined, around the element plugin CSS is scoped to. */
   function Mount(p: { t: Target; slot?: boolean; children?: El }): El {
@@ -364,8 +455,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         el.removeEventListener("scroll", scrolled, true);
         t.mounts.delete(el);
       };
-    }, []);
-    return h("div", { ref, [MOUNT]: "" }, h("div", { "data-bs-plugin": t.plugin }, shown ? (p.children ?? null) : null));
+    }, [t]);
+    // a slot may be drawn in a root of Steam's own, outside the point's boundary: one of its own
+    const kids = shown ? (p.children ?? null) : null;
+    return h("div", { ref, [MOUNT]: "" }, h("div", { "data-bs-plugin": t.plugin }, p.slot ? h(Boundary, null, kids) : kids));
   }
 
   /** An `input`, `textarea` or `TextField`: what the user types stays while it has focus. */
@@ -411,10 +504,11 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       for (const [k, x] of Object.entries(v)) if (typeof x === "string") out[k] = x.includes('"') ? E.css(x, t.media) : x;
       return out;
     };
-    const watch = (n: Node, props: Record<string, unknown>, within: boolean): void => {
-      if (!n.ref && !within) return;
+    const watch = (n: Node, props: Record<string, unknown>, within: boolean): boolean => {
+      if (!n.ref && !within) return false;
       order.push(n.key);
       props["ref"] = t.refOf(n.key);
+      return true;
     };
     const kids = (ns: Node[] | undefined, cx: Cx): El[] => (ns ?? []).filter((c) => c.slot === undefined).map((c) => node(c, cx));
 
@@ -462,16 +556,15 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       }
       if (tag === "input" && String(p["type"]).toLowerCase() === "password") return h("span", { key: n.key, role: "note" }, HOST_LINE_SECRET);
       if (tag === "style") return h("style", { key: n.key }, E.css((n.children ?? []).map((c) => c.text ?? "").join(""), t.media));
-      const inner = n.doc ? docBlocks(n.doc.blocks ?? []) : kids(n.children, { svg, within: !!n.ref });
+      const inner = n.doc ? docBlocks(n.doc.blocks ?? []) : VOID.has(tag) && !svg ? [] : kids(n.children, { svg, within: !!n.ref });
       if ((tag === "input" || tag === "textarea") && "value" in p) return h(Typed, { ...props, __type: tag });
       return h(tag, props, ...inner);
     }
 
     function elementHandler(key: string, prop: string, handler: string): (e: unknown) => void {
       return (e) => {
-        // the innermost element with a handler sends the event; the stand-ins bubble it (rule 6)
-        const stop = get(e, "stopPropagation");
-        if (typeof stop === "function") Reflect.apply(stop, e, []);
+        // the innermost handler sends the event and the stand-ins bubble it (rule 6); the DOM event goes on
+        if (!first(e)) return;
         const value = eventValue(e);
         if (COALESCED.test(prop)) t.coalesce(`${key}:${prop}`, () => fire(handler, value));
         else fire(handler, value);
@@ -485,7 +578,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         if (HOSTS.has(k) || (/^dangerously/i.test(k))) continue;
         if (k === "style") props[k] = css(v);
         else if (CLASS_PROPS.has(k)) props[k] = E.classes(v);
-        else if (isHandler(k, v)) props[k] = (a: unknown) => void fire(v, componentValue(name, k, a));
+        else if (isHandler(k, v)) props[k] = (a: unknown) => void (first(a) && fire(v, componentValue(name, k, a)));
         else props[k] = v;
       }
       for (const c of n.children ?? []) if (c.slot !== undefined) setPath(props, c.slot.split("/"), h(Mount, { t, slot: true }, ...kids(c.children, { svg: false, within: false })));
@@ -494,22 +587,28 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
 
     function component(n: Node, name: string, cx: Cx): El {
       const props = componentProps(n, name);
-      watch(n, props, cx.within);
+      const box = watch(n, props, cx.within);
+      delete props["ref"];
       const children = kids(n.children, { svg: false, within: !!n.ref });
+      const el = drawn(n, name, props, children);
+      return box ? h(HostOf, { key: n.key, onNode: t.refOf(n.key) }, el) : el;
+    }
+
+    function drawn(n: Node, name: string, props: Record<string, unknown>, children: El[]): El {
       const C = steam(name);
       if (typeof C === "string") {
         const lv = HEADINGS[name];
-        return h("div", { ...pick(props, "key", "ref", "style"), className: [C, props["className"]].filter(Boolean).join(" "), ...(lv ? { role: "heading", "aria-level": lv } : {}) }, ...children);
+        return h("div", { ...pick(props, "key", "style"), className: [C, props["className"]].filter(Boolean).join(" "), ...(lv ? { role: "heading", "aria-level": lv } : {}) }, ...children);
       }
       if (name === "TextField" && C) {
         if (props["bIsPassword"] === true) return h("span", { key: n.key, role: "note" }, HOST_LINE_SECRET);
-        return h(Typed, { ...props, __type: C }, ...children);
+        if ("value" in props) return h(Typed, { ...props, __type: C }, ...children);
       }
       const own = HOST_WRITTEN[name];
-      if (own && !MODALS.has(name)) return own(props, children);
+      if (own) return own(props, children);
       if (C && !MODALS.has(name)) return h(C, props, ...children);
       // not drawn by Steam here (a lookup that did not resolve, a modal component outside a modal, a menu): its children
-      return h("div", pick(props, "key", "ref"), ...children);
+      return h("div", pick(props, "key"), ...children);
     }
 
     /** hostd's sanitised `doc` drawn as plain elements in richText's readable stops (Steam Focusables). */
@@ -595,26 +694,27 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
 
   /** Decky's own components, host-written from Steam's components and class names to their public props (rule 9). */
   const HOST_WRITTEN: Record<string, (p: Record<string, unknown>, children: El[]) => El> = {
-    PanelSection: ({ key, ref, title, spinner }, children) => {
+    PanelSection: ({ key, title, spinner }, children) => {
       const S = steam("Spinner");
       return h(
         "div",
-        { key, ref, className: cls("quickAccessControlsClasses", "PanelSection") },
+        { key, className: cls("quickAccessControlsClasses", "PanelSection") },
         typeof title === "string" && title ? h("div", { className: cls("quickAccessControlsClasses", "PanelSectionTitle") }, title, spinner === true && S && typeof S !== "string" ? h(S, null) : null) : null,
         ...children,
       );
     },
-    PanelSectionRow: ({ key, ref, className, style }, children) => h("div", { key, ref, style, className: join(cls("quickAccessControlsClasses", "PanelSectionRow"), className) }, ...children),
+    PanelSectionRow: ({ key, className, style }, children) => h("div", { key, style, className: join(cls("quickAccessControlsClasses", "PanelSectionRow"), className) }, ...children),
     ButtonItem: (p, children) => {
       const { onClick, disabled, layout, childrenLayout, ...field } = p;
       const Field = steam("Field");
       const Button = steam("DialogButton");
       const button = Button ? h(Button, { onClick, disabled }, ...children) : h("div", null, ...children);
-      return Field && typeof Field !== "string" ? h(Field, { ...field, childrenLayout: layout === "below" ? "below" : childrenLayout }, button) : h("div", pick(field, "key", "ref"), button);
+      return Field && typeof Field !== "string" ? h(Field, { ...field, childrenLayout: layout === "below" ? "below" : childrenLayout }, button) : h("div", pick(field, "key"), button);
     },
+    // a focus stop that A presses, as Steam's button is
     Button: (p, children) => {
       const F = steam("Focusable");
-      return F ? h(F, p, ...children) : h("div", pick(p, "key", "ref"), ...children);
+      return F ? h(F, { ...p, focusable: p["disabled"] !== true, ...(p["onClick"] ? { onActivate: p["onClick"] } : {}) }, ...children) : h("div", pick(p, "key"), ...children);
     },
   };
 
@@ -630,11 +730,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   }
 
   /**
-   * An element-tree modal (§6.8 rule 9): its first modal component drawn by Steam, given the host's
+   * An element-tree modal (§6.8 rule 9): a ConfirmModal or ModalRoot first in its tree drawn by
+   * Steam (another tree, a SimpleModal or a ModalPosition, in Steam's ModalRoot), given the host's
    * closing (B, a tap outside, Escape, Cancel: `dismiss`, at once through hostd) and never the
    * plugin's `onEscKeypress`, `bCancelDisabled` or `bDisableBackgroundDismiss`; a ConfirmModal's
    * `closeModal` does nothing, as the stand-ins close it after its OK or middle button's handler.
-   * Its content goes in a mount under the host bar; another tree in Steam's ModalRoot.
+   * The host bar comes first (a ConfirmModal's before its title), its content in a mount after.
    */
   function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void }): El {
     const { t, dismiss } = p;
@@ -642,12 +743,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
     useLayoutEffect(() => t.laid());
     const { els, root } = draw(t, true);
-    const body = [h(Bar, { key: "bar", ...p.bar }), h(Mount, { key: "mount", t }, ...els)];
-    const C = root ? steam(root.name === "SimpleModal" ? "ModalPosition" : root.name) : undefined;
+    const bar = h(Bar, { key: "bar", ...p.bar });
+    const mount = h(Mount, { key: "mount", t }, ...els);
+    const C = root?.name === "ConfirmModal" ? steam("ConfirmModal") : undefined;
     const { key: _key, ref: _ref, ...own } = root?.props ?? {};
-    if (!root || !C || typeof C === "string") return h(steam("ModalRoot"), { onCancel: dismiss, closeModal: dismiss }, ...body);
-    if (root.name === "SimpleModal" || root.name === "ModalPosition") return h(C, { onEscKeypress: dismiss }, ...body);
-    return h(C, { ...own, onCancel: dismiss, closeModal: root.name === "ConfirmModal" ? () => undefined : dismiss }, ...body);
+    if (!C || typeof C === "string") return h(steam("ModalRoot"), { onCancel: dismiss, closeModal: dismiss }, bar, mount);
+    return h(C, { ...own, strTitle: h(R.Fragment, null, bar, own["strTitle"] as El), onCancel: dismiss, closeModal: () => undefined }, mount);
   }
 
   function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null {
@@ -656,7 +757,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     let close: unknown = null;
     function Opened(p: { closeModal?: unknown }): El {
       close = p.closeModal;
-      return h(ModalView, { t, bar, dismiss });
+      // an error in it closes it at once through hostd, as B does
+      return h(Boundary, { onError: dismiss }, h(ModalView, { t, bar, dismiss }));
     }
     const handle = Reflect.apply(show as (...a: unknown[]) => unknown, null, [h(Opened, {}), win]);
     return () => {

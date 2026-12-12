@@ -77,7 +77,7 @@ export class Media {
   constructor(
     private readonly host: Host | null,
     private readonly blobs: BlobApi | null,
-    private readonly ready: (plugin: string) => void,
+    private readonly ready: (plugin: string, ref: string) => void,
   ) {}
 
   /** A URL the renderer may load for `ref`, or null (placeholder) while it is not available. */
@@ -127,7 +127,7 @@ export class Media {
       }
       e.url = this.blobs!.create(bytes, mime);
       e.state = "ready";
-      this.ready(plugin);
+      this.ready(plugin, ref);
     } catch (err) {
       e.state = "failed";
       void (err instanceof HostError);

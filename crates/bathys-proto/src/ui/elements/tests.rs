@@ -62,6 +62,21 @@ fn texts(n: usize) -> Value {
 }
 
 #[test]
+fn void_elements_have_no_children_and_a_textarea_one_text() {
+    let kids = json!([{"key": "e", "tag": "b"}, {"key": "t1", "text": "x"}, {"key": "t2", "text": "y"}]);
+    for tag in ["br", "img", "input", "hr", "wbr", "col", "area", "source", "track"] {
+        let t = check(json!([{"key": "v", "tag": tag, "children": kids}])).unwrap();
+        assert_eq!(t.tree["children"][0].get("children"), None, "{tag}");
+        assert_eq!(t.dropped.0.iter().map(|d| d.0).collect::<Vec<_>>(), ["element"], "{tag}");
+    }
+    let t = out(json!([{"key": "a", "tag": "textarea", "children": kids}]));
+    assert_eq!(t[0]["children"], json!([{"key": "t1", "text": "x"}]));
+    let t =
+        out(json!([{"key": "a", "tag": "textarea", "children": [{"key": "t", "text": "x"}]}, {"key": "p", "tag": "p", "children": kids}]));
+    assert_eq!((t[0]["children"].as_array().unwrap().len(), t[1]["children"].as_array().unwrap().len()), (1, 3));
+}
+
+#[test]
 fn the_prefix_is_bs_and_16_hex_digits() {
     let p = p();
     assert!(p.starts_with("bs") && p.ends_with('-') && p.len() == 19 && crate::rules::is_lower_hex(&p[2..18], 16), "{p}");
@@ -349,6 +364,8 @@ fn html_attributes_follow_the_allowlist() {
         ("a", "ping"),
         ("a", "target"),
         ("div", "data-bs-plugin"),
+        ("div", "data-bathysphere-l3-mount"),
+        ("div", "data-bathysphere-l3-gamepage"),
         ("div", "data-BS-plugin"),
         ("div", "data-Bs-x"),
         ("div", "data-"),
@@ -683,7 +700,7 @@ fn the_spec_lists_these_names_and_limits() {
     assert_eq!(ticks(&s, "Any property but ", ", no `appearance"), crate::ui::css::DROPPED_PROPERTIES);
     let attrs: Vec<&str> = ticks(&s, "- Attributes: ", "; `for` on")
         .into_iter()
-        .filter(|a| !["style", "id", "aria-*", "data-*", "data-bs-*"].contains(a))
+        .filter(|a| !["style", "id", "aria-*", "data-*", "data-bs-*", "data-bathysphere-*"].contains(a))
         .collect();
     assert_eq!(attrs, HTML_ATTRIBUTES);
     assert_eq!(ticks(&s, "on form controls (", ")"), FORM_CONTROLS);

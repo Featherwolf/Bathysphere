@@ -121,6 +121,8 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
         classMaps.set(set, mid);
         const keys = lk.find.keys.map((k, i) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: "_hash${mid}_${i}"`);
         modules[mid] = factory(`function (m, e, n) { m.exports = { ${keys.join(", ")} }; }`);
+        // the same CSS module bundled twice: another object with the same entries
+        if (tweak.twice?.includes(lk.id)) modules[String(id++)] = factory(`function (m, e, n) { m.exports = { ${keys.join(", ")} }; }`);
       }
       // without `key`, the whole map (the elements point's `classes.<map>`)
       const keyIndex = (modules[map]!.toString().match(new RegExp(`\\b${lk.find.key}: "_hash${map}_(\\d+)"`)) ?? [])[1];

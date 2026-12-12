@@ -128,7 +128,7 @@ function section(value = "Ada"): Tree {
           { key: "form", tag: "form", props: { onSubmit: "h:12" }, children: [{ key: "fb", tag: "button", props: { type: "submit" }, children: [{ key: "fbt", text: "Send" }] }] },
           { key: "move", tag: "div", props: { class: "move", onMouseMove: "h:13" }, children: [{ key: "mt", text: "move here" }] },
           { key: "evil", tag: "script", children: [{ key: "evt", text: "window.__pwned = 1" }] },
-          { key: "evil2", tag: "div", props: { onclick: "window.__pwned = 2", dangerouslySetInnerHTML: { __html: "<b class=pwned>x</b>" }, formaction: "javascript:void 0" } },
+          { key: "evil2", tag: "div", props: { onclick: "window.__pwned = 2", dangerouslySetInnerHTML: { __html: "<b class=pwned>x</b>" }, formaction: "javascript:void 0", "data-bathysphere-x": "" } },
           {
             key: "svg",
             tag: "svg",
@@ -247,7 +247,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
   const safe = await host.value<Record<string, unknown>>(`(() => {
     const p = document.querySelector('${SCOPE}');
     const v = [...p.querySelectorAll("video")];
-    return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction], audio[src]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
+    return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction], audio[src], [data-bathysphere-x]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
   })()`);
   assert.deepEqual(safe, { script: 0, pwned: null, html: false, attrs: 0, srcs: ["https://video.akamai.steamstatic.com/a.webm", null], muted: true });
   // host media: the image and the CSS url() get the media worker's blob: URLs
@@ -497,9 +497,11 @@ test("modals: Steam's modal manager under a host bar; its buttons are the plugin
   const m = await host.value<Record<string, unknown>>(`(() => {
     const d = document.querySelector(".fake-modal-dialog");
     const bar = d.querySelector(".bathysphere-l3-modal-bar");
-    return { bar: bar?.textContent, outside: !bar?.closest("[data-bathysphere-l3-mount]"), color: getComputedStyle(d.querySelector('${SCOPE} .note')).color, title: d.querySelector(".DialogHeader")?.textContent };
+    const header = d.querySelector(".DialogHeader");
+    return { bar: bar?.textContent, outside: !d.querySelector("[data-bathysphere-l3-mount] .bathysphere-l3-modal-bar"), color: getComputedStyle(d.querySelector('${SCOPE} .note')).color, title: header?.textContent, first: header?.firstElementChild === bar };
   })()`);
-  assert.deepEqual(m, { bar: "Notes", outside: true, color: "rgb(10, 20, 30)", title: "Delete?" });
+  // the bar comes first, before the title Steam draws
+  assert.deepEqual(m, { bar: "Notes", outside: true, color: "rgb(10, 20, 30)", title: "NotesDelete?", first: true });
   // Steam gets the host's closing, never the plugin's onEscKeypress, bCancelDisabled or bDisableBackgroundDismiss
   assert.equal(await host.value<string>(`document.querySelector(".fake-modal-dialog .DialogHeader").dataset.props`), "children closeModal onCancel onOK strDescription strTitle");
   await page.screenshot({ path: join(SHOTS, "elements-modal.png") });

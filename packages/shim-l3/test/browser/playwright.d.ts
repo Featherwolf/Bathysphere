@@ -26,7 +26,7 @@ declare module "playwright" {
     setContent(html: string): Promise<void>;
     click(selector: string): Promise<void>;
     focus(selector: string): Promise<void>;
-    keyboard: { type(text: string): Promise<void> };
+    keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void> };
     mouse: { click(x: number, y: number): Promise<void> };
     close(): Promise<void>;
   }
