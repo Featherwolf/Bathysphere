@@ -11,7 +11,9 @@ the L2 shim (`packages/shim`), and only while `layers.l3` is on and L3 is health
 - **library context-menu entries** (`menu.run`);
 - **route pages**: a plugin's `contributes.routes` entry as a full page in Steam's main window,
   at `/bathysphere/<plugin id>/<route id>`, under a bar the host draws;
-- **theme tokens** for the renderer, from Steam's own styles (semantic tokens only).
+- **theme tokens** for the renderer, from Steam's own styles (semantic tokens only);
+- **element trees** (SPEC §6.8, §6.9) in those slots, the tab and pages: a Decky fork's own elements, Steam's
+  components, its CSS and modals, while the `elements` point is healthy (test packs only until step 4b).
 
 Plugin trees are drawn inside Steam by `@bathysphere/renderer` (bundled) with Steam's own
 `Focusable`, `DialogButton`, `TextField` and modal manager around it, so Steam's gamepad
@@ -186,6 +188,23 @@ The library app context menu class (`contextMenu.libraryApp`, live) gets one cha
 on `prototype.render` that appends `contextMenu.menuItem` entries; selecting one sends `menu.run`
 with the app's appid. Restored on teardown.
 
+### Element trees (`elements`)
+
+`src/elements.ts` holds the point (lookups, class tokens, plugin CSS, self-test, health) and
+`src/render/elements.ts` draws the trees through React (`elementKit`). Its lookups are
+`component.<name>` for Steam's components and `classes.<map>` (a `classMap` lookup without `key`,
+the whole map) for the class tokens; one that does not resolve draws as a `div`, or leaves its
+tokens as written, and health names it with `ok: true`. The shipped packs do not hold the point
+until rule 15's paint budget and the frame backstop exist (step 4b), so a release reports nothing
+for it and hostd sends §6 trees; `test/elements-point.json` holds it for the tests, verified on
+Steam's real UI code with the shipped packs. Every mount is a host element with
+`contain: layout paint` and `isolation: isolate` (inline, `!important`) around a `data-bs-plugin`
+element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is one host
+`style` per document and plugin, its class tokens mapped. Events carry their tree's
+`rev`; refs report boxes with `ui.layout`; modals open through Steam's modal manager under a host
+bar, and B, a tap outside and Cancel close them through hostd. Self-test at start in a hidden
+test mount (scoped rule, fixed child kept inside, Popover API, `inert`).
+
 ### Theme tokens
 
 `--bs-*` semantic tokens only (`src/theme.ts`): text colour and font from the page,
@@ -204,7 +223,7 @@ whether blob URLs can be made.
 
 Points: `resolver` (boot, bundler/CLSTAMP match, pack choice, module system, `core.react`, the
 GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`,
-`route`.
+`route`, `elements` (only with a pack that holds it).
 A report is sent when it changes; a failure is final for the injection.
 
 ## Deviations from SPEC v1.1 and needed changes elsewhere
@@ -256,6 +275,12 @@ A report is sent when it changes; a failure is final for the injection.
   scroll container) with a tall tree, scrolled or not, and its own hit test passes at every scroll
   position; a held D-pad at 50 ms through the slot both ways with tree pushes landing mid-sequence
   (no trap, focus kept by key) and no ghost ring after leaving from any kind of stop.
+  `test/browser/elements.test.ts`: element trees (the shipped packs leave the point out; health
+  naming unresolved lookups; mounts, CSS scoping and tokens, fixed elements, slots, rich text,
+  unsafe tags, props and URLs; presses with `rev`, typing, refs, `ui.layout` and its 2,000-box
+  limit, the `ref` push; modals with B, a tap outside and Cancel; a host dialog over a tree; a
+  failed self-test; a slot in another window). `BATHYS_EGV_TREES` set to a folder of EnhancedGV's
+  checked trees (hostd's measurement) also draws its game-page section, panel and a modal.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).
