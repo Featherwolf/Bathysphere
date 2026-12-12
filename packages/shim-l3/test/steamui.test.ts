@@ -17,7 +17,7 @@
 // blocked (GIT_ALLOW_PROTOCOL=file), so a partial clone never faults blobs in from here.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -30,7 +30,15 @@ import { CLONE, GIT_ENV, steamui } from "./steamtracking";
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COMPAT = join(PKG, "../../tools/compat-ci");
-const pack = (era: string): Pack => validatePack(JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")));
+/** The shipped pack with the `elements` point of the test packs (test/elements-point.json), which is verified here too. */
+function packJson(era: string): Record<string, unknown> {
+  const p = JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")) as { lookups: unknown[]; points: Record<string, unknown> };
+  const e = (JSON.parse(readFileSync(join(PKG, "test/elements-point.json"), "utf8")) as Record<string, { point: unknown; lookups: unknown[] }>)[era]!;
+  p.lookups.push(...e.lookups);
+  p.points["elements"] = e.point;
+  return p as unknown as Record<string, unknown>;
+}
+const pack = (era: string): Pack => validatePack(packJson(era));
 const commitOf = (p: Pack): string => p.verified?.[p.verified.length - 1]?.commit ?? "";
 
 /** compat-ci's l3-check result for the pack on `rev` (lookup id -> result), or null. */
@@ -39,8 +47,10 @@ function compatResults(rev: string, era: string): Map<string, Record<string, unk
   const dir = mkdtempSync(join(tmpdir(), "bathys-l3-"));
   try {
     const json = join(dir, "r.json");
+    const packFile = join(dir, `${era}.json`);
+    writeFileSync(packFile, JSON.stringify(packJson(era)));
     const code = `import sys; sys.path.insert(0, ${JSON.stringify(COMPAT)}); from bathys_compat.cli import main; sys.exit(main(sys.argv[1:]))`;
-    const r = spawnSync("python3", ["-I", "-c", code, "l3-check", "--steamtracking", CLONE, "--rev", rev, "--offline", "--pack", join(PKG, `anchors/${era}.json`), "--json", json], {
+    const r = spawnSync("python3", ["-I", "-c", code, "l3-check", "--steamtracking", CLONE, "--rev", rev, "--offline", "--pack", packFile, "--json", json], {
       cwd: dir,
       env: GIT_ENV,
       encoding: "utf8",
@@ -61,23 +71,25 @@ interface UnitText {
 }
 
 /**
- * Webpack module factories of SteamTracking's formatted chunk files: each `      <id>: (…) => {`
- * (or `function (…) {`) at the module object's indentation starts a factory, which runs to the
- * next one. Ids are kept once, as in the runtime registry.
+ * Webpack module factories of SteamTracking's formatted chunk files and of the entry (library.js,
+ * whose runtime holds its own modules, which the runtime registry has too): each `<id>: (…) => {`
+ * (or `function (…) {`) at the module object's indentation (the file's first) starts a factory,
+ * which runs to the next one. Ids are kept once, as in the runtime registry.
  */
 function webpackUnits(files: Map<string, string>): UnitText[] {
   const out: UnitText[] = [];
   const seen = new Set<string>();
-  const start = /^ {6}(\d+): ((?:\([^)\n]*\)|[\w$]+) => \{|function \([^)\n]*\) \{)$/gm;
   for (const [file, text] of files) {
     if (!file.endsWith(".js") || !text.includes("webpackChunksteamui")) continue;
+    const indent = /^( {6}| {8})\d+: (?:\([^)\n]*\)|[\w$]+) => \{$/m.exec(text)?.[1] ?? "      ";
+    const start = new RegExp(`^${indent}(\\d+): ((?:\\([^)\\n]*\\)|[\\w$]+) => \\{|function \\([^)\\n]*\\) \\{)$`, "gm");
     const marks = [...text.matchAll(start)];
     marks.forEach((m, i) => {
       const id = m[1]!;
       const end = i + 1 < marks.length ? marks[i + 1]!.index! : text.length;
       if (seen.has(id)) return;
       seen.add(id);
-      out.push({ id, file, text: text.slice(m.index! + 6 + id.length + 2, end) });
+      out.push({ id, file, text: text.slice(m.index! + indent.length + id.length + 2, end) });
     });
   }
   return out;
@@ -137,20 +149,23 @@ function checkUnits(t: { diagnostic(s: string): void }, p: Pack, units: UnitText
       );
     }
   }
-  // Class maps: exactly one class over every unit holding all keys, and it is compat-ci's.
+  // Class maps: exactly one class over every unit holding all keys, and it is compat-ci's; a map
+  // without `key` (the elements point's whole maps) is one unit, compat-ci's.
   for (const lk of p.lookups) {
     if (lk.kind !== "cssClass" || lk.find.via !== "classMap") continue;
     const keys = lk.find.keys;
+    const key = lk.find.key;
     const values = new Set<string>();
     for (const [u, h] of hits) {
       if (!keys.every((k) => h.has(`p:${k}`) || h.has(`s:${k}`))) continue;
       const props = stringProps(u.text, keys);
       if (!keys.every((k) => props.get(k)!.size > 0)) continue;
-      for (const v of props.get(lk.find.key)!) values.add(v);
+      if (key === undefined) values.add(u.id);
+      else for (const v of props.get(key)!) values.add(v);
     }
     assert.equal(values.size, 1, `${era} ${lk.id}: class map values ${[...values].join(", ")}`);
     const r = compat?.get(lk.id);
-    if (r) assert.equal([...values][0], r["class"], `${era} ${lk.id} agrees with compat-ci`);
+    if (r) assert.equal([...values][0], r[key === undefined ? "unit" : "class"], `${era} ${lk.id} agrees with compat-ci`);
     counts.push(`${lk.id}=${[...values][0]}`);
   }
   t.diagnostic(`${era}: ${units.length} units; units holding each lookup's markers: ${counts.join(" ")}; ${compat ? `compared with compat-ci's ${compat.size} resolved lookups` : "compat-ci not run"}`);

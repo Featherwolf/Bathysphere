@@ -204,6 +204,40 @@ pub const FORM_ATTRIBUTES: &[&str] = &[
 pub const VIDEO_ATTRIBUTES: &[&str] = &["muted", "loop", "autoplay", "playsinline"];
 /// Void elements, which take no `html`.
 const VOID_ELEMENTS: &[&str] = &["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"];
+
+/// Is `n` within the range of a `number:<lo>..<hi>` kind?
+fn within_range(kind: &str, n: &serde_json::Number) -> bool {
+    let range = kind.strip_prefix("number:").and_then(|r| r.split_once(".."));
+    let bound = |b: &str| b.parse::<f64>().ok();
+    match (range.and_then(|(lo, _)| bound(lo)), range.and_then(|(_, hi)| bound(hi)), n.as_f64()) {
+        (Some(lo), Some(hi), Some(x)) => (lo..=hi).contains(&x),
+        _ => false,
+    }
+}
+
+/// The elements an `html` (drawn as blocks of flow content, rule 2) may be on.
+const FLOW_HOLDERS: &[&str] = &[
+    "article",
+    "aside",
+    "blockquote",
+    "caption",
+    "dd",
+    "details",
+    "dialog",
+    "div",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "li",
+    "main",
+    "nav",
+    "section",
+    "td",
+    "th",
+];
 /// The `aria-*` attributes of WAI-ARIA 1.2 that do not name ids; any other is dropped.
 const ARIA_ATTRIBUTES: &[&str] = &[
     "aria-atomic",
@@ -837,7 +871,10 @@ enum A {
 fn attribute(tag: &str, svg: bool, in_video: bool, name: &str) -> Option<A> {
     let aria = ARIA_ATTRIBUTES.contains(&name);
     let data = name.strip_prefix("data-").is_some_and(|r| {
-        !r.is_empty() && !r.starts_with("bs-") && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+        !r.is_empty()
+            && !r.starts_with("bs-")
+            && !r.starts_with("bathysphere")
+            && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
     });
     Some(match name {
         "id" => A::Id,
@@ -1072,7 +1109,16 @@ impl<'a> Walk<'a> {
             self.drop("element", at);
             return Ok(None);
         };
-        let mut kids = self.children(children, at, depth, kids_cx)?;
+        // A void element has no children, and a `textarea` only texts (shim-l3 joins them; React throws otherwise).
+        let void = element && VOID_ELEMENTS.contains(&tag);
+        let mut kids = if void { Vec::new() } else { self.children(children, at, depth, kids_cx)? };
+        let walked = kids.len();
+        if tag == "textarea" {
+            kids.retain(|k| k.get("text").is_some());
+        }
+        if (void && !children.is_empty()) || kids.len() < walked {
+            self.drop("element", &format!("{at}/children"));
+        }
         // The second pass checks the CSS.
         if tag == "style" && self.names.is_some() {
             let css: String = kids.iter().filter_map(|k| k["text"].as_str()).collect();
@@ -1093,7 +1139,7 @@ impl<'a> Walk<'a> {
         }
         // An element's `html` is the host's rich text, in place of children.
         match html {
-            Some(h) if element && tag != "style" && !VOID_ELEMENTS.contains(&tag) && kids.is_empty() => {
+            Some(h) if element && FLOW_HOLDERS.contains(&tag) && kids.is_empty() => {
                 let doc = self.host.doc(h).map_err(|reason| UiError {
                     pointer: format!("{at}/html"),
                     kind: UiErrorKind::InvalidProp { prop: "html".into(), reason },
@@ -1267,8 +1313,10 @@ impl<'a> Walk<'a> {
                 | ("json", _) => Some(v.clone()),
                 ("handler", _) => self.handler(at, v, true, press)?,
                 ("style", Value::Object(s)) => Some(self.style(at, s, false)),
-                // `=word`: that string.
-                (k, Value::String(x)) if k.strip_prefix('=') == Some(x.as_str()) => Some(v.clone()),
+                // `number:<lo>..<hi>`: a number in that range (one Steam would loop or allocate over is dropped).
+                (k, Value::Number(n)) if k.starts_with("number:") => within_range(k, n).then(|| v.clone()),
+                // `=word` or `=word|word…`: one of those strings.
+                (k, Value::String(x)) if k.strip_prefix('=').is_some_and(|w| w.split('|').any(|w| w == x)) => Some(v.clone()),
                 _ => None,
             },
             // The items of an array take the first of its kinds that fits; one that fits none drops the array.

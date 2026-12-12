@@ -21,10 +21,11 @@ import type { Renderer, RendererOptions } from "./types.js";
 export type * from "./types.js";
 export type * from "./nodes.js";
 export { NODE_TYPES } from "./nodes.js";
-export { DEFAULT_STRINGS, RENDERER_CSS } from "./core.js";
+export { adoptStyles, DEFAULT_STRINGS, RENDERER_CSS } from "./core.js";
 export { checkDeliveredTree, checkDoc, DELIVERED_LIMITS } from "./gate.js";
 export type { GateError } from "./gate.js";
 export { ICON_PATHS } from "./icons.js";
+export { groupBlocks, linksOf } from "./richtext.js";
 export { codeBanners, adminReason, runsCode } from "./shell.js";
 export { REPEAT_DELAY_MS, REPEAT_INTERVAL_MS } from "./input.js";
 

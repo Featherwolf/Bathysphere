@@ -13,6 +13,7 @@ export const TAG = {
   FunctionComponent: 0,
   ClassComponent: 1,
   HostRoot: 3,
+  HostPortal: 4,
   HostComponent: 5,
   ContextProvider: 10,
   ForwardRef: 11,

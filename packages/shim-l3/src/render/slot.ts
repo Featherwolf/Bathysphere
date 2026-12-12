@@ -11,7 +11,14 @@
 // - Boundary: the per-sub-slot error boundary (§7.3): a trip pauses only that plugin's sub-slot.
 // - TextEntry: Steam's TextField in a Steam modal (ModalRoot through showModal), so the on-screen
 //   keyboard works for plugin text fields (§7.3).
+// - SurfaceView: a surface's view, SlotFocus for a §6 tree or, for an element tree (§6.8), the
+//   element kit's mount in a Steam Focusable container (its Focusables join Steam's focus tree under
+//   it; B that the tree leaves unused goes to `onBack`), with SlotFocus over it while a host dialog
+//   of the instance is open.
 import { GAMEPAD } from "../constants";
+import { focusFirstStop } from "../focusutil";
+import type { SurfaceInstance } from "../surfaces";
+import type { ElementKit } from "./elements";
 import type { SteamReact, El } from "../react";
 import { get, isBag } from "../util";
 import type { TextFieldInfo } from "./preprocess";
@@ -54,11 +61,43 @@ export function trackFocus(doc: Document): { prev: Element | null } {
 
 export interface SlotKit {
   SlotFocus: unknown;
+  SurfaceView: unknown;
   Boundary: unknown;
+  dialogIn(surface: SurfaceInstance, modalId: string): El | null;
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
 }
 
-export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
+/** The error boundary, a class component of Steam's React: on an error it draws nothing and calls `onError`. */
+export function errorBoundary(R: SteamReact): unknown {
+  const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown>; state: Record<string, unknown> };
+  return class Boundary extends Base {
+    constructor(props: Record<string, unknown>) {
+      super(props);
+      this.state = { failed: false };
+    }
+    static getDerivedStateFromError(): Record<string, unknown> {
+      return { failed: true };
+    }
+    componentDidCatch(e: unknown): void {
+      const f = this.props["onError"];
+      if (typeof f === "function") {
+        try {
+          f(e);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    render(): unknown {
+      return this.state["failed"] ? null : (this.props["children"] ?? null);
+    }
+  };
+}
+
+/** Focus a host dialog's first stop in the next frame, once Steam's Focusables around it have registered. */
+const focusSoon = (el: Element | null): void => void el?.ownerDocument.defaultView?.requestAnimationFrame(() => focusFirstStop(el));
+
+export function slotKit(R: SteamReact, C: SteamComponents, elements: () => ElementKit | null = () => null): SlotKit {
   const useState = R.hook<(i: unknown) => [unknown, (v: unknown) => void]>("useState");
   const useLayoutEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect");
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
@@ -71,6 +110,7 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
       const h = holder.current as HTMLElement | null;
       if (!h) return undefined;
       h.appendChild(bridge.el);
+      bridge.adopt(h.ownerDocument);
       const node = h.parentElement ?? h;
       const tracker = trackFocus(h.ownerDocument);
       const onIn = (): void => bridge.enter(tracker.prev);
@@ -106,6 +146,7 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
             bridge.oddButtons++;
             return false;
           }
+          // (a host dialog, a layer, takes every direction: Steam's focus stays in it)
           return bridge.direction(d);
         },
         onOKButton: () => bridge.button("a"),
@@ -133,30 +174,38 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
     );
   }
 
-  // The error boundary: a class component of Steam's React.
-  const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown>; state: Record<string, unknown> };
-  class Boundary extends Base {
-    constructor(props: Record<string, unknown>) {
-      super(props);
-      this.state = { failed: false };
+  function SurfaceView(props: { surface: SurfaceInstance; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string }): El {
+    const { surface, onBack } = props;
+    const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
+    useLayoutEffect(() => surface.subscribe(() => force((n) => n + 1)), [surface]);
+    // the placeholder has Steam's focus when the element tree replaces it: focus moves into the tree
+    const handOver = useRef(null) as { current: boolean | null };
+    const kit = elements();
+    if (!surface.target || !kit) {
+      handOver.current = null;
+      return R.h(SlotFocus, { ...props, bridge: surface.bridge });
     }
-    static getDerivedStateFromError(): Record<string, unknown> {
-      return { failed: true };
-    }
-    componentDidCatch(e: unknown): void {
-      const f = this.props["onError"];
-      if (typeof f === "function") {
-        try {
-          f(e);
-        } catch {
-          // ignore
-        }
-      }
-    }
-    render(): unknown {
-      return this.state["failed"] ? null : (this.props["children"] ?? null);
-    }
+    handOver.current ??= surface.bridge.focused;
+    const node = (el: Element | null): void => {
+      props.onNode?.(el);
+      // in the next frame, once Steam's Focusables in it have registered
+      if (el && handOver.current) el.ownerDocument.defaultView?.requestAnimationFrame(() => focusFirstStop(el));
+      if (el) handOver.current = false;
+    };
+    return R.h(
+      R.Fragment,
+      null,
+      R.h(
+        C.Focusable,
+        { className: props.className ?? "bathysphere-l3-slot", "flow-children": "column", ref: node, ...(onBack ? { onCancelButton: () => (onBack(), true) } : {}) },
+        R.h(kit.View, { t: surface.target }),
+      ),
+      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it (or in its modal)
+      surface.bridge.layered && !surface.dialogInModal() ? R.h(SlotFocus, { bridge: surface.bridge, onNode: focusSoon }) : null,
+    );
   }
+
+  const Boundary = errorBoundary(R);
 
   function openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings = { ok: "OK", cancel: "Cancel" }): boolean {
     const { ModalRoot, TextField, DialogButton, showModal } = C;
@@ -198,5 +247,11 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
     }
   }
 
-  return { SlotFocus, Boundary, openTextEntry };
+  /** The instance's host dialog in its element-tree modal `modalId`, first after the bar (§6.8 rule 12). */
+  function dialogIn(surface: SurfaceInstance, modalId: string): El | null {
+    if (!surface.bridge.layered || surface.dialogIn !== modalId) return null;
+    return R.h(SlotFocus, { key: "layer", bridge: surface.bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon });
+  }
+
+  return { SlotFocus, SurfaceView, Boundary, openTextEntry, dialogIn };
 }

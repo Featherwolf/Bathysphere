@@ -20,7 +20,7 @@
 // stops never take DOM focus (the Steam node's element keeps it; a blur would clear Steam's nav
 // focus): their tabindex is removed after every change. A stop is centred when it takes focus
 // (EnhancedGV CENTER_ON_FOCUS, inside the renderer).
-import { createRenderer, type Renderer, type RendererEvent, type InstructionData, type MediaKind } from "@bathysphere/renderer";
+import { adoptStyles, createRenderer, type Renderer, type RendererEvent, type InstructionData, type MediaKind } from "@bathysphere/renderer";
 import { preprocess, type TextFieldInfo } from "./preprocess";
 
 export type Dir = "up" | "down" | "left" | "right";
@@ -97,7 +97,7 @@ export class RendererBridge {
   oddButtons = 0;
 
   constructor(
-    doc: Document,
+    private readonly doc: Document,
     private readonly opts: BridgeOptions,
   ) {
     installOverrides(doc);
@@ -123,6 +123,16 @@ export class RendererBridge {
       this.observer = new MO(() => this.after());
       this.observer.observe(this.el, { subtree: true, childList: true, attributes: true, attributeFilter: ["tabindex"] });
     }
+  }
+
+  /**
+   * Its element went into `doc`, another window's (a Quick Access dialog drawn in a modal of the
+   * main window): the renderer's stylesheet and the overrides go there too, each once per document.
+   */
+  adopt(doc: Document): void {
+    if (doc === this.doc) return;
+    adoptStyles(doc);
+    installOverrides(doc);
   }
 
   /** Remove the renderer's tabindex from its stops and refresh the legend. */
@@ -203,6 +213,11 @@ export class RendererBridge {
 
   get focused(): boolean {
     return this.steamFocused;
+  }
+
+  /** Is a renderer layer (a host dialog, a popup) open? */
+  get layered(): boolean {
+    return this.guard(() => this.renderer.test.layers().length > 1, false);
   }
 
   /** Centre the focused stop (Steam's fnScrollIntoViewHandler). */

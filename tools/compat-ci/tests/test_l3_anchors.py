@@ -518,6 +518,31 @@ def test_reach_module_needs_an_export(builds, tmp_path):
     assert r["t.overview"]["status"] == "resolved"
 
 
+def test_exports_after_the_es_module_flag_and_a_class_map_without_key(tmp_path):
+    # webpack writes `(n.r(t), n.d(t, {...}))` for an ES module (Steam's icons module): its exports
+    # are reachable; a class map lookup without `key` (only a `classes.<map>` one) is the whole map, one per
+    # distinct map
+    src = WP_LIBRARY.replace('n.d(t, { A: () => Overview, M: () => j, R: () => routes });',
+                             '(n.r(t), n.d(t, { A: () => Overview, M: () => j, R: () => routes }));')
+    d = write_build(str(tmp_path / "flag"), {"library.js": src, "css/library.css": WP_CSS}, "1011")
+    p = make_pack("webpack")
+    p["lookups"].append(_lk("classes.tMap", "cssClass", {"via": "classMap", "keys": ["AppDetailsContainer", "PlaySection"]}, eras=("webpack",)))
+    p["points"]["themes"]["lookups"].append("classes.tMap")
+    other = copy.deepcopy(p)
+    other["lookups"][-1]["id"] = "t.map"
+    other["points"]["themes"]["lookups"][-1] = "t.map"
+    with pytest.raises(anchors.PackError, match="find: missing field key"):
+        anchors.validate(other)
+    r = lookups(check(d, p))
+    assert r["t.menuItem"]["status"] == "resolved" and r["t.menuItem"]["result"]["exports"] == ["M"]
+    assert r["classes.tMap"]["status"] == "resolved" and r["classes.tMap"]["result"]["unit"] == "500", r["classes.tMap"]
+    two = src.replace('    502: (e, t) => {', '    503: (e) => {\n      e.exports = { AppDetailsContainer: "x1", PlaySection: "x2" };\n    },\n    502: (e, t) => {')
+    d2 = write_build(str(tmp_path / "two"), {"library.js": two, "css/library.css": WP_CSS}, "1012")
+    r2 = lookups(check(d2, p))
+    assert r2["classes.tMap"]["status"] == "ambiguous", r2["classes.tMap"]
+    assert r2["t.container"]["status"] == "resolved"     # with `key`, the value of the map that has every key
+
+
 def test_a_subclass_exported_next_to_the_class_is_another_class(tmp_path):
     # Steam's TextField module exports TextField and a subclass of it. A class lookup counts the
     # members a class body declares, so the subclass never matches (shim-l3 counts own members at

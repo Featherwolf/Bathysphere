@@ -4,6 +4,9 @@
 // contract (§7.3: "GamepadButton values and vgp_* names match the contract").
 import { CONTRACT } from "../../shim/src/contract.generated";
 
+/** The attribute of an element-tree mount's host element (§6.8 rule 10); host scans of Steam's page skip what is inside one. */
+export const MOUNT_ATTR = "data-bathysphere-l3-mount";
+
 /** The GamepadButton values the in-Steam renderer handles. */
 export const GAMEPAD = {
   OK: 1,

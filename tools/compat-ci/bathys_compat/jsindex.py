@@ -620,7 +620,9 @@ class JsFile:
         s = self.masked
         stmt = s[a:min(b, a + 200)]
         if req and exp:
-            m = re.match(r"\s*\(?\s*" + re.escape(req) + r"\s*\.\s*d\s*\(\s*" + re.escape(exp) + r"\s*,\s*\{", stmt)
+            # `n.d(t, {...})`, or after webpack's ES-module flag: `(n.r(t), n.d(t, {...}))`
+            r_ = re.escape(req) + r"\s*\.\s*"
+            m = re.match(r"\s*\(?\s*(?:" + r_ + r"r\s*\(\s*" + re.escape(exp) + r"\s*\)\s*,\s*)?" + r_ + r"d\s*\(\s*" + re.escape(exp) + r"\s*,\s*\{", stmt)
             if m:
                 o = a + m.end() - 1
                 c = self.close_of(o)

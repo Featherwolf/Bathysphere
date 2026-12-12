@@ -224,6 +224,23 @@ test("an element's event bubbles through the records around it as React's does, 
   assert.deepEqual([target.paused, target.currentTime], [true, 3]);
 });
 
+test("a component's DOM event bubbles through the nodes around it as an element's does, until stopPropagation", () => {
+  const seen: string[] = [];
+  const [outer] = draw(
+    h("div", { onClick: (e: any) => seen.push(`outer ${e.type}`) },
+      h(ui.DialogButton, { onClick: (e: any) => seen.push(`button ${e.type}`) }, "Go"),
+      h(ui.Focusable, { onClick: (e: any) => (e.stopPropagation(), seen.push("stopped")) }, "Stop"),
+      h(ui.DialogButton, { onClick: (e: any) => seen.push(`pressed ${e.detail?.button}`) }, "A"),
+    ),
+  );
+  const [button, stop, pressed] = outer.children;
+  fire(button.props.onClick, { type: "click" });
+  fire(stop.props.onClick, { type: "click" });
+  // a gamepad press is no DOM event: it reaches the button only
+  fire(pressed.props.onClick, { detail: { button: 1 } });
+  assert.deepEqual(seen, ["button click", "outer click", "stopped", "pressed 1"]);
+});
+
 test("refs hold records: tag, attributes, classes, data, style, text and children read from the tree, and searches", () => {
   let read: any;
   function Panel() {

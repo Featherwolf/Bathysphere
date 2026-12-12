@@ -16,7 +16,9 @@
 //! handler's shim-l3 port; [`SHIM_L3_DOUBLE`]: shim-l3.js evaluating to its start function), and,
 //! when `packages/shim` has been built (`dist/shim.js` and the test page
 //! `.test-out/fake-page.js`), the real shim bundle against the shim package's fake Steam, with a
-//! plugin in the native runtime whose registration (§7.2) goes through it. Every wait is bounded
+//! plugin in the native runtime whose registration (§7.2) goes through it, and, when `packages/shim-l3` and its tests
+//! have been built (`dist/shim-l3.js`, `.test-out/fake-steam.js`), the real shim-l3 bundle on its tests' fake Steam,
+//! drawing a Decky fork's element trees. Every wait is bounded
 //! (each CDP step and each test), so a stuck Chromium fails the test instead of hanging the run.
 //! Skipped with a message when Chromium is not installed (`BATHYS_TEST_CHROMIUM` overrides
 //! `/opt/pw-browsers/chromium`).
@@ -81,7 +83,8 @@ const PLUGIN: &str = "io.example.steam.cdp";
 /// A double of packages/shim's shim.js with the handler's shim-l3 side (SPEC §7.1): the binding
 /// name and nonce are literals hostd replaces once; the script evaluates to the handler
 /// `{receive(m), l3port(), l3State(), stop()}`; `l3port()` hands out a port once per injection
-/// that sends L3 ops through the binding and receives every push that is not for L2. Test
+/// that sends L3 ops through the binding, answers its requests as the shim's does (`v`, or a rejection with `e`) and
+/// receives every push that is not for L2. Test
 /// controls are on `window.__double` (the real shim has none).
 const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
   const binding = "__BATHYS_SHIM_BINDING__";
@@ -97,9 +100,10 @@ const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
   const state = { binding, received: [], responses: {}, drawn: {}, opening: {}, stopped: false, given: false };
   const drew = (plugin, at, rev) => { if (rev !== undefined) state.drawn[plugin + "/" + at] = rev; };
   let onMessage = null;
+  const pending = {};
   const port = {
     send(op, p) { if (state.stopped) return false; send(op, p, ++nextId); return true; },
-    request(op, p) { const id = ++nextId; send(op, p, id); return Promise.resolve(id); },
+    request(op, p) { const id = ++nextId; send(op, p, id); return new Promise((resolve, reject) => { pending[id] = { resolve, reject }; }); },
     onMessage(fn) { onMessage = fn; },
     onClose(fn) {},
     isClosed() { return state.stopped; },
@@ -112,6 +116,9 @@ const SHIM_L3_HOST_DOUBLE: &str = r#"(() => {
       if (m.ev === undefined) {
         state.responses[m.id] = m;
         if (m.ok && state.opening[m.id] !== undefined) drew(state.opening[m.id], m.v.inst, m.v.rev);
+        const w = pending[m.id];
+        delete pending[m.id];
+        if (w) m.ok ? w.resolve(m.v) : w.reject(m.e);
         return;
       }
       if (m.ev === "surface.tree") drew(m.p.plugin, m.p.inst ?? m.p.id, m.p.rev);
@@ -875,11 +882,14 @@ async fn an_element_look_plugin_is_checked_counted_and_sent_body() {
 const LOOK_FORK: &str = "io.github.featherwolf.e2e.look";
 
 /// A Decky fork with the element look (`tests/fixtures/e2e/decky_look`), built with `bathys-plugin build --decky` and run
-/// in the native runtime with the stand-ins (§5.6, §6.8, §6.9): its Quick Access tab is an element tree hostd accepts, with
-/// Decky's components by name, its `style` element scoped, a class token and a ref; shim-l3 gets its document stylesheets
-/// (an imported CSS file with its `@import`, and one it adds to `document.head`); a `layout` reaches its ref's record; of
-/// one function on a press prop and a focus prop, only the press opens the host layer (`ref`), as each prop has its own
-/// handler id; and a Focusable's `onFocus` (EnhancedGV's review cards light up with it) reaches the plugin.
+/// in the native runtime with the stand-ins (§5.6, §6.8, §6.9), drawn by the real shim-l3 bundle on its tests' fake Steam
+/// (`packages/shim-l3/.test-out/fake-steam.js`: a webpack registry with React and Steam's components) with the shipped
+/// webpack pack and the tests' `elements` point (`test/elements-point.json`): its Quick Access tab is an element tree
+/// hostd accepts, with Decky's components by name, its `style` element scoped, a class token and a ref; its document
+/// stylesheets (an imported CSS file with its `@import`, and one it adds to `document.head`) style its mount; shim-l3's
+/// layout reaches its ref's record; of one function on a press prop and a focus prop, only the press (A) opens the host
+/// layer (`ref`), as each prop has its own handler id; and a Focusable's `onFocus` (EnhancedGV's review cards light up
+/// with it) reaches the plugin. Skipped when shim-l3 and its tests are not built.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins() {
     tokio::time::timeout(TEST_TIME, a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body())
@@ -888,32 +898,69 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins() {
 }
 
 async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
-    let site = serve(double_pages()).await;
+    let l3_pkg = anchors().join("..");
+    let (bundle, fake) = (l3_pkg.join("dist/shim-l3.js"), l3_pkg.join(".test-out/fake-steam.js"));
+    if !bundle.is_file() || !fake.is_file() {
+        eprintln!("SKIP: packages/shim-l3 is not built (dist/shim-l3.js, .test-out/fake-steam.js)");
+        return;
+    }
+    let page = r#"<!doctype html><html><head><title>SharedJSContext</title><meta charset="utf-8">
+<script>var CLSTAMP = "11272995";</script></head><body><div id="root"></div><script src="/fake-steam.js"></script></body></html>"#;
+    let mut m = HashMap::new();
+    m.insert("/".to_owned(), ("text/html; charset=utf-8", page.as_bytes().to_vec()));
+    m.insert("/fake-steam.js".to_owned(), ("text/javascript", std::fs::read(&fake).unwrap()));
+    let site = serve(Arc::new(Mutex::new(m))).await;
     let Some(chrome) = chromium(site).await else { return };
+    // The shipped webpack pack with the tests' `elements` point, as shim-l3's test packs are.
+    let packs = tempfile::tempdir().unwrap();
+    let mut pack: Value = serde_json::from_slice(&std::fs::read(anchors().join("webpack.json")).unwrap()).unwrap();
+    let point: Value =
+        serde_json::from_slice(&std::fs::read(l3_pkg.join("test/elements-point.json")).unwrap()).unwrap();
+    pack["lookups"].as_array_mut().unwrap().extend(point["webpack"]["lookups"].as_array().unwrap().iter().cloned());
+    pack["points"]["elements"] = point["webpack"]["point"].clone();
+    std::fs::write(packs.path().join("steamui-webpack.json"), serde_json::to_vec(&pack).unwrap()).unwrap();
+    let (h, _doubles) =
+        l3_host(chrome.port, packs.path().to_owned(), packs.path().join("dev"), Some(bundle), |_| {}).await;
     let out = tempfile::tempdir().unwrap();
     let fork = e2e_support::build_fork("decky_look", out.path());
     let manifest: Value = serde_json::from_slice(&std::fs::read(fork.dir.join("manifest.json")).unwrap()).unwrap();
     let js = std::fs::read_to_string(fork.dir.join("main.js")).unwrap();
-    let (h, _doubles, _packs, page) = element_host(&chrome, &[("look", manifest, js.as_str())], true).await;
-    let at = format!("plugin: '{LOOK_FORK}', surface: 'quickAccessTab', id: 'main'");
-    let r = shim_request(&page, "surface.open", format!("{{{at}, ctx: {{}}}}")).await;
-    let (inst, tree) = (r["v"]["inst"].clone(), r["v"]["tree"].clone());
-    assert_eq!(tree["type"], "elements", "{r}");
+    h.install_dir(&h.write_plugin("look", &manifest, &js, &[])).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    for _ in 0..200 {
+        if ctx.svc().steam.elements_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ctx.svc().steam.elements_ok(), "shim-l3's elements point is healthy with the test pack");
+
+    // Steam's Quick Access menu, the Bathysphere tab, and A on the plugin's entry.
+    step("qam", page.until("(window.__fake.qam(true), window.__fake.qam(true, 'bathysphere-l3'), !!document.querySelector('.bathysphere-l3-qam-list'))", "the list")).await;
+    let entry = format!("bathysphere:bathysphere-l3:{LOOK_FORK}:main");
+    step("entry", page.eval(&format!("window.__fake.focusLabel('{entry}'), window.__fake.press('A'), true"))).await;
+    let mount = format!("document.querySelector('[data-bs-plugin=\"{LOOK_FORK}\"]')");
+    let text = |t: &str| format!("({mount}?.textContent ?? '').includes('{t}')");
+    step("panel", page.until(&text("width"), "the panel's element tree")).await;
+
+    // hostd's tree: Decky's components by name, the style element scoped, a class token, a handler id for each prop.
+    let tree = step("tree", page.eval("Object.values(window.__double.state.responses).find(r => r.ok && r.v && r.v.tree && r.v.tree.type === 'elements').v.tree")).await;
     let section = &tree["children"][0];
     assert_eq!((&section["tag"], &section["props"]["title"]), (&json!("PanelSection"), &json!("Look")), "{tree}");
     let style = section["children"][0]["children"][0]["text"].as_str().unwrap();
     assert!(style.starts_with("@scope") && style.contains("margin"), "{style}");
     let focusable = &section["children"][1];
     assert_eq!(focusable["props"]["className"], "bs-staticClasses-Title");
-    let (press, focus) =
-        (focusable["props"]["onOKButton"].as_str().unwrap(), focusable["props"]["onGamepadFocus"].as_str().unwrap());
-    assert_ne!(press, focus, "a handler id for each prop");
-    let on_focus = focusable["props"]["onFocus"].as_str().expect("a Focusable's onFocus is delivered");
+    assert_ne!(focusable["props"]["onOKButton"], focusable["props"]["onGamepadFocus"], "a handler id for each prop");
+    assert!(focusable["props"]["onFocus"].is_string(), "a Focusable's onFocus is delivered");
     let div = &focusable["children"][0];
     assert_eq!((&div["ref"], &div["props"]["style"]["margin-top"]), (&json!(true), &json!("4px")), "{div}");
-    let key = div["key"].as_str().unwrap();
 
-    // The imported CSS file (its @import bundled in) and the stylesheet it adds to document.head, checked.
+    // Its imported CSS file (with its @import) and the stylesheet it adds to document.head, checked, style its mount,
+    // and its inline style and Decky's PanelSection title are drawn; the mount confines it.
     let styles = shim_got(
         &page,
         "styles",
@@ -921,43 +968,71 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
         &format!("m.ev === 'styles' && m.p.plugin === '{LOOK_FORK}' && m.p.sheets.length === 2"),
     )
     .await;
-    let sheets: Vec<&str> = styles["sheets"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
-    assert!(sheets[0].contains("base") && sheets[0].contains("look") && sheets[1].contains("added"), "{sheets:?}");
-    assert!(sheets.iter().all(|s| s.starts_with("@scope")), "{sheets:?}");
+    assert!(styles["sheets"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with("@scope")), "{styles}");
+    let look = format!("{mount}.querySelector('.look')");
+    step("css", page.until(&format!("getComputedStyle({look}).color === 'rgb(255, 0, 0)'"), "the plugin's CSS")).await;
+    let drawn = step("drawn", page.eval(&format!("[getComputedStyle({look}).marginTop, {mount}.textContent.includes('Look'), {mount}.parentElement.style.getPropertyValue('contain'), {mount}.parentElement.style.getPropertyPriority('contain')]"))).await;
+    assert_eq!(drawn, json!(["4px", true, "layout paint", "important"]));
 
-    // shim-l3's layout reaches the ref's record: a resize, and the box its getBoundingClientRect reads.
-    let layout = format!("{{{at}, inst: {inst}, view: {{w: 1000, h: 700}}, boxes: {{'{key}': [0, 0, 600, 40, 0, 0, 600, 40]}}, layer: null}}");
-    assert_eq!(shim_request(&page, "ui.layout", layout).await["ok"], true);
-    let tree_has = |text: &str| {
-        format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('{text}')")
-    };
-    shim_got(&page, "the width", 0, &tree_has("width 600")).await;
+    // shim-l3's layout reaches the ref's record: the box its getBoundingClientRect reads.
+    step("width", page.until(&format!("/width [1-9]/.test({mount}.textContent)"), "the ref's width")).await;
 
-    // Focus moving onto it is no user activation: no layer. A press (A, its gamepad event) is, and its ui.ref goes out.
-    assert_eq!(
-        shim_request(&page, "ui.event", format!("{{{at}, inst: {inst}, handler: '{focus}'}}")).await["ok"],
-        true
-    );
-    shim_got(&page, "the focus", 0, &tree_has("asked focus EPERM")).await;
-    let pressed = format!("{{{at}, inst: {inst}, handler: '{press}', value: {{detail: {{button: 1}}}}}}");
-    assert_eq!(shim_request(&page, "ui.event", pressed).await["ok"], true);
-    shim_got(&page, "the press", 0, &tree_has("asked focus EPERM, press ok")).await;
-    assert_eq!(
-        shim_request(
-            &page,
-            "ui.event",
-            format!("{{{at}, inst: {inst}, handler: '{on_focus}', value: {{type: 'focus'}}}}")
-        )
-        .await["ok"],
-        true
-    );
-    shim_got(&page, "onFocus", 0, &tree_has("focused true")).await;
+    // Steam's focus moves into the panel, onto the Focusable: no user activation (EPERM), and its DOM focus reaches
+    // onFocus. A (its gamepad event) is a press and opens the host layer (ref). Each event names its tree's rev, or
+    // hostd would refuse it.
+    step("onFocus", page.until(&format!("{} && {}", text("focus EPERM"), text("focused true")), "the focus")).await;
+    step("press", page.eval("window.__fake.press('A'), true")).await;
+    step("pressed", page.until(&text("press ok"), "the press")).await;
     let layer = shim_got(&page, "ref", 0, "m.ev === 'ref'").await;
-    assert_eq!(
-        layer,
-        json!({"plugin": LOOK_FORK, "surface": "quickAccessTab", "id": "main", "inst": inst, "key": key, "op": "requestFullscreen"})
-    );
+    assert_eq!(layer["op"], "requestFullscreen", "{layer}");
+    assert_eq!(layer["key"], div["key"], "{layer}");
     assert_eq!(shim_count(&page, "m.ev === 'ref'").await, 1);
+    let shown = step("shown", page.eval(&format!("{mount}.textContent"))).await;
+    assert!(!shown.as_str().unwrap().contains("focus ok"), "{shown}");
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+/// §7.3: a developer pack does not turn the element look on until the paint budget and the frame backstop exist (step
+/// 4b): with one handed to shim-l3, the `elements` point it reports healthy counts as paused, and health says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_developer_pack_does_not_turn_the_element_look_on() {
+    tokio::time::timeout(TEST_TIME, a_developer_pack_does_not_turn_the_element_look_on_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn a_developer_pack_does_not_turn_the_element_look_on_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let (packs, dev) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
+    let mut newer: Value = serde_json::from_slice(&std::fs::read(anchors().join("webpack.json")).unwrap()).unwrap();
+    newer["version"] = json!(newer["version"].as_u64().unwrap() + 1);
+    std::fs::write(dev.path().join("steamui-webpack.json"), serde_json::to_vec(&newer).unwrap()).unwrap();
+    let (h, _doubles) = l3_host(chrome.port, packs.path().to_owned(), dev.path().to_owned(), None, |_| {}).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("developerMode", &json!(true)).unwrap();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    wait_layer(&ctx, true, &[LayerState::Ok]).await;
+    let page = step("attach", Driver::attach(chrome.port, STEAM_URL)).await;
+    step("l3", page.until("window.__l3 && window.__l3.boot", "shim-l3")).await;
+    step("report", page.eval("window.__l3.report('elements', true), true")).await;
+    let elements = || async {
+        let points = ctx.svc().steam.health().await.l3.points;
+        points.into_iter().find(|p| p.point == bathys_proto::api::L3Point::Elements)
+    };
+    let mut point = elements().await;
+    for _ in 0..200 {
+        if point.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        point = elements().await;
+    }
+    let point = point.expect("the elements point is reported");
+    assert_eq!((point.ok, point.reason.as_deref()), (false, Some("not taken from a developer pack yet")));
+    assert!(!ctx.svc().steam.elements_ok());
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
