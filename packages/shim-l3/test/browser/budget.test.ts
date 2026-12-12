@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The paint budget (SPEC §6.8 rule 15) in Chromium: shim-l3's budget (from the probe bundle) on a
+// mount drawn as Mount draws one, with the plugin's CSS scoped as hostd scopes it. Each limit, what
+// an element can reach later, the measures again on what the budget can see, and what stays.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { Browser, Page } from "playwright";
+
+const playwright = require("playwright") as typeof import("playwright");
+const PROBE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", ".test-out/probe.js"), "utf8");
+
+let browser: Browser;
+let page: Page;
+before(async () => {
+  browser = await playwright.chromium.launch();
+  page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })).newPage();
+});
+after(async () => {
+  await browser?.close();
+});
+
+type Drop = { kind: string; n: number };
+const n = (k: number, f: (i: number) => string): string => Array.from({ length: k }, (_, i) => f(i)).join("");
+const scoped = (css: string): string => `@scope ([data-bs-plugin="p"]) { ${css} }`;
+
+/**
+ * A mount holding `html` (confined, around the element the plugin's CSS is scoped to, inside a
+ * box of `size` outside it, away from the pointer so that no hover changes as it is drawn), with
+ * `css` as the plugin's stylesheet, under a budget. Returns what the budget turned off before
+ * anything else ran (the mount is not shown yet).
+ */
+async function mount(html: string, css = "", size = "1000px"): Promise<string[]> {
+  await page.setContent(
+    `<!doctype html><style>body { margin: 0; padding: 20px }</style><style id="css">${css}</style><div id="w" style="width: ${size}; height: ${size}"><div id="m" style="contain: layout paint !important; isolation: isolate !important; width: 100%; height: 100%"><div data-bs-plugin="p">${html}</div></div></div>`,
+  );
+  await page.addScriptTag({ content: PROBE });
+  return page.evaluate<string[]>(`
+    window.offs = () => [...document.querySelectorAll("#m *")].flatMap((e) => [...e.style].filter((p) => e.style.getPropertyPriority(p)).map((p) => e.id + ":" + p)).sort();
+    window.drops = [];
+    window.stop = __probe.budget(document.getElementById("m"), () => [document.getElementById("css").sheet], (d) => drops.push(d));
+    offs();
+  `);
+}
+const offs = (): Promise<string[]> => page.evaluate<string[]>("offs()");
+const drops = (): Promise<Drop[][]> => page.evaluate<Drop[][]>("drops");
+/** A change, then two frames: the budget measures again at most once a frame. */
+const change = async (js: string): Promise<void> => {
+  await page.evaluate(js);
+  await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+};
+
+test("within every limit nothing is turned off and nothing is reported", async () => {
+  const shadows = n(8, () => ", 0 0 64px red").slice(2);
+  const first = await mount(
+    n(4, () => `<div style="backdrop-filter: blur(2px)"></div>`) +
+      n(64, () => `<div style="filter: blur(64px)"></div>`) +
+      n(64, () => `<div style="transform: rotateX(30deg)"></div>`) +
+      // no depth (a zero z), so no 3D layer
+      n(100, () => `<div style="transform: translate3d(3px, 4px, 0)"></div>`) +
+      n(256, () => `<div style="filter: brightness(1.2)"></div>`) +
+      n(127, () => `<b style="text-shadow: ${shadows}">x</b>`) +
+      `<div style="box-shadow: ${shadows}"></div>` +
+      // the 128th text shadow: the children that inherit it do not count it again
+      `<div style="text-shadow: 0 0 1px red">${n(200, () => "<span>y</span>")}</div>` +
+      // 10 strokes of 1,000 dashes: 10,000 in the mount
+      `<svg width="10" height="10">${n(10, () => `<path d="M0 0 H2000" stroke="red" stroke-dasharray="1 1"/>`)}</svg>` +
+      // 3 gradients over the whole mount (12 times its area) and the text shadows' small boxes
+      n(3, () => `<div style="position: absolute; inset: 0; background: linear-gradient(red, blue)"></div>`),
+  );
+  assert.deepEqual(first, []);
+  await change(`document.querySelector("#m b").title = "t"`);
+  assert.deepEqual(await offs(), []);
+  assert.deepEqual(await drops(), []);
+});
+
+test("past a count limit, the elements past it in tree order have their declarations turned off, before the mount is shown", async () => {
+  const first = await mount(
+    n(4, (i) => `<div id="b${i}" style="backdrop-filter: blur(2px)"></div>`) +
+      `<div id="b4" style="mix-blend-mode: multiply"></div>` +
+      n(65, (i) => `<div id="f${i}" style="filter: drop-shadow(0 0 2px red)"></div>`) +
+      n(61, (i) => `<div id="t${i}" style="transform: translateZ(5px)"></div>`) +
+      `<div id="t61" style="perspective: 100px"></div><div id="t62" style="mask-image: linear-gradient(red, transparent)"></div>` +
+      `<div id="t63" style="rotate: x 10deg"></div><div id="t64" style="translate: 0 0 5px"></div>` +
+      n(257, (i) => `<div id="g${i}" style="filter: saturate(2)"></div>`) +
+      n(129, (i) => `<div id="s${i}" style="text-shadow: 0 0 2px red">x</div>`),
+  );
+  assert.deepEqual(first, ["b4:mix-blend-mode", "f64:filter", "g256:filter", "s128:text-shadow", "t64:translate"]);
+  assert.deepEqual(await drops(), [
+    [
+      { kind: "blend", n: 1 },
+      { kind: "blurFilter", n: 1 },
+      { kind: "layer3d", n: 1 },
+      { kind: "filter", n: 1 },
+      { kind: "textShadow", n: 1 },
+    ],
+  ]);
+  assert.equal(await page.evaluate(`getComputedStyle(document.getElementById("b4")).mixBlendMode`), "normal");
+});
+
+test("a blur radius over 64px and more than 8 shadows in one list turn that declaration off", async () => {
+  const first = await mount(
+    `<div id="a" style="filter: blur(100px)"></div><div id="b" style="box-shadow: 0 0 2px blue, 0 0 65px red"></div>` +
+      `<div id="c" style="backdrop-filter: drop-shadow(0 0 5em red)"></div>` +
+      `<div id="d" style="text-shadow: ${n(9, () => ", 1px 1px 1px red").slice(2)}">x</div>` +
+      `<div id="e" style="filter: blur(64px); box-shadow: 0 0 4em red; text-shadow: ${n(8, () => ", 1px 1px 1px red").slice(2)}">x</div>`,
+  );
+  assert.deepEqual(first, ["a:filter", "b:box-shadow", "c:backdrop-filter", "d:text-shadow"]);
+  assert.deepEqual(await drops(), [
+    [
+      { kind: "blurRadius", n: 3 },
+      { kind: "shadows", n: 1 },
+    ],
+  ]);
+});
+
+test("what an element can reach later counts before it shows: state rules, @keyframes and transitions; what shows now is kept first", async () => {
+  const first = await mount(
+    n(5, (i) => `<div id="h${i}" class="h"></div>`) +
+      `<div id="real" style="backdrop-filter: blur(1px)"></div>` +
+      `<div id="k" class="k"></div><div id="v" class="v"></div><div id="t" class="t"></div><input id="i" class="i"><div id="z" class="z"></div>`,
+    `@keyframes bsk { 50% { filter: blur(6em); } } @keyframes bsv { to { box-shadow: 0 0 var(--r) red; } }` +
+      scoped(`
+        :scope .h:hover { backdrop-filter: blur(3px); }
+        :scope .k { animation: bsk 1s 100s; }
+        :scope .v { --r: 80px; animation: bsv 1s 100s; }
+        :scope .t { transition: box-shadow 1s; }
+        :scope .far { box-shadow: 0 0 200px red; }
+        :scope .i:not(:disabled):focus { filter: blur(100px); }
+        :scope .z { transition: all 0s, opacity 1s; }
+      `),
+  );
+  // nothing showed any of it yet
+  assert.equal(await page.evaluate(`getComputedStyle(document.getElementById("h0")).backdropFilter + getComputedStyle(document.getElementById("k")).filter`), "nonenone");
+  assert.deepEqual(first, ["h3:backdrop-filter", "h4:backdrop-filter", "i:filter", "k:filter", "t:box-shadow", "v:box-shadow"]);
+  assert.deepEqual(await drops(), [
+    [
+      { kind: "blurRadius", n: 4 },
+      { kind: "blend", n: 2 },
+    ],
+  ]);
+});
+
+test("a class added later is measured again within a frame; what was turned off stays and is not counted again, unless the plugin sets it again", async () => {
+  await mount(n(5, (i) => `<div id="x${i}"></div>`), scoped(":scope .bd:hover { backdrop-filter: blur(2px); }"));
+  assert.deepEqual(await drops(), []);
+  await change(`document.querySelectorAll("#m [id^=x]").forEach((e) => e.classList.add("bd"))`);
+  assert.deepEqual(await offs(), ["x4:backdrop-filter"]);
+  assert.deepEqual(await drops(), [[{ kind: "blend", n: 1 }]]);
+  await change(`document.getElementById("x0").title = "t"`);
+  assert.deepEqual(await offs(), ["x4:backdrop-filter"]);
+  assert.equal((await drops()).length, 1);
+  // the plugin's own value again (as a React commit sets it): it shows now, so it is kept, and the last one that could only reach it goes
+  await change(`document.getElementById("x4").style.backdropFilter = "blur(3px)"`);
+  assert.deepEqual(await offs(), ["x3:backdrop-filter"]);
+  assert.deepEqual(await drops(), [[{ kind: "blend", n: 1 }], [{ kind: "blend", n: 1 }]]);
+  // stopped: nothing is measured again (a fifth that shows would turn the last that could only reach it off)
+  await change(`stop(); document.querySelector("#m [data-bs-plugin]").insertAdjacentHTML("beforeend", '<div style="backdrop-filter: blur(1px)"></div>')`);
+  assert.deepEqual(await offs(), ["x3:backdrop-filter"]);
+  assert.equal((await drops()).length, 2);
+});
+
+test("dashes: more than 1,000 in one stroke, or 10,000 in the mount, turn the dash array off", async () => {
+  const first = await mount(
+    `<svg width="1000" height="100"><path id="p" d="M0 0 H3000" stroke="red" stroke-dasharray="1 1"/>` +
+      // an odd array repeats: 1 is 1 1, 500 dashes in 1,000px
+      n(21, (i) => `<line id="l${i}" x1="0" y1="${i}" x2="1000" y2="${i}" stroke="red" style="stroke-dasharray: 1"/>`) +
+      `</svg>`,
+  );
+  assert.deepEqual(first, ["l20:stroke-dasharray", "p:stroke-dasharray"]);
+  assert.deepEqual(await drops(), [
+    [
+      { kind: "dashesStroke", n: 1 },
+      { kind: "dashesMount", n: 1 },
+    ],
+  ]);
+});
+
+test("the painted area: a gradient counts 4 layers, and what goes past 16 times the mount's area is turned off", async () => {
+  const layer = (id: string, bg: string): string => `<div id="${id}" style="position: absolute; inset: 0; background: ${bg}"></div>`;
+  const first = await mount(n(4, (i) => layer(`g${i}`, "linear-gradient(red, blue)")) + layer("g4", "radial-gradient(red, blue)") + layer("c", "red"), "", "100px");
+  assert.deepEqual(first, ["c:background-color", "g4:background-image"]);
+  assert.deepEqual(await drops(), [[{ kind: "area", n: 2 }]]);
+});
+
+test("an element a use, a pattern or a mask shows again draws none of the budgeted effects", async () => {
+  const first = await mount(
+    `<svg width="100" height="100"><defs><g id="g" style="filter: blur(1px)"><circle id="gc" r="5" style="transform: rotateY(10deg)"/></g>` +
+      `<pattern id="pt" width="10" height="10"><rect id="pr" width="5" height="5" style="filter: brightness(2)"/></pattern>` +
+      `<mask id="mk"><rect id="mr" width="5" height="5" stroke="red" stroke-dasharray="2"/></mask></defs>` +
+      `<use href="#g"/><rect id="own" width="5" height="5" style="filter: blur(1px)"/></svg>`,
+  );
+  assert.deepEqual(first, ["g:filter", "gc:transform", "mr:stroke-dasharray", "pr:filter"]);
+  assert.deepEqual(await drops(), [[{ kind: "reused", n: 4 }]]);
+});
+
+test("it measures again on each event it watches in the mount, though nothing in the mount changed", async () => {
+  const events = ["animationstart", "transitionrun", "pointerover", "pointerdown", "focusin", "focusout", "change", "input"];
+  await mount(n(events.length + 1, (i) => `<div id="e${i}"></div>`), scoped(""));
+  await change("");
+  // a rule the budget is not told of: no change it can see
+  const heavy = (i: number): string => `document.getElementById("css").sheet.insertRule('#e${i} { filter: blur(100px) }');`;
+  await change(heavy(events.length));
+  assert.deepEqual(await offs(), []);
+  for (const [i, e] of events.entries()) {
+    await change(`${heavy(i)} document.getElementById("e${i}").dispatchEvent(new Event("${e}", { bubbles: true }))`);
+    assert.ok((await offs()).includes(`e${i}:filter`), e);
+  }
+});
+
+test("it measures again when a media query of the plugin's CSS changes, the mount's size changes, or the plugin's stylesheet does", async () => {
+  await mount(
+    `<div id="q" class="q"></div>` + n(17, (i) => `<div id="s${i}" style="position: absolute; left: 0; top: 0; width: 50px; height: 50px; background: red"></div>`),
+    `@media (max-width: 1100px) { ${scoped(":scope .q { filter: blur(100px); }")} }`,
+    "200px",
+  );
+  // (each change waits for the measures the one before brought: the first one's is the ResizeObserver's first call)
+  await change("");
+  assert.deepEqual(await drops(), []);
+  const view = page as Page & { setViewportSize(s: { width: number; height: number }): Promise<void> };
+  await view.setViewportSize({ width: 1000, height: 800 });
+  await change("");
+  assert.deepEqual(await offs(), ["q:filter"]);
+  await view.setViewportSize({ width: 1280, height: 800 });
+  await change("");
+  // 17 squares of a sixteenth of the mount, then each the whole mount
+  await change(`document.getElementById("w").style.width = document.getElementById("w").style.height = "50px"`);
+  assert.deepEqual(await offs(), ["q:filter", "s16:background-color"]);
+  await change(`document.getElementById("css").textContent = '${scoped(":scope #s0 { box-shadow: 0 0 99px red; }")}'`);
+  assert.deepEqual(await offs(), ["q:filter", "s0:box-shadow", "s16:background-color"]);
+});

@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// @layer L3
+// The paint budget (SPEC §6.8 rule 15): effects that cost the browser much per element, bounded per
+// mount from the browser's own computed styles. The mount's elements are read before the mount is
+// shown, counting what each can reach later too (the `@keyframes` its `animation-name` names, the
+// largest values in the plugin's stylesheets of what its transitions cover, and the rules with
+// user-action and input-state pseudo-classes as if they matched), and read again on every change
+// the budget can see, at most once a frame. A declaration over a limit is turned off for that
+// mount, its neutral value set inline with `!important` (it stays), and reported as a drop.
+
+export interface Drop {
+  kind: string;
+  n: number;
+}
+
+/** The budgeted properties, and the value that turns each off. */
+const PROPS = ["backdrop-filter", "mix-blend-mode", "filter", "transform", "translate", "rotate", "scale", "perspective", "mask-image", "box-shadow", "text-shadow", "stroke-dasharray", "background-image", "background-color"];
+const OFF = (p: string): string => (p === "mix-blend-mode" ? "normal" : p === "background-color" ? "transparent" : "none");
+const NONE = new Set<string>();
+const EVENTS = ["animationstart", "transitionrun", "pointerover", "pointerdown", "focusin", "focusout", "change", "input"];
+const NEUTRAL = /^(?:|none|normal|initial|inherit|unset|revert|revert-layer|transparent|rgba\(0, 0, 0, 0\))$/i;
+const STATE = /:(?:hover|active|focus(?:-visible|-within)?|checked|indeterminate|placeholder-shown|(?:user-)?(?:in)?valid|in-range|out-of-range|required|optional|enabled|disabled|read-only|read-write|open|closed)(?![\w-])/g;
+const COLOR = /(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark)\((?:[^()]|\([^()]*\))*\)|#[\da-f]+/gi;
+const NUM = /(-?(?:\d*\.)?\d+(?:e[+-]?\d+)?)([a-z%]*)/gi;
+const BLURS = /(?:blur|drop-shadow)\(/;
+const D3 = /(?:matrix3d|translate3d|translateZ|scale3d|scaleZ|rotate3d|rotate[XY]|perspective)\(/i;
+const UNIT: Record<string, number> = { "": 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 4 / 3, pc: 16 };
+const AXIS: Record<string, string> = { x: "1,0,0", y: "0,1,0", z: "0,0,1" };
+
+/** What a value is measured against, for one element (lazily, as most values need none of it). */
+interface Ctx {
+  rem: number;
+  /** 1% of the window's larger side. */
+  vw: number;
+  fs(): number;
+  /** 1% of an SVG element's normalised viewport diagonal. */
+  pct(): number;
+  /** A geometry element's length. */
+  len(): number;
+  /** Its box's area inside the mount, the mount's as 1. */
+  area(): number;
+}
+type Metric = (p: string, v: string, c: Ctx) => number;
+
+const once = <T>(f: () => T): (() => T) => {
+  let v: { r: T } | undefined;
+  return () => (v ??= { r: f() }).r;
+};
+const add = <K, V>(m: Map<K, V[]>, k: K, ...v: V[]): void => void (m.get(k) ?? m.set(k, []).get(k)!).push(...v);
+/** A comma-separated list's items (commas inside functions stay); the same values come again on many elements. */
+const lists = new Map<string, string[]>();
+const split = (v: string): string[] => {
+  let l = lists.get(v);
+  if (l) return l;
+  let d = 0;
+  l = v
+    .replace(/[(),]/g, (ch) => (ch !== "," ? ((d += ch === "(" ? 1 : -1), ch) : d ? ch : "\u0000"))
+    .split("\u0000")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (lists.size > 1000) lists.clear();
+  lists.set(v, l);
+  return l;
+};
+const count = (v: string): number => (NEUTRAL.test(v) ? 0 : split(v).length);
+const px = (n: string, u: string, c: Ctx): number =>
+  +n * (u === "%" ? c.pct() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|lh|cap|ic)$/.test(u) ? c.fs() : /^[sld]?v/.test(u) ? c.vw : (UNIT[u] ?? 1));
+const lens = (s: string, c: Ctx): number[] => [...s.matchAll(NUM)].map(([, n, u]) => px(n!, u!.toLowerCase(), c));
+/** A shadow's blur radius: its third length. */
+const shadow = (s: string, c: Ctx): number => Math.abs(lens(s.replace(COLOR, " "), c)[2] ?? 0);
+/** The largest blur radius of a filter (`blur()`, `drop-shadow()`) or a shadow list. */
+const radius: Metric = (_, v, c) => {
+  const fs = [...v.matchAll(/(blur|drop-shadow)\(((?:[^()]|\([^()]*\))*)\)/g)];
+  const rs = fs.length ? fs.map(([, f, a]) => (f === "blur" ? lens(a!, c).reduce((s, x) => s + Math.abs(x), 0) : shadow(a!, c))) : split(v).map((s) => shadow(s, c));
+  return Math.max(0, ...rs);
+};
+/** A stroke's dashes: its length over the dash array's, times the dashes in it (an odd array repeats). */
+const dashes: Metric = (_, v, c) => {
+  const d = NEUTRAL.test(v) ? [] : lens(v, c);
+  const sum = d.reduce((s, x) => s + x, 0);
+  return sum > 0 && d.every((x) => x >= 0) ? (c.len() * d.length) / (2 * sum) : 0;
+};
+/** Painted layers: a solid or image background 1, a gradient 4, each text shadow 2. */
+const layers = (p: string, v: string): number =>
+  p === "background-image" ? split(v).reduce((s, x) => s + (NEUTRAL.test(x) ? 0 : /gradient\(/.test(x) ? 4 : 1), 0) : (p === "text-shadow" ? 2 : 1) * count(v);
+/** A transform with depth (its matrix leaves the plane), or for any other property a value that is not neutral. */
+const is3d: Metric = (p, v, c) => {
+  if (!["transform", "translate", "rotate", "scale"].includes(p)) return +!NEUTRAL.test(v);
+  if (v.startsWith("matrix(")) return 0;
+  const a = v.trim().split(/\s+(?![^(]*\))/);
+  const t = p === "transform" ? v : p === "rotate" ? (a.length > 1 ? `rotate3d(${AXIS[a[0]!] ?? a.slice(0, 3).join()},${a.at(-1)})` : "") : a.length > 2 ? `${p}3d(${a.join()})` : "";
+  if (NEUTRAL.test(t)) return 0;
+  try {
+    const m = new DOMMatrix(t.replace(NUM, (all, n: string, u: string) => (/^(?:|deg|g?rad|turn|d)$/i.test(u) ? all : `${px(n, u.toLowerCase(), c)}px`)));
+    return +(m.m33 !== 1 || m.m44 !== 1 || [m.m13, m.m14, m.m23, m.m24, m.m31, m.m32, m.m34, m.m43].some((x) => x !== 0));
+  } catch {
+    return +D3.test(t);
+  }
+};
+const on: Metric = (_, v) => +!NEUTRAL.test(v);
+
+/**
+ * The limits (SPEC §6.8 rule 15), in the order they are applied: the kind, its properties, what a
+ * value counts, the limit, and what it bounds: 0 each declaration, 1 the elements that have one,
+ * 2 the sum over elements. Over one, the declarations of the elements past it are turned off, those
+ * whose effect shows now before those that could only reach it, each in tree order.
+ */
+const KINDS: [string, string[], Metric, number, 0 | 1 | 2][] = [
+  ["reused", PROPS.filter((p) => !p.startsWith("background")), is3d, -1, 0],
+  ["blurRadius", ["filter", "backdrop-filter", "box-shadow", "text-shadow"], radius, 64, 0],
+  ["shadows", ["box-shadow", "text-shadow"], (_, v) => count(v), 8, 0],
+  ["dashesStroke", ["stroke-dasharray"], dashes, 1000, 0],
+  ["blend", ["backdrop-filter", "mix-blend-mode"], on, 4, 1],
+  ["blurFilter", ["filter"], (_, v) => +BLURS.test(v), 64, 1],
+  ["layer3d", ["transform", "translate", "rotate", "scale", "perspective", "mask-image"], is3d, 64, 1],
+  ["filter", ["filter"], (_, v) => +!(NEUTRAL.test(v) || BLURS.test(v)), 256, 1],
+  ["textShadow", ["text-shadow"], on, 128, 1],
+  ["dashesMount", ["stroke-dasharray"], dashes, 10_000, 2],
+  ["area", ["background-color", "background-image", "text-shadow"], (p, v, c) => layers(p, v) && layers(p, v) * c.area(), 16, 2],
+];
+
+/** A rule's budgeted declarations (and its `animation-name`). */
+type Decl = [string, string][];
+/** What a stylesheet can give an element: keyframes by name, every value of each property, state rules, media queries. */
+interface Sheet {
+  frames: Map<string, Decl[]>;
+  all: Map<string, string[]>;
+  /** Rules with user-action or input-state pseudo-classes, as selectors that match as if they held. */
+  state: [string, Decl][];
+  media: string[];
+}
+const read = new WeakMap<CSSStyleSheet, Sheet>();
+function sheetOf(sheet: CSSStyleSheet): Sheet {
+  let s = read.get(sheet);
+  if (s) return s;
+  const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [] };
+  const take = (d: CSSStyleDeclaration): Decl => {
+    const e = [...PROPS, "animation-name"].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p)]] : []));
+    for (const [p, v] of e) if (p !== "animation-name") add(t.all, p, v);
+    return e;
+  };
+  // each pseudo-class matches; one under `:not()` makes the `:not()` match too
+  const held = (sel: string): string => {
+    let a = sel.replace(STATE, "\u0001");
+    for (let b; (b = a.replace(/:not\([^()]*\u0001[^()]*\)/g, "\u0001")) !== a; ) a = b;
+    return a.replace(/\u0001/g, ":is(*)");
+  };
+  const walk = (rules: CSSRuleList, scope: string | null): void => {
+    for (const r of rules) {
+      if ("findRule" in r) for (const k of (r as CSSKeyframesRule).cssRules) add(t.frames, (r as CSSKeyframesRule).name, take((k as CSSKeyframeRule).style));
+      else if ("selectorText" in r) {
+        const { selectorText: sel, style } = r as CSSStyleRule;
+        const d = take(style);
+        if (d.length && sel.search(STATE) >= 0) t.state.push([held(scope ? sel.replace(/:scope(?![\w-])/g, `:is(${scope})`) : sel), d]);
+      } else {
+        if ("media" in r && "cssRules" in r) t.media.push((r as CSSMediaRule).media.mediaText);
+        if ("cssRules" in r) walk((r as CSSGroupingRule).cssRules, "start" in r ? (r as CSSScopeRule).start : scope);
+      }
+    }
+  };
+  try {
+    walk(sheet.cssRules, null);
+  } catch {
+    // a sheet whose rules cannot be read gives nothing
+  }
+  read.set(sheet, t);
+  return t;
+}
+
+/** Bound a mount's paint effects (SPEC §6.8 rule 15). `sheets` gives the plugin's stylesheets in the mount's document
+ * (for @keyframes, transition targets, media queries and the user-action pseudo-class rules); `report` gets each new set
+ * of drops (kinds that went over and how many declarations were turned off). Returns a function that stops watching. */
+export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report: (drops: Drop[]) => void): () => void {
+  const win = mount.ownerDocument.defaultView;
+  if (!win) return () => undefined;
+  const style = (el: Element): CSSStyleDeclaration => (el as Element & ElementCSSInlineStyle).style;
+  const turned = new WeakMap<Element, Set<string>>();
+  /** Turned off here, and still so (a value the plugin set since is measured again). */
+  const isOff = (el: Element, p: string): boolean => {
+    const s = turned.get(el);
+    if (!s?.has(p)) return false;
+    if (style(el).getPropertyValue(p) === OFF(p) && style(el).getPropertyPriority(p)) return true;
+    s.delete(p);
+    return false;
+  };
+  const mqs = new Map<string, MediaQueryList>();
+  let frame = 0;
+  const schedule = (): void => void (frame ||= win.requestAnimationFrame(() => ((frame = 0), measure())));
+  const mo = new win.MutationObserver(schedule);
+  const ro = new win.ResizeObserver(schedule);
+
+  const measure = (): void => {
+    if (!mount.isConnected) return;
+    const list = sheets();
+    const S = list.map(sheetOf);
+    const frames = new Map<string, Decl[]>();
+    const all = new Map<string, string[]>();
+    const state = new Map<Element, Decl[]>();
+    for (const s of S) {
+      s.frames.forEach((v, k) => add(frames, k, ...v));
+      s.all.forEach((v, k) => add(all, k, ...v));
+      for (const [sel, d] of s.state) {
+        let els: Iterable<Element> = [];
+        try {
+          els = mount.querySelectorAll(sel);
+        } catch {
+          // a selector this browser does not take
+        }
+        for (const e of els) add(state, e, d);
+      }
+      for (const m of s.media) {
+        if (mqs.has(m)) continue;
+        const q = win.matchMedia(m);
+        q.addEventListener("change", schedule);
+        mqs.set(m, q);
+      }
+    }
+    // a change to the sheets is a change too
+    for (const sh of list) if (sh.ownerNode) mo.observe(sh.ownerNode, { childList: true, characterData: true, subtree: true });
+    // what a `use`, a `pattern` or a `mask` shows again
+    const reused = new Set<Element>(mount.querySelectorAll("pattern *, mask *"));
+    for (const u of mount.querySelectorAll("use")) {
+      const id = u.getAttribute("href");
+      const e = id?.startsWith("#") ? mount.ownerDocument.getElementById(id.slice(1)) : null;
+      if (e) for (const x of [e, ...e.querySelectorAll("*")]) reused.add(x);
+    }
+    // the mount's box, with what scrolls inside it
+    const r = mount.getBoundingClientRect();
+    const box = { x: r.left - mount.scrollLeft, y: r.top - mount.scrollTop, w: Math.max(r.width, mount.scrollWidth), h: Math.max(r.height, mount.scrollHeight) };
+    const rem = parseFloat(win.getComputedStyle(mount.ownerDocument.documentElement).fontSize) || 16;
+    const vw = Math.max(win.innerWidth, win.innerHeight) / 100;
+    // text-shadow is inherited: an element counts it only where it is not its parent's
+    const shadows = new Map<Element, string>([[mount, win.getComputedStyle(mount).textShadow]]);
+    // the budgeted properties a transition list covers (those with a duration), by its durations and properties
+    const covered = new Map<string, Set<string>>();
+    const cover = (td: string, tp: string): Set<string> => {
+      let s = covered.get(`${td}/${tp}`);
+      if (s) return s;
+      const ds = split(td);
+      const ts = split(tp).flatMap((t, i) => (parseFloat(ds[i % ds.length]!) > 0 ? [t.replace(/^-webkit-/, "")] : []));
+      covered.set(`${td}/${tp}`, (s = new Set(PROPS.filter((p) => ts.some((t) => t === "all" || t === p || p.startsWith(`${t}-`))))));
+      return s;
+    };
+    const found = new Map<string, { el: Element; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
+
+    for (const el of mount.querySelectorAll("*")) {
+      const cs = win.getComputedStyle(el);
+      const inline = el.hasAttribute("style") ? style(el) : null;
+      // what its state rules and the keyframes it or they name give it
+      const more = new Map<string, string[]>();
+      for (const d of state.get(el) ?? []) for (const [p, v] of d) add(more, p, v);
+      for (const n of [cs.animationName, ...(more.get("animation-name") ?? [])].flatMap((x) => (x === "none" ? [] : split(x)))) {
+        for (const d of frames.get(n) ?? []) for (const [p, v] of d) add(more, p, v);
+      }
+      const td = cs.transitionDuration;
+      const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
+      const ts = cs.textShadow;
+      shadows.set(el, ts);
+      // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can reach
+      const V = new Map<string, string[]>();
+      const now = new Map<string, string>();
+      for (const p of PROPS) {
+        const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(el.parentElement!) ? "" : ts;
+        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || [])] : [v])
+          .map((x) => (x.includes("var(") ? x.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (_, n: string, fb?: string) => cs.getPropertyValue(n).trim() || fb?.trim() || "") : x))
+          .filter((x) => !NEUTRAL.test(x));
+        if (!NEUTRAL.test(v)) now.set(p, v);
+        if (vs.length) V.set(p, vs);
+      }
+      if (!V.size) continue;
+      const c: Ctx = {
+        rem,
+        vw,
+        fs: once(() => parseFloat(cs.fontSize) || 16),
+        pct: once(() => {
+          const svg = (el as SVGGraphicsElement).ownerSVGElement;
+          const b = svg?.viewBox.baseVal;
+          const [w, h] = b?.width ? [b.width, b.height] : [svg?.clientWidth ?? 0, svg?.clientHeight ?? 0];
+          return Math.hypot(w, h) / Math.SQRT2 / 100;
+        }),
+        len: once(() => {
+          try {
+            return (el as SVGGeometryElement).getTotalLength?.() ?? 0;
+          } catch {
+            return 0;
+          }
+        }),
+        area: once(() => {
+          const e = el.getBoundingClientRect();
+          const w = Math.min(e.right, box.x + box.w) - Math.max(e.left, box.x);
+          const h = Math.min(e.bottom, box.y + box.h) - Math.max(e.top, box.y);
+          return w > 0 && h > 0 ? (w * h) / (box.w * box.h) : 0;
+        }),
+      };
+      for (const [kind, props, f] of KINDS) {
+        if (kind === "reused" && !reused.has(el)) continue;
+        const ps: [string, number][] = [];
+        let cur = 0;
+        for (const p of props) {
+          const w = Math.max(0, ...(V.get(p) ?? []).map((v) => f(p, v, c)));
+          if (w <= 0) continue;
+          ps.push([p, w]);
+          cur ||= +(now.has(p) && f(p, now.get(p)!, c) > 0);
+        }
+        if (ps.length) found.get(kind)!.push({ el, ps, cur });
+      }
+    }
+
+    const drops: Drop[] = [];
+    for (const [kind, , , limit, mode] of KINDS) {
+      let sum = 0;
+      let n = 0;
+      for (const { el, ps } of found.get(kind)!.sort((a, b) => b.cur - a.cur)) {
+        const live = ps.filter(([p]) => !isOff(el, p));
+        if (!live.length) continue;
+        const w = mode === 1 ? 1 : live.reduce((s, [, x]) => s + x, 0);
+        const over = !mode ? live.filter(([, x]) => x > limit) : sum + w > limit ? live : ((sum += w), []);
+        for (const [p] of over) {
+          style(el).setProperty(p, OFF(p), "important");
+          (turned.get(el) ?? turned.set(el, new Set()).get(el)!).add(p);
+        }
+        n += over.length;
+      }
+      if (n) drops.push({ kind, n });
+    }
+    // the budget's own changes are not changes to measure again
+    mo.takeRecords();
+    if (drops.length) report(drops);
+  };
+
+  mo.observe(mount, { attributes: true, childList: true, characterData: true, subtree: true });
+  ro.observe(mount);
+  for (const t of EVENTS) mount.addEventListener(t, schedule, true);
+  measure();
+  return () => {
+    mo.disconnect();
+    ro.disconnect();
+    win.cancelAnimationFrame(frame);
+    for (const t of EVENTS) mount.removeEventListener(t, schedule, true);
+    mqs.forEach((q) => q.removeEventListener("change", schedule));
+  };
+}
