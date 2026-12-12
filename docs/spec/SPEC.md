@@ -1587,8 +1587,9 @@ Per method:
   connection that shows it, else `EINVAL`); returns `{modalId}` (`m:<n>`, n decimal). The plugin updates it with
   `tree` messages for `("modal", modalId)` and receives its `ui.event`s with that surface and id. B, or closing the
   parent surface, closes it and sends `surface.closed {surface: "modal", id}`; on an element-tree modal B and a tap
-  outside it close it at once, whatever its props say (§6.8 rule 9). After a dismissal (above), `EPERM`. (Phase D)
-  Over the plugin's share of shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
+  outside it close it at once, whatever its props say (§6.8 rule 9). After a dismissal (above), `EPERM`. While a host
+  dialog of the plugin (`ui.confirm`, `ui.details`, the `openUrl` sheet) is open, no modal opens over it: `EBUSY`.
+  (Phase D) Over the plugin's share of shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
   §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
@@ -1609,8 +1610,9 @@ Per method:
   or the keyboard, never a DOM focus event, so such a `focus` cannot lead to another), while that focus is inside the
   instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3 checks both and
   drops it otherwise, so a plugin can hand focus on but not hold it. shim-l3 counts a focus as the user's move when a
-  gamepad button or a key came within a second before it and no pointer press since. While a host dialog of the
-  instance is open (§8.2), shim-l3 drops every `focus` and scroll, so Steam's focus stays in the dialog. At most 20 per second per
+  gamepad button or a key came within a second before it, with no pointer press and no commit of a plugin's tree since;
+  a focus shim-l3 makes for `ui.ref` never counts. While a host dialog of the instance is open (§8.2), shim-l3 drops
+  every `focus` and scroll, so Steam's focus stays in the dialog. At most 20 per second per
   instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection that shows the instance; while that
   connection holds as many of the plugin's pushes as §7.1 lets it, `EBUSY` (Steam is busy).
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
@@ -2346,8 +2348,10 @@ they leave out.
      hold strings, numbers and booleans (a component's also the JSON rule 9 allows, nested at most 8
      levels), `style` (an object, rule 7) and a handler id `h:<n>` for every function prop. `ref: true` marks a
      node a ref holds (rule 11).
-   - `html` is the element's `dangerouslySetInnerHTML` (≤ 256 KiB), kept on an HTML element without children and
-     dropped elsewhere. hostd sanitises it to a `doc` (§6.4) delivered
+   - `html` is the element's `dangerouslySetInnerHTML` (≤ 256 KiB), kept on an element without children that holds
+     flow content (`article`, `aside`, `blockquote`, `caption`, `dd`, `details`, `dialog`, `div`, `fieldset`,
+     `figcaption`, `figure`, `footer`, `form`, `header`, `li`, `main`, `nav`, `section`, `td`, `th`; the corpus puts it on
+     `div`s only) and dropped elsewhere. hostd sanitises it to a `doc` (§6.4) delivered
      in its place, which shim-l3 draws inside the element as plain elements (`p`, `h1`–`h3`, `ul`, `img`, …) with
      richText's readable stops (Steam Focusables of at most 600 characters, §6.4's default; A on one opens its first
      link, a click any), so the plugin's CSS styles them (raw HTML stays as it was: 12 corpus plugins).
@@ -2412,8 +2416,8 @@ they leave out.
      `output`, `progress`, `select` and `textarea`): `type`, `value`, `checked`, `selected`, `disabled`, `readonly`,
      `placeholder`, `min`, `max`, `step`, `maxlength`, `multiple`, `rows` and `cols`; on `video` `muted`, `loop`,
      `autoplay`, `playsinline` and `poster`. A void element (`area`, `br`, `col`, `hr`, `img`, `input`, `source`,
-     `track`, `wbr`) has no children and no `html`, and a `textarea` keeps its first text child only: hostd drops the
-     rest (React throws on either).
+     `track`, `wbr`) has no children, and a `textarea` keeps its text children only: hostd drops the rest (React throws
+     on either), and shim-l3 joins a `textarea`'s texts (a long default text in pieces, rule 3) into its one child.
    - hostd writes every `id` (not empty, without `%`, spaces or control characters, which a URL's fragment would decode or
      strip into another id; another is dropped, as is a reference to one; an id may repeat, rule 3) with the plugin's prefix (`bs` and the first 16 hex digits of the SHA-256 of the plugin
      id, then `-`), and every reference to one these rules keep (`for`, the `aria-*` attributes that name ids,
@@ -2458,8 +2462,10 @@ they leave out.
    `MouseDown`, `MouseUp`, `MouseMove`, `MouseEnter`, `MouseLeave`, `Wheel`, `Scroll`, `Load`, `Error`, `Play`,
    `Pause`, `Ended`, `TimeUpdate`, `LoadedData`, `LoadedMetadata`, `CanPlay`, `AnimationEnd`, `TransitionEnd` and
    `Toggle`, or a component's function prop (rule 9). An event sends one `ui.event` (§8.2) for the innermost element
-   or component with a handler for it, and goes on to Steam's own listeners (shim-l3 stops nothing); its `value`
-   (≤ 1 KiB of UTF-8: a longer `target.value` is cut to fit, never inside a character, else the `value` is left out)
+   or component with a handler for it (an enter or a leave, which React gives each element entered or left, for each
+   of them), and goes on to Steam's own listeners (shim-l3 stops nothing); its `value`
+   (≤ 1 KiB of JSON in UTF-8, escapes counted: a longer `target.value` is cut to fit, never inside a character, else
+   the `value` is left out)
    is the event cut down to `type` and those of `target.value`,
    `target.checked`, `key`, `code`, `repeat`, `shiftKey`, `ctrlKey`, `altKey`, `button`, `clientX`, `clientY`,
    `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has (the
@@ -2534,8 +2540,12 @@ they leave out.
    and the components' public prop names, which review checks against the public typings at compat-ci's pinned
    `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
-   `className` follow rules 7 and 8; the `on…ActionDescription` props are strings (no corpus plugin passes the three
-   anything else), so nothing the plugin draws reaches Steam's footer. hostd delivers a component the allowlist does not name as a `div` with its
+   `className` follow rules 7 and 8; the `on…ActionDescription` props and a `ConfirmModal`'s button texts are strings
+   (no corpus plugin passes them anything else), so nothing the plugin draws reaches Steam's footer or a modal's
+   buttons. Numbers Steam could loop or allocate over are bounded from the corpus's values with headroom (a
+   `SliderField`'s `notchCount` 0 to 100, `min` and `max` within ±1,000,000, `step` from 0.0001 and at most 100,000
+   steps over its range, any `indentLevel` 0 to 8: kinds `number:<lo>..<hi>` in `element-components.json`); one past
+   them is dropped. hostd delivers a component the allowlist does not name as a `div` with its
    children (its props and slots dropped). A component whose lookup does not resolve on a build draws as a `div`
    with its children, and health names it (§7.3). An element-tree modal always closes: B and a tap outside it close
    it at once through hostd (`surface.close`), whatever `bCancelDisabled`, `bDisableBackgroundDismiss` or
@@ -2545,8 +2555,10 @@ they leave out.
    in Steam's `ModalRoot`), the host's close as its `onCancel` (and `ModalRoot`'s `closeModal`), so Steam's every way
    to cancel it, Escape and a `ConfirmModal`'s Cancel button too, is that close. A `ConfirmModal`'s OK and middle
    buttons send their handlers (§5.6, the stand-ins then close it through hostd), so Steam's `closeModal` is a no-op
-   for them. An error while an element-tree modal is drawn closes it at once in the same way; a slot has an error
-   boundary of its own (Steam may draw it in a root of its own), which draws nothing of it after an error.
+   for them. A `ModalRoot` keeps its other props (`onOK`, `bAllowFullSize`, `bOKDisabled`, …); neither modal gets the
+   plugin's `className` or `modalClassName`, which would sit on Steam's containers outside its mounts. An error while
+   an element-tree modal is drawn closes it at once in the same way; a slot has an error boundary of its own (Steam may
+   draw it in a root of its own), which draws nothing of it after an error.
 10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
     the content of every modal component or menu, the layer below) is a host element with
     `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
@@ -2554,7 +2566,10 @@ they leave out.
     paints outside it (a shadow at the mount's edge is clipped too). Every element-tree modal, menu and layer has a
     host bar outside its mount with the plugin's icon and name, which the plugin can neither cover nor style (a
     modal's comes first in its dialog, before a `ConfirmModal`'s title in the header Steam draws, so nothing the
-    plugin draws is above it). Host scans of Steam's page (theme colours, the game page's anchor) skip the elements
+    plugin draws is above it; and since each part the plugin draws in a modal scrolls in a box of its own, at most 8% of
+    the window's height for a title, 16% for a description and 40% for the content, with button texts on one line,
+    Steam's dialog never grows to scroll, and the bar stays in view however tall they are or wherever focus or a ref
+    scrolls them). Host scans of Steam's page (theme colours, the game page's anchor) skip the elements
     inside a mount, which may carry Steam's readable class names (rule 8). Full
     screen goes through the host: `showPopover()` or `requestFullscreen()` on a ref (`ui.ref`, §5.3) shows that
     node's subtree in a host layer covering the window it is in, a mount of its own on a host-set opaque background,
@@ -2621,7 +2636,11 @@ they leave out.
     (§6.2). A surface's element tree is in a Steam `Focusable` container (B that the tree leaves unused goes to the
     point: back to the Quick Access list, or to Steam), which takes Steam's focus over from a focused placeholder;
     a host dialog of the instance (an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn over it by the §6
-    renderer, and Steam's focus moves into it. `ui.ref`'s `focus` focuses its node's own focus stop, else its
+    renderer, and Steam's focus moves into it and stays there (the D-pad does not leave it) until it is answered or
+    closed; one over an element-tree modal is drawn in that modal, first after its bar, with the modal's own parts
+    hidden, so nothing of the plugin's covers it (one already open moves into a modal that opens). While a host dialog
+    of the instance is open, its element trees' handlers and links send nothing. `ui.ref`'s `focus` focuses its node's
+    own focus stop, else its
     first.
 13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
     adversarial review (RULES.md rule 16). Since an element-look plugin can look like Steam where no host bar is
@@ -2766,7 +2785,7 @@ pseudo-classes in 20).
    mapped (§6.8 rule 8; never inside a string). Each host-media reference (a string `asset:…` or `data-sha256:…`,
    which hostd rewrote a `url()` to) gets its `blob:` URL (`media.get`), `about:invalid` until it arrives (the
    plugin's surfaces are drawn again then, at most once a frame, and its `style` elements of shim-l3's own are written
-   again only when they name a reference that arrived); inline styles likewise. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
+   again only when they name a reference that arrived, at most once every 100 ms); inline styles likewise. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
    elements, in every state.
 
 ## 7. L2 contract (the shim's only view of Steam)
@@ -4374,7 +4393,13 @@ component's DOM event as an element's; shim-l3 sends one `ui.event` per DOM even
 UTF-8, closes a modal on an error in it and gives a slot a boundary, puts the modal bar first, skips mounts in its scans
 of Steam's page, reports a component's box (its first host node) and boxes at most 10 times a second, holds focus and
 scrolls while a host dialog is open, counts a user move only within a second of a key, and draws a plugin again on
-media at most once a frame.
+media at most once a frame. Then (round 2): hostd refuses `ui.modal.open` while a host dialog of the plugin is open,
+keeps `html` to elements that hold flow content and a `textarea`'s texts (shim-l3 joins them), takes a `ConfirmModal`'s
+button texts as strings and bounds the slider's and indent numbers; shim-l3 draws a host dialog over an element-tree
+modal in it, on top, with the D-pad kept in it and the plugin's events held, caps the modal's parts so its bar stays in
+view, keeps a `ModalRoot`'s props but no class names on Steam's containers, keeps a component's node as its `ref` mark
+changes, sends every element's enter and leave, makes a disabled `Button` inert, counts no move after a focus it made or
+a plugin's commit, writes a plugin's styles at most once every 100 ms, and cuts a `value` as hostd counts escapes.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

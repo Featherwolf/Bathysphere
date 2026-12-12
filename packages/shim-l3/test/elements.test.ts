@@ -44,7 +44,8 @@ test("values: a component's first argument and an element event, cut down to 1 K
   assert.deepEqual(eventValue(video), { type: "timeupdate", currentTime: 1.5, duration: 9, paused: false });
   // 1 KiB of UTF-8, as hostd counts it: "é" is two bytes, an emoji four (never split)
   const utf8 = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
-  for (const [c, min] of [["a", 980], ["é", 490], ["😀", 240]] as const) {
+  // a JSON escape counts as hostd counts it (six bytes for U+0001): cut to what fits, not to nothing
+  for (const [c, min] of [["a", 980], ["é", 490], ["😀", 240], ["\u0001", 160]] as const) {
     const long = eventValue({ type: "input", target: { value: c.repeat(1500) } })!;
     const v = (long["target"] as { value: string }).value;
     assert.ok(utf8(long) <= 1024 && [...v].length > min && [...v].every((x) => x === c), `${c}: ${utf8(long)} bytes, ${[...v].length}`);
@@ -73,4 +74,27 @@ test("teardown: the move trackers' listeners go, and so does a document's entry 
   assert.equal(docs.size, 1);
   off[1]!();
   assert.equal(docs.size, 0);
+});
+
+test("a key's ref callback is forgotten when its node goes; a window that went keeps no move tracker", () => {
+  class El {}
+  const counts = new Map<string, number>();
+  const doc = (n: string) => {
+    const d = {
+      defaultView: { Element: El } as unknown,
+      addEventListener: () => counts.set(n, (counts.get(n) ?? 0) + 1),
+      removeEventListener: () => counts.set(n, counts.get(n)! - 1),
+    };
+    return d as unknown as Document & { defaultView: unknown };
+  };
+  const a = doc("a");
+  const t = new Target("p", a, false, () => null, () => undefined);
+  t.refOf("k")(new El());
+  t.refOf("k")(null);
+  assert.equal((t as unknown as { refs: Map<string, unknown> }).refs.size, 0);
+  // the Quick Access menu's document went: the next tracker made drops its listeners
+  (a as { defaultView: unknown }).defaultView = null;
+  new Target("p", doc("b"), false, () => null, () => undefined);
+  assert.deepEqual([counts.get("a"), counts.get("b")], [0, 4]);
+  untrackMoves();
 });

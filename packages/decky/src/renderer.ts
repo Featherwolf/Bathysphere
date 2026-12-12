@@ -328,7 +328,7 @@ export const isNode = (v: unknown): boolean => isValidElement(v) || tooLong(v) |
 /** Each component's props of kind `node` in element-components.json (rule 9), a list's fields as `list/field`. */
 export const NODE_PROPS: Props = {
   ButtonItem: "description icon label",
-  ConfirmModal: "strCancelButtonText strDescription strMiddleButtonText strOKButtonText strTitle",
+  ConfirmModal: "strDescription strTitle",
   DialogCheckbox: "description icon label",
   Dropdown: "rgOptions/label rgOptions/options/label",
   DropdownItem: "description icon label rgOptions/label rgOptions/options/label",

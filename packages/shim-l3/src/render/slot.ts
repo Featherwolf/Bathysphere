@@ -63,6 +63,7 @@ export interface SlotKit {
   SlotFocus: unknown;
   SurfaceView: unknown;
   Boundary: unknown;
+  dialogIn(surface: SurfaceInstance, modalId: string): El | null;
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
 }
 
@@ -92,6 +93,9 @@ export function errorBoundary(R: SteamReact): unknown {
     }
   };
 }
+
+/** Focus a host dialog's first stop in the next frame, once Steam's Focusables around it have registered. */
+const focusSoon = (el: Element | null): void => void el?.ownerDocument.defaultView?.requestAnimationFrame(() => focusFirstStop(el));
 
 export function slotKit(R: SteamReact, C: SteamComponents, elements: () => ElementKit | null = () => null): SlotKit {
   const useState = R.hook<(i: unknown) => [unknown, (v: unknown) => void]>("useState");
@@ -141,6 +145,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
             bridge.oddButtons++;
             return false;
           }
+          // (a host dialog, a layer, takes every direction: Steam's focus stays in it)
           return bridge.direction(d);
         },
         onOKButton: () => bridge.button("a"),
@@ -194,8 +199,8 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
         { className: props.className ?? "bathysphere-l3-slot", "flow-children": "column", ref: node, ...(onBack ? { onCancelButton: () => (onBack(), true) } : {}) },
         R.h(kit.View, { t: surface.target }),
       ),
-      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it
-      surface.bridge.layered ? R.h(SlotFocus, { bridge: surface.bridge, onNode: (el: Element | null) => void focusFirstStop(el) }) : null,
+      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it (or in its modal)
+      surface.bridge.layered && !surface.dialogInModal() ? R.h(SlotFocus, { bridge: surface.bridge, onNode: focusSoon }) : null,
     );
   }
 
@@ -241,5 +246,11 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     }
   }
 
-  return { SlotFocus, SurfaceView, Boundary, openTextEntry };
+  /** The instance's host dialog in its element-tree modal `modalId`, first after the bar (§6.8 rule 12). */
+  function dialogIn(surface: SurfaceInstance, modalId: string): El | null {
+    if (!surface.bridge.layered || surface.dialogIn !== modalId) return null;
+    return R.h(SlotFocus, { key: "layer", bridge: surface.bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon });
+  }
+
+  return { SlotFocus, SurfaceView, Boundary, openTextEntry, dialogIn };
 }

@@ -59,6 +59,8 @@ export interface SurfaceDeps {
   elements?(): { kit: ElementKit; E: Elements } | null;
   /** Steam's main window, where element-tree modals open. */
   mainWindow?(): Window | null;
+  /** The instance's host dialog drawn in its element-tree modal `modalId`, when it is there. */
+  dialogLayer?(s: SurfaceInstance, modalId: string): unknown;
 }
 
 /** One surface instance (a game-page section for one app, a Quick Access tab, or a route page). */
@@ -75,6 +77,8 @@ export class SurfaceInstance {
   target: Target | null = null;
   /** Element-tree modals: their targets and how to close them. */
   readonly elementModals = new Map<string, { t: Target; close: (() => void) | null }>();
+  /** The element-tree modal a host dialog of the instance is drawn in (on top, the modal's own parts hidden). */
+  dialogIn: string | null = null;
   private readonly subs = new Set<() => void>();
 
   constructor(
@@ -181,8 +185,14 @@ export class SurfaceInstance {
     if (was !== this.target) this.notify();
   }
 
-  newTarget(doc: Document, mainOnly: boolean, send: Target["send"]): Target {
-    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered);
+  newTarget(doc: Document, mainOnly: boolean, send: Target["send"], modalId?: string): Target {
+    const hidden = (): boolean => modalId !== undefined && this.bridge.layered && this.dialogIn === modalId;
+    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered, hidden);
+  }
+
+  /** Is the host dialog drawn in an open element-tree modal (else over the instance's own view)? */
+  dialogInModal(): boolean {
+    return this.dialogIn !== null && this.elementModals.has(this.dialogIn);
   }
 
   /** The surface view follows a switch between the bridge and an element tree. */
@@ -193,6 +203,7 @@ export class SurfaceInstance {
 
   notify(): void {
     for (const f of [...this.subs]) f();
+    for (const m of this.elementModals.values()) m.t.notify();
   }
 
   /** What a target or the renderer says to hostd, for this instance or `modalId`. */
@@ -208,7 +219,7 @@ export class SurfaceInstance {
     const el = this.set.deps.elements?.();
     const win = this.set.deps.mainWindow?.();
     if (!el || !win) return false;
-    const t = this.newTarget(win.document, this.surface !== "quickAccessTab", (op, p) => this.send(op, p, modalId));
+    const t = this.newTarget(win.document, this.surface !== "quickAccessTab", (op, p) => this.send(op, p, modalId), modalId);
     if (!t.set(tree, rev)) return false;
     const icon = this.mount.icon;
     const bar = { name: pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
@@ -221,11 +232,14 @@ export class SurfaceInstance {
     };
     const entry: { t: Target; close: (() => void) | null } = { t, close: null };
     this.elementModals.set(modalId, entry);
-    entry.close = el.kit.openModal(win, t, bar, dismiss);
+    // a host dialog already open stays on top: it moves into the newest modal (hostd opens none over one, §5.3)
+    if (this.bridge.layered) this.dialogIn = modalId;
+    entry.close = el.kit.openModal(win, t, bar, dismiss, () => this.set.deps.dialogLayer?.(this, modalId) ?? null);
     if (!entry.close) {
       this.elementModals.delete(modalId);
       return false;
     }
+    this.notify();
     return true;
   }
 
@@ -235,6 +249,8 @@ export class SurfaceInstance {
     this.elementModals.delete(modalId);
     m.t.close();
     m.close?.();
+    // a host dialog drawn in it goes back over the instance
+    if (this.dialogIn === modalId) this.notify();
   }
 
   /** Media or instructions arrived: draw again. */
@@ -358,6 +374,8 @@ export class Surfaces {
         return;
       }
       target.dialogs.add(d.dialogId);
+      // over an element-tree modal: drawn in it, on top (§6.8 rule 12)
+      target.dialogIn = d.over && target.elementModals.has(d.over) ? d.over : null;
       const { plugin: _p, ...dialog } = d as unknown as Record<string, unknown>;
       target.bridge.openDialog(dialog as unknown as HostDialog);
       target.notify();

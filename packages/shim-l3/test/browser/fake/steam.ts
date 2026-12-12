@@ -171,9 +171,9 @@ const modules: Record<string, Factory> = {
     d(exports, { vn: () => TextField });
   },
   // Steam's dialog components the element look draws (each holds the markers of its test-pack lookup,
-  // test/elements-point.json), its modal position and confirm dialog, its spinner, and two class maps.
+  // test/elements-point.json), its modal position and confirm dialog, its spinner and marquee, and two class maps.
   // Left out, so they draw as a div with their children: SliderField, Tabs, SidebarNavigation,
-  // ScrollPanelGroup, Marquee, SteamSpinner and the progress bars.
+  // ScrollPanelGroup, SteamSpinner and the progress bars.
   "60001": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
@@ -196,6 +196,8 @@ const modules: Record<string, Factory> = {
     const Field = R.forwardRef(function Field(props: Record<string, unknown>, ref): React.ReactElement {
       const { label, description, children, className, style, onActivate, focusable, iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild, childrenLayout } = props;
       void [iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild];
+      // a Steam component that throws on what it is given (the tests' stand-in for one)
+      if (label === "throw") throw new Error("a Steam component failed");
       return R.createElement(
         F,
         { ref, className: ["fake-field", gpd["Field"], childrenLayout === "below" ? "fake-below" : "", className].filter(Boolean).join(" "), style, focusable: !!focusable || !!onActivate, onActivate, "data-label": `field:${typeof label === "string" ? label : ""}` },
@@ -285,7 +287,13 @@ const modules: Record<string, Factory> = {
       void props["Spinner"];
       return R.createElement("svg", { className: "fake-spinner", viewBox: "0 0 36 36", width: 12, height: 12 }, R.createElement("path", { d: "M18 10C17.4696 10 16.9609 9.78929 16.5858 9.41421" }));
     }
-    d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal, spn: () => Spinner });
+    // Steam's marquee (its markers: its fadeLength and resetOnPause props); here its first output is a portal
+    function Marquee(props: { fadeLength?: number; resetOnPause?: boolean; children?: React.ReactNode }): React.ReactElement {
+      void [props.fadeLength, props.resetOnPause];
+      const echo = (n("17001") as unknown as typeof ReactDOM).createPortal(R.createElement("span", { className: "fake-marquee-echo" }), document.body);
+      return R.createElement(R.Fragment, null, echo, R.createElement("div", { className: "fake-marquee" }, props.children));
+    }
+    d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal, spn: () => Spinner, mq: () => Marquee });
   },
   // the gamepad dialog's and the Quick Access controls' class maps
   "60002": (m) => {

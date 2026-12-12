@@ -11,6 +11,10 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_ENTRY, QAM_KEY } from "./fakepage";
 import type { Hostd } from "./hostd";
 import { testPack } from "./packs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "..", ".test-out");
 
 const playwright = require("playwright") as typeof import("playwright");
 const SCOPE = `[data-bs-plugin="${PLUGIN}"]`;
@@ -83,8 +87,10 @@ test("an error in an element-tree modal closes it at once through hostd; one in 
   await host.push("surface.tree", { plugin: PLUGIN, surface: "modal", id: "m:1", tree: confirm([{ key: "p", tag: "br", children: [{ key: "pt", text: "boom" }] }, { key: "q", tag: "p", children: [{ key: "qt", text: "still" }] }]), rev: 4 });
   await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("still")`), "the void element drawn without its children");
   assert.equal(host.ops("surface.close").length, 0);
-  // React throws for a textarea with two texts (hostd keeps one): the modal closes
+  // a textarea's texts are joined (React takes one child); then a Steam component throws: the modal closes
   await host.push("surface.tree", { plugin: PLUGIN, surface: "modal", id: "m:1", tree: confirm([{ key: "p", tag: "textarea", children: [{ key: "pt", text: "a" }, { key: "pu", text: "b" }] }]), rev: 5 });
+  await host.until(() => host.value<boolean>(`document.querySelector('.fake-modal-dialog ${SCOPE} textarea')?.value === "ab"`), "the textarea's text joined");
+  await host.push("surface.tree", { plugin: PLUGIN, surface: "modal", id: "m:1", tree: confirm([{ key: "f", tag: "Field", props: { label: "throw" } }]), rev: 6 });
   await host.until(() => host.ops("surface.close").some((m) => m.p["id"] === "m:1"), "closed through hostd");
   assert.deepEqual(host.ops("surface.close").find((m) => m.p["id"] === "m:1")!.p, { plugin: PLUGIN, surface: "modal", id: "m:1" });
   assert.equal(await host.value<boolean>(`!!document.querySelector('.fake-modal-layer ${SCOPE}')`), false);
@@ -93,7 +99,7 @@ test("an error in an element-tree modal closes it at once through hostd; one in 
     key: "bi",
     tag: "ButtonItem",
     props: { onClick: "h:1" },
-    children: [{ key: "bit", text: "Save" }, { key: "bi.l", slot: "label", children: [{ key: "x", tag: "textarea", children: [{ key: "xt", text: "a" }, { key: "xu", text: "b" }] }] }],
+    children: [{ key: "bit", text: "Save" }, { key: "bi.l", slot: "label", children: [{ key: "x", tag: "Field", props: { label: "throw" } }] }],
   });
   await host.push("surface.tree", { ...at, tree: bad, rev: 6 });
   await sleep(300);
@@ -222,7 +228,12 @@ test("ui.layout comes at most 10 times a second; media arrivals rewrite the plug
     await sleep(300);
     return host.value<number>("window.__writes");
   };
+  // the section is drawn again at most once a frame as the media arrive (one commit for many arrivals)
+  await host.value(`(() => { window.__commits = []; new MutationObserver(() => window.__commits.push(performance.now())).observe(document.querySelector('${SCOPE}'), { attributes: true, attributeFilter: ["src"], subtree: true }); return true; })()`);
   assert.equal(await writes(false, 2), 1, "the push's own write only");
+  const commits = await host.value<number[]>("window.__commits");
+  const gaps = commits.slice(1).map((t, i) => t - commits[i]!);
+  assert.ok(commits.length >= 1 && gaps.every((g) => g >= 12), `commits ${JSON.stringify(gaps)} ms apart`);
   const w = await writes(true, 3);
   assert.ok(w >= 2 && w < 15, `${w} writes for the push and 30 arrivals`);
   assert.deepEqual(pageErrors, []);
@@ -347,5 +358,174 @@ test("modals take tree updates, ref pushes and media; a SimpleModal is Steam's M
   await host.until(async () => (await host.fake("focused()")) === "button:Inside", "a ref focus in the modal");
   await host.fake(`press("B")`);
   await host.until(() => host.ops("surface.close").some((x) => x.p["id"] === "m:1"), "B closes it");
+  assert.deepEqual(pageErrors, []);
+});
+
+// Review round 2.
+
+const openUrl = (over?: string): Record<string, unknown> => ({ dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", ...(over ? { over } : {}), title: "Open this page?", body: "https://evil.example/", ok: "Open", cancel: "Close" });
+const claim = (): Node => ({
+  type: "elements",
+  children: [{ key: "cm", tag: "ConfirmModal", props: { strDescription: "Press RIGHT, then A", strOKButtonText: "Claim", onOK: "h:20" }, children: [{ key: "ts", slot: "strTitle", children: [{ key: "tt", text: "Claim your reward" }] }, { key: "p", tag: "p", children: [{ key: "pt", text: "modal body" }] }] }],
+});
+/** Is the host dialog drawn on top (the point at its centre hits it), and none of the plugin's mounts in the modal shown? */
+const onTop = (): Promise<Record<string, unknown>> =>
+  host.value<Record<string, unknown>>(`(() => {
+    const layer = document.querySelector(".bs-layer");
+    const r = layer?.getBoundingClientRect();
+    const hit = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const shown = [...document.querySelectorAll(".fake-modal-dialog [data-bathysphere-l3-mount]")].filter((m) => m.getBoundingClientRect().height > 0).length;
+    return { inModal: !!layer?.closest(".fake-modal-dialog"), hit: !!hit?.closest(".bs-layer"), shown };
+  })()`);
+
+test("a host dialog over an element-tree modal is drawn in it, on top, and keeps Steam's focus; the plugin's modal gets no presses", async () => {
+  await start();
+  await section();
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
+  await host.push("dialog.open", openUrl("m:1"));
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in the dialog");
+  assert.deepEqual(await onTop(), { inModal: true, hit: true, shown: 0 });
+  await page.screenshot({ path: join(SHOTS, "elements-dialog-in-modal.png") });
+  // the D-pad stays in it; the plugin's own OK button is under it, and a press that reached it would send nothing
+  for (const b of ["DOWN", "LEFT", "UP", "DOWN", "LEFT"]) await host.fake(`press(${JSON.stringify(b)})`);
+  assert.equal(await host.fake("focused()"), "bathysphere-l3-modal-dialog");
+  const covered = await host.value<boolean>(`(() => { const b = document.querySelector(".fake-modal-dialog .DialogButton.Primary").getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest(".bs-layer, .bs-sheet"); })()`);
+  assert.equal(covered, true);
+  await host.fake(`focusLabel("primary:[object Object]")`);
+  await host.fake(`press("A")`);
+  await sleep(200);
+  assert.deepEqual(host.ops("ui.event"), []);
+  // A answers the dialog (whichever of its buttons the D-pad left focused), and only the dialog
+  await page.focus(".bathysphere-l3-modal-dialog");
+  await host.fake(`press("A")`);
+  assert.equal((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p["dialogId"], "d:1");
+  assert.deepEqual(host.ops("ui.event"), []);
+  await host.push("dialog.closed", { dialogId: "d:1" });
+  await host.until(async () => (await onTop())["shown"] === 2, "the modal's own parts again (its title and content)");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("an element-tree modal that opens over a host dialog takes it in, on top", async () => {
+  await start();
+  await section();
+  await host.push("dialog.open", openUrl());
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")`), "the dialog");
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:9", tree: claim(), rev: 3 });
+  await host.until(async () => (await onTop())["inModal"] === true, "the dialog in the modal");
+  assert.deepEqual(await onTop(), { inModal: true, hit: true, shown: 0 });
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in it");
+  await host.fake(`press("A")`);
+  await host.until(() => host.ops("dialog.answer")[0], "dialog.answer");
+  assert.deepEqual(host.ops("ui.event"), []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the modal's bar stays in view: Steam's dialog never scrolls (the plugin's parts scroll in their own boxes)", async () => {
+  await start();
+  await section();
+  const t = {
+    type: "elements",
+    children: [
+      {
+        key: "cm",
+        tag: "ConfirmModal",
+        props: { strTitle: "Notes", strOKButtonText: "Sign in ".repeat(200), className: "DialogButton gpfocus", modalClassName: "x" },
+        children: [
+          { key: "d", slot: "strDescription", children: [{ key: "tall", tag: "div", props: { style: { height: "900px" } } }, { key: "fb", tag: "div", children: [{ key: "fbt", text: "Steam Guard: sign in again" }] }] },
+          { key: "body", tag: "div", props: { style: { height: "1400px" } } },
+          { key: "pw", tag: "div", ref: true, children: [{ key: "pwt", text: "Password: ________" }] },
+        ],
+      },
+    ],
+  };
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:3", tree: t, rev: 3 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog .bathysphere-l3-modal-bar')`), "the modal");
+  await host.until(() => host.ops("ui.layout").some((m) => m.p["id"] === "m:3" && (m.p["boxes"] as Record<string, unknown>)["pw"]), "the box");
+  const bar = (): Promise<Record<string, unknown>> =>
+    host.value<Record<string, unknown>>(`(() => {
+      const d = document.querySelector(".fake-modal-dialog"), b = d.querySelector(".bathysphere-l3-modal-bar").getBoundingClientRect(), r = d.getBoundingClientRect();
+      return { scrolls: d.scrollHeight > d.clientHeight + 1, seen: b.top >= r.top && b.bottom <= r.bottom && b.top >= 0 };
+    })()`);
+  assert.deepEqual(await bar(), { scrolls: false, seen: true });
+  await host.push("ref", { plugin: PLUGIN, surface: "modal", id: "m:3", key: "pw", op: "scrollIntoView", args: { block: "end" } });
+  await sleep(300);
+  assert.deepEqual(await bar(), { scrolls: false, seen: true });
+  await page.focus(".fake-modal-dialog .DialogButton.Primary");
+  await sleep(200);
+  assert.deepEqual(await bar(), { scrolls: false, seen: true });
+  // a plugin's className and modalClassName never reach Steam's containers
+  assert.equal(await host.value<string>(`document.querySelector(".fake-modal-dialog .DialogHeader").dataset.props`), "children closeModal onCancel strDescription strOKButtonText strTitle");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a ModalRoot keeps its own props, never its class names; Steam's marquee reports the box of its node, not of a portal", async () => {
+  await start(() => tree({ key: "mq", tag: "Marquee", ref: true, children: [{ key: "mqt", text: "scrolling" }] }));
+  await section();
+  assert.equal(await host.value<boolean>(`!!document.querySelector('${SCOPE} .fake-marquee') && !!document.querySelector("body > .fake-marquee-echo")`), true, "Steam's marquee, with its portal");
+  await host.until(() => host.ops("ui.layout").some((m) => (m.p["boxes"] as Record<string, number[]>)["mq"]?.[2]), "the marquee's box");
+  const root = { type: "elements", children: [{ key: "mr", tag: "ModalRoot", props: { bAllowFullSize: true, onOK: "h:31", className: "DialogButton", modalClassName: "x", bCancelDisabled: true, bDisableBackgroundDismiss: true, onEscKeypress: "h:32" }, children: [{ key: "mrt", text: "root" }] }] };
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:2", tree: root, rev: 4 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".ModalRoot")`), "the modal");
+  assert.equal(await host.value<string>(`document.querySelector(".ModalRoot").dataset.props`), "bAllowFullSize children closeModal onCancel onOK");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a component keeps its node as its ref mark comes and goes; nested enter handlers all send; a disabled Button sends nothing", async () => {
+  const t = (mark: boolean): Node =>
+    tree(
+      { key: "tf", tag: "TextField", ...(mark ? { ref: true } : {}), props: { label: "Name", value: "Ada", onChange: "h:8" } },
+      { key: "out", tag: "div", props: { class: "out", onMouseEnter: "h:40" }, children: [{ key: "in", tag: "span", props: { class: "in", onMouseEnter: "h:41" }, children: [{ key: "it", text: "hover" }] }] },
+      { key: "off", tag: "Button", props: { className: "off-btn", disabled: true, onClick: "h:42" }, children: [{ key: "ot", text: "Off" }] },
+    );
+  await start(() => t(false));
+  await section();
+  await page.focus(`${SCOPE} .fake-text-input`);
+  await page.keyboard.type("Bo");
+  await host.value(`(document.querySelector('${SCOPE} .fake-text-input').__probe = 1, true)`);
+  await host.push("surface.tree", { ...at, tree: t(true), rev: 2 });
+  await host.until(() => host.ops("ui.layout").some((m) => (m.p["boxes"] as Record<string, unknown>)["tf"]), "the box");
+  const kept = await host.value<Record<string, unknown>>(`(() => { const i = document.querySelector('${SCOPE} .fake-text-input'); return { same: i.__probe === 1, value: i.value, focused: document.activeElement === i }; })()`);
+  assert.deepEqual(kept, { same: true, value: "AdaBo", focused: true });
+  await page.mouse.move(1, 1);
+  const r = await host.value<number[]>(`(() => { const b = document.querySelector('${SCOPE} .in').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+  await page.mouse.move(r[0]!, r[1]!);
+  await host.until(() => events("h:40")[0] && events("h:41")[0], "both enters");
+  assert.equal(await host.value<string | null>(`document.querySelector('${SCOPE} .off-btn').getAttribute("tabindex")`), null);
+  await page.click(`${SCOPE} .off-btn`);
+  await sleep(200);
+  assert.equal(events("h:42").length, 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a focus the host makes is no user move, nor one after the plugin's commit; style rewrites at most one per plugin every 100 ms", async () => {
+  await start(() => tree(buttons("First", "Second", "Third")));
+  await section();
+  // A on First, then the plugin focuses Second with that activation: no noActivation focus follows from it
+  await host.fake(`focusLabel("button:First")`);
+  await host.fake(`press("A")`);
+  await host.until(() => events("h:4")[0], "the press");
+  await host.push("ref", { ...at, key: "Second", op: "focus" });
+  await host.until(async () => (await host.fake("focused()")) === "button:Second", "the plugin's focus");
+  await host.push("ref", { ...at, key: "First", op: "focus", noActivation: true });
+  await sleep(200);
+  assert.equal(await host.fake("focused()"), "button:Second");
+  // a key, then the plugin's commit, then Steam moves its focus: not the user's move
+  await page.keyboard.press("Shift");
+  await host.push("surface.tree", { ...at, tree: tree(buttons("Second", "Third")), rev: 5 });
+  await sleep(100);
+  await host.fake(`focusLabel("button:Third")`);
+  await host.push("ref", { ...at, key: "Second", op: "focus", noActivation: true });
+  await sleep(200);
+  assert.equal(await host.fake("focused()"), "button:Third");
+  // media arriving 25 ms apart: the plugin's host style element is written at most once every 100 ms
+  host.answers.set("media.get", async () => (await sleep(25), { mime: "image/png", data: PNG }));
+  const before = host.ops("media.get").length;
+  await host.push("styles", { plugin: PLUGIN, sheets: [`@scope (${SCOPE}) { ${Array.from({ length: 30 }, (_, i) => `:scope .a${i} { background-image: url("asset:s${i}.png"); }`).join(" ")} }`] });
+  await host.value(`(() => { window.__writes = []; const s = document.querySelector('style[data-bathysphere-l3-styles="${PLUGIN}"]'); new MutationObserver(() => window.__writes.push(performance.now())).observe(s, { childList: true, characterData: true, subtree: true }); return true; })()`);
+  await host.until(() => host.ops("media.get").length - before === 30, "the media");
+  await sleep(400);
+  const w = await host.value<number[]>("window.__writes");
+  assert.ok(w.length >= 1 && w.every((x, i) => i === 0 || x - w[i - 1]! >= 95), JSON.stringify(w));
   assert.deepEqual(pageErrors, []);
 });
