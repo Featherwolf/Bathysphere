@@ -131,6 +131,9 @@ function cssEscape(s: string): string {
 export class Styles {
   private readonly sheets = new Map<string, string[]>();
   private readonly docs = new Map<Document, Map<string, { n: number; el: HTMLStyleElement }>>();
+  /** When each plugin's elements were last written, and the write that waits for its 100 ms. */
+  private readonly written = new Map<string, number>();
+  private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly text: (plugin: string, css: string) => string) {}
 
@@ -144,6 +147,14 @@ export class Styles {
   refresh(plugin: string, refs: Set<string> | null = null): void {
     const css = (this.sheets.get(plugin) ?? []).join("\n");
     if (refs && ![...refs].some((r) => css.includes(r))) return;
+    // at most once per plugin every 100 ms (each write recalculates the document's styles)
+    if (this.waiting.has(plugin)) return;
+    const wait = (this.written.get(plugin) ?? -Infinity) + 100 - Date.now();
+    if (wait > 0) {
+      this.waiting.set(plugin, setTimeout(() => (this.waiting.delete(plugin), this.refresh(plugin)), wait));
+      return;
+    }
+    this.written.set(plugin, Date.now());
     for (const m of this.docs.values()) {
       const e = m.get(plugin);
       if (e) e.el.textContent = this.text(plugin, (this.sheets.get(plugin) ?? []).join("\n"));
@@ -176,6 +187,8 @@ export class Styles {
 
   /** Every host style element (teardown). */
   clear(): void {
+    for (const t of this.waiting.values()) clearTimeout(t);
+    this.waiting.clear();
     for (const m of this.docs.values()) for (const e of m.values()) e.el.remove();
     this.docs.clear();
   }

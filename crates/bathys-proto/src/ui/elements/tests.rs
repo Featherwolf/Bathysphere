@@ -62,15 +62,16 @@ fn texts(n: usize) -> Value {
 }
 
 #[test]
-fn void_elements_have_no_children_and_a_textarea_one_text() {
+fn void_elements_have_no_children_and_a_textarea_only_texts() {
     let kids = json!([{"key": "e", "tag": "b"}, {"key": "t1", "text": "x"}, {"key": "t2", "text": "y"}]);
     for tag in ["br", "img", "input", "hr", "wbr", "col", "area", "source", "track"] {
         let t = check(json!([{"key": "v", "tag": tag, "children": kids}])).unwrap();
         assert_eq!(t.tree["children"][0].get("children"), None, "{tag}");
         assert_eq!(t.dropped.0.iter().map(|d| d.0).collect::<Vec<_>>(), ["element"], "{tag}");
     }
+    // a textarea's texts all stay (a long default text the stand-ins split; shim-l3 joins them)
     let t = out(json!([{"key": "a", "tag": "textarea", "children": kids}]));
-    assert_eq!(t[0]["children"], json!([{"key": "t1", "text": "x"}]));
+    assert_eq!(t[0]["children"], json!([{"key": "t1", "text": "x"}, {"key": "t2", "text": "y"}]));
     let t =
         out(json!([{"key": "a", "tag": "textarea", "children": [{"key": "t", "text": "x"}]}, {"key": "p", "tag": "p", "children": kids}]));
     assert_eq!((t[0]["children"].as_array().unwrap().len(), t[1]["children"].as_array().unwrap().len()), (1, 3));
@@ -584,6 +585,13 @@ fn html_is_the_hosts_rich_text() {
     ]));
     assert_eq!(t[0], json!({"key": "a", "tag": "div", "doc": {"v": 1, "blocks": [{"t": "p", "inl": [{"t": "text", "s": "<p>x</p>"}]}]}}));
     assert!(t[1].get("doc").is_none() && t[2].get("doc").is_none() && t[3].get("doc").is_none());
+    // only on an element that holds flow content: blocks in a textarea, a select or a p would break it
+    for (tag, kept) in
+        [("li", true), ("section", true), ("td", true), ("textarea", false), ("select", false), ("p", false), ("span", false)]
+    {
+        let t = out(json!([{"key": "a", "tag": tag, "html": "<p>x</p>"}]));
+        assert_eq!(t[0].get("doc").is_some(), kept, "{tag}");
+    }
     assert_eq!(fails(json!([{"key": "a", "tag": "div", "html": "too big"}])), ("/children/0/html".into(), "invalid-prop"));
 }
 
@@ -619,6 +627,23 @@ fn components_keep_their_reviewed_props() {
 }
 
 #[test]
+fn numbers_steam_would_loop_over_are_dropped() {
+    // the corpus's values (notches up to 9, indents up to 2, ranges from -20 to 102,400, steps from 0.01) pass
+    let ok = json!({"notchCount": 9, "min": -20, "max": 102400, "step": 1.5, "indentLevel": 2});
+    assert_eq!(props("SliderField", ok.clone()), ok);
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 1, "step": 0.01})), json!({"min": 0, "max": 1, "step": 0.01}));
+    // past their bounds, and a step that cuts the range into more than 100,000
+    let bad = json!({"notchCount": 1e12, "min": -1e300, "max": 1e300, "indentLevel": 50, "value": 1});
+    assert_eq!(props("SliderField", bad), json!({"value": 1}));
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 1000000, "step": 1})), json!({"min": 0, "max": 1000000}));
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 10, "step": 1e-300})), json!({"min": 0, "max": 10}));
+    assert_eq!(props("ToggleField", json!({"indentLevel": -1})), json!({}));
+    // a ConfirmModal's button texts are strings (the corpus passes nothing else)
+    let m = props("ConfirmModal", json!({"strOKButtonText": "Sign in", "strCancelButtonText": 3}));
+    assert_eq!(m, json!({"strOKButtonText": "Sign in"}));
+}
+
+#[test]
 fn slots_name_node_props_of_their_component() {
     let t = out(json!([{"key": "a", "tag": "SidebarNavigation", "props": {"pages": [{"identifier": "x"}]}, "children": [
         {"key": "s1", "slot": "pages/0/content", "children": [{"key": "d", "tag": "div"}]},
@@ -640,7 +665,11 @@ fn element_components_json_is_well_formed() {
     fn kind_ok(k: &Value) -> bool {
         match k {
             Value::String(s) => {
-                s.starts_with('=') || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+                s.starts_with('=')
+                    || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+                    || s.strip_prefix("number:")
+                        .and_then(|r| r.split_once(".."))
+                        .is_some_and(|(lo, hi)| lo.parse::<f64>().is_ok_and(|lo| hi.parse::<f64>().is_ok_and(|hi| lo <= hi)))
             }
             Value::Array(a) => !a.is_empty() && a.iter().all(kind_ok),
             Value::Object(o) => o.values().all(kind_ok),

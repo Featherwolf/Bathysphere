@@ -32,7 +32,7 @@
 import type { Elements } from "../elements";
 import { confine } from "../elements";
 import { MOUNT_ATTR } from "../constants";
-import { child, hostNode, walk, type Fiber } from "../fiber";
+import { child, hostNode, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
 import type { El, SteamReact } from "../react";
@@ -88,21 +88,31 @@ export const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.s
 
 /** An object `value` within 1 KiB (rule 6): a long `target.value` is shortened, else the value is left out. */
 function fit(v: Record<string, unknown>): Record<string, unknown> | undefined {
-  for (;;) {
-    const n = jsonBytes(v);
-    if (n <= MAX_VALUE) return v;
-    const t = v["target"] as Record<string, unknown> | undefined;
-    const s = t?.["value"];
-    if (typeof s !== "string" || !s) return undefined;
-    // a code unit is at most three bytes of UTF-8 (six as a JSON escape: the loop goes on); a pair is never split
-    t!["value"] = s.slice(0, Math.max(0, s.length - Math.ceil((n - MAX_VALUE) / 3))).replace(/[\ud800-\udbff]$/, "");
+  if (jsonBytes(v) <= MAX_VALUE) return v;
+  const t = v["target"] as Record<string, unknown> | undefined;
+  const s = t?.["value"];
+  if (typeof s !== "string") return undefined;
+  // the longest start of it that fits, as hostd counts it (escapes included); it never ends inside a pair,
+  // since a lone half is a six-byte escape and the whole pair four bytes
+  let [lo, hi] = [0, s.length];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    t!["value"] = s.slice(0, mid);
+    if (jsonBytes(v) <= MAX_VALUE) lo = mid;
+    else hi = mid - 1;
   }
+  t!["value"] = s.slice(0, lo);
+  return jsonBytes(v) <= MAX_VALUE ? v : undefined;
 }
 
 /** Native events a handler sent already: only the innermost handler of an event sends it (rule 6). */
 const sentEvents = new WeakSet<object>();
-/** True the first time a handler sees this event (or for a value that is no event). */
-function first(a: unknown): boolean {
+/**
+ * True the first time a handler sees this event (or for a value that is no event). React gives one
+ * native event's enter and leave to each element entered or left: those all go.
+ */
+function first(a: unknown, prop: string): boolean {
+  if (/^on(Mouse|Pointer)(Enter|Leave)$/.test(prop)) return true;
   const ne = isBag(a) ? (get(a, "nativeEvent") ?? a) : null;
   if (!isBag(ne) || typeof get(ne, "type") !== "string" || typeof get(ne, "stopPropagation") !== "function") return true;
   if (sentEvents.has(ne)) return false;
@@ -170,6 +180,8 @@ const moves = new Map<Document, { st: Moves; off: () => void }>();
 function moveTracker(doc: Document): Moves {
   let m = moves.get(doc);
   if (!m) {
+    // a window that went (a Quick Access menu made again) keeps no tracker
+    for (const [d, x] of moves) if (!d.defaultView) (x.off(), moves.delete(d));
     const st: Moves = { at: -Infinity, byMove: false };
     const on: [string, () => void][] = [
       ["keydown", () => void (st.at = Date.now())],
@@ -216,8 +228,10 @@ export class Target {
     readonly mainOnly: boolean,
     readonly media: (ref: string) => string | null,
     readonly send: Send,
-    /** A host dialog of the instance is open (its focus and scrolls are the host's). */
+    /** A host dialog of the instance is open (its focus and scrolls are the host's; the plugin's events wait). */
     readonly layered: () => boolean = () => false,
+    /** A host dialog is drawn in this modal: its mounts are hidden. */
+    readonly hidden: () => boolean = () => false,
   ) {
     moveTracker(doc);
   }
@@ -227,6 +241,8 @@ export class Target {
     if (!isObject(tree) || tree["type"] !== "elements") return false;
     this.tree = Array.isArray(tree["children"]) ? (tree["children"] as Node[]) : [];
     this.rev = rev;
+    // a focus that follows the plugin's commit (Steam's, after a focused node went) is no user move
+    moveTracker(this.doc).at = -Infinity;
     this.notify();
     return true;
   }
@@ -241,7 +257,7 @@ export class Target {
   }
 
   event(handler: string, value: unknown, rev: unknown): void {
-    if (this.closed) return;
+    if (this.closed || this.layered()) return;
     this.send("ui.event", { handler, ...(value !== undefined ? { value } : {}), ...(rev !== undefined ? { rev } : {}) });
   }
 
@@ -263,6 +279,11 @@ export class Target {
     }, 100 - (now - c.at));
   }
 
+  /** A link the user activated (`link.open`), not while a host dialog is open. */
+  link(href: unknown): void {
+    if (!this.closed && !this.layered() && typeof href === "string") this.send("link.open", { href });
+  }
+
   /** The ref callback of a node whose box a report holds (one per key, so a redraw keeps it). */
   refOf(key: string): (el: unknown) => void {
     let f = this.refs.get(key);
@@ -276,6 +297,7 @@ export class Target {
         } else if (el === null) {
           this.els.delete(key);
           this.sent.delete(key);
+          this.refs.delete(key);
         }
       };
       this.refs.set(key, f);
@@ -346,13 +368,11 @@ export class Target {
     if (/^(focus|scroll)/.test(String(op)) && this.layered()) return "a host dialog of the instance is open";
     switch (op) {
       case "focus": {
-        if (p["noActivation"] === true) {
-          const mv = moveTracker(this.doc);
-          if (!mv.byMove || !this.focused()) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
-          // once: the focus this moves is the plugin's, not the user's
-          mv.at = -Infinity;
-          mv.byMove = false;
-        }
+        const mv = moveTracker(this.doc);
+        if (p["noActivation"] === true && (!mv.byMove || !this.focused())) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
+        // the focus this moves is the plugin's, never the user's move
+        mv.at = -Infinity;
+        mv.byMove = false;
         const own = el.getAttribute("tabindex");
         if (own !== null && own !== "-1") el.focus();
         else if (!focusFirstStop(el)) return "nothing to focus";
@@ -393,7 +413,7 @@ export interface ElementKit {
   /** The element view of a surface instance (its mount). */
   View: unknown;
   /** Open an element-tree modal through Steam's modal manager in `win`; returns its close. */
-  openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null;
+  openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer?: () => unknown): (() => void) | null;
 }
 
 export function elementKit(R: SteamReact, E: Elements): ElementKit {
@@ -410,6 +430,9 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
    * drawn, so a class component or one that keeps its `ref` reports one too.
    */
   const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown> };
+  // Every component is in one (the element type never changes as its `ref` mark comes and goes); it
+  // reports only while the node is watched.
+  type OnNode = ((el: unknown) => void) | undefined;
   class HostOf extends Base {
     componentDidMount(): void {
       this.report();
@@ -418,17 +441,19 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       this.report();
     }
     componentWillUnmount(): void {
-      (this.props["onNode"] as (el: unknown) => void)(null);
+      (this.props["onNode"] as OnNode)?.(null);
     }
     report(): void {
+      const on = this.props["onNode"] as OnNode;
+      if (!on) return;
       const f = get(this, "_reactInternals") as Fiber | undefined;
-      // the fiber React kept on the instance may be the alternate: a node still in the page wins
+      // the fiber React kept on the instance may be the alternate: a node still in the page wins; never past a portal
       const found = [f, get(f, "alternate") as Fiber | undefined].map((x) => {
         let el: Element | null = null;
-        walk(child(x ?? null), (n) => (el ? false : ((el = hostNode(n)), !el)), 2000);
+        walk(child(x ?? null), (n) => (el || get(n, "tag") === TAG.HostPortal ? false : ((el = hostNode(n)), !el)), 2000);
         return el as Element | null;
       });
-      (this.props["onNode"] as (el: unknown) => void)(found.find((e) => e?.isConnected) ?? found[0] ?? null);
+      on(found.find((e) => e?.isConnected) ?? found[0] ?? null);
     }
     render(): unknown {
       return this.props["children"] ?? null;
@@ -436,7 +461,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   }
 
   /** A mount (§6.8 rule 10): a host element, confined, around the element plugin CSS is scoped to. */
-  function Mount(p: { t: Target; slot?: boolean; children?: El }): El {
+  function Mount(p: { t: Target; slot?: boolean; cap?: string; children?: El }): El {
     const { t } = p;
     const ref = useRef(null);
     const [shown, setShown] = useState(!p.slot || !t.mainOnly) as [boolean, (v: boolean) => void];
@@ -458,7 +483,9 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     }, [t]);
     // a slot may be drawn in a root of Steam's own, outside the point's boundary: one of its own
     const kids = shown ? (p.children ?? null) : null;
-    return h("div", { ref, [MOUNT]: "" }, h("div", { "data-bs-plugin": t.plugin }, p.slot ? h(Boundary, null, kids) : kids));
+    // in a modal: no taller than its share of Steam's dialog, which so never scrolls the bar away; hidden under a host dialog
+    const style = { ...(p.cap ? { maxHeight: p.cap, overflowY: "auto" } : {}), ...(t.hidden() ? { display: "none" } : {}) };
+    return h("div", { ref, [MOUNT]: "", style }, h("div", { "data-bs-plugin": t.plugin }, p.slot ? h(Boundary, null, kids) : kids));
   }
 
   /** An `input`, `textarea` or `TextField`: what the user types stays while it has focus. */
@@ -544,7 +571,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         const href = p["href"];
         props["onClick"] = (e: unknown) => {
           click?.(e);
-          if (typeof href === "string") t.send("link.open", { href });
+          t.link(href);
         };
       }
       if (tag === "form") {
@@ -556,7 +583,14 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       }
       if (tag === "input" && String(p["type"]).toLowerCase() === "password") return h("span", { key: n.key, role: "note" }, HOST_LINE_SECRET);
       if (tag === "style") return h("style", { key: n.key }, E.css((n.children ?? []).map((c) => c.text ?? "").join(""), t.media));
-      const inner = n.doc ? docBlocks(n.doc.blocks ?? []) : VOID.has(tag) && !svg ? [] : kids(n.children, { svg, within: !!n.ref });
+      const inner = n.doc
+        ? docBlocks(n.doc.blocks ?? [])
+        : VOID.has(tag) && !svg
+          ? []
+          : // a textarea's text, split over 4 KiB by the stand-ins, as its one child (React takes no more)
+            tag === "textarea"
+            ? [(n.children ?? []).map((c) => c.text ?? "").join("")].filter(Boolean)
+            : kids(n.children, { svg, within: !!n.ref });
       if ((tag === "input" || tag === "textarea") && "value" in p) return h(Typed, { ...props, __type: tag });
       return h(tag, props, ...inner);
     }
@@ -564,7 +598,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     function elementHandler(key: string, prop: string, handler: string): (e: unknown) => void {
       return (e) => {
         // the innermost handler sends the event and the stand-ins bubble it (rule 6); the DOM event goes on
-        if (!first(e)) return;
+        if (!first(e, prop)) return;
         const value = eventValue(e);
         if (COALESCED.test(prop)) t.coalesce(`${key}:${prop}`, () => fire(handler, value));
         else fire(handler, value);
@@ -578,7 +612,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         if (HOSTS.has(k) || (/^dangerously/i.test(k))) continue;
         if (k === "style") props[k] = css(v);
         else if (CLASS_PROPS.has(k)) props[k] = E.classes(v);
-        else if (isHandler(k, v)) props[k] = (a: unknown) => void (first(a) && fire(v, componentValue(name, k, a)));
+        else if (isHandler(k, v)) props[k] = (a: unknown) => void (first(a, k) && fire(v, componentValue(name, k, a)));
         else props[k] = v;
       }
       for (const c of n.children ?? []) if (c.slot !== undefined) setPath(props, c.slot.split("/"), h(Mount, { t, slot: true }, ...kids(c.children, { svg: false, within: false })));
@@ -591,7 +625,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       delete props["ref"];
       const children = kids(n.children, { svg: false, within: !!n.ref });
       const el = drawn(n, name, props, children);
-      return box ? h(HostOf, { key: n.key, onNode: t.refOf(n.key) }, el) : el;
+      return h(HostOf, { key: n.key, onNode: box ? t.refOf(n.key) : undefined }, el);
     }
 
     function drawn(n: Node, name: string, props: Record<string, unknown>, children: El[]): El {
@@ -618,7 +652,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         const links = linksOf(g);
         const els = g.map((b, j) => block(b, `${j}`));
         if (!F) return h("div", { key: i }, ...els);
-        return h(F, { key: i, focusable: true, noFocusRing: false, ...(links.length ? { onActivate: () => t.send("link.open", { href: links[0]!.href }) } : {}) }, ...els);
+        return h(F, { key: i, focusable: true, noFocusRing: false, ...(links.length ? { onActivate: () => t.link(links[0]!.href) } : {}) }, ...els);
       });
     }
 
@@ -663,7 +697,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
             return h("br", { key: i });
           case "a":
             // never an <a href>: a click sends link.open and hostd runs the openUrl flow
-            return h("a", { key: i, role: "link", onClick: () => t.send("link.open", { href: x.href }) }, ...inlines(x.inl));
+            return h("a", { key: i, role: "link", onClick: () => t.link(x.href) }, ...inlines(x.inl));
           case "img":
             return h("img", { key: i, src: media(x.src), alt: x.alt });
         }
@@ -712,9 +746,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       return Field && typeof Field !== "string" ? h(Field, { ...field, childrenLayout: layout === "below" ? "below" : childrenLayout }, button) : h("div", pick(field, "key"), button);
     },
     // a focus stop that A presses, as Steam's button is
-    Button: (p, children) => {
+    Button: ({ onClick, ...p }, children) => {
       const F = steam("Focusable");
-      return F ? h(F, { ...p, focusable: p["disabled"] !== true, ...(p["onClick"] ? { onActivate: p["onClick"] } : {}) }, ...children) : h("div", pick(p, "key"), ...children);
+      const on = p["disabled"] !== true;
+      return F ? h(F, { ...p, focusable: on, ...(onClick && on ? { onClick, onActivate: onClick } : {}) }, ...children) : h("div", pick(p, "key"), ...children);
     },
   };
 
@@ -729,36 +764,51 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     );
   }
 
+  /** A modal's share of Steam's dialog: its title, its description and its content each scroll in their own. */
+  const CAPS = { title: "8vh", description: "16vh", content: "40vh" };
+
   /**
    * An element-tree modal (§6.8 rule 9): a ConfirmModal or ModalRoot first in its tree drawn by
-   * Steam (another tree, a SimpleModal or a ModalPosition, in Steam's ModalRoot), given the host's
-   * closing (B, a tap outside, Escape, Cancel: `dismiss`, at once through hostd) and never the
-   * plugin's `onEscKeypress`, `bCancelDisabled` or `bDisableBackgroundDismiss`; a ConfirmModal's
-   * `closeModal` does nothing, as the stand-ins close it after its OK or middle button's handler.
-   * The host bar comes first (a ConfirmModal's before its title), its content in a mount after.
+   * Steam with its props (another tree, a SimpleModal or a ModalPosition, in Steam's ModalRoot), but
+   * never its `className` or `modalClassName` (Steam's containers are outside the plugin's mounts),
+   * given the host's closing (B, a tap outside, Escape, Cancel: `dismiss`, at once through hostd)
+   * and never the plugin's `onEscKeypress`, `bCancelDisabled` or `bDisableBackgroundDismiss`; a
+   * ConfirmModal's `closeModal` does nothing, as the stand-ins close it after its OK or middle
+   * button's handler. The host bar comes first (a ConfirmModal's before its title), then a host
+   * dialog drawn in it (`layer`), then the plugin's parts, each capped so Steam's dialog never
+   * scrolls the bar away; button texts stay on one line.
    */
-  function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void }): El {
+  function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void; layer: () => unknown }): El {
     const { t, dismiss } = p;
     const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
     useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
     useLayoutEffect(() => t.laid());
     const { els, root } = draw(t, true);
     const bar = h(Bar, { key: "bar", ...p.bar });
-    const mount = h(Mount, { key: "mount", t }, ...els);
+    const layer = (p.layer() ?? null) as El;
+    const mount = h(Mount, { key: "mount", t, cap: CAPS.content }, ...els);
     const C = root?.name === "ConfirmModal" ? steam("ConfirmModal") : undefined;
-    const { key: _key, ref: _ref, ...own } = root?.props ?? {};
-    if (!C || typeof C === "string") return h(steam("ModalRoot"), { onCancel: dismiss, closeModal: dismiss }, bar, mount);
-    return h(C, { ...own, strTitle: h(R.Fragment, null, bar, own["strTitle"] as El), onCancel: dismiss, closeModal: () => undefined }, mount);
+    const { key: _key, ref: _ref, className: _c, modalClassName: _m, ...own } = root?.props ?? {};
+    if (!C || typeof C === "string") return h(steam("ModalRoot"), { ...(root?.name === "ModalRoot" ? own : {}), onCancel: dismiss, closeModal: dismiss }, bar, layer, mount);
+    const hide = t.hidden();
+    const cap = (x: unknown, max: string): El => (x === undefined || x === null || hide ? undefined : h("div", { className: "bathysphere-l3-cap", style: { maxHeight: max, overflowY: "auto" } }, x as El));
+    const line = (x: unknown): El => (typeof x === "string" ? h("span", { style: { display: "inline-block", maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" } }, x) : undefined);
+    const texts = Object.fromEntries(["strOKButtonText", "strCancelButtonText", "strMiddleButtonText"].filter((k) => own[k] !== undefined).map((k) => [k, line(own[k])]));
+    return h(
+      C,
+      { ...own, ...texts, strTitle: h(R.Fragment, null, bar, layer, cap(own["strTitle"], CAPS.title)), strDescription: cap(own["strDescription"], CAPS.description), onCancel: dismiss, closeModal: () => undefined },
+      mount,
+    );
   }
 
-  function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null {
+  function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer: () => unknown = () => null): (() => void) | null {
     const show = E.showModal;
     if (typeof show !== "function" || !steam("ModalRoot")) return null;
     let close: unknown = null;
     function Opened(p: { closeModal?: unknown }): El {
       close = p.closeModal;
       // an error in it closes it at once through hostd, as B does
-      return h(Boundary, { onError: dismiss }, h(ModalView, { t, bar, dismiss }));
+      return h(Boundary, { onError: dismiss }, h(ModalView, { t, bar, dismiss, layer }));
     }
     const handle = Reflect.apply(show as (...a: unknown[]) => unknown, null, [h(Opened, {}), win]);
     return () => {

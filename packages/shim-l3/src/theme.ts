@@ -7,10 +7,9 @@
 // classes read here are the readable ones the pack's `themes` point lists (`DialogButton`,
 // `gpfocus`), used to sample colours. Theme tokens are not an L3 point in v1.1 (§7.3): a failed
 // theme lookup only means the renderer's defaults are used.
-
-/** The tokens shim-l3 may set (a fixed list; values are checked as CSS colours, font lists or a size). */
 import { MOUNT_ATTR } from "./constants";
 
+/** The tokens shim-l3 may set (a fixed list; values are checked as CSS colours, font lists or a size). */
 export const SEMANTIC_TOKENS = ["--bs-bg", "--bs-surface", "--bs-surface-2", "--bs-text", "--bs-text-muted", "--bs-accent", "--bs-focus", "--bs-font", "--bs-lpx"] as const;
 export type Token = (typeof SEMANTIC_TOKENS)[number];
 

@@ -116,6 +116,7 @@ export class L3 {
       textEntry: (field, done) => this.textEntry(field, done),
       elements: () => this.elements,
       mainWindow: () => mainWindows(this.env.root)[0] ?? null,
+      dialogLayer: (s, id) => this.kit?.dialogIn(s, id) ?? null,
     });
     host.on("l3.mounts", (p) => this.onMounts(p));
     host.on("route.open", (p) => this.route?.open(p));

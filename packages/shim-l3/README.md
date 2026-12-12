@@ -202,11 +202,13 @@ Steam's real UI code with the shipped packs. Every mount is a host element with
 element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
 `styles` push as one host `style` per document and plugin and a tree's `style` elements where they
 are, class tokens mapped, written again on media only when it names a reference that arrived (at
-most once a frame). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
+most once every 100 ms). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
 handler's; Steam's listeners still get it); refs report boxes with `ui.layout` (a component's first
 host node, at most 10 reports a second); modals open through Steam's modal manager with the host
-bar first, and B, a tap outside, Cancel and an error in them close them through hostd; a slot has
-an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
+bar first and each part the plugin draws capped in a box of its own (Steam's dialog never scrolls
+the bar away), never with the plugin's class names on Steam's containers, and B, a tap outside,
+Cancel and an error in them close them through hostd; a host dialog over one is drawn in it, on
+top, keeping Steam's focus, while the plugin's events wait; a slot has an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
 skip a mount's elements. Self-test at start in a hidden test mount (scoped rule, fixed child kept
 inside, Popover API, `inert`).
 
@@ -290,7 +292,10 @@ A report is sent when it changes; a failure is final for the injection.
   scans skipping mounts, refs while a host dialog is open or after a stale key, `ui.layout` and
   media refreshes bounded, a component's box, one `ui.event` per DOM event, the host-written
   Button, an uncontrolled TextField, boxes not sent again, a view switching targets, modals' tree
-  updates, ref pushes and media, and the ref operations.
+  updates, ref pushes and media, and the ref operations; and round 2's: a host dialog in a modal on
+  top (opened over it, or before it), the bar in view however tall the modal, a `ModalRoot`'s props,
+  a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
+  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).
