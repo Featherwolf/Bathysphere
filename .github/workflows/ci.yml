@@ -6,7 +6,7 @@
 # - job "build-test": the Cargo workspace and the npm workspaces, in six parts that run at once,
 #   each on its own machine with the same setup, because each workspace's tests use the other's
 #   outputs. hostd's end-to-end tests bundle their plugins with the repository's esbuild and
-#   @bathysphere/sdk and load packages/shim's bundle and test page;
+#   @bathysphere/sdk and load packages/shim's bundle and test page, and shim-l3's and its fake Steam;
 #   fake-host, examples/scripts/check.mjs and apps/web's proto check run the native
 #   bathys-runtime and bathys-proto that cargo builds. The order:
 #     1. system packages, the toolchain of rust-toolchain.toml, Node 22, Playwright's Chromium
@@ -179,8 +179,10 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build --workspaces --if-present
-          # hostd's steam_cdp tests load the shim's test page (.test-out/fake-page.js).
+          # hostd's steam_cdp tests load the shim's test page (.test-out/fake-page.js) and shim-l3's
+          # fake Steam (.test-out/fake-steam.js).
           npm run build-tests -w packages/shim
+          npm run build-tests -w packages/shim-l3
 
       - name: runtime.wasm and media.wasm
         run: |

@@ -80,6 +80,7 @@ and the npm tests on separate machines at once. Locally, run them in this order:
 
 ```sh
 npm ci --no-audit --no-fund && npm run build --workspaces --if-present && npm run build-tests -w packages/shim
+npm run build-tests -w packages/shim-l3
 cargo build --locked -p bathys-runtime --target wasm32-wasip1 --profile release-wasm
 cargo build --locked -p bathys-media --target wasm32-wasip1 --release
 cargo fmt --all --check
@@ -165,7 +166,11 @@ trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#4
 (#46: element trees from the stand-ins, refs as records through `ui.ref` and `layout`, the renderer's `document`,
 `ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts), with four
 rounds of review fixed, the last three with hostd refusing a modal or host dialog again after the user dismissed one,
-until a press; then 4, shim-l3; 5, the device test.
+until a press; 4a, shim-l3 drawing element trees in Steam (Steam's components, plugin CSS, events with their tree's
+`rev`, refs and modals), its `elements` point verified on Steam's real UI code and kept in the test packs (the draft PR
+"Element trees in Steam"); then 4b, the paint budget and its drops, the 100 ms frame backstop with hostd's look-off
+switch, the host layer, menus through Steam's context menu, shim-l3 reporting where it draws, and the point switched
+on in the shipped packs; 5, the device test.
 
 Next, in the order the owner agreed:
 - The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release
