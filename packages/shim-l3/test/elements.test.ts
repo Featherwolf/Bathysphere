@@ -51,6 +51,10 @@ test("values: a component's first argument and an element event, cut down to 1 K
     assert.ok(utf8(long) <= 1024 && [...v].length > min && [...v].every((x) => x === c), `${c}: ${utf8(long)} bytes, ${[...v].length}`);
   }
   assert.equal(eventValue("not an event"), undefined);
+  // a lone surrogate the user typed is U+FFFD (hostd refuses a value that holds one); a pair stays
+  const typed = eventValue({ type: "input", key: "\udc00", target: { value: "a\ud800b\udc00c😀" } })!;
+  assert.deepEqual(typed, { type: "input", key: "\ufffd", target: { value: "a\ufffdb\ufffdc😀" } });
+  assert.equal(componentValue("TextField", "onChange", "x\ud83d"), "x\ufffd");
 });
 
 test("teardown: the move trackers' listeners go, and so does a document's entry once its last plugin style leaves", () => {
@@ -74,6 +78,24 @@ test("teardown: the move trackers' listeners go, and so does a document's entry 
   assert.equal(docs.size, 1);
   off[1]!();
   assert.equal(docs.size, 0);
+});
+
+test("styles: the last write's time goes with the plugin's last element and at teardown, so the next is written at once", () => {
+  const el = { setAttribute() {}, remove() {}, textContent: "" };
+  const sdoc = { createElement: () => el, head: { appendChild() {} } } as unknown as Document;
+  const styles = new Styles((_p, css) => css);
+  styles.attach("p", sdoc)();
+  styles.set("p", ["a {}"]);
+  const off = styles.attach("p", sdoc);
+  off();
+  styles.attach("p", sdoc);
+  styles.set("p", ["b {}"]);
+  assert.equal(el.textContent, "b {}", "after the last element left");
+  styles.clear();
+  styles.attach("p", sdoc);
+  styles.set("p", ["c {}"]);
+  assert.equal(el.textContent, "c {}", "after teardown");
+  styles.clear();
 });
 
 test("a key's ref callback is forgotten when its node goes; a window that went keeps no move tracker", () => {

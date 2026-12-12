@@ -263,12 +263,12 @@
   "Marquee": {
     "center": "boolean",
     "className": "class",
-    "delay": "number",
+    "delay": "number:0..60",
     "direction": "string",
-    "fadeLength": "number",
+    "fadeLength": "number:0..1000",
     "play": "boolean",
     "resetOnPause": "boolean",
-    "speed": "number",
+    "speed": "number:0..1000",
     "style": "style"
   },
   "Menu": {
@@ -376,25 +376,25 @@
     "layout": "string",
     "max": "number:-1000000..1000000",
     "min": "number:-1000000..1000000",
-    "minimumDpadGranularity": "number",
+    "minimumDpadGranularity": "number:0..1000000",
     "notchCount": "number:0..100",
     "notchLabels": [
       {
         "label": "node",
-        "notchIndex": "number",
-        "value": "number"
+        "notchIndex": "number:0..1000",
+        "value": "number:-1000000..1000000"
       }
     ],
     "notchTicksVisible": "boolean",
     "onChange": "handler",
     "padding": "string",
-    "resetValue": "number",
+    "resetValue": "number:-1000000..1000000",
     "showValue": "boolean",
-    "step": "number:0.0001..1000000",
+    "step": "number:0..1000000",
     "style": "style",
     "tooltip": "string",
     "validValues": "string",
-    "value": "number",
+    "value": "number:-1000000..1000000",
     "valueSuffix": "string"
   },
   "Spinner": {

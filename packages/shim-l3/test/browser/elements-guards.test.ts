@@ -464,10 +464,17 @@ test("a ModalRoot keeps its own props, never its class names; Steam's marquee re
   await section();
   assert.equal(await host.value<boolean>(`!!document.querySelector('${SCOPE} .fake-marquee') && !!document.querySelector("body > .fake-marquee-echo")`), true, "Steam's marquee, with its portal");
   await host.until(() => host.ops("ui.layout").some((m) => (m.p["boxes"] as Record<string, number[]>)["mq"]?.[2]), "the marquee's box");
-  const root = { type: "elements", children: [{ key: "mr", tag: "ModalRoot", props: { bAllowFullSize: true, onOK: "h:31", className: "DialogButton", modalClassName: "x", bCancelDisabled: true, bDisableBackgroundDismiss: true, onEscKeypress: "h:32" }, children: [{ key: "mrt", text: "root" }] }] };
+  const tall = { key: "tall", tag: "div", props: { style: { height: "1400px" } } };
+  const root = { type: "elements", children: [{ key: "mr", tag: "ModalRoot", props: { bAllowFullSize: true, onOK: "h:31", className: "DialogButton", modalClassName: "x", bCancelDisabled: true, bDisableBackgroundDismiss: true, onEscKeypress: "h:32" }, children: [{ key: "mrt", text: "root" }, tall] }] };
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:2", tree: root, rev: 4 });
   await host.until(() => host.value<boolean>(`!!document.querySelector(".ModalRoot")`), "the modal");
   assert.equal(await host.value<string>(`document.querySelector(".ModalRoot").dataset.props`), "bAllowFullSize children closeModal onCancel onOK");
+  // its content, alone in Steam's dialog, takes the 64% of the window a ConfirmModal's three parts share; the bar stays in view
+  const shown = await host.value<Record<string, unknown>>(`(() => {
+    const d = document.querySelector(".fake-modal-dialog"), b = d.querySelector(".bathysphere-l3-modal-bar").getBoundingClientRect();
+    return { scrolls: d.scrollHeight > d.clientHeight + 1, seen: b.top >= 0, content: Math.round(d.querySelector("[data-bathysphere-l3-mount]").getBoundingClientRect().height) };
+  })()`);
+  assert.deepEqual(shown, { scrolls: false, seen: true, content: 512 });
   assert.deepEqual(pageErrors, []);
 });
 
@@ -496,6 +503,68 @@ test("a component keeps its node as its ref mark comes and goes; nested enter ha
   await sleep(200);
   assert.equal(events("h:42").length, 0);
   assert.deepEqual(pageErrors, []);
+});
+
+// Review round 3.
+
+test("a component marked, unmarked and marked again reports its box again; a textarea's doc is not drawn", async () => {
+  const doc = { v: 1, blocks: [{ t: "p", inl: [{ t: "text", s: "x".repeat(500) }] }, { t: "p", inl: [{ t: "text", s: "y".repeat(500) }] }] };
+  const t = (mark: boolean): Node => tree({ key: "db", tag: "DialogButton", ...(mark ? { ref: true } : {}), props: { onClick: "h:4" }, children: [{ key: "dbt", text: "Go" }] }, { key: "ta", tag: "textarea", doc });
+  const boxes = (): number => host.ops("ui.layout").filter((m) => (m.p["boxes"] as Record<string, unknown>)["db"]).length;
+  await start(() => t(true));
+  await section();
+  await host.until(() => boxes() > 0, "the box");
+  await host.push("surface.tree", { ...at, tree: t(false), rev: 2 });
+  await sleep(300);
+  const before = boxes();
+  await host.push("surface.tree", { ...at, tree: t(true), rev: 3 });
+  await host.until(() => boxes() > before, "the box again");
+  // a doc fed past hostd on a textarea (which holds no blocks) is not drawn: no error, the section stays
+  assert.equal(await host.value<string>(`document.querySelector('${SCOPE} textarea').value`), "");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a commit ends a user move of Steam's focus only for its own tree", async () => {
+  await start(() => tree(buttons("First", "Second", "Third")));
+  await section();
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:5", tree: { type: "elements", children: [{ key: "mp", tag: "p", children: [{ key: "mpt", text: "other tree" }] }] }, rev: 3 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
+  // a key, the modal's tree commits, then the key moves Steam's focus in the section: the user's move there
+  await page.keyboard.press("Shift");
+  await host.push("surface.tree", { plugin: PLUGIN, surface: "modal", id: "m:5", tree: { type: "elements", children: [{ key: "mp", tag: "p", children: [{ key: "mpt", text: "again" }] }] }, rev: 4 });
+  await host.until(() => host.value<boolean>(`document.querySelector('.fake-modal-dialog ${SCOPE}').textContent.includes("again")`), "the modal's commit");
+  await host.fake(`focusLabel("button:Second")`);
+  await host.push("ref", { ...at, key: "Third", op: "focus", noActivation: true });
+  await host.until(async () => (await host.fake("focused()")) === "button:Third", "the plugin's focus after the user's move");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a Quick Access tab's host dialog drawn in a modal of the main window has the renderer's styles there", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: tree(buttons("First")), rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`), "the panel's element tree");
+  const q = { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 8 };
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await h.until(() => h.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal in the main window");
+  await h.push("dialog.open", openUrl("m:1"));
+  await h.until(() => h.value<boolean>(`!!document.querySelector(".fake-modal-dialog .bs-layer")`), "the dialog in the modal");
+  assert.deepEqual(await h.value<string[]>(`(() => { const l = getComputedStyle(document.querySelector(".fake-modal-dialog .bs-layer")); return [l.position, l.display]; })()`), ["fixed", "flex"]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });
 
 test("a focus the host makes is no user move, nor one after the plugin's commit; style rewrites at most one per plugin every 100 ms", async () => {

@@ -110,6 +110,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
       const h = holder.current as HTMLElement | null;
       if (!h) return undefined;
       h.appendChild(bridge.el);
+      bridge.adopt(h.ownerDocument);
       const node = h.parentElement ?? h;
       const tracker = trackFocus(h.ownerDocument);
       const onIn = (): void => bridge.enter(tracker.prev);

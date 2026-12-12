@@ -67,6 +67,8 @@ const NAMES: Record<string, string> = { class: "className", for: "htmlFor", tabi
 const HOSTS = new Set(["onCancelButton", "onGamepadDirection", "onEscKeypress", "bCancelDisabled", "bDisableBackgroundDismiss"]);
 const CLASS_PROPS = new Set(["className", "focusClassName", "focusWithinClassName", "modalClassName"]);
 const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition"]);
+/** The elements an `html` may be on, drawn as blocks (rule 2; hostd keeps it to these). */
+const FLOW = new Set(["article", "aside", "blockquote", "caption", "dd", "details", "dialog", "div", "fieldset", "figcaption", "figure", "footer", "form", "header", "li", "main", "nav", "section", "td", "th"]);
 /** Void elements: React throws for one with children (hostd drops them first). */
 const VOID = new Set(["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"]);
 /** Readable-class dialog parts that Steam's components draw as headings. */
@@ -82,6 +84,10 @@ const BLOCKED = new Set(["script", "iframe", "frame", "frameset", "object", "emb
 const UNSAFE = /^(on|dangerously|formaction$|action$|srcset$|srcdoc$|xlink|data-bathysphere)/i;
 const isHandler = (k: string, v: unknown): v is string => /^on[A-Z]/.test(k) && !/Description$/.test(k) && typeof v === "string" && /^h:\d+$/.test(v);
 const prim = (v: unknown): boolean => ["string", "number", "boolean"].includes(typeof v);
+
+/** Lone surrogates (only the user's typing has them) as U+FFFD: hostd refuses a value that holds one. */
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const wellFormed = (v: unknown): unknown => (typeof v === "string" ? v.replace(LONE, "\ufffd") : v);
 
 /** Its JSON's length in UTF-8 bytes, as hostd counts it. */
 export const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
@@ -129,12 +135,12 @@ export function eventValue(e: unknown): Record<string, unknown> | undefined {
   if (typeof type === "string") out["type"] = type;
   const tg = get(e, "target");
   const tv: Record<string, unknown> = {};
-  if (typeof get(tg, "value") === "string") tv["value"] = get(tg, "value");
+  if (typeof get(tg, "value") === "string") tv["value"] = wellFormed(get(tg, "value"));
   if (typeof get(tg, "checked") === "boolean") tv["checked"] = get(tg, "checked");
   if (Object.keys(tv).length) out["target"] = tv;
   for (const k of EVENT_FIELDS) {
     const v = get(e, k) ?? get(ne, k);
-    if (prim(v)) out[k] = v;
+    if (prim(v)) out[k] = wellFormed(v);
   }
   for (const k of TARGET_FIELDS) {
     const v = get(tg, k);
@@ -146,7 +152,7 @@ export function eventValue(e: unknown): Record<string, unknown> | undefined {
 /** A component handler's first argument as its `value` (rule 6). */
 export function componentValue(name: string, prop: string, a: unknown): unknown {
   if (a === undefined || a === null) return undefined;
-  if (prim(a)) return typeof a === "number" && !Number.isFinite(a) ? undefined : a;
+  if (prim(a)) return typeof a === "number" && !Number.isFinite(a) ? undefined : wellFormed(a);
   if (!isBag(a)) return undefined;
   if (/^Dropdown/.test(name) && prop === "onChange") return prim(get(a, "data")) ? { data: get(a, "data") } : undefined;
   const d = get(a, "detail");
@@ -175,6 +181,8 @@ function setPath(props: Record<string, unknown>, path: string[], v: unknown): vo
 interface Moves {
   at: number;
   byMove: boolean;
+  /** When the focus last moved. */
+  focusAt: number;
 }
 const moves = new Map<Document, { st: Moves; off: () => void }>();
 function moveTracker(doc: Document): Moves {
@@ -182,12 +190,12 @@ function moveTracker(doc: Document): Moves {
   if (!m) {
     // a window that went (a Quick Access menu made again) keeps no tracker
     for (const [d, x] of moves) if (!d.defaultView) (x.off(), moves.delete(d));
-    const st: Moves = { at: -Infinity, byMove: false };
+    const st: Moves = { at: -Infinity, byMove: false, focusAt: -Infinity };
     const on: [string, () => void][] = [
       ["keydown", () => void (st.at = Date.now())],
       ["vgp_onbuttondown", () => void (st.at = Date.now())],
       ["pointerdown", () => void (st.at = -Infinity)],
-      ["focusin", () => void (st.byMove = Date.now() - st.at < 1000)],
+      ["focusin", () => void ((st.byMove = Date.now() - st.at < 1000), (st.focusAt = Date.now()))],
     ];
     for (const [t, f] of on) doc.addEventListener(t, f, true);
     moves.set(doc, (m = { st, off: () => on.forEach(([t, f]) => doc.removeEventListener(t, f, true)) }));
@@ -219,6 +227,8 @@ export class Target {
   private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
+  /** When the plugin last committed this tree. */
+  private committed = -Infinity;
   closed = false;
 
   constructor(
@@ -241,8 +251,7 @@ export class Target {
     if (!isObject(tree) || tree["type"] !== "elements") return false;
     this.tree = Array.isArray(tree["children"]) ? (tree["children"] as Node[]) : [];
     this.rev = rev;
-    // a focus that follows the plugin's commit (Steam's, after a focused node went) is no user move
-    moveTracker(this.doc).at = -Infinity;
+    this.committed = Date.now();
     this.notify();
     return true;
   }
@@ -369,7 +378,9 @@ export class Target {
     switch (op) {
       case "focus": {
         const mv = moveTracker(this.doc);
-        if (p["noActivation"] === true && (!mv.byMove || !this.focused())) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
+        // a focus that followed this tree's commit with no key since (Steam's, after a focused node went) is no user move
+        const afterCommit = mv.at <= this.committed && this.committed <= mv.focusAt;
+        if (p["noActivation"] === true && (!mv.byMove || afterCommit || !this.focused())) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
         // the focus this moves is the plugin's, never the user's move
         mv.at = -Infinity;
         mv.byMove = false;
@@ -437,7 +448,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     componentDidMount(): void {
       this.report();
     }
-    componentDidUpdate(): void {
+    componentDidUpdate(prev: Record<string, unknown>): void {
+      // a watch that ended (the mark went, or another key's): its node is forgotten, so a new one reports again
+      const was = prev["onNode"] as OnNode;
+      if (was && was !== this.props["onNode"]) was(null);
       this.report();
     }
     componentWillUnmount(): void {
@@ -583,7 +597,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       }
       if (tag === "input" && String(p["type"]).toLowerCase() === "password") return h("span", { key: n.key, role: "note" }, HOST_LINE_SECRET);
       if (tag === "style") return h("style", { key: n.key }, E.css((n.children ?? []).map((c) => c.text ?? "").join(""), t.media));
-      const inner = n.doc
+      const inner = n.doc && FLOW.has(tag)
         ? docBlocks(n.doc.blocks ?? [])
         : VOID.has(tag) && !svg
           ? []
@@ -764,8 +778,11 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     );
   }
 
-  /** A modal's share of Steam's dialog: its title, its description and its content each scroll in their own. */
-  const CAPS = { title: "8vh", description: "16vh", content: "40vh" };
+  /**
+   * A modal's share of Steam's dialog: a ConfirmModal's title, description and content each scroll in
+   * their own; a ModalRoot's content, alone, takes what the three share.
+   */
+  const CAPS = { title: "8vh", description: "16vh", content: "40vh", root: "64vh" };
 
   /**
    * An element-tree modal (§6.8 rule 9): a ConfirmModal or ModalRoot first in its tree drawn by
@@ -786,8 +803,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     const { els, root } = draw(t, true);
     const bar = h(Bar, { key: "bar", ...p.bar });
     const layer = (p.layer() ?? null) as El;
-    const mount = h(Mount, { key: "mount", t, cap: CAPS.content }, ...els);
     const C = root?.name === "ConfirmModal" ? steam("ConfirmModal") : undefined;
+    const mount = h(Mount, { key: "mount", t, cap: C && typeof C !== "string" ? CAPS.content : CAPS.root }, ...els);
     const { key: _key, ref: _ref, className: _c, modalClassName: _m, ...own } = root?.props ?? {};
     if (!C || typeof C === "string") return h(steam("ModalRoot"), { ...(root?.name === "ModalRoot" ? own : {}), onCancel: dismiss, closeModal: dismiss }, bar, layer, mount);
     const hide = t.hidden();
