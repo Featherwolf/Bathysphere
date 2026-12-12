@@ -205,6 +205,11 @@ export class RendererBridge {
     return this.steamFocused;
   }
 
+  /** Is a renderer layer (a host dialog, a popup) open? */
+  get layered(): boolean {
+    return this.guard(() => this.renderer.test.layers().length > 1, false);
+  }
+
   /** Centre the focused stop (Steam's fnScrollIntoViewHandler). */
   centre(): boolean {
     const id = this.renderer.test.focusedId();

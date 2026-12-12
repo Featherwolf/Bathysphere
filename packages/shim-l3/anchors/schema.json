@@ -146,7 +146,7 @@
         },
         {
           "title": "cssClass",
-          "description": "One class name. classMap (webpack): the value of `key` in the class-map object that has all `keys` and none of `notKeys`. cssModule (Vite): the class Steam derives from the style file and class name; `value` must equal that hash. global: a readable class used in Steam's stylesheets.",
+          "description": "One class name. classMap (webpack): the value of `key` in the class-map object that has all `keys` and none of `notKeys`; without `key`, the whole map (the elements point's `classes.<map>`). cssModule (Vite): the class Steam derives from the style file and class name; `value` must equal that hash. global: a readable class used in Steam's stylesheets.",
           "type": "object", "additionalProperties": false,
           "properties": {
             "id": true, "description": true, "eras": true, "cardinality": true,
@@ -154,12 +154,12 @@
             "find": {
               "oneOf": [
                 {
-                  "type": "object", "additionalProperties": false, "required": ["via", "keys", "key"],
+                  "type": "object", "additionalProperties": false, "required": ["via", "keys"],
                   "properties": {
                     "via": {"const": "classMap"},
                     "keys": {"$ref": "#/$defs/markers"},
                     "notKeys": {"$ref": "#/$defs/markers"},
-                    "key": {"$ref": "#/$defs/marker", "description": "One of keys."}
+                    "key": {"$ref": "#/$defs/marker", "description": "One of keys; left out, the lookup yields the whole map."}
                   }
                 },
                 {

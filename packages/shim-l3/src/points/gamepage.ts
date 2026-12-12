@@ -20,6 +20,7 @@
 //   it (Play) is not covered; more than 3 failed reattaches in 30 s pauses the point. A failed
 //   test reports `l3.health {point: "gamePage", ok: false}` and the point unmounts itself.
 import { EarlyNav } from "../earlynav";
+import { focusFirstStop } from "../focusutil";
 import { ancestors, fiberOf, hostAncestor, ret, rootFiberOf, walk, type Fiber } from "../fiber";
 import type { Health } from "../health";
 import { appidFromElement, captureNavFromElement, contextsAt, isCaptureLive, navNodeCheck, type NavCapture } from "../navbridge";
@@ -462,7 +463,7 @@ export class GamePagePoint {
           ...byPlugin
             .get(p)!
             .sort((a, b) => (order.get(key(a.mount)) ?? 0) - (order.get(key(b.mount)) ?? 0))
-            .map((s) => R.h(kit.SlotFocus, { key: s.mount.id, bridge: s.surface.bridge, onNode: (el: Element | null) => (s.node = el) })),
+            .map((s) => R.h(kit.SurfaceView, { key: s.mount.id, surface: s.surface, onNode: (el: Element | null) => (s.node = el) })),
         ),
       ),
     );
@@ -490,9 +491,7 @@ export class GamePagePoint {
   /** Focus the slot's first stop (early-press replay). */
   focusFirst(): boolean {
     const first = [...this.sections.values()].find((s) => s.node?.isConnected);
-    const el = first?.node as HTMLElement | undefined;
-    if (!el || typeof el.focus !== "function") return false;
-    el.focus();
+    if (!first || !focusFirstStop(first.node)) return false;
     this.stats.replays++;
     return true;
   }

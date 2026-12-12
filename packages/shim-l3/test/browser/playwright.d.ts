@@ -24,13 +24,17 @@ declare module "playwright" {
     evaluate<T>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T>;
     addScriptTag(o: { content?: string; path?: string }): Promise<unknown>;
     setContent(html: string): Promise<void>;
+    click(selector: string): Promise<void>;
+    focus(selector: string): Promise<void>;
+    keyboard: { type(text: string): Promise<void> };
+    mouse: { click(x: number, y: number): Promise<void> };
     close(): Promise<void>;
   }
   export interface BrowserContext {
     newPage(): Promise<Page>;
     newCDPSession(page: Page): Promise<CDPSession>;
     close(): Promise<void>;
-    route(url: string, handler: (route: Route) => Promise<void> | void): Promise<void>;
+    route(url: string | ((u: URL) => boolean), handler: (route: Route) => Promise<void> | void): Promise<void>;
     grantPermissions(permissions: string[], o?: { origin?: string }): Promise<void>;
     addInitScript(script: string): Promise<void>;
   }

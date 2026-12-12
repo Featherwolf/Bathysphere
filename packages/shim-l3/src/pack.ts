@@ -35,7 +35,7 @@ export interface ExportFind {
   props?: string[];
 }
 export type CssFind =
-  | { via: "classMap"; keys: string[]; notKeys?: string[]; key: string }
+  | { via: "classMap"; keys: string[]; notKeys?: string[]; key?: string }
   | { via: "cssModule"; file: string; name: string; value: string }
   | { via: "global"; name: string };
 export interface RouteFind {
@@ -186,8 +186,7 @@ function validateFind(lk: Record<string, unknown>, where: string): void {
     if (via === "classMap") {
       const ks = strList(f["keys"], `${where}.find.keys`, undefined, 1);
       if ("notKeys" in f) strList(f["notKeys"], `${where}.find.notKeys`, undefined, 1);
-      str(f["key"], `${where}.find.key`);
-      if (!ks.includes(f["key"] as string)) throw new PackError(`${where}.find.key: must be one of find.keys`);
+      if ("key" in f && !ks.includes(str(f["key"], `${where}.find.key`))) throw new PackError(`${where}.find.key: must be one of find.keys`);
     } else if (via === "cssModule") {
       for (const key of ["file", "name", "value"]) if (!(key in f)) throw new PackError(`${where}.find: missing field ${key}`);
       const file = str(f["file"], `${where}.find.file`);

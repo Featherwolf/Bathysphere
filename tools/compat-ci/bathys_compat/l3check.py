@@ -847,7 +847,7 @@ class Resolver:
 
     def _class_map(self, lk: dict) -> dict:
         f_ = lk["find"]
-        keys, key = f_["keys"], f_["key"]
+        keys, key = f_["keys"], f_.get("key")     # without `key`, the whole map
         not_keys = set(f_.get("notKeys", []))
         maps = self._class_maps_with(keys)
         full, partial = [], []
@@ -856,7 +856,7 @@ class Resolver:
             have = [k for k in keys if k in ents]
             bad = sorted(not_keys & set(ents))
             reach = self._object_reach(f, u, o) if u else None
-            val = ents.get(key, (None, None))[0]
+            val = ents.get(key, (None, None))[0] if key else None
             problems = []
             if reach is None:
                 problems.append("class map not reachable at runtime (not a module export)")
@@ -869,8 +869,10 @@ class Resolver:
             row = {"identity": ident, "evidence": ev, "score": len(have) / len(keys),
                    "matched": [f"key {k}" for k in have], "lacking": [f"key {k}" for k in keys if k not in ents],
                    "excluded_by": [f"key {k}" for k in bad], "problems": problems,
-                   "map": {"file": f.path, "line": f.line_col(o)[0], "keys": len(ents)}}
-            if key not in ents:
+                   "map": {"file": f.path, "line": f.line_col(o)[0], "keys": len(ents)},
+                   # without `key` the runtime gets the whole map: maps with the same entries are one
+                   "_value": val if key else json.dumps({k: v for k, (v, _) in sorted(ents.items())})}
+            if key and key not in ents:
                 close = difflib.get_close_matches(key, [k for k in ents if k not in keys], n=3, cutoff=0.6)
                 if close:
                     row["suggest"] = {"renamedKey": close, "why": f"{key} is gone from a map that has "
@@ -878,18 +880,19 @@ class Resolver:
             if len(have) == len(keys) and not bad and not problems:
                 full.append(row)
             elif have:
+                row.pop("_value")
                 partial.append(row)
         # several maps may carry the same key with the same value (a CSS module bundled
         # twice): what the runtime gets is the value, so count distinct values
         by_val: dict[str, dict] = {}
         for r in full:
-            v = r["identity"]["class"]
+            v = r.pop("_value")
             if v in by_val:
                 by_val[v].setdefault("duplicates", []).append(r["evidence"][0])
             else:
                 by_val[v] = r
         res = self._finish(lk, list(by_val.values()), partial)
-        if res["status"] == "missing":
+        if res["status"] == "missing" and key:
             res["candidates"] = res["candidates"] + self._class_successors(key)     # ranked in run()
         return res
 

@@ -11,7 +11,14 @@
 // - Boundary: the per-sub-slot error boundary (§7.3): a trip pauses only that plugin's sub-slot.
 // - TextEntry: Steam's TextField in a Steam modal (ModalRoot through showModal), so the on-screen
 //   keyboard works for plugin text fields (§7.3).
+// - SurfaceView: a surface's view, SlotFocus for a §6 tree or, for an element tree (§6.8), the
+//   element kit's mount in a Steam Focusable container (its Focusables join Steam's focus tree under
+//   it; B that the tree leaves unused goes to `onBack`), with SlotFocus over it while a host dialog
+//   of the instance is open.
 import { GAMEPAD } from "../constants";
+import { focusFirstStop } from "../focusutil";
+import type { SurfaceInstance } from "../surfaces";
+import type { ElementKit } from "./elements";
 import type { SteamReact, El } from "../react";
 import { get, isBag } from "../util";
 import type { TextFieldInfo } from "./preprocess";
@@ -54,11 +61,12 @@ export function trackFocus(doc: Document): { prev: Element | null } {
 
 export interface SlotKit {
   SlotFocus: unknown;
+  SurfaceView: unknown;
   Boundary: unknown;
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
 }
 
-export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
+export function slotKit(R: SteamReact, C: SteamComponents, elements: () => ElementKit | null = () => null): SlotKit {
   const useState = R.hook<(i: unknown) => [unknown, (v: unknown) => void]>("useState");
   const useLayoutEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect");
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
@@ -133,6 +141,37 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
     );
   }
 
+  function SurfaceView(props: { surface: SurfaceInstance; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string }): El {
+    const { surface, onBack } = props;
+    const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
+    useLayoutEffect(() => surface.subscribe(() => force((n) => n + 1)), [surface]);
+    // the placeholder has Steam's focus when the element tree replaces it: focus moves into the tree
+    const handOver = useRef(null) as { current: boolean | null };
+    const kit = elements();
+    if (!surface.target || !kit) {
+      handOver.current = null;
+      return R.h(SlotFocus, { ...props, bridge: surface.bridge });
+    }
+    handOver.current ??= surface.bridge.focused;
+    const node = (el: Element | null): void => {
+      props.onNode?.(el);
+      // in the next frame, once Steam's Focusables in it have registered
+      if (el && handOver.current) el.ownerDocument.defaultView?.requestAnimationFrame(() => focusFirstStop(el));
+      if (el) handOver.current = false;
+    };
+    return R.h(
+      R.Fragment,
+      null,
+      R.h(
+        C.Focusable,
+        { className: props.className ?? "bathysphere-l3-slot", "flow-children": "column", ref: node, ...(onBack ? { onCancelButton: () => (onBack(), true) } : {}) },
+        R.h(kit.View, { t: surface.target }),
+      ),
+      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it
+      surface.bridge.layered ? R.h(SlotFocus, { bridge: surface.bridge, onNode: (el: Element | null) => void focusFirstStop(el) }) : null,
+    );
+  }
+
   // The error boundary: a class component of Steam's React.
   const Base = R.Component as unknown as new (props: Record<string, unknown>) => { props: Record<string, unknown>; state: Record<string, unknown> };
   class Boundary extends Base {
@@ -198,5 +237,5 @@ export function slotKit(R: SteamReact, C: SteamComponents): SlotKit {
     }
   }
 
-  return { SlotFocus, Boundary, openTextEntry };
+  return { SlotFocus, SurfaceView, Boundary, openTextEntry };
 }

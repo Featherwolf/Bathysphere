@@ -24,6 +24,7 @@
 // selected or B goes back to the list. The wrapper only records what it saw during Steam's render;
 // opening and closing happen in a later task, never during the render.
 import { ancestors, TAG, walk, type Fiber } from "../fiber";
+import { focusFirstStop } from "../focusutil";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import type { SteamReact, El } from "../react";
@@ -385,7 +386,7 @@ export class QamPoint {
     if (t) {
       const s = t.surface;
       const focus = (el: Element | null): void => {
-        if (el && this.focusPanel) (el as HTMLElement).focus();
+        if (el && this.focusPanel) focusFirstStop(el);
         if (el) this.focusPanel = false;
       };
       return R.h(
@@ -396,7 +397,7 @@ export class QamPoint {
           ? R.h(
               kit.Boundary,
               { key: t.key, onError: (e: unknown) => this.d.clock.setTimeout(() => s.pause(`error boundary: ${String((e as Error)?.message ?? e)}`), 0) },
-              R.h(kit.SlotFocus, { bridge: s.bridge, className: "bathysphere-l3-qam-slot", onBack: () => this.choose(null), onNode: focus }),
+              R.h(kit.SurfaceView, { surface: s, className: "bathysphere-l3-qam-slot", onBack: () => this.choose(null), onNode: focus }),
             )
           : null,
       );
