@@ -122,8 +122,9 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
         const keys = lk.find.keys.map((k, i) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: "_hash${mid}_${i}"`);
         modules[mid] = factory(`function (m, e, n) { m.exports = { ${keys.join(", ")} }; }`);
       }
+      // without `key`, the whole map (the elements point's `classes.<map>`)
       const keyIndex = (modules[map]!.toString().match(new RegExp(`\\b${lk.find.key}: "_hash${map}_(\\d+)"`)) ?? [])[1];
-      expected.set(lk.id, `_hash${map}_${keyIndex}`);
+      expected.set(lk.id, lk.find.key === undefined ? map : `_hash${map}_${keyIndex}`);
     }
   }
   const cache: Record<string, { exports: unknown }> = {};

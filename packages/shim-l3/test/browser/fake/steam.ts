@@ -118,7 +118,7 @@ const modules: Record<string, Factory> = {
     function ModalRoot(props: { closeModal?: () => void; onCancel?: () => unknown; onOK?: () => unknown; children?: React.ReactNode }): React.ReactElement {
       if (!props.closeModal && !props.onCancel) throw new Error(`Either closeModal or onCancel should be passed to GenericDialog. Classes: x`);
       const esc = (): void => void ((props.onCancel && props.onCancel()) || (props.closeModal && props.closeModal()));
-      return R.createElement(Pos, { onEscKeypress: esc }, R.createElement(F, { className: "ModalRoot", "flow-children": "column", "data-label": "modal" }, props.children));
+      return R.createElement(Pos, { onEscKeypress: esc }, R.createElement("div", { className: "ModalRoot", "data-props": Object.keys(props).sort().join(" ") }, R.createElement(F, { "flow-children": "column", "data-label": "modal" }, props.children)));
     }
     d(exports, { Dt: () => ModalRoot });
   },
@@ -228,17 +228,18 @@ const modules: Record<string, Factory> = {
       override render(): React.ReactNode {
         const opts = (this.props["rgOptions"] as { data: unknown; label: React.ReactNode }[]) ?? [];
         const sel = opts.find((o) => o.data === this.props["selectedOption"]);
+        const menu = R.createElement(
+          F,
+          { className: "fake-dropdown-menu", "flow-children": "column" },
+          opts.map((o, i) => R.createElement(F, { key: i, focusable: true, onActivate: () => (this.setState({ open: false }), (this.props["onChange"] as (o: unknown) => void)?.(o)), "data-label": `option:${i}` }, o.label)),
+        );
+        // with `__menuInFrame`, Steam draws the menu in a window of its own (here the frame's document)
+        const other = W["__menuInFrame"] ? qamFrameDoc(true) : null;
         return R.createElement(
           "div",
           { className: "fake-dropdown" },
           R.createElement(F, { focusable: true, onActivate: () => this.ShowMenu(), "data-label": "dropdown" }, sel ? sel.label : (this.props["strDefaultLabel"] as string) ?? ""),
-          this.state.open
-            ? R.createElement(
-                F,
-                { className: "fake-dropdown-menu", "flow-children": "column" },
-                opts.map((o, i) => R.createElement(F, { key: i, focusable: true, onActivate: () => (this.setState({ open: false }), (this.props["onChange"] as (o: unknown) => void)?.(o)), "data-label": `option:${i}` }, o.label)),
-              )
-            : null,
+          this.state.open ? (other ? (n("17001") as unknown as typeof ReactDOM).createPortal(menu, other.body) : menu) : null,
         );
       }
     }
@@ -268,7 +269,7 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         Root,
         { closeModal: props["closeModal"], onCancel: props["onCancel"] },
-        R.createElement("div", { className: "DialogHeader" }, strTitle as React.ReactNode),
+        R.createElement("div", { className: "DialogHeader", "data-props": Object.keys(props).sort().join(" ") }, strTitle as React.ReactNode),
         R.createElement(
           F,
           { "flow-children": "column", onCancelButton: then(onGamepadCancel ?? props["onCancel"]), "data-label": "confirm" },

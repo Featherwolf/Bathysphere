@@ -63,6 +63,12 @@ const HEADINGS: Record<string, number> = { DialogSubHeader: 3, DialogControlsSec
 const EVENT_FIELDS = ["key", "code", "repeat", "shiftKey", "ctrlKey", "altKey", "button", "clientX", "clientY", "deltaX", "deltaY", "newState"];
 const TARGET_FIELDS = ["scrollLeft", "scrollTop", "currentTime", "duration", "paused"];
 
+/**
+ * Never made, whatever a tree holds (hostd drops them first, rule 4): elements that load or run
+ * code, and props that are an HTML sink, an `on*` string or a URL that could run code.
+ */
+const BLOCKED = new Set(["script", "iframe", "frame", "frameset", "object", "embed", "link", "meta", "base", "template", "noscript", "portal", "math", "html", "head", "body", "title", "foreignObject", "image"]);
+const UNSAFE = /^(on|dangerously|formaction$|action$|srcset$|srcdoc$|xlink)/i;
 const isHandler = (k: string, v: unknown): v is string => /^on[A-Z]/.test(k) && !/Description$/.test(k) && typeof v === "string" && /^h:\d+$/.test(v);
 const prim = (v: unknown): boolean => ["string", "number", "boolean"].includes(typeof v);
 
@@ -422,10 +428,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       if (n.text !== undefined) return n.text;
       const tag = n.tag ?? "div";
       if (/^[A-Z]/.test(tag) && !cx.svg) return component(n, tag, cx);
+      if (BLOCKED.has(tag)) return null;
       const svg = cx.svg || tag === "svg";
       const p = n.props ?? {};
       const props: Record<string, unknown> = { key: n.key };
       for (const [k, v] of Object.entries(p)) {
+        if ((UNSAFE.test(k) && !isHandler(k, v)) || (k === "href" && !(svg && typeof v === "string" && v.startsWith("#")) && tag !== "a")) continue;
         if (k === "style") props["style"] = css(v);
         else if (k === "class") props["className"] = E.classes(v);
         else if (isHandler(k, v)) props[k] = elementHandler(n.key, k, v);
@@ -474,7 +482,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     function componentProps(n: Node, name: string): Record<string, unknown> {
       const props: Record<string, unknown> = { key: n.key };
       for (const [k, v] of Object.entries(n.props ?? {})) {
-        if (HOSTS.has(k)) continue;
+        if (HOSTS.has(k) || (/^dangerously/i.test(k))) continue;
         if (k === "style") props[k] = css(v);
         else if (CLASS_PROPS.has(k)) props[k] = E.classes(v);
         else if (isHandler(k, v)) props[k] = (a: unknown) => void fire(v, componentValue(name, k, a));
