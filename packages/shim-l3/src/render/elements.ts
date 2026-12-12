@@ -216,6 +216,9 @@ const WATCH_FRAMES = 30;
 const SLOW_MS = 100;
 const SLOW_RUN = 3;
 const STALL_MS = 1000;
+/** Whose frames: the mounts hidden for 6 frames (still slow: Steam's own), then shown for 12 (slow again: the plugin's). */
+const HIDDEN_FRAMES = 6;
+const SHOWN_FRAMES = 12;
 
 /** One element-tree instance or modal: its tree, its mounts and refs, and what it says to hostd. */
 export class Target {
@@ -330,8 +333,10 @@ export class Target {
 
   /**
    * The frame backstop (rule 15), after a mount is shown, updated or re-measured: three frames in a row over 100 ms,
-   * or one over 1 s, within the next 30 turn the plugin's element look off. A hidden window's frames do not count
-   * (it draws none, so the gap after it is no frame).
+   * or one over 1 s, within the next 30. Whose they are is then tried: the mounts are hidden (`content-visibility`)
+   * for 6 frames, and a slow one among them is Steam's own (the watch goes on); else they are shown again, and a slow
+   * run in the next 12 frames turns the plugin's element look off. A one-off cost (images decoded on the first draw)
+   * does not come back. A hidden window's frames do not count (it draws none, so the gap after it is no frame).
    */
   frames(): void {
     const win = this.doc.defaultView;
@@ -341,18 +346,36 @@ export class Target {
     if (was) return;
     let last = win.performance.now();
     let run = 0;
+    let worst = 0;
+    // frames left to watch hidden, then shown; 0: not trying
+    let hidden = 0;
+    let shown = 0;
+    const hide = (on: boolean): void => this.mounts.forEach((m) => m.style.setProperty("content-visibility", on ? "hidden" : ""));
     const step = (now: number): void => {
       const d = now - last;
       last = now;
-      if (this.closed || this.doc.hidden) return void (this.watching = 0);
+      if (this.closed || this.doc.hidden) return void ((this.watching = 0), hide(false));
       run = d > SLOW_MS ? run + 1 : 0;
-      if (d > STALL_MS || run >= SLOW_RUN) {
-        this.watching = 0;
-        this.slow = Math.round(d);
-        this.send("ui.paint", { drops: [], slowMs: this.slow });
-        return this.notify();
+      const slow = d > STALL_MS || run >= SLOW_RUN;
+      if (hidden) {
+        if (d > SLOW_MS) (hide(false), (hidden = 0), (run = 0));
+        else if (--hidden === 0) (hide(false), (shown = SHOWN_FRAMES), (run = 0));
+      } else if (shown) {
+        if (slow) {
+          this.watching = 0;
+          this.slow = Math.max(worst, Math.round(d));
+          this.send("ui.paint", { drops: [], slowMs: this.slow });
+          return this.notify();
+        }
+        shown--;
+      } else if (slow) {
+        worst = Math.round(d);
+        hidden = HIDDEN_FRAMES;
+        run = 0;
+        hide(true);
       }
-      if (--this.watching > 0) win.requestAnimationFrame(step);
+      if (hidden || shown || --this.watching > 0) win.requestAnimationFrame(step);
+      else this.watching = 0;
     };
     win.requestAnimationFrame(step);
   }

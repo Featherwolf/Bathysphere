@@ -211,25 +211,32 @@ test("a mount's paint budget turns off what goes over before it is shown, and ho
   assert.deepEqual(pageErrors, []);
 });
 
-test("the frame backstop: one slow frame after a draw (a Steam hitch) is nothing; three in a row turn the look off, and the mount draws nothing", async () => {
+test("the frame backstop: a hitch, or Steam's own slow frames (slow with the mount hidden too), are nothing; the plugin's turn the look off, and the mount draws nothing", async () => {
   await start();
   await section();
-  const slow = (frames: number): Promise<unknown> =>
-    host.value(`(() => { let n = ${frames}; const spin = () => { const t = performance.now(); while (performance.now() - t < 150); if (--n > 0) requestAnimationFrame(spin); }; requestAnimationFrame(spin); return true; })()`);
+  // 150 ms frames: every one, or only while the mount is shown (what the plugin draws costs them)
+  const slow = (frames: number, onlyShown = false): Promise<unknown> =>
+    host.value(`(() => { let n = ${frames}; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
+      const spin = () => { if (!${onlyShown} || getComputedStyle(m).contentVisibility !== "hidden") { const t = performance.now(); while (performance.now() - t < 150); } if (--n > 0) requestAnimationFrame(spin); };
+      requestAnimationFrame(spin); return true; })()`);
   const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
   await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "one hitch" }] }), rev: 2 });
   await slow(1);
   await sleep(800);
   assert.deepEqual(paints(), [], "one 150 ms frame does not trip it");
-  assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes("one hitch")`));
-  await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "three" }] }), rev: 3 });
-  await slow(3);
+  await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "steam" }] }), rev: 3 });
+  await slow(20);
+  await sleep(1500);
+  assert.deepEqual(paints(), [], "frames as slow with the mount hidden are Steam's own");
+  assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes("steam") && getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility !== "hidden"`));
+  await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "three" }] }), rev: 4 });
+  await slow(30, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
   assert.ok((p["slowMs"] as number) >= 100 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual({ ...p, slowMs: 0 }, { ...at, drops: [], slowMs: 0 });
   await host.until(() => host.value<boolean>(`!document.querySelector('${SCOPE}')?.textContent.includes("three")`), "the mount draws nothing");
   // it trips once: later draws are not watched again
-  await host.push("surface.tree", { ...at, tree: tree(), rev: 4 });
+  await host.push("surface.tree", { ...at, tree: tree(), rev: 5 });
   await slow(3);
   await sleep(500);
   assert.equal(paints().length, 1);
