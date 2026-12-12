@@ -11,7 +11,9 @@ the L2 shim (`packages/shim`), and only while `layers.l3` is on and L3 is health
 - **library context-menu entries** (`menu.run`);
 - **route pages**: a plugin's `contributes.routes` entry as a full page in Steam's main window,
   at `/bathysphere/<plugin id>/<route id>`, under a bar the host draws;
-- **theme tokens** for the renderer, from Steam's own styles (semantic tokens only).
+- **theme tokens** for the renderer, from Steam's own styles (semantic tokens only);
+- **element trees** (SPEC §6.8, §6.9) in those slots, the tab and pages: a Decky fork's own elements, Steam's
+  components, its CSS and modals, while the `elements` point is healthy (test packs only until step 4b).
 
 Plugin trees are drawn inside Steam by `@bathysphere/renderer` (bundled) with Steam's own
 `Focusable`, `DialogButton`, `TextField` and modal manager around it, so Steam's gamepad
@@ -186,6 +188,31 @@ The library app context menu class (`contextMenu.libraryApp`, live) gets one cha
 on `prototype.render` that appends `contextMenu.menuItem` entries; selecting one sends `menu.run`
 with the app's appid. Restored on teardown.
 
+### Element trees (`elements`)
+
+`src/elements.ts` holds the point (lookups, class tokens, plugin CSS, self-test, health) and
+`src/render/elements.ts` draws the trees through React (`elementKit`). Its lookups are
+`component.<name>` for Steam's components and `classes.<map>` (a `classMap` lookup without `key`,
+the whole map) for the class tokens; one that does not resolve draws as a `div`, or leaves its
+tokens as written, and health names it with `ok: true`. The shipped packs do not hold the point
+until rule 15's paint budget and the frame backstop exist (step 4b), so a release reports nothing
+for it and hostd sends §6 trees; `test/elements-point.json` holds it for the tests, verified on
+Steam's real UI code with the shipped packs. Every mount is a host element with
+`contain: layout paint` and `isolation: isolate` (inline, `!important`) around a `data-bs-plugin`
+element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
+`styles` push as one host `style` per document and plugin and a tree's `style` elements where they
+are, class tokens mapped, written again on media only when it names a reference that arrived (at
+most once every 100 ms). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
+handler's; Steam's listeners still get it); refs report boxes with `ui.layout` (a component's first
+host node, at most 10 reports a second); modals open through Steam's modal manager with the host
+bar first and each part the plugin draws capped in a box of its own (Steam's dialog never scrolls
+the bar away), never with the plugin's class names on Steam's containers, and B, a tap outside,
+Cancel and an error in them close them through hostd; a host dialog over one is drawn in it, on
+top, keeping Steam's focus, while the plugin's events wait (a Quick Access dialog brings the
+renderer's styles into the main window's modal); a slot has an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
+skip a mount's elements. Self-test at start in a hidden test mount (scoped rule, fixed child kept
+inside, Popover API, `inert`).
+
 ### Theme tokens
 
 `--bs-*` semantic tokens only (`src/theme.ts`): text colour and font from the page,
@@ -204,7 +231,7 @@ whether blob URLs can be made.
 
 Points: `resolver` (boot, bundler/CLSTAMP match, pack choice, module system, `core.react`, the
 GamepadButton/vgp contract, degraded notes), `gamePage`, `quickAccessTab`, `contextMenu`, `media`,
-`route`.
+`route`, `elements` (only with a pack that holds it).
 A report is sent when it changes; a failure is final for the injection.
 
 ## Deviations from SPEC v1.1 and needed changes elsewhere
@@ -256,6 +283,23 @@ A report is sent when it changes; a failure is final for the injection.
   scroll container) with a tall tree, scrolled or not, and its own hit test passes at every scroll
   position; a held D-pad at 50 ms through the slot both ways with tree pushes landing mid-sequence
   (no trap, focus kept by key) and no ghost ring after leaving from any kind of stop.
+  `test/browser/elements.test.ts`: element trees (the shipped packs leave the point out; health
+  naming unresolved lookups; mounts, CSS scoping and tokens, fixed elements, slots, rich text,
+  unsafe tags, props and URLs; presses with `rev`, typing, refs, `ui.layout` and its 2,000-box
+  limit, the `ref` push; modals with B, a tap outside and Cancel; a host dialog over a tree; a
+  failed self-test; a slot in another window). `BATHYS_EGV_TREES` set to a folder of EnhancedGV's
+  checked trees (hostd's measurement) also draws its game-page section, panel and a modal.
+  `test/browser/elements-guards.test.ts`: an error in a modal or a slot, the modal bar first, host
+  scans skipping mounts, refs while a host dialog is open or after a stale key, `ui.layout` and
+  media refreshes bounded, a component's box, one `ui.event` per DOM event, the host-written
+  Button, an uncontrolled TextField, boxes not sent again, a view switching targets, modals' tree
+  updates, ref pushes and media, and the ref operations; and round 2's: a host dialog in a modal on
+  top (opened over it, or before it), the bar in view however tall the modal, a `ModalRoot`'s props,
+  a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
+  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most;
+  and round 3's: a box reported again once a component is marked again, no `doc` on a `textarea`, a
+  commit ending only its own tree's user move, a Quick Access dialog styled in a main-window modal,
+  and a `ModalRoot`'s content cap.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).

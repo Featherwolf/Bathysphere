@@ -27,6 +27,7 @@
 //   `l3.health {point: "route", ok: false}`, goes back from an open page and stops the point:
 //   hostd opens routes in Home from then on.
 import { hostNode, providersAbove, walk, type Fiber } from "../fiber";
+import { focusFirstStop } from "../focusutil";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import { captureNavFromElement, contextsAt, isCaptureLive, navNodeCheck, type NavCapture } from "../navbridge";
@@ -270,7 +271,7 @@ export class RoutePoint {
     if (this.stopped || !this.host?.isConnected || this.checked) return;
     if (this.node?.isConnected && !this.focused) {
       this.focused = true;
-      this.node.focus();
+      focusFirstStop(this.node);
     }
     const nav = navNodeCheck(this.cap, this.host, true);
     if (nav) return this.late(this.d.clock.now(), nav);
@@ -300,7 +301,7 @@ export class RoutePoint {
       R.h(
         kit.Boundary,
         { onError: (e: unknown) => this.d.clock.setTimeout(() => pg.surface.pause(`error boundary: ${String((e as Error)?.message ?? e)}`), 0) },
-        R.h(kit.SlotFocus, { bridge: pg.surface.bridge, className: "bathysphere-l3-slot", onNode: (el: Element | null) => (this.node = el as HTMLElement | null) }),
+        R.h(kit.SurfaceView, { surface: pg.surface, className: "bathysphere-l3-slot", onNode: (el: Element | null) => (this.node = el as HTMLElement | null) }),
       ),
     );
     this.stats.renders++;

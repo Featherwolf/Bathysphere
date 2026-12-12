@@ -62,6 +62,22 @@ fn texts(n: usize) -> Value {
 }
 
 #[test]
+fn void_elements_have_no_children_and_a_textarea_only_texts() {
+    let kids = json!([{"key": "e", "tag": "b"}, {"key": "t1", "text": "x"}, {"key": "t2", "text": "y"}]);
+    for tag in ["br", "img", "input", "hr", "wbr", "col", "area", "source", "track"] {
+        let t = check(json!([{"key": "v", "tag": tag, "children": kids}])).unwrap();
+        assert_eq!(t.tree["children"][0].get("children"), None, "{tag}");
+        assert_eq!(t.dropped.0.iter().map(|d| d.0).collect::<Vec<_>>(), ["element"], "{tag}");
+    }
+    // a textarea's texts all stay (a long default text the stand-ins split; shim-l3 joins them)
+    let t = out(json!([{"key": "a", "tag": "textarea", "children": kids}]));
+    assert_eq!(t[0]["children"], json!([{"key": "t1", "text": "x"}, {"key": "t2", "text": "y"}]));
+    let t =
+        out(json!([{"key": "a", "tag": "textarea", "children": [{"key": "t", "text": "x"}]}, {"key": "p", "tag": "p", "children": kids}]));
+    assert_eq!((t[0]["children"].as_array().unwrap().len(), t[1]["children"].as_array().unwrap().len()), (1, 3));
+}
+
+#[test]
 fn the_prefix_is_bs_and_16_hex_digits() {
     let p = p();
     assert!(p.starts_with("bs") && p.ends_with('-') && p.len() == 19 && crate::rules::is_lower_hex(&p[2..18], 16), "{p}");
@@ -349,6 +365,8 @@ fn html_attributes_follow_the_allowlist() {
         ("a", "ping"),
         ("a", "target"),
         ("div", "data-bs-plugin"),
+        ("div", "data-bathysphere-l3-mount"),
+        ("div", "data-bathysphere-l3-gamepage"),
         ("div", "data-BS-plugin"),
         ("div", "data-Bs-x"),
         ("div", "data-"),
@@ -567,6 +585,13 @@ fn html_is_the_hosts_rich_text() {
     ]));
     assert_eq!(t[0], json!({"key": "a", "tag": "div", "doc": {"v": 1, "blocks": [{"t": "p", "inl": [{"t": "text", "s": "<p>x</p>"}]}]}}));
     assert!(t[1].get("doc").is_none() && t[2].get("doc").is_none() && t[3].get("doc").is_none());
+    // only on an element that holds flow content: blocks in a textarea, a select or a p would break it
+    for (tag, kept) in
+        [("li", true), ("section", true), ("td", true), ("textarea", false), ("select", false), ("p", false), ("span", false)]
+    {
+        let t = out(json!([{"key": "a", "tag": tag, "html": "<p>x</p>"}]));
+        assert_eq!(t[0].get("doc").is_some(), kept, "{tag}");
+    }
     assert_eq!(fails(json!([{"key": "a", "tag": "div", "html": "too big"}])), ("/children/0/html".into(), "invalid-prop"));
 }
 
@@ -602,6 +627,37 @@ fn components_keep_their_reviewed_props() {
 }
 
 #[test]
+fn numbers_steam_would_loop_over_are_dropped() {
+    // the corpus's values (notches up to 10 and labels up to 150, indents up to 2, ranges from -20 to 102,400,
+    // steps from 0.01, and 0 for a continuous one; a marquee's speed 10, delay 1 and fade 10) pass
+    let ok = json!({"notchCount": 10, "min": -20, "max": 102400, "step": 1.5, "indentLevel": 2, "value": 50, "resetValue": 100,
+        "notchLabels": [{"label": "100px", "notchIndex": 150, "value": 100}]});
+    assert_eq!(props("SliderField", ok.clone()), ok);
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 1, "step": 0})), json!({"min": 0, "max": 1, "step": 0}));
+    let marquee = json!({"speed": 10, "delay": 1, "fadeLength": 10});
+    assert_eq!(props("Marquee", marquee.clone()), marquee);
+    // past their bounds
+    let bad = json!({"notchCount": 1e12, "min": -1e300, "max": 1e300, "indentLevel": 50, "value": 1e300, "resetValue": -1e300,
+        "minimumDpadGranularity": -1, "notchLabels": [{"label": "x", "notchIndex": 1e9, "value": 1e300}]});
+    assert_eq!(props("SliderField", bad), json!({"notchLabels": [{"label": "x"}]}));
+    assert_eq!(props("Marquee", json!({"speed": 1e300, "delay": -1e300, "fadeLength": 1e300})), json!({}));
+    assert_eq!(props("ToggleField", json!({"indentLevel": -1})), json!({}));
+    // a range of more than 100,000 steps or D-pad moves, as Steam reads it: the step or granularity goes, then a
+    // range still past it at Steam's step of 1 (a missing min or max is no range)
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 10, "step": 1e-300})), json!({"min": 0, "max": 10}));
+    let g = json!({"min": 0, "max": 10, "minimumDpadGranularity": 1e-9});
+    assert_eq!(props("SliderField", g), json!({"min": 0, "max": 10}));
+    assert_eq!(props("SliderField", json!({"min": -1000000, "max": 1000000})), json!({}));
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 1000000, "step": 1})), json!({}));
+    assert_eq!(props("SliderField", json!({"min": 0, "max": 1000000, "step": 10})), json!({"min": 0, "max": 1000000, "step": 10}));
+    assert_eq!(props("SliderField", json!({"step": 0.0001})), json!({"step": 0.0001}));
+    assert_eq!(props("SliderField", json!({"min": 1000000, "max": -1000000})), json!({"min": 1000000, "max": -1000000}));
+    // a ConfirmModal's button texts are strings (the corpus passes nothing else)
+    let m = props("ConfirmModal", json!({"strOKButtonText": "Sign in", "strCancelButtonText": 3}));
+    assert_eq!(m, json!({"strOKButtonText": "Sign in"}));
+}
+
+#[test]
 fn slots_name_node_props_of_their_component() {
     let t = out(json!([{"key": "a", "tag": "SidebarNavigation", "props": {"pages": [{"identifier": "x"}]}, "children": [
         {"key": "s1", "slot": "pages/0/content", "children": [{"key": "d", "tag": "div"}]},
@@ -623,7 +679,11 @@ fn element_components_json_is_well_formed() {
     fn kind_ok(k: &Value) -> bool {
         match k {
             Value::String(s) => {
-                s.starts_with('=') || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+                s.starts_with('=')
+                    || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+                    || s.strip_prefix("number:")
+                        .and_then(|r| r.split_once(".."))
+                        .is_some_and(|(lo, hi)| lo.parse::<f64>().is_ok_and(|lo| hi.parse::<f64>().is_ok_and(|hi| lo <= hi)))
             }
             Value::Array(a) => !a.is_empty() && a.iter().all(kind_ok),
             Value::Object(o) => o.values().all(kind_ok),
@@ -674,6 +734,7 @@ fn the_spec_lists_these_names_and_limits() {
     let mut components: Vec<String> = ticks(&s, "where Steam has one: ", " Each is found by")
         .into_iter()
         .chain(ticks(&s, "Decky's own components (", " and the stand-ins' others"))
+        .chain(ticks(&s, "and so are ", ". Props: per component"))
         .map(|c| c.strip_prefix('…').map_or(c.to_owned(), |v| format!("DialogButton{v}")))
         .collect();
     components.sort();
@@ -682,7 +743,7 @@ fn the_spec_lists_these_names_and_limits() {
     assert_eq!(ticks(&s, "Any property but ", ", no `appearance"), crate::ui::css::DROPPED_PROPERTIES);
     let attrs: Vec<&str> = ticks(&s, "- Attributes: ", "; `for` on")
         .into_iter()
-        .filter(|a| !["style", "id", "aria-*", "data-*", "data-bs-*"].contains(a))
+        .filter(|a| !["style", "id", "aria-*", "data-*", "data-bs-*", "data-bathysphere-*"].contains(a))
         .collect();
     assert_eq!(attrs, HTML_ATTRIBUTES);
     assert_eq!(ticks(&s, "on form controls (", ")"), FORM_CONTROLS);

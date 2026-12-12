@@ -8,6 +8,7 @@
 // drawn by the in-Steam renderer. Everything is torn down when the port closes (the shim stopped): roots
 // unmounted, wrappers restored, observers and timers stopped.
 import { inputContractProblem } from "./constants";
+import { Elements, reportElements } from "./elements";
 import { Health } from "./health";
 import { Host, isPort } from "./host";
 import { blobApi, Media } from "./media";
@@ -21,6 +22,7 @@ import { ViteRegistry, type ViteEnv } from "./registry/vite";
 import { Slicer, type ModuleSystem } from "./registry/types";
 import { WebpackRegistry, webpackChunks } from "./registry/webpack";
 import { resolve, selectorClasses, type Resolution } from "./resolver";
+import { elementKit, untrackMoves, type ElementKit } from "./render/elements";
 import { slotKit, type SteamComponents } from "./render/slot";
 import { mainDocument, mainWindows } from "./steamwin";
 import { parseMounts, Surfaces } from "./surfaces";
@@ -83,6 +85,8 @@ export class L3 {
   qam: QamPoint | null = null;
   menu: ContextMenuPoint | null = null;
   route: RoutePoint | null = null;
+  /** The element look (§6.8, §6.9), while the `elements` point is up. */
+  elements: { kit: ElementKit; E: Elements } | null = null;
   private stopped = false;
   private mountsSeen: unknown = null;
   /**
@@ -99,8 +103,8 @@ export class L3 {
     this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
     const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
-    this.media = new Media(host, blobApi(win), (plugin) => {
-      this.surfaces.refreshPlugin(plugin);
+    this.media = new Media(host, blobApi(win), (plugin, ref) => {
+      this.surfaces.refreshPlugin(plugin, ref);
       this.qam?.refresh(plugin);
       this.route?.refresh(plugin);
     });
@@ -110,6 +114,9 @@ export class L3 {
       log: this.log,
       tokens: () => this.tokens(),
       textEntry: (field, done) => this.textEntry(field, done),
+      elements: () => this.elements,
+      mainWindow: () => mainWindows(this.env.root)[0] ?? null,
+      dialogLayer: (s, id) => this.kit?.dialogIn(s, id) ?? null,
     });
     host.on("l3.mounts", (p) => this.onMounts(p));
     host.on("route.open", (p) => this.route?.open(p));
@@ -179,9 +186,10 @@ export class L3 {
     };
     const kitFor = (): ReturnType<typeof slotKit> | null => {
       if (!comps.Focusable || !R.Component) return null;
-      this.kit ??= slotKit(R, comps);
+      this.kit ??= slotKit(R, comps, () => this.elements?.kit ?? null);
       return this.kit;
     };
+    this.elements = this.startElements(res, R);
     const common = { root, clock, res, R, health: this.health, log: this.log };
     const kit = kitFor();
     // the points
@@ -198,6 +206,21 @@ export class L3 {
     this.menu = new ContextMenuPoint({ ...common, host: this.host });
     this.menu.start();
     if (this.mountsSeen) this.onMounts(this.mountsSeen);
+  }
+
+  /**
+   * The `elements` point (§7.3): a pack without it pauses it (hostd sends §6 trees; nothing is
+   * reported, as there is nothing of this build to pause), else its self-test reports it.
+   */
+  private startElements(res: Resolution, R: SteamReact): { kit: ElementKit; E: Elements } | null {
+    if (!res.pack.points["elements"]) return null;
+    if (!res.value("renderer.focusable")) {
+      this.health.set("elements", false, "renderer.focusable is not usable");
+      return null;
+    }
+    const E = new Elements(res, res.value("renderer.showModal"), (plugin, ref) => this.media.resolve(plugin, ref));
+    const doc = mainDocument(this.env.root) ?? (get(this.env.root, "document") as Document);
+    return reportElements(this.health, doc, E) ? { kit: elementKit(R, E), E } : null;
   }
 
   private modules(era: Era): ModuleSystem | null {
@@ -259,6 +282,8 @@ export class L3 {
     this.menu?.stop();
     this.route?.stop();
     this.surfaces.closeAll();
+    this.elements?.E.styles.clear();
+    untrackMoves();
     this.media.destroy();
   }
 

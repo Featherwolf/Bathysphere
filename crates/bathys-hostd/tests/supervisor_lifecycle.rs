@@ -566,6 +566,25 @@ async fn modals_dialog_targets_and_paused_timeouts() {
     h.shutdown().await;
 }
 
+/// §5.3: no modal opens while a host dialog of the plugin is open (`EBUSY`), so the dialog stays on top.
+#[tokio::test]
+async fn no_modal_opens_while_a_host_dialog_of_the_plugin_is_open() {
+    let (h, id) = start().await;
+    let mut web = h.connect(ClientKind::Web).await;
+    let (inst, _) = open(&mut web, &id, "main").await;
+    let sup = h.ctx().svc().supervisor.clone();
+    let parent = SurfaceRef { plugin: id.clone(), surface: Surface::Panel, id: "main".into(), inst: Some(inst) };
+    let modal_tree = json!({"type": "panel", "title": "Sure?", "children": [{"type": "text", "text": "x"}]});
+    let ask = json!({"id": 900, "op": "ui.event", "p": {"plugin": id, "surface": "panel", "id": "main", "inst": inst, "handler": "h:10"}});
+    web.send_text(&ask.to_string()).await;
+    let d = web.push_named("dialog.open", Duration::from_secs(5)).await.expect("the host dialog");
+    assert_code(sup.open_modal(&parent, modal_tree.clone()).await.map(Value::from), ErrorCode::Ebusy);
+    web.request("dialog.answer", json!({"dialogId": d.p["dialogId"], "value": false})).await.unwrap();
+    let after = sup.open_modal(&parent, modal_tree).await.map(Value::from);
+    assert!(after.as_ref().map_or_else(|e| e.code != ErrorCode::Ebusy, |_| true), "{after:?}");
+    h.shutdown().await;
+}
+
 /// §5.3: a modal the user dismissed opens again only after a user activation: they closed it (also by the id of one the
 /// plugin had just closed), closed its parent, or their connection went. The plugin's own close and a slider's change
 /// change nothing.

@@ -1532,6 +1532,10 @@ impl Core {
         let plugin = parent.plugin.clone();
         let not_parent = || rpc_err(ErrorCode::Einval, "the parent surface instance is not open");
         let fresh = self.runnable(&plugin).is_ok_and(|p| self.fresh(&p));
+        // §5.3: a host dialog of the plugin stays on top until it is answered; no modal opens over it.
+        if self.ctx.svc().dialogs.has_open(&plugin) {
+            return Err(rpc_err(ErrorCode::Ebusy, "a host dialog of the plugin is open"));
+        }
         let (id, conn, meta, kind, parent_id, inst, pending, elements) = {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&plugin).ok_or_else(not_parent)?;

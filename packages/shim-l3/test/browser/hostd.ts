@@ -46,6 +46,7 @@ export class Hostd {
     this.answers.set("link.open", () => ({ opened: true }));
     this.answers.set("plugin.instructions", () => []);
     this.answers.set("copy.done", () => ({}));
+    this.answers.set("ui.layout", () => ({}));
     this.answers.set("surface.open", (m) => ({ inst: this.inst++, tree: simpleTree(String(m.p["id"]), m.p["ctx"] as Record<string, unknown>) }));
   }
 
@@ -134,6 +135,12 @@ export class Hostd {
 
   push(ev: string, p: unknown): Promise<void> {
     return this.send({ ev, p });
+  }
+
+  /** Several pushes in one task of the page (as hostd's can land between two frames). */
+  async pushAll(list: { ev: string; p: unknown }[]): Promise<void> {
+    const r = await this.cdp.send("Runtime.callFunctionOn", { objectId: this.objectId, functionDeclaration: "function(ms){for (const m of ms) this.receive(m)}", arguments: [{ value: list.map((m) => JSON.stringify(m)) }] });
+    assert.equal(r.exceptionDetails, undefined);
   }
 
   ops(op: string): Msg[] {

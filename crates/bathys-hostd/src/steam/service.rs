@@ -24,8 +24,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use bathys_proto::api::{
-    DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, MenuRunParams, PointHealth, RestartTracker,
-    SteamHealth, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
+    DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, MenuRunParams, PackSource, PointHealth,
+    RestartTracker, SteamHealth, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
 };
 use bathys_proto::callable::{scrub_result, ArgType, Kind, L2Contract};
 use bathys_proto::layers::LayerState;
@@ -71,6 +71,9 @@ struct L3State {
     blocked: Option<String>,
     /// Point self-tests of the current shim-l3 load.
     points: HashMap<L3Point, PointHealth>,
+    /// A developer pack was handed to the current load: its `elements` point stays paused until the paint budget
+    /// and the frame backstop exist (§7.3; the shipped packs leave the point out).
+    developer: bool,
     /// The last `l3.mounts` pushed (`None`: none since the injection).
     pushed: Option<Vec<L3Mount>>,
     /// Instances the current injection opened: (plugin, kind, id, inst).
@@ -616,6 +619,12 @@ impl Svc {
         if packs.is_empty() {
             return Err(l3::no_pack_reason(bundler, &build));
         }
+        {
+            let mut st = lock(&self.st);
+            if st.l3.loading == Some(inj.n) {
+                st.l3.developer = packs.iter().any(|p| p.source == PackSource::Developer);
+            }
+        }
         let Some(cdp) = &self.cdp else { return Err("no CDP link".into()) };
         let path = self.cfg.shim_l3_js.clone();
         let bundle = tokio::task::spawn_blocking(move || crate::util::fs::read_limited(&path, 16 * 1024 * 1024))
@@ -1003,7 +1012,7 @@ impl Svc {
         self.emit_changes(changes, before);
     }
 
-    async fn l3_health(&self, inj: InjectionInfo, h: L3HealthParams) {
+    async fn l3_health(&self, inj: InjectionInfo, mut h: L3HealthParams) {
         let (close, changed, elements) = {
             let mut st = lock(&self.st);
             if st.l3.loaded_for != Some(inj.n) && st.l3.loading != Some(inj.n) {
@@ -1011,6 +1020,9 @@ impl Svc {
             }
             let before = l3::paused_points(&st.l3.points);
             let elements_before = st.l3.elements_ok();
+            if h.point == L3Point::Elements && h.ok && st.l3.developer {
+                (h.ok, h.reason) = (false, Some("not taken from a developer pack yet".into()));
+            }
             st.l3.points.insert(h.point, PointHealth { point: h.point, ok: h.ok, reason: h.reason.clone() });
             let elements = (elements_before != st.l3.elements_ok()).then_some(!elements_before);
             let after = l3::paused_points(&st.l3.points);

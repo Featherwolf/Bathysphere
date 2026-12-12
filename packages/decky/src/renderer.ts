@@ -327,17 +327,12 @@ function css(s: unknown): Props {
 export const isNode = (v: unknown): boolean => isValidElement(v) || tooLong(v) || (Array.isArray(v) && v.some(isNode));
 /** Each component's props of kind `node` in element-components.json (rule 9), a list's fields as `list/field`. */
 export const NODE_PROPS: Props = {
-  Button: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
   ButtonItem: "description icon label",
-  ConfirmModal: "strCancelButtonText strDescription strMiddleButtonText strOKButtonText strTitle",
-  DialogButton: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
-  DialogButtonPrimary: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
-  DialogButtonSecondary: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  ConfirmModal: "strDescription strTitle",
   DialogCheckbox: "description icon label",
   Dropdown: "rgOptions/label rgOptions/options/label",
   DropdownItem: "description icon label rgOptions/label rgOptions/options/label",
-  Field: "description icon label onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
-  Focusable: "onOKActionDescription onOptionsActionDescription onSecondaryActionDescription",
+  Field: "description icon label",
   Menu: "cancelText label",
   MenuGroup: "label",
   ProgressBarItem: "description label",
@@ -391,9 +386,11 @@ function attributes(i: Inst): Props {
 /**
  * A component handler (rule 6) gets `value`: as it is, or as an event-like object when it is an object or absent; a
  * Dropdown's `onChange` the option at its `data` position; and a ConfirmModal's buttons close the modal after, as Steam's do.
+ * A DOM event's prop (its `value` an event with a `type`) runs as an element's does, bubbling through the nodes around it.
  */
 const run = (i: Inst, k: string, f: (v: unknown) => unknown, options: unknown[]) => (v: any) => {
   if (options.length && k === "onChange") return options[v?.data] && f(options[v.data]);
+  if (typeof v?.type === "string" && EVENTS.includes(k.slice(2))) return dispatch(i, k, v);
   const r = f(v === undefined || typeof v === "object" ? { ...v, preventDefault() {}, stopPropagation() {} } : v);
   if (i.type === "ConfirmModal" && /^on(OK|Cancel|MiddleButton)$/.test(k)) (i.props.closeModal ?? i.root.close)();
   return r;

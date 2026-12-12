@@ -20,7 +20,7 @@
 // stops never take DOM focus (the Steam node's element keeps it; a blur would clear Steam's nav
 // focus): their tabindex is removed after every change. A stop is centred when it takes focus
 // (EnhancedGV CENTER_ON_FOCUS, inside the renderer).
-import { createRenderer, type Renderer, type RendererEvent, type InstructionData, type MediaKind } from "@bathysphere/renderer";
+import { createRenderer, RENDERER_CSS, type Renderer, type RendererEvent, type InstructionData, type MediaKind } from "@bathysphere/renderer";
 import { preprocess, type TextFieldInfo } from "./preprocess";
 
 export type Dir = "up" | "down" | "left" | "right";
@@ -62,17 +62,20 @@ const OVERRIDES = `
 .bathysphere-l3-slot:focus, .bathysphere-l3-qam:focus { outline: none; }
 `;
 
-/** Install the overrides once per document (a constructed stylesheet; no inline styles). */
-export function installOverrides(doc: Document): void {
+/** Install a stylesheet once per document and name (a constructed stylesheet; no inline styles). */
+function installSheet(doc: Document, name: string, css: string): void {
   const anyDoc = doc as Document & { adoptedStyleSheets?: CSSStyleSheet[] };
   const win = doc.defaultView as (Window & typeof globalThis) | null;
   if (!anyDoc.adoptedStyleSheets || !win || typeof win.CSSStyleSheet !== "function") return;
-  if (anyDoc.adoptedStyleSheets.some((s) => (s as CSSStyleSheet & { [CSS_ATTR]?: boolean })[CSS_ATTR])) return;
-  const sheet = new win.CSSStyleSheet() as CSSStyleSheet & { [CSS_ATTR]?: boolean };
-  sheet.replaceSync(OVERRIDES);
-  sheet[CSS_ATTR] = true;
+  if (anyDoc.adoptedStyleSheets.some((s) => (s as CSSStyleSheet & { [CSS_ATTR]?: string })[CSS_ATTR] === name)) return;
+  const sheet = new win.CSSStyleSheet() as CSSStyleSheet & { [CSS_ATTR]?: string };
+  sheet.replaceSync(css);
+  sheet[CSS_ATTR] = name;
   anyDoc.adoptedStyleSheets = [...anyDoc.adoptedStyleSheets, sheet];
 }
+
+/** Install the overrides once per document. */
+export const installOverrides = (doc: Document): void => installSheet(doc, "overrides", OVERRIDES);
 
 const isAfter = (el: Element, ref: Element): boolean => {
   try {
@@ -97,7 +100,7 @@ export class RendererBridge {
   oddButtons = 0;
 
   constructor(
-    doc: Document,
+    private readonly doc: Document,
     private readonly opts: BridgeOptions,
   ) {
     installOverrides(doc);
@@ -123,6 +126,16 @@ export class RendererBridge {
       this.observer = new MO(() => this.after());
       this.observer.observe(this.el, { subtree: true, childList: true, attributes: true, attributeFilter: ["tabindex"] });
     }
+  }
+
+  /**
+   * Its element went into `doc`, another window's (a Quick Access dialog drawn in a modal of the
+   * main window): the renderer's stylesheet and the overrides go there too, in that order.
+   */
+  adopt(doc: Document): void {
+    if (doc === this.doc) return;
+    installSheet(doc, "renderer", RENDERER_CSS);
+    installSheet(doc, "overrides", OVERRIDES);
   }
 
   /** Remove the renderer's tabindex from its stops and refresh the legend. */
@@ -203,6 +216,11 @@ export class RendererBridge {
 
   get focused(): boolean {
     return this.steamFocused;
+  }
+
+  /** Is a renderer layer (a host dialog, a popup) open? */
+  get layered(): boolean {
+    return this.guard(() => this.renderer.test.layers().length > 1, false);
   }
 
   /** Centre the focused stop (Steam's fnScrollIntoViewHandler). */
