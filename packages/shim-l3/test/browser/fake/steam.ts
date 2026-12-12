@@ -63,8 +63,9 @@ const modules: Record<string, Factory> = {
   "20001": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const NavContext = R.createContext<FocusNavNode | null>(null);
-    function Inner(props: { node: FocusNavNode; elProps: Record<string, unknown>; children?: React.ReactNode }): React.ReactElement {
+    function Inner(props: { node: FocusNavNode; elProps: Record<string, unknown>; outer?: React.Ref<HTMLDivElement>; children?: React.ReactNode }): React.ReactElement {
       const ref = R.useRef<HTMLDivElement | null>(null);
+      R.useImperativeHandle(props.outer, () => ref.current!, []);
       R.useLayoutEffect(() => {
         const node = props.node;
         node.m_element = ref.current;
@@ -80,7 +81,8 @@ const modules: Record<string, Factory> = {
       }, [props.node]);
       return R.createElement("div", { ref, ...props.elProps }, props.children);
     }
-    function Focusable(props: Record<string, unknown>): React.ReactElement {
+    // as Steam's, a forwardRef to its element, which takes the element props it does not use itself
+    const Focusable = R.forwardRef(function Focusable(props: Record<string, unknown>, outer: React.Ref<HTMLDivElement>): React.ReactElement {
       const { children, className, focusClassName, focusWithinClassName, onActivate, onCancel, ...rest } = props;
       void focusClassName;
       void focusWithinClassName;
@@ -92,28 +94,31 @@ const modules: Record<string, Factory> = {
       node.m_Properties = { ...props, onActivate, onCancel };
       const leaf = node.leaf;
       const elProps: Record<string, unknown> = { className, "data-flow": flow, "data-label": rest["data-label"] };
+      for (const [k, v] of Object.entries(rest)) if (k === "style" || k === "role" || /^on(Click|Focus|Blur|Mouse|Pointer)/.test(k)) elProps[k] = v;
       if (leaf) elProps["tabIndex"] = 0;
-      return R.createElement(NavContext.Provider, { value: node }, R.createElement(Inner, { node, elProps }, children as React.ReactNode));
-    }
+      return R.createElement(NavContext.Provider, { value: node }, R.createElement(Inner, { node, elProps, outer }, children as React.ReactNode));
+    });
     d(exports, { M: () => Focusable, ctx: () => NavContext });
   },
   // DialogButton
   "20002": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
-    function DialogButton(props: { onClick?: () => void; children?: React.ReactNode; disabled?: boolean; className?: string; "data-label"?: string }): React.ReactElement {
+    const DialogButton = R.forwardRef(function DialogButton(props: { onClick?: (e?: unknown) => void; onOKButton?: () => void; children?: React.ReactNode; disabled?: boolean; className?: string; style?: unknown; "data-label"?: string }, ref): React.ReactElement {
       const cls = ["DialogButton", "_DialogLayout", "Secondary", props.className ?? ""].join(" ").trim();
-      return R.createElement(F, { className: cls, focusable: true, onActivate: () => props.onClick?.(), "data-label": props["data-label"] ?? `button:${String(props.children)}` }, props.children);
-    }
+      return R.createElement(F, { ref, className: cls, style: props.style, focusable: true, onActivate: () => (props.onOKButton ?? props.onClick)?.(), onClick: props.onClick, "data-label": props["data-label"] ?? `button:${String(props.children)}` }, props.children);
+    });
     d(exports, { En: () => DialogButton });
   },
   // ModalRoot (GenericDialog)
   "20003": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
-    function ModalRoot(props: { closeModal?: () => void; onCancel?: () => unknown; children?: React.ReactNode }): React.ReactElement {
+    const Pos = n("60001")["pos"] as React.FC<Record<string, unknown>>;
+    function ModalRoot(props: { closeModal?: () => void; onCancel?: () => unknown; onOK?: () => unknown; children?: React.ReactNode }): React.ReactElement {
       if (!props.closeModal && !props.onCancel) throw new Error(`Either closeModal or onCancel should be passed to GenericDialog. Classes: x`);
-      return R.createElement(F, { className: "ModalRoot", "flow-children": "column", onCancel: () => (props.onCancel ? props.onCancel() : props.closeModal?.()), "data-label": "modal" }, props.children);
+      const esc = (): void => void ((props.onCancel && props.onCancel()) || (props.closeModal && props.closeModal()));
+      return R.createElement(Pos, { onEscKeypress: esc }, R.createElement(F, { className: "ModalRoot", "flow-children": "column", "data-label": "modal" }, props.children));
     }
     d(exports, { Dt: () => ModalRoot });
   },
@@ -164,6 +169,124 @@ const modules: Record<string, Factory> = {
       }
     }
     d(exports, { vn: () => TextField });
+  },
+  // Steam's dialog components the element look draws (each holds the markers of its test-pack lookup,
+  // test/elements-point.json), its modal position and confirm dialog, and two class maps. Left out,
+  // so they draw as a div with their children: SliderField, Tabs, SidebarNavigation, ScrollPanelGroup,
+  // Marquee, the spinners and progress bars.
+  "60001": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    const Btn = n("20002")["En"] as React.FC<Record<string, unknown>>;
+    const gpd = n("60002") as Record<string, string>;
+    const ModalCtx = R.createContext<Record<string, unknown>>({});
+    // the gamepad modal position: B on anything in it, and a tap on its backdrop, go to onEscKeypress
+    function GamepadPos(props: { onEscKeypress?: () => void; children?: React.ReactNode }): React.ReactElement {
+      const esc = props.onEscKeypress;
+      return R.createElement(
+        "div",
+        { className: "fake-modal-position", onClick: (e: React.MouseEvent) => e.target === e.currentTarget && esc?.() },
+        R.createElement(F, { className: "fake-modal-dialog", "flow-children": "column", onCancelButton: () => esc?.(), "data-label": "modal-position" }, props.children),
+      );
+    }
+    function ModalPos(props: Record<string, unknown>): React.ReactElement {
+      const C = (R.useContext(ModalCtx).ModalPosition as React.FC<Record<string, unknown>> | undefined) ?? GamepadPos;
+      return R.createElement(C, props);
+    }
+    const Field = R.forwardRef(function Field(props: Record<string, unknown>, ref): React.ReactElement {
+      const { label, description, children, className, style, onActivate, focusable, iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild } = props;
+      void [iconLocation, scrollIntoViewWhenChildFocused, spacingBetweenLabelAndChild];
+      return R.createElement(
+        F,
+        { ref, className: ["fake-field", gpd["Field"], className].filter(Boolean).join(" "), style, focusable: !!focusable || !!onActivate, onActivate, "data-label": `field:${typeof label === "string" ? label : ""}` },
+        label ? R.createElement("div", { className: gpd["FieldLabel"] }, label as React.ReactNode) : null,
+        description ? R.createElement("div", { className: gpd["FieldDescription"] }, description as React.ReactNode) : null,
+        R.createElement("div", { className: gpd["FieldChildrenInner"] }, children as React.ReactNode),
+      );
+    });
+    function Toggle(props: { value?: boolean; onChange?: (v: boolean) => void; disabled?: boolean }): React.ReactElement {
+      const kind = "ToggleControl";
+      return R.createElement(F, { className: `fake-toggle ${props.value ? "On" : ""}`, role: "checkbox", focusable: true, onActivate: () => !props.disabled && props.onChange?.(!props.value), "data-label": `toggle:${kind}` }, props.value ? "On" : "Off");
+    }
+    const ToggleField = R.forwardRef(function ToggleField(props: Record<string, unknown>, ref): React.ReactElement {
+      const kind = "ToggleField";
+      void kind;
+      return R.createElement(Field, { ref, label: props["label"], description: props["description"], className: props["className"], style: props["style"] }, R.createElement(Toggle, { value: props["checked"] as boolean, onChange: props["onChange"] as (v: boolean) => void, disabled: props["disabled"] as boolean }));
+    });
+    class DialogCheckbox extends R.Component<Record<string, unknown>> {
+      override render(): React.ReactNode {
+        return R.createElement(F, { className: "DialogCheckbox", focusable: true, onActivate: () => (this.props["onChange"] as (v: boolean) => void)?.(!this.props["checked"]) }, this.props["label"] as React.ReactNode);
+      }
+    }
+    // the dialog drop-down: a button that opens its menu of rgOptions; choosing one calls onChange with it
+    class Dropdown extends R.Component<Record<string, unknown>, { open: boolean }> {
+      override state = { open: false };
+      ShowMenu(): void {
+        if ((this.props["onMenuWillOpen"] as ((f: () => void) => unknown) | undefined)?.(() => undefined) === false) return;
+        this.setState({ open: true });
+      }
+      override render(): React.ReactNode {
+        const opts = (this.props["rgOptions"] as { data: unknown; label: React.ReactNode }[]) ?? [];
+        const sel = opts.find((o) => o.data === this.props["selectedOption"]);
+        return R.createElement(
+          "div",
+          { className: "fake-dropdown" },
+          R.createElement(F, { focusable: true, onActivate: () => this.ShowMenu(), "data-label": "dropdown" }, sel ? sel.label : (this.props["strDefaultLabel"] as string) ?? ""),
+          this.state.open
+            ? R.createElement(
+                F,
+                { className: "fake-dropdown-menu", "flow-children": "column" },
+                opts.map((o, i) => R.createElement(F, { key: i, focusable: true, onActivate: () => (this.setState({ open: false }), (this.props["onChange"] as (o: unknown) => void)?.(o)), "data-label": `option:${i}` }, o.label)),
+              )
+            : null,
+        );
+      }
+    }
+    function DropdownItem(props: Record<string, unknown>): React.ReactElement {
+      const kind = "DropDownField";
+      void kind;
+      const { label, description, ...rest } = props;
+      return R.createElement(Field, { label, description }, R.createElement(Dropdown, rest));
+    }
+    const Primary = R.forwardRef(function Primary(props: Record<string, unknown>, ref): React.ReactElement {
+      const cls = ["DialogButton", "_DialogLayout", "Primary"].join(" ");
+      return R.createElement(F, { ref, className: cls, focusable: true, onActivate: () => (props["onClick"] as () => void)?.(), "data-label": `primary:${String(props["children"])}` }, props["children"] as React.ReactNode);
+    });
+    function DialogHeader(props: { children?: React.ReactNode; setHeaderId?: unknown }): React.ReactElement {
+      void props.setHeaderId;
+      return R.createElement("div", { className: "DialogHeader", role: "heading" }, props.children);
+    }
+    // as Steam's: B and Cancel run onGamepadCancel, else onCancel, then closeModal; OK runs onOK, then closeModal
+    function ConfirmModal(props: Record<string, unknown>): React.ReactElement {
+      const { strTitle, strDescription, strOKButtonText, strCancelButtonText, onGamepadCancel, strGamepadCancelDescription, bProgressDialog, children } = props;
+      void [strGamepadCancelDescription, bProgressDialog];
+      const then = (f: unknown) => (): void => {
+        if (typeof f === "function") f();
+        (props["closeModal"] as (() => void) | undefined)?.();
+      };
+      const Root = n("20003")["Dt"] as React.FC<Record<string, unknown>>;
+      return R.createElement(
+        Root,
+        { closeModal: props["closeModal"], onCancel: props["onCancel"] },
+        R.createElement("div", { className: "DialogHeader" }, strTitle as React.ReactNode),
+        R.createElement(
+          F,
+          { "flow-children": "column", onCancelButton: then(onGamepadCancel ?? props["onCancel"]), "data-label": "confirm" },
+          R.createElement("div", { className: "DialogBodyText" }, strDescription as React.ReactNode),
+          children as React.ReactNode,
+          R.createElement(Primary, { onClick: then(props["onOK"]) }, (strOKButtonText as string) ?? "Confirm"),
+          R.createElement(Btn, { onClick: then(props["onCancel"]), "data-label": "confirm-cancel" }, (strCancelButtonText as string) ?? "Cancel"),
+        ),
+      );
+    }
+    d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal });
+  },
+  // the gamepad dialog's and the Quick Access controls' class maps
+  "60002": (m) => {
+    m.exports = { Field: "_fakeField", FieldLabel: "_fakeFieldLabel", FieldDescription: "_fakeFieldDescription", FieldChildrenInner: "_fakeFieldChildren", ActiveAndUnfocused: "_fakeAAU", DropDownControlButtonContents: "_fakeDDC" };
+  },
+  "60003": (m) => {
+    m.exports = { PanelSection: "_fakePanelSection", PanelSectionTitle: "_fakePanelSectionTitle", PanelSectionRow: "_fakePanelSectionRow", BatterySectionContainer: "_fakeBattery" };
   },
   // the game page's class map
   // (a Vite build names CSS-module classes by hash: the vite pack's values)

@@ -7,11 +7,16 @@
 // `modal.open`/`modal.closed`, `dialog.open`/`dialog.closed`.
 // Modals and host dialogs are drawn by the surface's renderer as its own layers (over the slot or
 // tab they belong to). Plugin instructions (`plugin.instructions`) are fetched once per plugin.
+// (Phase D) An element tree (§6.8) is drawn by the element kit instead, a `Target` per instance and
+// per modal (render/elements.ts), with the `rev` of each tree; its modals open through Steam's
+// modal manager in the main window; hostd's `styles` and `ref` pushes reach them.
 import type { HostDialog, InstructionData, RendererEvent } from "@bathysphere/renderer";
 import { writeClipboard } from "./clipboard";
 import type { Host } from "./host";
 import type { Media } from "./media";
+import type { Elements } from "./elements";
 import { RendererBridge } from "./render/bridge";
+import { Target, type ElementKit } from "./render/elements";
 import { pausedTree, placeholderTree, type TextFieldInfo } from "./render/preprocess";
 import { get, isObject, Log } from "./util";
 
@@ -50,6 +55,10 @@ export interface SurfaceDeps {
   textEntry?(field: TextFieldInfo, done: (v: string | null) => void): boolean;
   /** Write the clipboard for a host Copy (tests replace it); default writeClipboard. */
   writeClipboard?(doc: Document, text: string): Promise<boolean>;
+  /** The element kit, once the `elements` point is up (§7.3). */
+  elements?(): { kit: ElementKit; E: Elements } | null;
+  /** Steam's main window, where element-tree modals open. */
+  mainWindow?(): Window | null;
 }
 
 /** One surface instance (a game-page section for one app, a Quick Access tab, or a route page). */
@@ -62,6 +71,11 @@ export class SurfaceInstance {
   readonly modals = new Set<string>();
   readonly dialogs = new Set<string>();
   lastActive = 0;
+  /** The element tree's target while the newest tree is one (§6.8). */
+  target: Target | null = null;
+  /** Element-tree modals: their targets and how to close them. */
+  readonly elementModals = new Map<string, { t: Target; close: (() => void) | null }>();
+  private readonly subs = new Set<() => void>();
 
   constructor(
     private readonly set: Surfaces,
@@ -107,7 +121,7 @@ export class SurfaceInstance {
       this.inst = inst;
       this.state = "open";
       this.tree = tree;
-      this.bridge.setTree(tree, true);
+      this.draw(tree, get(v, "rev"), true);
     } catch (e) {
       this.set.deps.log.add(`surface.open ${this.mount.plugin}/${this.mount.id} failed: ${String(get(e, "code") ?? e)}`);
       if (this.state === "opening") {
@@ -127,6 +141,8 @@ export class SurfaceInstance {
     if (was === "open" || was === "opening") this.set.deps.media.release(this.mount.plugin);
     this.set.forget(this);
     this.bridge.destroy();
+    this.target?.close();
+    for (const id of [...this.elementModals.keys()]) this.closeElementModal(id);
   }
 
   /** The error boundary tripped or the renderer failed: pause only this surface. */
@@ -146,15 +162,87 @@ export class SurfaceInstance {
     this.onPause(why);
   }
 
-  onTree(tree: unknown): void {
+  onTree(tree: unknown, rev: unknown): void {
     if (this.state !== "open" || this.paused) return;
     this.tree = tree;
-    this.bridge.setTree(tree, false);
+    this.draw(tree, rev, false);
+  }
+
+  /** A tree: an element tree goes to its target (the view switches to it), a §6 one to the bridge. */
+  private draw(tree: unknown, rev: unknown, reset: boolean): void {
+    const el = this.set.deps.elements?.();
+    const was = this.target;
+    this.target ??= el ? this.newTarget(this.doc, this.surface !== "quickAccessTab", (op, p) => this.send(op, p)) : null;
+    if (!this.target?.set(tree, rev)) {
+      this.target?.close();
+      this.target = null;
+      this.bridge.setTree(tree, reset);
+    } else if (was !== this.target) this.bridge.setTree({ type: "panel", children: [] }, true); // only its host dialogs show
+    if (was !== this.target) this.notify();
+  }
+
+  newTarget(doc: Document, mainOnly: boolean, send: Target["send"]): Target {
+    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send);
+  }
+
+  /** The surface view follows a switch between the bridge and an element tree. */
+  subscribe(f: () => void): () => void {
+    this.subs.add(f);
+    return () => this.subs.delete(f);
+  }
+
+  notify(): void {
+    for (const f of [...this.subs]) f();
+  }
+
+  /** What an element target says to hostd, for this instance or `modalId`. */
+  send(op: string, p: Record<string, unknown>, modalId?: string): void {
+    if (this.state !== "open" || this.inst === null) return;
+    this.lastActive = Date.now();
+    const base = modalId ? { plugin: this.mount.plugin, surface: "modal", id: modalId } : { plugin: this.mount.plugin, surface: this.surface, id: this.mount.id, inst: this.inst };
+    void this.set.deps.host.request(op, { ...base, ...p }).catch((err) => this.set.deps.log.add(`${op} failed: ${String(get(err, "code") ?? err)}`));
+  }
+
+  /** `modal.open` of an element tree: Steam's modal manager in the main window (§6.8 rule 9). */
+  openElementModal(modalId: string, tree: unknown, rev: unknown, pluginName: string): boolean {
+    const el = this.set.deps.elements?.();
+    const win = this.set.deps.mainWindow?.();
+    if (!el || !win) return false;
+    const t = this.newTarget(win.document, this.surface !== "quickAccessTab", (op, p) => this.send(op, p, modalId));
+    if (!t.set(tree, rev)) return false;
+    const icon = this.mount.icon;
+    const bar = { name: pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
+    // B, a tap outside, Escape and Cancel close it at once through hostd
+    const dismiss = (): void => {
+      if (!this.elementModals.has(modalId)) return;
+      this.closeElementModal(modalId);
+      this.modals.delete(modalId);
+      this.send("surface.close", {}, modalId);
+    };
+    const entry: { t: Target; close: (() => void) | null } = { t, close: null };
+    this.elementModals.set(modalId, entry);
+    entry.close = el.kit.openModal(win, t, bar, dismiss);
+    if (!entry.close) {
+      this.elementModals.delete(modalId);
+      return false;
+    }
+    return true;
+  }
+
+  closeElementModal(modalId: string): void {
+    const m = this.elementModals.get(modalId);
+    if (!m) return;
+    this.elementModals.delete(modalId);
+    m.t.close();
+    m.close?.();
   }
 
   /** Media or instructions arrived: draw again. */
   refresh(): void {
-    if (this.state === "open" && this.tree !== null && !this.paused) this.bridge.refresh(this.tree);
+    if (this.state !== "open" || this.tree === null || this.paused) return;
+    if (this.target) this.target.notify();
+    else this.bridge.refresh(this.tree);
+    for (const m of this.elementModals.values()) m.t.notify();
   }
 
   private event(e: RendererEvent): void {
@@ -179,6 +267,7 @@ export class SurfaceInstance {
       case "dialog.answer":
         this.dialogs.delete(e.dialogId);
         fire("dialog.answer", { dialogId: e.dialogId, value: e.value });
+        this.notify();
         break;
       case "modal.close":
         this.modals.delete(e.modalId);
@@ -210,20 +299,26 @@ export class Surfaces {
   constructor(readonly deps: SurfaceDeps) {
     const h = deps.host;
     h.on("surface.tree", (p) => {
-      const { plugin, surface, id, inst, tree } = p as Record<string, unknown>;
+      const { plugin, surface, id, inst, tree, rev } = p as Record<string, unknown>;
       if (surface === "modal") {
-        for (const s of this.all) if (s.mount.plugin === plugin && typeof id === "string" && s.modals.has(id)) s.bridge.updateModal(id, tree);
+        for (const s of this.all) {
+          if (s.mount.plugin !== plugin || typeof id !== "string" || !s.modals.has(id)) continue;
+          const m = s.elementModals.get(id);
+          if (m) m.t.set(tree, rev);
+          else s.bridge.updateModal(id, tree);
+        }
         return;
       }
-      for (const s of this.all) if (s.mount.plugin === plugin && s.surface === surface && s.mount.id === id && s.inst === inst) s.onTree(tree);
+      for (const s of this.all) if (s.mount.plugin === plugin && s.surface === surface && s.mount.id === id && s.inst === inst) s.onTree(tree, rev);
     });
     h.on("modal.open", (p) => {
-      const { plugin, pluginName, modalId, surface, id, inst, tree } = p as Record<string, unknown>;
+      const { plugin, pluginName, modalId, surface, id, inst, tree, rev } = p as Record<string, unknown>;
       if (typeof modalId !== "string") return;
       for (const s of this.all) {
         if (s.mount.plugin === plugin && s.surface === surface && s.mount.id === id && s.inst === inst) {
           s.modals.add(modalId);
-          s.bridge.openModal(modalId, tree, typeof pluginName === "string" ? pluginName : s.mount.pluginName);
+          const name = typeof pluginName === "string" ? pluginName : s.mount.pluginName;
+          if (!s.openElementModal(modalId, tree, rev, name)) s.bridge.openModal(modalId, tree, name);
         }
       }
     });
@@ -232,8 +327,23 @@ export class Surfaces {
       for (const s of this.all) {
         if (s.mount.plugin === plugin && typeof modalId === "string" && s.modals.has(modalId)) {
           s.modals.delete(modalId);
+          s.closeElementModal(modalId);
           s.bridge.closeModal(modalId);
         }
+      }
+    });
+    // (Phase D) a plugin's checked CSS (§6.9), and `ui.ref` on a node of its element trees (§5.3)
+    h.on("styles", (p) => {
+      const { plugin, sheets } = p as Record<string, unknown>;
+      if (typeof plugin === "string" && Array.isArray(sheets) && sheets.every((x) => typeof x === "string")) deps.elements?.()?.E.styles.set(plugin, sheets as string[]);
+    });
+    h.on("ref", (p) => {
+      const { plugin, surface, id, inst } = p as Record<string, unknown>;
+      for (const s of this.all) {
+        if (s.mount.plugin !== plugin) continue;
+        const t = surface === "modal" ? (typeof id === "string" ? s.elementModals.get(id)?.t : undefined) : s.surface === surface && s.mount.id === id && s.inst === inst ? s.target : undefined;
+        const why = t?.ref(p);
+        if (why) deps.log.add(`ref ${String(get(p, "op"))} for ${String(plugin)}: ${why}`);
       }
     });
     h.on("dialog.open", (p) => {
@@ -250,6 +360,7 @@ export class Surfaces {
       target.dialogs.add(d.dialogId);
       const { plugin: _p, ...dialog } = d as unknown as Record<string, unknown>;
       target.bridge.openDialog(dialog as unknown as HostDialog);
+      target.notify();
     });
     h.on("dialog.closed", (p) => {
       const id = (p as Record<string, unknown>)["dialogId"];
@@ -257,6 +368,7 @@ export class Surfaces {
         if (typeof id === "string" && s.dialogs.has(id)) {
           s.dialogs.delete(id);
           s.bridge.closeDialog(id);
+          s.notify();
         }
       }
     });
@@ -294,6 +406,7 @@ export class Surfaces {
 
   refreshPlugin(plugin: string): void {
     for (const s of this.all) if (s.mount.plugin === plugin) s.refresh();
+    this.deps.elements?.()?.E.styles.refresh(plugin);
   }
 
   closeAll(): void {

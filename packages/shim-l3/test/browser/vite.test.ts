@@ -48,6 +48,7 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .z-7owsLBLxU- { position: fixed; top: 0; right: 0; width: 400px; height: 800px; background: #23262e; overflow: auto; }
 .menu-layer { position: fixed; left: 200px; top: 200px; background: #3d4450; padding: 8px; z-index: 50; }
 .fake-modal-layer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 80; }
+.DialogBody, .DialogBodyText, .DialogFooter, .DialogSubHeader, .DialogControlsSection, .DialogControlsSectionHeader { display: block; }
 `;
 
 const HTML = `<!doctype html><html><head><title>SharedJSContext</title><meta charset="utf-8">
@@ -77,7 +78,9 @@ ${FAKE}
 }
 const R = window.__fakeVite.req;
 const focusable = R("20001").M, dialogButton = R("20002").En, modalRoot = R("20003").Dt, showModal = R("20004").Sr, textField = R("20005").vn, embedded = R("30001").pZ, menuItem = R("40002").c;
+const E = R("60001");
 export { focusable as M, dialogButton as En, modalRoot as Dt, showModal as Sr, textField as vn, embedded as pZ, menuItem as c };
+export const pos = E.pos, fld = E.fld, tgl = E.tgl, tgf = E.tgf, chk = E.chk, dd = E.dd, ddi = E.ddi, pri = E.pri, hdr = E.hdr, cm = E.cm;
 `,
   "/chunk~lazy.js": `window.__fakeLazyRan = true;\nexport const lazyThing = 1;\n`,
 };

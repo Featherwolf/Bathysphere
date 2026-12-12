@@ -34,6 +34,15 @@ body { margin: 0; font: 16px sans-serif; background: #0e141b; color: #dfe3e6; }
 .cover { position: fixed; inset: 0; background: rgba(255,0,0,0.05); z-index: 99; }
 .menu-layer { position: fixed; left: 200px; top: 200px; background: #3d4450; padding: 8px; z-index: 50; }
 .fake-modal-layer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 80; display: flex; align-items: center; justify-content: center; }
+.fake-modal-position { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+.fake-modal-dialog { background: #23262e; padding: 16px 20px; min-width: 420px; max-width: 720px; border-radius: 6px; }
+.fake-field { display: flex; flex-direction: column; padding: 8px 0; }
+._fakeFieldLabel { font-weight: 600; } ._fakeFieldDescription { font-size: 13px; opacity: .7; }
+._fakePanelSection { padding: 6px 16px; } ._fakePanelSectionTitle { font-size: 13px; text-transform: uppercase; opacity: .8; margin: 8px 0; }
+._fakePanelSectionRow { padding: 2px 0; }
+.DialogButton.Primary { background: #1a9fff; color: #fff; padding: 8px 16px; border-radius: 2px; }
+.DialogButton.Secondary { display: block; background: #3d4450; color: #fff; padding: 8px 16px; border-radius: 2px; text-align: center; }
+.DialogBody, .DialogBodyText, .DialogFooter, .DialogSubHeader, .DialogControlsSection, .DialogControlsSectionHeader, .DialogHeader { display: block; }
 `;
 export const HTML = (clstamp: string): string =>
   `<!doctype html><html><head><title>SharedJSContext</title><meta charset="utf-8"><script>var CLSTAMP="${clstamp}";</script><style>${CSS}</style></head><body><div id="root"></div><script src="/fake-steam.js"></script></body></html>`;
