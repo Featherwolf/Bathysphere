@@ -65,6 +65,8 @@ export interface Tweak {
   twice?: string[];
   /** Also re-export the same value from a second module (still exactly one value). */
   reexport?: string[];
+  /** For class maps: the CSS module's rules bundled into another module too, with other classes and a key more (Steam 10397658's Quick Access maps). */
+  variant?: string[];
   /**
    * For `type: class` exports: the same module also exports a subclass of the class, which
    * reaches every member through its prototype chain (Steam's TextField module does).
@@ -123,6 +125,7 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
         modules[mid] = factory(`function (m, e, n) { m.exports = { ${keys.join(", ")} }; }`);
         // the same CSS module bundled twice: another object with the same entries
         if (tweak.twice?.includes(lk.id)) modules[String(id++)] = factory(`function (m, e, n) { m.exports = { ${keys.join(", ")} }; }`);
+        if (tweak.variant?.includes(lk.id)) modules[String(id++)] = factory(`function (m, e, n) { m.exports = { ${keys.map((k) => k.replace("_hash", "_var")).join(", ")}, Extra: "_var${mid}_x" }; }`);
       }
       // without `key`, the whole map (the elements point's `classes.<map>`)
       const keyIndex = (modules[map]!.toString().match(new RegExp(`\\b${lk.find.key}: "_hash${map}_(\\d+)"`)) ?? [])[1];

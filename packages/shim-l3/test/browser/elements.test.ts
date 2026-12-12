@@ -113,7 +113,14 @@ function section(value = "Ada"): Tree {
             key: "rich",
             tag: "div",
             props: { class: "desc" },
-            doc: { v: 1, blocks: [{ t: "p", inl: [{ t: "text", s: "Read " }, { t: "a", href: "https://example.com/x", inl: [{ t: "text", s: "more" }] }] }, { t: "h", level: 2, inl: [{ t: "text", s: "Heading" }] }] },
+            doc: {
+              v: 1,
+              blocks: [
+                { t: "p", inl: [{ t: "text", s: "Read " }, { t: "a", href: "https://example.com/x", inl: [{ t: "text", s: "more" }] }] },
+                { t: "h", level: 2, inl: [{ t: "text", s: "Heading" }] },
+                { t: "ul", items: [[{ t: "p", inl: [{ t: "text", s: "one" }] }], [{ t: "p", inl: [{ t: "text", s: "two" }] }, { t: "p", inl: [{ t: "text", s: "more" }] }]] },
+              ],
+            },
           },
           { key: "link", tag: "a", props: { href: "https://example.com/y" }, children: [{ key: "lt", text: "a link" }] },
           { key: "name", tag: "input", props: { value, onChange: "h:8" } },
@@ -226,6 +233,8 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
       tabs: [...p.querySelectorAll("div")].some((d) => d.textContent === "tab content" && !d.children.length),
       pw: p.textContent.split("Enter this in Bathysphere Home").length - 1 === 2 && !p.querySelector('input[type="password"], .TextField'),
       rich: [p.querySelector(".desc p")?.textContent, p.querySelector(".desc h2")?.textContent, !!p.querySelector(".desc [tabindex]")],
+      // a one-paragraph item is its text (a p would start below the marker); a longer one keeps its paragraphs
+      items: [...p.querySelectorAll(".desc li")].map((li) => [li.querySelectorAll("p").length, li.textContent]),
       hrefs: [...p.querySelectorAll("a")].map((a) => a.getAttribute("href")),
       svg: [p.querySelector("svg")?.getAttribute("viewBox"), p.querySelector("svg")?.getAttribute("stroke-width")],
       id: p.querySelector("span[id]")?.id,
@@ -238,6 +247,10 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     tabs: true,
     pw: true,
     rich: ["Read more", "Heading", true],
+    items: [
+      [0, "one"],
+      [2, "twomore"],
+    ],
     hrefs: [null, null],
     svg: ["0 0 10 10", "2"],
     id: "bsabc-inner",

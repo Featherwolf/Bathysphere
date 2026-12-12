@@ -14,7 +14,8 @@
 // | domAnchor | a finder run on the live page by the game-page point |
 //
 // Every lookup has cardinality one: exactly one distinct value, else `missing` or `ambiguous`,
-// never "take the first". A lookup whose dependency failed is `blocked`. Live lookups are
+// never "take the first". A whole class map (a `classMap` without `key`) is the exception: several
+// merge into one (`mergeMaps`). A lookup whose dependency failed is `blocked`. Live lookups are
 // `live` here and are checked by the point that uses them, on the page, when it needs them.
 import { componentFunctions, walk, type Fiber } from "./fiber";
 import { dependencies, HEALTH_POINT, order, type Era, type Lookup, type Pack } from "./pack";
@@ -378,8 +379,10 @@ export async function resolve(pack: Pack, env: ResolveEnv): Promise<Resolution> 
               }
             }
             const d = distinct(maps) as Record<string, unknown>[];
-            // without `key`, the whole map (the elements point's `classes.<map>`): maps with the same entries are one, as compat-ci counts them
-            const vals = f.key === undefined ? [...new Map(d.map((x) => [JSON.stringify(Object.entries(x).sort()), x])).values()] : distinct(d.map((x) => get(x, f.key!)));
+            // without `key`, the whole map (the elements point's `classes.<map>`): maps with the same entries are one,
+            // and several (a CSS module's rules bundled into several modules, VR ones too) merge into one whose
+            // keys hold each map's class, space-separated, in the maps' sorted order, as compat-ci merges them
+            const vals = f.key === undefined ? (d.length ? [mergeMaps(d)] : []) : distinct(d.map((x) => get(x, f.key!)));
             if (vals.length === 1) put({ status: "resolved", value: vals[0], via: "module" });
             else if (vals.length === 0) put({ status: "missing", reason: "no exported class map has every key" });
             else put({ status: "ambiguous", reason: `${d.length} class maps have every key` });
@@ -403,6 +406,19 @@ export async function resolve(pack: Pack, env: ResolveEnv): Promise<Resolution> 
     }
   }
   return res;
+}
+
+/**
+ * Class maps with every key merged into one: a key's value as one map has it, or the distinct
+ * values of several (each a class, or composed classes `a b`), the maps taken in the order of their
+ * sorted entries; maps with the same entries are one, and one map stays as it is.
+ */
+export function mergeMaps(maps: Record<string, unknown>[]): Record<string, unknown> {
+  const sorted = [...new Map(maps.map((m) => [JSON.stringify(Object.entries(m).sort()), m])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sorted.length === 1) return sorted[0]![1];
+  const out: Record<string, string[]> = {};
+  for (const [, m] of sorted) for (const [k, v] of Object.entries(m)) if (typeof v === "string" && v && !(out[k] ??= []).includes(v)) out[k]!.push(v);
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length === 1 ? v[0] : v]));
 }
 
 /** Classes in the selectors of a document's stylesheets (constructed sheets included). */

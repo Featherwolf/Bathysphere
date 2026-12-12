@@ -8,6 +8,8 @@
 //   that does not resolve pauses nothing: that component draws as a `div` with its children.
 // - Decky's class maps (`classes.<map>`, whole maps): a token `bs-<map>-<key>` in a `class` or in a
 //   class selector of plugin CSS becomes Steam's class; one that does not resolve stays as written.
+//   Where Steam bundles a map's rules into several modules (merged by the resolver), it becomes each
+//   of their classes: all of them in a `class`, `:is(.a, .b)` in a selector (one class's specificity).
 // - Plugin CSS (`styles {plugin, sheets}`, already checked and `@scope`d by hostd): `style`
 //   elements of shim-l3's own in each document that holds one of the plugin's mounts, with class
 //   tokens mapped and host media given their `blob:` URLs.
@@ -89,16 +91,16 @@ export class Elements {
     return parts.filter(Boolean).join("; ") || undefined;
   }
 
-  /** Steam's class for a token `bs-<map>-<key>`, else the token itself (it matches nothing of Steam's). */
-  token(t: string): string {
+  /** Steam's classes for a token `bs-<map>-<key>`: one value, or one per module that bundles the map; none for another token. */
+  variants(t: string): string[] {
     const m = TOKEN.exec(t);
     const v = m ? get(this.maps.get(m[1]!), m[2]!) : undefined;
-    return typeof v === "string" && v ? v : t;
+    return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);
   }
 
-  /** A `class` value with its tokens mapped. */
+  /** A `class` value with its tokens mapped: each variant's classes, else the token itself (it matches nothing of Steam's). */
   classes(v: unknown): string | undefined {
-    return typeof v === "string" ? v.split(/\s+/).filter(Boolean).map((t) => this.token(t)).join(" ") : undefined;
+    return typeof v === "string" ? v.split(/\s+/).filter(Boolean).map((t) => this.variants(t).join(" ") || t).join(" ") : undefined;
   }
 
   /**
@@ -110,8 +112,9 @@ export class Elements {
   css(text: string, media: (ref: string) => string | null): string {
     return text.replace(/"((?:[^"\\]|\\[\s\S])*)"|\.(bs-[A-Za-z]+-[A-Za-z0-9_]+)(?![\w-])/g, (all, str: string | undefined, tok: string | undefined) => {
       if (tok !== undefined) {
-        const c = this.token(tok);
-        return c === tok ? all : `.${cssEscape(c)}`;
+        // a composed value `a b` is `.a.b`; several modules' values are `:is(…)`, which keeps one class's specificity
+        const vs = this.variants(tok).map((v) => v.split(/\s+/).filter(Boolean).map((c) => `.${cssEscape(c)}`).join(""));
+        return !vs.length ? all : vs.length > 1 ? `:is(${vs.join(", ")})` : vs[0]!;
       }
       if (!/^(?:asset:[^"\\]+|data-sha256:[0-9a-f]{64})$/.test(str!)) return all;
       return `"${(media(str!) ?? "about:invalid").replace(/["\\\n]/g, "")}"`;

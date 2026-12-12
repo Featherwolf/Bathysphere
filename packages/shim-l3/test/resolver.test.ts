@@ -73,6 +73,23 @@ test("webpack: a class map bundled twice with the same entries is one whole map,
   assert.equal(res.get("classes.basicAppDetailsSectionStylerClasses")!.status, "resolved");
 });
 
+test("webpack: a whole class map whose rules several modules bundle merges into one, each key with every module's class", async () => {
+  const p = withElements("webpack");
+  const rig = webpackRig(p, { variant: ["classes.quickAccessControlsClasses"] });
+  const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
+  const r = res.get("classes.quickAccessControlsClasses")!;
+  assert.equal(r.status, "resolved", r.reason);
+  const map = r.value as Record<string, unknown>;
+  // in the order of the maps' sorted entries: "_hash…" before "_var…"; a key only one module has keeps its one value
+  const v = map["PanelSection"] as string[];
+  assert.ok(Array.isArray(v) && v.length === 2 && /^_hash\d+_0$/.test(v[0]!) && /^_var\d+_0$/.test(v[1]!), JSON.stringify(v));
+  assert.match(String(map["Extra"]), /^_var\d+_x$/);
+  // a lookup with `key` still needs one value
+  const keyed = webpackRig(p, { variant: ["gamePage.containerClass"] });
+  const res2 = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(keyed.root), slicer: slicer(), styleClasses: async () => styles(p) });
+  assert.equal(res2.get("gamePage.containerClass")!.status, "ambiguous");
+});
+
 test("webpack: a missing marker, a second match, a re-export and notMembers", async () => {
   const p = pack("webpack");
   // focusable without one of its props: missing; dialogButton twice: ambiguous; textField re-exported: still one

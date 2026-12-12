@@ -29,6 +29,16 @@ test("checked CSS: class selectors' tokens mapped, never inside strings; host me
   assert.equal(E.css(`a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`, media), `a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`);
 });
 
+test("class tokens of a map several modules bundle: every module's class in a `class`, `:is(…)` in a selector; a composed value is `.a.b`", () => {
+  const M = new Elements(res({ "classes.quickAccessControlsClasses": { PanelSection: ["q1", "q2 q3"], PanelSectionTitle: "t1 t2", Row: ["r1"] } }), undefined, () => null);
+  assert.equal(M.classes("bs-quickAccessControlsClasses-PanelSection x"), "q1 q2 q3 x");
+  assert.equal(
+    M.css(".bs-quickAccessControlsClasses-PanelSection > .bs-quickAccessControlsClasses-PanelSectionTitle, .bs-quickAccessControlsClasses-Row {}", () => null),
+    ":is(.q1, .q2.q3) > .t1.t2, .r1 {}",
+  );
+  assert.doesNotMatch(M.missing() ?? "", /quickAccessControlsClasses/);
+});
+
 test("values: a component's first argument and an element event, cut down to 1 KiB", () => {
   assert.equal(componentValue("ToggleField", "onChange", true), true);
   assert.equal(componentValue("SliderField", "onChange", 4), 4);

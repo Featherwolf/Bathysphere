@@ -677,7 +677,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
           return h(`h${b.level}`, { key, style: b.align ? { "text-align": b.align } : undefined }, ...inlines(b.inl));
         case "ul":
         case "ol":
-          return h(b.t, { key }, ...b.items.map((it, i) => h("li", { key: i }, ...blocks(it))));
+          // an item that is one paragraph is its text, as `<li>text</li>` was: a `p` in it starts below the marker in Steam's CSS
+          return h(b.t, { key }, ...b.items.map((it, i) => h("li", { key: i }, ...(it.length === 1 && it[0]!.t === "p" ? inlines(it[0]!.inl) : blocks(it)))));
         case "quote":
           return h("blockquote", { key }, ...blocks(b.blocks));
         case "pre":
@@ -732,10 +733,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   }
 
   const pick = (o: Record<string, unknown>, ...ks: string[]): Record<string, unknown> => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
-  const cls = (map: string, key: string): string | undefined => {
-    const v = get(E.maps.get(map), key);
-    return typeof v === "string" ? v : undefined;
-  };
+  const cls = (map: string, key: string): string | undefined => E.variants(`bs-${map}-${key}`).join(" ") || undefined;
   const join = (...c: unknown[]): string => c.filter((x) => typeof x === "string" && x).join(" ");
 
   /** Decky's own components, host-written from Steam's components and class names to their public props (rule 9). */

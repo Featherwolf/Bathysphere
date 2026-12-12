@@ -2519,7 +2519,10 @@ they leave out.
    `basicAppDetailsSectionStylerClasses` and `playSectionClasses`: every one the corpus imports) give for each key of
    `[A-Za-z0-9_]` the token `bs-<map>-<key>` (`bs-gamepadDialogClasses-FieldLabel`). shim-l3 replaces each token, in
    `class` and in the class selectors of plugin CSS (§6.9), with Steam's class name from the pack's `classes.<map>`
-   lookup (§7.3), so the plugin never sees Steam's names. A token shim-l3 cannot map stays as it is (it matches
+   lookup (§7.3), so the plugin never sees Steam's names; where Steam bundles a map's rules into several modules
+   (Steam 10397658 has five Quick Access control maps, VR ones among them), with each of their classes: all of them
+   in a `class`, `:is(.a, .b)` in a selector, which keeps one class's specificity (a composed value `a b` is `.a.b`).
+   A token shim-l3 cannot map stays as it is (it matches
    nothing of Steam's), and the porting report counts it. Steam's readable names (`DialogButton`, `Panel`,
    `Focusable`, `gpfocus`; 12 corpus plugins write them) pass as written.
 9. **Components.** shim-l3 draws Steam's own component where Steam has one: `DialogButton` (`…Primary`,
@@ -3166,7 +3169,8 @@ decided separately (§7.2).
   `DialogButton`, which is Steam's secondary button, `ModalRoot`, `TextField`) and `classes.<map>` for each class map of
   rule 8, a `cssClass` `classMap` lookup without `key`, which yields the whole map (`key` is optional on a `classMap`
   lookup whose id starts with `classes.`, in the anchor schema and compat-ci's checks; maps with the same entries are
-  one, at runtime as in compat-ci). Unlike other points', a lookup of it that does not resolve
+  one, and several distinct ones merge into one whose keys hold each map's value, in the order of their sorted
+  entries, at runtime as in compat-ci, so it resolves). Unlike other points', a lookup of it that does not resolve
   pauses nothing (anchors/README.md): that component draws as a `div` with its children, that map's tokens stay as
   written, and `l3.health {point: "elements", ok: true, reason}` names them. A pack leaves out a lookup its era cannot
   resolve: a Vite build has no class map objects (its CSS-module classes are constants), and holds `Marquee`, the
