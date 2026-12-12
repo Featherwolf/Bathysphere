@@ -182,6 +182,7 @@ export class Styles {
       e.el.remove();
       m.delete(plugin);
       if (!m.size) this.docs.delete(doc);
+      if (![...this.docs.values()].some((x) => x.has(plugin))) this.written.delete(plugin);
     };
   }
 
@@ -189,6 +190,7 @@ export class Styles {
   clear(): void {
     for (const t of this.waiting.values()) clearTimeout(t);
     this.waiting.clear();
+    this.written.clear();
     for (const m of this.docs.values()) for (const e of m.values()) e.el.remove();
     this.docs.clear();
   }

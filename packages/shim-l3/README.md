@@ -208,7 +208,8 @@ host node, at most 10 reports a second); modals open through Steam's modal manag
 bar first and each part the plugin draws capped in a box of its own (Steam's dialog never scrolls
 the bar away), never with the plugin's class names on Steam's containers, and B, a tap outside,
 Cancel and an error in them close them through hostd; a host dialog over one is drawn in it, on
-top, keeping Steam's focus, while the plugin's events wait; a slot has an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
+top, keeping Steam's focus, while the plugin's events wait (a Quick Access dialog brings the
+renderer's styles into the main window's modal); a slot has an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
 skip a mount's elements. Self-test at start in a hidden test mount (scoped rule, fixed child kept
 inside, Popover API, `inert`).
 
@@ -295,7 +296,10 @@ A report is sent when it changes; a failure is final for the injection.
   updates, ref pushes and media, and the ref operations; and round 2's: a host dialog in a modal on
   top (opened over it, or before it), the bar in view however tall the modal, a `ModalRoot`'s props,
   a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
-  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most.
+  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most;
+  and round 3's: a box reported again once a component is marked again, no `doc` on a `textarea`, a
+  commit ending only its own tree's user move, a Quick Access dialog styled in a main-window modal,
+  and a `ModalRoot`'s content cap.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).
