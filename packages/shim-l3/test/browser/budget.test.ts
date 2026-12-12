@@ -162,6 +162,14 @@ test("a class added later is measured again within a frame; what was turned off 
   assert.equal((await drops()).length, 2);
 });
 
+test("a mount inside the mount (a slot) has a budget of its own: its elements do not count here", async () => {
+  const blend = (id: string): string => `<div id="${id}" style="backdrop-filter: blur(2px)"></div>`;
+  // 3 here and 3 in a slot: 6 in all, but at most 4 in each mount
+  const first = await mount(n(3, (i) => blend(`o${i}`)) + `<div data-bathysphere-l3-mount=""><div data-bs-plugin="p">${n(3, (i) => blend(`s${i}`))}</div></div>`);
+  assert.deepEqual(first, []);
+  assert.deepEqual(await drops(), []);
+});
+
 test("dashes: more than 1,000 in one stroke, or 10,000 in the mount, turn the dash array off", async () => {
   const first = await mount(
     `<svg width="1000" height="100"><path id="p" d="M0 0 H3000" stroke="red" stroke-dasharray="1 1"/>` +

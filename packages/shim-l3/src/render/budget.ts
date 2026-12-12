@@ -6,7 +6,9 @@
 // largest values in the plugin's stylesheets of what its transitions cover, and the rules with
 // user-action and input-state pseudo-classes as if they matched), and read again on every change
 // the budget can see, at most once a frame. A declaration over a limit is turned off for that
-// mount, its neutral value set inline with `!important` (it stays), and reported as a drop.
+// mount, its neutral value set inline with `!important` (it stays), and reported as a drop. A mount
+// inside the mount (a slot) has a budget of its own, so its elements are not counted here.
+import { MOUNT_ATTR } from "../constants";
 
 export interface Drop {
   kind: string;
@@ -244,6 +246,8 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     const found = new Map<string, { el: Element; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
 
     for (const el of mount.querySelectorAll("*")) {
+      const own = el.closest(`[${MOUNT_ATTR}]`);
+      if (own && own !== mount) continue;
       const cs = win.getComputedStyle(el);
       const inline = el.hasAttribute("style") ? style(el) : null;
       // what its state rules and the keyframes it or they name give it

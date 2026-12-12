@@ -39,6 +39,7 @@ import type { El, SteamReact } from "../react";
 import { get, isBag, isObject } from "../util";
 import { groupBlocks, linksOf, type Block, type Inline } from "@bathysphere/renderer";
 import { HOST_LINE_SECRET } from "./preprocess";
+import { budget } from "./budget";
 import { errorBoundary } from "./slot";
 
 export interface Node {
@@ -528,12 +529,15 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       confine(el);
       t.mounts.add(el);
       const off = E.styles.attach(t.plugin, el.ownerDocument);
+      // the paint budget (rule 15), measured before the mount is shown and again on every change it can see
+      const stop = budget(el, () => E.styles.sheetsIn(t.plugin, el.ownerDocument), (d) => t.drops(d));
       // a main-window tree's slot is drawn only in that window (hostd counts it there)
       setShown(!p.slot || !t.mainOnly || el.ownerDocument === t.doc);
       const scrolled = (): void => t.laid();
       el.addEventListener("scroll", scrolled, true);
       t.laid();
       return () => {
+        stop();
         off();
         el.removeEventListener("scroll", scrolled, true);
         t.mounts.delete(el);

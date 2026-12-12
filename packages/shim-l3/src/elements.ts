@@ -189,6 +189,12 @@ export class Styles {
     };
   }
 
+  /** The plugin's stylesheet in `doc` (the paint budget reads it, §6.8 rule 15). */
+  sheetsIn(plugin: string, doc: Document): CSSStyleSheet[] {
+    const s = this.docs.get(doc)?.get(plugin)?.el.sheet;
+    return s ? [s] : [];
+  }
+
   /** Every host style element (teardown). */
   clear(): void {
     for (const t of this.waiting.values()) clearTimeout(t);

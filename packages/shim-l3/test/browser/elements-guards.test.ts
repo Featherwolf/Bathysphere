@@ -200,6 +200,17 @@ test("refs: no focus or scroll while a host dialog of the instance is open; no f
   assert.deepEqual(pageErrors, []);
 });
 
+test("a mount's paint budget turns off what goes over before it is shown, and hostd hears of it as ui.paint", async () => {
+  const blends = Array.from({ length: 5 }, (_, i) => ({ key: `bl${i}`, tag: "div", props: { style: { "backdrop-filter": "blur(2px)", height: "4px" } } }));
+  await start(() => tree(...blends));
+  await section();
+  const p = await host.until(() => host.ops("ui.paint").map((m) => m.p).find((x) => (x["drops"] as unknown[]).length), "ui.paint with drops");
+  assert.deepEqual(p, { ...at, drops: [{ kind: "blend", n: 1 }] });
+  const off = await host.value<string[]>(`[...document.querySelectorAll('${SCOPE} div')].map((d) => d.style.getPropertyValue("backdrop-filter") + "/" + d.style.getPropertyPriority("backdrop-filter"))`);
+  assert.deepEqual(off.slice(-5), ["blur(2px)/", "blur(2px)/", "blur(2px)/", "blur(2px)/", "none/important"]);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("the frame backstop: one slow frame after a draw (a Steam hitch) is nothing; three in a row turn the look off, and the mount draws nothing", async () => {
   await start();
   await section();
