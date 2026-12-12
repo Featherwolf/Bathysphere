@@ -433,7 +433,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       const p = n.props ?? {};
       const props: Record<string, unknown> = { key: n.key };
       for (const [k, v] of Object.entries(p)) {
-        if ((UNSAFE.test(k) && !isHandler(k, v)) || (k === "href" && !(svg && typeof v === "string" && v.startsWith("#")) && tag !== "a")) continue;
+        if ((UNSAFE.test(k) && !isHandler(k, v)) || (k === "href" && !(svg && typeof v === "string" && v.startsWith("#")) && tag !== "a") || k === "src" || k === "poster") continue;
         if (k === "style") props["style"] = css(v);
         else if (k === "class") props["className"] = E.classes(v);
         else if (isHandler(k, v)) props[k] = elementHandler(n.key, k, v);

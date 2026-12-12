@@ -124,6 +124,7 @@ function section(value = "Ada"): Tree {
           { key: "img", tag: "img", props: { src: "asset:icon.png", alt: "icon" } },
           { key: "v1", tag: "video", props: { src: "https://video.akamai.steamstatic.com/a.webm", muted: "", poster: "asset:poster.png" } },
           { key: "v2", tag: "video", props: { src: "https://video.example.com/b.webm" } },
+          { key: "au", tag: "audio", props: { src: "https://audio.example.com/c.ogg" } },
           { key: "form", tag: "form", props: { onSubmit: "h:12" }, children: [{ key: "fb", tag: "button", props: { type: "submit" }, children: [{ key: "fbt", text: "Send" }] }] },
           { key: "move", tag: "div", props: { class: "move", onMouseMove: "h:13" }, children: [{ key: "mt", text: "move here" }] },
           { key: "evil", tag: "script", children: [{ key: "evt", text: "window.__pwned = 1" }] },
@@ -241,11 +242,12 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     svg: ["0 0 10 10", "2"],
     id: "bsabc-inner",
   });
-  // no script sink, no on* string, no HTML sink; a video plays only @steam-media, muted as delivered
+  // no script sink, no on* string, no HTML sink; a video plays only @steam-media, muted as delivered, and no other
+  // element loads a URL of its own
   const safe = await host.value<Record<string, unknown>>(`(() => {
     const p = document.querySelector('${SCOPE}');
     const v = [...p.querySelectorAll("video")];
-    return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
+    return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction], audio[src]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
   })()`);
   assert.deepEqual(safe, { script: 0, pwned: null, html: false, attrs: 0, srcs: ["https://video.akamai.steamstatic.com/a.webm", null], muted: true });
   // host media: the image and the CSS url() get the media worker's blob: URLs
