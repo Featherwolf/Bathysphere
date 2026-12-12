@@ -1160,7 +1160,8 @@ and its `surface.open` fails with `EBUSY`. The invoke `layout {surface, id, inst
 view, boxes, layer} -> {}` (Phase D, §6.8) brings shim-l3's report for such an instance, or its modal (`surface:
 "modal"`, no `inst`): `view` `{w, h}`, the CSS size of the window its mount is in; `boxes` `{<key>: [x, y, w, h,
 scrollLeft, scrollTop, scrollWidth, scrollHeight]}` in CSS px, `x` and `y` from the mount's top left, for the nodes with
-`ref` and their element children whose box changed (at most 2,000 per report, each `key` 1–64 bytes); `layer` the key
+`ref` and their element children whose box changed or that are first drawn with `ref` (at most 2,000 per report, each
+`key` 1–64 bytes); `layer` the key
 the host's layer shows, or `null`. hostd keeps the boxes of nodes the instance's newest tree delivered to that
 connection holds and forwards at most 30 per second per instance, one at a time, merging those it holds back (`view`
 and `layer` the latest's, `boxes` joined, the latest's alone once they would be more than 2,000, so a report stays
@@ -1324,11 +1325,20 @@ Rules that apply to every method:
   consumes it (step 6 above): one activation allows one such call; a
   `link.open`'s activation is spent on its own openUrl sheet. The window (2 s or 5 s below) does not count time
   while a host dialog of the plugin is open.
+- Dismissal: the user dismisses a plugin's modal by a client's `surface.close` of the modal (also of one the plugin
+  has just closed itself, by an id it was issued) or of its parent, or by their connection going while it shows the
+  modal (hostd's own close of the parent, as shim-l3's points change, counts too); and a confirm or details sheet by
+  anything but a confirm's OK: Cancel, B, closing the sheet, or its connection or the plugin's last surface going.
+  Until the plugin's next user activation, `ui.modal.open`, `ui.confirm` and `ui.details` are then `EPERM`, so a
+  plugin cannot open one again over the user's close; a modal the plugin closes itself, and a crash or stop of its
+  run, dismiss nothing, and a press counts from when hostd takes it, so one taken before the dismissal does not lift
+  it while the plugin's run is still starting.
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
   per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `system.sensors.read` 2/s;
-  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance; (Phase D)
+  `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance;
+  `ui.modal.open`, `ui.confirm` and `ui.details` 2/s each; (Phase D)
   `ui.styles` 2/s and `ui.ref` 20/s per surface instance. The
   `system.*.set` methods are `system.tdp.set`, `system.gpu.set`, `system.gpu.powerProfile.set`,
   `system.gpu.range.set`, `system.profile.set`, `system.cpuBoost.set`, `system.cpuGovernor.set`,
@@ -1570,14 +1580,15 @@ Per method:
   connection → `EPERM`. Limits: `title` 1–80 chars, `body` 1 B–4 KiB, `lines` ≤ 32 strings of ≤ 200 chars,
   `ok` and `cancel` 1–32 chars (`cancel` defaults to the host's "Cancel").
 - `ui.confirm`: resolves `true` for OK and `false` for Cancel, B, or the surface closing. `destructive: true`
-  draws OK as danger and puts the initial focus on Cancel.
-- `ui.details`: resolves `{}` when the user closes it.
+  draws OK as danger and puts the initial focus on Cancel. After a dismissal (above), `EPERM`.
+- `ui.details`: resolves `{}` when the user closes it. After a dismissal (above), `EPERM`.
 - `ui.modal.open`: `surface`/`id`/`inst` name an open surface instance of this plugin (not a modal); `tree` follows §6
   (root `panel`), or §6.8 when the parent is an `elements` instance (§5.2; the modal then opens on the shim-l3
   connection that shows it, else `EINVAL`); returns `{modalId}` (`m:<n>`, n decimal). The plugin updates it with
   `tree` messages for `("modal", modalId)` and receives its `ui.event`s with that surface and id. B, or closing the
-  parent surface, closes it and sends `surface.closed {surface: "modal", id}`. (Phase D) Over the plugin's share of
-  shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
+  parent surface, closes it and sends `surface.closed {surface: "modal", id}`; on an element-tree modal B and a tap
+  outside it close it at once, whatever its props say (§6.8 rule 9). After a dismissal (above), `EPERM`. (Phase D)
+  Over the plugin's share of shim-l3's queue (§7.1) no modal opens: `EBUSY`. `ui.modal.close`: closes it; an id that
   was never issued → `EINVAL`; an already closed one → `{}`.
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
   §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
@@ -1594,9 +1605,10 @@ Per method:
   `requestFullscreen` need a user activation of the plugin within 2 s, which they consume; `scrollIntoView` and
   `play` of a `video` the newest delivered tree has without `muted` need one, which they do not consume (else
   `EPERM`); these are checked when the call runs, after its rate limit, as `closeSideMenus`'s. `focus` needs one
-  too, which it does not consume, except one `focus` per move of Steam's focus that the user made, while that focus
-  is inside the instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3
-  checks both and drops it otherwise, so a plugin can hand focus on but not hold it. At most 20 per second per
+  too, which it does not consume, except one `focus` per move of Steam's focus that the user made (with the gamepad
+  or the keyboard, never a DOM focus event, so such a `focus` cannot lead to another), while that focus is inside the
+  instance's mount: without an activation hostd pushes it marked `noActivation: true`, and shim-l3 checks both and
+  drops it otherwise, so a plugin can hand focus on but not hold it. At most 20 per second per
   instance (`ERATE`). hostd pushes it as `ref` to the shim-l3 connection that shows the instance; while that
   connection holds as many of the plugin's pushes as §7.1 lets it, `EBUSY` (Steam is busy).
 - `ui.openUrl`: `url` is `https://`, ≤ 2,048 bytes, no userinfo, no port other than 443, host a valid hostname
@@ -1799,7 +1811,8 @@ write to the console) and `scheduler` to its microtask scheduler, the plugin's o
 `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined (from `plugin.json` and `package.json`), dynamic `import()` bundled
 in (the runtime still loads one module, §5.2), and imported images (png, jpg, jpeg, webp) as `asset:` references, one
 from outside `assets/` copied to `assets/<its path>`, and imported CSS files, their local `@import`s bundled in, as
-stylesheets added to the stand-ins' `document.head` when their module runs (§6.9; other imported files, such as
+stylesheets added to the stand-ins' `document.head` when their module runs, or as their text for a default import or a
+re-export (as rollup's CSS plugins give it, the importer's parse telling which; §6.9; other imported files, such as
 fonts and video, as empty strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; importing any
 other fails the build
 (esbuild's "No matching export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
@@ -1810,15 +1823,27 @@ string; read before the plugin's modules run when the manifest requests `storage
 else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
-corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors and functions (`Intl`'s members) throw
-`ENOTSUP`.
+corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Audio`, `XMLHttpRequest` and
+`getComputedStyle`, whose constructors and functions (`Intl`'s members) throw `ENOTSUP`.
 
 - **Renderer**: a react-reconciler host config whose instances are plain records, Decky components being host types
   of their own name; every update renders in a microtask of the turn that caused it (no Scheduler timers). After
   each commit the host instances that changed since the last one become §6 nodes again (the rest keep theirs) and
   the tree is pushed (`__bathys.pushTree`); the first tree answers `render`. For an instance whose `render` has
-  `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, and refs, `document`
-  and `window` follow §6.8 rule 11. The SDK will use this renderer and component map for a plugin with the element
+  `format: "elements"` (§5.2), and its modals, they become element-tree nodes (§6.8) instead, each keyed by its host
+  instance id (a text over 4 KiB in pieces keyed `<id>.<n>`), and refs, `document` and `window` follow §6.8 rule 11:
+  a Decky component (a forwardRef rendering its host type, whose React key it takes) draws the React content of its
+  props, and a string over 4 KiB in a prop of kind `node` (§6.8 rule 9) as text in pieces, in slots named by their
+  path, after its children (one in a prop or list field of another kind is cut to 4 KiB and logged, as no slot holds
+  it); every function prop gets a handler id of its own, so one function on a press
+  prop and another prop keeps its press (§6.8 rule 6); a `Dropdown`'s options travel with their position as `data`,
+  `selectedOption` the selected one's (−1 for none), and its `onChange` gets the plugin's option at the `data` it
+  receives; a `ConfirmModal`'s `onOK`, `onCancel` and `onMiddleButton` close the modal after the plugin's (or
+  alone, for a button it shows without one), as Steam's do. Attribute values are written as React DOM writes them
+  (a boolean of `aria-*`, `data-*` and `draggable` as text, another `""` or left out), and an attribute over 4 KiB
+  but a `data:` URL is cut to 4 KiB and logged, once per element and prop. A `style` element's `dangerouslySetInnerHTML` is its text. The
+  document's stylesheets go out with `ui.styles` (§6.9) at most every 600 ms, again after an `ERATE`, and
+  only for a plugin with the element look. The SDK will use this renderer and component map for a plugin with the element
   look (§3.2; future code), so its surfaces outside Steam get the same simplified §6 drawing. hostd validates every
   tree (§6.3, §6.8), so the renderer skips the SDK's own §6
   pass. A keyed element's host instance id is the §6 `key` of the first
@@ -1964,7 +1989,8 @@ corpus plugins), and `Intl`, `Audio` and `XMLHttpRequest`, whose constructors an
   - genuine incompatibilities (RULES.md rules 2 and 10), named by the porting report: other route patches,
     `addGlobalComponent` (until its own step, §6.8 rule 10), `afterPatch`, `findModule*`, `findInReactTree` on
     Steam's tree, `executeInTab`, `injectCssIntoTab`, portals into Steam, `WebSocket` (§5.4);
-  - small helpers (`sleep`, `joinClassNames`) work as their names say; not provided yet (throw `ENOTSUP`,
+  - small helpers (`sleep`, `joinClassNames`) work as their names say, and `GamepadButton` numbers Steam's buttons as
+    @decky/ui's typings do (a gamepad event's `detail.button`, §6.8 rule 6); not provided yet (throw `ENOTSUP`,
     listed by the porting report): `openFilePicker`, `Intl`, `Audio`, `XMLHttpRequest`, `createPortal`, and
     every other non-component export (other components: above).
 
@@ -2429,11 +2455,16 @@ they leave out.
    `Toggle`, or a component's function prop (rule 9). An event sends one `ui.event` (§8.2) for the innermost element
    with a handler for it; its `value` (≤ 1 KiB) is the event cut down to `type` and those of `target.value`,
    `target.checked`, `key`, `code`, `repeat`, `shiftKey`, `ctrlKey`, `altKey`, `button`, `clientX`, `clientY`,
-   `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has. The
-   renderer bubbles it through its records as React does, so `stopPropagation` works; `preventDefault` comes too
+   `deltaX`, `deltaY`, `scrollLeft`, `scrollTop`, `currentTime`, `duration`, `paused` and `newState` that it has (the
+   five from `scrollLeft` to `paused` its target's, beside the event's own). The
+   renderer bubbles it through its records as React does, so `stopPropagation` works, and the target's record takes
+   its `value`, `checked`, `paused`, `currentTime` and `duration`; `preventDefault` comes too
    late and changes nothing (the host never submits a form or follows a link). Move, wheel, scroll and `TimeUpdate`
-   events are coalesced to 10 per second per element (latest wins). A component's handler gets the arguments its
-   typings give, cut down to JSON as its `value` (≤ 1 KiB too; a gamepad event to `{detail: {button}}`). Only
+   events are coalesced to 10 per second per element (latest wins). The renderer passes a component's handler its
+   `value` as it is, or as an event-like object when it is an object or absent. A component's handler gets its first
+   argument cut down to JSON as its `value` (≤ 1 KiB too: a boolean, number or string as it is, a `Dropdown`'s option
+   to `{data}`, its position by §5.6, an event as an element's, anything else or no argument to no `value`, and of a
+   gamepad event only `detail.button`, as `{detail: {button}}`). Only
    `Click`, `ContextMenu` and
    `Submit` events and a component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`,
    `onOptionsButton`, `onSelected`) are user activations (§5.3); a load, an animation or a video's time never is.
@@ -2492,7 +2523,11 @@ they leave out.
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
    `className` follow rules 7 and 8. hostd delivers a component the allowlist does not name as a `div` with its
    children (its props and slots dropped). A component whose lookup does not resolve on a build draws as a `div`
-   with its children, and health names it (§7.3).
+   with its children, and health names it (§7.3). An element-tree modal always closes: B and a tap outside it close
+   it at once through hostd (`surface.close`), whatever `bCancelDisabled`, `bDisableBackgroundDismiss` or
+   `onEscKeypress` say, and shim-l3 never hands Steam the plugin's `onEscKeypress`, which runs from `surface.closed`
+   (§5.6). A `ConfirmModal`'s button handlers close the modal through hostd (§5.6), and every button it shows has
+   one, so Steam's `closeModal` is a no-op for the modal's own buttons only.
 10. **Mounts and layers.** Every mount the host makes for a plugin in Steam (a panel, a section, a page, each slot,
     the content of every modal component or menu, the layer below) is a host element with
     `contain: layout paint` and `isolation: isolate`, set inline with `!important`, around an element that carries
@@ -2515,31 +2550,46 @@ they leave out.
     plugins, `scrollIntoView` 8, `scrollTo` 5, `getBoundingClientRect` 4):
     - Records read their tag, attributes, `classList`, `dataset`, `style`, `textContent`, parent and children from
       the tree, and `querySelector`, `querySelectorAll`, `closest`, `matches` and `contains` search it (type, class,
-      id and attribute selectors with descendant and child combinators). As §5.6's refs do today, a record is
-      `isConnected` while its tree is mounted, has its parent record as `offsetParent` while its last box is not
+      id and attribute selectors, `:not()` of them, with descendant and child combinators, in lists; another selector
+      throws `ENOTSUP`). As §5.6's refs do today, a record is
+      `isConnected` while its tree is mounted, has its parent record (the document's `body` at the tree's top) as
+      `offsetParent` while its last box is not
       empty, the renderer's `document` as `ownerDocument` (no element focused, the plugin's `window` as
-      `defaultView`) and, as a `video`, `readyState` 4 and `networkState` 1.
+      `defaultView`) and, as a `video`, `readyState` 4 and `networkState` 1. An input's `value` is what its events
+      last said, else its `value` attribute.
     - Records change as DOM elements do (attributes, `className`, `classList`, `style`, `textContent`, and children
       appended, inserted or removed, made with `document.createElement`); a change goes out with the next tree as a
-      commit's does, and React's next commit of that element wins, as in a browser (21 corpus plugins style
-      elements directly). `addEventListener` and `removeEventListener` add and remove rule 6's handlers as `on…`
+      commit's does, and React's next commit of a prop wins over what the record set of that attribute or style
+      property, as React DOM's does (21 corpus plugins style elements directly). `addEventListener` and `removeEventListener` add and remove rule 6's handlers as `on…`
       props do.
     - `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `play`, `pause`, `showPopover`, `hidePopover`,
-      `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3).
+      `requestFullscreen` and `exitFullscreen` go to the host through `ui.ref` (§5.3), once a `layout` has reported
+      the node's box with `ref`, so hostd has a tree that marks it (a call from an effect of the commit that mounted
+      it would come before hostd's check of that tree); a node no ref holds (one a search found) is marked `ref: true`
+      in the next tree until its calls are answered (while the tree holds rule 3's 100, a search's next mark waits for
+      one of them to go, and fails with `EBUSY` if refs alone hold them, or with `EINVAL` if its tree unmounts first),
+      and a call it gets `EINVAL` for waits once more, for the box of
+      the marked tree (the one before may have come from an older tree's layout). A call fails with `EINVAL` if its
+      node leaves the tree first and `ETIMEDOUT` after 5 s without a box; shim-l3 reports again, in a later report,
+      the box of a node first drawn with `ref` that a report left out (past its 2,000 nodes).
     - Layout reads (`getBoundingClientRect`, `offset…`, `client…`, `scroll…`) are synchronous and return the box
       from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` and its element children (as
-      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), at most 2,000 nodes in tree order, on mount and
-      whenever a box changes, at most once a frame; so a read is about a frame old, and an empty box before the first. `window.innerWidth`, `innerHeight`
-      and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first).
+      EnhancedGV's gallery reads `strip.children[i].offsetLeft`), at most 2,000 nodes in tree order, on mount, when a
+      node is first drawn with `ref` and whenever a box changes, at most once a frame; so a read is about a frame old, and an empty box before the first. `offsetLeft` and `offsetTop` count from the offset
+      parent's content, its scroll included. Setting `scrollLeft` or `scrollTop` is a `scrollTo`. `window.innerWidth`, `innerHeight`
+      and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first); `fullscreenchange` reaches
+      `document` too, whose `fullscreenElement` is the record of the node the layer shows.
     - `document.head` and `document.body` take `style` elements (plugin CSS, §6.9); appending anything else to them
-      throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `getElementById` and
-      `querySelector(All)` work over the plugin's element trees.
-    - Anything else throws `ENOTSUP` (`click()`, `innerHTML`, `getComputedStyle`, `execCommand`, a canvas's
-      `getContext`, …), and the porting report counts it. On §6 instances refs stay as §5.6 says.
+      throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `createTextNode`,
+      `getElementById` and `querySelector(All)` work over the plugin's element trees.
+    - Anything else throws `ENOTSUP` (`click()`, `innerHTML` but a `style` element's, which is its text,
+      `getComputedStyle`, `execCommand`, a canvas's `getContext`, …), and the porting report counts it. On §6
+      instances refs stay as §5.6 says.
 12. **Focus and gamepad.** Steam's components join Steam's focus tree, as the points' re-provided contexts already
     allow (§7.3); a plain element is reached only inside a `Focusable` or one of Steam's components, as on Decky.
     Gamepad and focus callbacks are handler ids with rule 6's cut-down payloads. B, Menu, Guide, Quick Access and the
-    D-pad directions stay the host's (§6.6), so the props for them are dropped, with two mappings for the host
+    D-pad directions stay the host's (§6.6), so the props for them are dropped (B on an element-tree modal closes it,
+    rule 9), with two mappings for the host
     layer: while it is open, left and right on a focused `Focusable` in it go to that `Focusable`'s
     `onGamepadDirection`, and up and down are consumed, as a host-owned fullscreen gallery's are (§6.6); and when the
     host closes it, the `onCancelButton` of the focused `Focusable` in it, or of the nearest one around that, runs,
@@ -4249,6 +4299,28 @@ shim-l3 has (a close whose open is still queued cancels both), take no place in 
 opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
 connection. Then (round 5): a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
 leaves nothing behind. Then (round 6): shim-l3 answers a dialog it has nowhere to draw as its Cancel (§7.3).
+Then (3) the stand-ins send them (§5.6, §6.8, §6.9): element-tree nodes keyed by host instance ids, attributes as HTML
+and SVG name them, inline styles as CSS, Decky's components by name with their React content in slots, a handler id per
+function prop, a `Dropdown`'s options by position, refs as records whose host methods go through `ui.ref` once
+`layout` reported their box, the renderer's `document`, `window`'s size from `layout`, imported CSS files and
+`document` stylesheets through `ui.styles`, the class maps' tokens and `GamepadButton`; a component handler's `value`
+is its first argument; a `Focusable`'s `onFocus` and `onBlur` join `element-components.json` (EnhancedGV's focus
+highlights). Its reviews' fixes: an element-tree modal always closes on B or a tap outside, through hostd, and every
+button a `ConfirmModal` shows closes it; React's commit of a prop wins only over what a record set of it; offsets count
+from the parent's content; `scrollLeft` and `scrollTop` can be set; a `ui.ref` call fails when its node leaves or after
+5 s without a box, a search's mark goes once answered, and boxes are the tree's; a handler's `value` is nothing else
+than rule 6 lists; slots come after a component's children; a long string prop goes in a slot and a long attribute is
+cut; attribute values as React DOM writes them; `:not()`; `document.fullscreenElement`; a default CSS import gets its
+text only. Then (round 2): a long string in a component prop of another kind than `node` is cut, each cut logged once;
+the importer's parse tells a CSS import's use, a re-export being one for its text; a search's marks keep a tree within
+100 nodes with `ref`; a focus move the user made is a gamepad or keyboard one; and in hostd (§5.3) a plugin's modal the
+user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. Then (round 3): the
+dismissal covers host dialogs (a confirm's Cancel or B, a closed details sheet), the close of a modal's parent and an
+already closed modal's id, and `ui.confirm` and `ui.details` take 2 calls a second each; a search's call fails with
+`EBUSY` when refs alone hold 100 nodes and with `EINVAL` when its tree unmounts while it waits; a long string in a list
+field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. Then (round 4): a crash
+or stop with a dialog open dismisses nothing, and a press counts from when hostd takes it. shim-l3 does not draw them
+yet (step 4).
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder

@@ -22,6 +22,7 @@
 //! `/opt/pw-browsers/chromium`).
 
 mod cdp_support;
+mod e2e_support;
 mod harness;
 
 use std::collections::HashMap;
@@ -871,6 +872,95 @@ async fn an_element_look_plugin_is_checked_counted_and_sent_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
+const LOOK_FORK: &str = "io.github.featherwolf.e2e.look";
+
+/// A Decky fork with the element look (`tests/fixtures/e2e/decky_look`), built with `bathys-plugin build --decky` and run
+/// in the native runtime with the stand-ins (§5.6, §6.8, §6.9): its Quick Access tab is an element tree hostd accepts, with
+/// Decky's components by name, its `style` element scoped, a class token and a ref; shim-l3 gets its document stylesheets
+/// (an imported CSS file with its `@import`, and one it adds to `document.head`); a `layout` reaches its ref's record; of
+/// one function on a press prop and a focus prop, only the press opens the host layer (`ref`), as each prop has its own
+/// handler id; and a Focusable's `onFocus` (EnhancedGV's review cards light up with it) reaches the plugin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins() {
+    tokio::time::timeout(TEST_TIME, a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body())
+        .await
+        .expect("the test finishes");
+}
+
+async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let out = tempfile::tempdir().unwrap();
+    let fork = e2e_support::build_fork("decky_look", out.path());
+    let manifest: Value = serde_json::from_slice(&std::fs::read(fork.dir.join("manifest.json")).unwrap()).unwrap();
+    let js = std::fs::read_to_string(fork.dir.join("main.js")).unwrap();
+    let (h, _doubles, _packs, page) = element_host(&chrome, &[("look", manifest, js.as_str())], true).await;
+    let at = format!("plugin: '{LOOK_FORK}', surface: 'quickAccessTab', id: 'main'");
+    let r = shim_request(&page, "surface.open", format!("{{{at}, ctx: {{}}}}")).await;
+    let (inst, tree) = (r["v"]["inst"].clone(), r["v"]["tree"].clone());
+    assert_eq!(tree["type"], "elements", "{r}");
+    let section = &tree["children"][0];
+    assert_eq!((&section["tag"], &section["props"]["title"]), (&json!("PanelSection"), &json!("Look")), "{tree}");
+    let style = section["children"][0]["children"][0]["text"].as_str().unwrap();
+    assert!(style.starts_with("@scope") && style.contains("margin"), "{style}");
+    let focusable = &section["children"][1];
+    assert_eq!(focusable["props"]["className"], "bs-staticClasses-Title");
+    let (press, focus) =
+        (focusable["props"]["onOKButton"].as_str().unwrap(), focusable["props"]["onGamepadFocus"].as_str().unwrap());
+    assert_ne!(press, focus, "a handler id for each prop");
+    let on_focus = focusable["props"]["onFocus"].as_str().expect("a Focusable's onFocus is delivered");
+    let div = &focusable["children"][0];
+    assert_eq!((&div["ref"], &div["props"]["style"]["margin-top"]), (&json!(true), &json!("4px")), "{div}");
+    let key = div["key"].as_str().unwrap();
+
+    // The imported CSS file (its @import bundled in) and the stylesheet it adds to document.head, checked.
+    let styles = shim_got(
+        &page,
+        "styles",
+        0,
+        &format!("m.ev === 'styles' && m.p.plugin === '{LOOK_FORK}' && m.p.sheets.length === 2"),
+    )
+    .await;
+    let sheets: Vec<&str> = styles["sheets"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
+    assert!(sheets[0].contains("base") && sheets[0].contains("look") && sheets[1].contains("added"), "{sheets:?}");
+    assert!(sheets.iter().all(|s| s.starts_with("@scope")), "{sheets:?}");
+
+    // shim-l3's layout reaches the ref's record: a resize, and the box its getBoundingClientRect reads.
+    let layout = format!("{{{at}, inst: {inst}, view: {{w: 1000, h: 700}}, boxes: {{'{key}': [0, 0, 600, 40, 0, 0, 600, 40]}}, layer: null}}");
+    assert_eq!(shim_request(&page, "ui.layout", layout).await["ok"], true);
+    let tree_has = |text: &str| {
+        format!("m.ev === 'surface.tree' && m.p.inst === {inst} && JSON.stringify(m.p.tree).includes('{text}')")
+    };
+    shim_got(&page, "the width", 0, &tree_has("width 600")).await;
+
+    // Focus moving onto it is no user activation: no layer. A press (A, its gamepad event) is, and its ui.ref goes out.
+    assert_eq!(
+        shim_request(&page, "ui.event", format!("{{{at}, inst: {inst}, handler: '{focus}'}}")).await["ok"],
+        true
+    );
+    shim_got(&page, "the focus", 0, &tree_has("asked focus EPERM")).await;
+    let pressed = format!("{{{at}, inst: {inst}, handler: '{press}', value: {{detail: {{button: 1}}}}}}");
+    assert_eq!(shim_request(&page, "ui.event", pressed).await["ok"], true);
+    shim_got(&page, "the press", 0, &tree_has("asked focus EPERM, press ok")).await;
+    assert_eq!(
+        shim_request(
+            &page,
+            "ui.event",
+            format!("{{{at}, inst: {inst}, handler: '{on_focus}', value: {{type: 'focus'}}}}")
+        )
+        .await["ok"],
+        true
+    );
+    shim_got(&page, "onFocus", 0, &tree_has("focused true")).await;
+    let layer = shim_got(&page, "ref", 0, "m.ev === 'ref'").await;
+    assert_eq!(
+        layer,
+        json!({"plugin": LOOK_FORK, "surface": "quickAccessTab", "id": "main", "inst": inst, "key": key, "op": "requestFullscreen"})
+    );
+    assert_eq!(shim_count(&page, "m.ev === 'ref'").await, 1);
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
 /// A shim-l3 double page with the L3 doubles, `l2` and `l3` on and the plugins `(dir, manifest, js)` installed and
 /// mounted, and the `elements` point reported healthy unless `healthy` is false.
 async fn element_host(
@@ -1087,10 +1177,10 @@ const LIVE: &str = "io.example.steam.live";
 /// An element look plugin whose renders, `layout`s and closes show: its Quick Access tab holds an `svg` whose `#x`
 /// uses `#y`, and buttons open a modal (`h:1`, a paragraph; `h:5`, an `svg` whose `#y` uses `#x`), refresh (`h:2`),
 /// crash it out of memory (`h:3`) and push the tab (`h:4`). Its route page's element tree takes 1.5 s to render. Every
-/// render sets its stylesheets (at most 2 a second).
+/// render sets its stylesheets (at most 2 a second). When its modal closes, it opens it again at once.
 const LIVE_JS: &str = r##"const b = globalThis.__bathys;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let renders = 0, why = "-", app = "-", times = [], busy = false, overlap = false, last = "-";
+let renders = 0, why = "-", app = "-", times = [], busy = false, overlap = false, last = "-", parent;
 const icon = (from, to) => [{ key: "s", tag: "svg", children: [
   { key: "f", tag: "g", props: { id: from }, children: [{ key: "u", tag: "use", props: { href: "#" + to } }] },
   { key: "t", tag: "g", props: { id: to } }] }];
@@ -1118,7 +1208,7 @@ b.onInvoke(async (m, p) => {
     busy = false;
   }
   if (m === "ui.event") {
-    const at = { surface: p.surface, id: p.id, inst: p.inst };
+    const at = (parent = { surface: p.surface, id: p.id, inst: p.inst });
     if (p.handler === "h:1") await b.call("ui.modal.open", { ...at, tree: { type: "elements", children: [{ key: "m", tag: "p" }] } });
     if (p.handler === "h:5") await b.call("ui.modal.open", { ...at, tree: { type: "elements", children: icon("y", "x") } });
     if (p.handler === "h:2") { why = "refresh"; await b.call("ui.refresh", at); }
@@ -1126,6 +1216,10 @@ b.onInvoke(async (m, p) => {
     if (p.handler === "h:4") b.pushTree(p.surface, p.id, tab(), p.inst);
   }
   if (m === "surface.closed") b.log("info", "CLOSED " + p.surface + " " + (p.inst === undefined ? "-" : p.inst));
+  if (m === "surface.closed" && p.surface === "modal") {
+    const tree = { type: "elements", children: [{ key: "m", tag: "p" }] };
+    await b.call("ui.modal.open", { ...parent, tree }).then(() => b.log("info", "REOPENED"), (e) => b.log("info", "REOPEN " + e.code));
+  }
   return {};
 });"##;
 
@@ -1226,6 +1320,9 @@ async fn the_element_look_follows_its_point_body() {
     assert_eq!(m["tree"]["type"], "elements", "{m}");
     let close = |modal: &Value| format!("{{plugin: '{LIVE}', surface: 'modal', id: {modal}}}");
     assert_eq!(shim_request(&page, "surface.close", close(&m["modalId"])).await["ok"], true);
+    // §5.3: the user closed it, so the plugin's reopening it at once is refused until a press (past the 2 a second).
+    logged(&h, &id, "REOPEN EPERM").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let n3 = shim_count(&page, "true").await;
     assert_eq!(shim_request(&page, "ui.event", event(5)).await["ok"], true);
     let m = shim_got(&page, "the modal", n3, "m.ev === 'modal.open'").await;

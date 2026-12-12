@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
-import { build, type BuildFailure, type Message, type Metafile, type Plugin } from "esbuild";
+import { build, transform, type BuildFailure, type Loader, type Message, type Metafile, type Plugin, type PluginBuild } from "esbuild";
 import type { Diagnostic } from "./diagnostics.js";
 
 export interface BundleOptions {
@@ -117,7 +117,9 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * `decky-frontend-lib` and `react-dom` resolve to the stand-in, `react` and `react/jsx-runtime` to its
  * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
  * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
- * package holds only assets/, §3.1) and other imported files empty strings; JSX follows the fork's tsconfig;
+ * package holds only assets/, §3.1), imported CSS files (their `@import`s bundled in) stylesheets added to the
+ * stand-ins' `document.head` when their module runs (§6.9), or their text for a default import or a re-export, and other imported files
+ * empty strings; JSX follows the fork's tsconfig;
  * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
  * bundled in.
  */
@@ -138,6 +140,25 @@ function decky(root: string, entry: string) {
     setup(b) {
       b.onResolve({ filter: /^(@decky\/(ui|api)|decky-frontend-lib|react-dom)(\/.*)?$/ }, (a) => ({ path: join(dir, "src", /\/dist\/logger$/.test(a.path) ? "logger.ts" : "index.ts") }));
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
+      // A CSS file imported for its text (`import css from "./x.css"`, as rollup's CSS plugins give it, or re-exported)
+      // gets only that; one imported for its effect is added to the stand-ins' document.head. The importer's parse says which.
+      b.onResolve({ filter: /\.css$/ }, async (a) => {
+        if (a.pluginData === "css" || !a.importer) return undefined;
+        const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: "css" });
+        const loader = (/\.[cm]?([jt]sx?)$/.exec(a.importer)?.[1] ?? "js") as Loader;
+        // Decorators lowered (TypeScript's, parameters' too, and JavaScript's), as acorn parses none; a re-export becomes an import.
+        const tsconfigRaw = { compilerOptions: { verbatimModuleSyntax: true, experimentalDecorators: true } };
+        const { code } = await transform(readFileSync(a.importer, "utf8"), { loader, format: "esm", target: "es2022", tsconfigRaw });
+        const bound = (parse(code, { ecmaVersion: "latest", sourceType: "module" }).body as any[]).some((s) => s.source?.value === a.path && s.specifiers?.length);
+        return r.errors.length ? { errors: r.errors } : { path: r.path, suffix: bound ? "?text" : "" };
+      });
+      b.onLoad({ filter: /\.css$/ }, async (a) => {
+        const url = { name: "url", setup: (c: PluginBuild) => c.onResolve({ filter: /.*/ }, (u) => (u.kind === "url-token" ? { external: true } : undefined)) };
+        const sheet = await build({ entryPoints: [a.path], bundle: true, write: false, logLevel: "silent", plugins: [url] });
+        const css = JSON.stringify(sheet.outputFiles[0]!.text);
+        const apply = `const s = document.createElement("style");\ns.textContent = ${css};\ndocument.head.appendChild(s);\n`;
+        return { contents: `${a.suffix === "?text" ? "" : apply}export default ${css};\n`, loader: "js" };
+      });
       b.onLoad({ filter: /\.[^./\\]+$/ }, (a) => {
         if (/\.([cm]?[jt]sx?|json)$/.test(a.path)) return undefined;
         if (!/\.(png|jpe?g|webp)$/.test(a.path)) return { contents: "", loader: "text" };
@@ -157,7 +178,7 @@ function decky(root: string, entry: string) {
 }
 
 /** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` only these members; its XMLHttpRequest and Intl throw ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
+const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
 
 type AnyNode = Node & Record<string, unknown>;
 

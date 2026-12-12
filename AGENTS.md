@@ -161,8 +161,11 @@ Done:
 In progress: Decky plugins drawn as they look on Decky (under Next), in steps: 2a, bathys-proto's checks of element
 trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#45: manifest `look`, `format:
 "elements"`, the checks off the async runtime within a per-plugin budget, the document count, `ui.styles`, `ui.ref`,
-`layout` and the `styles` and `ref` pushes), reviewed in six rounds and a check of round 6's fixes; then
-3, the stand-ins; 4, shim-l3; 5, the device test.
+`layout` and the `styles` and `ref` pushes), reviewed in six rounds and a check of round 6's fixes; 3, the stand-ins
+(#46: element trees from the stand-ins, refs as records through `ui.ref` and `layout`, the renderer's `document`,
+`ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts), with four
+rounds of review fixed, the last three with hostd refusing a modal or host dialog again after the user dismissed one,
+until a press; then 4, shim-l3; 5, the device test.
 
 Next, in the order the owner agreed:
 - The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release

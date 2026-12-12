@@ -339,6 +339,13 @@ pub(super) fn shown<'a>(slot: &'a Slot, t: &Target) -> Option<&'a Shown> {
     }
 }
 
+/// Was `id` one of the plugin's modal ids (`m:<n>`, n from 1 to `seq`)?
+fn issued(id: &str, seq: u64) -> bool {
+    id.strip_prefix("m:")
+        .and_then(|d| d.parse().ok())
+        .is_some_and(|n: u64| (1..=seq).contains(&n) && id == format!("m:{n}"))
+}
+
 /// Is `value` of the right type for the handler (§8.2: per node type; an element tree's event, §6.8 rule 6)?
 fn value_fits(info: &HandlerInfo, v: Option<&Value>) -> bool {
     let Some(node_type) = info.node_type else {
@@ -841,7 +848,7 @@ impl Core {
             self.surface_closed(plugin, s, id, inst);
         }
         if nothing_left {
-            self.ctx.svc().dialogs.close_for_plugin(plugin);
+            self.ctx.svc().dialogs.surfaces_closed(plugin);
         }
     }
 
@@ -876,6 +883,10 @@ impl Core {
                     if empty {
                         self.close_instance(slot, plugin, inst, &mut closed, &mut pushes);
                     }
+                }
+                // §5.3: the modal went with the user's connection.
+                if closed.iter().any(|c| c.0.is_modal()) {
+                    self.ctx.svc().broker.dismiss(plugin);
                 }
                 work.push((plugin.clone(), closed, pushes, !slot.shows_anything()));
             }
@@ -1194,6 +1205,10 @@ impl Core {
         let (closed, pushes, nothing_left) = {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
+            // §5.3: a client's close of the plugin's modal, even one the plugin closed a moment before, dismisses it.
+            if p.surface.is_modal() && issued(&p.id, slot.modal_seq) {
+                self.ctx.svc().broker.dismiss(&p.plugin);
+            }
             let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
             let mut closed = Vec::new();
             let mut pushes = Vec::new();
@@ -1223,6 +1238,10 @@ impl Core {
                     }
                 }
             }
+            // So does its close of the modal's parent (§5.3).
+            if closed.iter().any(|c| c.0.is_modal()) {
+                self.ctx.svc().broker.dismiss(&p.plugin);
+            }
             (closed, pushes, !slot.shows_anything())
         };
         self.after_close(&p.plugin, closed, pushes, nothing_left);
@@ -1231,7 +1250,7 @@ impl Core {
 
     /// `ui.event` (§8.2, §6.2).
     pub async fn ui_event(self: &Arc<Self>, conn: ConnId, p: &UiEventParams) -> RpcResult<()> {
-        let info = {
+        {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
             let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
@@ -1252,17 +1271,16 @@ impl Core {
                 }
             }
             slot.touch(conn);
-            (info, may_press)
-        };
-        let (info, may_press) = info;
-        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
-        if may_press && activates(&info, p.value.as_ref()) {
-            let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
-            self.ctx
-                .svc()
-                .broker
-                .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
+            // Under the lock, before the run is awaited: a close that came after this press stays a dismissal (§5.3).
+            if may_press && activates(&info, p.value.as_ref()) {
+                let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
+                self.ctx
+                    .svc()
+                    .broker
+                    .record_activation(&p.plugin, UserActivation::UiEvent { node_type, prop: info.prop.to_owned() });
+            }
         }
+        let run = self.ensure_running(&p.plugin, StartPolicy::Interactive).await?;
         let inv = Invoke::UiEvent(InvokeUiEvent {
             surface: p.surface,
             id: p.id.clone(),
@@ -1530,6 +1548,12 @@ impl Core {
             if slot.modal.is_some() {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a modal open"));
             }
+            if self.ctx.svc().broker.dismissed(&plugin) {
+                return Err(rpc_err(
+                    ErrorCode::Eperm,
+                    "the user closed its modal or dialog: it opens again after a press",
+                ));
+            }
             let conn = slot
                 .recent
                 .iter()
@@ -1584,15 +1608,10 @@ impl Core {
 
     /// `ui.modal.close`.
     pub async fn close_modal(self: &Arc<Self>, plugin: &PluginId, modal_id: &str) -> RpcResult<()> {
-        let n: u64 = modal_id
-            .strip_prefix("m:")
-            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) && !(d.len() > 1 && d.starts_with('0')))
-            .and_then(|d| d.parse().ok())
-            .ok_or_else(|| rpc_err(ErrorCode::Einval, "no such modal"))?;
         let (closed, pushes) = {
             let mut st = self.lock();
             let slot = st.slot(plugin);
-            if n == 0 || n > slot.modal_seq {
+            if !issued(modal_id, slot.modal_seq) {
                 return Err(rpc_err(ErrorCode::Einval, "no such modal"));
             }
             match slot.modal.take() {

@@ -477,10 +477,27 @@ impl HostDialogs {
         }
     }
 
+    /// §5.3: the user dismissed a plugin's confirm or details sheet (anything but OK), or its connection or the plugin's
+    /// last surface went (not a crash or stop); hostd's own (`steam.restart`'s) are never dismissed. Called under the
+    /// table lock while the dialog is still in it, so no `ui.confirm` comes in between.
+    fn dismissed(&self, d: &OpenDialog) {
+        if let (DialogKind::Confirm | DialogKind::Details, Some(sh)) = (d.kind, self.shared.upgrade()) {
+            if !bathys_proto::api::is_host_plugin_id(d.plugin.as_str()) {
+                sh.limits.dismiss(&d.plugin);
+            }
+        }
+    }
+
     /// Cancel every dialog that went to `conn` (it is gone: nothing is pushed).
     pub(crate) fn connection_closed(&self, conn: ConnId) {
-        let ids: Vec<String> =
-            self.lock().by_id.iter().filter(|(_, d)| d.conn == conn).map(|(k, _)| k.clone()).collect();
+        let ids: Vec<String> = self
+            .lock()
+            .by_id
+            .iter()
+            .filter(|(_, d)| d.conn == conn)
+            .inspect(|(_, d)| self.dismissed(d))
+            .map(|(k, _)| k.clone())
+            .collect();
         for id in ids {
             self.finish(&id, None, false);
         }
@@ -531,6 +548,14 @@ impl HostDialogs {
             let mut t = self.lock();
             if t.by_plugin.contains_key(&dialog.plugin) {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a host dialog open"));
+            }
+            if matches!(dialog.kind, DialogKind::Confirm | DialogKind::Details)
+                && self.shared.upgrade().is_some_and(|sh| sh.limits.dismissed(&dialog.plugin))
+            {
+                return Err(rpc_err(
+                    ErrorCode::Eperm,
+                    "the user closed its modal or dialog: it asks again after a press",
+                ));
             }
             t.by_plugin.insert(dialog.plugin.clone(), id.clone());
             t.by_id.insert(
@@ -593,7 +618,7 @@ impl Dialogs for HostDialogs {
             if d.conn != from {
                 return Err(rpc_err(ErrorCode::Eperm, "only the connection that received the dialog may answer it"));
             }
-            match (d.kind, &p.value) {
+            let answer = match (d.kind, &p.value) {
                 (DialogKind::Details, None) => None,
                 (DialogKind::Details, Some(_)) => {
                     return Err(rpc_err(ErrorCode::Einval, "a details dialog is answered with null"))
@@ -610,7 +635,11 @@ impl Dialogs for HostDialogs {
                 }
                 (_, Some(v @ DialogValue::Bool(_))) => Some(v.clone()),
                 _ => return Err(rpc_err(ErrorCode::Einval, "this dialog is answered with true or false")),
+            };
+            if answer != Some(DialogValue::Bool(true)) {
+                self.dismissed(d);
             }
+            answer
         };
         self.finish(&p.dialog_id, answer, false);
         Ok(())
@@ -626,12 +655,22 @@ impl Dialogs for HostDialogs {
             self.finish(&id, None, true);
         }
     }
+
+    fn surfaces_closed(&self, plugin: &PluginId) {
+        {
+            let t = self.lock();
+            if let Some(d) = t.by_plugin.get(plugin).and_then(|i| t.by_id.get(i)) {
+                self.dismissed(d);
+            }
+        }
+        self.close_for_plugin(plugin);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker::test_support::{call, Env};
+    use crate::broker::test_support::{call, Env, TestConn};
     use crate::broker::UserActivation;
     use crate::types::ClientKind;
     use serde_json::json;
@@ -937,6 +976,79 @@ mod tests {
         assert_eq!(e.code, ErrorCode::Einval, "answered dialogs are gone");
     }
 
+    /// §5.3: Cancel, B, closing a details sheet, its connection going and the plugin's surfaces closing dismiss its
+    /// confirms and details sheets until its next user activation; OK does not. Each is limited to 2 a second.
+    #[tokio::test(start_paused = true)]
+    async fn a_dismissed_dialog_asks_again_only_after_a_press() {
+        let env = Env::started().await;
+        let c = env.call_ctx(M, &[]);
+        let (confirm, details) = (json!({"title": "t", "body": "b", "ok": "OK"}), json!({"title": "t", "body": "b"}));
+        let mut home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        let ask = |to: &TestConn, method: &'static str, p: &Value| {
+            let (ctx, c2, p) = (env.ctx.clone(), c.clone(), p.clone());
+            let task = tokio::spawn(async move { ctx.svc().broker.call(&c2, method, &p).await });
+            let to = to.clone();
+            async move {
+                let (ev, p) = to.next_push().await;
+                assert_eq!(ev, "dialog.open", "{method}");
+                (task, p["dialogId"].as_str().unwrap().to_owned())
+            }
+        };
+        let answer = |id: String, v: Value| serde_json::from_value(json!({"dialogId": id, "value": v})).unwrap();
+        // Refused at once with EPERM (a dialog that opened instead would wait for the user: the timeout ends the wait).
+        let refused = |method: &'static str, p: &Value| {
+            let ask = call(&env, &c, method, p.clone());
+            async {
+                matches!(tokio::time::timeout(Duration::from_secs(5), ask).await, Ok(Err(e)) if e.code == ErrorCode::Eperm)
+            }
+        };
+        let press = || env.ctx.svc().broker.record_activation(&c.plugin.id, click());
+        let next = || tokio::time::advance(Duration::from_secs(1));
+        // OK dismisses nothing (the next one opens); Cancel does.
+        for v in [true, false] {
+            let (task, id) = ask(&home, "ui.confirm", &confirm).await;
+            env.ctx.svc().dialogs.answer(home.conn, &answer(id, json!(v))).unwrap();
+            assert_eq!(task.await.unwrap().unwrap(), json!(v));
+            next().await;
+        }
+        assert!(refused("ui.details", &details).await, "Cancel");
+        assert!(refused("ui.confirm", &confirm).await);
+        press();
+        next().await;
+        let (task, id) = ask(&home, "ui.details", &details).await;
+        env.ctx.svc().dialogs.answer(home.conn, &answer(id, Value::Null)).unwrap();
+        task.await.unwrap().unwrap();
+        next().await;
+        assert!(refused("ui.confirm", &confirm).await, "a closed details sheet");
+        press();
+        next().await;
+        let (task, _) = ask(&home, "ui.confirm", &confirm).await;
+        env.ctx.clients().unregister(home.conn);
+        task.await.unwrap().unwrap();
+        home = env.connect(ClientKind::Home);
+        env.sup.set_target(Some(home.conn));
+        next().await;
+        assert!(refused("ui.confirm", &confirm).await, "its connection went");
+        press();
+        next().await;
+        let (task, _) = ask(&home, "ui.details", &details).await;
+        env.ctx.svc().dialogs.surfaces_closed(&c.plugin.id);
+        task.await.unwrap().unwrap();
+        assert_eq!(home.next_push().await.0, "dialog.closed");
+        next().await;
+        assert!(refused("ui.details", &details).await, "its surfaces closed");
+        press();
+        next().await;
+        for _ in 0..2 {
+            let (task, id) = ask(&home, "ui.confirm", &confirm).await;
+            env.ctx.svc().dialogs.answer(home.conn, &answer(id, json!(true))).unwrap();
+            task.await.unwrap().unwrap();
+        }
+        let third = tokio::time::timeout(Duration::from_secs(5), call(&env, &c, "ui.confirm", confirm.clone())).await;
+        assert!(matches!(third, Ok(Err(e)) if e.code == ErrorCode::Erate), "2 a second");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn dialogs_need_a_surface_and_cancel_when_the_connection_goes() {
         let env = Env::started().await;
@@ -956,7 +1068,9 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap(), json!(false), "cancelled");
         assert!(!env.ctx.svc().dialogs.has_open(&c.plugin.id));
 
-        // close_for_plugin cancels a details dialog with {} and tells the renderer.
+        // close_for_plugin cancels a details dialog with {} and tells the renderer (after a press: the cancel above
+        // dismissed the plugin's dialogs, §5.3).
+        env.ctx.svc().broker.record_activation(&c.plugin.id, click());
         let home = env.connect(ClientKind::Home);
         env.sup.set_target(Some(home.conn));
         let ctx = env.ctx.clone();
