@@ -207,7 +207,14 @@ export function untrackMoves(): void {
   moves.clear();
 }
 
-export type Send = (op: "ui.event" | "link.open" | "ui.layout", p: Record<string, unknown>) => void;
+export type Send = (op: "ui.event" | "link.open" | "ui.layout" | "ui.paint", p: Record<string, unknown>) => void;
+
+/** The frame backstop (rule 15): frames watched after a mount is shown, updated or re-measured. */
+const WATCH_FRAMES = 30;
+/** Three frames in a row over 100 ms (Steam itself holds up single frames: up to 147 ms in a VM's Big Picture) or one over 1 s. */
+const SLOW_MS = 100;
+const SLOW_RUN = 3;
+const STALL_MS = 1000;
 
 /** One element-tree instance or modal: its tree, its mounts and refs, and what it says to hostd. */
 export class Target {
@@ -225,6 +232,10 @@ export class Target {
   private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
+  /** Frames the backstop still watches (0: not watching). */
+  private watching = 0;
+  /** The frame (ms) that tripped the backstop: the mounts draw nothing (hostd turned the plugin's look off). */
+  slow: number | null = null;
   closed = false;
 
   constructor(
@@ -308,6 +319,41 @@ export class Target {
       this.refs.set(key, f);
     }
     return f;
+  }
+
+  /** What the paint budget turned off in a mount (rule 15). */
+  drops(drops: { kind: string; n: number }[]): void {
+    if (!this.closed && drops.length) this.send("ui.paint", { drops });
+    this.frames();
+  }
+
+  /**
+   * The frame backstop (rule 15), after a mount is shown, updated or re-measured: three frames in a row over 100 ms,
+   * or one over 1 s, within the next 30 turn the plugin's element look off. A hidden window's frames do not count
+   * (it draws none, so the gap after it is no frame).
+   */
+  frames(): void {
+    const win = this.doc.defaultView;
+    if (this.closed || this.slow !== null || !win) return;
+    const was = this.watching;
+    this.watching = WATCH_FRAMES;
+    if (was) return;
+    let last = win.performance.now();
+    let run = 0;
+    const step = (now: number): void => {
+      const d = now - last;
+      last = now;
+      if (this.closed || this.doc.hidden) return void (this.watching = 0);
+      run = d > SLOW_MS ? run + 1 : 0;
+      if (d > STALL_MS || run >= SLOW_RUN) {
+        this.watching = 0;
+        this.slow = Math.round(d);
+        this.send("ui.paint", { drops: [], slowMs: this.slow });
+        return this.notify();
+      }
+      if (--this.watching > 0) win.requestAnimationFrame(step);
+    };
+    win.requestAnimationFrame(step);
   }
 
   /** A mount was drawn or updated: report the boxes that changed, at most 10 times a second. */
@@ -493,8 +539,11 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         t.mounts.delete(el);
       };
     }, [t]);
-    // a slot may be drawn in a root of Steam's own, outside the point's boundary: one of its own
-    const kids = shown ? (p.children ?? null) : null;
+    // every draw (shown, updated) is watched by the frame backstop (rule 15)
+    useLayoutEffect(() => t.frames());
+    // a slot may be drawn in a root of Steam's own, outside the point's boundary: one of its own; nothing once the
+    // backstop turned the plugin's look off
+    const kids = shown && t.slow === null ? (p.children ?? null) : null;
     // in a modal: no taller than its share of Steam's dialog, which so never scrolls the bar away; hidden under a host dialog
     const style = { ...(p.cap ? { maxHeight: p.cap, overflowY: "auto" } : {}), ...(t.hidden() ? { display: "none" } : {}) };
     return h("div", { ref, [MOUNT]: "", style }, h("div", { "data-bs-plugin": t.plugin }, p.slot ? h(Boundary, null, kids) : kids));

@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-vite",
-  "version": 4,
+  "version": 5,
   "appliesTo": {
     "bundler": "vite"
   },
@@ -93,6 +93,35 @@
         "theme.dialogButton",
         "theme.appDetailsRoot",
         "theme.qamContainer"
+      ]
+    },
+    "elements": {
+      "description": "Element trees drawn as they look on Decky (SPEC 6.8, 6.9): Steam's components and class maps. A lookup that does not resolve pauses nothing: its component draws as a div with its children and its map's tokens stay as written; a lookup this era cannot resolve is left out.",
+      "lookups": [
+        "core.react",
+        "renderer.focusable",
+        "renderer.dialogButton",
+        "renderer.modalRoot",
+        "renderer.showModal",
+        "renderer.textField",
+        "component.field",
+        "component.toggleField",
+        "component.toggle",
+        "component.dialogCheckbox",
+        "component.sliderField",
+        "component.dropdown",
+        "component.dropdownItem",
+        "component.dialogButtonPrimary",
+        "component.dialogHeader",
+        "component.sidebarNavigation",
+        "component.scrollPanelGroup",
+        "component.confirmModal",
+        "component.dialogBody",
+        "component.dialogBodyText",
+        "component.dialogFooter",
+        "component.dialogSubHeader",
+        "component.dialogControlsSection",
+        "component.dialogControlsSectionHeader"
       ]
     }
   },
@@ -585,6 +614,300 @@
         "file": "src/js/steampal/home/quickaccess/quickaccessmenu.module.scss",
         "name": "Container",
         "value": "z-7owsLBLxU-"
+      }
+    },
+    {
+      "id": "component.field",
+      "description": "Steam's gamepad dialog field: a label, a description and an icon beside its children.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "iconLocation",
+          "scrollIntoViewWhenChildFocused",
+          "spacingBetweenLabelAndChild"
+        ]
+      }
+    },
+    {
+      "id": "component.toggleField",
+      "description": "Steam's toggle field: the component that draws the ToggleField of the current UI (gamepad or desktop).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "ToggleField"
+        ]
+      }
+    },
+    {
+      "id": "component.toggle",
+      "description": "Steam's toggle switch: the component that draws the ToggleControl of the current UI.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "ToggleControl"
+        ]
+      }
+    },
+    {
+      "id": "component.dialogCheckbox",
+      "description": "Steam's dialog checkbox, a class that keeps its own checked state.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "DialogCheckbox"
+        ],
+        "types": [
+          "class"
+        ]
+      }
+    },
+    {
+      "id": "component.sliderField",
+      "description": "Steam's slider field: the component that draws the SliderField of the current UI.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "SliderField"
+        ]
+      }
+    },
+    {
+      "id": "component.dropdown",
+      "description": "Steam's dialog drop-down, a class that opens a menu of its rgOptions.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "onMenuWillOpen",
+          "rgOptions",
+          "ShowMenu"
+        ],
+        "types": [
+          "class"
+        ]
+      }
+    },
+    {
+      "id": "component.dropdownItem",
+      "description": "Steam's drop-down field: the component that draws the DropDownField of the current UI.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "DropDownField"
+        ]
+      }
+    },
+    {
+      "id": "component.dialogButtonPrimary",
+      "description": "Steam's primary dialog button (DialogButton is renderer.dialogButton, the secondary one).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "DialogButton",
+          "_DialogLayout",
+          "Primary"
+        ]
+      }
+    },
+    {
+      "id": "component.dialogHeader",
+      "description": "Steam's dialog header (a heading of level 2 that names its dialog).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "DialogHeader"
+        ],
+        "props": [
+          "setHeaderId"
+        ]
+      }
+    },
+    {
+      "id": "component.sidebarNavigation",
+      "description": "Steam's paged settings (a list of pages beside the page): the component that draws the PagedSettings of the current UI.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "strings": [
+          "PagedSettings"
+        ]
+      }
+    },
+    {
+      "id": "component.scrollPanelGroup",
+      "description": "Steam's scroll panel that the gamepad scrolls a step at a time.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "scrollStepPercent",
+          "NoTransformSparseContent"
+        ]
+      }
+    },
+    {
+      "id": "component.confirmModal",
+      "description": "Steam's confirm dialog: a title, a description, its children and OK and Cancel buttons.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "onGamepadCancel",
+          "strGamepadCancelDescription",
+          "bProgressDialog"
+        ]
+      }
+    },
+    {
+      "id": "component.dialogBody",
+      "description": "Steam's dialog body: its component is a div of this readable class, made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogBody"
+      }
+    },
+    {
+      "id": "component.dialogBodyText",
+      "description": "Steam's dialog body text: its component is a div of this readable class, made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogBodyText"
+      }
+    },
+    {
+      "id": "component.dialogFooter",
+      "description": "Steam's dialog footer: its component is a div of this readable class, made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogFooter"
+      }
+    },
+    {
+      "id": "component.dialogSubHeader",
+      "description": "Steam's dialog subheader: its component is a div of this readable class (a heading of level 3), made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogSubHeader"
+      }
+    },
+    {
+      "id": "component.dialogControlsSection",
+      "description": "Steam's dialog controls section: its component is a div of this readable class, made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogControlsSection"
+      }
+    },
+    {
+      "id": "component.dialogControlsSectionHeader",
+      "description": "Steam's dialog controls section header: its component is a div of this readable class (a heading of level 3), made by a factory that leaves no markers.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "global",
+        "name": "DialogControlsSectionHeader"
       }
     }
   ]

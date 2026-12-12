@@ -1169,6 +1169,20 @@ pub struct L3Health {
     pub bundler: Option<Bundler>,
     /// Point status.
     pub points: Vec<PointHealth>,
+    /// Plugins whose element look the frame backstop turned off (§6.8 rule 15) until hostd restarts; absent when
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub look_off: Vec<LookOff>,
+}
+
+/// `health.l3.lookOff[]`: a plugin drawn with §6 trees in Steam because one of its mounts held up a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookOff {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// The frame that tripped the backstop, in ms.
+    pub frame_ms: u32,
 }
 
 /// `health.media.state`: the media worker (§5.1, §6.4).

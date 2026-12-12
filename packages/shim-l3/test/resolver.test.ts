@@ -17,14 +17,6 @@ import { componentSource, exportSource, viteRig, webpackRig } from "./synthetic"
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pack = (era: "webpack" | "vite"): Pack => validatePack(JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")));
-/** The shipped pack with the test packs' `elements` point (test/elements-point.json). */
-function withElements(era: "webpack" | "vite"): Pack {
-  const p = JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")) as { lookups: unknown[]; points: Record<string, unknown> };
-  const e = (JSON.parse(readFileSync(join(PKG, "test/elements-point.json"), "utf8")) as Record<string, { point: unknown; lookups: unknown[] }>)[era]!;
-  p.lookups.push(...e.lookups);
-  p.points["elements"] = e.point;
-  return validatePack(p);
-}
 const slicer = (): Slicer => new Slicer(() => Date.now(), () => new Promise<void>((r) => setImmediate(r)));
 
 function styles(p: Pack): Set<string> {
@@ -33,8 +25,8 @@ function styles(p: Pack): Set<string> {
   return s;
 }
 
-test("webpack: every lookup of the shipped webpack pack and the elements point resolves on a registry built from its markers", async () => {
-  const p = withElements("webpack");
+test("webpack: every lookup of the shipped webpack pack resolves on a registry built from its markers", async () => {
+  const p = pack("webpack");
   const rig = webpackRig(p);
   const modules = WebpackRegistry.from(rig.root);
   assert.ok(modules, "the probe chunk captured __webpack_require__");
@@ -66,7 +58,7 @@ test("webpack: every lookup of the shipped webpack pack and the elements point r
 });
 
 test("webpack: a class map bundled twice with the same entries is one whole map, as compat-ci counts it", async () => {
-  const p = withElements("webpack");
+  const p = pack("webpack");
   const rig = webpackRig(p, { twice: ["gamePage.containerClass"] });
   const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
   assert.equal(res.get("gamePage.containerClass")!.status, "resolved");
@@ -74,7 +66,7 @@ test("webpack: a class map bundled twice with the same entries is one whole map,
 });
 
 test("webpack: a whole class map whose rules several modules bundle merges into one, each key with every module's class", async () => {
-  const p = withElements("webpack");
+  const p = pack("webpack");
   const rig = webpackRig(p, { variant: ["classes.quickAccessControlsClasses"] });
   const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
   const r = res.get("classes.quickAccessControlsClasses")!;

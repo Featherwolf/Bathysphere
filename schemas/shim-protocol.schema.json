@@ -37,7 +37,8 @@
             "media.get",
             "plugin.instructions",
             "copy.done",
-            "ui.layout"
+            "ui.layout",
+            "ui.paint"
           ]
         },
         "p": {
@@ -521,6 +522,91 @@
                   "view",
                   "boxes",
                   "layer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "ui.paint"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$"
+                  },
+                  "surface": {
+                    "enum": [
+                      "panel",
+                      "gamePageSection",
+                      "quickAccessTab",
+                      "route",
+                      "modal"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "inst": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "drops": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "blend",
+                            "blurFilter",
+                            "layer3d",
+                            "filter",
+                            "blurRadius",
+                            "shadows",
+                            "dashesStroke",
+                            "dashesMount",
+                            "textShadow",
+                            "area",
+                            "reused"
+                          ]
+                        },
+                        "n": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "n"
+                      ]
+                    },
+                    "maxItems": 11
+                  },
+                  "slowMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "plugin",
+                  "surface",
+                  "id",
+                  "drops"
                 ]
               }
             }

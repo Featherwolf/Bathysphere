@@ -339,6 +339,12 @@ pub trait Supervisor: Component {
         Err(crate::types::rpc_err(crate::types::ErrorCode::Eperm, "this connection does not have that surface open"))
     }
 
+    /// shim-l3's `ui.paint` (§6.8 rule 15): log what the paint budget turned off and, with `slow_ms`, that the frame
+    /// backstop turned the plugin's element look off.
+    fn paint(&self, plugin: &PluginId, drops: &[bathys_proto::shim::PaintDrop], slow_ms: Option<u32>) {
+        let _ = (plugin, drops, slow_ms);
+    }
+
     /// `ui.modal.close`: close it (`modal.closed` push, then `surface.closed {surface: "modal"}`);
     /// an id never issued → `EINVAL`, an already closed one → `Ok`.
     async fn close_modal(&self, plugin: &PluginId, modal_id: &str) -> RpcResult<()>;

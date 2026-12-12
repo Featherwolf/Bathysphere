@@ -57,10 +57,7 @@ CLSTAMP from `window.CLSTAMP` / `globalThis.CLSTAMP`). No matching pack: L3 is `
   The `elements` point is the exception (SPEC §7.3): a lookup of it that does not resolve pauses
   nothing, its component draws as a `div` with its children and its class map's tokens stay as
   written, and health names them. A pack leaves out an `elements` lookup its era cannot resolve.
-  Step 4a keeps the point out of the shipped packs: `test/elements-point.json` holds it for the
-  tests, which verify it on Steam's real UI code as they do the shipped packs
-  (`test/steamui.test.ts`, with compat-ci's `l3-check` on the packs with it); hostd keeps it paused
-  when a developer pack was handed to shim-l3, until step 4b.
+  The shipped packs hold the point since step 4b (the paint budget and the frame backstop).
 - `id`s stay the same across packs when the purpose is the same (`gamePage.anchor` is the game-page
   anchor in both eras). compat-ci uses that to check whether a broken lookup's candidates point at
   what the next era's pack uses.

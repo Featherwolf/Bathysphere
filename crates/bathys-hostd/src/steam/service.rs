@@ -12,7 +12,7 @@
 //! L0 running-app scan, a bus listener (settings, plugin changes), and the CDP link's poll loop.
 //! No lock is held across an `.await`.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use bathys_proto::api::{
-    DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, MenuRunParams, PackSource, PointHealth,
+    DialogAnswerParams, L3Health, L3Point, LayerHealth, LinkOpenParams, LookOff, MenuRunParams, PointHealth,
     RestartTracker, SteamHealth, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
 };
 use bathys_proto::callable::{scrub_result, ArgType, Kind, L2Contract};
@@ -32,7 +32,7 @@ use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::{self as b, limits, methods, CurrentApp, GamefilesRoot};
 use bathys_proto::rpc::{HostEvent, SteamCallbackParams};
 use bathys_proto::shim::{
-    op_names, push_names, HelloParams, L3HealthParams, L3Mount, L3Mounts, MountPoint, ShimEventParams,
+    op_names, push_names, HelloParams, L3HealthParams, L3Mount, L3Mounts, MountPoint, ShimEventParams, UiPaint,
 };
 use bathys_steam::Steam;
 
@@ -71,9 +71,6 @@ struct L3State {
     blocked: Option<String>,
     /// Point self-tests of the current shim-l3 load.
     points: HashMap<L3Point, PointHealth>,
-    /// A developer pack was handed to the current load: its `elements` point stays paused until the paint budget
-    /// and the frame backstop exist (§7.3; the shipped packs leave the point out).
-    developer: bool,
     /// The last `l3.mounts` pushed (`None`: none since the injection).
     pushed: Option<Vec<L3Mount>>,
     /// Instances the current injection opened: (plugin, kind, id, inst).
@@ -108,6 +105,9 @@ struct State {
     last_call: Option<(PluginId, Instant)>,
     call_seq: u64,
     l3: L3State,
+    /// Plugins whose element look the frame backstop turned off, with that frame in ms (§6.8 rule 15): until
+    /// hostd restarts, whatever injection comes.
+    look_off: BTreeMap<PluginId, u32>,
     regs: registrations::Registrations,
 }
 
@@ -282,6 +282,7 @@ impl SteamSvc {
                 last_call: None,
                 call_seq: 0,
                 l3: L3State::default(),
+                look_off: BTreeMap::new(),
                 regs: registrations::Registrations::default(),
             }),
             ctx,
@@ -619,12 +620,6 @@ impl Svc {
         if packs.is_empty() {
             return Err(l3::no_pack_reason(bundler, &build));
         }
-        {
-            let mut st = lock(&self.st);
-            if st.l3.loading == Some(inj.n) {
-                st.l3.developer = packs.iter().any(|p| p.source == PackSource::Developer);
-            }
-        }
         let Some(cdp) = &self.cdp else { return Err("no CDP link".into()) };
         let path = self.cfg.shim_l3_js.clone();
         let bundle = tokio::task::spawn_blocking(move || crate::util::fs::read_limited(&path, 16 * 1024 * 1024))
@@ -865,6 +860,19 @@ impl Svc {
                 let (plugin, l) = bathys_proto::shim::ui_layout(&p)?;
                 svc.supervisor.layout(inj.conn, &plugin, l).map(|()| json!({}))
             }
+            op_names::UI_PAINT => {
+                let pp: UiPaint = serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
+                // the first slow frame wins; the plugin's later instances in Steam get §6 trees (§6.8 rule 15)
+                let slow = pp.slow_ms.filter(|ms| {
+                    let mut st = lock(&self.st);
+                    !st.look_off.contains_key(&pp.plugin) && st.look_off.insert(pp.plugin.clone(), *ms).is_none()
+                });
+                svc.supervisor.paint(&pp.plugin, &pp.drops, slow);
+                if slow.is_some() {
+                    self.ctx.emit(Event::HealthChanged);
+                }
+                Ok(json!({}))
+            }
             op_names::SURFACE_CLOSE => {
                 let cp: SurfaceCloseParams =
                     serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
@@ -1012,7 +1020,7 @@ impl Svc {
         self.emit_changes(changes, before);
     }
 
-    async fn l3_health(&self, inj: InjectionInfo, mut h: L3HealthParams) {
+    async fn l3_health(&self, inj: InjectionInfo, h: L3HealthParams) {
         let (close, changed, elements) = {
             let mut st = lock(&self.st);
             if st.l3.loaded_for != Some(inj.n) && st.l3.loading != Some(inj.n) {
@@ -1020,9 +1028,6 @@ impl Svc {
             }
             let before = l3::paused_points(&st.l3.points);
             let elements_before = st.l3.elements_ok();
-            if h.point == L3Point::Elements && h.ok && st.l3.developer {
-                (h.ok, h.reason) = (false, Some("not taken from a developer pack yet".into()));
-            }
             st.l3.points.insert(h.point, PointHealth { point: h.point, ok: h.ok, reason: h.reason.clone() });
             let elements = (elements_before != st.l3.elements_ok()).then_some(!elements_before);
             let after = l3::paused_points(&st.l3.points);
@@ -1643,6 +1648,10 @@ impl SteamService for SteamSvc {
         lock(&self.inner.st).l3.elements_ok()
     }
 
+    fn look_off(&self, plugin: &PluginId) -> bool {
+        lock(&self.inner.st).look_off.contains_key(plugin)
+    }
+
     fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
         self.inner.push_styles(plugin, sheets);
     }
@@ -1716,6 +1725,7 @@ impl SteamService for SteamSvc {
                 pack_source: pack.map(|p| p.source),
                 bundler: pack.map(|p| p.bundler).or_else(|| st.hello.as_ref().map(|h| h.bundler)),
                 points,
+                look_off: st.look_off.iter().map(|(p, ms)| LookOff { plugin: p.clone(), frame_ms: *ms }).collect(),
             },
         }
     }

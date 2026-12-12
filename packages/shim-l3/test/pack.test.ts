@@ -263,10 +263,7 @@ test("the shipped packs are valid, in dependency order, and agree with compat-ci
 });
 
 test("only a `classes.<map>` lookup leaves out a class map's `key` (the elements point's whole maps); a `key` outside `keys` is refused, in both validators", () => {
-  const ok = structuredClone(PACKS.webpack) as { lookups: unknown[]; points: Record<string, unknown> };
-  const e = (JSON.parse(readFileSync(join(PKG, "test/elements-point.json"), "utf8")) as Record<string, { point: unknown; lookups: unknown[] }>)["webpack"]!;
-  ok.lookups.push(...e.lookups);
-  ok.points["elements"] = e.point;
+  const ok = structuredClone(PACKS.webpack);
   const nokey = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
   delete (nokey.lookups.find((l) => l["id"] === "gamePage.containerClass")!["find"] as Record<string, unknown>)["key"];
   const bad = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };

@@ -884,7 +884,7 @@ const LOOK_FORK: &str = "io.github.featherwolf.e2e.look";
 /// A Decky fork with the element look (`tests/fixtures/e2e/decky_look`), built with `bathys-plugin build --decky` and run
 /// in the native runtime with the stand-ins (§5.6, §6.8, §6.9), drawn by the real shim-l3 bundle on its tests' fake Steam
 /// (`packages/shim-l3/.test-out/fake-steam.js`: a webpack registry with React and Steam's components) with the shipped
-/// webpack pack and the tests' `elements` point (`test/elements-point.json`): its Quick Access tab is an element tree
+/// webpack pack and its `elements` point: its Quick Access tab is an element tree
 /// hostd accepts, with Decky's components by name, its `style` element scoped, a class token and a ref; its document
 /// stylesheets (an imported CSS file with its `@import`, and one it adds to `document.head`) style its mount; shim-l3's
 /// layout reaches its ref's record; of one function on a press prop and a focus prop, only the press (A) opens the host
@@ -911,14 +911,9 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     m.insert("/fake-steam.js".to_owned(), ("text/javascript", std::fs::read(&fake).unwrap()));
     let site = serve(Arc::new(Mutex::new(m))).await;
     let Some(chrome) = chromium(site).await else { return };
-    // The shipped webpack pack with the tests' `elements` point, as shim-l3's test packs are.
+    // The shipped webpack pack, with its `elements` point.
     let packs = tempfile::tempdir().unwrap();
-    let mut pack: Value = serde_json::from_slice(&std::fs::read(anchors().join("webpack.json")).unwrap()).unwrap();
-    let point: Value =
-        serde_json::from_slice(&std::fs::read(l3_pkg.join("test/elements-point.json")).unwrap()).unwrap();
-    pack["lookups"].as_array_mut().unwrap().extend(point["webpack"]["lookups"].as_array().unwrap().iter().cloned());
-    pack["points"]["elements"] = point["webpack"]["point"].clone();
-    std::fs::write(packs.path().join("steamui-webpack.json"), serde_json::to_vec(&pack).unwrap()).unwrap();
+    std::fs::copy(anchors().join("webpack.json"), packs.path().join("steamui-webpack.json")).unwrap();
     let (h, _doubles) =
         l3_host(chrome.port, packs.path().to_owned(), packs.path().join("dev"), Some(bundle), |_| {}).await;
     let out = tempfile::tempdir().unwrap();
@@ -992,16 +987,16 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
-/// §7.3: a developer pack does not turn the element look on until the paint budget and the frame backstop exist (step
-/// 4b): with one handed to shim-l3, the `elements` point it reports healthy counts as paused, and health says why.
+/// §7.3: a developer pack turns the element look on as a shipped one does (step 4b lifted 4a's pause): with one handed to
+/// shim-l3, the `elements` point it reports healthy is healthy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_developer_pack_does_not_turn_the_element_look_on() {
-    tokio::time::timeout(TEST_TIME, a_developer_pack_does_not_turn_the_element_look_on_body())
+async fn a_developer_pack_turns_the_element_look_on() {
+    tokio::time::timeout(TEST_TIME, a_developer_pack_turns_the_element_look_on_body())
         .await
         .expect("the test finishes");
 }
 
-async fn a_developer_pack_does_not_turn_the_element_look_on_body() {
+async fn a_developer_pack_turns_the_element_look_on_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
     let (packs, dev) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1031,8 +1026,8 @@ async fn a_developer_pack_does_not_turn_the_element_look_on_body() {
         point = elements().await;
     }
     let point = point.expect("the elements point is reported");
-    assert_eq!((point.ok, point.reason.as_deref()), (false, Some("not taken from a developer pack yet")));
-    assert!(!ctx.svc().steam.elements_ok());
+    assert_eq!((point.ok, point.reason.as_deref()), (true, None));
+    assert!(ctx.svc().steam.elements_ok());
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
@@ -1244,6 +1239,44 @@ async fn only_a_press_is_a_user_activation_and_a_large_tree_is_answered_body() {
     .await;
     assert_eq!(r["v"]["tree"]["type"], "elements", "{}", &r.to_string()[..200.min(r.to_string().len())]);
     assert!(r["v"]["tree"].to_string().len() > 1024 * 1024);
+    tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_frame_turns_the_plugins_element_look_off() {
+    tokio::time::timeout(TEST_TIME, a_slow_frame_turns_the_plugins_element_look_off_body())
+        .await
+        .expect("the test finishes");
+}
+
+/// §6.8 rule 15: `ui.paint`'s drops are logged; its `slowMs` turns the plugin's element look off (later instances in
+/// Steam get §6 trees, `health.l3.lookOff` names it, the first frame wins); an unknown kind is refused.
+async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
+    let site = serve(double_pages()).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let big = harness::manifest(
+        BIG,
+        json!({"api": "^1.2", "look": "elements", "contributes": {"gamePageSections": [{"id": "s", "title": "S"}]}}),
+    );
+    let (h, _doubles, _packs, page) = element_host(&chrome, &[("big", big, BIG_JS)], true).await;
+    let open = format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', ctx: {{appid: 620}}}}");
+    let r = shim_request(&page, "surface.open", open.clone()).await;
+    assert_eq!(r["v"]["tree"]["type"], "elements");
+    let inst = r["v"]["inst"].clone();
+    let paint = |rest: &str| format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', inst: {inst}, {rest}}}");
+    let bad = shim_request(&page, "ui.paint", paint("drops: [{kind: 'paintAll', n: 1}]")).await;
+    assert_eq!(bad["e"]["code"], "EINVAL", "{bad}");
+    let drops = shim_request(&page, "ui.paint", paint("drops: [{kind: 'blend', n: 2}]")).await;
+    assert_eq!(drops["ok"], true, "{drops}");
+    assert!(h.ctx().svc().steam.health().await.l3.look_off.is_empty(), "drops alone leave the look on");
+    for ms in [340, 900] {
+        assert_eq!(shim_request(&page, "ui.paint", paint(&format!("drops: [], slowMs: {ms}"))).await["ok"], true);
+    }
+    let off = h.ctx().svc().steam.health().await.l3.look_off;
+    assert_eq!(off.len(), 1);
+    assert_eq!((off[0].plugin.as_str(), off[0].frame_ms), (BIG, 340), "the first frame wins");
+    let r = shim_request(&page, "surface.open", open).await;
+    assert_eq!(r["v"]["tree"]["type"], "panel", "a §6 tree once the look is off: {r}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

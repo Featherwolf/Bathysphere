@@ -2722,8 +2722,12 @@ they leave out.
 
     Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
     `!important` on those elements) and reports each kind as a drop, which hostd logs as it logs the checks' (rule
-    3). As a backstop, a frame longer than 100 ms after a mount is shown, updated or re-measured turns the plugin's
-    element look off (its mounts show their error card) and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
+    3) (`ui.paint`, §7.1). As a backstop, three frames in a row longer than 100 ms, or one longer than 1 s, within the
+    30 frames after a mount is shown, updated or re-measured turn the plugin's element look off: its mounts draw
+    nothing, hostd gives its later instances in Steam §6 trees until hostd restarts, logs it in the plugin's log and
+    names it in `health.l3.lookOff`. One slow frame is not enough: Steam itself holds up single frames (up to 147 ms
+    while scrolling a game page in a VM's Big Picture, 3 of 180 frames over 100 ms), and a hidden window's frames do
+    not count. SVG filter primitives (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
     measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
     `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
@@ -2879,7 +2883,11 @@ decided separately (§7.2).
   most 4 per second per injection), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded image) and
   `plugin.instructions {plugin} -> [{id, title, admin, steps: [{text, command?, url?, sha256?, runsCode}]}]` (the
   installed manifest's instructions with hostd's `runsCode` flags), and (Phase D) `ui.layout {plugin, surface, id,
-  inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2). `point` ∈ `resolver`, `gamePage`,
+  inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2) and `ui.paint {plugin, surface, id,
+  inst?, drops: [{kind, n}], slowMs?} -> {}` (§6.8 rule 15: hostd logs the first drop of each kind per sandbox run, and
+  `slowMs` turns the plugin's element look off until hostd restarts, naming it in `health.l3.lookOff`; `kind` ∈
+  `blend`, `blurFilter`, `layer3d`, `filter`, `blurRadius`, `shadows`, `dashesStroke`, `dashesMount`, `textShadow`,
+  `area`, `reused`). `point` ∈ `resolver`, `gamePage`,
   `quickAccessTab`, `contextMenu`, `media`, (Phase D) `route`, `elements`.
 - Acceptance: shim `surface.open` is accepted only for a (plugin, point, id) in the latest `l3.mounts` push,
   `menu.run` only for a context-menu entry in it, and `media.get` and `plugin.instructions` only for its plugins.
@@ -3184,11 +3192,8 @@ decided separately (§7.2).
   shim-l3's instances, shim-l3 closes its element-tree instances and opens them again, and those plugins are drawn from
   §6 trees in Steam. Until the point reports ok in an injection it counts as paused; a pack without the point reports
   nothing, as nothing of the build pauses it; health names it `element look` once its self-test failed, and its pause
-  pauses no other point. Step 4a keeps the point out of the shipped packs until rule 15's paint budget and the frame
-  backstop exist (4b): `packages/shim-l3/test/elements-point.json` holds it for the tests, which verify its lookups
-  on Steam's real UI code as the shipped packs' are, so a release keeps drawing §6 trees in Steam. Until then hostd
-  also counts the point as paused, with health's reason "not taken from a developer pack yet", in a load that was
-  handed a developer pack (developer mode), whatever shim-l3 reports.
+  pauses no other point. The shipped packs hold the point since rule 15's paint budget and the frame backstop exist
+  (4b), and a developer pack's counts as a shipped one's.
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -3305,8 +3310,9 @@ Result shapes:
   `{bind: "loopback"|"any"|"foreign"|"closed"|"unknown", originCheck: bool|null, otherClients: [string],
   dropped: int}` (`otherClients` from a host table of known CDP users detected by unit or process, e.g.
   `decky`); `restartTracker` `{lines: int}`; `web` `{bound}`; `l3` `{dataPack: string|null, packSource?:
-  "release"|"developer", bundler?, points: [{point, ok, reason?}]}` (`dataPack` `<id>@<version>` of the anchor
-  pack shim-l3 took, §7.1); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent
+  "release"|"developer", bundler?, points: [{point, ok, reason?}], lookOff?: [{plugin, frameMs}]}` (`dataPack`
+  `<id>@<version>` of the anchor pack shim-l3 took, §7.1; `lookOff` the plugins whose element look the frame backstop
+  turned off, §6.8 rule 15, absent when none); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent
   when there is none; `media` `{state: "idle"|"running"|"unavailable", reason?, images, errors, timeouts}`:
   `idle` before the first image and after the worker's idle stop, `running` while the media worker runs,
   `unavailable` with `reason` when no worker is configured, it cannot be set up, or it is paused after

@@ -194,10 +194,8 @@ with the app's appid. Restored on teardown.
 `src/render/elements.ts` draws the trees through React (`elementKit`). Its lookups are
 `component.<name>` for Steam's components and `classes.<map>` (a `classMap` lookup without `key`,
 the whole map) for the class tokens; one that does not resolve draws as a `div`, or leaves its
-tokens as written, and health names it with `ok: true`. The shipped packs do not hold the point
-until rule 15's paint budget and the frame backstop exist (step 4b), so a release reports nothing
-for it and hostd sends §6 trees; `test/elements-point.json` holds it for the tests, verified on
-Steam's real UI code with the shipped packs. Every mount is a host element with
+tokens as written, and health names it with `ok: true`. The shipped packs hold the point since
+rule 15's paint budget and the frame backstop exist (step 4b). Every mount is a host element with
 `contain: layout paint` and `isolation: isolate` (inline, `!important`) around a `data-bs-plugin`
 element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
 `styles` push as one host `style` per document and plugin and a tree's `style` elements where they
@@ -283,7 +281,7 @@ A report is sent when it changes; a failure is final for the injection.
   scroll container) with a tall tree, scrolled or not, and its own hit test passes at every scroll
   position; a held D-pad at 50 ms through the slot both ways with tree pushes landing mid-sequence
   (no trap, focus kept by key) and no ghost ring after leaving from any kind of stop.
-  `test/browser/elements.test.ts`: element trees (the shipped packs leave the point out; health
+  `test/browser/elements.test.ts`: element trees (the shipped packs hold the point; health
   naming unresolved lookups; mounts, CSS scoping and tokens, fixed elements, slots, rich text,
   unsafe tags, props and URLs; presses with `rev`, typing, refs, `ui.layout` and its 2,000-box
   limit, the `ref` push; modals with B, a tap outside and Cancel; a host dialog over a tree; a

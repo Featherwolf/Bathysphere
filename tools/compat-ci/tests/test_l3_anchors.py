@@ -260,8 +260,12 @@ def test_real_packs_are_valid_and_match_the_schema():
     for p in (wp, vt):
         assert set(anchors.STANDARD_POINTS) <= set(p["points"])
         assert all(lk["cardinality"] == "one" for lk in p["lookups"])
-    # the same purposes keep the same ids across eras
-    assert [lk["id"] for lk in wp["lookups"]] == [lk["id"] for lk in vt["lookups"]]
+    # the same purposes keep the same ids across eras; the elements point leaves out what an era cannot resolve
+    def shared(p):
+        used = {i for n, pt in p["points"].items() if n != "elements" for i in pt["lookups"]}
+        return [lk["id"] for lk in p["lookups"] if lk["id"] in used]
+    assert shared(wp) == shared(vt)
+    assert set(vt["points"]["elements"]["lookups"]) <= set(wp["points"]["elements"]["lookups"])
     jsonschema = pytest.importorskip("jsonschema")
     with open(os.path.join(ANCHORS, "schema.json"), encoding="utf-8") as f:
         schema = json.load(f)

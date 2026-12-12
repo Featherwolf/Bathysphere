@@ -367,6 +367,30 @@ impl Core {
         }
     }
 
+    /// `ui.paint` (§6.8 rule 15): log what a mount's paint budget turned off, as the checks' drops (the first of each
+    /// kind per sandbox run), and, with `slow_ms`, that the frame backstop turned the plugin's element look off.
+    pub fn paint(&self, plugin: &PluginId, drops: &[bathys_proto::shim::PaintDrop], slow_ms: Option<u32>) {
+        let new: Vec<(&str, u32)> = {
+            let mut st = self.lock();
+            let slot = st.slot(plugin);
+            let kinds = bathys_proto::shim::PAINT_KINDS.iter().copied();
+            drops
+                .iter()
+                .filter_map(|d| kinds.clone().find(|k| *k == d.kind).map(|k| (k, d.n)))
+                .filter(|(k, _)| slot.drops_logged.insert(k))
+                .collect()
+        };
+        for (kind, n) in new {
+            self.host_log(plugin, LogLevel::Info, &format!("turned off in Steam by the paint budget: {kind} ({n})"));
+        }
+        if let Some(ms) = slow_ms {
+            let msg = format!(
+                "a frame took {ms} ms after its element tree was drawn in Steam: its element look is off until Bathysphere restarts"
+            );
+            self.host_log(plugin, LogLevel::Warn, &msg);
+        }
+    }
+
     /// `ui.styles` (§5.3, §6.9) from sandbox run `run`: check `sheets` and, when the set changed, push it to shim-l3.
     /// `EPERM` for a plugin without the element look, and once `run` ended.
     pub async fn set_styles(self: &Arc<Self>, pctx: &Arc<PluginCtx>, run: RunId, sheets: Vec<String>) -> RpcResult<()> {

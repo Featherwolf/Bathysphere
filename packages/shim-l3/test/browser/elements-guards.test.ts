@@ -200,6 +200,31 @@ test("refs: no focus or scroll while a host dialog of the instance is open; no f
   assert.deepEqual(pageErrors, []);
 });
 
+test("the frame backstop: one slow frame after a draw (a Steam hitch) is nothing; three in a row turn the look off, and the mount draws nothing", async () => {
+  await start();
+  await section();
+  const slow = (frames: number): Promise<unknown> =>
+    host.value(`(() => { let n = ${frames}; const spin = () => { const t = performance.now(); while (performance.now() - t < 150); if (--n > 0) requestAnimationFrame(spin); }; requestAnimationFrame(spin); return true; })()`);
+  const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
+  await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "one hitch" }] }), rev: 2 });
+  await slow(1);
+  await sleep(800);
+  assert.deepEqual(paints(), [], "one 150 ms frame does not trip it");
+  assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes("one hitch")`));
+  await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "three" }] }), rev: 3 });
+  await slow(3);
+  const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
+  assert.ok((p["slowMs"] as number) >= 100 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
+  assert.deepEqual({ ...p, slowMs: 0 }, { ...at, drops: [], slowMs: 0 });
+  await host.until(() => host.value<boolean>(`!document.querySelector('${SCOPE}')?.textContent.includes("three")`), "the mount draws nothing");
+  // it trips once: later draws are not watched again
+  await host.push("surface.tree", { ...at, tree: tree(), rev: 4 });
+  await slow(3);
+  await sleep(500);
+  assert.equal(paints().length, 1);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("ui.layout comes at most 10 times a second; media arrivals rewrite the plugin's CSS only when it uses them, at most once a frame", async () => {
   const kids = Array.from({ length: 300 }, (_, i) => ({ key: `i${i}`, tag: "i", props: { class: "g" } }));
   const imgs = Array.from({ length: 30 }, (_, i) => ({ key: `im${i}`, tag: "img", props: { src: `asset:i${i}.png`, alt: "" } }));
