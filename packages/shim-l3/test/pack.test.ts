@@ -262,6 +262,19 @@ test("the shipped packs are valid, in dependency order, and agree with compat-ci
   if (py) assert.deepEqual(py, [true, true]);
 });
 
+test("a class map lookup without `key` (the elements point's whole maps) is valid; a `key` outside `keys` is not, in both validators", () => {
+  const p = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
+  const lk = p.lookups.find((l) => l["id"] === "gamePage.containerClass")!;
+  const find = lk["find"] as Record<string, unknown>;
+  delete find["key"];
+  const bad = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
+  ((bad.lookups.find((l) => l["id"] === "gamePage.containerClass")!["find"]) as Record<string, unknown>)["key"] = "NotAKey";
+  assert.equal(jsVerdict(p), true);
+  assert.match(String(jsVerdict(bad)), /find\.key: must be one of find\.keys/);
+  const py = pythonVerdicts([p, bad]);
+  if (py) assert.deepEqual([py[0], typeof py[1]], [true, "string"]);
+});
+
 test("differential: thousands of pack mutants get the same verdict from the shim and compat-ci", (t) => {
   const mutants: Json[] = [];
   const lax: Json[] = [];

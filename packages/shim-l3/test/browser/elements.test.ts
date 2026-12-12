@@ -118,8 +118,16 @@ function section(value = "Ada"): Tree {
           { key: "link", tag: "a", props: { href: "https://example.com/y" }, children: [{ key: "lt", text: "a link" }] },
           { key: "name", tag: "input", props: { value, onChange: "h:8" } },
           { key: "pw", tag: "input", props: { type: "password" } },
+          { key: "tfp", tag: "TextField", props: { label: "Key", bIsPassword: true } },
+          { key: "scroller", tag: "div", ref: true, props: { style: { height: "20px", overflow: "auto" } }, children: [{ key: "sc", tag: "div", props: { style: { height: "100px" } } }] },
           { key: "tabs", tag: "Tabs", children: [{ key: "tabs.t", text: "tab content" }] },
           { key: "img", tag: "img", props: { src: "asset:icon.png", alt: "icon" } },
+          { key: "v1", tag: "video", props: { src: "https://video.akamai.steamstatic.com/a.webm", muted: "", poster: "asset:poster.png" } },
+          { key: "v2", tag: "video", props: { src: "https://video.example.com/b.webm" } },
+          { key: "form", tag: "form", props: { onSubmit: "h:12" }, children: [{ key: "fb", tag: "button", props: { type: "submit" }, children: [{ key: "fbt", text: "Send" }] }] },
+          { key: "move", tag: "div", props: { class: "move", onMouseMove: "h:13" }, children: [{ key: "mt", text: "move here" }] },
+          { key: "evil", tag: "script", children: [{ key: "evt", text: "window.__pwned = 1" }] },
+          { key: "evil2", tag: "div", props: { onclick: "window.__pwned = 2", dangerouslySetInnerHTML: { __html: "<b class=pwned>x</b>" }, formaction: "javascript:void 0" } },
           {
             key: "svg",
             tag: "svg",
@@ -215,7 +223,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
       row: !!p.querySelector("._fakePanelSectionRow ._fakeFieldLabel [data-bs-plugin] .note"),
       slots: p.querySelectorAll("[data-bathysphere-l3-mount]").length,
       tabs: [...p.querySelectorAll("div")].some((d) => d.textContent === "tab content" && !d.children.length),
-      pw: p.textContent.includes("Enter this in Bathysphere Home") && !p.querySelector('input[type="password"]'),
+      pw: p.textContent.split("Enter this in Bathysphere Home").length - 1 === 2 && !p.querySelector('input[type="password"], .TextField'),
       rich: [p.querySelector(".desc p")?.textContent, p.querySelector(".desc h2")?.textContent, !!p.querySelector(".desc [tabindex]")],
       hrefs: [...p.querySelectorAll("a")].map((a) => a.getAttribute("href")),
       svg: [p.querySelector("svg")?.getAttribute("viewBox"), p.querySelector("svg")?.getAttribute("stroke-width")],
@@ -233,9 +241,16 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     svg: ["0 0 10 10", "2"],
     id: "bsabc-inner",
   });
+  // no script sink, no on* string, no HTML sink; a video plays only @steam-media, muted as delivered
+  const safe = await host.value<Record<string, unknown>>(`(() => {
+    const p = document.querySelector('${SCOPE}');
+    const v = [...p.querySelectorAll("video")];
+    return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
+  })()`);
+  assert.deepEqual(safe, { script: 0, pwned: null, html: false, attrs: 0, srcs: ["https://video.akamai.steamstatic.com/a.webm", null], muted: true });
   // host media: the image and the CSS url() get the media worker's blob: URLs
   await host.until(() => host.value<boolean>(`(document.querySelector('${SCOPE} img')?.src ?? "").startsWith("blob:") && getComputedStyle(document.querySelector('${SCOPE} .art')).backgroundImage.includes("blob:")`), "host media");
-  assert.deepEqual(host.ops("media.get").map((m) => m.p["url"]).sort(), ["asset:art.png", "asset:icon.png"]);
+  assert.deepEqual(host.ops("media.get").map((m) => m.p["url"]).sort(), ["asset:art.png", "asset:icon.png", "asset:poster.png"]);
   await page.screenshot({ path: join(SHOTS, "elements-section.png") });
   assert.deepEqual(pageErrors, []);
 });
@@ -273,6 +288,14 @@ test("presses and values: ui.event with the tree's rev, the innermost element on
   await host.fake(`focusLabel("button:First")`);
   await host.fake(`press("A")`);
   assert.equal((await host.until(() => events("h:4")[0], "First"))["rev"], 5);
+  // a form submits nothing (the page stays), its onSubmit is the plugin's
+  await page.click(`${SCOPE} form button`);
+  await host.until(() => events("h:12")[0], "onSubmit");
+  assert.equal(await host.value<number>("window.__fakeRuns"), 1);
+  // moves at most 10 a second per element, the latest wins
+  await host.value(`(() => { const el = document.querySelector('${SCOPE} .move'); for (let i = 0; i < 20; i++) el.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: i })); return true; })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(events("h:13").map((e) => (e["value"] as Record<string, unknown>)["clientX"]), [0, 19]);
   // B and the D-pad stay the host's: the Focusable's onGamepadDirection and onCancelButton never run
   // (B, left unused, goes back from the game page as on Steam's own pages)
   await host.fake(`press("RIGHT")`);
@@ -303,13 +326,23 @@ test("refs: ui.layout reports the boxes of a node with ref and its element child
   await start();
   await section0();
   const layout = await host.until(() => host.ops("ui.layout").find((m) => (m.p["boxes"] as Record<string, unknown>)["b2"]), "ui.layout");
-  assert.deepEqual(Object.keys(layout.p["boxes"] as object).sort(), ["b1", "b2", "box"]);
+  assert.deepEqual(Object.keys(layout.p["boxes"] as object).sort(), ["b1", "b2", "box", "sc", "scroller"]);
   assert.deepEqual([layout.p["plugin"], layout.p["surface"], layout.p["id"], layout.p["inst"], layout.p["layer"]], [PLUGIN, "gamePageSection", "notes", 7, null]);
   assert.deepEqual(layout.p["view"], { w: 1280, h: 800 });
   const [b1, b2] = [(layout.p["boxes"] as Record<string, number[]>)["b1"]!, (layout.p["boxes"] as Record<string, number[]>)["b2"]!];
   assert.equal(b1.length, 8);
   // from the mount's top left: the second button below the first
   assert.ok(b2[1]! > b1[1]! && b1[1]! > 0 && b1[2]! > 0, JSON.stringify([b1, b2]));
+  // a box changes: a scroll, a resize
+  const box = (key: string): number[] | undefined => {
+    const m = host.ops("ui.layout").filter((x) => (x.p["boxes"] as Record<string, unknown>)[key]).at(-1);
+    return m ? (m.p["boxes"] as Record<string, number[]>)[key] : undefined;
+  };
+  await new Promise((r) => setTimeout(r, 300)); // the first reports are in
+  await host.value(`document.querySelector('${SCOPE} [style*="overflow"]').scrollTop = 30, true`);
+  await host.until(() => box("scroller")?.[5] === 30, "the scroll");
+  await host.value(`document.querySelector('${SCOPE} [style*="overflow"]').style.height = "40px", true`);
+  await host.until(() => box("scroller")?.[3] === 40, "the resize");
   // focus with an activation
   await host.push("ref", { ...at, key: "b2", op: "focus" });
   await host.until(async () => (await host.fake("focused()")) === "button:Second", "focused by ref");
@@ -321,8 +354,97 @@ test("refs: ui.layout reports the boxes of a node with ref and its element child
   await host.push("ref", { ...at, key: "b1", op: "focus", noActivation: true });
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(await host.fake("focused()"), "button:Second", "a second one is dropped");
+  // nor one after a user move that took Steam's focus out of the mount
+  await host.fake(`focusLabel("play")`);
+  await host.fake(`press("RIGHT")`);
+  assert.equal(await host.fake("focused()"), "settings");
+  await host.push("ref", { ...at, key: "b1", op: "focus", noActivation: true });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await host.fake("focused()"), "settings");
   await host.push("ref", { ...at, key: "box", op: "scrollIntoView", args: { block: "center" } });
   assert.deepEqual(pageErrors, []);
+});
+
+test("refs: a report holds at most 2,000 boxes; the boxes it left out come in the next", async () => {
+  const many = { type: "elements", children: [{ key: "list", tag: "div", ref: true, children: Array.from({ length: 2100 }, (_, i) => ({ key: `i${i}`, tag: "i", children: [{ key: `t${i}`, text: "." }] })) }] };
+  await start(testPack("webpack"), () => many);
+  await host.until(() => host.lastHealth("elements"), "elements health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => {
+    const seen = new Set(host.ops("ui.layout").flatMap((m) => Object.keys(m.p["boxes"] as object)));
+    return seen.size === 2101;
+  }, "every box, over two reports");
+  const sizes = host.ops("ui.layout").map((m) => Object.keys(m.p["boxes"] as object).length);
+  assert.equal(sizes[0], 2000);
+  assert.ok(sizes.every((n) => n <= 2000), JSON.stringify(sizes));
+  // every box moves (a transform: no resize, only the commit): 2,000 in one report, the rest in the next
+  await new Promise((r) => setTimeout(r, 300));
+  const from = host.ops("ui.layout").length;
+  const moved = { ...many.children[0]!, props: { style: { transform: "translateY(5px)" } } };
+  await host.push("surface.tree", { plugin: PLUGIN, surface: "gamePageSection", id: "notes", inst: 7, rev: 2, tree: { type: "elements", children: [moved] } });
+  await host.until(() => {
+    const later = host.ops("ui.layout").slice(from).flatMap((m) => Object.keys(m.p["boxes"] as object));
+    return new Set(later).size === 2101;
+  }, "every moved box, over two reports");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a host dialog of an element-tree instance (openUrl's sheet) shows over it, and its answer goes back", async () => {
+  await start();
+  await section0();
+  await host.push("dialog.open", { dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Open?")`), "the dialog");
+  await page.screenshot({ path: join(SHOTS, "elements-dialog.png") });
+  // Steam's focus moved into it, on Close
+  await host.fake(`press("A")`);
+  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:1", value: false });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".bs-layer")`)), "the dialog closed");
+  assert.equal(await host.value<boolean>(`!!document.querySelector('${SCOPE}')`), true);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a failed self-test pauses the element look: health names it, and §6 trees are drawn", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("delete HTMLElement.prototype.showPopover");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  await o.host.injectShim();
+  await o.host.until(() => o.host.ops("hello").length > 0, "hello");
+  await o.host.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") });
+  await o.host.push("l3.mounts", MOUNTS);
+  const h = await o.host.until(() => o.host.lastHealth("elements"), "elements health");
+  assert.deepEqual(h, { point: "elements", ok: false, reason: "the Popover API or inert is missing" });
+  assert.equal((await o.host.until(() => o.host.lastHealth("gamePage"), "gamePage"))["ok"], true, "no other point pauses");
+  await o.host.fake(`navigate("/routes/library/app/570")`);
+  await o.host.until(() => o.host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")?.textContent.includes("Section notes")`), "a §6 tree");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a main-window tree's slot is not drawn where Steam puts it in another window (a menu of its own)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__menuInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 7, tree: section(), rev: 1 }));
+  h.answers.set("media.get", () => ({ mime: "image/png", data: PNG }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") });
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  await h.fake(`navigate("/routes/library/app/570")`);
+  await h.until(() => h.value<boolean>(`!!document.querySelector('${SCOPE}')?.textContent.includes("Save the note")`), "the section");
+  await h.fake(`focusLabel("dropdown")`);
+  await h.fake(`press("A")`);
+  const menu = await h.until(() => h.value<string | null>(`document.getElementById("qam-frame")?.contentDocument?.querySelector(".fake-dropdown-menu")?.innerHTML ?? null`), "the menu in the frame");
+  // the plain label is there; the slot's mount is, empty
+  assert.match(menu, /One/);
+  assert.doesNotMatch(menu, /Two/);
+  assert.match(menu, /data-bathysphere-l3-mount/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });
 
 test("plugin CSS: the styles push is in each document that holds a mount, scoped, until the last mount leaves", async () => {
@@ -376,6 +498,8 @@ test("modals: Steam's modal manager under a host bar; its buttons are the plugin
     return { bar: bar?.textContent, outside: !bar?.closest("[data-bathysphere-l3-mount]"), color: getComputedStyle(d.querySelector('${SCOPE} .note')).color, title: d.querySelector(".DialogHeader")?.textContent };
   })()`);
   assert.deepEqual(m, { bar: "Notes", outside: true, color: "rgb(10, 20, 30)", title: "Delete?" });
+  // Steam gets the host's closing, never the plugin's onEscKeypress, bCancelDisabled or bDisableBackgroundDismiss
+  assert.equal(await host.value<string>(`document.querySelector(".fake-modal-dialog .DialogHeader").dataset.props`), "children closeModal onCancel onOK strDescription strTitle");
   await page.screenshot({ path: join(SHOTS, "elements-modal.png") });
   // OK is the plugin's: a press with the modal's rev; the stand-ins close it through hostd, not Steam's closeModal
   assert.equal(await host.fake(`focusLabel("primary:Confirm")`), true);
@@ -392,6 +516,7 @@ test("modals: Steam's modal manager under a host bar; its buttons are the plugin
   const root = { type: "elements", children: [{ key: "mr", tag: "ModalRoot", props: { onCancel: "h:30", bDisableBackgroundDismiss: true }, children: [{ key: "mrt", text: "root" }] }] };
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:2", tree: root, rev: 4 });
   await host.until(() => host.value<boolean>(`!!document.querySelector(".fake-modal-position")`), "the second modal");
+  assert.equal(await host.value<string>(`document.querySelector(".ModalRoot").dataset.props`), "children closeModal onCancel");
   await page.mouse.click(5, 5);
   await host.until(() => host.ops("surface.close").some((x) => x.p["id"] === "m:2"), "closed by a tap outside");
   assert.equal(await host.value<boolean>(`!!document.querySelector(".fake-modal-position")`), false);
