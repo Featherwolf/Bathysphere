@@ -674,6 +674,7 @@ fn the_spec_lists_these_names_and_limits() {
     let mut components: Vec<String> = ticks(&s, "where Steam has one: ", " Each is found by")
         .into_iter()
         .chain(ticks(&s, "Decky's own components (", " and the stand-ins' others"))
+        .chain(ticks(&s, "and so are ", ". Props: per component"))
         .map(|c| c.strip_prefix('…').map_or(c.to_owned(), |v| format!("DialogButton{v}")))
         .collect();
     components.sort();
