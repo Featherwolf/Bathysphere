@@ -20,6 +20,14 @@ import { createPortal } from "react-dom";
 import logo from "../assets/logo.png";
 import badge from "./img/badge.png";
 import font from "./font.ttf";
+// import look from "./look.css";
+import "./look.css";
+import raw from "./raw.css";
+import re from "./styles";
+import styled from "./styled.js";
+const note = 'import look from "./look.css"';
+const tag = (c: any, ..._: unknown[]) => c;
+@tag class Tagged { name(@tag n: string) { return n; } }
 
 const status = callable<[], string>("get_status");
 const logger = new Logger("API Fixture");
@@ -35,6 +43,7 @@ function Content() {
       <PanelSectionRow><ToggleField label="Enabled" checked={on} onChange={setOn} /></PanelSectionRow>
       <PanelSectionRow><div>Status: {text}{font}</div></PanelSectionRow>
       <PanelSectionRow><div>Language: {navigator.language}</div></PanelSectionRow>
+      <PanelSectionRow><div>{"Raw: " + raw.includes("padding: 1px") + " " + re.includes("margin: 2px") + " " + note.length + " " + new Tagged().name(styled)}</div></PanelSectionRow>
       <img src={logo} alt="Logo" />
       <img src={badge} alt="Badge" />
       <PanelSectionRow><ButtonItem onClick={() => import("./lazy").then((m) => setText(m.word))}>Load</ButtonItem></PanelSectionRow>
@@ -74,10 +83,10 @@ const Content: VFC<{ api: ServerAPI }> = ({ api }) => {
 export default definePlugin((serverApi: ServerAPI) => ({ title: <div className={staticClasses.Title}>Classic</div>, content: <Content api={serverApi} />, icon: <span /> }));
 `;
 
-const fork = (id: string, name: string, files: Record<string, string | Uint8Array>, permissions: string[]) =>
+const fork = (id: string, name: string, files: Record<string, string | Uint8Array>, permissions: string[], more: object = {}) =>
   project(
     { "plugin.json": JSON.stringify({ name, author: "tester", flags: [] }), "package.json": JSON.stringify({ name: id, version: "2.0.1" }), ...files },
-    manifest({ id: `io.github.tester.${id}`, name, contributes: { quickAccessTabs: [{ id: "main", title: name }] }, permissions }),
+    manifest({ id: `io.github.tester.${id}`, name, contributes: { quickAccessTabs: [{ id: "main", title: name }] }, permissions, ...more }),
   );
 
 /** Builds with the CLI and starts the package in fake-host; `unavailable` are the globals the build reports. */
@@ -129,15 +138,22 @@ test("a fork's backend is packed: its plugin.json, package.json, the .py files b
   }
 });
 
-test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, localStorage, dynamic import(), events", async () => {
+test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, Logger, localStorage, dynamic import(), events", async () => {
   const p = fork("decky-api", "API Fixture", {
-    "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", strict: true } }),
+    "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", strict: true, experimentalDecorators: true } }),
     "assets/logo.png": PNG,
     "src/img/badge.png": PNG,
     "src/index.tsx": API_PLUGIN,
     "src/font.ttf": "not a font",
+    "src/look.css": '@import "./base.css";\n.look { background: url(./bg.png) }\n',
+    "src/base.css": ".base { margin: 0 }\n",
+    "src/raw.css": ".raw { padding: 1px }\n",
+    "src/re.css": ".re { margin: 2px }\n",
+    "src/styles.ts": 'export { default } from "./re.css";\n',
+    "src/styled.js": 'import "./side.css";\nconst tag = (c) => c;\n@tag class Styled {}\nexport default Styled.name;\n',
+    "src/side.css": ".side { margin: 3px }\n",
     "src/lazy.ts": 'export const word = "lazy";\n',
-  }, ["storage"]);
+  }, ["storage"], { api: "^1.2", look: "elements" });
   const clock = new ManualClock();
   const host = await start(p.dir, { clock });
   try {
@@ -153,6 +169,15 @@ test("an @decky/api plugin with automatic JSX: defines, imported files, Logger, 
     assert.equal(find(tab.tree, { type: "text" })!.text, "Status: backend EPERM");
     assert.ok(findAll(tab.tree, { type: "text" }).some((n) => n.text === "Language: en"), "navigator.language is the init locale");
     assert.deepEqual(host.callsTo("backend.call").map((c) => c.params), [{ method: "get_status", args: [] }]);
+    // An imported CSS file, its @import bundled in, is a stylesheet of the stand-ins' document.head, sent with ui.styles
+    // (§6.9), however its importer's comments and strings name it, and beside decorated classes; one imported for its
+    // text (a default import or a re-export) gives that, and is not added.
+    assert.ok(findAll(tab.tree, { type: "text" }).some((n) => n.text === "Raw: true true 29 Styled"), JSON.stringify(tab.tree));
+    await clock.advance(0);
+    await host.settle();
+    const sheets = host.callsTo("ui.styles").map((c) => (c.params as { sheets: string[] }).sheets);
+    assert.deepEqual(sheets.map((s) => s.length), [2], "one call, with look.css and side.css: raw.css and re.css were imported for their text");
+    assert.match(sheets[0]![0]!, /\.base \{\s+margin: 0;\s+\}[^]*\.look \{\s+background: url\(\.\/bg\.png\);/);
 
     const timers = clock.pending;
     await host.click("Enabled");

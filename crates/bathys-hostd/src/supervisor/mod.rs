@@ -295,7 +295,8 @@ pub trait Supervisor: Component {
     async fn refresh(&self, s: &SurfaceRef) -> RpcResult<()>;
 
     /// `ui.modal.open`: `parent` names an open, non-modal instance of the plugin (`EINVAL`);
-    /// a second modal is `EBUSY`. Validates and delivers `tree` (root `panel`, or `elements` when the parent is an
+    /// a second modal is `EBUSY`, and after the user dismissed its modal or host dialog, until its next user
+    /// activation, `EPERM` (§5.3). Validates and delivers `tree` (root `panel`, or `elements` when the parent is an
     /// element-tree instance) to the parent's
     /// most recent connection (`modal.open` push) and returns the new modal id `m:<n>`.
     async fn open_modal(&self, parent: &SurfaceRef, tree: Value) -> RpcResult<String>;

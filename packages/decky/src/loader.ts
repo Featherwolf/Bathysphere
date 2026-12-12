@@ -5,7 +5,8 @@
  * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
  * `main`), the component of its id in the plugin's `gamePageSections` (a game-page section, with its ctx as
  * props) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
- * new render with other params draws again), and its first tree answers `render`, later ones are pushed;
+ * new render with other params draws again), as element trees when the render has `format: "elements"` (§6.8),
+ * and its first tree answers `render`, later ones are pushed; `layout` reaches its records (§6.8 rule 11);
  * `surface.closed` unmounts it (a modal's runs its cancel handler first); `deactivate` unmounts everything
  * and calls `onDismount`; `backend.event` reaches the listeners of `addEventListener`, and `steam.callback`
  * the callback of a `SteamClient` registration.
@@ -13,10 +14,10 @@
 import "./globals.js";
 import { createElement } from "react";
 import { listeners, RouteParams, routes, serverAPI, state, steamCallback } from "./index.js";
-import { bg, bridge, broker, fail, handlers, mount, unmount, update, type Root } from "./renderer.js";
+import { bg, bridge, broker, fail, handlers, laid, mount, opt, unmount, update, type Root } from "./renderer.js";
 
-type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any> };
-const ref = ({ surface, id, inst }: Ref): Ref => ({ surface, id, inst });
+type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any>; format?: string };
+const ref = ({ surface, id, inst }: Ref) => ({ surface, id, inst });
 
 export function start(definePlugin: (api: typeof serverAPI) => any) {
   let plugin: any;
@@ -46,7 +47,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
       return {};
     },
     render(p: Ref) {
-      const { surface, id, inst } = (state.active = ref(p));
+      const { surface, id, inst } = (state.active = { ...ref(p), ...opt("format", p.format) });
       let r = roots.get(inst);
       if (!r) {
         if (surface === "quickAccessTab") quickAccess(true);
@@ -56,7 +57,8 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
           // Dropped: the host renders again (ui.refresh), and that render fails with EPLUGIN.
           root.sent = false;
           bg(broker("ui.refresh", { surface, id, inst }));
-        });
+        }, undefined, p.format);
+        r.at = { surface, id, inst };
         roots.set(inst, r);
       } else if (surface === "route" && JSON.stringify(p.ctx?.params ?? {}) !== r.params) {
         r.sent = false;
@@ -68,8 +70,13 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
       return r.tree;
     },
     async "ui.event"(p) {
-      if (p.surface !== "modal") state.active = ref(p);
+      if (p.surface !== "modal") state.active = { ...ref(p), ...opt("format", roots.get(p.inst)?.format) };
       await handlers.get(p.handler)?.(p.value);
+      return {};
+    },
+    layout(p) {
+      const r = p.surface === "modal" ? (state.modal?.id === p.id ? state.modal?.root : undefined) : roots.get(p.inst);
+      if (r) laid(r, p);
       return {};
     },
     "surface.closed"(p) {
