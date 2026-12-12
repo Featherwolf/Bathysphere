@@ -393,7 +393,7 @@
     "step": "number:0..1000000",
     "style": "style",
     "tooltip": "string",
-    "validValues": "string",
+    "validValues": "=all|range|steps",
     "value": "number:-1000000..1000000",
     "valueSuffix": "string"
   },

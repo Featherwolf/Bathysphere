@@ -85,10 +85,6 @@ const UNSAFE = /^(on|dangerously|formaction$|action$|srcset$|srcdoc$|xlink|data-
 const isHandler = (k: string, v: unknown): v is string => /^on[A-Z]/.test(k) && !/Description$/.test(k) && typeof v === "string" && /^h:\d+$/.test(v);
 const prim = (v: unknown): boolean => ["string", "number", "boolean"].includes(typeof v);
 
-/** Lone surrogates (only the user's typing has them) as U+FFFD: hostd refuses a value that holds one. */
-const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-const wellFormed = (v: unknown): unknown => (typeof v === "string" ? v.replace(LONE, "\ufffd") : v);
-
 /** Its JSON's length in UTF-8 bytes, as hostd counts it. */
 export const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
 
@@ -135,12 +131,12 @@ export function eventValue(e: unknown): Record<string, unknown> | undefined {
   if (typeof type === "string") out["type"] = type;
   const tg = get(e, "target");
   const tv: Record<string, unknown> = {};
-  if (typeof get(tg, "value") === "string") tv["value"] = wellFormed(get(tg, "value"));
+  if (typeof get(tg, "value") === "string") tv["value"] = get(tg, "value");
   if (typeof get(tg, "checked") === "boolean") tv["checked"] = get(tg, "checked");
   if (Object.keys(tv).length) out["target"] = tv;
   for (const k of EVENT_FIELDS) {
     const v = get(e, k) ?? get(ne, k);
-    if (prim(v)) out[k] = wellFormed(v);
+    if (prim(v)) out[k] = v;
   }
   for (const k of TARGET_FIELDS) {
     const v = get(tg, k);
@@ -152,7 +148,7 @@ export function eventValue(e: unknown): Record<string, unknown> | undefined {
 /** A component handler's first argument as its `value` (rule 6). */
 export function componentValue(name: string, prop: string, a: unknown): unknown {
   if (a === undefined || a === null) return undefined;
-  if (prim(a)) return typeof a === "number" && !Number.isFinite(a) ? undefined : wellFormed(a);
+  if (prim(a)) return typeof a === "number" && !Number.isFinite(a) ? undefined : a;
   if (!isBag(a)) return undefined;
   if (/^Dropdown/.test(name) && prop === "onChange") return prim(get(a, "data")) ? { data: get(a, "data") } : undefined;
   const d = get(a, "detail");
@@ -183,6 +179,8 @@ interface Moves {
   byMove: boolean;
   /** When the focus last moved. */
   focusAt: number;
+  /** When each plugin last committed one of its trees in the document. */
+  commits: Map<string, number>;
 }
 const moves = new Map<Document, { st: Moves; off: () => void }>();
 function moveTracker(doc: Document): Moves {
@@ -190,7 +188,7 @@ function moveTracker(doc: Document): Moves {
   if (!m) {
     // a window that went (a Quick Access menu made again) keeps no tracker
     for (const [d, x] of moves) if (!d.defaultView) (x.off(), moves.delete(d));
-    const st: Moves = { at: -Infinity, byMove: false, focusAt: -Infinity };
+    const st: Moves = { at: -Infinity, byMove: false, focusAt: -Infinity, commits: new Map() };
     const on: [string, () => void][] = [
       ["keydown", () => void (st.at = Date.now())],
       ["vgp_onbuttondown", () => void (st.at = Date.now())],
@@ -227,8 +225,6 @@ export class Target {
   private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
-  /** When the plugin last committed this tree. */
-  private committed = -Infinity;
   closed = false;
 
   constructor(
@@ -251,7 +247,7 @@ export class Target {
     if (!isObject(tree) || tree["type"] !== "elements") return false;
     this.tree = Array.isArray(tree["children"]) ? (tree["children"] as Node[]) : [];
     this.rev = rev;
-    this.committed = Date.now();
+    moveTracker(this.doc).commits.set(this.plugin, Date.now());
     this.notify();
     return true;
   }
@@ -378,8 +374,10 @@ export class Target {
     switch (op) {
       case "focus": {
         const mv = moveTracker(this.doc);
-        // a focus that followed this tree's commit with no key since (Steam's, after a focused node went) is no user move
-        const afterCommit = mv.at <= this.committed && this.committed <= mv.focusAt;
+        // a focus that followed a commit of the plugin's in the document with no key since (Steam's, after a focused
+        // node went, in that tree or another of the plugin's) is no user move
+        const committed = mv.commits.get(this.plugin) ?? -Infinity;
+        const afterCommit = mv.at <= committed && committed <= mv.focusAt;
         if (p["noActivation"] === true && (!mv.byMove || afterCommit || !this.focused())) return "a focus without a user activation that no user move of Steam's focus into the mount allows";
         // the focus this moves is the plugin's, never the user's move
         mv.at = -Infinity;

@@ -127,7 +127,9 @@ function that could load something, an escape, `;`, braces, `@`, `<`, `>` or `!`
 
 The stylesheet needs no inline styles. By default it is installed as a constructed stylesheet
 (works under the web UI's `style-src 'self'`); pass `styles: "none"` and link
-`@bathysphere/renderer/renderer.css` instead if preferred. Dynamic values use CSSOM `setProperty`.
+`@bathysphere/renderer/renderer.css` instead if preferred. `adoptStyles(doc)` installs it in another
+document, once per document (a host that moves a renderer's element there). Dynamic values use CSSOM
+`setProperty`.
 
 ## Headless test API
 

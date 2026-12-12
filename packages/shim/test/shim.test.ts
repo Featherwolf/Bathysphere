@@ -506,6 +506,10 @@ test("shim-l3 port: once per injection from the handler, L3 ops out, L3 pushes a
   assert.equal(port.send("l3.health", "x"), false);
   const health = r.msgs().pop()!;
   assert.deepEqual(health, { nonce: r.nonce, op: "l3.health", p: { point: "resolver", ok: true } });
+  // what the user typed is well-formed on the wire: a lone surrogate goes as U+FFFD (hostd refuses one), a pair stays
+  const typed = { plugin: "io.github.a.b", surface: "quickAccessTab", id: "q", inst: 1, handler: "h:1", value: { type: "input", key: "\udc00", target: { value: "a\ud800b😀" } } };
+  void port.request("ui.event", typed).catch(() => undefined);
+  assert.deepEqual(r.msgs().pop()!.p, { ...typed, value: { type: "input", key: "\ufffd", target: { value: "a\ufffdb😀" } } });
   const pending = port.request("plugin.instructions", { plugin: "io.github.a.b" });
   const req = r.msgs().pop()!;
   assert.equal(req.op, "plugin.instructions");

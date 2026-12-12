@@ -524,18 +524,33 @@ test("a component marked, unmarked and marked again reports its box again; a tex
   assert.deepEqual(pageErrors, []);
 });
 
-test("a commit ends a user move of Steam's focus only for its own tree", async () => {
-  await start(() => tree(buttons("First", "Second", "Third")));
-  await section();
-  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:5", tree: { type: "elements", children: [{ key: "mp", tag: "p", children: [{ key: "mpt", text: "other tree" }] }] }, rev: 3 });
-  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
-  // a key, the modal's tree commits, then the key moves Steam's focus in the section: the user's move there
+test("a commit ends a user move of Steam's focus for the plugin's trees in that document, not another plugin's", async () => {
+  const OTHER = "io.example.other";
+  const ids: Record<string, [number, string[]]> = { notes: [7, ["A1", "A2", "A3"]], notes2: [9, ["B1", "B2", "B3"]], other: [11, ["C1", "C2"]] };
+  await start();
+  host.answers.set("surface.open", (m) => ({ inst: ids[String(m.p["id"])]![0], tree: tree(buttons(...ids[String(m.p["id"])]![1])), rev: 1 }));
+  await host.push("l3.mounts", {
+    points: [...MOUNTS.points, { plugin: PLUGIN, pluginName: "Notes", point: "gamePage", id: "notes2", title: "Notes 2" }, { plugin: OTHER, pluginName: "Other", point: "gamePage", id: "other", title: "Other" }],
+  });
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`["A3", "B3", "C2"].every((k) => !!document.querySelector('[data-label="button:' + k + '"]'))`), "three sections");
+  // the pointer into the first section, a key, then that section's commit drops the focused node and Steam's focus
+  // lands in the plugin's other section: no user move there
+  await page.click(`[data-label="button:A1"]`);
   await page.keyboard.press("Shift");
-  await host.push("surface.tree", { plugin: PLUGIN, surface: "modal", id: "m:5", tree: { type: "elements", children: [{ key: "mp", tag: "p", children: [{ key: "mpt", text: "again" }] }] }, rev: 4 });
-  await host.until(() => host.value<boolean>(`document.querySelector('.fake-modal-dialog ${SCOPE}').textContent.includes("again")`), "the modal's commit");
-  await host.fake(`focusLabel("button:Second")`);
-  await host.push("ref", { ...at, key: "Third", op: "focus", noActivation: true });
-  await host.until(async () => (await host.fake("focused()")) === "button:Third", "the plugin's focus after the user's move");
+  await host.push("surface.tree", { ...at, tree: tree(buttons("A2", "A3")), rev: 5 });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('[data-label="button:A1"]')`)), "the commit");
+  await host.value(`(document.querySelector('[data-label="button:B2"]').focus(), true)`);
+  await host.push("ref", { ...at, id: "notes2", inst: 9, key: "B3", op: "focus", noActivation: true });
+  await sleep(200);
+  assert.equal(await host.fake("focused()"), "button:B2");
+  // a key, another plugin's commit, then the key moves Steam's focus in the section: the user's move there
+  await page.keyboard.press("Shift");
+  await host.push("surface.tree", { plugin: OTHER, surface: "gamePageSection", id: "other", inst: 11, tree: tree(buttons("C2")), rev: 2 });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('[data-label="button:C1"]')`)), "the other plugin's commit");
+  await host.fake(`focusLabel("button:A2")`);
+  await host.push("ref", { ...at, key: "A3", op: "focus", noActivation: true });
+  await host.until(async () => (await host.fake("focused()")) === "button:A3", "the plugin's focus after the user's move");
   assert.deepEqual(pageErrors, []);
 });
 
@@ -563,6 +578,11 @@ test("a Quick Access tab's host dialog drawn in a modal of the main window has t
   await h.push("dialog.open", openUrl("m:1"));
   await h.until(() => h.value<boolean>(`!!document.querySelector(".fake-modal-dialog .bs-layer")`), "the dialog in the modal");
   assert.deepEqual(await h.value<string[]>(`(() => { const l = getComputedStyle(document.querySelector(".fake-modal-dialog .bs-layer")); return [l.position, l.display]; })()`), ["fixed", "flex"]);
+  // a renderer made in the main window afterwards (a game page section's) installs no second copy of its sheet
+  const sheets = await h.value<number>("document.adoptedStyleSheets.length");
+  await h.fake(`navigate("/routes/library/app/570")`);
+  await h.until(() => h.value<boolean>(`[...document.querySelectorAll('${SCOPE}')].some((e) => !e.closest(".fake-modal-dialog") && e.textContent.includes("Save the note"))`), "the section");
+  assert.equal(await h.value<number>("document.adoptedStyleSheets.length"), sheets);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

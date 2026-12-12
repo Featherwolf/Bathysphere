@@ -627,7 +627,7 @@ fn components_keep_their_reviewed_props() {
 }
 
 #[test]
-fn numbers_steam_would_loop_over_are_dropped() {
+fn component_numbers_and_words_are_bounded() {
     // the corpus's values (notches up to 10 and labels up to 150, indents up to 2, ranges from -20 to 102,400,
     // steps from 0.01, and 0 for a continuous one; a marquee's speed 10, delay 1 and fade 10) pass
     let ok = json!({"notchCount": 10, "min": -20, "max": 102400, "step": 1.5, "indentLevel": 2, "value": 50, "resetValue": 100,
@@ -642,16 +642,11 @@ fn numbers_steam_would_loop_over_are_dropped() {
     assert_eq!(props("SliderField", bad), json!({"notchLabels": [{"label": "x"}]}));
     assert_eq!(props("Marquee", json!({"speed": 1e300, "delay": -1e300, "fadeLength": 1e300})), json!({}));
     assert_eq!(props("ToggleField", json!({"indentLevel": -1})), json!({}));
-    // a range of more than 100,000 steps or D-pad moves, as Steam reads it: the step or granularity goes, then a
-    // range still past it at Steam's step of 1 (a missing min or max is no range)
-    assert_eq!(props("SliderField", json!({"min": 0, "max": 10, "step": 1e-300})), json!({"min": 0, "max": 10}));
-    let g = json!({"min": 0, "max": 10, "minimumDpadGranularity": 1e-9});
-    assert_eq!(props("SliderField", g), json!({"min": 0, "max": 10}));
-    assert_eq!(props("SliderField", json!({"min": -1000000, "max": 1000000})), json!({}));
-    assert_eq!(props("SliderField", json!({"min": 0, "max": 1000000, "step": 1})), json!({}));
-    assert_eq!(props("SliderField", json!({"min": 0, "max": 1000000, "step": 10})), json!({"min": 0, "max": 1000000, "step": 10}));
-    assert_eq!(props("SliderField", json!({"step": 0.0001})), json!({"step": 0.0001}));
-    assert_eq!(props("SliderField", json!({"min": 1000000, "max": -1000000})), json!({"min": 1000000, "max": -1000000}));
+    // Steam's slider walks no steps (its D-pad moves are clamped, its snapping arithmetic): a wide range and a fine
+    // step reach it as given; `validValues` is one of the three words Steam reads
+    let wide = json!({"min": -1000000, "max": 1000000, "step": 0.0001, "validValues": "steps"});
+    assert_eq!(props("SliderField", wide.clone()), wide);
+    assert_eq!(props("SliderField", json!({"validValues": "loop", "step": 0})), json!({"step": 0}));
     // a ConfirmModal's button texts are strings (the corpus passes nothing else)
     let m = props("ConfirmModal", json!({"strOKButtonText": "Sign in", "strCancelButtonText": 3}));
     assert_eq!(m, json!({"strOKButtonText": "Sign in"}));

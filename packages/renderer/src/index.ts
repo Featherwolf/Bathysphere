@@ -21,7 +21,7 @@ import type { Renderer, RendererOptions } from "./types.js";
 export type * from "./types.js";
 export type * from "./nodes.js";
 export { NODE_TYPES } from "./nodes.js";
-export { DEFAULT_STRINGS, RENDERER_CSS } from "./core.js";
+export { adoptStyles, DEFAULT_STRINGS, RENDERER_CSS } from "./core.js";
 export { checkDeliveredTree, checkDoc, DELIVERED_LIMITS } from "./gate.js";
 export type { GateError } from "./gate.js";
 export { ICON_PATHS } from "./icons.js";

@@ -204,8 +204,6 @@ pub const FORM_ATTRIBUTES: &[&str] = &[
 pub const VIDEO_ATTRIBUTES: &[&str] = &["muted", "loop", "autoplay", "playsinline"];
 /// Void elements, which take no `html`.
 const VOID_ELEMENTS: &[&str] = &["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"];
-/// The steps a slider's range may hold (rule 9).
-const MAX_SLIDER_STEPS: f64 = 100_000.0;
 
 /// Is `n` within the range of a `number:<lo>..<hi>` kind?
 fn within_range(kind: &str, n: &serde_json::Number) -> bool {
@@ -1296,27 +1294,6 @@ impl<'a> Walk<'a> {
                 None => self.drop("prop", &at),
             }
         }
-        // A slider's range holds at most 100,000 steps or D-pad moves, as Steam reads its props (a range needs
-        // `min` below `max`; the step is 1 when none is given, 0 is continuous): a step or granularity past
-        // that is dropped, then a range still past it.
-        let n = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_f64);
-        let range = match (n(&out, "min"), n(&out, "max")) {
-            (Some(lo), Some(hi)) if lo < hi => hi - lo,
-            _ => 0.0,
-        };
-        let over = |g: f64| g > 0.0 && range / g > MAX_SLIDER_STEPS;
-        for k in ["step", "minimumDpadGranularity"] {
-            if n(&out, k).is_some_and(over) {
-                out.remove(k);
-                self.drop("prop", &format!("{at}/props/{k}"));
-            }
-        }
-        if over(n(&out, "step").unwrap_or(1.0)) {
-            for k in ["min", "max"] {
-                out.remove(k);
-                self.drop("prop", &format!("{at}/props/{k}"));
-            }
-        }
         // A password field is delivered without its value (rule 4).
         if out.get("bIsPassword") == Some(&Value::Bool(true)) {
             out.remove("value");
@@ -1338,8 +1315,8 @@ impl<'a> Walk<'a> {
                 ("style", Value::Object(s)) => Some(self.style(at, s, false)),
                 // `number:<lo>..<hi>`: a number in that range (one Steam would loop or allocate over is dropped).
                 (k, Value::Number(n)) if k.starts_with("number:") => within_range(k, n).then(|| v.clone()),
-                // `=word`: that string.
-                (k, Value::String(x)) if k.strip_prefix('=') == Some(x.as_str()) => Some(v.clone()),
+                // `=word` or `=word|word…`: one of those strings.
+                (k, Value::String(x)) if k.strip_prefix('=').is_some_and(|w| w.split('|').any(|w| w == x)) => Some(v.clone()),
                 _ => None,
             },
             // The items of an array take the first of its kinds that fits; one that fits none drops the array.

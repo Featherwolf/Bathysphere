@@ -51,10 +51,6 @@ test("values: a component's first argument and an element event, cut down to 1 K
     assert.ok(utf8(long) <= 1024 && [...v].length > min && [...v].every((x) => x === c), `${c}: ${utf8(long)} bytes, ${[...v].length}`);
   }
   assert.equal(eventValue("not an event"), undefined);
-  // a lone surrogate the user typed is U+FFFD (hostd refuses a value that holds one); a pair stays
-  const typed = eventValue({ type: "input", key: "\udc00", target: { value: "a\ud800b\udc00c😀" } })!;
-  assert.deepEqual(typed, { type: "input", key: "\ufffd", target: { value: "a\ufffdb\ufffdc😀" } });
-  assert.equal(componentValue("TextField", "onChange", "x\ud83d"), "x\ufffd");
 });
 
 test("teardown: the move trackers' listeners go, and so does a document's entry once its last plugin style leaves", () => {

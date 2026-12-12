@@ -120,7 +120,8 @@ export function safeTokenValue(v: unknown): v is string {
   return true;
 }
 
-function adoptStyles(doc: Document): void {
+/** Install the stylesheet in `doc` (a constructed stylesheet), once per document. */
+export function adoptStyles(doc: Document): void {
   const anyDoc = doc as Document & { adoptedStyleSheets?: CSSStyleSheet[] };
   const win = doc.defaultView as (Window & typeof globalThis) | null;
   if (!anyDoc.adoptedStyleSheets || !win || typeof win.CSSStyleSheet !== "function") return;

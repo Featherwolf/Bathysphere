@@ -298,8 +298,9 @@ A report is sent when it changes; a failure is final for the injection.
   a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
   `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most;
   and round 3's: a box reported again once a component is marked again, no `doc` on a `textarea`, a
-  commit ending only its own tree's user move, a Quick Access dialog styled in a main-window modal,
-  and a `ModalRoot`'s content cap.
+  commit ending the user move for the plugin's trees in the document but not another plugin's, a
+  Quick Access dialog styled in a main-window modal (the renderer's sheet installed once), and a
+  `ModalRoot`'s content cap.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).
