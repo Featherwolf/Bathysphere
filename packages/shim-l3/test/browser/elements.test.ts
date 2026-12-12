@@ -561,6 +561,17 @@ test("EnhancedGV's captured element trees draw with no page errors", async (t) =
     return { buttons: p.querySelectorAll(".DialogButton").length, imgs: p.querySelectorAll("img").length, svgs: p.querySelectorAll("svg").length, styles: p.querySelectorAll("style").length };
   })()`);
   assert.ok(counts["buttons"]! > 10 && counts["imgs"]! > 5 && counts["svgs"]! > 5, JSON.stringify(counts));
+  // its CSS (a style element of its tree) styles its rich text in its mount, and nothing of the page's beside it
+  const scoped = await host.value<string[]>(`(() => {
+    const out = document.createElement("div");
+    out.className = "ssp-desc";
+    out.append(document.createElement("p"));
+    document.body.append(out);
+    const r = [getComputedStyle(document.querySelector('[data-bs-plugin="${egv}"] .ssp-desc p')).marginTop, getComputedStyle(out.firstChild).marginTop];
+    out.remove();
+    return r;
+  })()`);
+  assert.deepEqual(scoped, ["6px", "16px"]);
   await page.screenshot({ path: join(SHOTS, "egv-section.png"), fullPage: true });
   // a press on a gallery thumbnail round-trips as ui.event with its rev
   const thumb = await host.value<string | null>(`(() => {
