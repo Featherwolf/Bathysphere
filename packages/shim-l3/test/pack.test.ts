@@ -262,17 +262,20 @@ test("the shipped packs are valid, in dependency order, and agree with compat-ci
   if (py) assert.deepEqual(py, [true, true]);
 });
 
-test("a class map lookup without `key` (the elements point's whole maps) is valid; a `key` outside `keys` is not, in both validators", () => {
-  const p = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
-  const lk = p.lookups.find((l) => l["id"] === "gamePage.containerClass")!;
-  const find = lk["find"] as Record<string, unknown>;
-  delete find["key"];
+test("only a `classes.<map>` lookup leaves out a class map's `key` (the elements point's whole maps); a `key` outside `keys` is refused, in both validators", () => {
+  const ok = structuredClone(PACKS.webpack) as { lookups: unknown[]; points: Record<string, unknown> };
+  const e = (JSON.parse(readFileSync(join(PKG, "test/elements-point.json"), "utf8")) as Record<string, { point: unknown; lookups: unknown[] }>)["webpack"]!;
+  ok.lookups.push(...e.lookups);
+  ok.points["elements"] = e.point;
+  const nokey = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
+  delete (nokey.lookups.find((l) => l["id"] === "gamePage.containerClass")!["find"] as Record<string, unknown>)["key"];
   const bad = structuredClone(PACKS.webpack) as { lookups: Record<string, unknown>[] };
   ((bad.lookups.find((l) => l["id"] === "gamePage.containerClass")!["find"]) as Record<string, unknown>)["key"] = "NotAKey";
-  assert.equal(jsVerdict(p), true);
+  assert.equal(jsVerdict(ok), true);
+  assert.match(String(jsVerdict(nokey)), /gamePage\.containerClass.*find: missing field key/);
   assert.match(String(jsVerdict(bad)), /find\.key: must be one of find\.keys/);
-  const py = pythonVerdicts([p, bad]);
-  if (py) assert.deepEqual([py[0], typeof py[1]], [true, "string"]);
+  const py = pythonVerdicts([ok, nokey, bad]);
+  if (py) assert.deepEqual([py[0], typeof py[1], typeof py[2]], [true, "string", "string"]);
 });
 
 test("differential: thousands of pack mutants get the same verdict from the shim and compat-ci", (t) => {

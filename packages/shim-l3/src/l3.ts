@@ -22,7 +22,7 @@ import { ViteRegistry, type ViteEnv } from "./registry/vite";
 import { Slicer, type ModuleSystem } from "./registry/types";
 import { WebpackRegistry, webpackChunks } from "./registry/webpack";
 import { resolve, selectorClasses, type Resolution } from "./resolver";
-import { elementKit, type ElementKit } from "./render/elements";
+import { elementKit, untrackMoves, type ElementKit } from "./render/elements";
 import { slotKit, type SteamComponents } from "./render/slot";
 import { mainDocument, mainWindows } from "./steamwin";
 import { parseMounts, Surfaces } from "./surfaces";
@@ -103,8 +103,8 @@ export class L3 {
     this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
     const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
-    this.media = new Media(host, blobApi(win), (plugin) => {
-      this.surfaces.refreshPlugin(plugin);
+    this.media = new Media(host, blobApi(win), (plugin, ref) => {
+      this.surfaces.refreshPlugin(plugin, ref);
       this.qam?.refresh(plugin);
       this.route?.refresh(plugin);
     });
@@ -282,6 +282,7 @@ export class L3 {
     this.route?.stop();
     this.surfaces.closeAll();
     this.elements?.E.styles.clear();
+    untrackMoves();
     this.media.destroy();
   }
 

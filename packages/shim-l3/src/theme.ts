@@ -9,6 +9,8 @@
 // theme lookup only means the renderer's defaults are used.
 
 /** The tokens shim-l3 may set (a fixed list; values are checked as CSS colours, font lists or a size). */
+import { MOUNT_ATTR } from "./constants";
+
 export const SEMANTIC_TOKENS = ["--bs-bg", "--bs-surface", "--bs-surface-2", "--bs-text", "--bs-text-muted", "--bs-accent", "--bs-focus", "--bs-font", "--bs-lpx"] as const;
 export type Token = (typeof SEMANTIC_TOKENS)[number];
 
@@ -42,8 +44,10 @@ export function steamTokens(at: Element | null, classes: { dialogButton?: string
     // (20 logical px) takes Steam's own text size, whatever the slot's width.
     const px = parseFloat(cs.fontSize);
     if (px >= 8 && px <= 48) out["--bs-lpx"] = `${px / 20}px`;
+    // Steam's own, never a plugin's element in an element-tree mount (§6.8 rule 8 lets it write the names)
+    const steams = (cls: string): Element | undefined => [...doc.querySelectorAll(`.${cls}`)].find((e) => !e.closest(`[${MOUNT_ATTR}]`));
     if (classes.dialogButton) {
-      const b = doc.querySelector(`.${classes.dialogButton}`);
+      const b = steams(classes.dialogButton);
       if (b) {
         const bs = win.getComputedStyle(b);
         if (isColour(win, bs.backgroundColor) && !transparent(bs.backgroundColor)) {
@@ -53,7 +57,7 @@ export function steamTokens(at: Element | null, classes: { dialogButton?: string
       }
     }
     if (classes.gpfocus) {
-      const f = doc.querySelector(`.${classes.gpfocus}`);
+      const f = steams(classes.gpfocus);
       if (f) {
         const fs = win.getComputedStyle(f);
         for (const c of [fs.outlineColor, fs.borderTopColor]) {

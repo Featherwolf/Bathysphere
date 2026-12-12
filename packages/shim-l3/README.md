@@ -199,11 +199,16 @@ until rule 15's paint budget and the frame backstop exist (step 4b), so a releas
 for it and hostd sends §6 trees; `test/elements-point.json` holds it for the tests, verified on
 Steam's real UI code with the shipped packs. Every mount is a host element with
 `contain: layout paint` and `isolation: isolate` (inline, `!important`) around a `data-bs-plugin`
-element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is one host
-`style` per document and plugin, its class tokens mapped. Events carry their tree's
-`rev`; refs report boxes with `ui.layout`; modals open through Steam's modal manager under a host
-bar, and B, a tap outside and Cancel close them through hostd. Self-test at start in a hidden
-test mount (scoped rule, fixed child kept inside, Popover API, `inert`).
+element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
+`styles` push as one host `style` per document and plugin and a tree's `style` elements where they
+are, class tokens mapped, written again on media only when it names a reference that arrived (at
+most once a frame). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
+handler's; Steam's listeners still get it); refs report boxes with `ui.layout` (a component's first
+host node, at most 10 reports a second); modals open through Steam's modal manager with the host
+bar first, and B, a tap outside, Cancel and an error in them close them through hostd; a slot has
+an error boundary of its own. Host scans of Steam's page (theme colours, the game page's anchor)
+skip a mount's elements. Self-test at start in a hidden test mount (scoped rule, fixed child kept
+inside, Popover API, `inert`).
 
 ### Theme tokens
 
@@ -281,6 +286,11 @@ A report is sent when it changes; a failure is final for the injection.
   limit, the `ref` push; modals with B, a tap outside and Cancel; a host dialog over a tree; a
   failed self-test; a slot in another window). `BATHYS_EGV_TREES` set to a folder of EnhancedGV's
   checked trees (hostd's measurement) also draws its game-page section, panel and a modal.
+  `test/browser/elements-guards.test.ts`: an error in a modal or a slot, the modal bar first, host
+  scans skipping mounts, refs while a host dialog is open or after a stale key, `ui.layout` and
+  media refreshes bounded, a component's box, one `ui.event` per DOM event, the host-written
+  Button, an uncontrolled TextField, boxes not sent again, a view switching targets, modals' tree
+  updates, ref pushes and media, and the ref operations.
   Screenshots go to `.test-out/` at deviceScaleFactor 1.
 
 `npm run lint` runs compat-ci's shim lint over this package (report-only).

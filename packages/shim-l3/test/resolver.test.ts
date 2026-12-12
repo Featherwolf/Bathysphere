@@ -65,6 +65,14 @@ test("webpack: every lookup of the shipped webpack pack and the elements point r
   assert.equal(map["AppDetailsContainer"], res.value("gamePage.containerClass"));
 });
 
+test("webpack: a class map bundled twice with the same entries is one whole map, as compat-ci counts it", async () => {
+  const p = withElements("webpack");
+  const rig = webpackRig(p, { twice: ["gamePage.containerClass"] });
+  const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
+  assert.equal(res.get("gamePage.containerClass")!.status, "resolved");
+  assert.equal(res.get("classes.basicAppDetailsSectionStylerClasses")!.status, "resolved");
+});
+
 test("webpack: a missing marker, a second match, a re-export and notMembers", async () => {
   const p = pack("webpack");
   // focusable without one of its props: missing; dialogButton twice: ambiguous; textField re-exported: still one

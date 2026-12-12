@@ -837,7 +837,10 @@ enum A {
 fn attribute(tag: &str, svg: bool, in_video: bool, name: &str) -> Option<A> {
     let aria = ARIA_ATTRIBUTES.contains(&name);
     let data = name.strip_prefix("data-").is_some_and(|r| {
-        !r.is_empty() && !r.starts_with("bs-") && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+        !r.is_empty()
+            && !r.starts_with("bs-")
+            && !r.starts_with("bathysphere")
+            && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
     });
     Some(match name {
         "id" => A::Id,
@@ -1072,7 +1075,16 @@ impl<'a> Walk<'a> {
             self.drop("element", at);
             return Ok(None);
         };
-        let mut kids = self.children(children, at, depth, kids_cx)?;
+        // A void element has no children, and a `textarea` at most one text (React throws on either).
+        let void = element && VOID_ELEMENTS.contains(&tag);
+        let mut kids = if void { Vec::new() } else { self.children(children, at, depth, kids_cx)? };
+        let walked = kids.len();
+        if tag == "textarea" {
+            kids = kids.into_iter().filter(|k| k.get("text").is_some()).take(1).collect();
+        }
+        if (void && !children.is_empty()) || kids.len() < walked {
+            self.drop("element", &format!("{at}/children"));
+        }
         // The second pass checks the CSS.
         if tag == "style" && self.names.is_some() {
             let css: String = kids.iter().filter_map(|k| k["text"].as_str()).collect();

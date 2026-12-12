@@ -146,8 +146,10 @@
         },
         {
           "title": "cssClass",
-          "description": "One class name. classMap (webpack): the value of `key` in the class-map object that has all `keys` and none of `notKeys`; without `key`, the whole map (the elements point's `classes.<map>`). cssModule (Vite): the class Steam derives from the style file and class name; `value` must equal that hash. global: a readable class used in Steam's stylesheets.",
+          "description": "One class name. classMap (webpack): the value of `key` in the class-map object that has all `keys` and none of `notKeys`; without `key` (only for an id `classes.<map>`), the whole map (the elements point's). cssModule (Vite): the class Steam derives from the style file and class name; `value` must equal that hash. global: a readable class used in Steam's stylesheets.",
           "type": "object", "additionalProperties": false,
+          "if": {"properties": {"id": {"not": {"pattern": "^classes\\."}}}},
+          "then": {"properties": {"find": {"if": {"properties": {"via": {"const": "classMap"}}, "required": ["via"]}, "then": {"required": ["key"]}}}},
           "properties": {
             "id": true, "description": true, "eras": true, "cardinality": true,
             "kind": {"const": "cssClass"},
