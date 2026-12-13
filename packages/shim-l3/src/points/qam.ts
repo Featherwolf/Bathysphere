@@ -359,6 +359,33 @@ export class QamPoint {
   private readonly panel = (): El => this.d.R.h(this.panelComponent, { key: TAB_KEY });
 
   /**
+   * The tab's title, as Steam's own tabs give theirs: in its Quick Access title class (Steam draws a tab's title as
+   * given; a bare string came out small, grey and flush left). "Bathysphere" over the list; over a plugin's panel, a
+   * back control, the plugin's icon and name.
+   */
+  private readonly titleComponent = (): El => {
+    const { R } = this.d;
+    const [, force] = R.hook<(i: unknown) => [unknown, (f: (n: number) => number) => void]>("useState")(0);
+    R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect")(() => {
+      const f = (): void => force((n) => n + 1);
+      this.subs.add(f);
+      return () => this.subs.delete(f);
+    }, []);
+    const steam = get(this.d.res.value("classes.quickAccessMenuClasses"), "Title");
+    const className = `bathysphere-l3-qam-heading${typeof steam === "string" ? ` ${steam}` : ""}`;
+    const t = this.chosen ? this.tabs.get(this.chosen) : undefined;
+    if (!t) return R.h("div", { className }, TAB_TITLE);
+    const back = { className: "bathysphere-l3-qam-back", role: "button", "aria-label": "Back", onClick: () => this.choose(null) };
+    return R.h(
+      "div",
+      { className },
+      R.h("svg", { ...back, viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", strokeWidth: 2.5 }, R.h("path", { d: "M15 5l-7 7 7 7" })),
+      this.icon(t, 22),
+      R.h("span", { className: "bathysphere-l3-qam-title" }, t.mount.pluginName),
+    );
+  };
+
+  /**
    * The tab's panel: the list of plugins, or the chosen plugin's renderer in a Steam Focusable.
    * Surfaces are created and closed outside Steam's render (flush); the panel only reads them and
    * re-renders when told.
@@ -392,7 +419,6 @@ export class QamPoint {
       return R.h(
         "div",
         { className: "bathysphere-l3-qam" },
-        R.h("div", { className: "bathysphere-l3-qam-title" }, this.icon(t, 20), t.mount.pluginName),
         s
           ? R.h(
               kit.Boundary,
@@ -499,7 +525,7 @@ export class QamPoint {
     const list = p["tabs"] as unknown[];
     const at = list.findIndex((x) => get(x, "key") === TAB_KEY);
     if (this.stopped || !this.tabs.size) return at >= 0 && list.splice(at, 1).length > 0;
-    if (at < 0) list.push({ key: TAB_KEY, title: TAB_TITLE, tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
+    if (at < 0) list.push({ key: TAB_KEY, title: this.d.R.h(this.titleComponent, null), tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
     this.shown = true;
     this.stats.decorated++;
     const visible = get(props, "visible");

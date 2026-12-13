@@ -340,7 +340,8 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         "div",
         { className: `quickaccess_content_${props.tabKey}`, "data-tab-key": props.tabKey, hidden: !props.bActive, id: `quickaccess_tab_${props.tabKey}` },
-        R.createElement("h3", { className: qcls["Title"] }, props.title),
+        // as Steam: the title drawn as given (its own tabs give theirs in its Title class)
+        R.createElement("div", { className: "qam-header" }, typeof props.title === "string" ? R.createElement("div", { className: qcls["Title"] }, props.title) : props.title),
         props.bActive ? props.panel : null,
       );
     }
@@ -353,7 +354,7 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         F,
         { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
-        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
+        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, t.title)),
       );
     }
     function TabPanels(props: { tabs: QamTab[]; activeTab: string }): React.ReactElement {

@@ -323,6 +323,7 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   );
   await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  assert.equal(await host.value<string>(`document.querySelector('[data-tab-key="${QAM_KEY}"] ._fakeQamTitle')?.textContent`), "Bathysphere");
   assert.deepEqual(await host.value<string[]>(`[...document.querySelectorAll(".bathysphere-l3-qam-entry")].map((e) => e.textContent)`), ["Notes", "Timer"]);
   assert.equal(opens(), 0, "no panel is open while the list shows");
   // from the tab list, Steam's nav reaches the list; A on Notes opens its panel and moves focus into it
@@ -334,6 +335,12 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the panel's tree");
   assert.equal(await host.value<string>(`document.querySelector(".bathysphere-l3-qam-title").textContent`), "Notes");
+  // the tab's title is in Steam's Quick Access title class, the plugin's name with a back control over its panel (the
+  // VM device test: a bare string, small, grey and flush left)
+  const heading = `document.querySelector('[data-tab-key="${QAM_KEY}"] .bathysphere-l3-qam-heading')`;
+  assert.deepEqual(await host.value<string[]>(`[...${heading}.classList]`), ["bathysphere-l3-qam-heading", "_fakeQamTitle"]);
+  assert.equal(await host.value<string>(`${heading}.textContent`), "Notes");
+  assert.equal(await host.value<boolean>(`!!${heading}.querySelector(".bathysphere-l3-qam-back")`), true);
   await host.until(() => host.value<boolean>(`!!document.activeElement?.closest(".bathysphere-l3-qam-slot")`), "focus in the panel");
   await page.screenshot({ path: join(SHOTS, "qam.png") });
   // B, which the plugin's tree leaves unused, goes back to the list and to Notes there

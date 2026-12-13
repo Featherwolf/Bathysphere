@@ -3215,10 +3215,12 @@ decided separately (§7.2).
   outermost wrapper, has drawn the list with the tab in it, with the detail `found from its tab panels: another
   loader's wrapper hides its marker` or `wrapped again over another loader's wrapper` when so; after it wraps
   again, the reason says the tab is back at the menu's next render. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
-  "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
+  "Bathysphere", and its icon are the host's; the title is in Steam's Quick Access title class
+  (`classes.quickAccessMenuClasses` `Title`, as Steam's own tabs give theirs; without it, a host style of the same
+  size). Its panel lists every enabled contribution by its plugin's icon and
   name (`<name>: <title>` for a plugin with several), each one of Steam's own buttons (`renderer.dialogButton`), as
-  Decky's tab does; A on one shows its tree there under the
-  plugin's name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
+  Decky's tab does; A on one shows its tree there, the title then a back control (as B) and the plugin's icon and
+  name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
   unused goes back to the list, with focus on that plugin. Its text fields are Steam's TextField so the on-screen
   keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected
   and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
