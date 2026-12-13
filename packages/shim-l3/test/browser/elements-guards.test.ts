@@ -273,9 +273,9 @@ test("the frame backstop: a plugin's steady cost under 100 ms a frame turns its 
 test("the frame backstop samples while a mount is shown: a cost that starts long after the last draw turns the look off", async () => {
   await start();
   await section();
-  // about 90 frames since the last draw (an animation's delay, say)
+  // about 90 frames since the last draw (an animation's delay, say): probing by then
   await sleep(1500);
-  await slowFrames(45, 99, true);
+  await slowFrames(60, 99, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
   assert.ok((p["slowMs"] as number) >= 90 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual(pageErrors, []);
@@ -293,7 +293,91 @@ test("the frame backstop: after a trial finds Steam's own slow frames, a cost on
   assert.deepEqual(pageErrors, []);
 });
 
-test("the frame backstop: no frame is watched in a hidden window, nor the gap across one; a frame over 1 s is tried, and one again with the mount shown turns the look off", async () => {
+test("the frame backstop costs no frame when nothing is slow: once 60 frames are fast, a probe a second", async () => {
+  await start();
+  await section();
+  await sleep(2000);
+  const calls = await host.value<number>(`(async () => { let n = 0; const o = window.requestAnimationFrame;
+    window.requestAnimationFrame = function (f) { n++; return o.call(window, f); };
+    await new Promise((r) => setTimeout(r, 2000)); window.requestAnimationFrame = o; return n; })()`);
+  // every frame would be about 120; a probe a second is 4, and the points' own polls a few
+  assert.ok(calls < 30, `${calls} frame callbacks in 2 s`);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop: a cost that comes back between trials turns the look off (3 strikes within 30 s)", async () => {
+  await start();
+  await section();
+  // a 1.1 s stall every 25th frame the mount shows (a step animation relaying out a long page, say)
+  await host.value(`(() => { let n = 150, k = 0; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
+    const spin = () => { if (getComputedStyle(m).contentVisibility !== "hidden" && ++k % 25 === 0) { const t = performance.now(); while (performance.now() - t < 1100); } if (--n > 0) requestAnimationFrame(spin); };
+    requestAnimationFrame(spin); return true; })()`);
+  const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs", 15_000);
+  assert.ok((p["slowMs"] as number) >= 1000, JSON.stringify(p));
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop: on a slow machine (Steam's own frames slow) one trial, then none while they stay slow", async () => {
+  await start();
+  await section();
+  await host.value(`(() => { window.__trials = 0; let was = false, n = 125; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
+    const spin = () => { const h = getComputedStyle(m).contentVisibility === "hidden"; if (h && !was) __trials++; was = h; const t = performance.now(); while (performance.now() - t < 100); if (--n > 0) requestAnimationFrame(spin); };
+    requestAnimationFrame(spin); return true; })()`);
+  await sleep(14_000);
+  assert.equal(await host.value<number>("window.__trials"), 1);
+  assert.deepEqual(paints(), []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop's trial gives the focus back, holds trees until it ends, and ends when its window is hidden", async () => {
+  const field = { key: "in", tag: "input", props: {} };
+  await start(() => tree(field));
+  await section();
+  const hidden = (): Promise<boolean> => host.value<boolean>(`getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility === "hidden"`);
+  const has = (s: string): Promise<boolean> => host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes(${JSON.stringify(s)})`);
+  await host.value(`document.querySelector('${SCOPE} input').focus()`);
+  // Steam's own slow frames: a trial hides the mount for 10 of them
+  await slowFrames(22, 150);
+  await host.until(hidden, "a trial");
+  await host.push("surface.tree", { ...at, tree: tree(field, { key: "n", tag: "p", children: [{ key: "nt", text: "held" }] }), rev: 2 });
+  await sleep(300);
+  assert.ok(await hidden(), "still in the trial");
+  assert.equal(await has("held"), false, "the tree waits");
+  await host.until(async () => !(await hidden()), "the trial's end");
+  await host.until(() => has("held"), "the tree drawn after it");
+  assert.ok(await host.value<boolean>(`document.activeElement === document.querySelector('${SCOPE} input')`), "the focus given back");
+  // fast frames first (Steam's slowness gone), then slow ones again: another trial
+  await sleep(1500);
+  await slowFrames(22, 150);
+  await host.until(hidden, "another trial");
+  const after = await host.value<boolean>(`(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange"));
+    return getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility === "hidden"; })()`);
+  assert.equal(after, false, "the window hidden: the trial ends at once");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop samples again when its window shows again, without a draw", async () => {
+  await start();
+  await section();
+  await host.value(`(() => { window.__hidden = true; Object.defineProperty(document, "hidden", { configurable: true, get: () => window.__hidden }); document.dispatchEvent(new Event("visibilitychange")); return true; })()`);
+  await sleep(500);
+  await host.value(`(() => { window.__hidden = false; document.dispatchEvent(new Event("visibilitychange")); return true; })()`);
+  await slowFrames(60, 99, true);
+  const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
+  assert.ok((p["slowMs"] as number) >= 90, JSON.stringify(p));
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the paint budget's host rules go at teardown", async () => {
+  await start(() => tree(...Array.from({ length: 6 }, (_, i) => ({ key: `b${i}`, tag: "div", props: { class: "b" } }))));
+  await section();
+  await host.push("styles", { plugin: PLUGIN, sheets: [`@scope (${SCOPE}) { :scope .b::before { content: ""; backdrop-filter: blur(2px); } }`] });
+  await host.until(() => host.value<boolean>(`!!document.querySelector("style[data-bathysphere-l3-budget]")`), "the host rules");
+  await host.injectShim(); // the old shim stops: its port closes, shim-l3 tears down
+  await host.until(() => host.value<boolean>(`!document.querySelector("style[data-bathysphere-l3-budget]")`), "gone");
+});
+
+test("the frame backstop: no frame is watched in a hidden window, nor the gap across one; a frame over 1 s is tried, and stalls that come back with the mount shown turn the look off", async () => {
   await start();
   await section();
   const stall = (ms: number, frames = 1): Promise<unknown> =>
@@ -315,7 +399,7 @@ test("the frame backstop: no frame is watched in a hidden window, nor the gap ac
   await stall(1200);
   await sleep(1500);
   assert.deepEqual(paints(), [], "a one-off stall is tried, and is nothing");
-  // the plugin's: stalls only while its mount shows (tried at once, then the first shown again turns it off)
+  // the plugin's: stalls only while its mount shows (with the one before, three strikes)
   await slowFrames(16, 1200, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs", 12_000);
   assert.ok((p["slowMs"] as number) >= 1000, JSON.stringify(p));

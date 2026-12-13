@@ -217,14 +217,20 @@ export type Send = (op: "ui.event" | "link.open" | "ui.layout" | "ui.paint", p: 
 const MEAN_FRAMES = 10;
 const SLOW_MEAN = 60;
 const STALL_MS = 1000;
-/** After a trial that does not turn the look off, for 10 s only frames twice as slow as the hidden ones were start another. */
-const CALM_MS = 10_000;
+/** Trials that found the frames the plugin's (faster with its mounts hidden): 3 within 30 s turn its look off. */
+const STRIKES = 3;
+const STRIKE_MS = 30_000;
+/** Frames sampled one by one after a draw or a slow sample; then a probe a second (the main thread's delay and one frame). */
+const EVERY_FRAMES = 60;
+const PROBE_MS = 1000;
 
 /** Plugins whose element look the frame backstop turned off (the frame, ms), and each plugin's live targets (rule 15 acts on all its mounts). */
 const slowPlugins = new Map<string, number>();
 const targetsOf = new Map<string, Set<Target>>();
-/** The plugins whose frames the backstop samples in each window (one sampler a plugin and window). */
-const sampled = new WeakMap<Document, Set<string>>();
+/** Each plugin's strikes (performance time). */
+const strikesOf = new Map<string, number[]>();
+/** The backstop's sampler of each plugin in each window, by what wakes it to sample every frame. */
+const sampled = new WeakMap<Document, Map<string, () => void>>();
 
 /** One element-tree instance or modal: its tree, its mounts and refs, and what it says to hostd. */
 export class Target {
@@ -242,8 +248,7 @@ export class Target {
   private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
-  /** Until this (performance time) a trial needs frames over twice `base`, the hidden frames of the last one (it did not turn the look off). */
-  private calm = -Infinity;
+  /** Steam's own frames, as a trial found them (as slow with the mounts hidden): a trial needs frames over twice these, until 10 frames are fast. */
   private base = 0;
   /** A trial hides the mounts: the newest tree waits in `held`. */
   private holding = false;
@@ -369,86 +374,142 @@ export class Target {
   private readonly resume = (): void => void this.siblings().find((t) => t.mounts.size)?.frames();
 
   /**
-   * The frame backstop (rule 15): every frame is sampled while one of the plugin's mounts is in this window and it is
-   * shown (a hidden window draws none; the gap across it is no frame). 10 frames averaging over 60 ms, or one over 1 s,
-   * are tried: the plugin's mounts in this window are hidden (`content-visibility`, their size kept; trees wait) for 10
-   * frames, and if those average more than half as much the frames are Steam's own; else the mounts are shown again,
-   * and 10 frames averaging over 60 ms and over twice the hidden ones, or one over 1 s and over twice them, turn the
-   * look off. After a trial that does not, for 10 s a trial needs frames twice as slow as the hidden ones were (a slow
-   * machine does not flicker; a cost on top of it is still tried). A trial ends when its window is hidden. So neither a
-   * cost that starts late, spaced spikes, nor a hitch of Steam's get by, and a one-off cost (a first draw) is nothing.
+   * The frame backstop (rule 15), while one of the plugin's mounts is in this window and it is shown (a hidden window
+   * draws no frames; the gap across one is no frame). After a draw, every frame is sampled; once 60 in a row are fast,
+   * a probe a second (how late a timer ran, and one frame) until one is slow. 10 frames averaging over 60 ms, or one
+   * over 1 s, are tried: the plugin's mounts in this window are hidden (`content-visibility`, their size kept, focus
+   * given back; trees wait) for 10 frames. If those average more than half as much, the frames are Steam's own, and
+   * until 10 frames are fast a trial needs frames twice as slow (a slow machine does not flicker). Else that is a
+   * strike, and the mounts are shown again: 10 frames averaging (the slowest left out) over 60 ms and twice the hidden
+   * ones turn the look off at once, and a frame over 1 s and twice them is another strike. 3 strikes within 30 s turn
+   * it off too. So a cost that starts late or comes back between trials is caught, and a one-off one (a first draw, a
+   * stall of Steam's) is nothing. A trial ends when its window is hidden.
    */
   frames(): void {
     const win = this.doc.defaultView;
-    const on = sampled.get(this.doc) ?? sampled.set(this.doc, new Set()).get(this.doc)!;
-    if (this.closed || this.slow !== null || !win || on.has(this.plugin)) return;
+    const on = sampled.get(this.doc) ?? sampled.set(this.doc, new Map()).get(this.doc)!;
+    if (this.closed || this.slow !== null || !win) return;
+    const awake = on.get(this.plugin);
+    if (awake) return awake();
     if (this.doc.hidden) return void this.doc.addEventListener("visibilitychange", this.resume, { once: true });
-    on.add(this.plugin);
-    let last = win.performance.now();
+    // frames still sampled one by one (0: probing), the last one's time, the probe's timer
+    let every = 0;
+    let last = NaN;
+    let timer = 0;
     // the frames of the phase: watching (shown), hidden for the trial, shown again for it
     let phase: "watch" | "hidden" | "shown" = "watch";
     let ds: number[] = [];
     let shownMean = 0;
     let hiddenMean = 0;
-    const mean = (): number => ds.reduce((x, y) => x + y, 0) / ds.length;
-    // the plugin's targets in this window (another window draws its own frames)
+    const sum = (): number => ds.reduce((x, y) => x + y, 0);
+    // the plugin's targets in this window (another window draws its own frames), and the focus a trial took from them
     let tried: Target[] = [];
-    const hide = (on: boolean): void => {
-      if (on) tried = [...(targetsOf.get(this.plugin) ?? [])].filter((t) => t.doc === this.doc);
+    let focused: HTMLElement | null = null;
+    const hide = (hidden: boolean): void => {
+      if (hidden) tried = [...(targetsOf.get(this.plugin) ?? [])].filter((t) => t.doc === this.doc);
       const ms = tried.flatMap((t) => [...t.mounts]);
       const sizes = ms.map((m) => `${m.offsetWidth}px ${m.offsetHeight}px`);
+      const active = this.doc.activeElement as HTMLElement | null;
+      if (hidden) focused = ms.some((m) => m.contains(active)) ? active : null;
       ms.forEach((m, i) => {
-        m.style.setProperty("contain-intrinsic-size", on ? sizes[i]! : "");
-        m.style.setProperty("content-visibility", on ? "hidden" : "");
+        m.style.setProperty("contain-intrinsic-size", hidden ? sizes[i]! : "");
+        m.style.setProperty("content-visibility", hidden ? "hidden" : "");
       });
-      for (const t of tried) t.hold(on);
-      if (on) {
+      for (const t of tried) t.hold(hidden);
+      if (hidden) {
         const gone = (): void => void (this.doc.hidden && end());
         this.doc.addEventListener("visibilitychange", gone);
         this.untrial = () => (this.doc.removeEventListener("visibilitychange", gone), hide(false));
-      } else tried = [];
+      } else {
+        if (focused?.isConnected && (!active || active === this.doc.body)) focused.focus({ preventScroll: true });
+        [tried, focused] = [[], null];
+      }
     };
     const end = (): void => {
       const u = this.untrial;
       this.untrial = null;
       u?.();
     };
-    const stop = (): void => void (on.delete(this.plugin), end());
-    const trip = (ms: number): void => {
+    const stop = (): void => void (on.delete(this.plugin), win.clearTimeout(timer), end());
+    const trip = (ms: number): true => {
       stop();
       slowPlugins.set(this.plugin, Math.round(ms));
       this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
       for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
+      return true;
     };
-    const calmed = (now: number): void => void ((this.calm = now + CALM_MS), (this.base = hiddenMean), (phase = "watch"));
-    const step = (now: number): void => {
-      const d = now - last;
-      last = now;
-      // another instance of the plugin tripped it, or no mount of it is here (another target samples on, or none)
-      if (this.slow !== null || !this.siblings().some((t) => t.mounts.size)) return stop();
-      if (this.closed) return void (stop(), this.resume());
-      if (this.doc.hidden) return void (stop(), this.doc.addEventListener("visibilitychange", this.resume, { once: true }));
-      // across a hidden window, or its trial ended as it was hidden: no frame, and the watch starts over
-      if (moveTracker(this.doc).visAt > now - d || (phase === "hidden" && !this.untrial)) return void (end(), (phase = "watch"), (ds = []), win.requestAnimationFrame(step));
-      if (phase === "shown" && d > STALL_MS && d > 2 * hiddenMean) return trip(d);
+    const strike = (now: number, ms: number): boolean => {
+      const s = [...(strikesOf.get(this.plugin) ?? []).filter((t) => now - t < STRIKE_MS), now];
+      strikesOf.set(this.plugin, s);
+      return s.length >= STRIKES && trip(ms);
+    };
+    // one frame of `d` ms; true when it turned the look off
+    const feed = (d: number, now: number): boolean => {
+      if (phase === "shown" && d > STALL_MS && d > 2 * hiddenMean) return ((phase = "watch"), (ds = []), strike(now, d));
       ds.push(d);
       if (phase === "watch") {
         if (ds.length > MEAN_FRAMES) ds.shift();
-        const m = d > STALL_MS ? d : ds.length === MEAN_FRAMES ? mean() : 0;
-        if (m > SLOW_MEAN && (now >= this.calm || m > 2 * this.base)) ((shownMean = m), (phase = "hidden"), (ds = []), hide(true));
-      } else if (ds.length === MEAN_FRAMES) {
-        if (phase === "hidden") {
-          hiddenMean = mean();
-          end();
-          if (hiddenMean > shownMean / 2) calmed(now);
-          else phase = "shown";
-        } else if (mean() > SLOW_MEAN && mean() > 2 * hiddenMean) return trip(Math.max(...ds));
-        else calmed(now);
-        ds = [];
+        const full = ds.length === MEAN_FRAMES;
+        if (full && sum() <= SLOW_MEAN * MEAN_FRAMES) this.base = 0;
+        const m = d > STALL_MS ? d : full ? sum() / MEAN_FRAMES : 0;
+        if (m > SLOW_MEAN && m > 2 * this.base) ((shownMean = m), (phase = "hidden"), (ds = []), hide(true));
+        return false;
       }
-      win.requestAnimationFrame(step);
+      if (ds.length < MEAN_FRAMES) return false;
+      const [s, max] = [sum(), Math.max(...ds)];
+      ds = [];
+      if (phase === "hidden") {
+        end();
+        hiddenMean = s / MEAN_FRAMES;
+        if (hiddenMean > shownMean / 2) return ((this.base = hiddenMean), (phase = "watch"), false);
+        phase = "shown";
+        return strike(now, shownMean);
+      }
+      phase = "watch";
+      const rest = (s - max) / (MEAN_FRAMES - 1);
+      return rest > SLOW_MEAN && rest > 2 * hiddenMean && trip(max);
     };
-    win.requestAnimationFrame(step);
+    // on while the plugin's look is on and it has a mount here, this target is open (or another samples on) and the
+    // window is shown (sampling again when it shows)
+    const live = (): boolean => {
+      if (this.slow !== null || !this.siblings().some((t) => t.mounts.size)) return (stop(), false);
+      if (this.closed) return (stop(), this.resume(), false);
+      if (this.doc.hidden) return (stop(), this.doc.addEventListener("visibilitychange", this.resume, { once: true }), false);
+      return true;
+    };
+    const step = (now: number): void => {
+      if (!live()) return;
+      const d = now - last;
+      last = now;
+      // across a hidden window, or its trial ended as it was hidden: no frame, and the watch starts over
+      if (moveTracker(this.doc).visAt > now - d || (phase === "hidden" && !this.untrial)) ((phase = "watch"), (ds = []), end());
+      else if (d >= 0 && feed(d, now)) return;
+      every = phase !== "watch" || d > SLOW_MEAN ? EVERY_FRAMES : every - 1;
+      if (every > 0) win.requestAnimationFrame(step);
+      else probe();
+    };
+    const probe = (): void => {
+      const at = win.performance.now();
+      timer = win.setTimeout(() => {
+        // how late the timer ran (the main thread held up), then one frame
+        const late = win.performance.now() - at - PROBE_MS;
+        win.requestAnimationFrame((a) =>
+          win.requestAnimationFrame((b) => {
+            if (!live() || every) return;
+            const d = moveTracker(this.doc).visAt > at ? 0 : Math.max(late, b - a);
+            if (d <= SLOW_MEAN) return probe();
+            ds = [];
+            if (!feed(d, b)) wake(b);
+          }),
+        );
+      }, PROBE_MS);
+    };
+    const wake = (now = NaN): void => {
+      if (!every) ((last = now), win.clearTimeout(timer), win.requestAnimationFrame(step));
+      every = EVERY_FRAMES;
+    };
+    on.set(this.plugin, () => wake());
+    wake();
   }
 
   /** A mount was drawn or updated: report the boxes that changed, at most 10 times a second. */

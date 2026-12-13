@@ -227,6 +227,8 @@ fn an_easing_whose_outputs_leave_0_to_1_is_dropped() {
         assert_eq!(value(prop, raw).as_deref(), Some(raw), "{prop}: {raw}");
     }
     assert_eq!(scoped(".a{transition:filter 1s cubic-bezier(0,9,1,1);color:red}"), ":scope .a{color:red}");
+    // Adversarial review, round 3: `accumulate` added an animation's blur to the one under it.
+    assert_eq!(scoped(".a{animation-composition:accumulate;color:red}"), ":scope .a{color:red}");
 }
 
 #[test]
@@ -237,6 +239,8 @@ fn on_a_pseudo_element_the_paint_budget_does_not_measure_what_it_would_count_is_
         ":scope ::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px}"
     );
     assert_eq!(scoped("li::marker{text-shadow:0 0 9px red;color:red}"), ":scope li::marker{color:red}");
+    // nor an animation, whose keyframes would bring them (review round 3)
+    assert_eq!(scoped("li::marker{animation:k 1s infinite;-webkit-animation-name:k;color:red}"), ":scope li::marker{color:red}");
     assert_eq!(scoped(".a,::selection{background:var(--c);color:red}"), ":scope .a,:scope ::selection{color:red}");
     // the ones it measures keep them
     assert_eq!(

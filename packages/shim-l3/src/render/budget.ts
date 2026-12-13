@@ -30,6 +30,8 @@ const LAYER = `bathysphere-budget-${Math.random().toString(36).slice(2)}`;
 /** The host rules that turn a pseudo-element's effects off, once per document, first in it (gone at teardown). */
 const ruled = new Set<HTMLStyleElement>();
 function offRules(doc: Document): void {
+  // a window that went keeps none
+  for (const s of ruled) if (!s.ownerDocument.defaultView) ruled.delete(s);
   if ([...ruled].some((s) => s.ownerDocument === doc && s.isConnected)) return;
   const s = doc.createElement("style");
   ruled.add(s);
@@ -74,14 +76,14 @@ const once = <T>(f: () => T): (() => T) => {
   return () => (v ??= { r: f() }).r;
 };
 const add = <K, V>(m: Map<K, V[]>, k: K, ...v: V[]): void => void (m.get(k) ?? m.set(k, []).get(k)!).push(...v);
-/** A comma-separated list's items (commas inside functions stay); the same values come again on many elements. */
+/** A comma-separated list's items (commas inside functions and strings stay); the same values come again on many elements. */
 const lists = new Map<string, string[]>();
 const split = (v: string): string[] => {
   let l = lists.get(v);
   if (l) return l;
   let d = 0;
   l = v
-    .replace(/[(),]/g, (ch) => (ch !== "," ? ((d += ch === "(" ? 1 : -1), ch) : d ? ch : "\u0000"))
+    .replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\[\s\S]|[(),]/g, (ch) => (ch.length > 1 ? ch : ch !== "," ? ((d += ch === "(" ? 1 : -1), ch) : d ? ch : "\u0000"))
     .split("\u0000")
     .map((s) => s.trim())
     .filter(Boolean);
@@ -90,8 +92,17 @@ const split = (v: string): string[] => {
   return l;
 };
 const count = (v: string): number => (NEUTRAL.test(v) ? 0 : split(v).length);
+const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g;
+/** A value with its `var()`s read: once with the custom properties' values now, then once with each value a state rule or keyframe gives them. */
+const vars = (x: string, cs: CSSStyleDeclaration, more: Map<string, string[]>): string[] => {
+  if (!x.includes("var(")) return [x];
+  const k = Math.max(1, ...[...x.matchAll(VAR)].map(([, n]) => 1 + (more.get(n!)?.length ?? 0)));
+  return Array.from({ length: k }, (_, i) =>
+    x.replace(VAR, (_, n: string, fb?: string) => ([cs.getPropertyValue(n).trim(), ...(more.get(n) ?? [])][i] ?? cs.getPropertyValue(n).trim()) || fb?.trim() || ""),
+  );
+};
 const px = (n: string, u: string, c: Ctx): number =>
-  +n * (u === "%" ? c.pct() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|lh|cap|ic)$/.test(u) ? c.fs() : /^[sld]?v/.test(u) ? c.vw : (UNIT[u] ?? 1));
+  +n * (u === "%" ? c.pct() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|lh|cap|ic)$/.test(u) ? c.fs() : /^(?:[sld]?v|cq)/.test(u) ? c.vw : (UNIT[u] ?? 1));
 const lens = (s: string, c: Ctx): number[] => [...s.matchAll(NUM)].map(([, n, u]) => px(n!, u!.toLowerCase(), c));
 /** A shadow's blur radius: its third length. */
 const shadow = (s: string, c: Ctx): number => Math.abs(lens(s.replace(COLOR, " "), c)[2] ?? 0);
@@ -137,8 +148,9 @@ const KINDS: [string, string[], Metric, number, 0 | 1 | 2][] = [
   ["blurRadius", ["filter", "backdrop-filter", "box-shadow", "text-shadow"], radius, 64, 0],
   ["shadows", ["box-shadow", "text-shadow"], (_, v) => count(v), 8, 0],
   ["dashesStroke", ["stroke-dasharray"], dashes, 1000, 0],
-  ["blend", ["backdrop-filter", "mix-blend-mode"], on, 4, 1],
-  ["blurFilter", ["filter"], (_, v) => +BLURS.test(v), 64, 1],
+  // a backdrop filter counts each function in it, a filter each blurring one (a long list costs as many)
+  ["blend", ["backdrop-filter", "mix-blend-mode"], (p, v) => (NEUTRAL.test(v) ? 0 : p === "backdrop-filter" ? Math.max(1, (v.match(/[\w-]+\(/g) ?? []).length) : 1), 4, 2],
+  ["blurFilter", ["filter"], (_, v) => (v.match(/(?:blur|drop-shadow)\(/g) ?? []).length, 64, 2],
   ["layer3d", ["transform", "translate", "rotate", "scale", "perspective", "mask-image"], is3d, 64, 1],
   ["filter", ["filter"], (_, v) => +!(NEUTRAL.test(v) || BLURS.test(v)), 256, 1],
   ["textShadow", ["text-shadow"], on, 128, 1],
@@ -166,8 +178,9 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
   let s = read.get(sheet);
   if (s) return s;
   const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [], pseudo: [] };
+  // the budgeted declarations, and the custom properties a `var()` in one may read
   const take = (d: CSSStyleDeclaration): Decl => {
-    const e = [...PROPS, "animation-name"].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p)]] : []));
+    const e = [...PROPS, "animation-name", ...[...d].filter((p) => p.startsWith("--"))].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p).trim()]] : []));
     for (const [p, v] of e) if (p !== "animation-name") add(t.all, p, v);
     return e;
   };
@@ -188,7 +201,9 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
           const one = scope ? raw.replace(/:scope(?![\w-])/g, `:is(${scope})`) : raw;
           const m = /::?(before|after|first-line|first-letter|placeholder)\s*$/.exec(one);
           const ps = m ? `::${m[1]}` : "";
-          const sel = held(one.slice(0, m ? m.index : undefined)) || "*";
+          // what is left ends in a combinator (`:scope ::before`, `.l > ::before`): any element there
+          const pre = one.slice(0, m ? m.index : undefined);
+          const sel = held(/(?:^|[\s>+~])$/.test(pre) ? `${pre}*` : pre);
           if (ps) t.pseudo.push([sel, ps]);
           // a state rule with budgeted declarations, or one that gives a `::before` or `::after` its content
           if ((d.length || (CONTENT.has(ps) && style.getPropertyValue("content"))) && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
@@ -307,8 +322,10 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const now = new Map<string, string>();
       for (const p of PROPS) {
         const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
-        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || [])] : [v])
-          .map((x) => (x.includes("var(") ? x.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (_, n: string, fb?: string) => cs.getPropertyValue(n).trim() || fb?.trim() || "") : x))
+        // a value of the plugin's sheets whose `var()` reads a custom property a state rule or keyframe here sets
+        const reads = (x: string): boolean => [...x.matchAll(VAR)].some(([, n]) => more.has(n!));
+        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || []), ...(all.get(p) ?? []).filter(reads)] : [v])
+          .flatMap((x) => vars(x, cs, more))
           .filter((x) => !NEUTRAL.test(x));
         if (!NEUTRAL.test(v)) now.set(p, v);
         if (vs.length) V.set(p, vs);
@@ -333,9 +350,13 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           }
         }),
         area: once(() => {
-          // a pseudo-element with a size of its own (positioned over the mount, say): that box, at most the mount
-          const [pw, ph] = pe ? [parseFloat(cs.width), parseFloat(cs.height)] : [NaN, NaN];
-          if (Number.isFinite(pw) && Number.isFinite(ph)) return Math.min(1, (pw * ph) / (box.w * box.h));
+          // a pseudo-element with a size of its own (positioned over the mount, say): that box, at most the mount; one
+          // positioned but not drawn yet (its content from a state rule, its size unresolved): the whole mount
+          if (pe) {
+            const [pw, ph] = [cs.width, cs.height].map((x) => (/px$/.test(x) ? parseFloat(x) : NaN));
+            if (Number.isFinite(pw) && Number.isFinite(ph)) return Math.min(1, (pw! * ph!) / (box.w * box.h));
+            if (/^(?:absolute|fixed)$/.test(cs.position)) return 1;
+          }
           const e = el.getBoundingClientRect();
           const w = Math.min(e.right, box.x + box.w) - Math.max(e.left, box.x);
           const h = Math.min(e.bottom, box.y + box.h) - Math.max(e.top, box.y);

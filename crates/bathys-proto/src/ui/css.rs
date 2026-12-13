@@ -39,10 +39,12 @@ pub const MAX_PSEUDO_NESTING: usize = 4;
 pub const MAX_BLOCK_NESTING: usize = 32;
 
 /// Declarations of these properties are dropped (§6.8 rule 7): they hide text as a password, name
-/// what is outside the plugin's elements (timelines, anchors, containers, view transitions), or
-/// draw outside its mounts (markers).
+/// what is outside the plugin's elements (timelines, anchors, containers, view transitions), draw
+/// outside its mounts (markers), or add an animation's values to the value under it, past what the
+/// paint budget measured (rule 15).
 pub const DROPPED_PROPERTIES: &[&str] = &[
     "-webkit-text-security",
+    "animation-composition",
     "view-transition-name",
     "will-change",
     "animation-timeline",
@@ -848,7 +850,6 @@ impl Values<'_> {
     }
 }
 
-/// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
 /// Do an easing function's outputs stay within 0..1 (§6.8 rule 15)? `cubic-bezier()`'s second and
 /// fourth arguments and each `linear()` stop's first, as plain numbers: an output past them carries
 /// an animated value past what the paint budget measured.
@@ -861,8 +862,9 @@ fn eases(name: &str, args: &[Cv]) -> bool {
     }
 }
 
-/// Would the paint budget count this declaration? On a pseudo-element it does not measure, it is
-/// dropped: a budgeted property's, or a `background` or `mask` with more than a colour.
+/// Would the paint budget count this declaration, or could it bring one (an animation)? On a
+/// pseudo-element the budget does not measure, it is dropped: a budgeted property's, an
+/// `animation*`, or a `background` or `mask` with more than a colour.
 fn budgeted(prop: &str, value: &[Cv]) -> bool {
     let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
     let image = |c: &Cv| match c {
@@ -870,7 +872,7 @@ fn budgeted(prop: &str, value: &[Cv]) -> bool {
         Cv::Func(n, _) => !COLOUR_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str()),
         _ => false,
     };
-    BUDGETED_PROPERTIES.contains(&p) || (matches!(p, "background" | "mask") && value.iter().any(image))
+    BUDGETED_PROPERTIES.contains(&p) || p.starts_with("animation") || (matches!(p, "background" | "mask") && value.iter().any(image))
 }
 
 /// Does a complex selector reach a pseudo-element the paint budget does not measure?
@@ -882,6 +884,7 @@ fn unmeasured(c: &Complex) -> bool {
     })
 }
 
+/// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
 fn names_id(cvs: &[Cv], image: bool) -> bool {
     cvs.iter().any(|c| match c {
         Cv::T(T::Url(u)) => u.starts_with('#'),

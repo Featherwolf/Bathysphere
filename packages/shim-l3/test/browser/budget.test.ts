@@ -204,6 +204,34 @@ test("a ::before whose content only a state rule gives counts before the state h
   assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 6 }]);
 });
 
+test("a pseudo-element after a combinator, as hostd writes `::before`, is measured; so is one after a string holding a parenthesis", async () => {
+  await mount(`<div class="l">${n(10, () => `<i style="display: block; height: 2px"></i>`)}</div>`, scoped(`:scope ::before { content: ""; } :scope .l > ::before { backdrop-filter: blur(2px); }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 6 }]);
+  await mount(n(10, () => `<i class="s" style="display: block; height: 2px"></i>`), scoped(`:scope [title=")"], :scope .s::before { content: ""; backdrop-filter: blur(2px); }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 6 }]);
+});
+
+test("what an effect can reach through a custom property, a container unit or a long function list counts", async () => {
+  // a custom property a keyframe or a state rule sets, read by a var()
+  await mount(
+    n(2, () => `<div class="v" style="height: 2px"></div>`) + `<div class="h" style="height: 2px"></div>`,
+    `@keyframes kr { 50% { --r: 500px } } ${scoped(`:scope .v { --r: 1px; filter: blur(var(--r)); animation: kr 10s infinite; } :scope .h { box-shadow: 0 0 var(--s, 0px) red; } :scope .h:hover { --s: 300px; }`)}`,
+  );
+  assert.deepEqual((await drops()).flat(), [{ kind: "blurRadius", n: 3 }]);
+  // 60cqw: 60% of a container, at most the window's larger side (768px here)
+  await mount(`<div class="q" style="height: 2px"></div>`, scoped(`:scope .q:hover { filter: blur(60cqw); }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "blurRadius", n: 1 }]);
+  // each function of a backdrop filter, and each blur of a filter, counts
+  const blurs = Array.from({ length: 40 }, () => "blur(1px)").join(" ");
+  await mount(n(2, () => `<div style="height: 2px; filter: ${blurs}"></div>`) + `<div style="height: 2px; backdrop-filter: ${blurs.slice(0, 50)}"></div>`);
+  assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 1 }, { kind: "blurFilter", n: 1 }]);
+});
+
+test("a positioned pseudo-element whose content a state rule gives counts as the whole mount before it is drawn", async () => {
+  await mount(n(20, () => `<div class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { position: absolute; inset: 0; background: linear-gradient(red, blue); } :scope .g:hover::before { content: ""; }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "area", n: 16 }]);
+});
+
 test("a pseudo-element's painted area is its own box (positioned over the mount), and ::first-line is measured too", async () => {
   await mount(n(20, (i) => `<div id="g${i}" class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { content: ""; position: absolute; inset: 0; background: linear-gradient(red, blue); }`));
   // each gradient covers the mount: 4 layers, so 16 mounts' worth holds 4 of the 20

@@ -2492,11 +2492,12 @@ they leave out.
    (§7.1) leaves that one out, as it never reached shim-l3.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
-   `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
-   `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`,
-   `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`, `container-name`, `marker`,
-   `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, name what is outside the plugin's
-   elements, which such global names can reach, or draw outside its mounts), no `appearance: base-select` (no
+   `animation-composition`, `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`,
+   `scroll-timeline-axis`, `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`,
+   `view-timeline-name`, `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`,
+   `container-name`, `marker`, `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, add an
+   animation's values past what rule 15's budget measured, name what is outside the plugin's elements, which such
+   global names can reach, or draw outside its mounts), no `appearance: base-select` (no
    `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
    or `anchor-size()`, no `url()`, `var()` or other function in `cursor` (a cursor image is drawn outside the mount), and no
    `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
@@ -2698,13 +2699,17 @@ they leave out.
     - rules with user-action and input-state pseudo-classes count as matching: `:hover`, `:active`, `:focus`,
       `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
       `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
-      `:read-only`, `:read-write`, `:open` and `:closed`.
+      `:read-only`, `:read-write`, `:open` and `:closed`;
+    - a `var()` in a value counts with each value its custom property takes in those keyframes and state rules (and a
+      value of the plugin's stylesheets whose `var()` reads such a property counts too); container-query units count
+      as the window's larger side.
 
     So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
     `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in
-    0..1), and a rule for a pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops
-    the declarations it would count: the budgeted properties but `background-color`, and a `background` or `mask` with
-    more than a colour.
+    0..1) and `animation-composition` (which adds an animation's values to the ones under it), and a rule for a
+    pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it
+    would count or could bring: the budgeted properties but `background-color`, `animation*`, and a `background` or
+    `mask` with more than a colour.
 
     It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
     children and its stylesheets' text, listeners on the media queries the plugin's stylesheets use, a
@@ -2713,10 +2718,11 @@ they leave out.
     An element that a `use`, a `pattern` or a `mask` shows again draws none of these effects: shim-l3 sets them to
     `none !important` inline on the original, which the copies take (no corpus plugin draws `use` sprites or patterns).
     Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
-    - 4 elements with a `backdrop-filter` or a `mix-blend-mode` other than `normal` (1 at a time: a modal backdrop or a
-      badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
-    - 64 elements with a `filter` that blurs (`blur()`, `drop-shadow()`) (one per list item: SDH-PlayTime's game
-      cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each library tile's badge);
+    - 4 backdrop filter functions (each function of a `backdrop-filter` list counts) and `mix-blend-mode`s other than
+      `normal` (1 at a time: a modal backdrop or a badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
+    - 64 blurring functions (`blur()`, `drop-shadow()`) in `filter`s, each of a list counting (one per list item:
+      SDH-PlayTime's game cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each
+      library tile's badge; six blurs in one list on 64 small elements took over 300 ms a frame);
     - 64 elements with a 3D transform (`perspective`, `translateZ()`, `rotateX()` and the like) or a `mask-image`,
       each drawn on a layer of its own (a few elements each, in 5 and 2 plugins);
     - 256 elements with any other `filter` (Deck-Shelves' `brightness()` on each card, up to 20 a shelf);
@@ -2732,24 +2738,31 @@ they leave out.
       of panels and cards, each background with at most one gradient, in 97 corpus uses).
 
     Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
-    `!important` on those elements; for a pseudo-element, a `data-bathysphere-off` token on its element that a host
-    rule turns into `none !important`, in a cascade layer declared first in the document under a name the plugin
-    cannot know, which its `!important` and its own layers cannot beat) and reports each kind as a drop, which hostd
-    logs as it logs the checks' (rule 3) (`ui.paint`, §7.1, only for an element-tree target the connection shows). As a
-    backstop, shim-l3 samples every frame of a window while one of the plugin's mounts is in it and it is shown (a
-    hidden window draws no frames, and the gap across one is no frame). 10 frames averaging over 60 ms (under 16 a
-    second), or one over 1 s, are tried: the plugin's mounts in that window are hidden (`content-visibility: hidden`,
-    their size kept, so nothing moves; trees that come meanwhile wait) for 10 frames, and if those average more than
-    half as much the frames are Steam's own; else the mounts are shown again, and 10 frames averaging over 60 ms and
-    over twice the hidden ones, or one over 1 s and over twice them, turn the look off. After a trial that does not,
-    for 10 s a trial needs frames twice as slow as its hidden ones were, so a slow machine does not flicker and a cost
-    on top of it is still tried; a trial ends when its window is hidden. Then every mount of the plugin draws nothing,
-    hostd gives its later instances in Steam §6 trees until hostd restarts, logs it in the plugin's log and names it in
-    `health.l3.lookOff`. So a cost that starts late (an animation's delay), spaced spikes and repeated stalls are
-    caught, while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture
-    scrolling a game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a
-    one-off cost, such as images decoded on a first draw or a stall of Steam's as a game starts, is tried and is
-    nothing. SVG filter primitives
+    `!important` on those elements, with `transition: none !important`, as a running transition beats `!important`, so
+    such an element's other transitions stop too; for a pseudo-element, a `data-bathysphere-off` token on its element
+    that a host rule turns into `none !important`, in a cascade layer declared first in the document under a name the
+    plugin cannot know, which its `!important` and its own layers cannot beat) and reports each kind as a drop, which
+    hostd logs as it logs the checks' (rule 3) (`ui.paint`, §7.1, only for an element-tree target the connection
+    shows).
+
+    As a backstop, shim-l3 watches a window's frames while one of the plugin's mounts is in it and it is shown (a
+    hidden window draws no frames, and the gap across one is no frame): every frame after a draw, and once 60 in a row
+    are fast, a probe a second (how late a timer ran, which a long task holds up, and one frame) until one is slow, so
+    an idle page draws no frames for it (sampling every frame cost about 30% of a core in the VM). 10 frames averaging
+    over 60 ms (under 16 a second), or one over 1 s, are tried: the plugin's mounts in that window are hidden
+    (`content-visibility: hidden`, their size kept, so nothing moves; the focus given back; trees that come meanwhile
+    wait) for 10 frames. If those average more than half as much, the frames are Steam's own, and until 10 frames are
+    fast again a trial needs frames twice as slow, so a slow machine does not flicker and a cost on top of it is still
+    tried. Else that is a strike against the plugin, and the mounts are shown again: 10 frames averaging (the slowest
+    left out, a one-off hitch) over 60 ms and over twice the hidden ones turn the look off at once, and a frame over
+    1 s and over twice them is another strike. 3 strikes within 30 s turn it off too. A trial ends when its window is
+    hidden. Then every mount of the plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd
+    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. So a cost that starts late (an
+    animation's delay), one that comes back between trials (a stall every few seconds) and spaced spikes are caught,
+    while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture scrolling a
+    game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a one-off cost, such
+    as images decoded on a first draw or a stall of Steam's as a game starts, is tried and is nothing; three stalls of
+    Steam's within 30 s while a plugin's mount shows count against that plugin. SVG filter primitives
     (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
     measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
