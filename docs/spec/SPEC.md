@@ -2236,7 +2236,9 @@ Rich text (hostd sanitises; renderers draw):
   tbody tr td th a img video source picture span div` (`h1`–`h2` map to level 1, `h3`–`h4` to 2, `h5`–`h6` to
   3; `picture` keeps its `img`). Removed with their content: `script style iframe object embed form svg math
   template noscript head title meta base link input button textarea select`. Any other element is unwrapped
-  (its children are kept).
+  (its children are kept). A paragraph, heading or inline element that holds a `video` is taken apart into
+  blocks, as a clip does not run in a line: its text and images before and after the clip become paragraphs of
+  their own (Steam's descriptions put their "animated graphics" in spans in headings).
 - Attributes kept: `href` (on `a`; `https://` only, else the link is dropped and its text kept), `src` (on
   `img`: media.images rules; on `video` and `source`: media.video rules; else the element becomes alt text or
   is dropped), `poster` (image rules), `alt`, `title`, `width` and `height` (`^[0-9]{1,4}%?$`), `type` (on

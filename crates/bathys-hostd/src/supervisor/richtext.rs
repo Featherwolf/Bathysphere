@@ -453,6 +453,29 @@ impl Conv<'_> {
             }
             let align = attr(n, "style").and_then(|s| reduce_style(&s));
             match t.as_str() {
+                // A paragraph, heading or inline element holding a clip (Steam's "animated graphics" sit in spans
+                // in headings): its parts as blocks, as a clip does not run in a line.
+                _ if !matches!(
+                    t.as_str(),
+                    "div"
+                        | "li"
+                        | "thead"
+                        | "tbody"
+                        | "tr"
+                        | "td"
+                        | "th"
+                        | "ul"
+                        | "ol"
+                        | "blockquote"
+                        | "table"
+                        | "pre"
+                        | "video"
+                ) && holds_video(n) =>
+                {
+                    self.flush(out, para);
+                    self.blocks_into(&children(n), depth, dom + 1, out, para);
+                    self.flush(out, para);
+                }
                 "p" => {
                     self.flush(out, para);
                     let inl = finish_inlines(self.inlines(&children(n), Marks::default(), false, dom + 1));
@@ -741,6 +764,19 @@ impl Conv<'_> {
         }
         self.inlines_into(&children(n), m, in_link, dom + 1, out);
     }
+}
+
+/// Is there a `video` under `n` (looked for in at most `NODE_BUDGET` nodes, without recursion)?
+fn holds_video(n: &Handle) -> bool {
+    let mut stack = children(n);
+    for _ in 0..NODE_BUDGET {
+        let Some(c) = stack.pop() else { return false };
+        if tag(&c).as_deref() == Some("video") {
+            return true;
+        }
+        stack.extend(children(&c));
+    }
+    false
 }
 
 fn alt(img: &Handle) -> String {
@@ -1116,6 +1152,21 @@ mod tests {
         );
         assert_eq!(b.len(), 3, "a clip with no allowed source is dropped");
         assert_eq!(s.images, ["https://img.example.com/a.png", "https://cdn.akamai.steamstatic.com/p.jpg"]);
+    }
+
+    #[test]
+    fn a_clip_in_a_heading_or_paragraph_is_a_block_of_its_own() {
+        // As in 10 Million Pixels' About (through EnhancedGV): each heading an image, then its animated clip.
+        let s = run(
+            r#"<h2 style="text-align: center"><span><picture><img src="https://shared.akamai.steamstatic.com/a.png" width="1560" height="186"></picture></span><span><video autoplay muted loop poster="https://shared.akamai.steamstatic.com/a.poster.avif"><source src="https://shared.akamai.steamstatic.com/a.webm" type="video/webm; codecs=vp9"></video></span></h2>
+               <p>before <video src="https://video.akamai.steamstatic.com/b.webm"></video> after</p>"#,
+            Format::Html,
+        );
+        let t: Vec<&str> = s.doc["blocks"].as_array().unwrap().iter().map(|b| b["t"].as_str().unwrap()).collect();
+        // the heading's image in a line of its own, then its clip; the paragraph's text either side of its clip
+        assert_eq!(t, ["p", "clip", "p", "clip", "p"], "{}", s.doc);
+        assert_eq!(s.doc["blocks"][0]["inl"][0]["t"], "img");
+        assert_eq!(s.doc["blocks"][1]["sources"][0]["url"], "https://shared.akamai.steamstatic.com/a.webm");
     }
 
     #[test]
