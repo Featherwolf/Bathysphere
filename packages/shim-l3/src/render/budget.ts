@@ -190,7 +190,8 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
           const ps = m ? `::${m[1]}` : "";
           const sel = held(one.slice(0, m ? m.index : undefined)) || "*";
           if (ps) t.pseudo.push([sel, ps]);
-          if (d.length && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
+          // a state rule with budgeted declarations, or one that gives a `::before` or `::after` its content
+          if ((d.length || (CONTENT.has(ps) && style.getPropertyValue("content"))) && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
         }
       } else {
         if ("media" in r && "cssRules" in r) t.media.push((r as CSSMediaRule).media.mediaText);

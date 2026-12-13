@@ -1250,7 +1250,8 @@ async fn a_slow_frame_turns_the_plugins_element_look_off() {
 }
 
 /// §6.8 rule 15: `ui.paint`'s drops are logged; its `slowMs` turns the plugin's element look off (later instances in
-/// Steam get §6 trees, `health.l3.lookOff` names it, the first frame wins); an unknown kind is refused.
+/// Steam get §6 trees, `health.l3.lookOff` names it, the first frame wins); an unknown kind, and a §6 tree's report, are
+/// refused.
 async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
@@ -1281,6 +1282,9 @@ async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
     assert_eq!((off[0].plugin.as_str(), off[0].frame_ms), (BIG, 340), "the first frame wins");
     let r = shim_request(&page, "surface.open", open).await;
     assert_eq!(r["v"]["tree"]["type"], "panel", "a §6 tree once the look is off: {r}");
+    // an instance drawn as a §6 tree takes no paint report
+    let six = format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', inst: {}, drops: []}}", r["v"]["inst"]);
+    assert_eq!(shim_request(&page, "ui.paint", six).await["e"]["code"], "EINVAL");
     // the plugin's log: the drop once per kind, and the look going off once
     let log: Vec<String> =
         h.ctx().svc().supervisor.logs(&BIG.parse().unwrap(), Some(2000)).unwrap().into_iter().map(|e| e.msg).collect();

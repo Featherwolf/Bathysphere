@@ -207,6 +207,45 @@ fn values_rewrite_only_host_media_and_the_trees_ids() {
 }
 
 #[test]
+fn an_easing_whose_outputs_leave_0_to_1_is_dropped() {
+    // Adversarial review, round 2: `linear(0, 0 80%, 300 90%, 0)` took a 2px blur to 291px between the budget's measures.
+    for (prop, raw) in [
+        ("animation", "k 1s cubic-bezier(0, 2, 1, 1)"),
+        ("animation-timing-function", "cubic-bezier(.2, -1, .2, 1)"),
+        ("transition", "filter 1s linear(0, 0 80%, 300 90%, 0)"),
+        ("transition-timing-function", "cubic-bezier(0, calc(2), 1, 1)"),
+        ("transition-timing-function", "linear(0, var(--x), 1)"),
+        ("--e", "cubic-bezier(0, 1.01, 1, 1)"),
+    ] {
+        assert_eq!(value(prop, raw), None, "{prop}: {raw}");
+    }
+    for (prop, raw) in [
+        ("transition", "filter 1s cubic-bezier(.2, .8, .2, 1)"),
+        ("transition-timing-function", "linear(0, 0.25 75%, 1)"),
+        ("animation-timing-function", "steps(4, end)"),
+    ] {
+        assert_eq!(value(prop, raw).as_deref(), Some(raw), "{prop}: {raw}");
+    }
+    assert_eq!(scoped(".a{transition:filter 1s cubic-bezier(0,9,1,1);color:red}"), ":scope .a{color:red}");
+}
+
+#[test]
+fn on_a_pseudo_element_the_paint_budget_does_not_measure_what_it_would_count_is_dropped() {
+    // Adversarial review, round 2: these carried blurs, shadows and gradients the budget never saw.
+    assert_eq!(
+        scoped("::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px;box-shadow:inset 0 0 9px red;-webkit-filter:blur(9px);background:linear-gradient(red,blue)}"),
+        ":scope ::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px}"
+    );
+    assert_eq!(scoped("li::marker{text-shadow:0 0 9px red;color:red}"), ":scope li::marker{color:red}");
+    assert_eq!(scoped(".a,::selection{background:var(--c);color:red}"), ":scope .a,:scope ::selection{color:red}");
+    // the ones it measures keep them
+    assert_eq!(
+        scoped(".a::before,.b:first-line{box-shadow:0 0 1px red}"),
+        ":scope .a::before,:scope .b:first-line{box-shadow:0 0 1px red}"
+    );
+}
+
+#[test]
 fn every_other_at_rule_is_dropped() {
     for css in [
         "@import url(x);",

@@ -199,6 +199,9 @@ test("a ::before whose content only a state rule gives counts before the state h
   const kinds = (await drops()).flat();
   // 10 ::before and 4 elements that can reach a blend: 10 over the 4
   assert.deepEqual(kinds, [{ kind: "blend", n: 10 }]);
+  // the state rule gives only the content; the effect is in a rule of its own
+  await mount(n(10, (i) => `<i id="v${i}" class="v" style="display: block; height: 2px"></i>`), scoped(`:scope .v::before { backdrop-filter: blur(2px); } :scope .v:hover::before { content: ""; }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 6 }]);
 });
 
 test("a pseudo-element's painted area is its own box (positioned over the mount), and ::first-line is measured too", async () => {

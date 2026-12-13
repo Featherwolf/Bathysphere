@@ -213,18 +213,18 @@ export function untrackMoves(): void {
 
 export type Send = (op: "ui.event" | "link.open" | "ui.layout" | "ui.paint", p: Record<string, unknown>) => void;
 
-/** The frame backstop (rule 15): frames watched after a mount is shown, updated or a measure turned something off. */
-const WATCH_FRAMES = 30;
-/** Frames a mean is taken over: 10 frames averaging over 60 ms (16 frames a second) are slow; one frame over 1 s is a stall. */
+/** The frame backstop (rule 15): 10 frames averaging over 60 ms (16 frames a second) are slow; one frame over 1 s is a stall. */
 const MEAN_FRAMES = 10;
 const SLOW_MEAN = 60;
 const STALL_MS = 1000;
-/** After a trial found the frames Steam's own, none on the same instance for 10 s (a slow machine does not flicker). */
+/** After a trial that does not turn the look off, for 10 s only frames twice as slow as the hidden ones were start another. */
 const CALM_MS = 10_000;
 
 /** Plugins whose element look the frame backstop turned off (the frame, ms), and each plugin's live targets (rule 15 acts on all its mounts). */
 const slowPlugins = new Map<string, number>();
 const targetsOf = new Map<string, Set<Target>>();
+/** The plugins whose frames the backstop samples in each window (one sampler a plugin and window). */
+const sampled = new WeakMap<Document, Set<string>>();
 
 /** One element-tree instance or modal: its tree, its mounts and refs, and what it says to hostd. */
 export class Target {
@@ -242,10 +242,9 @@ export class Target {
   private lastLayout = -Infinity;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
-  /** Frames the backstop still watches (0: not watching). */
-  private watching = 0;
-  /** No trial before this (performance time): the last one did not turn the look off. */
+  /** Until this (performance time) a trial needs frames over twice `base`, the hidden frames of the last one (it did not turn the look off). */
   private calm = -Infinity;
+  private base = 0;
   /** A trial hides the mounts: the newest tree waits in `held`. */
   private holding = false;
   private held: [unknown, unknown] | null = null;
@@ -361,23 +360,30 @@ export class Target {
     this.frames();
   }
 
+  /** The plugin's open targets in this window. */
+  private siblings(): Target[] {
+    return [...(targetsOf.get(this.plugin) ?? [])].filter((t) => t.doc === this.doc && !t.closed);
+  }
+
+  /** Sample on from a target of the plugin here that has a mount (one shown again, or this one closed). */
+  private readonly resume = (): void => void this.siblings().find((t) => t.mounts.size)?.frames();
+
   /**
-   * The frame backstop (rule 15), after a mount is shown, updated or a measure turned something off: within the next
-   * 30 frames, one over 1 s turns the plugin's element look off, and 10 averaging over 60 ms are tried first: the
-   * plugin's mounts in this window are hidden (`content-visibility`, their size kept; trees wait) for 10 frames, and
-   * if those average more than half as much the frames are Steam's own; else they are shown again, and 10 frames
-   * averaging over 60 ms and over twice the hidden ones turn the look off. A trial that does not turn it off means
-   * none on this instance for 10 s; one ends when its target closes or its window is hidden. One frame decides nothing but a
-   * stall, so neither a steady cost under a threshold, spaced spikes, nor a hitch of Steam's during the trial get by.
-   * A one-off cost (images decoded on a first draw) does not come back. A hidden window draws no frames: none is
-   * watched while it is hidden, and the gap across it is no frame.
+   * The frame backstop (rule 15): every frame is sampled while one of the plugin's mounts is in this window and it is
+   * shown (a hidden window draws none; the gap across it is no frame). 10 frames averaging over 60 ms, or one over 1 s,
+   * are tried: the plugin's mounts in this window are hidden (`content-visibility`, their size kept; trees wait) for 10
+   * frames, and if those average more than half as much the frames are Steam's own; else the mounts are shown again,
+   * and 10 frames averaging over 60 ms and over twice the hidden ones, or one over 1 s and over twice them, turn the
+   * look off. After a trial that does not, for 10 s a trial needs frames twice as slow as the hidden ones were (a slow
+   * machine does not flicker; a cost on top of it is still tried). A trial ends when its window is hidden. So neither a
+   * cost that starts late, spaced spikes, nor a hitch of Steam's get by, and a one-off cost (a first draw) is nothing.
    */
   frames(): void {
     const win = this.doc.defaultView;
-    if (this.closed || this.slow !== null || !win) return;
-    const was = this.watching;
-    this.watching = WATCH_FRAMES;
-    if (was) return;
+    const on = sampled.get(this.doc) ?? sampled.set(this.doc, new Set()).get(this.doc)!;
+    if (this.closed || this.slow !== null || !win || on.has(this.plugin)) return;
+    if (this.doc.hidden) return void this.doc.addEventListener("visibilitychange", this.resume, { once: true });
+    on.add(this.plugin);
     let last = win.performance.now();
     // the frames of the phase: watching (shown), hidden for the trial, shown again for it
     let phase: "watch" | "hidden" | "shown" = "watch";
@@ -407,37 +413,40 @@ export class Target {
       this.untrial = null;
       u?.();
     };
+    const stop = (): void => void (on.delete(this.plugin), end());
     const trip = (ms: number): void => {
-      this.watching = 0;
-      end();
+      stop();
       slowPlugins.set(this.plugin, Math.round(ms));
       this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
       for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
     };
+    const calmed = (now: number): void => void ((this.calm = now + CALM_MS), (this.base = hiddenMean), (phase = "watch"));
     const step = (now: number): void => {
       const d = now - last;
       last = now;
-      // closed, hidden, ended (its window was hidden), or another instance of the plugin tripped it already
-      if (this.closed || this.doc.hidden || this.slow !== null || (phase === "hidden" && !this.untrial)) return void ((this.watching = 0), end());
-      // across a hidden window: no frame
-      if (moveTracker(this.doc).visAt > now - d) return void win.requestAnimationFrame(step);
-      if (d > STALL_MS && phase !== "hidden") return trip(d);
+      // another instance of the plugin tripped it, or no mount of it is here (another target samples on, or none)
+      if (this.slow !== null || !this.siblings().some((t) => t.mounts.size)) return stop();
+      if (this.closed) return void (stop(), this.resume());
+      if (this.doc.hidden) return void (stop(), this.doc.addEventListener("visibilitychange", this.resume, { once: true }));
+      // across a hidden window, or its trial ended as it was hidden: no frame, and the watch starts over
+      if (moveTracker(this.doc).visAt > now - d || (phase === "hidden" && !this.untrial)) return void (end(), (phase = "watch"), (ds = []), win.requestAnimationFrame(step));
+      if (phase === "shown" && d > STALL_MS && d > 2 * hiddenMean) return trip(d);
       ds.push(d);
       if (phase === "watch") {
         if (ds.length > MEAN_FRAMES) ds.shift();
-        if (ds.length === MEAN_FRAMES && mean() > SLOW_MEAN && now >= this.calm) ((shownMean = mean()), (phase = "hidden"), (ds = []), hide(true));
-        else this.watching--;
+        const m = d > STALL_MS ? d : ds.length === MEAN_FRAMES ? mean() : 0;
+        if (m > SLOW_MEAN && (now >= this.calm || m > 2 * this.base)) ((shownMean = m), (phase = "hidden"), (ds = []), hide(true));
       } else if (ds.length === MEAN_FRAMES) {
         if (phase === "hidden") {
           hiddenMean = mean();
           end();
-          if (hiddenMean > shownMean / 2) ((this.calm = now + CALM_MS), (phase = "watch"));
+          if (hiddenMean > shownMean / 2) calmed(now);
           else phase = "shown";
         } else if (mean() > SLOW_MEAN && mean() > 2 * hiddenMean) return trip(Math.max(...ds));
-        else ((this.calm = now + CALM_MS), (phase = "watch"));
+        else calmed(now);
         ds = [];
       }
-      if (phase !== "watch" || this.watching > 0) win.requestAnimationFrame(step);
+      win.requestAnimationFrame(step);
     };
     win.requestAnimationFrame(step);
   }
@@ -631,7 +640,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         t.mounts.delete(el);
       };
     }, [t]);
-    // every draw (shown, updated) is watched by the frame backstop (rule 15)
+    // the frame backstop samples while the plugin has a mount shown here (rule 15)
     useLayoutEffect(() => t.frames());
     // a slot may be drawn in a root of Steam's own, outside the point's boundary: one of its own; nothing once the
     // backstop turned the plugin's look off

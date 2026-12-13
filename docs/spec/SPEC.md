@@ -2684,9 +2684,10 @@ they leave out.
 15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
     cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
     they are drawn, from the browser's own computed styles. It is a stability guard: the security boundary is the static
-    checks, `@scope` and egress. shim-l3 reads, for the mount's elements (and each `::before` or `::after` one of the
-    plugin's rules gives one, and a slot drawn inside the mount: only a slot drawn outside every mount is a budget of
-    its own), the computed `filter`, `backdrop-filter`,
+    checks, `@scope` and egress. shim-l3 reads, for the mount's elements (and each `::before`, `::after`,
+    `::first-line`, `::first-letter` or `::placeholder` one of the plugin's rules gives one, a `::before` or `::after`
+    only with a `content`, even one a state rule gives; and a slot drawn inside the mount: only a slot drawn outside
+    every mount is a budget of its own), the computed `filter`, `backdrop-filter`,
     `mix-blend-mode`, `transform`, `perspective`, `mask-image`, backgrounds, `box-shadow` and `text-shadow`, the box of
     each, and the dash count of each dashed stroke (`getTotalLength()` over the period of its `stroke-dasharray`). It
     reads them before the mount is shown, counting what an element can reach later too, since an animated effect
@@ -2698,6 +2699,12 @@ they leave out.
       `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
       `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
       `:read-only`, `:read-write`, `:open` and `:closed`.
+
+    So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
+    `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in
+    0..1), and a rule for a pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops
+    the declarations it would count: the budgeted properties but `background-color`, and a `background` or `mask` with
+    more than a colour.
 
     It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
     children and its stylesheets' text, listeners on the media queries the plugin's stylesheets use, a
@@ -2729,17 +2736,20 @@ they leave out.
     rule turns into `none !important`, in a cascade layer declared first in the document under a name the plugin
     cannot know, which its `!important` and its own layers cannot beat) and reports each kind as a drop, which hostd
     logs as it logs the checks' (rule 3) (`ui.paint`, §7.1, only for an element-tree target the connection shows). As a
-    backstop, within the 30 frames after a mount is shown, updated or a measure turned something off, one frame longer
-    than 1 s turns the plugin's element look off, and 10 frames averaging over 60 ms are tried first: the plugin's
-    mounts are hidden (`content-visibility: hidden`, their size kept, so nothing moves) for 10 frames, and if those
-    average more than half as much the frames are Steam's own (no trial on that instance for 10 s); else they are shown
-    again, and 10 frames averaging over 60 ms and over twice the hidden ones turn the look off. Then every mount of the
-    plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd restarts, logs it in the
-    plugin's log and names it in `health.l3.lookOff`. One frame decides nothing but a stall, so neither a steady cost
-    under 100 ms a frame, spaced spikes, nor a hitch of Steam's during the trial get by. Steam itself holds up frames
-    (in a VM's Big Picture scrolling a game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or
-    hidden), and a one-off cost such as images decoded on a first draw does not come back; a hidden window draws no
-    frames, so none is watched while it is hidden and the gap across it is no frame. SVG filter primitives
+    backstop, shim-l3 samples every frame of a window while one of the plugin's mounts is in it and it is shown (a
+    hidden window draws no frames, and the gap across one is no frame). 10 frames averaging over 60 ms (under 16 a
+    second), or one over 1 s, are tried: the plugin's mounts in that window are hidden (`content-visibility: hidden`,
+    their size kept, so nothing moves; trees that come meanwhile wait) for 10 frames, and if those average more than
+    half as much the frames are Steam's own; else the mounts are shown again, and 10 frames averaging over 60 ms and
+    over twice the hidden ones, or one over 1 s and over twice them, turn the look off. After a trial that does not,
+    for 10 s a trial needs frames twice as slow as its hidden ones were, so a slow machine does not flicker and a cost
+    on top of it is still tried; a trial ends when its window is hidden. Then every mount of the plugin draws nothing,
+    hostd gives its later instances in Steam §6 trees until hostd restarts, logs it in the plugin's log and names it in
+    `health.l3.lookOff`. So a cost that starts late (an animation's delay), spaced spikes and repeated stalls are
+    caught, while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture
+    scrolling a game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a
+    one-off cost, such as images decoded on a first draw or a stall of Steam's as a game starts, is tried and is
+    nothing. SVG filter primitives
     (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
     measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,

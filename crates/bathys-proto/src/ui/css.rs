@@ -153,6 +153,28 @@ pub const PSEUDO_ELEMENTS: &[&str] = &[
     "-webkit-scrollbar-track",
     "-webkit-scrollbar-track-piece",
 ];
+/// The pseudo-elements the paint budget measures (§6.8 rule 15). A rule for any other (`::marker`,
+/// `::selection`, the scrollbar's) drops what the budget would count there.
+const MEASURED_PSEUDO_ELEMENTS: &[&str] = &["after", "before", "first-letter", "first-line", "placeholder"];
+/// The properties the paint budget counts (shim-l3 `render/budget.ts`), but `background-color`.
+const BUDGETED_PROPERTIES: &[&str] = &[
+    "backdrop-filter",
+    "mix-blend-mode",
+    "filter",
+    "transform",
+    "translate",
+    "rotate",
+    "scale",
+    "perspective",
+    "mask-image",
+    "box-shadow",
+    "text-shadow",
+    "stroke-dasharray",
+    "background-image",
+];
+/// Functions that name a colour: a `background` of one paints no image.
+const COLOUR_FUNCTIONS: &[&str] =
+    &["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark"];
 
 // ---------------------------------------------------------------------------------------------
 // Tokenizer (CSS Syntax Level 3, §4)
@@ -790,6 +812,7 @@ impl Values<'_> {
                         _ => return None,
                     },
                     _ if mode == Mode::Image => return None,
+                    "cubic-bezier" | "linear" if !eases(&n, args) => return None,
                     t if mode == Mode::Anim && TIMING_FUNCTIONS.contains(&t) => Cv::Func(n, self.cvs(args, Mode::Plain)?),
                     t if anim || DROPPED_FUNCTIONS.contains(&t) => return None,
                     // Untyped only: a name, then nothing or a comma and the fallback.
@@ -826,6 +849,39 @@ impl Values<'_> {
 }
 
 /// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
+/// Do an easing function's outputs stay within 0..1 (§6.8 rule 15)? `cubic-bezier()`'s second and
+/// fourth arguments and each `linear()` stop's first, as plain numbers: an output past them carries
+/// an animated value past what the paint budget measured.
+fn eases(name: &str, args: &[Cv]) -> bool {
+    let unit = |c: &Cv| matches!(c, Cv::T(T::Num(n)) if n.parse::<f64>().is_ok_and(|x| (0.0..=1.0).contains(&x)));
+    let stops: Vec<&[Cv]> = args.split(|c| *c == Cv::T(T::Comma)).map(trim).collect();
+    match name {
+        "cubic-bezier" => matches!(stops.as_slice(), [_, [y1], _, [y2]] if unit(y1) && unit(y2)),
+        _ => stops.iter().all(|s| s.first().is_some_and(unit)),
+    }
+}
+
+/// Would the paint budget count this declaration? On a pseudo-element it does not measure, it is
+/// dropped: a budgeted property's, or a `background` or `mask` with more than a colour.
+fn budgeted(prop: &str, value: &[Cv]) -> bool {
+    let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
+    let image = |c: &Cv| match c {
+        Cv::T(T::Url(_)) => true,
+        Cv::Func(n, _) => !COLOUR_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str()),
+        _ => false,
+    };
+    BUDGETED_PROPERTIES.contains(&p) || (matches!(p, "background" | "mask") && value.iter().any(image))
+}
+
+/// Does a complex selector reach a pseudo-element the paint budget does not measure?
+fn unmeasured(c: &Complex) -> bool {
+    c.iter().flat_map(|k| &k.simples).any(|s| match s {
+        Simple::Written(w) => w.strip_prefix("::").is_some_and(|n| !MEASURED_PSEUDO_ELEMENTS.contains(&n)),
+        Simple::Func(_, l, _) => l.iter().any(unmeasured),
+        _ => false,
+    })
+}
+
 fn names_id(cvs: &[Cv], image: bool) -> bool {
     cvs.iter().any(|c| match c {
         Cv::T(T::Url(u)) => u.starts_with('#'),
@@ -906,6 +962,8 @@ struct Parent {
     depth: usize,
     /// Written and anchored.
     text: String,
+    /// One reaches a pseudo-element the paint budget does not measure.
+    unmeasured: bool,
 }
 
 /// The `&`s in `c`.
@@ -1348,7 +1406,7 @@ impl Css<'_> {
                     }
                 },
                 (_, None) => {
-                    match (parent, self.decl(head)) {
+                    match (parent, self.decl(head, parent.is_some_and(|p| p.unmeasured))) {
                         (Some(_), Some(d)) => decls.push(d),
                         (Some(_), None) => self.dropped.add("declaration", || brief(head)),
                         (None, _) => self.dropped.add("rule", || brief(head)),
@@ -1468,7 +1526,7 @@ impl Css<'_> {
             };
             let mut decls = Vec::new();
             for (h, b) in items(b, List::Decls) {
-                match (b, self.decl(h)) {
+                match (b, self.decl(h, false)) {
                     (None, Some(d)) => decls.push(d),
                     _ => self.dropped.add("declaration", || brief(h)),
                 }
@@ -1480,7 +1538,9 @@ impl Css<'_> {
         Some(Rule::Keyframes(out))
     }
 
-    fn decl(&mut self, cvs: &[Cv]) -> Option<String> {
+    /// One declaration, or `None` to drop it; `unmeasured`: of a rule for a pseudo-element the paint
+    /// budget does not measure.
+    fn decl(&mut self, cvs: &[Cv], unmeasured: bool) -> Option<String> {
         let [Cv::T(T::Ident(name)), rest @ ..] = trim(cvs) else { return None };
         let [Cv::T(T::Colon), value @ ..] = trim(rest) else { return None };
         let mut value = trim(value);
@@ -1493,6 +1553,9 @@ impl Css<'_> {
             }
         }
         let name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
+        if unmeasured && budgeted(&name, value) {
+            return None;
+        }
         let mut out = vec![Cv::T(T::Ident(name.clone())), Cv::T(T::Colon)];
         out.extend(self.v.value(&name, value)?);
         if important {
@@ -1527,7 +1590,8 @@ impl Css<'_> {
         }
         let mut text = String::new();
         write_list(&mut text, &sels, true);
-        Some(Parent { sels, count, depth, text })
+        let unmeasured = sels.iter().any(unmeasured);
+        Some(Parent { sels, count, depth, text, unmeasured })
     }
 
     fn list(&self, cvs: &[Cv], relative: bool) -> Option<Vec<Complex>> {
