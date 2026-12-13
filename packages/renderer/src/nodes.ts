@@ -77,8 +77,8 @@ export type Block =
   | { t: "pre"; text: string }
   | { t: "hr" }
   | { t: "table"; rows: { cells: { th: boolean; inl: Inline[] }[] }[] }
-  | { t: "img"; src: string; alt: string; w?: string; h?: string }
-  | { t: "clip"; sources: VideoSource[]; poster?: string };
+  | { t: "img"; src: string; alt: string; w?: string; h?: string; align?: TextAlign }
+  | { t: "clip"; sources: VideoSource[]; poster?: string; align?: TextAlign };
 
 export type Inline =
   | { t: "text"; s: string; b?: true; i?: true; u?: true; strike?: true; sup?: true; sub?: true; code?: true }

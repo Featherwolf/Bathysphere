@@ -483,12 +483,13 @@ impl Conv<'_> {
                     let start = out.len();
                     self.blocks_into(&children(n), depth, dom + 1, out, para);
                     self.flush(out, para);
-                    // its text keeps the element's alignment and, in a heading, its level
-                    for b in out[start..].iter_mut().filter(|b| b["t"] == "p") {
+                    // its parts keep the element's alignment (a clip in a centred heading is centred, as in a
+                    // browser) and its text, in a heading, its level
+                    for b in out[start..].iter_mut().filter(|b| matches!(b["t"].as_str(), Some("p" | "img" | "clip"))) {
                         if let (Some(a), None) = (align, b.get("align")) {
                             b["align"] = a.into();
                         }
-                        if let Some(level) = is_heading(&t) {
+                        if let (Some(level), true) = (is_heading(&t), b["t"] == "p") {
                             (b["t"], b["level"]) = ("h".into(), level.into());
                         }
                     }
@@ -1188,6 +1189,9 @@ mod tests {
             (&json!("img"), &json!(1), &json!("center"))
         );
         assert_eq!(s.doc["blocks"][1]["sources"][0]["url"], "https://shared.akamai.steamstatic.com/a.webm");
+        // the heading's clip is centred as the heading is (Decky's look, the VM device test); the paragraph's is not
+        assert_eq!((&s.doc["blocks"][1]["align"], s.doc["blocks"][3].get("align")), (&json!("center"), None));
+        bathys_proto::ui::richtext::validate_doc(&s.doc).expect("a doc the check accepts");
         // a video from a host the plugin may not show splits nothing
         let s = run(r#"<p>before <video src="https://evil.example.org/x.webm"></video> after</p>"#, Format::Html);
         assert_eq!(s.doc["blocks"], json!([{"t": "p", "inl": [{"t": "text", "s": "before after"}]}]));

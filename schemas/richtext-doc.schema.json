@@ -308,6 +308,14 @@
             "h": {
               "type": "string",
               "pattern": "^[0-9]{1,4}%?$"
+            },
+            "align": {
+              "enum": [
+                "left",
+                "right",
+                "center",
+                "justify"
+              ]
             }
           },
           "additionalProperties": false,
@@ -347,6 +355,14 @@
             "poster": {
               "type": "string",
               "pattern": "^https://"
+            },
+            "align": {
+              "enum": [
+                "left",
+                "right",
+                "center",
+                "justify"
+              ]
             }
           },
           "additionalProperties": false,

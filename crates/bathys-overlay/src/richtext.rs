@@ -561,15 +561,28 @@ fn block(ui: &mut Ui, b: &Value, env: &mut Env<'_>, depth: usize) {
                 }
             });
         }
-        Some("img") => doc_image(ui, s("src").unwrap_or_default(), s("alt").unwrap_or_default(), s("w"), s("h"), env),
+        Some("img") => aligned(ui, s("align"), |ui| {
+            doc_image(ui, s("src").unwrap_or_default(), s("alt").unwrap_or_default(), s("w"), s("h"), env)
+        }),
         Some("clip") => {
             // Clips become their poster (or are left out) where video cannot play (§6.4).
             if let Some(p) = s("poster") {
-                doc_image(ui, p, "Clip", None, None, env);
-                widgets::label(ui, "Clip (plays in Steam and in the web UI)", theme::small(), color::MUTED);
+                aligned(ui, s("align"), |ui| {
+                    doc_image(ui, p, "Clip", None, None, env);
+                    widgets::label(ui, "Clip (plays in Steam and in the web UI)", theme::small(), color::MUTED);
+                });
             }
         }
         _ => {}
+    }
+}
+
+/// A block image or clip of a block that had an alignment (a clip in a centred heading): placed so.
+fn aligned(ui: &mut Ui, align: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    match align {
+        Some("center") => _ = ui.with_layout(egui::Layout::top_down(egui::Align::Center), add),
+        Some("right") => _ = ui.with_layout(egui::Layout::top_down(egui::Align::Max), add),
+        _ => add(ui),
     }
 }
 

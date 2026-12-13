@@ -443,8 +443,8 @@ def richtext_doc_schema():
             obj({"t": {"const": "pre"}, "text": STR}, ["t", "text"]),
             obj({"t": {"const": "hr"}}, ["t"]),
             obj({"t": {"const": "table"}, "rows": {"type": "array", "items": obj({"cells": {"type": "array", "items": cell}}, ["cells"])}}, ["t", "rows"]),
-            obj({"t": {"const": "img"}, "src": url, "alt": STR, "w": dim, "h": dim}, ["t", "src", "alt"]),
-            obj({"t": {"const": "clip"}, "sources": {"type": "array", "minItems": 1, "items": obj({"url": url, "type": {"type": "string", "maxLength": 128}}, ["url"])}, "poster": url}, ["t", "sources"]),
+            obj({"t": {"const": "img"}, "src": url, "alt": STR, "w": dim, "h": dim, "align": align}, ["t", "src", "alt"]),
+            obj({"t": {"const": "clip"}, "sources": {"type": "array", "minItems": 1, "items": obj({"url": url, "type": {"type": "string", "maxLength": 128}}, ["url"])}, "poster": url, "align": align}, ["t", "sources"]),
         ]
     }
     rt = T["richtext"]

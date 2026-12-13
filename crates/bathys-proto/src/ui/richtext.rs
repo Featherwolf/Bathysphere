@@ -336,7 +336,8 @@ impl V {
                 Ok(())
             }
             "img" => {
-                only(o, p, &["t", "src", "alt", "w", "h"])?;
+                only(o, p, &["t", "src", "alt", "w", "h", "align"])?;
+                opt_align(o, p)?;
                 self.image(p)?;
                 let src = https(o, p, "src")?;
                 self.refs.images.push((format!("{p}/src"), src));
@@ -349,7 +350,8 @@ impl V {
                 Ok(())
             }
             "clip" => {
-                only(o, p, &["t", "sources", "poster"])?;
+                only(o, p, &["t", "sources", "poster", "align"])?;
+                opt_align(o, p)?;
                 self.stats.clips += 1;
                 if self.stats.clips > MAX_DOC_CLIPS {
                     return derr(p, format!("more than {MAX_DOC_CLIPS} clips"));

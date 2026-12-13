@@ -382,14 +382,16 @@ export function checkDoc(doc: unknown): DocStats {
         });
         return;
       case "img":
-        only(o, p, ["t", "src", "alt", "w", "h"]);
+        only(o, p, ["t", "src", "alt", "w", "h", "align"]);
+        align(o, p);
         image(p);
         stats.imageRefs.push({ pointer: `${p}/src`, url: https(o, p, "src") });
         str(o, p, "alt");
         for (const k of ["w", "h"]) if (k in o && !dim.test(str(o, p, k))) derr(`${p}/${k}`, "must match ^[0-9]{1,4}%?$");
         return;
       case "clip": {
-        only(o, p, ["t", "sources", "poster"]);
+        only(o, p, ["t", "sources", "poster", "align"]);
+        align(o, p);
         stats.clips++;
         if (stats.clips > L.maxDocClips) derr(p, `more than ${L.maxDocClips} clips`);
         const sources = arr(o, p, "sources");

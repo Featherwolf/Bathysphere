@@ -274,6 +274,15 @@ function align(el: Element, a: TextAlign | undefined): void {
   if (a) el.setAttribute("data-align", a);
 }
 
+/** A block image or clip of a block that had an alignment (a clip in a centred heading): in a line aligned so. */
+function aligned(doc: Document, el: Element | null, a: TextAlign | undefined): Element | null {
+  if (!el || !a) return el;
+  const box = h(doc, "div");
+  align(box, a);
+  box.appendChild(el);
+  return box;
+}
+
 function dimension(el: Element, prop: "width" | "height", v: string | undefined): void {
   if (!v) return;
   if (v.endsWith("%")) css(el, prop, v);
@@ -389,7 +398,7 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
       const fail = (): void => void img.parentNode?.replaceChild(h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt), img);
       img.addEventListener("error", fail);
       c.setSrc(img, "src", url, fail);
-      return img;
+      return aligned(doc, img, b.align);
     }
     case "clip": {
       // Forced muted, autoplay, loop and playsinline; plays only from media.video hosts and only
@@ -404,7 +413,7 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         c.setSrc(img, "src", url, fail);
         return img;
       };
-      if (!source) return posterUrl ? posterImg(posterUrl) : null;
+      if (!source) return aligned(doc, posterUrl ? posterImg(posterUrl) : null, b.align);
       const v = probe;
       v.className = "bs-rich-clip";
       v.muted = true;
@@ -431,7 +440,7 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         v.pause();
         v.removeAttribute("src");
       });
-      return v;
+      return aligned(doc, v, b.align);
     }
   }
 }

@@ -2234,9 +2234,10 @@ Rich text (hostd sanitises; renderers draw):
   with its default filled in). `doc` is `{v: 1, blocks: [Block]}` (schema `schemas/richtext-doc.schema.json`,
   `bathysphere.richtext-doc/1`). Block is one of `{t: "p", align?, inl: [Inline]}`, `{t: "h", level: 1|2|3,
   align?, inl}`, `{t: "ul"|"ol", items: [[Block]]}`, `{t: "quote", blocks: [Block]}`, `{t: "pre", text}`,
-  `{t: "hr"}`, `{t: "table", rows: [{cells: [{th: bool, inl: [Inline]}]}]}`, `{t: "img", src, alt, w?, h?}` and
-  `{t: "clip", sources: [{url, type?}], poster?}`; `align` is `left`, `right`, `center` or `justify`; `w`/`h`
-  are the attribute strings. Inline is one of `{t: "text", s, b?, i?, u?, strike?, sup?, sub?, code?}` (flags are
+  `{t: "hr"}`, `{t: "table", rows: [{cells: [{th: bool, inl: [Inline]}]}]}`, `{t: "img", src, alt, w?, h?,
+  align?}` and `{t: "clip", sources: [{url, type?}], poster?, align?}`; `align` is `left`, `right`, `center` or
+  `justify` (an image's or clip's is the alignment of the paragraph or heading it was split from, and renderers
+  place it in a line aligned so, as a browser does); `w`/`h` are the attribute strings. Inline is one of `{t: "text", s, b?, i?, u?, strike?, sup?, sub?, code?}` (flags are
   `true` when present), `{t: "br"}`, `{t: "a", href, inl: [Inline]}` and `{t: "img", src, alt}`. One `doc` is
   ≤ 512 KiB as compact JSON and a delivered tree ≤ 2 MiB; a larger one draws the error card.
 - Elements kept: `p br hr h1 h2 h3 h4 h5 h6 b strong i em u s sup sub ul ol li blockquote pre code table thead
@@ -2245,7 +2246,8 @@ Rich text (hostd sanitises; renderers draw):
   template noscript head title meta base link input button textarea select`. Any other element is unwrapped
   (its children are kept). A paragraph, heading or inline element that holds a `video` is taken apart into
   blocks, as a clip does not run in a line: its text and images before and after the clip become paragraphs of
-  their own (Steam's descriptions put their "animated graphics" in spans in headings).
+  their own (Steam's descriptions put their "animated graphics" in spans in headings), and each part, the clip and
+  any image block included, keeps the element's `text-align` (a clip of a centred heading is centred).
 - Attributes kept: `href` (on `a`; `https://` only, else the link is dropped and its text kept), `src` (on
   `img`: media.images rules; on `video` and `source`: media.video rules; else the element becomes alt text or
   is dropped), `poster` (image rules), `alt`, `title`, `width` and `height` (`^[0-9]{1,4}%?$`), `type` (on
