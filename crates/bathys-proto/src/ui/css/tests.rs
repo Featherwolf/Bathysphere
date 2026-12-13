@@ -37,6 +37,16 @@ fn written(cvs: &[Cv]) -> String {
 }
 
 #[test]
+fn a_quote_or_backslash_in_an_ident_is_hex_escaped_so_no_rewrite_takes_it_for_a_string() {
+    // The adversarial review's attack: `\"` written in a class made shim-l3's rewrite read a string up to the next
+    // quote, take it for a media reference, and leave a `}` that closed the `@scope` (§6.9 rule 5).
+    let css = r#".a\"asset:hover { color: red } .b::before { content: "x" } .c\\d\'e { color: blue }"#;
+    let t = scoped(css);
+    assert!(!t.contains("\\\"") && !t.contains("\\'") && !t.contains("\\\\"), "{t}");
+    assert!(t.contains(".a\\22 asset:hover") && t.contains(".c\\5c d\\27 e"), "{t}");
+}
+
+#[test]
 fn the_tokenizer_decodes_escapes_as_browsers_do() {
     use T::*;
     let s = |v: &str| v.to_owned();

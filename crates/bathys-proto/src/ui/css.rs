@@ -537,7 +537,9 @@ fn hex(out: &mut String, c: char) {
     let _ = write!(out, "\\{:x} ", c as u32);
 }
 
-/// An ident, or a name (not `start`: a hash that is not an id), escaped to tokenize back to itself.
+/// An ident, or a name (not `start`: a hash that is not an id), escaped to tokenize back to itself. A quote or a
+/// backslash in it is hex-escaped, never `\"`: shim-l3 rewrites the checked text with a pass that takes a `"` for the
+/// start of a string, and an ident's `\"` made it misread the rest (and close the `@scope` early, §6.9).
 fn ident(out: &mut String, s: &str, start: bool) {
     if start && s == "-" {
         out.push_str("\\-");
@@ -546,7 +548,7 @@ fn ident(out: &mut String, s: &str, start: bool) {
     let dash = start && s.starts_with('-');
     for (i, c) in s.chars().enumerate() {
         match c {
-            '\u{1}'..='\u{1f}' | '\u{7f}' => hex(out, c),
+            '\u{1}'..='\u{1f}' | '\u{7f}' | '"' | '\'' | '\\' => hex(out, c),
             '0'..='9' if start && (i == 0 || (i == 1 && dash)) => hex(out, c),
             c if name_char(c) => out.push(c),
             c => {

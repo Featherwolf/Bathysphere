@@ -182,6 +182,8 @@ interface Moves {
   focusAt: number;
   /** When each plugin last committed one of its trees in the document. */
   commits: Map<string, number>;
+  /** When the window was last hidden or shown (its frames' clock): a frame across it is no frame. */
+  visAt: number;
 }
 const moves = new Map<Document, { st: Moves; off: () => void }>();
 function moveTracker(doc: Document): Moves {
@@ -189,12 +191,13 @@ function moveTracker(doc: Document): Moves {
   if (!m) {
     // a window that went (a Quick Access menu made again) keeps no tracker
     for (const [d, x] of moves) if (!d.defaultView) (x.off(), moves.delete(d));
-    const st: Moves = { at: -Infinity, byMove: false, focusAt: -Infinity, commits: new Map() };
+    const st: Moves = { at: -Infinity, byMove: false, focusAt: -Infinity, commits: new Map(), visAt: -Infinity };
     const on: [string, () => void][] = [
       ["keydown", () => void (st.at = Date.now())],
       ["vgp_onbuttondown", () => void (st.at = Date.now())],
       ["pointerdown", () => void (st.at = -Infinity)],
       ["focusin", () => void ((st.byMove = Date.now() - st.at < 1000), (st.focusAt = Date.now()))],
+      ["visibilitychange", () => void (st.visAt = doc.defaultView?.performance.now() ?? Infinity)],
     ];
     for (const [t, f] of on) doc.addEventListener(t, f, true);
     moves.set(doc, (m = { st, off: () => on.forEach(([t, f]) => doc.removeEventListener(t, f, true)) }));
@@ -210,15 +213,18 @@ export function untrackMoves(): void {
 
 export type Send = (op: "ui.event" | "link.open" | "ui.layout" | "ui.paint", p: Record<string, unknown>) => void;
 
-/** The frame backstop (rule 15): frames watched after a mount is shown, updated or re-measured. */
+/** The frame backstop (rule 15): frames watched after a mount is shown, updated or a measure turned something off. */
 const WATCH_FRAMES = 30;
-/** Three frames in a row over 100 ms (Steam itself holds up single frames: up to 147 ms in a VM's Big Picture) or one over 1 s. */
-const SLOW_MS = 100;
-const SLOW_RUN = 3;
+/** Frames a mean is taken over: 10 frames averaging over 60 ms (16 frames a second) are slow; one frame over 1 s is a stall. */
+const MEAN_FRAMES = 10;
+const SLOW_MEAN = 60;
 const STALL_MS = 1000;
-/** Whose frames: the mounts hidden for 6 frames (still slow: Steam's own), then shown for 12 (slow again: the plugin's). */
-const HIDDEN_FRAMES = 6;
-const SHOWN_FRAMES = 12;
+/** After a trial found the frames Steam's own, none on the same instance for 10 s (a slow machine does not flicker). */
+const CALM_MS = 10_000;
+
+/** Plugins whose element look the frame backstop turned off (the frame, ms), and each plugin's live targets (rule 15 acts on all its mounts). */
+const slowPlugins = new Map<string, number>();
+const targetsOf = new Map<string, Set<Target>>();
 
 /** One element-tree instance or modal: its tree, its mounts and refs, and what it says to hostd. */
 export class Target {
@@ -238,8 +244,8 @@ export class Target {
   private ro: ResizeObserver | null = null;
   /** Frames the backstop still watches (0: not watching). */
   private watching = 0;
-  /** The frame (ms) that tripped the backstop: the mounts draw nothing (hostd turned the plugin's look off). */
-  slow: number | null = null;
+  /** No trial before this (performance time): the last one found Steam's own frames. */
+  private calm = -Infinity;
   closed = false;
 
   constructor(
@@ -255,6 +261,12 @@ export class Target {
     readonly hidden: () => boolean = () => false,
   ) {
     moveTracker(doc);
+    targetsOf.set(plugin, (targetsOf.get(plugin) ?? new Set()).add(this));
+  }
+
+  /** The frame (ms) that tripped the backstop for the plugin: its mounts draw nothing (hostd turned its look off). */
+  get slow(): number | null {
+    return slowPlugins.get(this.plugin) ?? null;
   }
 
   /** A tree arrived; false when it is not an element tree (a §6 one). */
@@ -332,50 +344,69 @@ export class Target {
   }
 
   /**
-   * The frame backstop (rule 15), after a mount is shown, updated or re-measured: three frames in a row over 100 ms,
-   * or one over 1 s, within the next 30. Whose they are is then tried: the mounts are hidden (`content-visibility`)
-   * for 6 frames, and a slow one among them is Steam's own (the watch goes on); else they are shown again, and a slow
-   * run in the next 12 frames turns the plugin's element look off. A one-off cost (images decoded on the first draw)
-   * does not come back. A hidden window's frames do not count (it draws none, so the gap after it is no frame).
+   * The frame backstop (rule 15), after a mount is shown, updated or a measure turned something off: within the next
+   * 30 frames, one over 1 s turns the plugin's element look off, and 10 averaging over 60 ms are tried first: the
+   * plugin's mounts are hidden (`content-visibility`, their size kept) for 10 frames, and if those average more than
+   * half as much the frames are Steam's own (no trial on this instance for 10 s); else they are shown again, and 10
+   * frames averaging over 60 ms and over twice the hidden ones turn the look off. One frame decides nothing but a
+   * stall, so neither a steady cost under a threshold, spaced spikes, nor a hitch of Steam's during the trial get by.
+   * A one-off cost (images decoded on a first draw) does not come back. A hidden window draws no frames: none is
+   * watched while it is hidden, and the gap across it is no frame.
    */
   frames(): void {
     const win = this.doc.defaultView;
-    if (this.closed || this.slow !== null || !win) return;
+    if (this.closed || this.slow !== null || !win || this.doc.hidden) return;
     const was = this.watching;
     this.watching = WATCH_FRAMES;
     if (was) return;
     let last = win.performance.now();
-    let run = 0;
-    let worst = 0;
-    // frames left to watch hidden, then shown; 0: not trying
-    let hidden = 0;
-    let shown = 0;
-    const hide = (on: boolean): void => this.mounts.forEach((m) => m.style.setProperty("content-visibility", on ? "hidden" : ""));
+    // the frames of the phase: watching (shown), hidden for the trial, shown again for it
+    let phase: "watch" | "hidden" | "shown" = "watch";
+    let ds: number[] = [];
+    let shownMean = 0;
+    let hiddenMean = 0;
+    const mean = (): number => ds.reduce((x, y) => x + y, 0) / ds.length;
+    let tried: HTMLElement[] = [];
+    const hide = (on: boolean): void => {
+      if (on) tried = [...(targetsOf.get(this.plugin) ?? [])].flatMap((t) => [...t.mounts]);
+      const sizes = tried.map((m) => `${m.offsetWidth}px ${m.offsetHeight}px`);
+      tried.forEach((m, i) => {
+        m.style.setProperty("contain-intrinsic-size", on ? sizes[i]! : "");
+        m.style.setProperty("content-visibility", on ? "hidden" : "");
+      });
+      if (!on) tried = [];
+    };
+    const trip = (ms: number): void => {
+      this.watching = 0;
+      hide(false);
+      slowPlugins.set(this.plugin, Math.round(ms));
+      this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
+      for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
+    };
     const step = (now: number): void => {
       const d = now - last;
       last = now;
-      if (this.closed || this.doc.hidden) return void ((this.watching = 0), hide(false));
-      run = d > SLOW_MS ? run + 1 : 0;
-      const slow = d > STALL_MS || run >= SLOW_RUN;
-      if (hidden) {
-        if (d > SLOW_MS) (hide(false), (hidden = 0), (run = 0));
-        else if (--hidden === 0) (hide(false), (shown = SHOWN_FRAMES), (run = 0));
-      } else if (shown) {
-        if (slow) {
-          this.watching = 0;
-          this.slow = Math.max(worst, Math.round(d));
-          this.send("ui.paint", { drops: [], slowMs: this.slow });
-          return this.notify();
-        }
-        shown--;
-      } else if (slow) {
-        worst = Math.round(d);
-        hidden = HIDDEN_FRAMES;
-        run = 0;
-        hide(true);
+      // closed, hidden, or another instance of the plugin tripped it already
+      if (this.closed || this.doc.hidden || this.slow !== null) return void ((this.watching = 0), hide(false));
+      // across a hidden window: no frame
+      if (moveTracker(this.doc).visAt > now - d) return void win.requestAnimationFrame(step);
+      if (d > STALL_MS && phase !== "hidden") return trip(d);
+      ds.push(d);
+      if (phase === "watch") {
+        if (ds.length > MEAN_FRAMES) ds.shift();
+        if (ds.length === MEAN_FRAMES && mean() > SLOW_MEAN && now >= this.calm) ((shownMean = mean()), (phase = "hidden"), (ds = []), hide(true));
+        else this.watching--;
+      } else if (ds.length === MEAN_FRAMES) {
+        if (phase === "hidden") {
+          hiddenMean = mean();
+          hide(false);
+          if (hiddenMean > shownMean / 2) ((this.calm = now + CALM_MS), (phase = "watch"));
+          else phase = "shown";
+        } else if (mean() > SLOW_MEAN && mean() > 2 * hiddenMean) return trip(Math.max(...ds));
+        else ((this.calm = now + CALM_MS), (phase = "watch"));
+        ds = [];
       }
-      if (hidden || shown || --this.watching > 0) win.requestAnimationFrame(step);
-      else this.watching = 0;
+      if (phase !== "watch" || this.watching > 0) win.requestAnimationFrame(step);
     };
     win.requestAnimationFrame(step);
   }
@@ -480,6 +511,7 @@ export class Target {
 
   close(): void {
     this.closed = true;
+    targetsOf.get(this.plugin)?.delete(this);
     this.ro?.disconnect();
     const win = this.doc.defaultView;
     if (this.frame !== null) win?.clearTimeout(this.frame);
@@ -553,7 +585,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       t.mounts.add(el);
       const off = E.styles.attach(t.plugin, el.ownerDocument);
       // the paint budget (rule 15), measured before the mount is shown and again on every change it can see
-      const stop = budget(el, () => E.styles.sheetsIn(t.plugin, el.ownerDocument), (d) => t.drops(d));
+      // (a slot drawn inside another mount counts toward that mount's: only one drawn outside every mount has its own)
+      const stop = el.parentElement?.closest(`[${MOUNT}]`) ? () => undefined : budget(el, () => E.styles.sheetsIn(t.plugin, el.ownerDocument), (d) => t.drops(d));
       // a main-window tree's slot is drawn only in that window (hostd counts it there)
       setShown(!p.slot || !t.mainOnly || el.ownerDocument === t.doc);
       const scrolled = (): void => t.laid();

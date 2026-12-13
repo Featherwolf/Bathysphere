@@ -211,35 +211,86 @@ test("a mount's paint budget turns off what goes over before it is shown, and ho
   assert.deepEqual(pageErrors, []);
 });
 
-test("the frame backstop: a hitch, or Steam's own slow frames (slow with the mount hidden too), are nothing; the plugin's turn the look off, and the mount draws nothing", async () => {
+test("a tree's own style element is in the paint budget's sheets: what its @keyframes reach counts before it shows", async () => {
+  const kids = Array.from({ length: 10 }, (_, i) => ({ key: `k${i}`, tag: "div", props: { class: "pulse", style: { height: "4px" } } }));
+  const css = `@keyframes kk { 0%, 99% { backdrop-filter: none } 100% { backdrop-filter: blur(20px) } } @scope (${SCOPE}) { :scope .pulse { animation: kk 30s infinite } }`;
+  await start(() => tree({ key: "st", tag: "style", children: [{ key: "stt", text: css }] }, ...kids));
+  await section();
+  const p = await host.until(() => host.ops("ui.paint").map((m) => m.p).find((x) => (x["drops"] as unknown[]).length), "ui.paint with drops");
+  assert.deepEqual(p["drops"], [{ kind: "blend", n: 6 }]);
+  assert.deepEqual(pageErrors, []);
+});
+
+/** Frames of `ms`: every one, or only while the mount is shown (what the plugin draws costs them). */
+const slowFrames = (frames: number, ms: number, onlyShown = false): Promise<unknown> =>
+  host.value(`(() => { let n = ${frames}; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
+    const spin = () => { if (!${onlyShown} || getComputedStyle(m).contentVisibility !== "hidden") { const t = performance.now(); while (performance.now() - t < ${ms}); } if (--n > 0) requestAnimationFrame(spin); };
+    requestAnimationFrame(spin); return true; })()`);
+const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
+
+test("the frame backstop: a hitch, or Steam's own slow frames (as slow with the mount hidden), are nothing; the trial keeps the mount's size", async () => {
   await start();
   await section();
-  // 150 ms frames: every one, or only while the mount is shown (what the plugin draws costs them)
-  const slow = (frames: number, onlyShown = false): Promise<unknown> =>
-    host.value(`(() => { let n = ${frames}; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
-      const spin = () => { if (!${onlyShown} || getComputedStyle(m).contentVisibility !== "hidden") { const t = performance.now(); while (performance.now() - t < 150); } if (--n > 0) requestAnimationFrame(spin); };
-      requestAnimationFrame(spin); return true; })()`);
-  const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
   await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "one hitch" }] }), rev: 2 });
-  await slow(1);
+  await slowFrames(1, 150);
   await sleep(800);
   assert.deepEqual(paints(), [], "one 150 ms frame does not trip it");
   await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "steam" }] }), rev: 3 });
-  await slow(20);
-  await sleep(1500);
+  await host.value(`(() => { window.__hs = []; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]"); let k = 40;
+    const f = () => { __hs.push(m.offsetHeight + "/" + getComputedStyle(m).contentVisibility); if (--k > 0) requestAnimationFrame(f); }; requestAnimationFrame(f); return true; })()`);
+  // 10 frames to suspect, 10 hidden to try: about 3 s of 150 ms frames, then the watch goes on
+  await slowFrames(22, 150);
+  await sleep(4500);
   assert.deepEqual(paints(), [], "frames as slow with the mount hidden are Steam's own");
   assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes("steam") && getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility !== "hidden"`));
-  await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "three" }] }), rev: 4 });
-  await slow(30, true);
+  const hs = await host.value<string[]>("window.__hs");
+  assert.ok(hs.some((x) => x.endsWith("/hidden")), `a trial ran: ${hs.join(" ")}`);
+  assert.equal(new Set(hs.map((x) => x.split("/")[0])).size, 1, `the height stayed: ${hs.join(" ")}`);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop: a plugin's steady cost under 100 ms a frame turns its look off; every instance of it then draws nothing", async () => {
+  await start();
+  await section();
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:9", tree: confirm([{ key: "mp", tag: "p", children: [{ key: "mpt", text: "in a modal" }] }]), rev: 2 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("in a modal")`), "the modal");
+  await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "costly" }] }), rev: 3 });
+  // 99 ms a frame, never one over 100 ms: caught by the 10-frame mean
+  await slowFrames(45, 99, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
-  assert.ok((p["slowMs"] as number) >= 100 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
+  assert.ok((p["slowMs"] as number) >= 90 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual({ ...p, slowMs: 0 }, { ...at, drops: [], slowMs: 0 });
-  await host.until(() => host.value<boolean>(`!document.querySelector('${SCOPE}')?.textContent.includes("three")`), "the mount draws nothing");
+  await host.until(() => host.value<boolean>(`!document.querySelector('${SCOPE}')?.textContent.includes("costly")`), "the section draws nothing");
+  await host.until(() => host.value<boolean>(`!document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("in a modal")`), "nor the modal");
   // it trips once: later draws are not watched again
-  await host.push("surface.tree", { ...at, tree: tree(), rev: 5 });
-  await slow(3);
+  await host.push("surface.tree", { ...at, tree: tree(), rev: 4 });
+  await slowFrames(15, 150);
   await sleep(500);
   assert.equal(paints().length, 1);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the frame backstop: no frame is watched in a hidden window, nor the gap across one; one frame over 1 s turns the look off at once", async () => {
+  await start();
+  await section();
+  const stall = (ms: number, frames = 1): Promise<unknown> =>
+    host.value(`(() => { let n = ${frames}; const spin = () => { const t = performance.now(); while (performance.now() - t < ${ms}); if (--n > 0) requestAnimationFrame(spin); }; requestAnimationFrame(spin); return true; })()`);
+  // hidden (as Steam's window minimised): a draw then is not watched
+  await host.value(`(() => { window.__hidden = true; Object.defineProperty(document, "hidden", { configurable: true, get: () => window.__hidden }); document.dispatchEvent(new Event("visibilitychange")); return true; })()`);
+  await host.push("surface.tree", { ...at, tree: tree({ key: "h", tag: "p", children: [{ key: "ht2", text: "hidden" }] }), rev: 2 });
+  await stall(1200);
+  await sleep(1500);
+  assert.deepEqual(paints(), [], "nothing is watched while hidden");
+  // shown again during a watch: the frame across the change is no frame
+  await host.value(`(() => { window.__hidden = false; return true; })()`);
+  await host.push("surface.tree", { ...at, tree: tree({ key: "v", tag: "p", children: [{ key: "vt", text: "shown" }] }), rev: 3 });
+  await host.value(`(() => { requestAnimationFrame(() => { const t = performance.now(); while (performance.now() - t < 1200); document.dispatchEvent(new Event("visibilitychange")); }); return true; })()`);
+  await sleep(1500);
+  assert.deepEqual(paints(), [], "the gap across a visibility change is no frame");
+  await host.push("surface.tree", { ...at, tree: tree({ key: "s", tag: "p", children: [{ key: "st2", text: "stall" }] }), rev: 4 });
+  await stall(1200);
+  const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
+  assert.ok((p["slowMs"] as number) >= 1000, JSON.stringify(p));
   assert.deepEqual(pageErrors, []);
 });
 

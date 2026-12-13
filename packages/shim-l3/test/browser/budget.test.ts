@@ -162,12 +162,26 @@ test("a class added later is measured again within a frame; what was turned off 
   assert.equal((await drops()).length, 2);
 });
 
-test("a mount inside the mount (a slot) has a budget of its own: its elements do not count here", async () => {
+test("a ::before or ::after a plugin rule gives is measured as an element; one over a limit is turned off by a host rule its !important and @layer cannot beat", async () => {
+  await mount(
+    n(6, (i) => `<div id="d${i}" class="b" style="height: 4px"></div>`),
+    scoped(`.b::before { content: ""; backdrop-filter: blur(2px) !important; } @layer x { .b::after { content: ""; filter: blur(100px) !important; } } .b:hover::after { box-shadow: 0 0 1px red; }`),
+  );
+  const got = await page.evaluate<string[][]>(`[...document.querySelectorAll(".b")].map((e) => [getComputedStyle(e, "::before").backdropFilter, getComputedStyle(e, "::after").filter])`);
+  // four ::before blends kept, the fifth and sixth turned off; every ::after's 100px blur is over the 64px radius
+  assert.deepEqual(got, [...n(4, () => "blur(2px)|none,").split(","), "none|none", "none|none"].filter(Boolean).map((x) => x.split("|")));
+  const kinds = (await drops()).flat().map((d) => `${d.kind}:${d.n}`).sort();
+  assert.deepEqual(kinds, ["blend:2", "blurRadius:6"]);
+  // nothing set inline: the tokens say what is off
+  assert.deepEqual(await offs(), []);
+  assert.equal(await page.evaluate(`document.getElementById("d5").getAttribute("data-bathysphere-off")`), "after:filter before:backdrop-filter");
+});
+
+test("a slot drawn inside the mount counts toward it: its elements are not a budget apart", async () => {
   const blend = (id: string): string => `<div id="${id}" style="backdrop-filter: blur(2px)"></div>`;
-  // 3 here and 3 in a slot: 6 in all, but at most 4 in each mount
+  // 3 here and 3 in a slot: 6 in the mount, 2 past its 4
   const first = await mount(n(3, (i) => blend(`o${i}`)) + `<div data-bathysphere-l3-mount=""><div data-bs-plugin="p">${n(3, (i) => blend(`s${i}`))}</div></div>`);
-  assert.deepEqual(first, []);
-  assert.deepEqual(await drops(), []);
+  assert.deepEqual(first, ["s1:backdrop-filter", "s2:backdrop-filter"]);
 });
 
 test("dashes: more than 1,000 in one stroke, or 10,000 in the mount, turn the dash array off", async () => {
@@ -204,9 +218,9 @@ test("an element a use, a pattern or a mask shows again draws none of the budget
   assert.deepEqual(await drops(), [[{ kind: "reused", n: 4 }]]);
 });
 
-test("it measures again on each event it watches in the mount, though nothing in the mount changed", async () => {
-  const events = ["animationstart", "transitionrun", "pointerover", "pointerdown", "focusin", "focusout", "change", "input"];
-  await mount(n(events.length + 1, (i) => `<div id="e${i}"></div>`), scoped(""));
+test("it measures again on each event it watches in the mount (at most 10 times a second), though nothing in the mount changed; not on hover", async () => {
+  const events = ["animationstart", "transitionrun", "pointerdown", "focusin", "focusout", "change", "input"];
+  await mount(n(events.length + 2, (i) => `<div id="e${i}"></div>`), scoped(""));
   await change("");
   // a rule the budget is not told of: no change it can see
   const heavy = (i: number): string => `document.getElementById("css").sheet.insertRule('#e${i} { filter: blur(100px) }');`;
@@ -214,8 +228,15 @@ test("it measures again on each event it watches in the mount, though nothing in
   assert.deepEqual(await offs(), []);
   for (const [i, e] of events.entries()) {
     await change(`${heavy(i)} document.getElementById("e${i}").dispatchEvent(new Event("${e}", { bubbles: true }))`);
+    await page.waitForTimeout(150);
+    await change("");
     assert.ok((await offs()).includes(`e${i}:filter`), e);
   }
+  // hover is counted ahead from the plugin's sheets: a pointerover alone measures nothing again
+  const last = events.length + 1;
+  await change(`${heavy(last)} document.getElementById("e${last}").dispatchEvent(new Event("pointerover", { bubbles: true }))`);
+  await page.waitForTimeout(150);
+  assert.ok(!(await offs()).includes(`e${last}:filter`));
 });
 
 test("it measures again when a media query of the plugin's CSS changes, the mount's size changes, or the plugin's stylesheet does", async () => {

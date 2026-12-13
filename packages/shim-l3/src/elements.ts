@@ -9,7 +9,7 @@
 // - Decky's class maps (`classes.<map>`, whole maps): a token `bs-<map>-<key>` in a `class` or in a
 //   class selector of plugin CSS becomes Steam's class; one that does not resolve stays as written.
 //   Where Steam bundles a map's rules into several modules (merged by the resolver), it becomes each
-//   of their classes: all of them in a `class`, `:is(.a, .b)` in a selector (one class's specificity).
+//   of their classes: all of them in a `class`, `:is(.a, .b)` in a selector (its most specific variant's specificity).
 // - Plugin CSS (`styles {plugin, sheets}`, already checked and `@scope`d by hostd): `style`
 //   elements of shim-l3's own in each document that holds one of the plugin's mounts, with class
 //   tokens mapped and host media given their `blob:` URLs.
@@ -110,9 +110,11 @@ export class Elements {
    * arrives (an unknown scheme would load nothing either; the plugin's surfaces draw again then).
    */
   css(text: string, media: (ref: string) => string | null): string {
-    return text.replace(/"((?:[^"\\]|\\[\s\S])*)"|\.(bs-[A-Za-z]+-[A-Za-z0-9_]+)(?![\w-])/g, (all, str: string | undefined, tok: string | undefined) => {
+    // an escape outside a string (`\"` in an ident) is passed over whole, so it never starts a string
+    return text.replace(/\\[\s\S]|"((?:[^"\\]|\\[\s\S])*)"|\.(bs-[A-Za-z]+-[A-Za-z0-9_]+)(?![\w-])/g, (all, str: string | undefined, tok: string | undefined) => {
+      if (str === undefined && tok === undefined) return all;
       if (tok !== undefined) {
-        // a composed value `a b` is `.a.b`; several modules' values are `:is(…)`, which keeps one class's specificity
+        // a composed value `a b` is `.a.b`; several modules' values are `:is(…)`, as specific as its most specific one
         const vs = this.variants(tok).map((v) => v.split(/\s+/).filter(Boolean).map((c) => `.${cssEscape(c)}`).join(""));
         return !vs.length ? all : vs.length > 1 ? `:is(${vs.join(", ")})` : vs[0]!;
       }
@@ -189,10 +191,10 @@ export class Styles {
     };
   }
 
-  /** The plugin's stylesheet in `doc` (the paint budget reads it, §6.8 rule 15). */
+  /** The plugin's stylesheets in `doc`, the `styles` push's and its trees' `style` elements (the paint budget reads them, §6.8 rule 15). */
   sheetsIn(plugin: string, doc: Document): CSSStyleSheet[] {
-    const s = this.docs.get(doc)?.get(plugin)?.el.sheet;
-    return s ? [s] : [];
+    const els = [this.docs.get(doc)?.get(plugin)?.el, ...doc.querySelectorAll<HTMLStyleElement>(`[data-bs-plugin="${plugin}"] style`)];
+    return els.flatMap((e) => (e?.sheet ? [e.sheet] : []));
   }
 
   /** Every host style element (teardown). */

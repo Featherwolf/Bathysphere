@@ -1266,6 +1266,10 @@ async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
     let paint = |rest: &str| format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', inst: {inst}, {rest}}}");
     let bad = shim_request(&page, "ui.paint", paint("drops: [{kind: 'paintAll', n: 1}]")).await;
     assert_eq!(bad["e"]["code"], "EINVAL", "{bad}");
+    // only for an instance this connection shows: another inst is refused, and the look stays on
+    let other = format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', inst: 999, drops: [], slowMs: 500}}");
+    assert_eq!(shim_request(&page, "ui.paint", other).await["e"]["code"], "EPERM");
+    assert!(h.ctx().svc().steam.health().await.l3.look_off.is_empty());
     let drops = shim_request(&page, "ui.paint", paint("drops: [{kind: 'blend', n: 2}]")).await;
     assert_eq!(drops["ok"], true, "{drops}");
     assert!(h.ctx().svc().steam.health().await.l3.look_off.is_empty(), "drops alone leave the look on");
@@ -1277,6 +1281,13 @@ async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
     assert_eq!((off[0].plugin.as_str(), off[0].frame_ms), (BIG, 340), "the first frame wins");
     let r = shim_request(&page, "surface.open", open).await;
     assert_eq!(r["v"]["tree"]["type"], "panel", "a §6 tree once the look is off: {r}");
+    // the plugin's log: the drop once per kind, and the look going off once
+    let log: Vec<String> =
+        h.ctx().svc().supervisor.logs(&BIG.parse().unwrap(), Some(2000)).unwrap().into_iter().map(|e| e.msg).collect();
+    let count = |s: &str| log.iter().filter(|m| m.contains(s)).count();
+    assert_eq!(count("turned off in Steam by the paint budget: blend (2)"), 1, "{log:?}");
+    assert_eq!(count("a frame took 340 ms after its element tree was drawn in Steam"), 1, "{log:?}");
+    assert_eq!(count("a frame took 900 ms"), 0, "{log:?}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

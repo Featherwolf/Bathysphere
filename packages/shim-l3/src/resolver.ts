@@ -381,7 +381,7 @@ export async function resolve(pack: Pack, env: ResolveEnv): Promise<Resolution> 
             const d = distinct(maps) as Record<string, unknown>[];
             // without `key`, the whole map (the elements point's `classes.<map>`): maps with the same entries are one,
             // and several (a CSS module's rules bundled into several modules, VR ones too) merge into one whose
-            // keys hold each map's class, space-separated, in the maps' sorted order, as compat-ci merges them
+            // keys hold each map's value (an array where they differ), in the maps' sorted order, as compat-ci merges them
             const vals = f.key === undefined ? (d.length ? [mergeMaps(d)] : []) : distinct(d.map((x) => get(x, f.key!)));
             if (vals.length === 1) put({ status: "resolved", value: vals[0], via: "module" });
             else if (vals.length === 0) put({ status: "missing", reason: "no exported class map has every key" });

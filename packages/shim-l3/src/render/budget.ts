@@ -6,9 +6,11 @@
 // largest values in the plugin's stylesheets of what its transitions cover, and the rules with
 // user-action and input-state pseudo-classes as if they matched), and read again on every change
 // the budget can see, at most once a frame. A declaration over a limit is turned off for that
-// mount, its neutral value set inline with `!important` (it stays), and reported as a drop. A mount
-// inside the mount (a slot) has a budget of its own, so its elements are not counted here.
-import { MOUNT_ATTR } from "../constants";
+// mount, its neutral value set inline with `!important` (it stays), and reported as a drop. A
+// `::before` or `::after` that one of the plugin's rules gives an element is measured as an element;
+// one over a limit is turned off by a host rule in a cascade layer of its own, declared first in the
+// document under a name the plugin cannot know (layered `!important` beats the plugin's). A slot
+// drawn inside the mount counts toward it (only a slot drawn outside every mount has a budget of its own).
 
 export interface Drop {
   kind: string;
@@ -19,7 +21,20 @@ export interface Drop {
 const PROPS = ["backdrop-filter", "mix-blend-mode", "filter", "transform", "translate", "rotate", "scale", "perspective", "mask-image", "box-shadow", "text-shadow", "stroke-dasharray", "background-image", "background-color"];
 const OFF = (p: string): string => (p === "mix-blend-mode" ? "normal" : p === "background-color" ? "transparent" : "none");
 const NONE = new Set<string>();
-const EVENTS = ["animationstart", "transitionrun", "pointerover", "pointerdown", "focusin", "focusout", "change", "input"];
+const PSEUDOS = ["::before", "::after"] as const;
+/** An element's turned-off pseudo-element effects, as `before:filter` tokens (hostd refuses `data-bathysphere-*` in trees). */
+const OFF_ATTR = "data-bathysphere-off";
+const LAYER = `bathysphere-budget-${Math.random().toString(36).slice(2)}`;
+/** The host rules that turn a pseudo-element's effects off, once per document, first in it. */
+function offRules(doc: Document): void {
+  if (doc.querySelector("style[data-bathysphere-l3-budget]")) return;
+  const s = doc.createElement("style");
+  s.setAttribute("data-bathysphere-l3-budget", "");
+  s.textContent = `@layer ${LAYER} { ${PSEUDOS.flatMap((w) => PROPS.map((p) => `[${OFF_ATTR}~="${w.slice(2)}:${p}"]${w} { ${p}: ${OFF(p)} !important; }`)).join(" ")} }`;
+  (doc.head ?? doc.documentElement).prepend(s);
+}
+/** Events that may bring a style the plugin's sheets do not show ahead: a measure at most 10 times a second (hover is counted ahead). */
+const EVENTS = ["animationstart", "transitionrun", "pointerdown", "focusin", "focusout", "change", "input"];
 const NEUTRAL = /^(?:|none|normal|initial|inherit|unset|revert|revert-layer|transparent|rgba\(0, 0, 0, 0\))$/i;
 const STATE = /:(?:hover|active|focus(?:-visible|-within)?|checked|indeterminate|placeholder-shown|(?:user-)?(?:in)?valid|in-range|out-of-range|required|optional|enabled|disabled|read-only|read-write|open|closed)(?![\w-])/g;
 const COLOR = /(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark)\((?:[^()]|\([^()]*\))*\)|#[\da-f]+/gi;
@@ -121,21 +136,26 @@ const KINDS: [string, string[], Metric, number, 0 | 1 | 2][] = [
   ["area", ["background-color", "background-image", "text-shadow"], (p, v, c) => layers(p, v) && layers(p, v) * c.area(), 16, 2],
 ];
 
+/** The kinds of drop, as `ui.paint` names them (§7.1). */
+export const KIND_NAMES = KINDS.map(([k]) => k);
+
 /** A rule's budgeted declarations (and its `animation-name`). */
 type Decl = [string, string][];
 /** What a stylesheet can give an element: keyframes by name, every value of each property, state rules, media queries. */
 interface Sheet {
   frames: Map<string, Decl[]>;
   all: Map<string, string[]>;
-  /** Rules with user-action or input-state pseudo-classes, as selectors that match as if they held. */
-  state: [string, Decl][];
+  /** Rules with user-action or input-state pseudo-classes, as selectors that match as if they held, with their pseudo-element (`""`: none). */
+  state: [string, Decl, string][];
+  /** Selectors of rules for a `::before` or `::after` (as if their pseudo-classes held), by pseudo-element. */
+  pseudo: [string, string][];
   media: string[];
 }
 const read = new WeakMap<CSSStyleSheet, Sheet>();
 function sheetOf(sheet: CSSStyleSheet): Sheet {
   let s = read.get(sheet);
   if (s) return s;
-  const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [] };
+  const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [], pseudo: [] };
   const take = (d: CSSStyleDeclaration): Decl => {
     const e = [...PROPS, "animation-name"].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p)]] : []));
     for (const [p, v] of e) if (p !== "animation-name") add(t.all, p, v);
@@ -151,9 +171,16 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
     for (const r of rules) {
       if ("findRule" in r) for (const k of (r as CSSKeyframesRule).cssRules) add(t.frames, (r as CSSKeyframesRule).name, take((k as CSSKeyframeRule).style));
       else if ("selectorText" in r) {
-        const { selectorText: sel, style } = r as CSSStyleRule;
+        const { selectorText, style } = r as CSSStyleRule;
         const d = take(style);
-        if (d.length && sel.search(STATE) >= 0) t.state.push([held(scope ? sel.replace(/:scope(?![\w-])/g, `:is(${scope})`) : sel), d]);
+        // each selector of the list, with its pseudo-element taken off
+        for (const one of selectorText.split(/,(?![^(]*\))/)) {
+          const m = /::?(before|after)\s*$/.exec(one);
+          const ps = m ? `::${m[1]}` : "";
+          const sel = held((scope ? one.replace(/:scope(?![\w-])/g, `:is(${scope})`) : one).slice(0, m ? m.index : undefined));
+          if (ps) t.pseudo.push([sel, ps]);
+          if (d.length && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
+        }
       } else {
         if ("media" in r && "cssRules" in r) t.media.push((r as CSSMediaRule).media.mediaText);
         if ("cssRules" in r) walk((r as CSSGroupingRule).cssRules, "start" in r ? (r as CSSScopeRule).start : scope);
@@ -178,38 +205,42 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
   const style = (el: Element): CSSStyleDeclaration => (el as Element & ElementCSSInlineStyle).style;
   const turned = new WeakMap<Element, Set<string>>();
   /** Turned off here, and still so (a value the plugin set since is measured again). */
-  const isOff = (el: Element, p: string): boolean => {
+  const isOff = (el: Element, p: string, pe = ""): boolean => {
     const s = turned.get(el);
-    if (!s?.has(p)) return false;
-    if (style(el).getPropertyValue(p) === OFF(p) && style(el).getPropertyPriority(p)) return true;
-    s.delete(p);
+    if (!s?.has(pe + p)) return false;
+    if (pe ? (el.getAttribute(OFF_ATTR) ?? "").split(" ").includes(`${pe.slice(2)}:${p}`) : style(el).getPropertyValue(p) === OFF(p) && style(el).getPropertyPriority(p)) return true;
+    s.delete(pe + p);
     return false;
   };
   const mqs = new Map<string, MediaQueryList>();
   let frame = 0;
   const schedule = (): void => void (frame ||= win.requestAnimationFrame(() => ((frame = 0), measure())));
+  let ev = 0;
+  const onEvent = (): void => void (ev ||= win.setTimeout(() => ((ev = 0), schedule()), 100));
   const mo = new win.MutationObserver(schedule);
   const ro = new win.ResizeObserver(schedule);
 
   const measure = (): void => {
-    if (!mount.isConnected) return;
+    // a mount the frame backstop hides for a trial is not measured (its content draws nothing then)
+    if (!mount.isConnected || mount.style.getPropertyValue("content-visibility") === "hidden") return;
     const list = sheets();
     const S = list.map(sheetOf);
     const frames = new Map<string, Decl[]>();
     const all = new Map<string, string[]>();
-    const state = new Map<Element, Decl[]>();
+    const state = new Map<string, Map<Element, Decl[]>>((["", ...PSEUDOS] as string[]).map((p) => [p, new Map()]));
+    const pseudos = new Map<Element, Set<string>>();
+    const all$ = (sel: string): Iterable<Element> => {
+      try {
+        return mount.querySelectorAll(sel);
+      } catch {
+        return []; // a selector this browser does not take
+      }
+    };
     for (const s of S) {
       s.frames.forEach((v, k) => add(frames, k, ...v));
       s.all.forEach((v, k) => add(all, k, ...v));
-      for (const [sel, d] of s.state) {
-        let els: Iterable<Element> = [];
-        try {
-          els = mount.querySelectorAll(sel);
-        } catch {
-          // a selector this browser does not take
-        }
-        for (const e of els) add(state, e, d);
-      }
+      for (const [sel, d, ps] of s.state) for (const e of all$(sel)) add(state.get(ps)!, e, d);
+      for (const [sel, ps] of s.pseudo) for (const e of all$(sel)) (pseudos.get(e) ?? pseudos.set(e, new Set()).get(e)!).add(ps);
       for (const m of s.media) {
         if (mqs.has(m)) continue;
         const q = win.matchMedia(m);
@@ -243,28 +274,27 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       covered.set(`${td}/${tp}`, (s = new Set(PROPS.filter((p) => ts.some((t) => t === "all" || t === p || p.startsWith(`${t}-`))))));
       return s;
     };
-    const found = new Map<string, { el: Element; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
+    const found = new Map<string, { el: Element; pe: string; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
 
-    for (const el of mount.querySelectorAll("*")) {
-      const own = el.closest(`[${MOUNT_ATTR}]`);
-      if (own && own !== mount) continue;
-      const cs = win.getComputedStyle(el);
-      const inline = el.hasAttribute("style") ? style(el) : null;
+    for (const el of mount.querySelectorAll("*")) for (const pe of ["", ...(pseudos.get(el) ?? [])]) {
+      const cs = pe ? win.getComputedStyle(el, pe) : win.getComputedStyle(el);
+      if (pe && /^(?:none|normal)$/.test(cs.content)) continue;
+      const inline = !pe && el.hasAttribute("style") ? style(el) : null;
       // what its state rules and the keyframes it or they name give it
       const more = new Map<string, string[]>();
-      for (const d of state.get(el) ?? []) for (const [p, v] of d) add(more, p, v);
+      for (const d of state.get(pe)!.get(el) ?? []) for (const [p, v] of d) add(more, p, v);
       for (const n of [cs.animationName, ...(more.get("animation-name") ?? [])].flatMap((x) => (x === "none" ? [] : split(x)))) {
         for (const d of frames.get(n) ?? []) for (const [p, v] of d) add(more, p, v);
       }
       const td = cs.transitionDuration;
       const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
       const ts = cs.textShadow;
-      shadows.set(el, ts);
+      if (!pe) shadows.set(el, ts);
       // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can reach
       const V = new Map<string, string[]>();
       const now = new Map<string, string>();
       for (const p of PROPS) {
-        const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(el.parentElement!) ? "" : ts;
+        const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
         const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || [])] : [v])
           .map((x) => (x.includes("var(") ? x.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (_, n: string, fb?: string) => cs.getPropertyValue(n).trim() || fb?.trim() || "") : x))
           .filter((x) => !NEUTRAL.test(x));
@@ -283,6 +313,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           return Math.hypot(w, h) / Math.SQRT2 / 100;
         }),
         len: once(() => {
+          if (pe) return 0;
           try {
             return (el as SVGGeometryElement).getTotalLength?.() ?? 0;
           } catch {
@@ -306,7 +337,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           ps.push([p, w]);
           cur ||= +(now.has(p) && f(p, now.get(p)!, c) > 0);
         }
-        if (ps.length) found.get(kind)!.push({ el, ps, cur });
+        if (ps.length) found.get(kind)!.push({ el, pe, ps, cur });
       }
     }
 
@@ -314,14 +345,17 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     for (const [kind, , , limit, mode] of KINDS) {
       let sum = 0;
       let n = 0;
-      for (const { el, ps } of found.get(kind)!.sort((a, b) => b.cur - a.cur)) {
-        const live = ps.filter(([p]) => !isOff(el, p));
+      for (const { el, pe, ps } of found.get(kind)!.sort((a, b) => b.cur - a.cur)) {
+        const live = ps.filter(([p]) => !isOff(el, p, pe));
         if (!live.length) continue;
         const w = mode === 1 ? 1 : live.reduce((s, [, x]) => s + x, 0);
         const over = !mode ? live.filter(([, x]) => x > limit) : sum + w > limit ? live : ((sum += w), []);
         for (const [p] of over) {
-          style(el).setProperty(p, OFF(p), "important");
-          (turned.get(el) ?? turned.set(el, new Set()).get(el)!).add(p);
+          if (pe) {
+            offRules(mount.ownerDocument);
+            el.setAttribute(OFF_ATTR, [...new Set([...(el.getAttribute(OFF_ATTR) ?? "").split(" ").filter(Boolean), `${pe.slice(2)}:${p}`])].join(" "));
+          } else style(el).setProperty(p, OFF(p), "important");
+          (turned.get(el) ?? turned.set(el, new Set()).get(el)!).add(pe + p);
         }
         n += over.length;
       }
@@ -334,13 +368,14 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
 
   mo.observe(mount, { attributes: true, childList: true, characterData: true, subtree: true });
   ro.observe(mount);
-  for (const t of EVENTS) mount.addEventListener(t, schedule, true);
+  for (const t of EVENTS) mount.addEventListener(t, onEvent, true);
   measure();
   return () => {
     mo.disconnect();
     ro.disconnect();
     win.cancelAnimationFrame(frame);
-    for (const t of EVENTS) mount.removeEventListener(t, schedule, true);
+    win.clearTimeout(ev);
+    for (const t of EVENTS) mount.removeEventListener(t, onEvent, true);
     mqs.forEach((q) => q.removeEventListener("change", schedule));
   };
 }

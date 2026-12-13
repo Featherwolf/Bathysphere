@@ -341,8 +341,9 @@ pub trait Supervisor: Component {
 
     /// shim-l3's `ui.paint` (§6.8 rule 15): log what the paint budget turned off and, with `slow_ms`, that the frame
     /// backstop turned the plugin's element look off.
-    fn paint(&self, plugin: &PluginId, drops: &[bathys_proto::shim::PaintDrop], slow_ms: Option<u32>) {
-        let _ = (plugin, drops, slow_ms);
+    fn paint(&self, conn: ConnId, p: &bathys_proto::shim::UiPaint, slow_ms: Option<u32>) -> RpcResult<()> {
+        let _ = (conn, p, slow_ms);
+        Err(crate::types::rpc_err(crate::types::ErrorCode::Eperm, "this connection does not have that surface open"))
     }
 
     /// `ui.modal.close`: close it (`modal.closed` push, then `surface.closed {surface: "modal"}`);

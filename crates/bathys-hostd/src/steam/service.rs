@@ -863,12 +863,10 @@ impl Svc {
             op_names::UI_PAINT => {
                 let pp: UiPaint = serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
                 // the first slow frame wins; the plugin's later instances in Steam get §6 trees (§6.8 rule 15)
-                let slow = pp.slow_ms.filter(|ms| {
-                    let mut st = lock(&self.st);
-                    !st.look_off.contains_key(&pp.plugin) && st.look_off.insert(pp.plugin.clone(), *ms).is_none()
-                });
-                svc.supervisor.paint(&pp.plugin, &pp.drops, slow);
-                if slow.is_some() {
+                let slow = pp.slow_ms.filter(|_| !lock(&self.st).look_off.contains_key(&pp.plugin));
+                svc.supervisor.paint(inj.conn, &pp, slow)?;
+                if let Some(ms) = slow {
+                    lock(&self.st).look_off.entry(pp.plugin.clone()).or_insert(ms);
                     self.ctx.emit(Event::HealthChanged);
                 }
                 Ok(json!({}))

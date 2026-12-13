@@ -369,12 +369,18 @@ impl Core {
 
     /// `ui.paint` (§6.8 rule 15): log what a mount's paint budget turned off, as the checks' drops (the first of each
     /// kind per sandbox run), and, with `slow_ms`, that the frame backstop turned the plugin's element look off.
-    pub fn paint(&self, plugin: &PluginId, drops: &[bathys_proto::shim::PaintDrop], slow_ms: Option<u32>) {
+    /// Only for a target `conn` shows with an element tree, as `ui.layout` (`EPERM`, else `EINVAL`).
+    pub fn paint(&self, conn: ConnId, p: &bathys_proto::shim::UiPaint, slow_ms: Option<u32>) -> RpcResult<()> {
+        let plugin = &p.plugin;
         let new: Vec<(&str, u32)> = {
             let mut st = self.lock();
-            let slot = st.slot(plugin);
+            let slot = st.slots.get_mut(plugin).ok_or_else(not_open)?;
+            let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
+            if shown_mut(slot, &target).ok_or_else(not_open)?.elements.is_none() {
+                return Err(rpc_err(ErrorCode::Einval, "paint reports are for element trees"));
+            }
             let kinds = bathys_proto::shim::PAINT_KINDS.iter().copied();
-            drops
+            p.drops
                 .iter()
                 .filter_map(|d| kinds.clone().find(|k| *k == d.kind).map(|k| (k, d.n)))
                 .filter(|(k, _)| slot.drops_logged.insert(k))
@@ -389,6 +395,7 @@ impl Core {
             );
             self.host_log(plugin, LogLevel::Warn, &msg);
         }
+        Ok(())
     }
 
     /// `ui.styles` (§5.3, §6.9) from sandbox run `run`: check `sheets` and, when the set changed, push it to shim-l3.
