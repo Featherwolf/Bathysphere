@@ -235,6 +235,11 @@ fn an_easing_whose_outputs_leave_0_to_1_is_dropped() {
         scoped(".a{filter:blur(calc(sibling-index() * 1px));--r:calc(sibling-count() * 1px);box-shadow:0 0 if(media(x):1px;else:2px) red;color:rgb(0 0 calc(sibling-index() * 1))}"),
         ":scope .a{color:rgb(0 0 calc(sibling-index() * 1))}"
     );
+    // Round 7: a font size or line height a math function makes shrink as the parent's grows (plain ones stay)
+    assert_eq!(
+        scoped(".a{font-size:calc(5000px - 49em);line-height:max(1em, 20px);font:clamp(1px, 50%, 9px) x;font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"),
+        ":scope .a{font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"
+    );
     // Round 6: a custom property set to a CSS-wide keyword, and a container larger than the window
     assert_eq!(
         scoped(".a{--f:initial;--g:INHERIT;--h:revert-layer;--k:none;container-type:size;color:red}"),

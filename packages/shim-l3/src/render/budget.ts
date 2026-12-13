@@ -103,19 +103,41 @@ const VAR = /var\(/i;
 /** A value whose computed form depends on what can change later: a `var()`, or a length of the font's size. */
 const RELATIVE = /var\(|\d(?:em|ex|ch|lh|cap|ic)\b/i;
 type Var = { at: number; end: number; name: string; fb: string | null };
-/** A value's outermost `var()`s (any case), each with its property and fallback, their parentheses balanced. */
+/** A CSS-wide keyword taking a value from the parent or another layer. */
+const KEYWORD = /^(?:inherit|unset|revert|revert-layer)$/i;
+/** A math function the budget's reading of a text cannot fold: such a text is computed by the browser. */
+const FOLD = /(?:^|[^\w-])(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign)\(/i;
+/** A value's outermost `var()`s (any case), each with its property and fallback, their parentheses balanced (none in a string or escape). */
 const varsIn = (x: string): Var[] => {
   const out: Var[] = [];
   const low = x.toLowerCase();
-  for (let at = low.indexOf("var("); at >= 0; at = low.indexOf("var(", at)) {
+  // past a string or an escape starting at `i`
+  const skip = (i: number): number => {
+    if (x[i] === "\\") return i + 1;
+    if (x[i] !== '"' && x[i] !== "'") return i;
+    for (let j = i + 1; j < x.length; j++) {
+      if (x[j] === "\\") j++;
+      else if (x[j] === x[i]) return j;
+    }
+    return x.length;
+  };
+  for (let at = 0; at < x.length; at++) {
+    const s = skip(at);
+    if (s !== at) {
+      at = s;
+      continue;
+    }
+    if (!low.startsWith("var(", at) || (at > 0 && /[\w-]/.test(x[at - 1]!))) continue;
     let [d, end, comma] = [0, at + 3, -1];
     for (; end < x.length; end++) {
-      if (x[end] === "(") d++;
+      const e = skip(end);
+      if (e !== end) end = e;
+      else if (x[end] === "(") d++;
       else if (x[end] === ")" && --d === 0) break;
       else if (x[end] === "," && d === 1 && comma < 0) comma = end;
     }
     out.push({ at, end, name: x.slice(at + 4, comma < 0 ? end : comma).trim(), fb: comma < 0 ? null : x.slice(comma + 1, end).trim() });
-    at = end + 1;
+    at = end;
   }
   return out;
 };
@@ -136,7 +158,7 @@ function reader(cs: CSSStyleDeclaration, cand: Map<string, string[]>, all: Map<s
     if (w) return w;
     ways.set(key, [""]);
     const now = cs.getPropertyValue(v.name).trim();
-    const alts = [...(cand.get(v.name) ?? []), ...(all.get(v.name) ?? []).filter((y) => VAR.test(y)), ...(v.fb === null ? [] : [v.fb])];
+    const alts = [...new Set([...(cand.get(v.name) ?? []), ...(all.get(v.name) ?? []).filter((y) => VAR.test(y)), ...(v.fb === null ? [] : [v.fb])])];
     w = alts.length > 256 ? [UNREAD] : [...new Set([...(now ? [now] : v.fb !== null ? reach(v.fb) : [""]), ...alts.flatMap(reach)])];
     ways.set(key, w);
     return w;
@@ -146,6 +168,8 @@ function reader(cs: CSSStyleDeclaration, cand: Map<string, string[]>, all: Map<s
     if (r) return r;
     const vs = varsIn(x);
     if (!vs.length) return [x];
+    // more var()s in one value than any plugin writes: unreadable (each text is as long as the value)
+    if (vs.length > 64) return [UNREAD];
     const w = vs.map(way);
     spent += 1 + w.reduce((s, y) => s + y.length - 1, 0);
     if (spent > 256 || w.some((y) => y.includes(UNREAD))) r = [UNREAD];
@@ -205,7 +229,7 @@ const shadow = (s: string, c: Ctx): number => Math.abs(lens(s.replace(COLOR, " "
 const radius: Metric = (_, v, c) => {
   const fs = [...v.matchAll(/(blur|drop-shadow)\(((?:[^()]|\([^()]*\))*)\)/g)];
   const rs = fs.length ? fs.map(([, f, a]) => (f === "blur" ? lens(a!, c).reduce((s, x) => s + Math.abs(x), 0) : shadow(a!, c))) : split(v).map((s) => shadow(s, c));
-  return Math.max(0, ...rs);
+  return rs.reduce((m, x) => Math.max(m, x), 0);
 };
 /** A stroke's dashes: its length over the dash array's, times the dashes in it (an odd array repeats). */
 const dashes: Metric = (_, v, c) => {
@@ -410,6 +434,26 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       return s;
     };
     const found = new Map<string, { el: Element; pe: string; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
+    // every value the sheets give a property (what a transition or a keyword can reach), once a measure: those reading
+    // custom properties, and of the rest the largest of each kind (at the root's font size and a large one)
+    const reached = new Map<string, string[]>();
+    const sized = (f: number): Ctx => ({ rem, vw, fs: () => f, lh: () => 1.2 * f, pct: () => 1, len: () => 1, area: () => 1 });
+    const reachable = (p: string): string[] => {
+      let r = reached.get(p);
+      if (r) return r;
+      const vals = [...new Set(all.get(p) ?? [])].filter((v) => !KEYWORD.test(v.trim()));
+      const keep = new Set(vals.filter((v) => VAR.test(v)));
+      for (const [, props, f] of KINDS) if (props.includes(p)) for (const c of [sized(rem), sized(1000)]) {
+        let [best, bw] = ["", 0];
+        for (const v of vals) if (!VAR.test(v)) {
+          const w = f(p, v, c);
+          if (w > bw) [best, bw] = [v, w];
+        }
+        if (best) keep.add(best);
+      }
+      reached.set(p, (r = [...keep]));
+      return r;
+    };
 
     for (const el of mount.querySelectorAll("*")) for (const pe of ["", ...(pseudos.get(el) ?? [])]) {
       const cs = pe ? win.getComputedStyle(el, pe) : win.getComputedStyle(el);
@@ -425,9 +469,11 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
       const ts = cs.textShadow;
       if (!pe) shadows.set(el, ts);
-      // the custom properties its keyframes and state rules reach (an ancestor's pass down)
-      const cand = new Map(cands.get(pe ? el : el.parentElement!) ?? []);
-      for (const [k, vs] of more) if (k.startsWith("--")) cand.set(k, [...(cand.get(k) ?? []), ...vs]);
+      // the custom properties its keyframes and state rules reach (an ancestor's pass down; shared where it adds none)
+      const own = [...more].filter(([k]) => k.startsWith("--"));
+      const base = cands.get(pe ? el : el.parentElement!) ?? new Map<string, string[]>();
+      const cand = own.length ? new Map(base) : base;
+      for (const [k, vs] of own) cand.set(k, [...new Set([...(cand.get(k) ?? []), ...vs])]);
       if (!pe) cands.set(el, cand);
       const read = reader(cs, cand, all);
       const size = (v: string): number => (v === UNREAD ? Infinity : parseFloat(v) || 0);
@@ -435,12 +481,10 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       // and those its keyframes and state rules give it, computed in a parent of that largest size
       const up = sizes.get(pe ? el : el.parentElement!) ?? sizes.get(mount)!;
       const fsNow = parseFloat(cs.fontSize) || up.now;
-      const fs = Math.max(fsNow * (up.fs / up.now), ...(more.get("font-size") ?? []).flatMap(read).map((t) => size(evaluate(ev, "font-size", t, up.fs, up.lh, up.fs))));
-      const lh = Math.max(
-        (parseFloat(cs.lineHeight) || 1.2 * fsNow) * (fs / fsNow),
-        up.lh,
-        ...(more.get("line-height") ?? []).flatMap(read).map((t) => size(evaluate(ev, "line-height", t, fs, up.lh, up.fs))),
-      );
+      const largest = (p: string, from: number, f: number): number =>
+        (more.get(p) ?? []).flatMap(read).reduce((m, t) => Math.max(m, size(evaluate(ev, p, t, f, up.lh, up.fs))), from);
+      const fs = largest("font-size", fsNow * (up.fs / up.now), up.fs);
+      const lh = largest("line-height", Math.max((parseFloat(cs.lineHeight) || 1.2 * fsNow) * (fs / fsNow), up.lh), fs);
       if (!pe) sizes.set(el, { now: fsNow, fs, lh });
       const c: Ctx = {
         rem,
@@ -475,20 +519,26 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           return w > 0 && h > 0 ? (w * h) / (box.w * box.h) : 0;
         }),
       };
-      // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can
-      // reach; one that reads custom properties as each text it may take, computed as on the element
+      // a value as the texts it may take: a keyword taking it from the parent or another layer (also once custom
+      // properties are read) as the parent's and every value the sheets give the property; one reading custom properties
+      // as each text it may take, computed by the browser where it holds a math function to fold
+      const as = (p: string, x: string, deep: boolean): string[] => {
+        const kw = (): string[] => (deep ? [] : [win.getComputedStyle(pe ? el : el.parentElement!).getPropertyValue(p), ...reachable(p)].flatMap((y) => as(p, y, true)));
+        if (KEYWORD.test(x.trim())) return kw();
+        if (!VAR.test(x)) return [FOLD.test(x) ? evaluate(ev, p, x, fs, lh, up.fs) : x];
+        return read(x).flatMap((t) => (KEYWORD.test(t.trim()) ? kw() : [FOLD.test(t) ? evaluate(ev, p, t, fs, lh, up.fs) : t]));
+      };
+      // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can reach
       const V = new Map<string, string[]>();
       const now = new Map<string, string>();
       for (const p of PROPS) {
         const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
         const rules = [...(more.get(p) ?? []), ...(varsOf.get(pe)!.get(el) ?? []).flatMap((d) => d.flatMap(([q, x]) => (q === p ? [x] : [])))];
-        const vs = (inline || more.size || rules.length || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...((tp.has(p) && all.get(p)) || [])] : [v])
-          // a keyword taking the value from the parent or another layer: the parent's, and every value the sheets give it
-          .flatMap((x) => (/^(?:inherit|unset|revert|revert-layer)$/i.test(x.trim()) ? [win.getComputedStyle(pe ? el : el.parentElement!).getPropertyValue(p), ...(all.get(p) ?? [])] : [x]))
-          .flatMap((x) => (VAR.test(x) ? read(x).map((t) => evaluate(ev, p, t, fs, lh, up.fs)) : [x]))
+        const vs = (inline || more.size || rules.length || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...(tp.has(p) ? reachable(p) : [])] : [v])
+          .flatMap((x) => as(p, x, false))
           .filter((x) => !NEUTRAL.test(x));
         if (!NEUTRAL.test(v)) now.set(p, v);
-        if (vs.length) V.set(p, vs);
+        if (vs.length) V.set(p, [...new Set(vs)]);
       }
       if (!V.size) continue;
       for (const [kind, props, f] of KINDS) {
@@ -496,7 +546,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
         const ps: [string, number][] = [];
         let cur = 0;
         for (const p of props) {
-          const w = Math.max(0, ...(V.get(p) ?? []).map((v) => (v === UNREAD ? Infinity : f(p, v, c))));
+          const w = (V.get(p) ?? []).reduce((m, v) => Math.max(m, v === UNREAD ? Infinity : f(p, v, c)), 0);
           if (w <= 0) continue;
           ps.push([p, w]);
           cur ||= +(now.has(p) && f(p, now.get(p)!, c) > 0);

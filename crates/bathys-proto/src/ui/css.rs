@@ -783,7 +783,16 @@ impl Values<'_> {
         let counted = prop.starts_with("--")
             || BUDGETED_PROPERTIES.contains(&p)
             || matches!(p, "background-color" | "background" | "mask" | "font-size" | "line-height" | "font");
-        let unread = counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())))
+        // a font size or line height that a math function makes shrink as the parent's grows: the budget scales them up
+        let font = |x: &Cv| match x {
+            Cv::T(T::Pct(_)) => true,
+            Cv::T(T::Dim(_, u)) => ["em", "ex", "ch", "lh", "cap", "ic"].iter().any(|f| u.eq_ignore_ascii_case(f)),
+            _ => false,
+        };
+        let shrinks = matches!(p, "font-size" | "line-height" | "font")
+            && any(cvs, &|c| matches!(c, Cv::Func(n, a) if !n.eq_ignore_ascii_case("var") && any(a, &font)));
+        let unread = shrinks
+            || counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())))
             // a custom property set to a CSS-wide keyword makes a `var()` take its fallback or another rule's value
             || (prop.starts_with("--") && matches!(trim(cvs), [Cv::T(T::Ident(k))] if ["initial", "inherit", "unset", "revert", "revert-layer"].iter().any(|w| k.eq_ignore_ascii_case(w))));
         if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet || unread {

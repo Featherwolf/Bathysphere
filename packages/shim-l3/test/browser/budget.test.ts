@@ -301,6 +301,38 @@ test("the reader's cost is counted before it is spent; fallbacks read; relative 
   assert.deepEqual(await offs(), ["v:filter"]);
 });
 
+test("keywords, strings, folded math and many var()s: read without throwing, each within a bound", async () => {
+  // 1,000 inherit state rules and 1,000 unmatched filters: no throw, so the blends past 4 still go
+  await mount(
+    n(5, () => `<div class="k" style="height: 2px"></div>`) + n(10, (i) => `<div id="b${i}" style="height: 2px; backdrop-filter: blur(1px)"></div>`),
+    scoped(`${n(1000, (i) => `:scope .k:hover:not(.z${i}) { filter: inherit; } :scope .w${i} { filter: brightness(1.${i}); } `)}`),
+  );
+  assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 6 }]);
+  // a parenthesis in a string or an escape, a keyword reached through a fallback, a product only the browser folds
+  await mount(
+    `<div id="s" class="s" style="height: 2px"></div><div id="e" class="e" style="height: 2px"></div><div id="m" class="m" style="height: 2px"></div>`,
+    `@layer a { @scope ([data-bs-plugin="p"]) { :scope .e { filter: blur(500px); } } } ${scoped(`:scope .s { --q: opacity(1); filter: var(--q, a\\() var(--f); } :scope .s:hover { --f: blur(500px); }
+      :scope .e { filter: none; } :scope .e:hover { filter: var(--nope, revert-layer); } :scope .m:hover { filter: blur(calc(10px * (sign(1em) + 9) * (sign(1em) + 9))); }`)}`,
+  );
+  assert.deepEqual(await offs(), ["e:filter", "m:filter", "s:filter"]);
+  // 100 var()s in one value on 200 elements: unreadable at once, not a quadratic read
+  const t0 = Date.now();
+  await mount(n(200, (i) => `<div id="v${i}" class="v" style="height: 2px"></div>`), scoped(`:scope .v { filter: ${Array.from({ length: 100 }, (_, i) => `var(--a${i}, none)`).join(" ")}; }`));
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  assert.equal((await offs()).length, 200);
+});
+
+test("a transition reaching thousands of values, and progress bars read through a var(): fast, nothing over turned off", async () => {
+  // 5,000 transforms no element has, reached by a transition on 2,000 elements: read once a measure, not once an element
+  const t0 = Date.now();
+  await mount(n(2000, () => `<i class="t" style="display: block; height: 1px"></i>`), scoped(`:scope .t { transition: transform 1s; } ${n(5000, (i) => `:scope .u${i} { transform: rotate(${i}deg); } `)}`));
+  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+  assert.deepEqual(await offs(), []);
+  // 600 bars, each its own --p: plain texts, not 600 values for the browser to compute
+  await mount(n(600, (i) => `<div class="bar" style="height: 1px; --p: ${(i % 100) / 100}"></div>`), scoped(`:scope .bar { transform: scaleX(var(--p)); }`));
+  assert.deepEqual(await offs(), []);
+});
+
 test("Tailwind's shadows with transitions, colour variants and a hover variant: nothing over, nothing turned off", async () => {
   const colours = n(10, (i) => `:scope .sc${i} { --tw-shadow-color: #${i}${i}${i}; --tw-shadow: var(--tw-shadow-colored); } `);
   // every shadow size and ring repeats the same box-shadow, and a transition reads them all

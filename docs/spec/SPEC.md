@@ -2709,14 +2709,21 @@ they leave out.
       an ancestor (or, through another `var()`, in any of the plugin's rules), or its fallback; each text read once and
       counted before it is made, computed by the browser on a hidden element in the document's head with the largest
       font size and line height the element reaches (its parent's largest carried down; a relative size computed in a
-      parent of that size). Past 256 texts for an element, or 512 values computed anew in a measure, a value counts as
-      over every limit. Container-query units count as the window's larger side (`container-type` is dropped).
+      parent of that size). A text holding a math function (`calc()`, `pow()`, `sign()` and the like) is computed the
+      same way; a plain one is read as written. Past 256 texts for an element, a property with more than 256 values,
+      more than 64 `var()`s in one value, or 512 values computed anew in a measure, a value counts as over every
+      limit. Container-query units count as the window's larger side (`container-type` is dropped);
+    - `inherit`, `unset`, `revert` or `revert-layer` in a state rule or keyframe, or reached through a `var()`, counts
+      as the parent's value and every value the plugin's sheets give the property (of those, once a measure, the ones
+      reading custom properties and the largest of each kind), as a transition covering the property does.
 
     So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
     `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in
     0..1), `animation-composition` (which adds an animation's values to the ones under it), and a value the budget
     cannot read from a rule (`sibling-index()`, `sibling-count()`, `if()`, `progress()`, `random()` and the like) in
-    what it counts, a custom property, a font size or a line height; and a rule for a pseudo-element the budget does
+    what it counts, a custom property, a font size or a line height, a font size or line height that a math function
+    makes depend on the font's size (it could shrink as the parent's grows), and a custom property set to a CSS-wide
+    keyword; and a rule for a pseudo-element the budget does
     not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it would count or could bring: the
     budgeted properties but `background-color`, `animation*`, and a `background` or `mask` with more than a colour.
 
