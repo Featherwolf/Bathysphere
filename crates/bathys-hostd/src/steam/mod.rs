@@ -318,7 +318,13 @@ impl SteamHealthReport {
             debug_flag: DebugFlagHealth { present: false, owner: FlagOwner::None },
             cdp: CdpHealth { bind: CdpBind::Unknown, origin_check: None, other_clients: Vec::new(), dropped: 0 },
             restart_tracker: RestartTracker { lines: 0 },
-            l3: L3Health { data_pack: None, pack_source: None, bundler: None, points: Vec::new() },
+            l3: L3Health {
+                data_pack: None,
+                pack_source: None,
+                bundler: None,
+                points: Vec::new(),
+                look_off: Vec::new(),
+            },
         }
     }
 }
@@ -381,6 +387,12 @@ pub trait SteamService: Component {
 
     /// Is shim-l3's `elements` point healthy (§7.3), so that a plugin with the element look gets element trees?
     fn elements_ok(&self) -> bool {
+        false
+    }
+
+    /// Did the frame backstop turn the plugin's element look off (§6.8 rule 15), so that it gets §6 trees in Steam?
+    fn look_off(&self, plugin: &PluginId) -> bool {
+        let _ = plugin;
         false
     }
 

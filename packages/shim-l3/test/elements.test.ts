@@ -6,6 +6,10 @@ import { test } from "node:test";
 import { Elements, Styles } from "../src/elements";
 import { componentValue, eventValue, Target, untrackMoves } from "../src/render/elements";
 import type { Resolution } from "../src/resolver";
+import { KIND_NAMES } from "../src/render/budget";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const res = (values: Record<string, unknown>): Resolution => ({ value: (id: string) => values[id] }) as unknown as Resolution;
 const E = new Elements(res({ "classes.gamepadDialogClasses": { FieldLabel: "a1-b", Field: "c2" }, "component.dialogBody": "DialogBody" }), undefined, () => null);
@@ -27,6 +31,19 @@ test("checked CSS: class selectors' tokens mapped, never inside strings; host me
   );
   // a string that only looks like a reference stays; an escaped quote does not end a string
   assert.equal(E.css(`a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`, media), `a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`);
+  // an escaped quote outside a string (an ident's) starts none: the adversarial review's `@scope` breakout
+  const breakout = `@scope ([data-bs-plugin="p"]) { :scope .a\\"asset:hover { color: red } :scope .b::before { content: "x" } :scope .bs-gamepadDialogClasses-Field { color: lime } }`;
+  assert.equal(E.css(breakout, media), breakout.replace(".bs-gamepadDialogClasses-Field", ".c2"));
+});
+
+test("class tokens of a map several modules bundle: every module's class in a `class`, `:is(…)` in a selector; a composed value is `.a.b`", () => {
+  const M = new Elements(res({ "classes.quickAccessControlsClasses": { PanelSection: ["q1", "q2 q3"], PanelSectionTitle: "t1 t2", Row: ["r1"] } }), undefined, () => null);
+  assert.equal(M.classes("bs-quickAccessControlsClasses-PanelSection x"), "q1 q2 q3 x");
+  assert.equal(
+    M.css(".bs-quickAccessControlsClasses-PanelSection > .bs-quickAccessControlsClasses-PanelSectionTitle, .bs-quickAccessControlsClasses-Row {}", () => null),
+    ":is(.q1, .q2.q3) > .t1.t2, .r1 {}",
+  );
+  assert.doesNotMatch(M.missing() ?? "", /quickAccessControlsClasses/);
 });
 
 test("values: a component's first argument and an element event, cut down to 1 KiB", () => {
@@ -62,9 +79,9 @@ test("teardown: the move trackers' listeners go, and so does a document's entry 
   } as unknown as Document;
   new Target("p", doc, false, () => null, () => undefined);
   new Target("q", doc, false, () => null, () => undefined);
-  assert.deepEqual([...on.values()], [1, 1, 1, 1], "one tracker per document");
+  assert.deepEqual([...on.values()], [1, 1, 1, 1, 1], "one tracker per document");
   untrackMoves();
-  assert.deepEqual([...on.values()], [0, 0, 0, 0]);
+  assert.deepEqual([...on.values()], [0, 0, 0, 0, 0]);
   const el = { setAttribute() {}, remove() {}, textContent: "" };
   const sdoc = { createElement: () => el, head: { appendChild() {} } } as unknown as Document;
   const styles = new Styles(() => "");
@@ -113,6 +130,13 @@ test("a key's ref callback is forgotten when its node goes; a window that went k
   // the Quick Access menu's document went: the next tracker made drops its listeners
   (a as { defaultView: unknown }).defaultView = null;
   new Target("p", doc("b"), false, () => null, () => undefined);
-  assert.deepEqual([counts.get("a"), counts.get("b")], [0, 4]);
+  assert.deepEqual([counts.get("a"), counts.get("b")], [0, 5]);
   untrackMoves();
+});
+
+test("the paint budget's kinds of drop are the ones ui.paint takes (schemas/shim-protocol.schema.json)", () => {
+  type Rule = { if: { properties: { op: { const: string } } }; then: { properties: { p: { properties: { drops: { items: { properties: { kind: { enum: string[] } } } } } } } } };
+  const schema = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../schemas/shim-protocol.schema.json"), "utf8")) as { $defs: { message: { allOf: Rule[] } } };
+  const paint = schema.$defs.message.allOf.find((x) => x.if.properties.op.const === "ui.paint")!;
+  assert.deepEqual([...KIND_NAMES].sort(), [...paint.then.properties.p.properties.drops.items.properties.kind.enum].sort());
 });

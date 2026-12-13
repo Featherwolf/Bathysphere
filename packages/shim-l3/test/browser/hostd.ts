@@ -47,6 +47,7 @@ export class Hostd {
     this.answers.set("plugin.instructions", () => []);
     this.answers.set("copy.done", () => ({}));
     this.answers.set("ui.layout", () => ({}));
+    this.answers.set("ui.paint", () => ({}));
     this.answers.set("surface.open", (m) => ({ inst: this.inst++, tree: simpleTree(String(m.p["id"]), m.p["ctx"] as Record<string, unknown>) }));
   }
 

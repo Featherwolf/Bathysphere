@@ -30,13 +30,9 @@ import { CLONE, GIT_ENV, steamui } from "./steamtracking";
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COMPAT = join(PKG, "../../tools/compat-ci");
-/** The shipped pack with the `elements` point of the test packs (test/elements-point.json), which is verified here too. */
+/** The shipped pack (its `elements` point is verified here too). */
 function packJson(era: string): Record<string, unknown> {
-  const p = JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")) as { lookups: unknown[]; points: Record<string, unknown> };
-  const e = (JSON.parse(readFileSync(join(PKG, "test/elements-point.json"), "utf8")) as Record<string, { point: unknown; lookups: unknown[] }>)[era]!;
-  p.lookups.push(...e.lookups);
-  p.points["elements"] = e.point;
-  return p as unknown as Record<string, unknown>;
+  return JSON.parse(readFileSync(join(PKG, `anchors/${era}.json`), "utf8")) as Record<string, unknown>;
 }
 const pack = (era: string): Pack => validatePack(packJson(era));
 const commitOf = (p: Pack): string => p.verified?.[p.verified.length - 1]?.commit ?? "";

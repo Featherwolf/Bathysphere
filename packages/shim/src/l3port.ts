@@ -30,6 +30,7 @@ export const L3_OPS: readonly string[] = [
   "plugin.instructions",
   "copy.done",
   "ui.layout",
+  "ui.paint",
 ];
 
 export interface L3Port {

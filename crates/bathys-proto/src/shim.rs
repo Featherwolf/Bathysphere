@@ -150,6 +150,9 @@ pub mod op_names {
     pub const SHIM_CALLBACK: &str = "shim.callback";
     /// `ui.layout {plugin, surface, id, inst?, view, boxes, layer}` (Phase D, §6.8): forwarded as `layout`.
     pub const UI_LAYOUT: &str = "ui.layout";
+    /// `ui.paint {plugin, surface, id, inst?, drops, slowMs?}` (Phase D, §6.8 rule 15): the paint budget's drops and
+    /// the frame backstop.
+    pub const UI_PAINT: &str = "ui.paint";
     /// All shim ops in §7.1 order.
     pub const ALL: &[&str] = &[
         HELLO,
@@ -168,6 +171,7 @@ pub mod op_names {
         PLUGIN_INSTRUCTIONS,
         COPY_DONE,
         UI_LAYOUT,
+        UI_PAINT,
     ];
 }
 
@@ -510,6 +514,14 @@ pub fn normalize_op_params(op: &str, p: &Value) -> Result<Value, RpcError> {
             v["plugin"] = serde_json::to_value(plugin).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))?;
             Ok(v)
         }),
+        op_names::UI_PAINT => {
+            let v: UiPaint = serde_json::from_value(p.clone()).map_err(|e| RpcError::invalid(e.to_string()))?;
+            crate::rpc::check_inst(v.surface, v.inst).map_err(RpcError::invalid)?;
+            if v.drops.len() > PAINT_KINDS.len() || v.drops.iter().any(|d| !PAINT_KINDS.contains(&d.kind.as_str())) {
+                return Err(RpcError::invalid(format!("each drop's kind is one of {}", PAINT_KINDS.join(", "))));
+            }
+            serde_json::to_value(v).map_err(|e| RpcError::new(ErrorCode::Einternal, e.to_string()))
+        }
         op_names::SHIM_CALLBACK => {
             crate::strict::params_object(p).map_err(RpcError::invalid)?;
             crate::strict::check_nulls(p, &[crate::strict::NullRule::Below("/args")]).map_err(RpcError::invalid)?;
@@ -530,6 +542,40 @@ pub fn ui_layout(p: &Value) -> Result<(PluginId, crate::rpc::LayoutParams), RpcE
     let l: crate::rpc::LayoutParams = serde_json::from_value(Value::Object(rest)).map_err(|e| RpcError::invalid(e.to_string()))?;
     l.check().map_err(RpcError::invalid)?;
     Ok((plugin, l))
+}
+
+/// The paint budget's kinds of drop (§6.8 rule 15).
+pub const PAINT_KINDS: &[&str] =
+    &["blend", "blurFilter", "layer3d", "filter", "blurRadius", "shadows", "dashesStroke", "dashesMount", "textShadow", "area", "reused"];
+
+/// `ui.paint` params (Phase D, §6.8 rule 15): what a mount's paint budget turned off, and a frame the backstop saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UiPaint {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Surface (`modal` with the modal id).
+    pub surface: crate::manifest::Surface,
+    /// Contribution id or modal id.
+    pub id: String,
+    /// Surface instance (`None` exactly for modals).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::strict::opt_safe_int")]
+    pub inst: Option<u64>,
+    /// The kinds that went over, each with how many declarations were turned off.
+    pub drops: Vec<PaintDrop>,
+    /// The frame (ms) that tripped the backstop: the plugin's element look goes off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_ms: Option<u32>,
+}
+
+/// One kind of `ui.paint` drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaintDrop {
+    /// One of [`PAINT_KINDS`].
+    pub kind: String,
+    /// Declarations turned off.
+    pub n: u32,
 }
 
 /// `styles` push (Phase D, §6.9): the plugin's checked `ui.styles` set, in order.
@@ -817,6 +863,18 @@ mod tests {
         assert!(crate::caps::HOST_INTERNAL_EVENTS.contains(&"gamePage.closed"));
         assert!(crate::caps::event_spec("gamePage.closed").is_err(), "never a plugin event");
         assert!(normalize_op_params("l3.health", &json!({"point": "theme", "ok": true})).is_err());
+        // ui.paint (§6.8 rule 15): known kinds only, `inst` exactly when not a modal, nothing else
+        let paint = |extra: Value| {
+            let mut p = json!({"plugin": "io.github.alice.notes", "surface": "gamePageSection", "id": "s", "inst": 3, "drops": [{"kind": "blend", "n": 2}]});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            normalize_op_params("ui.paint", &p)
+        };
+        assert_eq!(paint(json!({"slowMs": 340})).unwrap()["slowMs"], 340);
+        assert!(paint(json!({})).unwrap().get("slowMs").is_none());
+        assert!(paint(json!({"drops": [{"kind": "everything", "n": 1}]})).is_err());
+        assert!(paint(json!({"drops": [{"kind": "blend", "n": -1}]})).is_err());
+        assert!(paint(json!({"surface": "modal"})).is_err(), "a modal has no inst");
+        assert!(paint(json!({"x": 1})).is_err());
         let id = "io.github.alice.notes";
         assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "asset:assets/icon.png"})).is_ok());
         assert!(normalize_op_params("media.get", &json!({"plugin": id, "url": "asset:main.js"})).is_err());

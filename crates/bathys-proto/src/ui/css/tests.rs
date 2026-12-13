@@ -37,6 +37,16 @@ fn written(cvs: &[Cv]) -> String {
 }
 
 #[test]
+fn a_quote_or_backslash_in_an_ident_is_hex_escaped_so_no_rewrite_takes_it_for_a_string() {
+    // The adversarial review's attack: `\"` written in a class made shim-l3's rewrite read a string up to the next
+    // quote, take it for a media reference, and leave a `}` that closed the `@scope` (§6.9 rule 5).
+    let css = r#".a\"asset:hover { color: red } .b::before { content: "x" } .c\\d\'e { color: blue }"#;
+    let t = scoped(css);
+    assert!(!t.contains("\\\"") && !t.contains("\\'") && !t.contains("\\\\"), "{t}");
+    assert!(t.contains(".a\\22 asset:hover") && t.contains(".c\\5c d\\27 e"), "{t}");
+}
+
+#[test]
 fn the_tokenizer_decodes_escapes_as_browsers_do() {
     use T::*;
     let s = |v: &str| v.to_owned();
@@ -194,6 +204,94 @@ fn values_rewrite_only_host_media_and_the_trees_ids() {
     // Adversarial review, hole 8: a `u+` kept as written would read as a unicode-range and `url(`.
     assert_eq!(value("--x", "u+aurl(x)"), Some("u/**/+aurl(x)".into()));
     assert_eq!(value("fill", "U+aurl(x)"), Some("U/**/+aurl(x)".into()));
+}
+
+#[test]
+fn an_easing_whose_outputs_leave_0_to_1_is_clamped() {
+    // Adversarial review, round 2: `linear(0, 0 80%, 300 90%, 0)` took a 2px blur to 291px between the budget's measures;
+    // the last review: dropping it lost a whole spring `transition`, its other properties' too. Clamped into 0..1.
+    let p = p();
+    for (prop, raw, out) in [
+        ("animation", "k 1s cubic-bezier(0, 2, 1, 1)", format!("{p}k 1s cubic-bezier(0, 1, 1, 1)")),
+        ("animation-timing-function", "cubic-bezier(.2, -1, .2, 1)", "cubic-bezier(.2, 0, .2, 1)".into()),
+        ("transition", "filter 1s linear(0, 0 80%, 300 90%, 0)", "filter 1s linear(0, 0 80%, 1 90%, 0)".into()),
+        (
+            "transition",
+            "transform .3s cubic-bezier(.34, 1.56, .64, 1), opacity .2s ease",
+            "transform .3s cubic-bezier(.34, 1, .64, 1), opacity .2s ease".into(),
+        ),
+        ("--e", "cubic-bezier(0, 1.01, 1, 1)", "cubic-bezier(0, 1, 1, 1)".into()),
+    ] {
+        assert_eq!(value(prop, raw), Some(out), "{prop}: {raw}");
+    }
+    // an output that is not a plain number cannot be clamped: dropped
+    for (prop, raw) in
+        [("transition-timing-function", "cubic-bezier(0, calc(2), 1, 1)"), ("transition-timing-function", "linear(0, var(--x), 1)")]
+    {
+        assert_eq!(value(prop, raw), None, "{prop}: {raw}");
+    }
+    for (prop, raw) in [
+        ("transition", "filter 1s cubic-bezier(.2, .8, .2, 1)"),
+        ("transition-timing-function", "linear(0, 0.25 75%, 1)"),
+        ("animation-timing-function", "steps(4, end)"),
+    ] {
+        assert_eq!(value(prop, raw).as_deref(), Some(raw), "{prop}: {raw}");
+    }
+    assert_eq!(
+        scoped(".a{transition:filter 1s cubic-bezier(0,9,1,1);color:red}"),
+        ":scope .a{transition:filter 1s cubic-bezier(0,1,1,1);color:red}"
+    );
+    // Adversarial review, round 3: `accumulate` added an animation's blur to the one under it.
+    assert_eq!(scoped(".a{animation-composition:accumulate;color:red}"), ":scope .a{color:red}");
+    // Round 4: a value differing from element to element, which the budget cannot read from a rule, in what it counts
+    // or a custom property (`calc(sibling-index() * 1px)` read as 1px blurred the 200th sibling 200px).
+    assert_eq!(
+        scoped(".a{filter:blur(calc(sibling-index() * 1px));--r:calc(sibling-count() * 1px);box-shadow:0 0 if(media(x):1px;else:2px) red;color:rgb(0 0 calc(sibling-index() * 1))}"),
+        ":scope .a{color:rgb(0 0 calc(sibling-index() * 1))}"
+    );
+    // Round 7: a font size or line height a math function makes shrink as the parent's grows (a font term subtracted
+    // or negative); ones that grow with it stay (the last review)
+    assert_eq!(
+        scoped(".a{font-size:calc(5000px - 49em);line-height:calc(20px - (1em));font-size:calc(-1 * 1em + 900px);font-size:calc(1em + 2px);line-height:max(1em, 20px);font-size:calc(100% - 2px);font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"),
+        ":scope .a{font-size:calc(1em + 2px);line-height:max(1em, 20px);font-size:calc(100% - 2px);font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"
+    );
+    // Round 6: a custom property taking its value from the parent or another layer, and a container larger than the
+    // window (`initial`, the guaranteed-invalid value, stays: the budget reads the fallback it makes a var() take)
+    assert_eq!(
+        scoped(".a{--f:initial;--g:INHERIT;--h:revert-layer;--k:none;container-type:size;color:red}"),
+        ":scope .a{--f:initial;--k:none;color:red}"
+    );
+    // nor in the sizes an `em` or `lh` is of (review round 5)
+    assert_eq!(
+        scoped(".a{font-size:calc(sibling-index() * 10px);line-height:random(1px, 300px);font:if(media(x):1px;else:2px) x;color:red}"),
+        ":scope .a{color:red}"
+    );
+}
+
+#[test]
+fn on_a_pseudo_element_the_paint_budget_does_not_measure_what_it_would_count_is_dropped() {
+    // Adversarial review, round 2: these carried blurs, shadows and gradients the budget never saw.
+    assert_eq!(
+        scoped("::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px;box-shadow:inset 0 0 9px red;-webkit-filter:blur(9px);background:linear-gradient(red,blue)}"),
+        ":scope ::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px}"
+    );
+    assert_eq!(scoped("li::marker{text-shadow:0 0 9px red;color:red}"), ":scope li::marker{color:red}");
+    // nor an animation, whose keyframes would bring them (review round 3)
+    assert_eq!(scoped("li::marker{animation:k 1s infinite;-webkit-animation-name:k;color:red}"), ":scope li::marker{color:red}");
+    // a `background` of colours and var()s is kept as its colour (the last review: themed scrollbars and selections)
+    assert_eq!(
+        scoped(".a,::selection{background:var(--c);color:red}"),
+        ":scope .a,:scope ::selection{background-color:var(--c);color:red}"
+    );
+    assert_eq!(
+        scoped("::-webkit-scrollbar-thumb{background:var(--thumb, #555)}::-webkit-scrollbar-track{background:url(x) var(--t)}"),
+        ":scope ::-webkit-scrollbar-thumb{background-color:var(--thumb, #555)}"
+    );
+    // the ones it measures keep them
+    assert_eq!(
+        scoped(".a::before,.b:first-line{box-shadow:0 0 1px red}"),
+        ":scope .a::before,:scope .b:first-line{box-shadow:0 0 1px red}"
+    );
 }
 
 #[test]

@@ -3006,7 +3006,8 @@
       "media.get",
       "plugin.instructions",
       "copy.done",
-      "ui.layout"
+      "ui.layout",
+      "ui.paint"
     ],
     "pushes": [
       "shim.call",

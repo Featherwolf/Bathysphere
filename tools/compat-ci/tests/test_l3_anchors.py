@@ -260,8 +260,12 @@ def test_real_packs_are_valid_and_match_the_schema():
     for p in (wp, vt):
         assert set(anchors.STANDARD_POINTS) <= set(p["points"])
         assert all(lk["cardinality"] == "one" for lk in p["lookups"])
-    # the same purposes keep the same ids across eras
-    assert [lk["id"] for lk in wp["lookups"]] == [lk["id"] for lk in vt["lookups"]]
+    # the same purposes keep the same ids across eras; the elements point leaves out what an era cannot resolve
+    def shared(p):
+        used = {i for n, pt in p["points"].items() if n != "elements" for i in pt["lookups"]}
+        return [lk["id"] for lk in p["lookups"] if lk["id"] in used]
+    assert shared(wp) == shared(vt)
+    assert set(vt["points"]["elements"]["lookups"]) <= set(wp["points"]["elements"]["lookups"])
     jsonschema = pytest.importorskip("jsonschema")
     with open(os.path.join(ANCHORS, "schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
@@ -520,8 +524,8 @@ def test_reach_module_needs_an_export(builds, tmp_path):
 
 def test_exports_after_the_es_module_flag_and_a_class_map_without_key(tmp_path):
     # webpack writes `(n.r(t), n.d(t, {...}))` for an ES module (Steam's icons module): its exports
-    # are reachable; a class map lookup without `key` (only a `classes.<map>` one) is the whole map, one per
-    # distinct map
+    # are reachable; a class map lookup without `key` (only a `classes.<map>` one) is the whole map, and
+    # several distinct maps merge into one (the runtime's mergeMaps): it resolves, listing the others as merged
     src = WP_LIBRARY.replace('n.d(t, { A: () => Overview, M: () => j, R: () => routes });',
                              '(n.r(t), n.d(t, { A: () => Overview, M: () => j, R: () => routes }));')
     d = write_build(str(tmp_path / "flag"), {"library.js": src, "css/library.css": WP_CSS}, "1011")
@@ -539,7 +543,9 @@ def test_exports_after_the_es_module_flag_and_a_class_map_without_key(tmp_path):
     two = src.replace('    502: (e, t) => {', '    503: (e) => {\n      e.exports = { AppDetailsContainer: "x1", PlaySection: "x2" };\n    },\n    502: (e, t) => {')
     d2 = write_build(str(tmp_path / "two"), {"library.js": two, "css/library.css": WP_CSS}, "1012")
     r2 = lookups(check(d2, p))
-    assert r2["classes.tMap"]["status"] == "ambiguous", r2["classes.tMap"]
+    m = r2["classes.tMap"]
+    assert m["status"] == "resolved" and len(m["merged"]) == 1 and m["merged"][0] != m["evidence"][0], m
+    assert m["result"]["unit"] in ("500", "503")
     assert r2["t.container"]["status"] == "resolved"     # with `key`, the value of the map that has every key
 
 

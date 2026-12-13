@@ -731,6 +731,12 @@ def shim_schema():
         "ui.layout": obj({"plugin": pid, "surface": enum(*T["surfaces"]), "id": STR, "inst": SAFE_INT, "view": obj({"w": NUM, "h": NUM}, ["w", "h"]),
                           "boxes": {"type": "object", "maxProperties": 2000, "additionalProperties": arr(NUM, 8, 8)}, "layer": {"type": ["string", "null"]}},
                          ["plugin", "surface", "id", "view", "boxes", "layer"]),
+        "ui.paint": obj({"plugin": pid, "surface": enum(*T["surfaces"]), "id": STR, "inst": SAFE_INT,
+                         "drops": arr(obj({"kind": enum("blend", "blurFilter", "layer3d", "filter", "blurRadius", "shadows", "dashesStroke",
+                                                        "dashesMount", "textShadow", "area", "reused"),
+                                           "n": {"type": "integer", "minimum": 0, "maximum": 4294967295}}, ["kind", "n"]), 0, 11),
+                         "slowMs": {"type": "integer", "minimum": 0, "maximum": 4294967295}},
+                        ["plugin", "surface", "id", "drops"]),
     }
     for o in ["surface.open", "surface.close", "ui.event", "ui.setting", "link.open", "menu.run", "dialog.answer", "copy.done"]:
         op_params[o] = {"$ref": BASE + f"hostd-api.schema.json#/$defs/params/properties/{o}"}

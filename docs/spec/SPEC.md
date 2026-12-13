@@ -2236,7 +2236,9 @@ Rich text (hostd sanitises; renderers draw):
   tbody tr td th a img video source picture span div` (`h1`–`h2` map to level 1, `h3`–`h4` to 2, `h5`–`h6` to
   3; `picture` keeps its `img`). Removed with their content: `script style iframe object embed form svg math
   template noscript head title meta base link input button textarea select`. Any other element is unwrapped
-  (its children are kept).
+  (its children are kept). A paragraph, heading or inline element that holds a `video` is taken apart into
+  blocks, as a clip does not run in a line: its text and images before and after the clip become paragraphs of
+  their own (Steam's descriptions put their "animated graphics" in spans in headings).
 - Attributes kept: `href` (on `a`; `https://` only, else the link is dropped and its text kept), `src` (on
   `img`: media.images rules; on `video` and `source`: media.video rules; else the element becomes alt text or
   is dropped), `poster` (image rules), `alt`, `title`, `width` and `height` (`^[0-9]{1,4}%?$`), `type` (on
@@ -2492,11 +2494,13 @@ they leave out.
    (§7.1) leaves that one out, as it never reached shim-l3.
 7. **Inline styles.** `style` maps CSS property names (custom properties too) to strings; the renderer writes
    React's camelCase names and unitless numbers as CSS, as React does. Any property but `-webkit-text-security`,
-   `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`, `scroll-timeline-axis`,
-   `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`,
-   `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`, `container-name`, `marker`,
-   `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, name what is outside the plugin's
-   elements, which such global names can reach, or draw outside its mounts), no `appearance: base-select` (no
+   `animation-composition`, `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`,
+   `scroll-timeline-axis`, `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`,
+   `view-timeline-name`, `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`,
+   `container-name`, `container-type`, `marker`, `marker-start`, `marker-mid` and `marker-end` (they hide text as a
+   password, reach past what rule 15's budget measured (an animation's values added, container units of a container
+   larger than the window), name what is outside the plugin's elements, which such global names can reach, or draw
+   outside its mounts), no `appearance: base-select` (no
    `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
    or `anchor-size()`, no `url()`, `var()` or other function in `cursor` (a cursor image is drawn outside the mount), and no
    `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
@@ -2519,7 +2523,11 @@ they leave out.
    `basicAppDetailsSectionStylerClasses` and `playSectionClasses`: every one the corpus imports) give for each key of
    `[A-Za-z0-9_]` the token `bs-<map>-<key>` (`bs-gamepadDialogClasses-FieldLabel`). shim-l3 replaces each token, in
    `class` and in the class selectors of plugin CSS (§6.9), with Steam's class name from the pack's `classes.<map>`
-   lookup (§7.3), so the plugin never sees Steam's names. A token shim-l3 cannot map stays as it is (it matches
+   lookup (§7.3), so the plugin never sees Steam's names; where Steam bundles a map's rules into several modules
+   (Steam 10397658 has five Quick Access control maps, VR ones among them), with each of their classes: all of them
+   in a `class`, `:is(.a, .b)` in a selector, whose specificity is its most specific variant's (one class, or two for
+   a composed value `a b`, which is `.a.b`).
+   A token shim-l3 cannot map stays as it is (it matches
    nothing of Steam's), and the porting report counts it. Steam's readable names (`DialogButton`, `Panel`,
    `Focusable`, `gpfocus`; 12 corpus plugins write them) pass as written.
 9. **Components.** shim-l3 draws Steam's own component where Steam has one: `DialogButton` (`…Primary`,
@@ -2680,29 +2688,58 @@ they leave out.
 15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
     cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
     they are drawn, from the browser's own computed styles. It is a stability guard: the security boundary is the static
-    checks, `@scope` and egress. shim-l3 reads, for the mount's elements, the computed `filter`, `backdrop-filter`,
+    checks, `@scope` and egress. shim-l3 reads, for the mount's elements (and each `::before`, `::after`,
+    `::first-line`, `::first-letter` or `::placeholder` one of the plugin's rules gives one, a `::before` or `::after`
+    only with a `content`, even one a state rule gives; and a slot drawn inside the mount: only a slot drawn outside
+    every mount is a budget of its own), the computed `filter`, `backdrop-filter`,
     `mix-blend-mode`, `transform`, `perspective`, `mask-image`, backgrounds, `box-shadow` and `text-shadow`, the box of
     each, and the dash count of each dashed stroke (`getTotalLength()` over the period of its `stroke-dasharray`). It
     reads them before the mount is shown, counting what an element can reach later too, since an animated effect
     arrives without an event (it still reads `none` at `animationstart`):
     - an element whose `animation-name` names `@keyframes` counts with the largest budgeted effect across all of
-      them, and one whose `transition-property` covers a budgeted property, or is `all`, with that property's largest
-      value in the plugin's stylesheets;
+      them, and one with a running transition with the values it runs between (the browser's record of it, read
+      while it runs: a change the budget sees, such as a class added, is measured at once);
     - rules with user-action and input-state pseudo-classes count as matching: `:hover`, `:active`, `:focus`,
       `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
       `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
-      `:read-only`, `:read-write`, `:open` and `:closed`.
+      `:read-only`, `:read-write`, `:open` and `:closed`;
+    - a rule's value that reads custom properties (`var()`, in any case) or the font's size (`em`, `lh` and the like)
+      counts on the elements the rule matches, read as each text it may take: every `var()` as it is now, then one
+      at a time with each value its custom property takes in the keyframes and state rules that reach the element or
+      an ancestor (or, through another `var()`, in any of the plugin's rules), or its fallback; each text read once and
+      counted before it is made, computed by the browser on a hidden element in the document's head with the largest
+      font size and line height the element reaches (its parent's largest carried down; a relative size computed in a
+      parent of that size). A text holding a math function (`calc()`, `pow()`, `sign()` and the like) is computed the
+      same way; a plain one is read as written. Past 256 texts for an element, a property with more than 256 values,
+      more than 64 `var()`s in one value, or 512 values computed anew in a measure, a value counts as over every
+      limit. Container-query units count as the window's larger side (`container-type` is dropped);
+    - `inherit`, `unset`, `revert` or `revert-layer` in a state rule or keyframe, or reached through a `var()`, counts
+      as the parent's value and every value the plugin's sheets give the property (of those, once a measure, the ones
+      reading custom properties and the largest of each kind).
+
+    So that these are the most an effect reaches, the checks clamp an easing's outputs into 0..1 (a `cubic-bezier()`'s
+    second and fourth arguments, each `linear()` stop's first: a spring's overshoot is cut) and drop one that is not
+    a plain number there, and drop `animation-composition` (which adds an animation's values to the ones under it), a
+    value the budget cannot read from a rule (`sibling-index()`, `sibling-count()`, `if()`, `progress()`, `random()`
+    and the like) in what it counts, a custom property, a font size or a line height, a font size or line height that a
+    math function makes shrink as the parent's grows (a term of the font's size subtracted, or with a negative
+    number), and a custom property set to `inherit`, `unset`, `revert` or `revert-layer`; and a rule for a
+    pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it
+    would count or could bring: the budgeted properties but `background-color` (a `background` of colours and
+    `var()`s is kept as its `background-color`), `animation*`, and a `background` or `mask` with more than a colour.
 
     It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
-    children, listeners on the media queries the plugin's stylesheets use, a `ResizeObserver`, and `animationstart`,
-    `transitionrun`, `pointerover`, `pointerdown`, `focusin`, `focusout`, `change` and `input` inside the mount.
+    children and its stylesheets' text, listeners on the media queries the plugin's stylesheets use, a
+    `ResizeObserver`, and `animationstart`, `transitionrun`, `pointerdown`, `focusin`, `focusout`, `change` and `input`
+    inside the mount (these at most 10 times a second; hover is counted ahead, so the pointer moving reads nothing).
     An element that a `use`, a `pattern` or a `mask` shows again draws none of these effects: shim-l3 sets them to
     `none !important` inline on the original, which the copies take (no corpus plugin draws `use` sprites or patterns).
     Per mount, at most (in brackets, the most any corpus plugin uses, measured in its sources):
-    - 4 elements with a `backdrop-filter` or a `mix-blend-mode` other than `normal` (1 at a time: a modal backdrop or a
-      badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
-    - 64 elements with a `filter` that blurs (`blur()`, `drop-shadow()`) (one per list item: SDH-PlayTime's game
-      cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each library tile's badge);
+    - 4 backdrop filter functions (each function of a `backdrop-filter` list counts) and `mix-blend-mode`s other than
+      `normal` (1 at a time: a modal backdrop or a badge, in 10 plugins; `mix-blend-mode` on one element, in 2);
+    - 64 blurring functions (`blur()`, `drop-shadow()`) in `filter`s, each of a list counting (one per list item:
+      SDH-PlayTime's game cards each hold a `blur(50px)` overlay in its `card.css`, and varta draws a shadow under each
+      library tile's badge; six blurs in one list on 64 small elements took over 300 ms a frame);
     - 64 elements with a 3D transform (`perspective`, `translateZ()`, `rotateX()` and the like) or a `mask-image`,
       each drawn on a layer of its own (a few elements each, in 5 and 2 plugins);
     - 256 elements with any other `filter` (Deck-Shelves' `brightness()` on each card, up to 20 a shelf);
@@ -2718,9 +2755,38 @@ they leave out.
       of panels and cards, each background with at most one gradient, in 97 corpus uses).
 
     Over a limit, shim-l3 turns the declarations that went over off for that mount (`none` set inline with
-    `!important` on those elements) and reports each kind as a drop, which hostd logs as it logs the checks' (rule
-    3). As a backstop, a frame longer than 100 ms after a mount is shown, updated or re-measured turns the plugin's
-    element look off (its mounts show their error card) and hostd reports it in the plugin's health (§6.3). SVG filter primitives (`feTurbulence` and the rest) and
+    `!important` on those elements, with `transition: none !important`, as a running transition beats `!important`, so
+    such an element's other transitions stop too; for a pseudo-element, a `data-bathysphere-off` token on its element
+    that a host rule turns into `none !important`, in a cascade layer declared first in the document under a name the
+    plugin cannot know, which its `!important` and its own layers cannot beat) and reports each kind as a drop, which
+    hostd logs as it logs the checks' (rule 3) (`ui.paint`, §7.1, only for an element-tree target the connection
+    shows).
+
+    As a backstop, shim-l3 watches a window's frames while one of the plugin's mounts is in it and it is shown (a
+    hidden window draws no frames, and the gap across one is no frame): every frame after a draw, and once 60 in a row
+    are fast, a probe a second (how late a timer ran, which a long task holds up, and one frame) until one is slow, so
+    an idle page draws no frames for it (sampling every frame cost about 30% of a core in the VM). 10 frames averaging
+    over 60 ms (under 16 a second), or one over 1 s, are tried: the plugin's mounts in that window are hidden
+    (`content-visibility: hidden`, their size kept, so nothing moves; the focus given back; trees that come meanwhile
+    wait) for 10 frames. If those average more than half as much, the frames are Steam's own, and until 10 frames are
+    fast again a trial needs frames twice as slow, so a slow machine does not flicker and a cost on top of it is still
+    tried. Else that is a strike against the plugin, and the mounts are shown again: 10 frames averaging (the slowest
+    left out, a one-off hitch) over 60 ms and over twice the hidden ones turn the look off at once, and a frame over
+    1 s and over twice them is another strike. 3 strikes within 30 s turn it off too. A trial ends when its window is
+    hidden. Then every mount of the plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd
+    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. **Until step 5 tunes it on a device the
+    backstop only reports** (in a VM, a fork's autoplaying trailers decoded in software, and Steam's own hitches as game
+    pages open, were taken for the plugin's): it tries nothing and hides nothing; when frames get slow while a plugin's
+    mount shows, shim-l3 sends their `slowMs` once a plugin and window and samples that plugin there no more, hostd logs
+    it, and every mount draws on (`lookOff` stays empty). Step 5 and the tests turn the trials on with
+    `globalThis.__bsBackstop` in Steam's page.
+    So a cost that starts late (an
+    animation's delay), one that comes back between trials (a stall every few seconds) and spaced spikes are caught,
+    while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture scrolling a
+    game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a one-off cost, such
+    as images decoded on a first draw or a stall of Steam's as a game starts, is tried and is nothing; three stalls of
+    Steam's within 30 s while a plugin's mount shows count against that plugin. SVG filter primitives
+    (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
     measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
     `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
@@ -2876,7 +2942,12 @@ decided separately (§7.2).
   most 4 per second per injection), `media.get {plugin, url} -> {mime, data}` (base64 of the re-encoded image) and
   `plugin.instructions {plugin} -> [{id, title, admin, steps: [{text, command?, url?, sha256?, runsCode}]}]` (the
   installed manifest's instructions with hostd's `runsCode` flags), and (Phase D) `ui.layout {plugin, surface, id,
-  inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2). `point` ∈ `resolver`, `gamePage`,
+  inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2) and `ui.paint {plugin, surface, id,
+  inst?, drops: [{kind, n}], slowMs?} -> {}` (§6.8 rule 15: hostd logs the first drop of each kind per sandbox run, and
+  `slowMs` turns the plugin's element look off until hostd restarts, naming it in `health.l3.lookOff`, once the
+  backstop enforces (until step 5 hostd only logs it); `kind` ∈
+  `blend`, `blurFilter`, `layer3d`, `filter`, `blurRadius`, `shadows`, `dashesStroke`, `dashesMount`, `textShadow`,
+  `area`, `reused`). `point` ∈ `resolver`, `gamePage`,
   `quickAccessTab`, `contextMenu`, `media`, (Phase D) `route`, `elements`.
 - Acceptance: shim `surface.open` is accepted only for a (plugin, point, id) in the latest `l3.mounts` push,
   `menu.run` only for a context-menu entry in it, and `media.get` and `plugin.instructions` only for its plugins.
@@ -3166,7 +3237,8 @@ decided separately (§7.2).
   `DialogButton`, which is Steam's secondary button, `ModalRoot`, `TextField`) and `classes.<map>` for each class map of
   rule 8, a `cssClass` `classMap` lookup without `key`, which yields the whole map (`key` is optional on a `classMap`
   lookup whose id starts with `classes.`, in the anchor schema and compat-ci's checks; maps with the same entries are
-  one, at runtime as in compat-ci). Unlike other points', a lookup of it that does not resolve
+  one, and several distinct ones merge into one whose keys hold each map's value, in the order of their sorted
+  entries, at runtime as in compat-ci, so it resolves). Unlike other points', a lookup of it that does not resolve
   pauses nothing (anchors/README.md): that component draws as a `div` with its children, that map's tokens stay as
   written, and `l3.health {point: "elements", ok: true, reason}` names them. A pack leaves out a lookup its era cannot
   resolve: a Vite build has no class map objects (its CSS-module classes are constants), and holds `Marquee`, the
@@ -3180,11 +3252,8 @@ decided separately (§7.2).
   shim-l3's instances, shim-l3 closes its element-tree instances and opens them again, and those plugins are drawn from
   §6 trees in Steam. Until the point reports ok in an injection it counts as paused; a pack without the point reports
   nothing, as nothing of the build pauses it; health names it `element look` once its self-test failed, and its pause
-  pauses no other point. Step 4a keeps the point out of the shipped packs until rule 15's paint budget and the frame
-  backstop exist (4b): `packages/shim-l3/test/elements-point.json` holds it for the tests, which verify its lookups
-  on Steam's real UI code as the shipped packs' are, so a release keeps drawing §6 trees in Steam. Until then hostd
-  also counts the point as paused, with health's reason "not taken from a developer pack yet", in a load that was
-  handed a developer pack (developer mode), whatever shim-l3 reports.
+  pauses no other point. The shipped packs hold the point since rule 15's paint budget exists (4b; its frame backstop
+  only reports until step 5), and a developer pack's counts as a shipped one's.
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -3301,8 +3370,9 @@ Result shapes:
   `{bind: "loopback"|"any"|"foreign"|"closed"|"unknown", originCheck: bool|null, otherClients: [string],
   dropped: int}` (`otherClients` from a host table of known CDP users detected by unit or process, e.g.
   `decky`); `restartTracker` `{lines: int}`; `web` `{bound}`; `l3` `{dataPack: string|null, packSource?:
-  "release"|"developer", bundler?, points: [{point, ok, reason?}]}` (`dataPack` `<id>@<version>` of the anchor
-  pack shim-l3 took, §7.1); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent
+  "release"|"developer", bundler?, points: [{point, ok, reason?}], lookOff?: [{plugin, frameMs}]}` (`dataPack`
+  `<id>@<version>` of the anchor pack shim-l3 took, §7.1; `lookOff` the plugins whose element look the frame backstop
+  turned off, §6.8 rule 15, absent when none); `safeMode` bool; `focusAppid` the appid of the current focus ctx (§5.2), absent
   when there is none; `media` `{state: "idle"|"running"|"unavailable", reason?, images, errors, timeouts}`:
   `idle` before the first image and after the worker's idle stop, `running` while the media worker runs,
   `unavailable` with `reason` when no worker is configured, it cannot be set up, or it is paused after

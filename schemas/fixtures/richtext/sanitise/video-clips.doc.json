@@ -21,7 +21,24 @@
     {
       "inl": [
         {
-          "s": "Before after.",
+          "s": "Before",
+          "t": "text"
+        }
+      ],
+      "t": "p"
+    },
+    {
+      "sources": [
+        {
+          "url": "https://video.akamai.steamstatic.com/4.webm"
+        }
+      ],
+      "t": "clip"
+    },
+    {
+      "inl": [
+        {
+          "s": "after.",
           "t": "text"
         }
       ],

@@ -39,10 +39,13 @@ pub const MAX_PSEUDO_NESTING: usize = 4;
 pub const MAX_BLOCK_NESTING: usize = 32;
 
 /// Declarations of these properties are dropped (§6.8 rule 7): they hide text as a password, name
-/// what is outside the plugin's elements (timelines, anchors, containers, view transitions), or
-/// draw outside its mounts (markers).
+/// what is outside the plugin's elements (timelines, anchors, containers, view transitions), draw
+/// outside its mounts (markers), or reach past what the paint budget measured (rule 15): an
+/// animation's values added to the value under it, container units of a container larger than
+/// the window.
 pub const DROPPED_PROPERTIES: &[&str] = &[
     "-webkit-text-security",
+    "animation-composition",
     "view-transition-name",
     "will-change",
     "animation-timeline",
@@ -59,6 +62,7 @@ pub const DROPPED_PROPERTIES: &[&str] = &[
     "position-anchor",
     "container",
     "container-name",
+    "container-type",
     "marker",
     "marker-start",
     "marker-mid",
@@ -153,6 +157,32 @@ pub const PSEUDO_ELEMENTS: &[&str] = &[
     "-webkit-scrollbar-track",
     "-webkit-scrollbar-track-piece",
 ];
+/// The pseudo-elements the paint budget measures (§6.8 rule 15). A rule for any other (`::marker`,
+/// `::selection`, the scrollbar's) drops what the budget would count there.
+const MEASURED_PSEUDO_ELEMENTS: &[&str] = &["after", "before", "first-letter", "first-line", "placeholder"];
+/// The properties the paint budget counts (shim-l3 `render/budget.ts`), but `background-color`.
+const BUDGETED_PROPERTIES: &[&str] = &[
+    "backdrop-filter",
+    "mix-blend-mode",
+    "filter",
+    "transform",
+    "translate",
+    "rotate",
+    "scale",
+    "perspective",
+    "mask-image",
+    "box-shadow",
+    "text-shadow",
+    "stroke-dasharray",
+    "background-image",
+];
+/// Functions whose value differs from element to element or moment to moment, which the paint budget cannot
+/// read from a rule's text: dropped in what it counts and in custom properties.
+const UNMEASURED_FUNCTIONS: &[&str] =
+    &["sibling-index", "sibling-count", "if", "progress", "media-progress", "container-progress", "random", "random-item"];
+/// Functions that name a colour: a `background` of one paints no image.
+const COLOUR_FUNCTIONS: &[&str] =
+    &["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark"];
 
 // ---------------------------------------------------------------------------------------------
 // Tokenizer (CSS Syntax Level 3, §4)
@@ -537,7 +567,9 @@ fn hex(out: &mut String, c: char) {
     let _ = write!(out, "\\{:x} ", c as u32);
 }
 
-/// An ident, or a name (not `start`: a hash that is not an id), escaped to tokenize back to itself.
+/// An ident, or a name (not `start`: a hash that is not an id), escaped to tokenize back to itself. A quote or a
+/// backslash in it is hex-escaped, never `\"`: shim-l3 rewrites the checked text with a pass that takes a `"` for the
+/// start of a string, and an ident's `\"` made it misread the rest (and close the `@scope` early, §6.9).
 fn ident(out: &mut String, s: &str, start: bool) {
     if start && s == "-" {
         out.push_str("\\-");
@@ -546,7 +578,7 @@ fn ident(out: &mut String, s: &str, start: bool) {
     let dash = start && s.starts_with('-');
     for (i, c) in s.chars().enumerate() {
         match c {
-            '\u{1}'..='\u{1f}' | '\u{7f}' => hex(out, c),
+            '\u{1}'..='\u{1f}' | '\u{7f}' | '"' | '\'' | '\\' => hex(out, c),
             '0'..='9' if start && (i == 0 || (i == 1 && dash)) => hex(out, c),
             c if name_char(c) => out.push(c),
             c => {
@@ -746,7 +778,19 @@ impl Values<'_> {
             _ => false,
         });
         let id = names_id(cvs, false) && (self.ids.is_none() || nested || !(paints(prop) || clips(prop)));
-        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet {
+        // What the paint budget counts, or a custom property that may feed it, holds no value it cannot read (rule 15).
+        let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
+        let counted = prop.starts_with("--")
+            || BUDGETED_PROPERTIES.contains(&p)
+            || matches!(p, "background-color" | "background" | "mask" | "font-size" | "line-height" | "font");
+        // a font size or line height that a math function makes shrink as the parent's grows: the budget scales them up
+        let shrinking = matches!(p, "font-size" | "line-height" | "font")
+            && any(cvs, &|c| matches!(c, Cv::Func(n, a) if !n.eq_ignore_ascii_case("var") && shrinks(a)));
+        let unread = shrinking
+            || counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())))
+            // a custom property taking its value from the parent or another layer, which the budget does not follow
+            || (prop.starts_with("--") && matches!(trim(cvs), [Cv::T(T::Ident(k))] if ["inherit", "unset", "revert", "revert-layer"].iter().any(|w| k.eq_ignore_ascii_case(w))));
+        if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet || unread {
             return None;
         }
         let mode = match prop.strip_prefix("-webkit-").unwrap_or(prop) {
@@ -788,6 +832,7 @@ impl Values<'_> {
                         _ => return None,
                     },
                     _ if mode == Mode::Image => return None,
+                    "cubic-bezier" | "linear" if mode != Mode::Name => Cv::Func(n.clone(), self.cvs(&eased(&n, args)?, Mode::Plain)?),
                     t if mode == Mode::Anim && TIMING_FUNCTIONS.contains(&t) => Cv::Func(n, self.cvs(args, Mode::Plain)?),
                     t if anim || DROPPED_FUNCTIONS.contains(&t) => return None,
                     // Untyped only: a name, then nothing or a comma and the fallback.
@@ -821,6 +866,76 @@ impl Values<'_> {
         }
         self.host.media(u).filter(|r| is_data_ref(r) || r.strip_prefix("asset:").is_some_and(is_image_path))
     }
+}
+
+/// An easing function's arguments with its outputs clamped into 0..1 (§6.8 rule 15): an output past
+/// them carries an animated value past what the paint budget measured (a spring's overshoot is cut).
+/// `cubic-bezier()`'s second and fourth arguments and each `linear()` stop's first; `None` when one
+/// is not a plain number.
+fn eased(name: &str, args: &[Cv]) -> Option<Vec<Cv>> {
+    let mut out = args.to_vec();
+    let starts: Vec<usize> =
+        [0].into_iter().chain(args.iter().enumerate().filter(|(_, c)| **c == Cv::T(T::Comma)).map(|(i, _)| i + 1)).collect();
+    if name == "cubic-bezier" && starts.len() != 4 {
+        return None;
+    }
+    for (k, &s) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(args.len(), |e| e - 1);
+        let toks: Vec<usize> = (s..end).filter(|&i| args[i] != Cv::T(T::Ws)).collect();
+        if name == "cubic-bezier" && (k % 2 == 0 || toks.len() != 1) {
+            if k % 2 == 0 {
+                continue;
+            }
+            return None;
+        }
+        let &i = toks.first()?;
+        let Cv::T(T::Num(n)) = &args[i] else { return None };
+        let x: f64 = n.parse().ok()?;
+        if !(0.0..=1.0).contains(&x) {
+            out[i] = Cv::T(T::Num(if x < 0.0 { "0" } else { "1" }.into()));
+        }
+    }
+    Some(out)
+}
+
+/// The units of the font's size (`rem`, the root's, does not grow with a parent's).
+const FONT_UNITS: &[&str] = &["em", "ex", "ch", "lh", "cap", "ic"];
+
+fn fontish(x: &Cv) -> bool {
+    matches!(x, Cv::T(T::Pct(_))) || matches!(x, Cv::T(T::Dim(_, u)) if FONT_UNITS.iter().any(|f| u.eq_ignore_ascii_case(f)))
+}
+
+/// Does a math function's arguments count a term of the font's size against the value (subtracted, or
+/// with a negative number), so that a font size or line height can shrink as the parent's grows?
+fn shrinks(args: &[Cv]) -> bool {
+    let toks: Vec<&Cv> = args.iter().filter(|c| **c != Cv::T(T::Ws)).collect();
+    let holds = |x: &Cv| fontish(x) || matches!(x, Cv::Block(_, b) | Cv::Func(_, b) if any(b, &fontish));
+    let negative = |x: &Cv| matches!(x, Cv::T(T::Num(n) | T::Dim(n, _) | T::Pct(n)) if n.starts_with('-'));
+    toks.windows(2).any(|w| *w[0] == Cv::T(T::Delim('-')) && holds(w[1]))
+        || (any(args, &fontish) && any(args, &negative))
+        || args.iter().any(|c| matches!(c, Cv::Block(_, b) | Cv::Func(_, b) if shrinks(b)))
+}
+
+/// Would the paint budget count this declaration, or could it bring one (an animation)? On a
+/// pseudo-element the budget does not measure, it is dropped: a budgeted property's, an
+/// `animation*`, or a `background` or `mask` with more than a colour.
+fn budgeted(prop: &str, value: &[Cv]) -> bool {
+    let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
+    let image = |c: &Cv| match c {
+        Cv::T(T::Url(_)) => true,
+        Cv::Func(n, _) => !COLOUR_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str()),
+        _ => false,
+    };
+    BUDGETED_PROPERTIES.contains(&p) || p.starts_with("animation") || (matches!(p, "background" | "mask") && value.iter().any(image))
+}
+
+/// Does a complex selector reach a pseudo-element the paint budget does not measure?
+fn unmeasured(c: &Complex) -> bool {
+    c.iter().flat_map(|k| &k.simples).any(|s| match s {
+        Simple::Written(w) => w.strip_prefix("::").is_some_and(|n| !MEASURED_PSEUDO_ELEMENTS.contains(&n)),
+        Simple::Func(_, l, _) => l.iter().any(unmeasured),
+        _ => false,
+    })
 }
 
 /// Does a value name an id (`url(#id)`, or `#id` as a string in an image function)?
@@ -904,6 +1019,8 @@ struct Parent {
     depth: usize,
     /// Written and anchored.
     text: String,
+    /// One reaches a pseudo-element the paint budget does not measure.
+    unmeasured: bool,
 }
 
 /// The `&`s in `c`.
@@ -1346,7 +1463,7 @@ impl Css<'_> {
                     }
                 },
                 (_, None) => {
-                    match (parent, self.decl(head)) {
+                    match (parent, self.decl(head, parent.is_some_and(|p| p.unmeasured))) {
                         (Some(_), Some(d)) => decls.push(d),
                         (Some(_), None) => self.dropped.add("declaration", || brief(head)),
                         (None, _) => self.dropped.add("rule", || brief(head)),
@@ -1466,7 +1583,7 @@ impl Css<'_> {
             };
             let mut decls = Vec::new();
             for (h, b) in items(b, List::Decls) {
-                match (b, self.decl(h)) {
+                match (b, self.decl(h, false)) {
                     (None, Some(d)) => decls.push(d),
                     _ => self.dropped.add("declaration", || brief(h)),
                 }
@@ -1478,7 +1595,9 @@ impl Css<'_> {
         Some(Rule::Keyframes(out))
     }
 
-    fn decl(&mut self, cvs: &[Cv]) -> Option<String> {
+    /// One declaration, or `None` to drop it; `unmeasured`: of a rule for a pseudo-element the paint
+    /// budget does not measure.
+    fn decl(&mut self, cvs: &[Cv], unmeasured: bool) -> Option<String> {
         let [Cv::T(T::Ident(name)), rest @ ..] = trim(cvs) else { return None };
         let [Cv::T(T::Colon), value @ ..] = trim(rest) else { return None };
         let mut value = trim(value);
@@ -1490,7 +1609,19 @@ impl Css<'_> {
                 }
             }
         }
-        let name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
+        let mut name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
+        if unmeasured && budgeted(&name, value) {
+            // a `background` of colours and `var()`s is its colour there (a `var()` holding an image is then no value)
+            let colour = |c: &Cv| match c {
+                Cv::T(T::Url(_)) => false,
+                Cv::Func(n, _) => n.eq_ignore_ascii_case("var") || COLOUR_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str()),
+                _ => true,
+            };
+            if name != "background" || !value.iter().all(colour) {
+                return None;
+            }
+            name = "background-color".into();
+        }
         let mut out = vec![Cv::T(T::Ident(name.clone())), Cv::T(T::Colon)];
         out.extend(self.v.value(&name, value)?);
         if important {
@@ -1525,7 +1656,8 @@ impl Css<'_> {
         }
         let mut text = String::new();
         write_list(&mut text, &sels, true);
-        Some(Parent { sels, count, depth, text })
+        let unmeasured = sels.iter().any(unmeasured);
+        Some(Parent { sels, count, depth, text, unmeasured })
     }
 
     fn list(&self, cvs: &[Cv], relative: bool) -> Option<Vec<Complex>> {

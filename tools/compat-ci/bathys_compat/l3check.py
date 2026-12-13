@@ -891,6 +891,12 @@ class Resolver:
                 by_val[v].setdefault("duplicates", []).append(r["evidence"][0])
             else:
                 by_val[v] = r
+        if not key and len(by_val) > 1:
+            # a whole map that several modules bundle: the runtime merges them (resolver.ts mergeMaps),
+            # so it resolves; the first map in the order of their sorted entries stands for them
+            first, *rest = [by_val[v] for v in sorted(by_val)]
+            first["merged"] = [r["evidence"][0] for r in rest]
+            by_val = {"": first}
         res = self._finish(lk, list(by_val.values()), partial)
         if res["status"] == "missing" and key:
             res["candidates"] = res["candidates"] + self._class_successors(key)     # ranked in run()
@@ -1048,7 +1054,7 @@ class Resolver:
         if len(full) == 1:
             r = full[0]
             return {"status": "resolved", "result": r["identity"], "evidence": r["evidence"], "matches": [],
-                    "candidates": [], **({"duplicates": r["duplicates"]} if r.get("duplicates") else {})}
+                    "candidates": [], **{k: r[k] for k in ("duplicates", "merged") if r.get(k)}}
         if len(full) > 1:
             matches = [{k: v for k, v in r.items() if not k.startswith("_") and k not in ("score",)}
                        for r in full[:MAX_MATCHES]]

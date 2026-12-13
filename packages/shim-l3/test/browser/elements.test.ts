@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The element look in Steam (SPEC §6.8, §6.9, §7.3) on the fake webpack-era page, shim-l3 injected
-// over CDP as hostd does, with the test packs' `elements` point (test/elements-point.json): the
+// over CDP as hostd does, with the shipped packs' `elements` point: the
 // point's self-test and health, and a section, a Quick Access panel and modals drawn from element
 // trees. Covered: mounts (`contain`, `isolation`, `data-bs-plugin`, a fixed element kept inside),
 // plugin CSS (a tree's `style` element and the `styles` push, scoped, with class tokens mapped),
@@ -113,7 +113,14 @@ function section(value = "Ada"): Tree {
             key: "rich",
             tag: "div",
             props: { class: "desc" },
-            doc: { v: 1, blocks: [{ t: "p", inl: [{ t: "text", s: "Read " }, { t: "a", href: "https://example.com/x", inl: [{ t: "text", s: "more" }] }] }, { t: "h", level: 2, inl: [{ t: "text", s: "Heading" }] }] },
+            doc: {
+              v: 1,
+              blocks: [
+                { t: "p", inl: [{ t: "text", s: "Read " }, { t: "a", href: "https://example.com/x", inl: [{ t: "text", s: "more" }] }] },
+                { t: "h", level: 2, inl: [{ t: "text", s: "Heading" }] },
+                { t: "ul", items: [[{ t: "p", inl: [{ t: "text", s: "one" }] }], [{ t: "p", inl: [{ t: "text", s: "two" }] }, { t: "p", inl: [{ t: "text", s: "more" }] }]] },
+              ],
+            },
           },
           { key: "link", tag: "a", props: { href: "https://example.com/y" }, children: [{ key: "lt", text: "a link" }] },
           { key: "name", tag: "input", props: { value, onChange: "h:8" } },
@@ -165,13 +172,8 @@ async function section0(): Promise<void> {
 const events = (handler: string): Record<string, unknown>[] => host.ops("ui.event").filter((m) => m.p["handler"] === handler).map((m) => m.p);
 const at = { plugin: PLUGIN, surface: "gamePageSection", id: "notes", inst: 7 };
 
-test("the shipped packs leave the elements point unhealthy: nothing reports it ok", async () => {
-  for (const era of ["webpack", "vite"] as const) assert.equal((shippedPack(era) as { points: Record<string, unknown> }).points["elements"], undefined, era);
-  await start(shippedPack("webpack"));
-  await host.until(() => host.lastHealth("gamePage"), "the points start");
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(host.health("elements").length, 0, JSON.stringify(host.health("elements")));
-  assert.deepEqual(pageErrors, []);
+test("the shipped packs hold the elements point (step 4b)", () => {
+  for (const era of ["webpack", "vite"] as const) assert.ok((shippedPack(era) as { points: Record<string, unknown> }).points["elements"], era);
 });
 
 test("the elements point: its self-test passes and health names what draws as a div and the maps left as written", async () => {
@@ -226,6 +228,8 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
       tabs: [...p.querySelectorAll("div")].some((d) => d.textContent === "tab content" && !d.children.length),
       pw: p.textContent.split("Enter this in Bathysphere Home").length - 1 === 2 && !p.querySelector('input[type="password"], .TextField'),
       rich: [p.querySelector(".desc p")?.textContent, p.querySelector(".desc h2")?.textContent, !!p.querySelector(".desc [tabindex]")],
+      // a one-paragraph item is its text (a p would start below the marker); a longer one keeps its paragraphs
+      items: [...p.querySelectorAll(".desc li")].map((li) => [li.querySelectorAll("p").length, li.textContent]),
       hrefs: [...p.querySelectorAll("a")].map((a) => a.getAttribute("href")),
       svg: [p.querySelector("svg")?.getAttribute("viewBox"), p.querySelector("svg")?.getAttribute("stroke-width")],
       id: p.querySelector("span[id]")?.id,
@@ -238,6 +242,10 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     tabs: true,
     pw: true,
     rich: ["Read more", "Heading", true],
+    items: [
+      [0, "one"],
+      [2, "twomore"],
+    ],
     hrefs: [null, null],
     svg: ["0 0 10 10", "2"],
     id: "bsabc-inner",

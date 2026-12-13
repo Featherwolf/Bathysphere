@@ -170,8 +170,8 @@ const modules: Record<string, Factory> = {
     }
     d(exports, { vn: () => TextField });
   },
-  // Steam's dialog components the element look draws (each holds the markers of its test-pack lookup,
-  // test/elements-point.json), its modal position and confirm dialog, its spinner and marquee, and two class maps.
+  // Steam's dialog components the element look draws (each holds the markers of its lookup in the shipped
+  // packs' `elements` point), its modal position and confirm dialog, its spinner and marquee, and two class maps.
   // Left out, so they draw as a div with their children: SliderField, Tabs, SidebarNavigation,
   // ScrollPanelGroup, SteamSpinner and the progress bars.
   "60001": (m, exports, n) => {

@@ -147,6 +147,10 @@ impl Supervisor for BasicSupervisor {
         self.core.layout(conn, plugin, l)
     }
 
+    fn paint(&self, conn: ConnId, p: &bathys_proto::shim::UiPaint, slow_ms: Option<u32>) -> RpcResult<()> {
+        self.core.paint(conn, p, slow_ms)
+    }
+
     async fn close_modal(&self, plugin: &PluginId, modal_id: &str) -> RpcResult<()> {
         self.core.close_modal(plugin, modal_id).await
     }

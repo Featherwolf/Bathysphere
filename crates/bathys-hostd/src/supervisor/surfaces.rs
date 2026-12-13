@@ -1035,9 +1035,11 @@ impl Core {
             _ => (RenderCtx::Focus(steam.focus_ctx()), None),
         };
         let shim = meta.class == Class::Shim;
-        // §5.2, §6.8: shim-l3's instances of a plugin with the element look, while its `elements` point is healthy.
+        // §5.2, §6.8: shim-l3's instances of a plugin with the element look, while its `elements` point is healthy and
+        // the frame backstop has not turned its look off (rule 15).
         let elements =
-            (shim && pctx.manifest.look() == Look::Elements && steam.elements_ok()).then(|| Doc::of(p.surface));
+            (shim && pctx.manifest.look() == Look::Elements && steam.elements_ok() && !steam.look_off(&p.plugin))
+                .then(|| Doc::of(p.surface));
         let key = SurfaceKey {
             plugin: p.plugin.clone(),
             surface: p.surface,

@@ -397,6 +397,13 @@ impl Conv<'_> {
         self.rules.media.allows_video_host(&host, self.rules.groups).then_some(url)
     }
 
+    /// Would [`Conv::clip`] keep this video (a source on the plugin's `media.video` hosts, and room for a clip)?
+    fn keeps(&self, video: &Handle) -> bool {
+        let ok = |n: &Handle| attr(n, "src").and_then(|s| self.video_src(&s)).is_some();
+        self.clips < MAX_DOC_CLIPS
+            && (ok(video) || children(video).iter().any(|c| tag(c).as_deref() == Some("source") && ok(c)))
+    }
+
     fn note_image(&mut self, src: &str) {
         self.image_count += 1;
         if !self.images.iter().any(|x| x == src) {
@@ -453,6 +460,39 @@ impl Conv<'_> {
             }
             let align = attr(n, "style").and_then(|s| reduce_style(&s));
             match t.as_str() {
+                // A paragraph, heading or inline element holding a clip (Steam's "animated graphics" sit in spans
+                // in headings): its parts as blocks, as a clip does not run in a line.
+                _ if !matches!(
+                    t.as_str(),
+                    "div"
+                        | "li"
+                        | "thead"
+                        | "tbody"
+                        | "tr"
+                        | "td"
+                        | "th"
+                        | "ul"
+                        | "ol"
+                        | "blockquote"
+                        | "table"
+                        | "pre"
+                        | "video"
+                ) && holds_video(n, &|v| self.keeps(v)) =>
+                {
+                    self.flush(out, para);
+                    let start = out.len();
+                    self.blocks_into(&children(n), depth, dom + 1, out, para);
+                    self.flush(out, para);
+                    // its text keeps the element's alignment and, in a heading, its level
+                    for b in out[start..].iter_mut().filter(|b| b["t"] == "p") {
+                        if let (Some(a), None) = (align, b.get("align")) {
+                            b["align"] = a.into();
+                        }
+                        if let Some(level) = is_heading(&t) {
+                            (b["t"], b["level"]) = ("h".into(), level.into());
+                        }
+                    }
+                }
                 "p" => {
                     self.flush(out, para);
                     let inl = finish_inlines(self.inlines(&children(n), Marks::default(), false, dom + 1));
@@ -530,7 +570,7 @@ impl Conv<'_> {
                         continue;
                     }
                     match attr(&img, "src").and_then(|s| self.image_src(&s)) {
-                        Some(src) if self.image_count <= MAX_DOC_IMAGES && self.budget() => {
+                        Some(src) if self.image_count < MAX_DOC_IMAGES && self.budget() => {
                             self.note_image(&src);
                             let mut b = json!({"t": "img", "src": src, "alt": cut(&alt(&img), MAX_ATTR_TEXT_BYTES)});
                             for (k, a) in [("w", "width"), ("h", "height")] {
@@ -629,7 +669,7 @@ impl Conv<'_> {
                 }
             }
         }
-        if sources.is_empty() || self.clips > MAX_DOC_CLIPS || !self.budget() {
+        if sources.is_empty() || self.clips >= MAX_DOC_CLIPS || !self.budget() {
             return None;
         }
         self.clips += 1;
@@ -643,7 +683,7 @@ impl Conv<'_> {
 
     fn inline_img(&mut self, img: &Handle, out: &mut Vec<Value>) {
         match attr(img, "src").and_then(|s| self.image_src(&s)) {
-            Some(src) if self.image_count <= MAX_DOC_IMAGES && self.budget() => {
+            Some(src) if self.image_count < MAX_DOC_IMAGES && self.budget() => {
                 self.note_image(&src);
                 out.push(json!({"t": "img", "src": src, "alt": cut(&alt(img), MAX_ATTR_TEXT_BYTES)}));
             }
@@ -741,6 +781,19 @@ impl Conv<'_> {
         }
         self.inlines_into(&children(n), m, in_link, dom + 1, out);
     }
+}
+
+/// Is there a `video` under `n` that `keeps` (looked for in at most `NODE_BUDGET` nodes, without recursion)?
+fn holds_video(n: &Handle, keeps: &dyn Fn(&Handle) -> bool) -> bool {
+    let mut stack = children(n);
+    for _ in 0..NODE_BUDGET {
+        let Some(c) = stack.pop() else { return false };
+        if tag(&c).as_deref() == Some("video") && keeps(&c) {
+            return true;
+        }
+        stack.extend(children(&c));
+    }
+    false
 }
 
 fn alt(img: &Handle) -> String {
@@ -1116,6 +1169,40 @@ mod tests {
         );
         assert_eq!(b.len(), 3, "a clip with no allowed source is dropped");
         assert_eq!(s.images, ["https://img.example.com/a.png", "https://cdn.akamai.steamstatic.com/p.jpg"]);
+    }
+
+    #[test]
+    fn a_clip_in_a_heading_or_paragraph_is_a_block_of_its_own() {
+        // As in 10 Million Pixels' About (through EnhancedGV): each heading an image, then its animated clip.
+        let s = run(
+            r#"<h2 style="text-align: center"><span><picture><img src="https://shared.akamai.steamstatic.com/a.png" width="1560" height="186"></picture></span><span><video autoplay muted loop poster="https://shared.akamai.steamstatic.com/a.poster.avif"><source src="https://shared.akamai.steamstatic.com/a.webm" type="video/webm; codecs=vp9"></video></span></h2>
+               <p>before <video src="https://video.akamai.steamstatic.com/b.webm"></video> after</p>"#,
+            Format::Html,
+        );
+        let t: Vec<&str> = s.doc["blocks"].as_array().unwrap().iter().map(|b| b["t"].as_str().unwrap()).collect();
+        // the heading's image in a line of its own (a heading still, centred), then its clip; the paragraph's text either
+        // side of its clip
+        assert_eq!(t, ["h", "clip", "p", "clip", "p"], "{}", s.doc);
+        assert_eq!(
+            (&s.doc["blocks"][0]["inl"][0]["t"], &s.doc["blocks"][0]["level"], &s.doc["blocks"][0]["align"]),
+            (&json!("img"), &json!(1), &json!("center"))
+        );
+        assert_eq!(s.doc["blocks"][1]["sources"][0]["url"], "https://shared.akamai.steamstatic.com/a.webm");
+        // a video from a host the plugin may not show splits nothing
+        let s = run(r#"<p>before <video src="https://evil.example.org/x.webm"></video> after</p>"#, Format::Html);
+        assert_eq!(s.doc["blocks"], json!([{"t": "p", "inl": [{"t": "text", "s": "before after"}]}]));
+    }
+
+    #[test]
+    fn at_most_ten_clips_and_fifty_images_are_kept() {
+        // one more of each made a doc the check refuses (review round 5): the plugin's tree drew the error card
+        let clips = (0..12).map(|i| {
+            format!(r#"<h2><span><video src="https://video.akamai.steamstatic.com/{i}.webm"></video></span></h2>"#)
+        });
+        let imgs = (0..52).map(|i| format!(r#"<img src="https://img.example.com/{i}.png" alt="">"#));
+        let s = run(&clips.chain(imgs).collect::<String>(), Format::Html);
+        let count = |t: &str| s.doc["blocks"].as_array().unwrap().iter().filter(|b| b["t"] == t).count();
+        assert_eq!((count("clip"), count("img")), (10, 50));
     }
 
     #[test]
