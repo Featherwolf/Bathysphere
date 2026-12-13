@@ -2697,8 +2697,8 @@ they leave out.
     reads them before the mount is shown, counting what an element can reach later too, since an animated effect
     arrives without an event (it still reads `none` at `animationstart`):
     - an element whose `animation-name` names `@keyframes` counts with the largest budgeted effect across all of
-      them, and one whose `transition-property` covers a budgeted property, or is `all`, with that property's largest
-      value in the plugin's stylesheets (the `styles` push's and its trees' `style` elements);
+      them, and one with a running transition with the values it runs between (the browser's record of it, read
+      while it runs: a change the budget sees, such as a class added, is measured at once);
     - rules with user-action and input-state pseudo-classes count as matching: `:hover`, `:active`, `:focus`,
       `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
       `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
@@ -2715,17 +2715,18 @@ they leave out.
       limit. Container-query units count as the window's larger side (`container-type` is dropped);
     - `inherit`, `unset`, `revert` or `revert-layer` in a state rule or keyframe, or reached through a `var()`, counts
       as the parent's value and every value the plugin's sheets give the property (of those, once a measure, the ones
-      reading custom properties and the largest of each kind), as a transition covering the property does.
+      reading custom properties and the largest of each kind).
 
-    So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
-    `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in
-    0..1), `animation-composition` (which adds an animation's values to the ones under it), and a value the budget
-    cannot read from a rule (`sibling-index()`, `sibling-count()`, `if()`, `progress()`, `random()` and the like) in
-    what it counts, a custom property, a font size or a line height, a font size or line height that a math function
-    makes depend on the font's size (it could shrink as the parent's grows), and a custom property set to a CSS-wide
-    keyword; and a rule for a pseudo-element the budget does
-    not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it would count or could bring: the
-    budgeted properties but `background-color`, `animation*`, and a `background` or `mask` with more than a colour.
+    So that these are the most an effect reaches, the checks clamp an easing's outputs into 0..1 (a `cubic-bezier()`'s
+    second and fourth arguments, each `linear()` stop's first: a spring's overshoot is cut) and drop one that is not
+    a plain number there, and drop `animation-composition` (which adds an animation's values to the ones under it), a
+    value the budget cannot read from a rule (`sibling-index()`, `sibling-count()`, `if()`, `progress()`, `random()`
+    and the like) in what it counts, a custom property, a font size or a line height, a font size or line height that a
+    math function makes shrink as the parent's grows (a term of the font's size subtracted, or with a negative
+    number), and a custom property set to `inherit`, `unset`, `revert` or `revert-layer`; and a rule for a
+    pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it
+    would count or could bring: the budgeted properties but `background-color` (a `background` of colours and
+    `var()`s is kept as its `background-color`), `animation*`, and a `background` or `mask` with more than a colour.
 
     It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
     children and its stylesheets' text, listeners on the media queries the plugin's stylesheets use, a

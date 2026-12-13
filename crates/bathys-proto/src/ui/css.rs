@@ -784,17 +784,12 @@ impl Values<'_> {
             || BUDGETED_PROPERTIES.contains(&p)
             || matches!(p, "background-color" | "background" | "mask" | "font-size" | "line-height" | "font");
         // a font size or line height that a math function makes shrink as the parent's grows: the budget scales them up
-        let font = |x: &Cv| match x {
-            Cv::T(T::Pct(_)) => true,
-            Cv::T(T::Dim(_, u)) => ["em", "ex", "ch", "lh", "cap", "ic"].iter().any(|f| u.eq_ignore_ascii_case(f)),
-            _ => false,
-        };
-        let shrinks = matches!(p, "font-size" | "line-height" | "font")
-            && any(cvs, &|c| matches!(c, Cv::Func(n, a) if !n.eq_ignore_ascii_case("var") && any(a, &font)));
-        let unread = shrinks
+        let shrinking = matches!(p, "font-size" | "line-height" | "font")
+            && any(cvs, &|c| matches!(c, Cv::Func(n, a) if !n.eq_ignore_ascii_case("var") && shrinks(a)));
+        let unread = shrinking
             || counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())))
-            // a custom property set to a CSS-wide keyword makes a `var()` take its fallback or another rule's value
-            || (prop.starts_with("--") && matches!(trim(cvs), [Cv::T(T::Ident(k))] if ["initial", "inherit", "unset", "revert", "revert-layer"].iter().any(|w| k.eq_ignore_ascii_case(w))));
+            // a custom property taking its value from the parent or another layer, which the budget does not follow
+            || (prop.starts_with("--") && matches!(trim(cvs), [Cv::T(T::Ident(k))] if ["inherit", "unset", "revert", "revert-layer"].iter().any(|w| k.eq_ignore_ascii_case(w))));
         if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet || unread {
             return None;
         }
@@ -837,7 +832,7 @@ impl Values<'_> {
                         _ => return None,
                     },
                     _ if mode == Mode::Image => return None,
-                    "cubic-bezier" | "linear" if !eases(&n, args) => return None,
+                    "cubic-bezier" | "linear" if mode != Mode::Name => Cv::Func(n.clone(), self.cvs(&eased(&n, args)?, Mode::Plain)?),
                     t if mode == Mode::Anim && TIMING_FUNCTIONS.contains(&t) => Cv::Func(n, self.cvs(args, Mode::Plain)?),
                     t if anim || DROPPED_FUNCTIONS.contains(&t) => return None,
                     // Untyped only: a name, then nothing or a comma and the fallback.
@@ -873,16 +868,52 @@ impl Values<'_> {
     }
 }
 
-/// Do an easing function's outputs stay within 0..1 (§6.8 rule 15)? `cubic-bezier()`'s second and
-/// fourth arguments and each `linear()` stop's first, as plain numbers: an output past them carries
-/// an animated value past what the paint budget measured.
-fn eases(name: &str, args: &[Cv]) -> bool {
-    let unit = |c: &Cv| matches!(c, Cv::T(T::Num(n)) if n.parse::<f64>().is_ok_and(|x| (0.0..=1.0).contains(&x)));
-    let stops: Vec<&[Cv]> = args.split(|c| *c == Cv::T(T::Comma)).map(trim).collect();
-    match name {
-        "cubic-bezier" => matches!(stops.as_slice(), [_, [y1], _, [y2]] if unit(y1) && unit(y2)),
-        _ => stops.iter().all(|s| s.first().is_some_and(unit)),
+/// An easing function's arguments with its outputs clamped into 0..1 (§6.8 rule 15): an output past
+/// them carries an animated value past what the paint budget measured (a spring's overshoot is cut).
+/// `cubic-bezier()`'s second and fourth arguments and each `linear()` stop's first; `None` when one
+/// is not a plain number.
+fn eased(name: &str, args: &[Cv]) -> Option<Vec<Cv>> {
+    let mut out = args.to_vec();
+    let starts: Vec<usize> =
+        [0].into_iter().chain(args.iter().enumerate().filter(|(_, c)| **c == Cv::T(T::Comma)).map(|(i, _)| i + 1)).collect();
+    if name == "cubic-bezier" && starts.len() != 4 {
+        return None;
     }
+    for (k, &s) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(args.len(), |e| e - 1);
+        let toks: Vec<usize> = (s..end).filter(|&i| args[i] != Cv::T(T::Ws)).collect();
+        if name == "cubic-bezier" && (k % 2 == 0 || toks.len() != 1) {
+            if k % 2 == 0 {
+                continue;
+            }
+            return None;
+        }
+        let &i = toks.first()?;
+        let Cv::T(T::Num(n)) = &args[i] else { return None };
+        let x: f64 = n.parse().ok()?;
+        if !(0.0..=1.0).contains(&x) {
+            out[i] = Cv::T(T::Num(if x < 0.0 { "0" } else { "1" }.into()));
+        }
+    }
+    Some(out)
+}
+
+/// The units of the font's size (`rem`, the root's, does not grow with a parent's).
+const FONT_UNITS: &[&str] = &["em", "ex", "ch", "lh", "cap", "ic"];
+
+fn fontish(x: &Cv) -> bool {
+    matches!(x, Cv::T(T::Pct(_))) || matches!(x, Cv::T(T::Dim(_, u)) if FONT_UNITS.iter().any(|f| u.eq_ignore_ascii_case(f)))
+}
+
+/// Does a math function's arguments count a term of the font's size against the value (subtracted, or
+/// with a negative number), so that a font size or line height can shrink as the parent's grows?
+fn shrinks(args: &[Cv]) -> bool {
+    let toks: Vec<&Cv> = args.iter().filter(|c| **c != Cv::T(T::Ws)).collect();
+    let holds = |x: &Cv| fontish(x) || matches!(x, Cv::Block(_, b) | Cv::Func(_, b) if any(b, &fontish));
+    let negative = |x: &Cv| matches!(x, Cv::T(T::Num(n) | T::Dim(n, _) | T::Pct(n)) if n.starts_with('-'));
+    toks.windows(2).any(|w| *w[0] == Cv::T(T::Delim('-')) && holds(w[1]))
+        || (any(args, &fontish) && any(args, &negative))
+        || args.iter().any(|c| matches!(c, Cv::Block(_, b) | Cv::Func(_, b) if shrinks(b)))
 }
 
 /// Would the paint budget count this declaration, or could it bring one (an animation)? On a
@@ -1578,9 +1609,18 @@ impl Css<'_> {
                 }
             }
         }
-        let name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
+        let mut name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
         if unmeasured && budgeted(&name, value) {
-            return None;
+            // a `background` of colours and `var()`s is its colour there (a `var()` holding an image is then no value)
+            let colour = |c: &Cv| match c {
+                Cv::T(T::Url(_)) => false,
+                Cv::Func(n, _) => n.eq_ignore_ascii_case("var") || COLOUR_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str()),
+                _ => true,
+            };
+            if name != "background" || !value.iter().all(colour) {
+                return None;
+            }
+            name = "background-color".into();
         }
         let mut out = vec![Cv::T(T::Ident(name.clone())), Cv::T(T::Colon)];
         out.extend(self.v.value(&name, value)?);

@@ -2,9 +2,9 @@
 // @layer L3
 // The paint budget (SPEC §6.8 rule 15): effects that cost the browser much per element, bounded per
 // mount from the browser's own computed styles. The mount's elements are read before the mount is
-// shown, counting what each can reach later too (the `@keyframes` its `animation-name` names, the
-// largest values in the plugin's stylesheets of what its transitions cover, and the rules with
-// user-action and input-state pseudo-classes as if they matched), and read again on every change
+// shown, counting what each can reach later too (the `@keyframes` its `animation-name` names, what
+// its running transitions go between, and the rules with user-action and input-state
+// pseudo-classes as if they matched), and read again on every change
 // the budget can see, at most once a frame. A declaration over a limit is turned off for that
 // mount, its neutral value set inline with `!important` (it stays), and reported as a drop. A
 // `::before` or `::after` that one of the plugin's rules gives an element is measured as an element;
@@ -20,7 +20,6 @@ export interface Drop {
 /** The budgeted properties, and the value that turns each off. */
 const PROPS = ["backdrop-filter", "mix-blend-mode", "filter", "transform", "translate", "rotate", "scale", "perspective", "mask-image", "box-shadow", "text-shadow", "stroke-dasharray", "background-image", "background-color"];
 const OFF = (p: string): string => (p === "mix-blend-mode" ? "normal" : p === "background-color" ? "transparent" : "none");
-const NONE = new Set<string>();
 /** Pseudo-elements a plugin rule can give an element (hostd allows these); `::before` and `::after` exist only with a `content`. */
 const PSEUDOS = ["::before", "::after", "::first-line", "::first-letter", "::placeholder"];
 const CONTENT = new Set(["::before", "::after"]);
@@ -48,7 +47,7 @@ export function clearOffRules(): void {
 
 /** Events that may bring a style the plugin's sheets do not show ahead: a measure at most 10 times a second (hover is counted ahead). */
 const EVENTS = ["animationstart", "transitionrun", "pointerdown", "focusin", "focusout", "change", "input"];
-const NEUTRAL = /^(?:|none|normal|initial|inherit|unset|revert|revert-layer|transparent|rgba\(0, 0, 0, 0\))$/i;
+const NEUTRAL = /^\s*(?:|none|normal|initial|inherit|unset|revert|revert-layer|transparent|rgba\(0, 0, 0, 0\))\s*$/i;
 const STATE = /:(?:hover|active|focus(?:-visible|-within)?|checked|indeterminate|placeholder-shown|(?:user-)?(?:in)?valid|in-range|out-of-range|required|optional|enabled|disabled|read-only|read-write|open|closed)(?![\w-])/g;
 const COLOR = /(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark)\((?:[^()]|\([^()]*\))*\)|#[\da-f]+/gi;
 const NUM = /(-?(?:\d*\.)?\d+(?:e[+-]?\d+)?)([a-z%]*)/gi;
@@ -423,16 +422,17 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     sizes.set(mount, { now: mfs, fs: mfs, lh: parseFloat(win.getComputedStyle(mount).lineHeight) || 1.2 * mfs });
     // text-shadow is inherited: an element counts it only where it is not its parent's
     const shadows = new Map<Element, string>([[mount, win.getComputedStyle(mount).textShadow]]);
-    // the budgeted properties a transition list covers (those with a duration), by its durations and properties
-    const covered = new Map<string, Set<string>>();
-    const cover = (td: string, tp: string): Set<string> => {
-      let s = covered.get(`${td}/${tp}`);
-      if (s) return s;
-      const ds = split(td);
-      const ts = split(tp).flatMap((t, i) => (parseFloat(ds[i % ds.length]!) > 0 ? [t.replace(/^-webkit-/, "")] : []));
-      covered.set(`${td}/${tp}`, (s = new Set(PROPS.filter((p) => ts.some((t) => t === "all" || t === p || p.startsWith(`${t}-`))))));
-      return s;
-    };
+    // what each running transition in the mount goes between (the browser's record of it), by element and
+    // pseudo-element and property: it reaches nothing past those (hostd keeps its easing within 0..1)
+    const going = new Map<Element, Map<string, string[]>>();
+    for (const a of mount.getAnimations({ subtree: true })) {
+      const e = a.effect as KeyframeEffect | null;
+      if (!("transitionProperty" in a) || !e?.target) continue;
+      const p = (a as CSSTransition).transitionProperty;
+      const camel = p.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+      const vs = e.getKeyframes().flatMap((k) => (typeof k[camel] === "string" ? [k[camel] as string] : []));
+      add(going.get(e.target) ?? going.set(e.target, new Map()).get(e.target)!, `${e.pseudoElement ?? ""}|${p}`, ...vs);
+    }
     const found = new Map<string, { el: Element; pe: string; ps: [string, number][]; cur: number }[]>(KINDS.map(([k]) => [k, []]));
     // every value the sheets give a property (what a transition or a keyword can reach), once a measure: those reading
     // custom properties, and of the rest the largest of each kind (at the root's font size and a large one)
@@ -465,8 +465,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       for (const n of [cs.animationName, ...(more.get("animation-name") ?? [])].flatMap((x) => (x === "none" ? [] : split(x)))) {
         for (const d of frames.get(n) ?? []) for (const [p, v] of d) add(more, p, v);
       }
-      const td = cs.transitionDuration;
-      const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
+      const runs = going.get(el);
       const ts = cs.textShadow;
       if (!pe) shadows.set(el, ts);
       // the custom properties its keyframes and state rules reach (an ancestor's pass down; shared where it adds none)
@@ -534,7 +533,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       for (const p of PROPS) {
         const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
         const rules = [...(more.get(p) ?? []), ...(varsOf.get(pe)!.get(el) ?? []).flatMap((d) => d.flatMap(([q, x]) => (q === p ? [x] : [])))];
-        const vs = (inline || more.size || rules.length || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...(tp.has(p) ? reachable(p) : [])] : [v])
+        const vs = (inline || more.size || rules.length || runs ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...(runs?.get(`${pe}|${p}`) ?? [])] : [v])
           .flatMap((x) => as(p, x, false))
           .filter((x) => !NEUTRAL.test(x));
         if (!NEUTRAL.test(v)) now.set(p, v);

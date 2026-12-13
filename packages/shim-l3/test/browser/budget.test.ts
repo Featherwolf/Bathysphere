@@ -133,15 +133,29 @@ test("what an element can reach later counts before it shows: state rules, @keyf
         :scope .z { transition: all 0s, opacity 1s; }
       `),
   );
-  // nothing showed any of it yet
+  // nothing showed any of it yet; a transition counts nothing until it runs (`.far` is on no element)
   assert.equal(await page.evaluate(`getComputedStyle(document.getElementById("h0")).backdropFilter + getComputedStyle(document.getElementById("k")).filter`), "nonenone");
-  assert.deepEqual(first, ["h3:backdrop-filter", "h4:backdrop-filter", "i:filter", "k:filter", "t:box-shadow", "v:box-shadow"]);
+  assert.deepEqual(first, ["h3:backdrop-filter", "h4:backdrop-filter", "i:filter", "k:filter", "v:box-shadow"]);
   assert.deepEqual(await drops(), [
     [
-      { kind: "blurRadius", n: 4 },
+      { kind: "blurRadius", n: 3 },
       { kind: "blend", n: 2 },
     ],
   ]);
+  // `.far` given to `.t`: its transition runs toward the 200px shadow, which counts at once (the shadow still near none)
+  await change(`document.getElementById("t").classList.add("far")`);
+  assert.ok((await offs()).includes("t:box-shadow"), (await offs()).join(" "));
+});
+
+test("a transition counts only what it runs between, not a value of another rule the element never has", async () => {
+  // cards with `transition: all` and a modal backdrop's blur no card has; Tailwind's unset var()s read as whitespace
+  await mount(
+    n(8, () => `<div class="card" style="height: 2px"></div>`) + `<div class="tw" style="height: 2px"></div>`,
+    scoped(`:scope .card { transition: all 0.2s; } :scope .modal-backdrop { backdrop-filter: blur(6px); }
+      :scope .tw { --tw-backdrop-blur: ; backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness,); }`),
+  );
+  assert.deepEqual(await offs(), []);
+  assert.deepEqual(await drops(), []);
 });
 
 test("a class added later is measured again within a frame; what was turned off stays and is not counted again, unless the plugin sets it again", async () => {
