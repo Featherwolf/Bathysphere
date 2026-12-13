@@ -46,6 +46,9 @@ export const STEAM_COMPONENTS = [
   "DialogSubHeader", "DialogFooter", "DialogControlsSection", "DialogControlsSectionHeader", "ModalRoot", "ConfirmModal",
 ] as const;
 
+/** Modal components: drawn by Steam's modal manager first in a modal's tree, elsewhere as a `div`. */
+export const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition"]);
+
 /** The lookup of a component, where it is not `component.<name>`. */
 const LOOKUP: Record<string, string> = {
   Focusable: "renderer.focusable",
@@ -55,7 +58,7 @@ const LOOKUP: Record<string, string> = {
   TextField: "renderer.textField",
   ProgressBarItem: "component.progressBarWithInfo",
 };
-const lookupOf = (name: string): string => LOOKUP[name] ?? `component.${name[0]!.toLowerCase()}${name.slice(1)}`;
+export const lookupOf = (name: string): string => LOOKUP[name] ?? `component.${name[0]!.toLowerCase()}${name.slice(1)}`;
 
 const TOKEN = /^bs-([A-Za-z]+)-([A-Za-z0-9_]+)$/;
 const SCOPE_TEST = "bathysphere.selftest";

@@ -48,8 +48,9 @@ t["test.calls"] = async ({ calls }) => { const out = []; for (const c of calls) 
 t["test.arm"] = ({ calls }) => { armed = calls; return {}; };
 t["activate"] = () => ({});
 t["deactivate"] = () => ({});
-t["render"] = ({ surface, id, inst, ctx }) => {
-  surfaces.push({ surface, id, inst, ctx });
+t["render"] = ({ surface, id, inst, ctx, format }) => {
+  surfaces.push({ surface, id, inst, ctx, ...(format && { format }) });
+  if (format) return { type: "elements", children: [{ key: "a", tag: "Foo", children: [{ key: "b", text: surface }] }] };
   return { type: "panel", title: surface + ":" + id + ":" + inst, children: [
     { type: "text", text: "ctx " + JSON.stringify(ctx) },
     { type: "button", label: "Go", onClick: "h:1" },

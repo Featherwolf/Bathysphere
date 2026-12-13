@@ -27,6 +27,9 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
 The stand-ins are written from the names, signatures and behaviour Decky plugins rely on, never from Decky's
 code (RULES.md rule 9).
 
+Porting a plugin: [docs/porting-decky.md](../../docs/porting-decky.md) says what works, what falls back and what to
+change, and `bathys-port-check` (`tools/port-check`) reports it for a fork.
+
 `npm test -w @bathysphere/decky` typechecks and runs the tests against a stub of the runtime's bridge;
 `packages/plugin-cli` tests `build --decky` end to end.
 

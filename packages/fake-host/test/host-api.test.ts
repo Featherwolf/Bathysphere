@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { FakeHost, FakeHostError, find, textContent, type Mode } from "@bathysphere/fake-host";
 import type { Manifest } from "@bathysphere/sdk";
-import { MODES, NATIVE_SKIP, pkg } from "./helpers.js";
+import { call, MODES, NATIVE_SKIP, pkg, startProbe } from "./helpers.js";
 
 const manifest: Manifest = {
   manifestVersion: 1,
@@ -151,6 +151,25 @@ describe("test API: native and vm modes produce the same trees, calls and invoke
 });
 
 describe("test API details (vm mode)", () => {
+  test("routes and element trees: format and params reach render, the tree and ui.styles are kept as given", async () => {
+    const host = await startProbe("vm", { api: "^1.2", contributes: { quickAccessTabs: [{ id: "qam", title: "Probe" }], routes: [{ id: "page", title: "Page", path: "/probe/:x" }] } });
+    try {
+      const page = await host.render("route", "page", { params: { x: "1" } }, "elements");
+      assert.deepEqual(page.tree, { type: "elements", children: [{ key: "a", tag: "Foo", children: [{ key: "b", text: "route" }] }] });
+      assert.equal(page.errorCard, undefined);
+      // ui.refresh renders it again in its format
+      assert.deepEqual(await call(host, "ui.refresh", { surface: "route", id: "page", inst: 1 }), { ok: true, v: {} });
+      const route = { surface: "route", id: "page", inst: 1, ctx: { params: { x: "1" } }, format: "elements" };
+      assert.deepEqual(await host.invoke("test.surfaces", {}), [route, route]);
+      assert.deepEqual(await call(host, "ui.styles", { sheets: [".a { color: red }"] }), { ok: true, v: {} });
+      assert.deepEqual(host.state.styles, [".a { color: red }"]);
+      // a quick access tab opened without the format still gets a §6 tree
+      assert.equal((await host.render("quickAccessTab", "qam")).tree?.type, "panel");
+    } finally {
+      await host.stop();
+    }
+  });
+
   test("dialogs left unscripted are cancelled, or wait for the test", async () => {
     const host = await FakeHost.start({ entry: join(pkg, "test", "fixtures", "notes-plugin.tsx"), manifest, mode: "vm", unscriptedDialogs: "wait" });
     try {

@@ -127,6 +127,8 @@ export class BrokerState {
   /** Steam launches the plugin asked for. */
   readonly launched: number[] = [];
   look: string | null = null;
+  /** The plugin's stylesheets from its last `ui.styles` (§6.9). */
+  styles: string[] = [];
   clipboard: string | null = null;
   /** Host clock time of the last host Copy button press (`clipboard.write` lock-out). */
   lastHostCopy = -Infinity;

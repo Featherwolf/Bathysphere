@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.featherwolf.portcheck",
+  "name": "Port Check Fork",
+  "version": "1.0.0",
+  "description": "bathys-port-check's test fork: one of each thing the check reports.",
+  "authors": ["Featherwolf"],
+  "license": "GPL-2.0-or-later",
+  "api": "^1.2",
+  "upstream": { "repo": "https://github.com/featherwolf/port-check", "commit": "0123456789abcdef0123456789abcdef01234567" },
+  "contributes": {
+    "quickAccessTabs": [{ "id": "main", "title": "Port Check Fork" }],
+    "routes": [{ "id": "page", "title": "Page", "path": "/port-check/:appid" }]
+  },
+  "permissions": []
+}

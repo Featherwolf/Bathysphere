@@ -134,7 +134,9 @@ interface PendingInvoke {
 
 interface Instance {
   key: string;
-  surface: "panel" | "gamePageSection" | "quickAccessTab";
+  surface: Surface;
+  /** `elements` when opened for element trees (§6.8). */
+  format?: "elements";
   id: string;
   inst: number;
   ctx: Record<string, unknown>;
@@ -156,10 +158,12 @@ interface ModalState {
   errorCard: ErrorCard | undefined;
 }
 
-const SURFACE_CONTRIB: Record<string, keyof NonNullable<Manifest["contributes"]>> = {
+type Surface = "panel" | "gamePageSection" | "quickAccessTab" | "route";
+const SURFACE_CONTRIB: Record<Surface, keyof NonNullable<Manifest["contributes"]>> = {
   panel: "panels",
   gamePageSection: "gamePageSections",
   quickAccessTab: "quickAccessTabs",
+  route: "routes",
 };
 const EVENT_PERMISSION = new Map<string, string | null>(PROTO_TABLES.events.map(([n, p]) => [n, p]));
 
@@ -779,33 +783,36 @@ export class FakeHost {
 
   /**
    * Opens a surface instance (if it is not open yet) and renders it: `render {surface, id, inst,
-   * ctx}`. `ctx` defaults to the focused game (`{appid?}`) for panels and Quick Access tabs; for
-   * a game-page section pass `{appid}` (the rest is filled from the library) or the full ctx.
-   * Rejects with an `InvokeError` when the plugin fails the render and with a `TreeError` when
-   * the tree breaks §6 (the instance stays open, with `errorCard` set).
+   * ctx, format?}`. `ctx` defaults to the focused game (`{appid?}`) for panels and Quick Access tabs
+   * and `{params: {}}` for routes; for a game-page section pass `{appid}` (the rest is filled from
+   * the library) or the full ctx. `format: "elements"` opens it for element trees (§6.8), which are
+   * kept as the plugin gives them (`bathys-port-check` runs hostd's checks on them). Rejects with an
+   * `InvokeError` when the plugin fails the render and with a `TreeError` when the tree breaks §6
+   * (the instance stays open, with `errorCard` set).
    */
-  async render(surface: "panel" | "gamePageSection" | "quickAccessTab", id: string, ctx?: Record<string, unknown>): Promise<SurfaceHandle> {
+  async render(surface: Surface, id: string, ctx?: Record<string, unknown>, format?: "elements"): Promise<SurfaceHandle> {
     this.assertRunning();
     const kind = SURFACE_CONTRIB[surface];
     if (!kind) throw new FakeHostError(`unknown surface ${JSON.stringify(surface)}`);
     const list = (this.manifest.contributes?.[kind] ?? []) as Array<{ id: string }>;
     if (!list.some((c) => c.id === id)) throw new FakeHostError(`the manifest contributes no ${surface} ${JSON.stringify(id)}`);
     let c: Record<string, unknown>;
-    let fixed = ctx !== undefined;
+    let fixed = ctx !== undefined || surface === "route";
     if (surface === "gamePageSection") {
       const appid = (ctx?.appid as number | undefined) ?? this.state.gamePage ?? this.state.current;
       if (typeof appid !== "number") throw new FakeHostError("a game-page section needs ctx.appid (or fixtures.steam.gamePage)");
       c = ctx && "name" in ctx ? { ...ctx } : this.appCtx(appid);
       fixed = true;
-    } else c = ctx ? { ...ctx } : this.focusCtx();
+    } else c = ctx ? { ...ctx } : surface === "route" ? { params: {} } : this.focusCtx();
     const key = surface === "gamePageSection" ? `${surface}\u0000${id}\u0000${String(c.appid)}` : `${surface}\u0000${id}`;
     let i = this.instances.get(key);
     if (!i || !i.open) {
-      i = { key, surface, id, inst: ++this.instSeq, ctx: c, fixedCtx: fixed, open: true, tree: undefined, previous: undefined, errorCard: undefined, touched: 0 };
+      i = { key, surface, id, inst: ++this.instSeq, ctx: c, fixedCtx: fixed, open: true, tree: undefined, previous: undefined, errorCard: undefined, touched: 0, ...(format && { format }) };
       this.instances.set(key, i);
     } else {
       i.ctx = c;
       i.fixedCtx = fixed;
+      i.format = format;
     }
     await this._render(key);
     this.throwStrict();
@@ -818,7 +825,7 @@ export class FakeHost {
     if (!i || !i.open) throw new FakeHostError("that surface is not open");
     // Delivered as the reply is read: a tree the plugin pushed after it, read from the same chunk, is newer.
     let err: TreeError | undefined;
-    const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx }, (r) => {
+    const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx, ...(i.format && { format: i.format }) }, (r) => {
       if (r.ok) err = this.deliver(i, r.v);
     });
     if (!o.ok) {
@@ -833,6 +840,8 @@ export class FakeHost {
     rec.previous = rec.tree;
     rec.tree = tree;
     if ("touched" in rec) rec.touched = ++this.touchSeq;
+    // an element tree of an element-tree instance or its modal is kept as it is (§6.8)
+    if ((tree as { type?: unknown } | null)?.type === "elements" && ("surface" in rec ? rec : this.instances.get(rec.parentKey))?.format) return (rec.errorCard = undefined);
     try {
       validateWireTree(tree, this.treeContext);
       rec.errorCard = undefined;
@@ -1311,7 +1320,7 @@ export class FakeHost {
         const i = [...this.instances.values()].find((x) => x.open && x.surface === surface && x.id === id && x.inst === inst);
         if (!i) throw new BrokerError("EINVAL", "the surface instance is not open");
         // As in _render: the reply's tree is delivered as its line is read, before a tree pushed after it.
-        const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx }, (r) => r.ok && this.deliver(i, r.v));
+        const o = await this.invokeOutcome("render", { surface: i.surface, id: i.id, inst: i.inst, ctx: i.ctx, ...(i.format && { format: i.format }) }, (r) => r.ok && this.deliver(i, r.v));
         if (!o.ok) i.errorCard = { code: o.e.code, pointer: "", message: o.e.message };
       },
       openModal: (surface, id, inst, tree) => {

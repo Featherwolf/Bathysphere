@@ -102,6 +102,7 @@ packages/                    npm workspaces (Node 22, TypeScript 5, esbuild; ESM
 apps/web/                    phone / desktop-browser UI served by hostd (GPL)
 tools/compat-ci/             L2 contract builder, plugin-callable check, L3 anchor-pack check, Steam-build replay, shim lint (Python 3.11+)
 tools/review/                catalog review pipeline: deterministic checks + LLM review (Node)
+tools/port-check/            (Phase D) bin `bathys-port-check`: a Decky fork's porting report for its developer (§5.6; docs/porting-decky.md) (Node)
 tools/hw-conformance/        Hw1 provider conformance suite: fake sysfs with kernel semantics, private system bus, fake logind, power-profiles-daemon and steamos-manager relay (Rust)
 tools/device-probe/          bathys-probe.sh, probe kit v0 (§10.1)
 store-template/              files for the separate catalog repository (CI workflows, layout, key ceremony)
@@ -1973,7 +1974,7 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     in D1 with EnhancedGV's fork, whose store panel moved there; a stand-in that runs such patches on a host-made
     skeleton of the page, for forks that keep theirs, waits for the corpus measurement);
   - `routerHook.addRoute(path, …)` → the route of the `contributes.routes` entry with that `path`; a library
-    context-menu patch → a `contributes.libraryContextMenu` entry, which the porting report asks for;
+    context-menu patch → a `contributes.libraryContextMenu` entry (the porting report lists its `afterPatch`);
   - `SteamClient` and the §7 stores → `steam.call` and `steam.store.get`, only for entries of the
     plugin-callable list (§7.2); any other name rejects with `EPERM`. `SteamClient.<Ns>.<Register…>(callback, …)`
     sends the arguments but the callback (a function argument) and returns `{unregister()}` at once, as Steam does;
@@ -1997,7 +1998,25 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
   - small helpers (`sleep`, `joinClassNames`) work as their names say, and `GamepadButton` numbers Steam's buttons as
     @decky/ui's typings do (a gamepad event's `detail.button`, §6.8 rule 6); not provided yet (throw `ENOTSUP`,
     listed by the porting report): `openFilePicker`, `Intl`, `Audio`, `XMLHttpRequest`, `createPortal`, and
-    every other non-component export (other components: above).
+    every other non-component export (other components: above); `packages/decky/src/unsupported.ts` lists the
+    stand-ins' exports that throw.
+- **Porting report**: `bathys-port-check <fork-dir>` (`tools/port-check`; `docs/porting-decky.md` is the developers'
+  guide) builds the fork with `build --decky` and reports in four parts. Unsupported: the frontend's `src/`, read with
+  TypeScript's parser, for imports of those exports, the globals above, a ref's `click()`, `getContext()`,
+  `execCommand()` and `innerHTML` assignment, other route patches, `addGlobalComponent`, `executeInTab` and
+  `injectCssIntoTab`, and `SteamClient` methods off the plugin-callable list or writes `steamWrites` leaves out, each with
+  its file and line; and whatever throws `ENOTSUP` while it draws. It runs `dist/` in `@bathysphere/fake-host` (vm
+  mode; no backend, which the report says when the plugin calls one), each Quick Access tab, route and game-page
+  section rendered once with `format: "elements"` (appid 570 for game-page sections and every route `:param`); an
+  `activate` that fails is reported and draws nothing. Falls back in Steam: components shim-l3 draws as a `div` (not in
+  `element-components.json`, a modal or menu component outside one, or a Steam component a shipped anchor pack's
+  `elements` point does not look up, named by the pack's bundler) and class maps those packs leave as written. Dropped
+  by hostd's checks: what bathys-proto's `check_elements` and `check_css` drop from each tree and `ui.styles` sheet
+  (through plugin-cli's wasm), a tree they refuse, a `ui.styles` set refused whole and §6.9 rule 4's totals; not the
+  document count (§6.8 rule 3), the delivered size with `doc`s or rich text, which hostd's sanitiser reads. Turned
+  off by the paint budget: shim-l3's budget (§6.8 rule 15) on each checked tree drawn as plain elements in Chromium
+  with the checked CSS, Steam's components as plain boxes, so an estimate (not measured without Playwright's
+  Chromium). It exits 0 when it finds nothing, 1 when it finds something and 2 for usage or a failed build.
 
 ## 6. UI trees
 
@@ -4485,6 +4504,10 @@ wire writes every message well-formed).
 Then (round 4): hostd keeps a slider's range and step as given (Steam walks no steps) and takes only Steam's three
 `validValues` words; a commit of any of a plugin's trees in a document ends a user move there for all of them; a
 renderer's stylesheet goes into a document once, however it got there.
+For fork developers (§5.6): `docs/porting-decky.md` and `bathys-port-check`, the porting report, which runs hostd's
+element-tree and CSS checks through plugin-cli's wasm (ops `elements` and `css`) and shim-l3's paint budget in Chromium;
+`@bathysphere/fake-host` renders routes and element trees (`render(surface, id, ctx, format)`, the trees kept as the
+plugin gives them) and keeps the last `ui.styles`.
 Not served yet: §5.5's import offer; the check of `<name>` at
 pack and install (until then a backend whose `<name>` is not one path segment does not start, §5.1);
 `bathys-plugin build` packing a backend's other files (data and other Python packages, §3.1: it warns of each folder
