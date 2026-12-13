@@ -701,6 +701,13 @@ async fn l3_pack_shim_l3_health_and_mounts_body() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(points().await, ["quickAccessTab"]);
+    // plugins.list: the surfaces on failed points are paused, the Quick Access tab still works (the VM device test).
+    let entry = bathys_hostd::api::ops::plugins_list(&ctx).into_iter().find(|e| e.id == plugin).unwrap();
+    let status: Vec<_> = entry.surfaces.iter().map(|s| (s.id.as_str(), s.status.label())).collect();
+    assert_eq!(
+        status,
+        [("notes", "Paused on this Steam build"), ("tab", "Works"), ("page", "Paused on this Steam build")]
+    );
     // A surface on a paused or unmounted point is refused.
     let id = step("request", page.eval("window.__double.request('surface.open', {plugin: 'io.example.steam.l3', surface: 'gamePageSection', id: 'notes', ctx: {appid: 620}})")).await;
     let resp =

@@ -892,6 +892,9 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       });
     }
 
+    /** An image or clip of a block that had an alignment (a clip in a centred heading): in a line aligned so, as in HTML. */
+    const aligned = (align: string | undefined, key: string, el: El): El => (align ? h("div", { key, style: { "text-align": align } }, el) : el);
+
     function block(b: Block, key: string): El {
       const blocks = (bs: Block[]): El[] => bs.map((x, i) => block(x, `${i}`));
       switch (b.t) {
@@ -912,11 +915,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         case "table":
           return h("table", { key }, h("tbody", null, ...b.rows.map((r, i) => h("tr", { key: i }, ...r.cells.map((c, j) => h(c.th ? "th" : "td", { key: j }, ...inlines(c.inl)))))));
         case "img":
-          return h("img", { key, src: media(b.src), alt: b.alt, width: b.w, height: b.h });
+          return aligned(b.align, key, h("img", { key, src: media(b.src), alt: b.alt, width: b.w, height: b.h }));
         case "clip": {
           const src = b.sources.find((s) => isSteamMedia(s.url))?.url;
           const poster = b.poster ? media(b.poster) : undefined;
-          return src ? h("video", { key, src, poster, muted: true, autoPlay: true, loop: true, playsInline: true }) : poster ? h("img", { key, src: poster, alt: "" }) : null;
+          const el = src ? h("video", { key, src, poster, muted: true, autoPlay: true, loop: true, playsInline: true }) : poster ? h("img", { key, src: poster, alt: "" }) : null;
+          return el && aligned(b.align, key, el);
         }
       }
       return null;

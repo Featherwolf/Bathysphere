@@ -9,9 +9,22 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Health } from "../src/health";
 import type { Pack } from "../src/pack";
-import { QAM_REWRAPS, QamPoint, scanTick, type QamDeps } from "../src/points/qam";
+import { bodyBase, markBody, QAM_REWRAPS, QamPoint, scanTick, type QamDeps } from "../src/points/qam";
 import { Resolution } from "../src/resolver";
 import { Log, type Clock } from "../src/util";
+
+test("a menu body stand-in's marker: ours of this hook shape unwrap to the body; a patcher's copy and another shape's do not (the review)", () => {
+  const body = (): null => null;
+  const stand = (): null => null;
+  markBody(stand, body);
+  assert.equal(bodyBase(stand), body);
+  // Decky's patcher copies a function's own enumerable properties onto its own (Object.assign): not the marker
+  const copy = Object.assign((): null => null, stand);
+  assert.equal(bodyBase(copy), copy);
+  // a stand-in of the earlier, unversioned marker (another shape, maybe) is left as it is
+  const older = Object.assign((): null => null, { [Symbol.for("bathysphere.l3.qamBody")]: body });
+  assert.equal(bodyBase(older), older);
+});
 
 test("the live scan looks every 250 ms for 10 s, then every 2 s, and gives up 3 minutes in", () => {
   const steps = Array.from({ length: 720 }, (_, i) => scanTick(i + 1));

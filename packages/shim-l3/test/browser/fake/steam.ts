@@ -259,10 +259,11 @@ const modules: Record<string, Factory> = {
       void props.setHeaderId;
       return R.createElement("div", { className: "DialogHeader", role: "heading" }, props.children);
     }
-    // as Steam's: B and Cancel run onGamepadCancel, else onCancel, then closeModal; OK runs onOK, then closeModal
+    // as Steam's: B and Cancel run onGamepadCancel, else onCancel, then closeModal; OK runs onOK, then closeModal. As on
+    // the stable client of the VM device test (10397658), it reads no strGamepadCancelDescription.
     function ConfirmModal(props: Record<string, unknown>): React.ReactElement {
-      const { strTitle, strDescription, strOKButtonText, strCancelButtonText, onGamepadCancel, strGamepadCancelDescription, bProgressDialog, children } = props;
-      void [strGamepadCancelDescription, bProgressDialog];
+      const { strTitle, strDescription, strOKButtonText, strCancelButtonText, onGamepadCancel, bProgressDialog, children } = props;
+      void bProgressDialog;
       const then = (f: unknown) => (): void => {
         if (typeof f === "function") f();
         (props["closeModal"] as (() => void) | undefined)?.();
@@ -339,7 +340,8 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         "div",
         { className: `quickaccess_content_${props.tabKey}`, "data-tab-key": props.tabKey, hidden: !props.bActive, id: `quickaccess_tab_${props.tabKey}` },
-        R.createElement("h3", { className: qcls["Title"] }, props.title),
+        // as Steam: the title drawn as given (its own tabs give theirs in its Title class)
+        R.createElement("div", { className: "qam-header" }, typeof props.title === "string" ? R.createElement("div", { className: qcls["Title"] }, props.title) : props.title),
         props.bActive ? props.panel : null,
       );
     }
@@ -352,7 +354,7 @@ const modules: Record<string, Factory> = {
       return R.createElement(
         F,
         { "flow-children": "column", className: "qam-tabs", "data-label": "qam-tabs" },
-        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, String(t.title))),
+        props.tabs.map((t) => R.createElement(F, { key: t.key, focusable: true, onActivate: () => props.setActive(t.key), "data-label": `qamtab:${t.key}`, className: "qam-tab" }, t.tab ?? null, t.title)),
       );
     }
     function TabPanels(props: { tabs: QamTab[]; activeTab: string }): React.ReactElement {
@@ -394,15 +396,21 @@ const modules: Record<string, Factory> = {
       const doc = W["__qamInFrame"] ? qamFrameDoc(true)! : document;
       return doc.getElementById("qam-view") ?? doc.body.appendChild(Object.assign(doc.createElement("div"), { id: "qam-view" }));
     };
-    const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void }) {
+    // With `qamStore` (as on the device): the renderer's props stay the same, and what it draws follows the menu
+    // through a store, so opening the menu draws the body again without the renderer.
+    function Shown(props: { children: React.ReactElement<{ visible: boolean; activeTab: string }> }): React.ReactElement {
+      const [, force] = R.useReducer((x: number) => x + 1, 0);
+      R.useEffect(() => (qamListeners.add(force), () => void qamListeners.delete(force)), []);
+      const { qamVisible: visible, qamTab: activeTab } = state;
+      return R.createElement("div", { style: { display: visible ? "block" : "none" } }, R.cloneElement(props.children, { visible, activeTab }));
+    }
+    const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void; store?: boolean }) {
       const name = "QuickAccessMenuBrowserView";
+      const body = R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined });
       return R.createElement(
         "div",
         { className: qcls["Container"], "data-name": name },
-        RD.createPortal(
-          R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined })),
-          view(),
-        ),
+        RD.createPortal(props.store ? R.createElement(Shown, null, body) : R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, body), view()),
       );
     });
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
@@ -568,7 +576,12 @@ interface AppState {
   noAnchorProp: boolean;
   coverSlot: boolean;
   qamGen: number;
+  /** The menu renderer's props stay the same and the body follows the menu through a store, as on the device. */
+  qamStore?: boolean;
 }
+/** The Quick Access store's listeners (`qamStore`), and its one `setActive`. */
+const qamListeners = new Set<() => void>();
+const qamSetActive = (k: string): void => fake.qam(true, k);
 // react-router's history under Steam's basename /routes; B on a node that leaves it unused goes
 // back, as the root of Steam's focus tree does
 const routeListeners = new Set<() => void>();
@@ -637,7 +650,12 @@ function App(): React.ReactElement {
     React.createElement("div", { className: "fake-header" }),
     React.createElement("div", { className: "fake-footer" }),
     React.createElement(req("20008")["other"] as React.FC),
-    React.createElement(BrowserView, { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
+    React.createElement(
+      BrowserView,
+      state.qamStore
+        ? { key: state.qamGen, store: true, visible: false, activeTab: "", setActive: qamSetActive }
+        : { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) },
+    ),
     state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
   );
@@ -661,6 +679,7 @@ const fake = {
     state.qamVisible = visible;
     if (tab) state.qamTab = tab;
     rerender();
+    for (const f of qamListeners) f();
   },
   qamShown(): boolean {
     return state.qamVisible;
@@ -717,7 +736,8 @@ const fake = {
 W["__fake"] = fake;
 W["__fakeReq"] = req;
 
-// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu)
+// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu). Shaped as on the
+// stable client of the VM device test (10397658), which has no BWindowInstanceSupportsKeyboard.
 class SteamUIStore {
   closes = 0;
   CloseSideMenus(): void {
@@ -725,9 +745,6 @@ class SteamUIStore {
     fake.qam(false);
   }
   OpenPowerMenu(): void {}
-  BWindowInstanceSupportsKeyboard(): boolean {
-    return true;
-  }
 }
 W["SteamUIStore"] = new SteamUIStore();
 

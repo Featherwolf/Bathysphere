@@ -35,6 +35,8 @@ struct Harness {
     plugin: PluginId,
     /// The drawn tree's expanded settings (as `App` keeps them per instance).
     settings: DeliveredSettings,
+    /// What the last frame painted.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Harness {
@@ -54,6 +56,7 @@ impl Harness {
             size,
             plugin: PluginId::new("io.example.demo").unwrap(),
             settings: DeliveredSettings::new(),
+            shapes: Vec::new(),
         }
     }
 
@@ -78,32 +81,47 @@ impl Harness {
                 runs_code: false,
             }],
         }];
-        let Harness { ctx, focus, media, local, editing, size, plugin, settings } = self;
-        let _ = ctx.clone().run(raw(*size / ctx.pixels_per_point()), |ctx| {
-            media.begin_frame();
-            focus.begin_frame(actions);
-            egui::CentralPanel::default().show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let mut env = Env {
-                        plugin,
-                        scope: "test".into(),
-                        focus,
-                        media,
-                        local,
-                        editing,
-                        settings: Some(settings),
-                        instructions: &instructions,
-                        links: true,
-                        out: &mut out,
-                        now: 1.0,
-                        viewport: ctx.screen_rect().size(),
-                    };
-                    render_tree(ui, tree, &mut env);
+        let Harness { ctx, focus, media, local, editing, size, plugin, settings, shapes } = self;
+        *shapes = ctx
+            .clone()
+            .run(raw(*size / ctx.pixels_per_point()), |ctx| {
+                media.begin_frame();
+                focus.begin_frame(actions);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let mut env = Env {
+                            plugin,
+                            scope: "test".into(),
+                            focus,
+                            media,
+                            local,
+                            editing,
+                            settings: Some(settings),
+                            instructions: &instructions,
+                            links: true,
+                            out: &mut out,
+                            now: 1.0,
+                            viewport: ctx.screen_rect().size(),
+                        };
+                        render_tree(ui, tree, &mut env);
+                    });
                 });
-            });
-            focus.end_frame();
-        });
+                focus.end_frame();
+            })
+            .shapes;
         out
+    }
+
+    /// Where the last frame painted the text `what` (its top-left), if it did.
+    fn painted_at(&self, what: &str) -> Option<egui::Pos2> {
+        fn find(shape: &egui::Shape, what: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == what => Some(t.pos),
+                egui::Shape::Vec(v) => v.iter().find_map(|x| find(x, what)),
+                _ => None,
+            }
+        }
+        self.shapes.iter().find_map(|c| find(&c.shape, what))
     }
 }
 
@@ -282,6 +300,23 @@ fn richtext_fixture_docs_render() {
         .unwrap();
         exercise(&mut h, &tree);
     }
+}
+
+/// A clip of a centred heading (its block's `align`, §6.4) is drawn centred, as Decky draws it (the VM device test).
+#[test]
+fn an_aligned_clip_is_drawn_so() {
+    let label = "Clip (plays in Steam and in the web UI)";
+    let x = |align: Value| {
+        let clip = json!({"t": "clip", "sources": [{"url": "https://video.akamai.steamstatic.com/a.webm"}], "poster": "https://shared.akamai.steamstatic.com/a.jpg", "align": align});
+        let tree = Node::from_delivered(
+            &json!({"type": "panel", "children": [{"type": "richText", "key": "rt", "chunk": 80, "doc": {"v": 1, "blocks": [clip]}}]}),
+        )
+        .unwrap();
+        let mut h = Harness::new(egui::vec2(1280.0, 800.0), 1.0);
+        h.frame(&tree, &[]);
+        h.painted_at(label).expect("the clip's label").x
+    };
+    assert!(x(json!("center")) > x(json!("left")) + 300.0);
 }
 
 /// The richText sanitiser fixtures (§6.4): every `<case>.doc.json` hostd's sanitiser must
@@ -737,6 +772,16 @@ fn hostd_dialogs_answer_and_b_cancels() {
     frame(&mut a, &ctx, &[]);
     frame(&mut a, &ctx, &[Button::B]);
     assert!(!a.sent.iter().any(|(op, p)| op == "dialog.answer" && p["dialogId"] == json!("c".repeat(32))));
+}
+
+/// A health change asks for the plugin list again: its surfaces' status follows the layers and Steam points (the VM
+/// device test: chips stayed "Paused" after the points were fine).
+#[test]
+fn a_health_change_refetches_surface_status() {
+    let (mut a, _ctx) = app(false);
+    a.on_push(bathys_proto::api::Push { ev: "health.changed".into(), p: json!({}) });
+    let ops: Vec<_> = a.sent.iter().map(|(op, _)| op.as_str()).collect();
+    assert_eq!(ops, ["health", "settings.get", "plugins.list"]);
 }
 
 /// Before Phase D is served: an action dialog (Home's approval prompt, §12) is not shown, a route

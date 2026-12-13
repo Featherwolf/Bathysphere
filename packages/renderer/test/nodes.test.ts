@@ -689,6 +689,13 @@ describe("media and rich text", () => {
     assert.equal(imgs[1]!.style.getPropertyValue("width"), "50%");
     assert.equal(all(r, (e) => e.localName === "video").length, 0);
   });
+
+  test("richText: an image or clip of a centred block sits in a line aligned so (a clip in a centred heading, as on Decky)", () => {
+    const doc = { v: 1, blocks: [{ t: "clip", sources: [{ url: "https://video.example.com/c.webm" }], poster: "https://cdn.example.com/p.jpg", align: "center" }, { t: "img", src: "https://cdn.example.com/i.jpg", alt: "pic", align: "right" }, { t: "img", src: "https://cdn.example.com/j.jpg", alt: "plain" }] };
+    const r = make(panel({ type: "richText", chunk: 0, doc }), { canPlayVideo: () => false });
+    const aligns = all(r, (e) => e.localName === "img").map((i) => i.getAttribute("data-align"));
+    assert.deepEqual(aligns, ["center", "right", null]);
+  });
 });
 
 describe("layers, dialogs, modals", () => {

@@ -99,14 +99,32 @@ const h = (i: Inst, slot: string, run: (value: any) => unknown) => {
   return id;
 };
 
+/** HTML elements whose text is part of the line around it (`<b>`, `<a>`, `<sup>`). */
+const PHRASING = /^(a|abbr|b|cite|code|em|i|kbd|mark|q|s|samp|small|strong|sub|sup|time|u|var)$/;
+/** Does an element of this type stand apart from the text beside it (a component, a `div`, a `span` in a row)? */
+const apartType = (type: unknown) => typeof type !== "string" || !PHRASING.test(type);
+/**
+ * The space between texts `s` and `t` where such an element gave either (a label and its value, which a row lays out
+ * apart) and neither has one: none before punctuation.
+ */
+const gap = (s: string, t: string, el: boolean) => (el && s && t && !/\s$/.test(s) && !/^[\s.,;:!?)\]}%]/.test(t) ? " " : "");
+/** Texts joined, `parts` each text and whether an element standing apart gave it. */
+const apart = (parts: (readonly [string, boolean])[]): string => parts.reduce((s, [t, el], k) => s + (k ? gap(s, t, el || parts[k - 1]![1]) : "") + t, "");
 /** The text of a ReactNode held in a prop: a label, a description, an option's label. */
 export const text = (v: any): string =>
-  typeof v === "string" || typeof v === "number" ? `${v}` : Array.isArray(v) ? v.map(text).join("") : v?.props ? text(v.props.children) : "";
+  typeof v === "string" || typeof v === "number"
+    ? `${v}`
+    : Array.isArray(v)
+      ? apart(v.map((x) => [text(x), !!x?.props && apartType(x.type)] as const))
+      : v?.props
+        ? text(v.props.children)
+        : "";
 const DROP = /^(svg|canvas|audio|style)$/;
 const BLOCK = /^(div|p|h[1-6]|li)$/;
 const FOCUS = /^(button|toggle|slider|select|textField|video|richText)$/;
 const IMAGE = /^(asset:|data:image\/(png|jpeg|webp);base64,|https:\/\/)/;
-const hostText = (i: Inst): string => (i.type === "#text" ? i.text! : i.type === "br" ? "\n" : DROP.test(i.type) || i.hidden ? "" : i.children.map(hostText).join(""));
+const hostText = (i: Inst): string =>
+  i.type === "#text" ? i.text! : i.type === "br" ? "\n" : DROP.test(i.type) || i.hidden ? "" : apart(i.children.map((c) => [hostText(c), c.type !== "#text" && apartType(c.type)] as const));
 const some = (...xs: unknown[]) => xs.filter(Boolean) as Node[];
 const t = (v: unknown) => (text(v) ? { type: "text", text: text(v) } : undefined);
 const focusable = (n: Node): boolean => FOCUS.test(n.type) || !!(n.onClick || n.actions) || !!n.children?.some(focusable);
@@ -147,7 +165,20 @@ function nodes(xs: Item[]): Node[] {
   return out;
 }
 
-const kids = (i: Inst | Root): Item[] => i.children.flatMap((c) => (c.hidden ? [] : items(c)));
+/** Its children's items, with `gap`'s space between two texts where an element standing apart begins or ends. */
+const kids = (i: Inst | Root): Item[] => {
+  const out: Item[] = [];
+  let el = false;
+  for (const c of i.children) {
+    if (c.hidden) continue;
+    const xs = items(c);
+    const [a, b, here] = [out.at(-1), xs[0], c.type !== "#text" && apartType(c.type)];
+    if (typeof a === "string" && typeof b === "string" && gap(a, b, el || here)) out.push(" ");
+    out.push(...xs);
+    el = here;
+  }
+  return out;
+};
 
 /** Focusable's gamepad props: A's description as `actionLabel`, X and Y as `actions`; B and Menu stay the host's (§6.6). */
 function pad(i: Inst) {

@@ -75,18 +75,24 @@ fn as_user(uid: Option<u32>, program: &Path) -> Command {
 
 /// Wait for a datagram containing `what` on the notify socket.
 fn notified(sock: &UnixDatagram, what: &str, timeout: Duration) -> bool {
+    notes_until(sock, what, timeout).is_some()
+}
+
+/// The notification lines up to and with `what`; `None` if it does not come within `timeout`.
+fn notes_until(sock: &UnixDatagram, what: &str, timeout: Duration) -> Option<Vec<String>> {
     let deadline = Instant::now() + timeout;
-    let mut buf = [0u8; 4096];
+    let (mut buf, mut notes) = ([0u8; 4096], Vec::new());
     while Instant::now() < deadline {
         sock.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(10))))
             .unwrap();
         if let Ok(n) = sock.recv(&mut buf) {
-            if String::from_utf8_lossy(&buf[..n]).lines().any(|l| l == what) {
-                return true;
+            notes.extend(String::from_utf8_lossy(&buf[..n]).lines().map(str::to_owned));
+            if notes.iter().any(|l| l == what) {
+                return Some(notes);
             }
         }
     }
-    false
+    None
 }
 
 /// One `bathys` run.
@@ -446,12 +452,19 @@ fn the_cli_drives_the_real_hostd() {
     assert!(w.plugins().is_empty());
     assert!(!w.home.join(format!("data/plugin-data/{ID}")).exists(), "--purge deleted the plugin's data");
 
-    // Safe mode: hostd re-executes itself in place to apply it.
+    // Safe mode: hostd re-executes itself in place to apply it, the same running service to systemd (§2's
+    // `Type=notify` unit): no STOPPING=1, which would have systemd kill it, and READY=1 again from the new hostd.
+    let restarted = |w: &World| {
+        let notes = notes_until(&w.notify, "READY=1", Duration::from_secs(60)).expect("READY=1 after the restart");
+        assert!(!notes.iter().any(|l| l == "STOPPING=1"), "{notes:?}");
+    };
     let r = w.bathys(&["safe-mode", "on"]);
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.out.contains("Safe mode on; hostd restarts."), "{}", r.out);
+    restarted(&w);
     w.wait_status("safe mode:   yes");
     assert_eq!(w.bathys(&["safe-mode", "off"]).code, 0);
+    restarted(&w);
     w.wait_status("safe mode:   no");
     // While hostd is stopped: the CLI says how to start the unit, and safe mode applies at the
     // next start.

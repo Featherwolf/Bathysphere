@@ -302,7 +302,7 @@ t_stop_steam() {
 
 t_unit_text() {
 	printf '%s\n' '[Unit]' 'Description=Bathysphere host' 'After=graphical-session.target' 'PartOf=graphical-session.target' \
-		'StartLimitIntervalSec=300' 'StartLimitBurst=6' '' '[Service]' 'ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd' \
+		'StartLimitIntervalSec=300' 'StartLimitBurst=6' '' '[Service]' 'Type=notify' 'ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd' \
 		'Restart=on-failure' 'RestartSec=2' '' '[Install]' 'WantedBy=graphical-session.target'
 }
 

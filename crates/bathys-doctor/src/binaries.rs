@@ -987,7 +987,7 @@ pub fn home_shortcut(cfg: &BinaryConfig, env: &Env) -> Probe {
     } else {
         Probe::new(
             CheckStatus::Warn,
-            "no Home shortcut yet: run `bathys home install` with Steam closed, or add bathys-home in desktop Steam",
+            "no Home shortcut yet: run `bathys home add` with Steam closed, or add bathys-home in desktop Steam",
             data,
             t,
         )
@@ -1197,6 +1197,10 @@ mod tests {
             "/run/media/deck/sd/Steam/.cef-enable-remote-debugging",
         ]);
         assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
+        // L1-13 with no shortcut yet: the warning names the command the CLI has (the VM device test's finding 1)
+        let h = home_shortcut(&cfg, &env);
+        assert_eq!(h.status, CheckStatus::Warn, "{}", h.observed);
+        assert!(h.observed.contains("`bathys home add`"), "{}", h.observed);
         assert_eq!(p.data["steamDebugFlagsElsewhere"], 1);
         assert!(p.observed.contains("debug flag"), "{}", p.observed);
         // hostd writes the flag in Flatpak Steam's data folder as soon as it exists, before Steam

@@ -1272,6 +1272,10 @@ img.bs-icon {
 .bs-rich [data-align="right"] { text-align: right; }
 .bs-rich [data-align="center"] { text-align: center; }
 .bs-rich [data-align="justify"] { text-align: justify; }
+/* an image or clip of a block that had an alignment (a clip in a centred heading), placed so */
+.bs-rich :is(.bs-rich-img, .bs-rich-clip)[data-align] { display: block; }
+.bs-rich :is(.bs-rich-img, .bs-rich-clip)[data-align="center"] { margin-inline: auto; }
+.bs-rich :is(.bs-rich-img, .bs-rich-clip)[data-align="right"] { margin-inline-start: auto; }
 
 .bs-more {
   align-self: flex-start;

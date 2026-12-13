@@ -389,6 +389,8 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
       const fail = (): void => void img.parentNode?.replaceChild(h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt), img);
       img.addEventListener("error", fail);
       c.setSrc(img, "src", url, fail);
+      // an image or clip of a block that had an alignment (a clip in a centred heading) is placed so (CSS)
+      align(img, b.align);
       return img;
     }
     case "clip": {
@@ -402,6 +404,7 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         const fail = (): void => void img.parentNode?.removeChild(img);
         img.addEventListener("error", fail);
         c.setSrc(img, "src", url, fail);
+        align(img, b.align);
         return img;
       };
       if (!source) return posterUrl ? posterImg(posterUrl) : null;
@@ -431,6 +434,7 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         v.pause();
         v.removeAttribute("src");
       });
+      align(v, b.align);
       return v;
     }
   }

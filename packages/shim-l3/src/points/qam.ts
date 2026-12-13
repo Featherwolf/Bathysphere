@@ -28,6 +28,7 @@ import { focusFirstStop } from "../focusutil";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import type { SteamReact, El } from "../react";
+import { installOverrides } from "../render/bridge";
 import type { SlotKit } from "../render/slot";
 import { liveType, type Resolution } from "../resolver";
 import { mainDocument } from "../steamwin";
@@ -39,6 +40,20 @@ import { get, hasOwn, isBag, isObject, safely, type Clock, type Log } from "../u
 export const TAB_KEY = "bathysphere-l3";
 export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
+/**
+ * On a menu body's stand-in (of any injection): the body it draws. Versioned with the stand-in's hooks (one `useState`,
+ * then the body): a stand-in of another shape is never swapped for ours, which would break React's hook order.
+ */
+const BODY = Symbol.for("bathysphere.l3.qamBody.1");
+/** Mark `fn` as a stand-in drawing `body`; not enumerable, so a patcher copying a function's properties leaves it. */
+export function markBody(fn: AnyFn, body: unknown): void {
+  Object.defineProperty(fn, BODY, { value: body });
+}
+/** The body a stand-in of ours draws (Steam's, or another loader's): ours are never stacked. */
+export const bodyBase = (t: unknown): unknown => {
+  while (typeof t === "function" && (t as { [BODY]?: unknown })[BODY]) t = (t as { [BODY]?: unknown })[BODY];
+  return t;
+};
 const REACT_PORTAL = Symbol.for("react.portal");
 /** The menu renderers' lookups, found by their own markers. */
 const RENDERERS = ["qam.browserView", "qam.embedded"];
@@ -300,14 +315,26 @@ export class QamPoint {
 
   /**
    * Already-rendered menus keep their old fiber type until React re-creates them: move those fibers,
-   * on what our newest wrapper wraps or on an older one of ours, to our newest wrapper.
+   * on what our newest wrapper wraps or on an older one of ours, to our newest wrapper. A menu body
+   * still drawn through an earlier injection's stand-in gets ours (with the same hooks first): Steam
+   * draws the body again when the menu opens without drawing the renderer, so that stand-in, its
+   * injection stopped, would keep our tab out (the VM device test, after hostd restarted).
    */
   private refreshLiveFibers(): void {
     const doc = mainDocument(this.d.root);
     if (!doc || !this.wraps.length) return;
     walk(rootFiberOfDoc(doc), (f: Fiber) => {
-      const w = this.newest(get(f, "elementType"));
       const t = get(f, "type");
+      const base = bodyBase(t);
+      if (base !== t && this.bodies.get(base as AnyFn) !== t) {
+        // `type` only: the element Steam draws again still names that stand-in, which `elementType` must match
+        const mine = this.bodyOf(base as AnyFn);
+        safely(() => {
+          for (const x of [f, get(f, "alternate")]) if (isBag(x) && get(x, "type") === t) (x as Record<string, unknown>)["type"] = mine;
+        });
+        return;
+      }
+      const w = this.newest(get(f, "elementType"));
       if (!w || t === w.fn || (t !== w.prev && !this.wraps.some((x) => x.fn === t))) return;
       safely(() => {
         (f as Record<string, unknown>)["type"] = w.fn;
@@ -359,6 +386,34 @@ export class QamPoint {
   private readonly panel = (): El => this.d.R.h(this.panelComponent, { key: TAB_KEY });
 
   /**
+   * The tab's title, as Steam's own tabs give theirs: in its Quick Access title class (Steam draws a tab's title as
+   * given; a bare string came out small, grey and flush left). "Bathysphere" over the list; over a plugin's panel, a
+   * back control, the plugin's icon and name.
+   */
+  private readonly titleComponent = (): El => {
+    const { R } = this.d;
+    const [, force] = R.hook<(i: unknown) => [unknown, (f: (n: number) => number) => void]>("useState")(0);
+    R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect")(() => {
+      const f = (): void => force((n) => n + 1);
+      this.subs.add(f);
+      return () => this.subs.delete(f);
+    }, []);
+    const steam = get(this.d.res.value("classes.quickAccessMenuClasses"), "Title");
+    // the host style (and the fallback where the pack has no class map) in the menu's document, panel or not
+    const heading = { className: `bathysphere-l3-qam-heading${typeof steam === "string" ? ` ${steam}` : ""}`, ref: (el: Element | null) => el && installOverrides(el.ownerDocument) };
+    const t = this.chosen ? this.tabs.get(this.chosen) : undefined;
+    if (!t) return R.h("div", heading, TAB_TITLE);
+    const back = { className: "bathysphere-l3-qam-back", role: "button", "aria-label": "Back", onClick: () => this.choose(null) };
+    return R.h(
+      "div",
+      heading,
+      R.h("svg", { ...back, viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", strokeWidth: 2.5 }, R.h("path", { d: "M15 5l-7 7 7 7" })),
+      this.icon(t, 22),
+      R.h("span", { className: "bathysphere-l3-qam-title" }, t.mount.pluginName),
+    );
+  };
+
+  /**
    * The tab's panel: the list of plugins, or the chosen plugin's renderer in a Steam Focusable.
    * Surfaces are created and closed outside Steam's render (flush); the panel only reads them and
    * re-renders when told.
@@ -392,7 +447,6 @@ export class QamPoint {
       return R.h(
         "div",
         { className: "bathysphere-l3-qam" },
-        R.h("div", { className: "bathysphere-l3-qam-title" }, this.icon(t, 20), t.mount.pluginName),
         s
           ? R.h(
               kit.Boundary,
@@ -433,11 +487,12 @@ export class QamPoint {
     if (out == null) return out; // the renderer draws nothing yet (its view is not up): not a miss
     const host = this.d.res.get("qam.tabsHost");
     const matches = host && host.status === "live" && typeof host.value === "function" ? (host.value as (t: unknown) => boolean) : null;
+    // Steam may hand back the element an earlier injection gave its stand-in: matched through it
     const body =
       matches &&
-      (findElement(out, (x) => matches(get(x, "type"))) ??
+      (findElement(out, (x) => matches(bodyBase(get(x, "type")))) ??
         (foreign ? findElement(out, (x) => typeof get(x, "type") === "function" && hasOwn(get(x, "props"), "onFocusNavDeactivated")) : null));
-    const type = body ? get(body, "type") : null;
+    const type = body ? bodyBase(get(body, "type")) : null;
     if (typeof type === "function") safely(() => ((body as Record<string, unknown>)["type"] = this.bodyOf(type as AnyFn)));
     if (!body || get(body, "type") === type) this.missed();
     return out;
@@ -479,13 +534,15 @@ export class QamPoint {
       return out;
     };
     keepStatics(type, fn);
+    markBody(fn, type);
     this.bodies.set(type, fn);
     return fn;
   }
 
   /**
    * The body's render: the first element given the tab list as `tabs` gets the Bathysphere tab, or
-   * loses it once the point stopped or no plugin has a tab. Whether the list changed.
+   * loses it once the point stopped or no plugin has a tab. A tab an earlier injection left in the
+   * list Steam keeps (its panel is that injection's) is replaced. Whether the list changed.
    */
   private putTab(out: unknown, props: unknown): boolean {
     const el = findElement(out, (x) => Array.isArray(get(get(x, "props"), "tabs")));
@@ -499,13 +556,14 @@ export class QamPoint {
     const list = p["tabs"] as unknown[];
     const at = list.findIndex((x) => get(x, "key") === TAB_KEY);
     if (this.stopped || !this.tabs.size) return at >= 0 && list.splice(at, 1).length > 0;
-    if (at < 0) list.push({ key: TAB_KEY, title: TAB_TITLE, tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
+    const mine = at >= 0 && get(list[at], "bathysphere") === this;
+    if (!mine) list.splice(at < 0 ? list.length : at, 1, { key: TAB_KEY, title: this.d.R.h(this.titleComponent, null), tab: this.tabIcon(), panel: this.panel(), bathysphere: this });
     this.shown = true;
     this.stats.decorated++;
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
     if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
-    return at < 0;
+    return !mine;
   }
 
   /** The Bathysphere tab's icon, drawn by the host: a sphere with a porthole. */

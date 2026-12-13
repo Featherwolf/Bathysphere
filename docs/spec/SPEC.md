@@ -183,8 +183,10 @@ action as a transient system service. All but the helper and those services run 
 
 The unit is `~/.config/systemd/user/bathysphere-hostd.service`:
 `[Unit] Description=Bathysphere host`, `After=graphical-session.target`, `PartOf=graphical-session.target`,
-`StartLimitIntervalSec=300`, `StartLimitBurst=6`; `[Service] ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd`,
-`Restart=on-failure`, `RestartSec=2`; `[Install] WantedBy=graphical-session.target`. Never `RequiredBy=` anything,
+`StartLimitIntervalSec=300`, `StartLimitBurst=6`; `[Service] Type=notify`,
+`ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd`, `Restart=on-failure`, `RestartSec=2`; `[Install]
+WantedBy=graphical-session.target`. hostd sends `READY=1` once its socket listens, so `systemctl start` (and the
+installer) returns when `bathys` can reach it. Never `RequiredBy=` anything,
 so a failing hostd cannot block Game Mode (hostd's own crash-loop rule is in §4 Safe mode). There is no
 `EnvironmentFile`: hostd reads `%t/gamescope-environment` itself at start and whenever it changes, because Desktop
 Mode has none and CachyOS deletes it at Game Mode stop. hostd parses its `KEY=VALUE` lines as data, without a
@@ -671,7 +673,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   lease and Reset confirm actions. Consent and confirms are not a boundary against same-uid processes, which
   can call a backend directly; the provider's envelope is that boundary (§11.1).
 - **Safe mode**: `bathys-hostd --safe`, `bathys safe-mode on` or Home's "Restart Bathysphere in safe mode" (both
-  through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd; `off` removes the file;
+  through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd in place, the same
+  process to systemd: no `STOPPING=1`, and the new hostd sends `READY=1` again; `off` removes the file;
   while hostd is stopped, `bathys safe-mode on|off` writes or removes the file itself), or 3 abnormal hostd exits
   within 5 minutes (hostd records each start and each clean exit in `state/runs.json`) each start hostd with all
   plugins disabled and `layers.l2`/`layers.l3` treated as off until a trusted client clears safe mode. Safe mode
@@ -685,8 +688,9 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
 - **Shim**: only when the user turned L2 (and optionally L3) on. Trusted clients show the debug-port notice
   first. Ensure Steam's debug flag file exists (`~/.steam/steam/.cef-enable-remote-debugging`, or
   `~/.var/app/com.valvesoftware.Steam/data/Steam/` for Flatpak Steam; created by us only after the notice and
-  recorded in the install manifest, §9.4; removed when L2 turns off if we created it and Decky is absent). A
-  flag hostd creates takes effect at Steam's next start; hostd restarts Steam only under the restart rule
+  recorded in the install manifest, §9.4; removed when L2 turns off if we created it and Decky is absent; made
+  again within 30 s if something deletes it while L2 is on). A flag hostd creates takes effect at Steam's next
+  start; hostd restarts Steam only under the restart rule
   below. Before connecting, hostd checks that the `127.0.0.1:8080` listener's socket inode belongs to a
   `steamwebhelper` process of hostd's uid (via `/proc/net/tcp*` and `/proc/<pid>/fd`); otherwise it does not
   connect and health reports `cdp.bind: "foreign"`. After opening the injection's WebSocket, and before sending
@@ -727,8 +731,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   naming it, and the CLI prints it and exits 4), (2) Steam's main process has run for at least 90 s, (3)
   `/tmp/steamos-short-session-tracker` is absent or empty, and (4) no game is running, or the user confirmed a
   host dialog that names the running game and says it will be closed. It uses `systemctl --user restart
-  steam-launcher.service` when that unit exists, and otherwise asks the user to switch modes (Desktop Mode
-  and back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never
+  steam-launcher.service` when that unit is active (it runs Steam in Game Mode), and otherwise answers `ENOTSUP`
+  and asks the user to restart Steam themselves (in Game Mode, Desktop Mode and back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never
   kills steamwebhelper. A refused restart fails with `EBUSY` and says which condition failed. Health
   reports the tracker line count.
 - **Overlay**: built, with no trigger by default. hostd starts `bathys-overlay --mode overlay --overlay-slot
@@ -1939,7 +1943,9 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     dialog target, §5.3): Home and the overlay get a `route.open {plugin, id}` push (§8.2) and draw the page
     full-screen (§8.3); in Steam, shim-l3 gets it while the route is mounted there (§7.3); from the web UI, which
     draws no pages, or from Steam while the route point is paused, every Home and overlay window does, else the call
-    fails with `EBUSY` ("open Bathysphere Home to see this page"); with no renderer showing the plugin it is
+    fails with `EBUSY` ("open Bathysphere Home to see this page"), and when a user action asked for it, that action is
+    spent on a host dialog of the plugin where it was pressed saying so (one per press), and the route keeps the
+    path's values as its `params` for when Home's Pages opens it (§8.3); with no renderer showing the plugin it is
     `EINVAL`. Both are checked before the activation is consumed (§5.3 step 4);
   - the reviewed list of Steam pages, from the corpus (§10.2; at Decky's plugin database `d2e3ba8`, 129 plugins): 31
     plugins pass paths to `Navigation.Navigate` and 17 to `Router.Navigate`; those that name a Steam page name a
@@ -2210,7 +2216,8 @@ Fetching:
   no delivered tree contains them any more), re-encoded, cached (§2) and served. egui and the web UI get
   re-encoded copies through `/plugin-assets/` (raster assets) and `GET /media/<plugin id>?u=<percent-encoded
   URL or data-sha256 reference>` (§8.1); shim-l3 gets them through `media.get` (§7.1), which it turns into a
-  `blob:` URL revoked on unmount.
+  `blob:` URL revoked on unmount, made in its own context (SharedJSContext), which outlives Steam's windows (the
+  desktop window closes when Big Picture opens, and Big Picture may close and open again).
 - hostd serves a media URL only while it appears in a tree (or a richText document) of that plugin that is
   currently delivered to some renderer, and only if its host is on the plugin's `media.images` list (directly
   or as a group member) and, for a hostname that is also a `when` network entry, only while that toggle is
@@ -2246,9 +2253,10 @@ Rich text (hostd sanitises; renderers draw):
   with its default filled in). `doc` is `{v: 1, blocks: [Block]}` (schema `schemas/richtext-doc.schema.json`,
   `bathysphere.richtext-doc/1`). Block is one of `{t: "p", align?, inl: [Inline]}`, `{t: "h", level: 1|2|3,
   align?, inl}`, `{t: "ul"|"ol", items: [[Block]]}`, `{t: "quote", blocks: [Block]}`, `{t: "pre", text}`,
-  `{t: "hr"}`, `{t: "table", rows: [{cells: [{th: bool, inl: [Inline]}]}]}`, `{t: "img", src, alt, w?, h?}` and
-  `{t: "clip", sources: [{url, type?}], poster?}`; `align` is `left`, `right`, `center` or `justify`; `w`/`h`
-  are the attribute strings. Inline is one of `{t: "text", s, b?, i?, u?, strike?, sup?, sub?, code?}` (flags are
+  `{t: "hr"}`, `{t: "table", rows: [{cells: [{th: bool, inl: [Inline]}]}]}`, `{t: "img", src, alt, w?, h?,
+  align?}` and `{t: "clip", sources: [{url, type?}], poster?, align?}`; `align` is `left`, `right`, `center` or
+  `justify` (an image's or clip's is the alignment of the paragraph or heading it was split from, and renderers
+  place it in a line aligned so, as a browser does); `w`/`h` are the attribute strings. Inline is one of `{t: "text", s, b?, i?, u?, strike?, sup?, sub?, code?}` (flags are
   `true` when present), `{t: "br"}`, `{t: "a", href, inl: [Inline]}` and `{t: "img", src, alt}`. One `doc` is
   ≤ 512 KiB as compact JSON and a delivered tree ≤ 2 MiB; a larger one draws the error card.
 - Elements kept: `p br hr h1 h2 h3 h4 h5 h6 b strong i em u s sup sub ul ol li blockquote pre code table thead
@@ -2257,7 +2265,8 @@ Rich text (hostd sanitises; renderers draw):
   template noscript head title meta base link input button textarea select`. Any other element is unwrapped
   (its children are kept). A paragraph, heading or inline element that holds a `video` is taken apart into
   blocks, as a clip does not run in a line: its text and images before and after the clip become paragraphs of
-  their own (Steam's descriptions put their "animated graphics" in spans in headings).
+  their own (Steam's descriptions put their "animated graphics" in spans in headings), and each part, the clip and
+  any image block included, keeps the element's `text-align` (a clip of a centred heading is centred).
 - Attributes kept: `href` (on `a`; `https://` only, else the link is dropped and its text kept), `src` (on
   `img`: media.images rules; on `video` and `source`: media.video rules; else the element becomes alt text or
   is dropped), `poster` (image rules), `alt`, `title`, `width` and `height` (`^[0-9]{1,4}%?$`), `type` (on
@@ -2508,6 +2517,8 @@ they leave out.
    press, so a handler id a newer tree turns into a press does not make an event of an older tree one, and when its
    `value`'s `type`, if it has one, is `click`, `contextmenu` or `submit`. A tree holds a handler id as a press only
    when every prop of it that uses the id is a press prop (one id on `onOKButton` and `onGamepadFocus` is no press).
+   A §6 tree the plugin delivers instead (a Decky fork built with an older stand-in) has its presses taken as on any
+   §6 surface, with no `rev`, for a handler id no element tree it is shown with holds.
    An event that names no tree, or one hostd no longer holds, still goes to the plugin, as no user activation; hostd
    keeps the newest tree and the one before it, where a tree that took the place of one still queued for shim-l3
    (§7.1) leaves that one out, as it never reached shim-l3.
@@ -2953,7 +2964,8 @@ decided separately (§7.2).
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
   {hostVersion, api}` (`arity` ≤ 1,000 entries; a function whose `length` is 0, as CEF's native bindings report, is
-  no evidence and never listed), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store`, `shim.internal`,
+  no evidence and never listed; L2 is degraded by a missing or changed method, named in its reason, but not by one
+  Steam has only inside browser views, `BrowserView.RegisterForMessageFromParent`), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store`, `shim.internal`,
   `shim.register` and `shim.unregister`), `shim.event {name, payload}`, (Phase D) `shim.callback {handles, args}` (a
   Steam callback of the plugin registrations `handles`, §7.2), `l3.health {point, ok, reason?}`, and for the L3 renderer
   `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer` (shapes as in
@@ -3195,8 +3207,8 @@ decided separately (§7.2).
   location is that page's path. Steam's side menus (the main menu and Quick Access) close when a page opens and on
   `sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through one reviewed Steam internal: the
   `CloseSideMenus` method of `window.SteamUIStore`, used only once that live value has the shape of the pack's
-  `route.sideMenus` (a live class lookup: `CloseSideMenus`, `OpenPowerMenu` and
-  `BWindowInstanceSupportsKeyboard`). The point needs the lookups in `points.route.lookups` (a pack without the
+  `route.sideMenus` (a live class lookup: `CloseSideMenus` and `OpenPowerMenu`, which stable and beta clients
+  have). The point needs the lookups in `points.route.lookups` (a pack without the
   point pauses it); self-tests: `SteamUIStore` matching `route.sideMenus` at start, one switch with a container
   element and a router history above it when a page opens, and within 3 s of the page's path the nav-node capture
   (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A failure goes back
@@ -3218,7 +3230,11 @@ decided separately (§7.2).
   itself: in the renderer's output the body's element gets a stand-in, the same function every render, that renders
   the body and adds the tab to the list it hands to its parts (the first element whose `tabs` is an array), or takes
   it out when no contribution is enabled or the point stopped. The body picks its tab from the list before the
-  stand-in adds ours, so when the list changed the stand-in renders once more. The renderers are looked for every
+  stand-in adds ours, so when the list changed the stand-in renders once more. Steam draws the body again when the
+  menu opens without drawing the renderer, so after a new injection (hostd restarted) the body may still be drawn
+  through the stopped one's stand-in: the new injection gives such a body fiber its own stand-in for the same body
+  (stand-ins never wrap stand-ins), matches the body through one, and replaces a tab the stopped one left in the
+  list Steam keeps. The renderers are looked for every
   250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu only once its main
   window is up; the point fails when neither way finds one. Then, for the rest of the injection, every 2 s it reads
   each wrapped renderer's type and, when that is no longer its newest wrapper (another loader replaced or wrapped
@@ -3228,10 +3244,12 @@ decided separately (§7.2).
   outermost wrapper, has drawn the list with the tab in it, with the detail `found from its tab panels: another
   loader's wrapper hides its marker` or `wrapped again over another loader's wrapper` when so; after it wraps
   again, the reason says the tab is back at the menu's next render. A plugin's tree in the tab is drawn in the menu's document. The tab's title,
-  "Bathysphere", and its icon are the host's. Its panel lists every enabled contribution by its plugin's icon and
+  "Bathysphere", and its icon are the host's; the title is in Steam's Quick Access title class
+  (`classes.quickAccessMenuClasses` `Title`, as Steam's own tabs give theirs; without it, a host style of the same
+  size). Its panel lists every enabled contribution by its plugin's icon and
   name (`<name>: <title>` for a plugin with several), each one of Steam's own buttons (`renderer.dialogButton`), as
-  Decky's tab does; A on one shows its tree there under the
-  plugin's name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
+  Decky's tab does; A on one shows its tree there, the title then a back control (as B) and the plugin's icon and
+  name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
   unused goes back to the list, with focus on that plugin. Its text fields are Steam's TextField so the on-screen
   keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected
   and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
@@ -3401,7 +3419,9 @@ Result shapes:
 - `plugins.list` entry: `state` `"running"|"stopped"|"crashed"|"suspended"|"revoked"`; `robustness`
   `"outsideSteam"|"stableApi"|"mayPause"`; `source` `"catalog"|"file"`; `contributes` the manifest's
   (instructions included, each step with hostd's `runsCode` flag); `permissions` and `granted` name lists;
-  `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]`; `lateReplies` the count of
+  `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]` (an L3 surface is paused when its
+  own Steam point is, §7.1, and works while its layer is on and healthy otherwise; any other surface follows its
+  layer; it changes with `health.changed`); `lateReplies` the count of
   dropped late replies (§5.2); `settings` the installed manifest's `settings` (absent when it has none; the
   settings form is generated from it); `icon` `/plugin-assets/<id>/<manifest icon path>`, which serves the
   re-encoded manifest icon (absent without one); `shimCallsSuspended` true while the crash breaker suspends the

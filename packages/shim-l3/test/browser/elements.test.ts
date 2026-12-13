@@ -119,6 +119,8 @@ function section(value = "Ada"): Tree {
                 { t: "p", inl: [{ t: "text", s: "Read " }, { t: "a", href: "https://example.com/x", inl: [{ t: "text", s: "more" }] }] },
                 { t: "h", level: 2, inl: [{ t: "text", s: "Heading" }] },
                 { t: "ul", items: [[{ t: "p", inl: [{ t: "text", s: "one" }] }], [{ t: "p", inl: [{ t: "text", s: "two" }] }, { t: "p", inl: [{ t: "text", s: "more" }] }]] },
+                // a clip of a centred heading (10 Million Pixels' About): centred, as on Decky
+                { t: "clip", sources: [{ url: "https://video.akamai.steamstatic.com/c.webm" }], align: "center" },
               ],
             },
           },
@@ -227,7 +229,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
       slots: p.querySelectorAll("[data-bathysphere-l3-mount]").length,
       tabs: [...p.querySelectorAll("div")].some((d) => d.textContent === "tab content" && !d.children.length),
       pw: p.textContent.split("Enter this in Bathysphere Home").length - 1 === 2 && !p.querySelector('input[type="password"], .TextField'),
-      rich: [p.querySelector(".desc p")?.textContent, p.querySelector(".desc h2")?.textContent, !!p.querySelector(".desc [tabindex]")],
+      rich: [p.querySelector(".desc p")?.textContent, p.querySelector(".desc h2")?.textContent, !!p.querySelector(".desc [tabindex]"), p.querySelector(".desc video")?.parentElement?.style.textAlign],
       // a one-paragraph item is its text (a p would start below the marker); a longer one keeps its paragraphs
       items: [...p.querySelectorAll(".desc li")].map((li) => [li.querySelectorAll("p").length, li.textContent]),
       hrefs: [...p.querySelectorAll("a")].map((a) => a.getAttribute("href")),
@@ -241,7 +243,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     slots: 1,
     tabs: true,
     pw: true,
-    rich: ["Read more", "Heading", true],
+    rich: ["Read more", "Heading", true, "center"],
     items: [
       [0, "one"],
       [2, "twomore"],
@@ -257,7 +259,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
     const v = [...p.querySelectorAll("video")];
     return { script: p.querySelectorAll("script").length, pwned: window.__pwned ?? null, html: !!p.querySelector(".pwned"), attrs: [...p.querySelectorAll("[onclick], [formaction], audio[src], [data-bathysphere-x]")].length, srcs: v.map((x) => x.getAttribute("src")), muted: v[0].muted };
   })()`);
-  assert.deepEqual(safe, { script: 0, pwned: null, html: false, attrs: 0, srcs: ["https://video.akamai.steamstatic.com/a.webm", null], muted: true });
+  assert.deepEqual(safe, { script: 0, pwned: null, html: false, attrs: 0, srcs: ["https://video.akamai.steamstatic.com/c.webm", "https://video.akamai.steamstatic.com/a.webm", null], muted: true });
   // host media: the image and the CSS url() get the media worker's blob: URLs
   await host.until(() => host.value<boolean>(`(document.querySelector('${SCOPE} img')?.src ?? "").startsWith("blob:") && getComputedStyle(document.querySelector('${SCOPE} .art')).backgroundImage.includes("blob:")`), "host media");
   assert.deepEqual(host.ops("media.get").map((m) => m.p["url"]).sort(), ["asset:art.png", "asset:icon.png", "asset:poster.png"]);

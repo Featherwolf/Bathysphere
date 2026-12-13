@@ -60,6 +60,9 @@ const OVERRIDES = `
 [${SLOT_ATTR}]:not([${FOCUSED_ATTR}]) .bs-stop.bs-focused { outline: none !important; box-shadow: none !important; }
 [${SLOT_ATTR}]:not([${FOCUSED_ATTR}]) .bs-read.bs-focused { background: transparent; }
 .bathysphere-l3-slot:focus, .bathysphere-l3-qam:focus { outline: none; }
+.bathysphere-l3-qam-heading { display: flex; align-items: center; gap: 8px; }
+:where(.bathysphere-l3-qam-heading) { font-size: 22px; font-weight: 700; color: #fff; padding: 6px 16px 0; }
+.bathysphere-l3-qam-back { flex: none; cursor: pointer; opacity: .8; }
 `;
 
 /** Install the overrides once per document (a constructed stylesheet; no inline styles). */

@@ -323,6 +323,7 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   );
   await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  assert.equal(await host.value<string>(`document.querySelector('[data-tab-key="${QAM_KEY}"] ._fakeQamTitle')?.textContent`), "Bathysphere");
   assert.deepEqual(await host.value<string[]>(`[...document.querySelectorAll(".bathysphere-l3-qam-entry")].map((e) => e.textContent)`), ["Notes", "Timer"]);
   assert.equal(opens(), 0, "no panel is open while the list shows");
   // from the tab list, Steam's nav reaches the list; A on Notes opens its panel and moves focus into it
@@ -334,6 +335,12 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the panel's tree");
   assert.equal(await host.value<string>(`document.querySelector(".bathysphere-l3-qam-title").textContent`), "Notes");
+  // the tab's title is in Steam's Quick Access title class, the plugin's name with a back control over its panel (the
+  // VM device test: a bare string, small, grey and flush left)
+  const heading = `document.querySelector('[data-tab-key="${QAM_KEY}"] .bathysphere-l3-qam-heading')`;
+  assert.deepEqual(await host.value<string[]>(`[...${heading}.classList]`), ["bathysphere-l3-qam-heading", "_fakeQamTitle"]);
+  assert.equal(await host.value<string>(`${heading}.textContent`), "Notes");
+  assert.equal(await host.value<boolean>(`!!${heading}.querySelector(".bathysphere-l3-qam-back")`), true);
   await host.until(() => host.value<boolean>(`!!document.activeElement?.closest(".bathysphere-l3-qam-slot")`), "focus in the panel");
   await page.screenshot({ path: join(SHOTS, "qam.png") });
   // B, which the plugin's tree leaves unused, goes back to the list and to Notes there
@@ -375,6 +382,8 @@ test("Quick Access in a view of its own (Steam: a browser view's document): the 
   const frame = `document.getElementById("qam-frame").contentDocument`;
   await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list in the view's document");
+  // the title's host style is there with the list, before any panel opens (the bug-fix review)
+  assert.equal(await h.value<string>(`getComputedStyle(${frame}.querySelector(".bathysphere-l3-qam-heading")).display`), "flex");
   assert.equal(await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
   await h.fake(`press("A")`);
   await h.until(() => h.value<boolean>(`${frame}.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tree in the view's document");
@@ -411,6 +420,39 @@ async function ourPanelOpens(): Promise<void> {
   await host.fake(`press("A")`);
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
 }
+
+test("Quick Access: injected again (hostd restarted), the tab is back though Steam draws only the menu's body when it opens", async () => {
+  await freshPage();
+  // as on the device: opening the menu draws its body again, not the renderer our wrapper is on (the VM device test)
+  await host.fake("set({ qamStore: true })");
+  await start();
+  await host.fake("set({ qamGen: 1 })"); // the menu's view comes up: the renderer is drawn, through our wrapper
+  await qamHealth();
+  await ourPanelOpens();
+  // as hostd shutting down: it unmounts shim-l3's UI, then stops the shim; the new hostd injects anew
+  await host.push("l3.mounts", { points: [] });
+  await page.waitForTimeout(100);
+  await start(); // the old shim-l3 tears down with our tab selected; the new one starts
+  await tabsBecome(OUR_TABS, "our tab back after the restart");
+  await ourPanelOpens();
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Quick Access: a plugin's icon shows though the window that was Steam's main one when shim-l3 started has closed", async () => {
+  await freshPage();
+  // Desktop Mode before Big Picture opens: the main window is the desktop one, which closes when Big Picture opens
+  // (its URL API then throws). The VM device test: the icons were gone.
+  await host.value(`(window.g_PopupManager = { GetPopups: () => [{ GetName: () => "SP Desktop_uid0", window: { document, URL: { createObjectURL() { throw new Error("the window closed"); }, revokeObjectURL() {} }, Blob } }] }, true)`);
+  host.answers.set("media.get", () => ({ mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }));
+  await start();
+  await host.push("l3.mounts", { points: [] });
+  await host.push("l3.mounts", { points: MOUNTS.points.map((p) => (p.point === "quickAccessTab" ? { ...p, icon: "asset:icon.png" } : p)) });
+  await qamHealth();
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host
+    .until(() => host.value<boolean>(`/^blob:/.test(document.querySelector(".bathysphere-l3-qam-entry img")?.src ?? "")`), "the icon")
+    .catch(async (e) => assert.fail(`${e}: ${host.ops("media.get").length} media.get; ${await host.value<string>(`document.querySelector(".bathysphere-l3-qam-entry")?.outerHTML ?? "no entry"`)}`));
+});
 
 test("Quick Access beside another loader's tab, its wrapper there first: found from the tab panels, both tabs show, A opens ours", async () => {
   await freshPage();

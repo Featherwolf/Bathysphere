@@ -432,6 +432,7 @@ bs_unit_text() {
 		'StartLimitBurst=6' \
 		'' \
 		'[Service]' \
+		'Type=notify' \
 		'ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd' \
 		'Restart=on-failure' \
 		'RestartSec=2' \

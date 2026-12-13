@@ -14,7 +14,8 @@
 //! Signals: SIGTERM and SIGINT shut down cleanly (sandboxes stopped, leases released, a clean
 //! exit recorded in `runs.json`). When `NOTIFY_SOCKET` is set, `READY=1` is sent once the unix
 //! socket listens and `STOPPING=1` when shutdown starts. A restart request (`safemode.set`)
-//! re-executes the binary after a clean shutdown. Exit codes: 0 clean, 1 start failure or fatal
+//! re-executes the binary after a clean shutdown, with no `STOPPING=1` and `NOTIFY_SOCKET` handed
+//! on (the unit's process never stops). Exit codes: 0 clean, 1 start failure or fatal
 //! error, 2 usage.
 
 use std::process::ExitCode;
@@ -73,8 +74,9 @@ fn init_logging(args: &Args, log_file: &std::path::Path) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    // Read and drop NOTIFY_SOCKET before any thread exists, so no child inherits it.
-    let notify = std::env::var("NOTIFY_SOCKET").ok().and_then(|v| NotifySocket::parse(&v));
+    // Read and drop NOTIFY_SOCKET before any thread exists, so no child inherits it (a restart hands it on).
+    let notify_raw = std::env::var("NOTIFY_SOCKET").ok();
+    let notify = notify_raw.as_deref().and_then(NotifySocket::parse);
     std::env::remove_var("NOTIFY_SOCKET");
 
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -123,7 +125,7 @@ fn main() -> ExitCode {
     drop(runtime);
 
     match reason {
-        Ok(ShutdownReason::Restart) => restart(&raw),
+        Ok(ShutdownReason::Restart) => restart(&raw, notify_raw.as_deref()),
         Ok(ShutdownReason::Requested) => ExitCode::SUCCESS,
         Ok(ShutdownReason::Fatal(e)) | Err(e) => {
             tracing::error!(error = %e, "bathys-hostd stopped with an error");
@@ -164,16 +166,32 @@ async fn run(config: HostConfig, notify: Option<NotifySocket>) -> Result<Shutdow
     });
     let reason = handle.wait().await;
     tracing::info!(?reason, "shutting down");
-    if let Some(n) = &notify {
-        let _ = n.send("STOPPING=1");
+    if let (Some(n), Some(s)) = (&notify, stopping(&reason)) {
+        let _ = n.send(s);
     }
     signals.abort();
     Ok(handle.shutdown().await)
 }
 
-/// Re-execute hostd in place (same binary, same arguments without `--safe`: safe mode now lives
-/// in `state/safe-mode`). Returns only if `exec` failed.
-fn restart(raw: &[String]) -> ExitCode {
+/// What hostd tells systemd as it shuts down: `STOPPING=1`, but not before a restart in place, which keeps the
+/// process (systemd would take the unit as stopping and kill it once `TimeoutStopSec` ran out).
+fn stopping(reason: &ShutdownReason) -> Option<&'static str> {
+    (!matches!(reason, ShutdownReason::Restart)).then_some("STOPPING=1")
+}
+
+/// hostd again in place: the same binary and arguments without `--safe` (safe mode now lives in `state/safe-mode`),
+/// with `NOTIFY_SOCKET` so it tells systemd it is ready and later stopping.
+fn restart_command(exe: std::path::PathBuf, raw: &[String], notify: Option<&str>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(raw.iter().filter(|a| a.as_str() != "--safe"));
+    if let Some(n) = notify {
+        cmd.env("NOTIFY_SOCKET", n);
+    }
+    cmd
+}
+
+/// Re-execute hostd in place ([`restart_command`]). Returns only if `exec` failed.
+fn restart(raw: &[String], notify: Option<&str>) -> ExitCode {
     use std::os::unix::process::CommandExt;
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -182,8 +200,7 @@ fn restart(raw: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let args: Vec<&String> = raw.iter().filter(|a| a.as_str() != "--safe").collect();
-    let err = std::process::Command::new(exe).args(args).exec();
+    let err = restart_command(exe, raw, notify).exec();
     eprintln!("bathys-hostd: cannot restart: {err}");
     ExitCode::from(1)
 }
@@ -206,5 +223,19 @@ mod tests {
         assert!(parse_args(v(&["--log-level"])).is_err());
         assert!(parse_args(v(&["--bogus"])).is_err());
         assert_eq!(parse_args(v(&["--help"])).unwrap_err(), "");
+    }
+
+    /// A safe-mode restart in place under the `Type=notify` unit (§2): no `STOPPING=1`, which would have systemd kill
+    /// the restarted hostd once `TimeoutStopSec` ran out (the bug-fix review), and the socket handed on.
+    #[test]
+    fn a_restart_in_place_is_no_stop_to_systemd() {
+        assert_eq!(stopping(&ShutdownReason::Restart), None);
+        assert_eq!(stopping(&ShutdownReason::Requested), Some("STOPPING=1"));
+        assert_eq!(stopping(&ShutdownReason::Fatal("x".into())), Some("STOPPING=1"));
+        let cmd = restart_command("/bin/hostd".into(), &v(&["--safe", "--log-level", "debug"]), Some("/run/notify"));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--log-level", "debug"]);
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(env, [(std::ffi::OsStr::new("NOTIFY_SOCKET"), Some(std::ffi::OsStr::new("/run/notify")))]);
+        assert_eq!(restart_command("/bin/hostd".into(), &[], None).get_envs().count(), 0);
     }
 }
