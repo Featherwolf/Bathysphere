@@ -30,7 +30,7 @@
 //   and so does an error in it. A slot has an error boundary of its own (Steam may draw it in a
 //   root of its own).
 import type { Elements } from "../elements";
-import { confine } from "../elements";
+import { confine, MODALS } from "../elements";
 import { MOUNT_ATTR } from "../constants";
 import { child, hostNode, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
@@ -67,7 +67,6 @@ const NAMES: Record<string, string> = { class: "className", for: "htmlFor", tabi
 /** Component props the host keeps (B, the D-pad and a modal's closing are the host's, §6.8 rules 9 and 12). */
 const HOSTS = new Set(["onCancelButton", "onGamepadDirection", "onEscKeypress", "bCancelDisabled", "bDisableBackgroundDismiss"]);
 const CLASS_PROPS = new Set(["className", "focusClassName", "focusWithinClassName", "modalClassName"]);
-const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition"]);
 /** The elements an `html` may be on, drawn as blocks (rule 2; hostd keeps it to these). */
 const FLOW = new Set(["article", "aside", "blockquote", "caption", "dd", "details", "dialog", "div", "fieldset", "figcaption", "figure", "footer", "form", "header", "li", "main", "nav", "section", "td", "th"]);
 /** Void elements: React throws for one with children (hostd drops them first). */

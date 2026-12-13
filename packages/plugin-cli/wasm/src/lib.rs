@@ -17,6 +17,13 @@
 //! | `text` | `{name?, authors?: [string]}` | `{name?: {reserved, highlyRestrictive}, authors: [{reserved, highlyRestrictive}]}` |
 //! | `instructions` | `{commands: [string]}` | `{results: [{adminReason, unparseable, runsCode}]}` |
 //! | `rules` | `{control?: [string], patterns?: [{pattern, value}]}` | `{control: [bool], patterns: [bool \| null]}` |
+//! | `elements` | `{plugin, tree}` | `{ok: true, tree, css: [bytes, rules], dropped}` or `{ok: false, pointer, message}` |
+//! | `css` | `{plugin, text}` | `{ok: true, text, rules, dropped}` or `{ok: false}` (over §6.9's limits) |
+//!
+//! `elements` and `css` are hostd's element-tree and stylesheet checks (§6.8, §6.9) for
+//! `bathys-port-check`: `dropped` lists `[kind, where]`, the first of each kind, as hostd logs them.
+//! Media references are made as hostd makes them; an element's `html` is not sanitised here, and the
+//! counts across a plugin's trees (`count_document`, its CSS totals) are the caller's.
 //!
 //! `rules` lets `@bathysphere/fake-host` apply hostd's string rules exactly: `control` is
 //! `rules::has_control` (bathys-proto's Unicode 15.1 tables), `patterns` whether a launch-option
@@ -38,6 +45,9 @@ use bathys_proto::manifest::{
     Permission,
 };
 use bathys_proto::rules;
+use bathys_proto::ui::css::{check_css, Dropped};
+use bathys_proto::ui::data_ref;
+use bathys_proto::ui::elements::{check_elements, Host};
 use serde_json::{json, Map, Value};
 
 /// Version of this wrapper (reported to the CLI).
@@ -246,6 +256,51 @@ fn instruction_rules(req: &Map<String, Value>) -> Value {
     json!({ "results": results })
 }
 
+/// What the checks get from hostd: media references as `media_ref` makes them, and no rich text.
+struct Checks;
+
+impl Host for Checks {
+    fn media(&mut self, url: &str) -> Option<String> {
+        Some(if url.starts_with("data:") {
+            data_ref(url)
+        } else {
+            url.to_owned()
+        })
+    }
+
+    fn doc(&mut self, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+}
+
+fn dropped(d: &Dropped) -> Value {
+    d.0.iter().map(|(kind, at)| json!([kind, at])).collect()
+}
+
+/// hostd's element-tree (`elements`) or stylesheet (`css`) check of one of `plugin`'s.
+fn ui_check(op: &str, req: &Map<String, Value>) -> Value {
+    let Some(plugin) = req.get("plugin").and_then(Value::as_str) else {
+        return error("`plugin` must be a string");
+    };
+    if op == "elements" {
+        return match check_elements(plugin, req.get("tree").unwrap_or(&Value::Null), &mut Checks) {
+            Ok(e) => {
+                json!({ "ok": true, "tree": e.tree, "css": [e.css_bytes, e.css_rules], "dropped": dropped(&e.dropped) })
+            }
+            Err(e) => json!({ "ok": false, "pointer": e.pointer, "message": e.kind.to_string() }),
+        };
+    }
+    let Some(text) = req.get("text").and_then(Value::as_str) else {
+        return error("`text` must be a string");
+    };
+    match check_css(plugin, text, &mut Checks) {
+        Some(s) => {
+            json!({ "ok": true, "text": s.text, "rules": s.rules, "dropped": dropped(&s.dropped) })
+        }
+        None => json!({ "ok": false }),
+    }
+}
+
 fn error(msg: &str) -> Value {
     json!({ "error": msg })
 }
@@ -296,6 +351,7 @@ fn dispatch(req: &Map<String, Value>) -> Value {
         Some("text") => text_rules(req),
         Some("instructions") => instruction_rules(req),
         Some("rules") => string_rules(req),
+        Some(op @ ("elements" | "css")) => ui_check(op, req),
         Some(other) => error(&format!("unknown op `{other}`")),
         None => error("`op` must be a string"),
     }

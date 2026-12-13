@@ -77,10 +77,11 @@ sandbox is ended then, so nothing is left running.
 
 ## Driving the plugin
 
-- `render(surface, id, ctx?)` opens a contribution and returns a `SurfaceHandle` (`tree`,
+- `render(surface, id, ctx?, format?)` opens a contribution and returns a `SurfaceHandle` (`tree`,
   `previousTree`, `inst`, `ctx`, `errorCard`, `find`, `findAll`, `click`, `change`, `submit`,
   `close`, `rerender`). Panels get the host's focus ctx (the game page or running game);
-  game-page sections take `{ appid }`.
+  game-page sections take `{ appid }`, routes `{ params }`. `format: "elements"` asks for element
+  trees (§6.8), kept as the plugin gives them, and `state.styles` holds its last `ui.styles`.
 - `click(q)`, `change(q, value)`, `submit(q, text)`, `action(q, "secondary" | "options")`,
   `event(handler, value?, scope?)` send `ui.event` the way a renderer would: the handler must be
   in the newest or previous tree, values are checked against the node (a slider value in range and

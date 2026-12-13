@@ -7,6 +7,7 @@
  */
 import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
 import { bg, bridge, broker, components, Elements, inSlot, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
+import { UNSUPPORTED } from "./unsupported.js";
 
 const noop = () => {};
 
@@ -75,7 +76,7 @@ export const {
   findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, getFocusNavController,
   getGamepadNavigationTrees, getReactRoot, openFilePicker, removeHookStubs, replacePatch, showContextMenu,
   wrapReactType,
-} = new Proxy({}, { get: (_, name) => unsupported(String(name)) }) as Record<string, (...args: unknown[]) => never>;
+} = Object.fromEntries(UNSUPPORTED.map((n) => [n, unsupported(n)])) as Record<(typeof UNSUPPORTED)[number], (...args: unknown[]) => never>;
 
 type Modal = { id?: string; closed?: boolean; root?: Root; close(): Promise<unknown>; cancel(): void };
 /** Set by the loader: the surface instance the user last used (a modal's parent, with its format), the modal, the Quick Access tab. */

@@ -194,6 +194,22 @@ export function protoCheckPackage(text: string, files: Iterable<string>): ProtoR
   return run({ op: "package", text, files: [...files] }) as unknown as ProtoResult;
 }
 
+/** What one of hostd's element-tree or CSS checks dropped: `[kind, where]`, the first of each kind (§6.8 rule 3). */
+export type ProtoDropped = [string, string][];
+
+/**
+ * hostd's check of an element tree of `plugin` (§6.8): the tree it delivers, its `style` elements' checked bytes and
+ * rules, and what it dropped, or why it draws the error card.
+ */
+export function protoCheckElements(plugin: string, tree: unknown): { ok: true; tree: unknown; css: [number, number]; dropped: ProtoDropped } | { ok: false; pointer: string; message: string } {
+  return run({ op: "elements", plugin, tree }) as never;
+}
+
+/** hostd's check of a stylesheet of `plugin` (§6.9): its checked text and what it dropped, or not ok when over §6.9's limits. */
+export function protoCheckCss(plugin: string, text: string): { ok: true; text: string; rules: number; dropped: ProtoDropped } | { ok: false } {
+  return run({ op: "css", plugin, text }) as never;
+}
+
 let tablesCache: ProtoTables | undefined;
 
 /** bathys-proto's permission, broker-method and event tables (§3.3, §5.2, §5.3). */

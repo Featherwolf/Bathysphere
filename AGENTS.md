@@ -127,7 +127,7 @@ fetches them.
 - `packages/decky`: the Decky stand-ins, a React frontend and the Python bridge (`python/`).
 - Also in `packages/`: `sdk`, `renderer`, `plugin-cli`, `fake-host`, `codemod`, `shim`, `shim-l3`.
 - `apps/web`: the web UI.
-- `tools/`: `review`, `clean-room`, `compat-ci`, `device-probe`, `hw-conformance`.
+- `tools/`: `review`, `port-check`, `clean-room`, `compat-ci`, `device-probe`, `hw-conformance`.
 
 ## Roadmap
 
@@ -158,6 +158,8 @@ Done:
   instead of making a Decky zip (#30). Then plugin secrets moved to the plugin: the fork makes its own
   draft release, with EnhancedGV's Hasheous key from its own secret, packed with the Bathysphere
   commit it pins, and Bathysphere's release holds no plugin key and no token into the fork.
+- For fork developers: the porting guide `docs/porting-decky.md` and `bathys-port-check` (`tools/port-check`), which
+  reports what a fork meets in Bathysphere with hostd's checks and shim-l3's paint budget.
 
 In progress: Decky plugins drawn as they look on Decky (under Next), in steps: 2a, bathys-proto's checks of element
 trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#45: manifest `look`, `format:

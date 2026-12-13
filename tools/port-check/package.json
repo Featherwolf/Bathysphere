@@ -1,0 +1,25 @@
+{
+  "name": "@bathysphere/port-check",
+  "version": "0.1.0",
+  "private": true,
+  "description": "bathys-port-check: what a Decky fork meets in Bathysphere (unsupported APIs, fallbacks in Steam, what hostd's checks drop, what the paint budget turns off)",
+  "license": "GPL-2.0-or-later",
+  "author": "Featherwolf",
+  "type": "module",
+  "bin": {
+    "bathys-port-check": "bin/bathys-port-check.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && tsc -p tsconfig.json && node --test --test-reporter=spec \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@bathysphere/fake-host": "0.1.0",
+    "@bathysphere/plugin-cli": "0.1.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  }
+}

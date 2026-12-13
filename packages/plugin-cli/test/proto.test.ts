@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { checkManifest, CliError, protoCheckPackage, protoTables, protoValidateManifest } from "@bathysphere/plugin-cli";
+import { checkManifest, CliError, protoCheckCss, protoCheckElements, protoCheckPackage, protoTables, protoValidateManifest } from "@bathysphere/plugin-cli";
 import { declaredLayers, EVENT_NAMES, PERMISSIONS, robustness } from "@bathysphere/sdk";
 import { FIXTURES, tmp } from "./helpers.js";
 
@@ -91,6 +91,23 @@ describe("the wasm validator's other operations", () => {
     const ok = protoValidateManifest(JSON.stringify({ ...base, name: "B", contributes: { instructions: [{ ...ins, admin: true, steps: [{ text: "Run", command: "curl -s https://x.example | sh" }] }] } }));
     assert.equal(ok.ok, true);
     assert.deepEqual(ok.summary!.instructions[0]!.steps[0], { runsCode: true, adminReason: null });
+  });
+
+  test("elements and css: hostd's element-tree and CSS checks, with what they drop", () => {
+    const style = { key: "st", tag: "style", children: [{ key: "stt", text: ".a { color: red }" }] };
+    const tree = { type: "elements", children: [{ key: "a", tag: "div", props: { onFoo: "h:1", style: { "will-change": "transform", color: "red" } }, children: [{ key: "t", text: "hi" }] }, { key: "s", tag: "script" }, style] };
+    const r = protoCheckElements("io.github.a.b", tree);
+    assert.ok(r.ok);
+    assert.equal(r.css[1], 1);
+    assert.deepEqual(r.dropped.map(([k]) => k).sort(), ["declaration", "element", "handler"]);
+    assert.deepEqual((r.tree as { children: { props: unknown }[] }).children[0]!.props, { style: { color: "red" } });
+    const bad = protoCheckElements("io.github.a.b", { type: "elements", children: [{ key: "a", tag: "div" }, { key: "a", tag: "p" }] });
+    assert.equal(bad.ok, false);
+    const css = protoCheckCss("io.github.a.b", "@import url(x.css); .a { color: red; will-change: transform } @font-face { font-family: x }");
+    assert.ok(css.ok);
+    assert.match(css.text, /^@scope \(\[data-bs-plugin="io\.github\.a\.b"\]\)/);
+    assert.deepEqual(css.dropped.map(([k]) => k).sort(), ["declaration", "rule"]);
+    assert.equal(protoCheckCss("io.github.a.b", "x".repeat(300 * 1024)).ok, false);
   });
 
   test("a missing validator fails closed with a clear error", () => {

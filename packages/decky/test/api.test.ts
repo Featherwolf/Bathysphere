@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { createElement } from "react";
 import * as decky from "../src/index.js";
+import { UNSUPPORTED } from "../src/unsupported.js";
 import { mount } from "../src/renderer.js";
 import { host } from "./helpers.js";
 
@@ -103,7 +104,7 @@ test("helpers work as their names say; exports not provided yet throw ENOTSUP", 
   const t0 = Date.now();
   await decky.sleep(20);
   assert.ok(Date.now() - t0 >= 15);
-  for (const f of [decky.openFilePicker, decky.createPortal, decky.showContextMenu, decky.findModuleChild, decky.afterPatch, decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
+  for (const f of [...UNSUPPORTED.map((n) => decky[n]), decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
   assert.equal(mount(createElement(decky.Tabs), () => {}).children[0]!.type, "Tabs", "a component the map does not know is a host type of its own name");
 });
 
