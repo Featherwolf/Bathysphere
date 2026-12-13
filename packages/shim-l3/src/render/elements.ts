@@ -244,8 +244,21 @@ export class Target {
   private ro: ResizeObserver | null = null;
   /** Frames the backstop still watches (0: not watching). */
   private watching = 0;
-  /** No trial before this (performance time): the last one found Steam's own frames. */
+  /** No trial before this (performance time): the last one did not turn the look off. */
   private calm = -Infinity;
+  /** A trial hides the mounts: the newest tree waits in `held`. */
+  private holding = false;
+  private held: [unknown, unknown] | null = null;
+  /** Ends a trial this target started (it closed, or its window was hidden). */
+  private untrial: (() => void) | null = null;
+
+  /** A trial hides (or shows again) this target's mounts; a tree that came meanwhile is drawn when they show. */
+  hold(on: boolean): void {
+    this.holding = on;
+    const h = this.held;
+    this.held = null;
+    if (!on && h) this.set(h[0], h[1]);
+  }
   closed = false;
 
   constructor(
@@ -272,6 +285,11 @@ export class Target {
   /** A tree arrived; false when it is not an element tree (a §6 one). */
   set(tree: unknown, rev: unknown): boolean {
     if (!isObject(tree) || tree["type"] !== "elements") return false;
+    // while a trial hides the mounts, the newest tree waits (drawing it would make the hidden frames the plugin's)
+    if (this.holding) {
+      this.held = [tree, rev];
+      return true;
+    }
     this.tree = Array.isArray(tree["children"]) ? (tree["children"] as Node[]) : [];
     this.rev = rev;
     moveTracker(this.doc).commits.set(this.plugin, Date.now());
@@ -346,16 +364,17 @@ export class Target {
   /**
    * The frame backstop (rule 15), after a mount is shown, updated or a measure turned something off: within the next
    * 30 frames, one over 1 s turns the plugin's element look off, and 10 averaging over 60 ms are tried first: the
-   * plugin's mounts are hidden (`content-visibility`, their size kept) for 10 frames, and if those average more than
-   * half as much the frames are Steam's own (no trial on this instance for 10 s); else they are shown again, and 10
-   * frames averaging over 60 ms and over twice the hidden ones turn the look off. One frame decides nothing but a
+   * plugin's mounts in this window are hidden (`content-visibility`, their size kept; trees wait) for 10 frames, and
+   * if those average more than half as much the frames are Steam's own; else they are shown again, and 10 frames
+   * averaging over 60 ms and over twice the hidden ones turn the look off. A trial that does not turn it off means
+   * none on this instance for 10 s; one ends when its target closes or its window is hidden. One frame decides nothing but a
    * stall, so neither a steady cost under a threshold, spaced spikes, nor a hitch of Steam's during the trial get by.
    * A one-off cost (images decoded on a first draw) does not come back. A hidden window draws no frames: none is
    * watched while it is hidden, and the gap across it is no frame.
    */
   frames(): void {
     const win = this.doc.defaultView;
-    if (this.closed || this.slow !== null || !win || this.doc.hidden) return;
+    if (this.closed || this.slow !== null || !win) return;
     const was = this.watching;
     this.watching = WATCH_FRAMES;
     if (was) return;
@@ -366,19 +385,31 @@ export class Target {
     let shownMean = 0;
     let hiddenMean = 0;
     const mean = (): number => ds.reduce((x, y) => x + y, 0) / ds.length;
-    let tried: HTMLElement[] = [];
+    // the plugin's targets in this window (another window draws its own frames)
+    let tried: Target[] = [];
     const hide = (on: boolean): void => {
-      if (on) tried = [...(targetsOf.get(this.plugin) ?? [])].flatMap((t) => [...t.mounts]);
-      const sizes = tried.map((m) => `${m.offsetWidth}px ${m.offsetHeight}px`);
-      tried.forEach((m, i) => {
+      if (on) tried = [...(targetsOf.get(this.plugin) ?? [])].filter((t) => t.doc === this.doc);
+      const ms = tried.flatMap((t) => [...t.mounts]);
+      const sizes = ms.map((m) => `${m.offsetWidth}px ${m.offsetHeight}px`);
+      ms.forEach((m, i) => {
         m.style.setProperty("contain-intrinsic-size", on ? sizes[i]! : "");
         m.style.setProperty("content-visibility", on ? "hidden" : "");
       });
-      if (!on) tried = [];
+      for (const t of tried) t.hold(on);
+      if (on) {
+        const gone = (): void => void (this.doc.hidden && end());
+        this.doc.addEventListener("visibilitychange", gone);
+        this.untrial = () => (this.doc.removeEventListener("visibilitychange", gone), hide(false));
+      } else tried = [];
+    };
+    const end = (): void => {
+      const u = this.untrial;
+      this.untrial = null;
+      u?.();
     };
     const trip = (ms: number): void => {
       this.watching = 0;
-      hide(false);
+      end();
       slowPlugins.set(this.plugin, Math.round(ms));
       this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
       for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
@@ -386,8 +417,8 @@ export class Target {
     const step = (now: number): void => {
       const d = now - last;
       last = now;
-      // closed, hidden, or another instance of the plugin tripped it already
-      if (this.closed || this.doc.hidden || this.slow !== null) return void ((this.watching = 0), hide(false));
+      // closed, hidden, ended (its window was hidden), or another instance of the plugin tripped it already
+      if (this.closed || this.doc.hidden || this.slow !== null || (phase === "hidden" && !this.untrial)) return void ((this.watching = 0), end());
       // across a hidden window: no frame
       if (moveTracker(this.doc).visAt > now - d) return void win.requestAnimationFrame(step);
       if (d > STALL_MS && phase !== "hidden") return trip(d);
@@ -399,7 +430,7 @@ export class Target {
       } else if (ds.length === MEAN_FRAMES) {
         if (phase === "hidden") {
           hiddenMean = mean();
-          hide(false);
+          end();
           if (hiddenMean > shownMean / 2) ((this.calm = now + CALM_MS), (phase = "watch"));
           else phase = "shown";
         } else if (mean() > SLOW_MEAN && mean() > 2 * hiddenMean) return trip(Math.max(...ds));
@@ -511,6 +542,7 @@ export class Target {
 
   close(): void {
     this.closed = true;
+    this.untrial?.();
     targetsOf.get(this.plugin)?.delete(this);
     this.ro?.disconnect();
     const win = this.doc.defaultView;

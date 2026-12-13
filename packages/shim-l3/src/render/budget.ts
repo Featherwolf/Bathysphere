@@ -21,18 +21,28 @@ export interface Drop {
 const PROPS = ["backdrop-filter", "mix-blend-mode", "filter", "transform", "translate", "rotate", "scale", "perspective", "mask-image", "box-shadow", "text-shadow", "stroke-dasharray", "background-image", "background-color"];
 const OFF = (p: string): string => (p === "mix-blend-mode" ? "normal" : p === "background-color" ? "transparent" : "none");
 const NONE = new Set<string>();
-const PSEUDOS = ["::before", "::after"] as const;
+/** Pseudo-elements a plugin rule can give an element (hostd allows these); `::before` and `::after` exist only with a `content`. */
+const PSEUDOS = ["::before", "::after", "::first-line", "::first-letter", "::placeholder"];
+const CONTENT = new Set(["::before", "::after"]);
 /** An element's turned-off pseudo-element effects, as `before:filter` tokens (hostd refuses `data-bathysphere-*` in trees). */
 const OFF_ATTR = "data-bathysphere-off";
 const LAYER = `bathysphere-budget-${Math.random().toString(36).slice(2)}`;
-/** The host rules that turn a pseudo-element's effects off, once per document, first in it. */
+/** The host rules that turn a pseudo-element's effects off, once per document, first in it (gone at teardown). */
+const ruled = new Set<HTMLStyleElement>();
 function offRules(doc: Document): void {
-  if (doc.querySelector("style[data-bathysphere-l3-budget]")) return;
+  if ([...ruled].some((s) => s.ownerDocument === doc && s.isConnected)) return;
   const s = doc.createElement("style");
+  ruled.add(s);
   s.setAttribute("data-bathysphere-l3-budget", "");
-  s.textContent = `@layer ${LAYER} { ${PSEUDOS.flatMap((w) => PROPS.map((p) => `[${OFF_ATTR}~="${w.slice(2)}:${p}"]${w} { ${p}: ${OFF(p)} !important; }`)).join(" ")} }`;
+  s.textContent = `@layer ${LAYER} { ${PSEUDOS.flatMap((w) => PROPS.map((p) => `[${OFF_ATTR}~="${w.slice(2)}:${p}"]${w} { ${p}: ${OFF(p)} !important; transition: none !important; }`)).join(" ")} }`;
   (doc.head ?? doc.documentElement).prepend(s);
 }
+/** Teardown: the host rules go (a plugin's mounts are gone with shim-l3). */
+export function clearOffRules(): void {
+  for (const s of ruled) s.remove();
+  ruled.clear();
+}
+
 /** Events that may bring a style the plugin's sheets do not show ahead: a measure at most 10 times a second (hover is counted ahead). */
 const EVENTS = ["animationstart", "transitionrun", "pointerdown", "focusin", "focusout", "change", "input"];
 const NEUTRAL = /^(?:|none|normal|initial|inherit|unset|revert|revert-layer|transparent|rgba\(0, 0, 0, 0\))$/i;
@@ -174,10 +184,11 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
         const { selectorText, style } = r as CSSStyleRule;
         const d = take(style);
         // each selector of the list, with its pseudo-element taken off
-        for (const one of selectorText.split(/,(?![^(]*\))/)) {
-          const m = /::?(before|after)\s*$/.exec(one);
+        for (const raw of split(selectorText)) {
+          const one = scope ? raw.replace(/:scope(?![\w-])/g, `:is(${scope})`) : raw;
+          const m = /::?(before|after|first-line|first-letter|placeholder)\s*$/.exec(one);
           const ps = m ? `::${m[1]}` : "";
-          const sel = held((scope ? one.replace(/:scope(?![\w-])/g, `:is(${scope})`) : one).slice(0, m ? m.index : undefined));
+          const sel = held(one.slice(0, m ? m.index : undefined)) || "*";
           if (ps) t.pseudo.push([sel, ps]);
           if (d.length && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
         }
@@ -278,7 +289,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
 
     for (const el of mount.querySelectorAll("*")) for (const pe of ["", ...(pseudos.get(el) ?? [])]) {
       const cs = pe ? win.getComputedStyle(el, pe) : win.getComputedStyle(el);
-      if (pe && /^(?:none|normal)$/.test(cs.content)) continue;
+      if (CONTENT.has(pe) && /^(?:none|normal)$/.test(cs.content) && !state.get(pe)!.has(el)) continue;
       const inline = !pe && el.hasAttribute("style") ? style(el) : null;
       // what its state rules and the keyframes it or they name give it
       const more = new Map<string, string[]>();
@@ -321,6 +332,9 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           }
         }),
         area: once(() => {
+          // a pseudo-element with a size of its own (positioned over the mount, say): that box, at most the mount
+          const [pw, ph] = pe ? [parseFloat(cs.width), parseFloat(cs.height)] : [NaN, NaN];
+          if (Number.isFinite(pw) && Number.isFinite(ph)) return Math.min(1, (pw * ph) / (box.w * box.h));
           const e = el.getBoundingClientRect();
           const w = Math.min(e.right, box.x + box.w) - Math.max(e.left, box.x);
           const h = Math.min(e.bottom, box.y + box.h) - Math.max(e.top, box.y);
@@ -354,7 +368,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           if (pe) {
             offRules(mount.ownerDocument);
             el.setAttribute(OFF_ATTR, [...new Set([...(el.getAttribute(OFF_ATTR) ?? "").split(" ").filter(Boolean), `${pe.slice(2)}:${p}`])].join(" "));
-          } else style(el).setProperty(p, OFF(p), "important");
+          } else (style(el).setProperty("transition", "none", "important"), style(el).setProperty(p, OFF(p), "important"));
           (turned.get(el) ?? turned.set(el, new Set()).get(el)!).add(pe + p);
         }
         n += over.length;

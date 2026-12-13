@@ -22,6 +22,7 @@ import { ViteRegistry, type ViteEnv } from "./registry/vite";
 import { Slicer, type ModuleSystem } from "./registry/types";
 import { WebpackRegistry, webpackChunks } from "./registry/webpack";
 import { resolve, selectorClasses, type Resolution } from "./resolver";
+import { clearOffRules } from "./render/budget";
 import { elementKit, untrackMoves, type ElementKit } from "./render/elements";
 import { slotKit, type SteamComponents } from "./render/slot";
 import { mainDocument, mainWindows } from "./steamwin";
@@ -284,6 +285,7 @@ export class L3 {
     this.surfaces.closeAll();
     this.elements?.E.styles.clear();
     untrackMoves();
+    clearOffRules();
     this.media.destroy();
   }
 

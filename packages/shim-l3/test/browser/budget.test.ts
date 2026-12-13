@@ -38,7 +38,8 @@ async function mount(html: string, css = "", size = "1000px"): Promise<string[]>
   );
   await page.addScriptTag({ content: PROBE });
   return page.evaluate<string[]>(`
-    window.offs = () => [...document.querySelectorAll("#m *")].flatMap((e) => [...e.style].filter((p) => e.style.getPropertyPriority(p)).map((p) => e.id + ":" + p)).sort();
+    // what the budget set (its transition:none, which comes with every one, left out)
+    window.offs = () => [...document.querySelectorAll("#m *")].flatMap((e) => [...e.style].filter((p) => e.style.getPropertyPriority(p) && !p.startsWith("transition")).map((p) => e.id + ":" + p)).sort();
     window.drops = [];
     window.stop = __probe.budget(document.getElementById("m"), () => [document.getElementById("css").sheet], (d) => drops.push(d));
     offs();
@@ -165,7 +166,7 @@ test("a class added later is measured again within a frame; what was turned off 
 test("a ::before or ::after a plugin rule gives is measured as an element; one over a limit is turned off by a host rule its !important and @layer cannot beat", async () => {
   await mount(
     n(6, (i) => `<div id="d${i}" class="b" style="height: 4px"></div>`),
-    scoped(`.b::before { content: ""; backdrop-filter: blur(2px) !important; } @layer x { .b::after { content: ""; filter: blur(100px) !important; } } .b:hover::after { box-shadow: 0 0 1px red; }`),
+    scoped(`:scope .b::before { content: ""; backdrop-filter: blur(2px) !important; } @layer x { :scope .b::after { content: ""; filter: blur(100px) !important; } } :scope .b:hover::after { box-shadow: 0 0 1px red; }`),
   );
   const got = await page.evaluate<string[][]>(`[...document.querySelectorAll(".b")].map((e) => [getComputedStyle(e, "::before").backdropFilter, getComputedStyle(e, "::after").filter])`);
   // four ::before blends kept, the fifth and sixth turned off; every ::after's 100px blur is over the 64px radius
@@ -175,6 +176,45 @@ test("a ::before or ::after a plugin rule gives is measured as an element; one o
   // nothing set inline: the tokens say what is off
   assert.deepEqual(await offs(), []);
   assert.equal(await page.evaluate(`document.getElementById("d5").getAttribute("data-bathysphere-off")`), "after:filter before:backdrop-filter");
+});
+
+test("a transition does not keep a turned-off declaration on (a running transition beats !important)", async () => {
+  const first = await mount(
+    n(6, (i) => `<div id="t${i}" class="t" style="height: 4px"></div>`),
+    scoped(`:scope .t { backdrop-filter: blur(2px); transition: all 1000s; } :scope .t::before { content: ""; backdrop-filter: blur(2px); transition: backdrop-filter 1000s; }`),
+  );
+  await change("");
+  await page.waitForTimeout(500);
+  const got = await page.evaluate<string[][]>(`[...document.querySelectorAll(".t")].map((e) => [getComputedStyle(e).backdropFilter, getComputedStyle(e, "::before").backdropFilter])`);
+  // 4 blends in the mount, in tree order: the first two elements and their ::before kept, the rest off at once
+  assert.deepEqual(got.map((x) => x.join("|")), ["blur(2px)|blur(2px)", "blur(2px)|blur(2px)", "none|none", "none|none", "none|none", "none|none"]);
+  assert.ok(first.includes("t5:backdrop-filter"), first.join(" "));
+});
+
+test("a ::before whose content only a state rule gives counts before the state holds; a selector list with nested parentheses keeps its rules", async () => {
+  await mount(
+    `<div class="l">${n(10, (i) => `<i id="i${i}" class="i" style="display: block; height: 2px"></i>`)}</div>` + n(4, (i) => `<b id="h${i}" class="h a" style="display: block; height: 2px"></b>`),
+    scoped(`:scope .l:hover .i::before { content: ""; backdrop-filter: blur(2px); } :scope .h:is(:scope .a, :scope .c:not(:scope .d)):hover { backdrop-filter: blur(2px); }`),
+  );
+  const kinds = (await drops()).flat();
+  // 10 ::before and 4 elements that can reach a blend: 10 over the 4
+  assert.deepEqual(kinds, [{ kind: "blend", n: 10 }]);
+});
+
+test("a pseudo-element's painted area is its own box (positioned over the mount), and ::first-line is measured too", async () => {
+  await mount(n(20, (i) => `<div id="g${i}" class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { content: ""; position: absolute; inset: 0; background: linear-gradient(red, blue); }`));
+  // each gradient covers the mount: 4 layers, so 16 mounts' worth holds 4 of the 20
+  assert.deepEqual((await drops()).flat(), [{ kind: "area", n: 16 }]);
+  await mount(n(200, (i) => `<p id="p${i}" class="p">x</p>`), scoped(`:scope .p::first-line { text-shadow: 0 0 2px red; }`));
+  assert.deepEqual((await drops()).flat(), [{ kind: "textShadow", n: 72 }]);
+});
+
+test("a mount the frame backstop hides for a trial is not measured; shown again it is", async () => {
+  await mount(`<div id="x"></div>`, scoped(""));
+  await change(`document.getElementById("m").style.setProperty("content-visibility", "hidden"); document.getElementById("css").sheet.insertRule('#x.on { filter: blur(100px) }'); document.getElementById("x").classList.add("on");`);
+  assert.deepEqual(await offs(), []);
+  await change(`document.getElementById("m").style.removeProperty("content-visibility")`);
+  assert.deepEqual(await offs(), ["x:filter"]);
 });
 
 test("a slot drawn inside the mount counts toward it: its elements are not a budget apart", async () => {
