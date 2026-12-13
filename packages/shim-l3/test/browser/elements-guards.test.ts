@@ -227,10 +227,13 @@ const slowFrames = (frames: number, ms: number, onlyShown = false): Promise<unkn
     const spin = () => { if (!${onlyShown} || getComputedStyle(m).contentVisibility !== "hidden") { const t = performance.now(); while (performance.now() - t < ${ms}); } if (--n > 0) requestAnimationFrame(spin); };
     requestAnimationFrame(spin); return true; })()`);
 const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
+/** The backstop acting, as step 5 will have it (it only reports until then): trials, strikes, the look off. */
+const acting = (): Promise<unknown> => host.value("globalThis.__bsBackstop = true");
 
 test("the frame backstop: a hitch, or Steam's own slow frames (as slow with the mount hidden), are nothing; the trial keeps the mount's size", async () => {
   await start();
   await section();
+  await acting();
   await host.push("surface.tree", { ...at, tree: tree({ key: "a", tag: "p", children: [{ key: "at", text: "one hitch" }] }), rev: 2 });
   await slowFrames(1, 150);
   await sleep(800);
@@ -255,6 +258,9 @@ test("the frame backstop: a plugin's steady cost under 100 ms a frame is reporte
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:9", tree: confirm([{ key: "mp", tag: "p", children: [{ key: "mpt", text: "in a modal" }] }]), rev: 2 });
   await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("in a modal")`), "the modal");
   await host.push("surface.tree", { ...at, tree: tree({ key: "b", tag: "p", children: [{ key: "bt", text: "costly" }] }), rev: 3 });
+  // whether the section is ever hidden (a trial): not while the backstop only reports
+  await host.value(`(() => { window.__hid = false; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
+    const f = () => { if (getComputedStyle(m).contentVisibility === "hidden") window.__hid = true; requestAnimationFrame(f); }; requestAnimationFrame(f); return true; })()`);
   // 99 ms a frame, never one over 100 ms: caught by the 10-frame mean
   await slowFrames(45, 99, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
@@ -268,11 +274,11 @@ test("the frame backstop: a plugin's steady cost under 100 ms a frame is reporte
   await slowFrames(30, 150, true);
   await sleep(500);
   assert.equal(paints().length, 1);
-  assert.equal(await host.value<boolean>(`getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility === "hidden"`), false, "no trial since");
+  assert.equal(await host.value<boolean>("window.__hid"), false, "no trial: nothing was hidden");
   assert.deepEqual(pageErrors, []);
 });
 
-test("the frame backstop samples while a mount is shown: a cost that starts long after the last draw turns the look off", async () => {
+test("the frame backstop samples while a mount is shown: a cost that starts long after the last draw is reported", async () => {
   await start();
   await section();
   // about 90 frames since the last draw (an animation's delay, say): probing by then
@@ -286,6 +292,7 @@ test("the frame backstop samples while a mount is shown: a cost that starts long
 test("the frame backstop: after a trial finds Steam's own slow frames, a cost on top of them is still tried", async () => {
   await start();
   await section();
+  await acting();
   // Steam's: 70 ms frames whether the mount shows or not (a trial, then the calm); then the plugin's: 300 ms while it shows
   await host.value(`(() => { let n = 52; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
     const spin = () => { const ms = n > 27 || getComputedStyle(m).contentVisibility === "hidden" ? 70 : 300; const t = performance.now(); while (performance.now() - t < ms); if (--n > 0) requestAnimationFrame(spin); };
@@ -310,6 +317,7 @@ test("the frame backstop costs no frame when nothing is slow: once 60 frames are
 test("the frame backstop: a cost that comes back between trials turns the look off (3 strikes within 30 s)", async () => {
   await start();
   await section();
+  await acting();
   // a 1.1 s stall every 25th frame the mount shows (a step animation relaying out a long page, say)
   await host.value(`(() => { let n = 150, k = 0; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
     const spin = () => { if (getComputedStyle(m).contentVisibility !== "hidden" && ++k % 25 === 0) { const t = performance.now(); while (performance.now() - t < 1100); } if (--n > 0) requestAnimationFrame(spin); };
@@ -322,6 +330,7 @@ test("the frame backstop: a cost that comes back between trials turns the look o
 test("the frame backstop: on a slow machine (Steam's own frames slow) one trial, then none while they stay slow", async () => {
   await start();
   await section();
+  await acting();
   await host.value(`(() => { window.__trials = 0; let was = false, n = 125; const m = document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]");
     const spin = () => { const h = getComputedStyle(m).contentVisibility === "hidden"; if (h && !was) __trials++; was = h; const t = performance.now(); while (performance.now() - t < 100); if (--n > 0) requestAnimationFrame(spin); };
     requestAnimationFrame(spin); return true; })()`);
@@ -335,6 +344,7 @@ test("the frame backstop's trial gives the focus back, holds trees until it ends
   const field = { key: "in", tag: "input", props: {} };
   await start(() => tree(field));
   await section();
+  await acting();
   const hidden = (): Promise<boolean> => host.value<boolean>(`getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility === "hidden"`);
   const has = (s: string): Promise<boolean> => host.value<boolean>(`document.querySelector('${SCOPE}').textContent.includes(${JSON.stringify(s)})`);
   await host.value(`document.querySelector('${SCOPE} input').focus()`);
@@ -382,6 +392,7 @@ test("the paint budget's host rules go at teardown", async () => {
 test("the frame backstop: no frame is watched in a hidden window, nor the gap across one; a frame over 1 s is tried, and stalls that come back with the mount shown turn the look off", async () => {
   await start();
   await section();
+  await acting();
   const stall = (ms: number, frames = 1): Promise<unknown> =>
     host.value(`(() => { let n = ${frames}; const spin = () => { const t = performance.now(); while (performance.now() - t < ${ms}); if (--n > 0) requestAnimationFrame(spin); }; requestAnimationFrame(spin); return true; })()`);
   // hidden (as Steam's window minimised): a draw then is not watched

@@ -454,10 +454,16 @@ mod tests {
         let unknown_setting =
             run(json!({"type": "panel", "children": [{"type": "setting", "key": "nope"}]}), &mut HashMap::new());
         assert!(unknown_setting.error.is_some());
-        // A doc over its limits is an error card too.
-        let imgs = "<img src=\"https://img.example.com/a.png\" alt=\"\">".repeat(60);
-        let d = run(json!({"type": "panel", "children": [{"type": "richText", "html": imgs}]}), &mut HashMap::new());
-        assert!(d.error.unwrap().to_string().contains("images"));
+        // The sanitiser keeps 50 images a doc (60 given: no error); five docs of 50 hold more remote images than a tree
+        // may (200): an error card.
+        let imgs = |k: usize| {
+            (0..60).map(|i| format!("<img src=\"https://img.example.com/{k}/{i}.png\" alt=\"\">")).collect::<String>()
+        };
+        let d = run(json!({"type": "panel", "children": [{"type": "richText", "html": imgs(0)}]}), &mut HashMap::new());
+        assert!(d.error.is_none(), "{:?}", d.error);
+        let five: Vec<Value> = (0..5).map(|k| json!({"type": "richText", "html": imgs(k)})).collect();
+        let d = run(json!({"type": "panel", "children": five}), &mut HashMap::new());
+        assert!(d.error.is_some());
     }
 
     #[test]

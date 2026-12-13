@@ -225,10 +225,12 @@ const EVERY_FRAMES = 60;
 const PROBE_MS = 1000;
 
 /**
- * Does the frame backstop turn a plugin's element look off? Not until step 5 tunes it on a device: until then it reports
- * the plugin once a window (`ui.paint` `slowMs`, which hostd logs) and samples it there no more.
+ * Does the frame backstop act (try a plugin by hiding its mounts, then turn its look off)? Not until step 5 tunes it on
+ * a device: until then, when frames get slow while a plugin's mount shows, it reports the plugin once a window
+ * (`ui.paint` `slowMs`, which hostd logs), hides nothing, and samples it there no more. Step 5 and the tests turn it on
+ * with `globalThis.__bsBackstop` (a plugin's code never runs in Steam).
  */
-const TURNS_OFF = false;
+const acts = (): boolean => (globalThis as { __bsBackstop?: unknown }).__bsBackstop === true;
 
 /** Plugins whose element look the frame backstop turned off (the frame, ms), and each plugin's live targets (rule 15 acts on all its mounts). */
 const slowPlugins = new Map<string, number>();
@@ -443,7 +445,7 @@ export class Target {
       stop();
       this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
       (reported.get(this.doc) ?? reported.set(this.doc, new Set()).get(this.doc)!).add(this.plugin);
-      if (TURNS_OFF) {
+      if (acts()) {
         slowPlugins.set(this.plugin, Math.round(ms));
         for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
       }
@@ -463,7 +465,8 @@ export class Target {
         const full = ds.length === MEAN_FRAMES;
         if (full && sum() <= SLOW_MEAN * MEAN_FRAMES) this.base = 0;
         const m = d > STALL_MS ? d : full ? sum() / MEAN_FRAMES : 0;
-        if (m > SLOW_MEAN && m > 2 * this.base) ((shownMean = m), (phase = "hidden"), (ds = []), hide(true));
+        // slow: tried (or, while the backstop only reports, reported)
+        if (m > SLOW_MEAN && m > 2 * this.base) return acts() ? ((shownMean = m), (phase = "hidden"), (ds = []), hide(true), false) : trip(m);
         return false;
       }
       if (ds.length < MEAN_FRAMES) return false;

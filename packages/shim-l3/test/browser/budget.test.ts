@@ -246,6 +246,36 @@ test("a var() counts with every value its custom property takes in the plugin's 
   assert.deepEqual(await offs(), []);
 });
 
+test("a var() is read one at a time and computed by the browser: fast, case-blind, past its bounds over the limit", async () => {
+  // ten var()s, each of four values: read one at a time (41 texts), not every combination (a million)
+  const sum = Array.from({ length: 10 }, () => "var(--a)").join(" + ");
+  const t0 = Date.now();
+  await mount(n(50, () => `<div class="c" style="height: 2px"></div>`), scoped(`:scope .c { --a: 1px; filter: blur(calc(${sum})); } ${n(4, (i) => `:scope .c:hover:nth-child(${i + 1}n) { --a: ${i + 2}px; } `)}`));
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  // computed, not read as text (10px * 30 is 300px), and in any case
+  await mount(`<div class="p">${n(2, (i) => `<div id="k${i}" class="k${i}" style="height: 2px"></div>`)}</div>`,
+    `@keyframes kv { 50% { --v: 10px; } } ${scoped(`:scope .p { animation: kv 10s infinite; } :scope .k0 { filter: blur(calc(var(--v) * 30)); } :scope .k1 { filter: blur(VAR(--v)); box-shadow: 0 0 calc(VAR(--v) * 30) red; }`)}`);
+  assert.deepEqual(await offs(), ["k0:filter", "k1:box-shadow"]);
+  // past 256 texts: unreadable, so over the limit
+  await mount(`<div id="u" class="u" style="height: 2px"></div>`, scoped(`:scope .u { filter: var(--x, none) var(--y, none); } ${n(300, (i) => `:scope .u:hover:not(.z${i}) { --y: brightness(1.${i}); } `)}`));
+  assert.deepEqual(await offs(), ["u:filter"]);
+});
+
+test("a var() takes values only from keyframes and state rules that reach the element or an ancestor; em and lh too", async () => {
+  // a plain rule's custom property elsewhere is not this element's: the selection's blur, a hero's shadow, a child's --r
+  await mount(
+    `<div id="p" class="p" style="height: 20px"><div class="c" style="height: 2px"></div></div>` +
+      n(100, (i) => `<div class="i${i === 3 ? " sel" : ""}" style="height: 2px"></div>`) + `<div class="hero"></div>` + n(20, () => `<div class="card" style="height: 2px"></div>`),
+    scoped(`:scope .sel { --fx: blur(2px); } :scope .i { filter: var(--fx, none); } :scope .hero { --shadow: 0 0 120px red; } :scope .card { box-shadow: 0 0 4px red; }
+      :scope .p { --r: 2px; filter: blur(var(--r)); } :scope .c { --r: 300px; }`),
+  );
+  assert.deepEqual(await offs(), []);
+  // a parent's state rule gives the font size or line height an em or lh of the child is of
+  await mount(`<div class="q">${n(2, (i) => `<div id="m${i}" class="m${i}" style="height: 2px"></div>`)}</div><div id="s" class="s" style="height: 2px"></div>`,
+    scoped(`:scope .q:hover { font-size: 300px; line-height: 300px; } :scope .m0 { filter: blur(1em); } :scope .m1 { filter: blur(1lh); } :scope .s:hover { font-size: calc(150px * 2); filter: blur(1em); }`));
+  assert.deepEqual(await offs(), ["m0:filter", "m1:filter", "s:filter"]);
+});
+
 test("a positioned pseudo-element whose content a state rule gives counts as the whole mount before it is drawn", async () => {
   await mount(n(20, () => `<div class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { position: absolute; inset: 0; background: linear-gradient(red, blue); } :scope .g:hover::before { content: ""; }`));
   assert.deepEqual((await drops()).flat(), [{ kind: "area", n: 16 }]);

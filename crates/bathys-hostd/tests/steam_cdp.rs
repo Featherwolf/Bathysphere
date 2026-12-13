@@ -1299,11 +1299,11 @@ async fn a_slow_frame_is_reported_and_the_look_stays_on_body() {
     let count = |s: &str| log.iter().filter(|m| m.contains(s)).count();
     assert_eq!(count("turned off in Steam by the paint budget: blend (2)"), 1, "{log:?}");
     assert_eq!(
-        count("a frame took 340 ms after its element tree was drawn in Steam: the frame backstop would turn"),
+        count("frames took 340 ms while its element tree was shown in Steam (the frame backstop only reports"),
         1,
         "{log:?}"
     );
-    assert_eq!(count("a frame took 900 ms"), 1, "{log:?}");
+    assert_eq!(count("frames took 900 ms"), 1, "{log:?}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

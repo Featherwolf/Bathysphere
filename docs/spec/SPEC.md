@@ -2702,16 +2702,20 @@ they leave out.
       `:focus-visible`, `:focus-within`, `:checked`, `:indeterminate`, `:placeholder-shown`, `:valid`, `:invalid`,
       `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range`, `:required`, `:optional`, `:enabled`, `:disabled`,
       `:read-only`, `:read-write`, `:open` and `:closed`;
-    - a `var()` in a value counts with each value its custom property takes in those keyframes and state rules (and a
-      value of the plugin's stylesheets whose `var()` reads such a property counts too); container-query units count
-      as the window's larger side.
+    - a rule's value that reads custom properties (`var()`, in any case) or the font's size (`em`, `lh` and the like)
+      counts on the elements the rule matches, read as each text it may take: every `var()` as it is now, then one
+      at a time with each value its custom property takes in the keyframes and state rules that reach the element or
+      an ancestor (or, through another `var()`, in any of the plugin's rules), computed by the browser on a hidden
+      element with the largest font size and line height those reach; a value past 256 such texts counts as over
+      every limit. Container-query units count as the window's larger side.
 
     So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
     `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in
-    0..1) and `animation-composition` (which adds an animation's values to the ones under it), and a rule for a
-    pseudo-element the budget does not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it
-    would count or could bring: the budgeted properties but `background-color`, `animation*`, and a `background` or
-    `mask` with more than a colour.
+    0..1), `animation-composition` (which adds an animation's values to the ones under it), and a value the budget
+    cannot read from a rule (`sibling-index()`, `sibling-count()`, `if()`, `progress()`, `random()` and the like) in
+    what it counts, a custom property, a font size or a line height; and a rule for a pseudo-element the budget does
+    not read (`::marker`, `::selection`, the scrollbar's) drops the declarations it would count or could bring: the
+    budgeted properties but `background-color`, `animation*`, and a `background` or `mask` with more than a colour.
 
     It reads them again on every change it can see: a `MutationObserver` on the mount's attributes, classes and
     children and its stylesheets' text, listeners on the media queries the plugin's stylesheets use, a
@@ -2761,8 +2765,10 @@ they leave out.
     hidden. Then every mount of the plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd
     restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. **Until step 5 tunes it on a device the
     backstop only reports** (in a VM, a fork's autoplaying trailers decoded in software, and Steam's own hitches as game
-    pages open, were taken for the plugin's): shim-l3 sends the `slowMs` once a plugin and window and samples that
-    plugin there no more, hostd logs that it would turn the look off, and every mount draws on (`lookOff` stays empty).
+    pages open, were taken for the plugin's): it tries nothing and hides nothing; when frames get slow while a plugin's
+    mount shows, shim-l3 sends their `slowMs` once a plugin and window and samples that plugin there no more, hostd logs
+    it, and every mount draws on (`lookOff` stays empty). Step 5 and the tests turn the trials on with
+    `globalThis.__bsBackstop` in Steam's page.
     So a cost that starts late (an
     animation's delay), one that comes back between trials (a stall every few seconds) and spaced spikes are caught,
     while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture scrolling a
@@ -3235,8 +3241,8 @@ decided separately (§7.2).
   shim-l3's instances, shim-l3 closes its element-tree instances and opens them again, and those plugins are drawn from
   §6 trees in Steam. Until the point reports ok in an injection it counts as paused; a pack without the point reports
   nothing, as nothing of the build pauses it; health names it `element look` once its self-test failed, and its pause
-  pauses no other point. The shipped packs hold the point since rule 15's paint budget and the frame backstop exist
-  (4b), and a developer pack's counts as a shipped one's.
+  pauses no other point. The shipped packs hold the point since rule 15's paint budget exists (4b; its frame backstop
+  only reports until step 5), and a developer pack's counts as a shipped one's.
 
 ## 8. hostd API (HTTP + WebSocket)
 

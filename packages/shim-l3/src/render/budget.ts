@@ -39,10 +39,11 @@ function offRules(doc: Document): void {
   s.textContent = `@layer ${LAYER} { ${PSEUDOS.flatMap((w) => PROPS.map((p) => `[${OFF_ATTR}~="${w.slice(2)}:${p}"]${w} { ${p}: ${OFF(p)} !important; transition: none !important; }`)).join(" ")} }`;
   (doc.head ?? doc.documentElement).prepend(s);
 }
-/** Teardown: the host rules go (a plugin's mounts are gone with shim-l3). */
+/** Teardown: the host rules and probes go (a plugin's mounts are gone with shim-l3). */
 export function clearOffRules(): void {
-  for (const s of ruled) s.remove();
+  for (const s of [...ruled, ...probes]) s.remove();
   ruled.clear();
+  probes.clear();
 }
 
 /** Events that may bring a style the plugin's sheets do not show ahead: a measure at most 10 times a second (hover is counted ahead). */
@@ -96,33 +97,78 @@ const split = (v: string): string[] => {
   return l;
 };
 const count = (v: string): number => (NEUTRAL.test(v) ? 0 : split(v).length);
-/**
- * A value with its `var()`s read: once for each value its custom property takes, on the element now or in any of the
- * plugin's rules and keyframes (on any element: an ancestor's passes down), and its fallback; the values' own `var()`s
- * read too (8 deep, at most 64 values; none past that).
- */
-const vars = (x: string, cs: CSSStyleDeclaration, all: Map<string, string[]>, depth = 0): string[] => {
-  const at = x.indexOf("var(");
-  if (at < 0) return [x];
-  if (depth > 8) return [];
-  // the var()'s end and its first comma, its parentheses balanced
-  let [d, end, comma] = [0, at + 3, -1];
-  for (; end < x.length; end++) {
-    if (x[end] === "(") d++;
-    else if (x[end] === ")" && --d === 0) break;
-    else if (x[end] === "," && d === 1 && comma < 0) comma = end;
+/** A value the budget could not read (past the bounds below): it counts as over every limit. */
+const UNREAD = "\u0000";
+const VAR = /var\(/i;
+/** A value whose computed form depends on what can change later: a `var()`, or a length of the font's size. */
+const RELATIVE = /var\(|\d(?:em|ex|ch|lh|cap|ic)\b/i;
+type Var = { at: number; end: number; name: string; fb: string | null };
+/** A value's outermost `var()`s (any case), each with its property and fallback, their parentheses balanced. */
+const varsIn = (x: string): Var[] => {
+  const out: Var[] = [];
+  const low = x.toLowerCase();
+  for (let at = low.indexOf("var("); at >= 0; at = low.indexOf("var(", at)) {
+    let [d, end, comma] = [0, at + 3, -1];
+    for (; end < x.length; end++) {
+      if (x[end] === "(") d++;
+      else if (x[end] === ")" && --d === 0) break;
+      else if (x[end] === "," && d === 1 && comma < 0) comma = end;
+    }
+    out.push({ at, end, name: x.slice(at + 4, comma < 0 ? end : comma).trim(), fb: comma < 0 ? null : x.slice(comma + 1, end).trim() });
+    at = end + 1;
   }
-  const name = x.slice(at + 4, comma < 0 ? end : comma).trim();
-  const values = new Set([cs.getPropertyValue(name).trim(), ...(all.get(name) ?? []), comma < 0 ? "" : x.slice(comma + 1, end).trim()]);
-  const out: string[] = [];
-  for (const v of values) for (const r of vars(x.slice(0, at) + v + x.slice(end + 1), cs, all, depth + 1)) if (out.push(r) >= 64) return out;
   return out;
 };
-/** A font size or line height in px (relative to the element's now), or none. */
-const size = (v: string, now: number, rem: number): number => {
-  const m = /^(-?[\d.]+)(px|rem|em|%)?$/.exec(v.trim());
-  return !m ? 0 : +m[1]! * (m[2] === "rem" ? rem : m[2] === "em" ? now : m[2] === "%" ? now / 100 : 1);
-};
+/**
+ * The texts an element's values with `var()`s may take: each `var()` as it is now (its fallback if unset), then in turn
+ * with each value its custom property takes in a keyframe or state rule that reaches the element or an ancestor
+ * (`cand`), or through another `var()` in any of the plugin's rules (`all`); one `var()` at a time, each property read
+ * once (a cycle reads as nothing), and past 256 texts the value is unreadable.
+ */
+function reader(cs: CSSStyleDeclaration, cand: Map<string, string[]>, all: Map<string, string[]>): (x: string) => string[] {
+  const memo = new Map<string, string[]>();
+  let spent = 0;
+  const ways = (v: Var): string[] => {
+    const key = `${v.name}\u0001${v.fb ?? ""}`;
+    let w = memo.get(key);
+    if (w) return w;
+    memo.set(key, [""]);
+    const now = cs.getPropertyValue(v.name).trim();
+    const alts = [...(cand.get(v.name) ?? []), ...(all.get(v.name) ?? []).filter((y) => VAR.test(y))];
+    w = [...new Set([...(now ? [now] : v.fb !== null ? reach(v.fb) : [""]), ...alts.flatMap(reach)])];
+    memo.set(key, w);
+    return w;
+  };
+  const reach = (x: string): string[] => {
+    const vs = varsIn(x);
+    if (!vs.length) return [x];
+    const w = vs.map(ways);
+    const sub = (i: number, val: string): string => vs.reduceRight((s, v, j) => s.slice(0, v.at) + (j === i ? val : w[j]![0]!) + s.slice(v.end + 1), x);
+    const out = new Set([sub(-1, "")]);
+    vs.forEach((_, i) => w[i]!.slice(1).forEach((val) => out.add(sub(i, val))));
+    spent += out.size;
+    return spent > 256 || [...out].some((t) => t.includes(UNREAD)) ? [UNREAD] : [...out];
+  };
+  return reach;
+}
+/** A hidden element in each document, on which a rule's value is computed by the browser (gone at teardown). */
+const probes = new Set<HTMLElement>();
+const computed = new Map<string, string>();
+/** What `p: text` computes to on an element whose font size and line height are `fs` and `lh` px ("" if not a value). */
+function evaluate(doc: Document, p: string, text: string, fs: number, lh: number): string {
+  if (text === UNREAD) return UNREAD;
+  const key = `${p}\u0001${fs}\u0001${lh}\u0001${text}`;
+  let v = computed.get(key);
+  if (v !== undefined) return v;
+  let e = [...probes].find((x) => x.ownerDocument === doc && x.isConnected);
+  if (!e) probes.add((e = doc.documentElement.appendChild(doc.createElement("bathysphere-probe"))));
+  e.style.cssText = `display: none; font-size: ${fs}px; line-height: ${lh}px`;
+  e.style.setProperty(p, text);
+  v = e.style.getPropertyValue(p) ? doc.defaultView!.getComputedStyle(e).getPropertyValue(p) : "";
+  if (computed.size > 2000) computed.clear();
+  computed.set(key, v);
+  return v;
+}
 const px = (n: string, u: string, c: Ctx): number =>
   +n * (u === "%" ? c.pct() : u === "lh" ? c.lh() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|cap|ic)$/.test(u) ? c.fs() : /^(?:[sld]?v|cq)/.test(u) ? c.vw : (UNIT[u] ?? 1));
 const lens = (s: string, c: Ctx): number[] => [...s.matchAll(NUM)].map(([, n, u]) => px(n!, u!.toLowerCase(), c));
@@ -191,6 +237,8 @@ interface Sheet {
   all: Map<string, string[]>;
   /** Rules with user-action or input-state pseudo-classes, as selectors that match as if they held, with their pseudo-element (`""`: none). */
   state: [string, Decl, string][];
+  /** Other rules whose budgeted declarations hold a `var()` or a length of the font's size: those declarations, likewise. */
+  vars: [string, Decl, string][];
   /** Selectors of rules for a `::before` or `::after` (as if their pseudo-classes held), by pseudo-element. */
   pseudo: [string, string][];
   media: string[];
@@ -199,7 +247,7 @@ const read = new WeakMap<CSSStyleSheet, Sheet>();
 function sheetOf(sheet: CSSStyleSheet): Sheet {
   let s = read.get(sheet);
   if (s) return s;
-  const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [], pseudo: [] };
+  const t: Sheet = { frames: new Map(), all: new Map(), state: [], vars: [], media: [], pseudo: [] };
   // the budgeted declarations, the custom properties a `var()` in one may read, and the sizes an `em` or `lh` is of
   const take = (d: CSSStyleDeclaration): Decl => {
     const e = [...PROPS, "animation-name", "font-size", "line-height", ...[...d].filter((p) => p.startsWith("--"))].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p).trim()]] : []));
@@ -229,8 +277,9 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
           if (ps) t.pseudo.push([sel, ps]);
           // a state rule with budgeted declarations, or one that gives a `::before` or `::after` its content
           if ((d.length || (CONTENT.has(ps) && style.getPropertyValue("content"))) && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
-          // a rule whose budgeted declarations read custom properties: those values, read, on the elements it matches
-          else if (d.some(([p, v]) => PROPS.includes(p) && v.includes("var("))) t.state.push([sel, d.filter(([p, v]) => PROPS.includes(p) && v.includes("var(")), ps]);
+          // a rule whose budgeted declarations read custom properties or the font's size: those values, read, on the
+          // elements it matches
+          else if (d.some(([p, v]) => PROPS.includes(p) && RELATIVE.test(v))) t.vars.push([sel, d.filter(([p, v]) => PROPS.includes(p) && RELATIVE.test(v)), ps]);
         }
       } else {
         if ("media" in r && "cssRules" in r) t.media.push((r as CSSMediaRule).media.mediaText);
@@ -279,6 +328,9 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     const frames = new Map<string, Decl[]>();
     const all = new Map<string, string[]>();
     const state = new Map<string, Map<Element, Decl[]>>((["", ...PSEUDOS] as string[]).map((p) => [p, new Map()]));
+    const varsOf = new Map<string, Map<Element, Decl[]>>((["", ...PSEUDOS] as string[]).map((p) => [p, new Map()]));
+    const cands = new Map<Element, Map<string, string[]>>();
+    const doc = mount.ownerDocument;
     const pseudos = new Map<Element, Set<string>>();
     const all$ = (sel: string): Iterable<Element> => {
       try {
@@ -291,6 +343,7 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       s.frames.forEach((v, k) => add(frames, k, ...v));
       s.all.forEach((v, k) => add(all, k, ...v));
       for (const [sel, d, ps] of s.state) for (const e of all$(sel)) add(state.get(ps)!, e, d);
+      for (const [sel, d, ps] of s.vars) for (const e of all$(sel)) add(varsOf.get(ps)!, e, d);
       for (const [sel, ps] of s.pseudo) for (const e of all$(sel)) (pseudos.get(e) ?? pseudos.set(e, new Set()).get(e)!).add(ps);
       for (const m of s.media) {
         if (mqs.has(m)) continue;
@@ -341,29 +394,17 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
       const ts = cs.textShadow;
       if (!pe) shadows.set(el, ts);
-      // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can reach
-      const V = new Map<string, string[]>();
-      const now = new Map<string, string>();
-      for (const p of PROPS) {
-        const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
-        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || [])] : [v])
-          .flatMap((x) => vars(x, cs, all))
-          .filter((x) => !NEUTRAL.test(x));
-        if (!NEUTRAL.test(v)) now.set(p, v);
-        if (vs.length) V.set(p, vs);
-      }
-      if (!V.size) continue;
+      // the custom properties, font sizes and line heights its keyframes and state rules reach (an ancestor's pass down)
+      const cand = new Map(cands.get(pe ? el : el.parentElement!) ?? []);
+      for (const [k, vs] of more) if (k.startsWith("--") || k === "font-size" || k === "line-height") cand.set(k, [...(cand.get(k) ?? []), ...vs]);
+      if (!pe) cands.set(el, cand);
+      const read = reader(cs, cand, all);
+      const size = (v: string): number => (v === UNREAD ? Infinity : parseFloat(v) || 0);
       const c: Ctx = {
         rem,
         vw,
-        fs: once(() => {
-          const now = parseFloat(cs.fontSize) || 16;
-          return Math.max(now, ...(more.get("font-size") ?? []).map((v) => size(v, now, rem)));
-        }),
-        lh: once(() => {
-          const fs = c.fs();
-          return Math.max(parseFloat(cs.lineHeight) || 1.2 * fs, ...(more.get("line-height") ?? []).map((v) => (/^[\d.]+$/.test(v) ? +v * fs : size(v, fs, rem))));
-        }),
+        fs: once(() => Math.max(parseFloat(cs.fontSize) || 16, ...(cand.get("font-size") ?? []).flatMap(read).map((t) => size(evaluate(doc, "font-size", t, rem, rem))))),
+        lh: once(() => Math.max(parseFloat(cs.lineHeight) || 1.2 * c.fs(), ...(cand.get("line-height") ?? []).flatMap(read).map((t) => size(evaluate(doc, "line-height", t, c.fs(), c.fs()))))),
         pct: once(() => {
           const svg = (el as SVGGraphicsElement).ownerSVGElement;
           const b = svg?.viewBox.baseVal;
@@ -392,12 +433,26 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
           return w > 0 && h > 0 ? (w * h) / (box.w * box.h) : 0;
         }),
       };
+      // each property's values that are not neutral (the computed one first, in `now`), from what shows and what it can
+      // reach; one that reads custom properties as each text it may take, computed as on the element
+      const V = new Map<string, string[]>();
+      const now = new Map<string, string>();
+      for (const p of PROPS) {
+        const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
+        const rules = [...(more.get(p) ?? []), ...(varsOf.get(pe)!.get(el) ?? []).flatMap((d) => d.flatMap(([q, x]) => (q === p ? [x] : [])))];
+        const vs = (inline || more.size || rules.length || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...((tp.has(p) && all.get(p)) || [])] : [v])
+          .flatMap((x) => (VAR.test(x) ? read(x).map((t) => evaluate(doc, p, t, c.fs(), c.lh())) : [x]))
+          .filter((x) => !NEUTRAL.test(x));
+        if (!NEUTRAL.test(v)) now.set(p, v);
+        if (vs.length) V.set(p, vs);
+      }
+      if (!V.size) continue;
       for (const [kind, props, f] of KINDS) {
         if (kind === "reused" && !reused.has(el)) continue;
         const ps: [string, number][] = [];
         let cur = 0;
         for (const p of props) {
-          const w = Math.max(0, ...(V.get(p) ?? []).map((v) => f(p, v, c)));
+          const w = Math.max(0, ...(V.get(p) ?? []).map((v) => (v === UNREAD ? Infinity : f(p, v, c))));
           if (w <= 0) continue;
           ps.push([p, w]);
           cur ||= +(now.has(p) && f(p, now.get(p)!, c) > 0);

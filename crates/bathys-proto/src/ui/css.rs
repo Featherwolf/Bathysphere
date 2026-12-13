@@ -778,7 +778,9 @@ impl Values<'_> {
         let id = names_id(cvs, false) && (self.ids.is_none() || nested || !(paints(prop) || clips(prop)));
         // What the paint budget counts, or a custom property that may feed it, holds no value it cannot read (rule 15).
         let p = prop.strip_prefix("-webkit-").unwrap_or(prop);
-        let counted = prop.starts_with("--") || BUDGETED_PROPERTIES.contains(&p) || matches!(p, "background-color" | "background" | "mask");
+        let counted = prop.starts_with("--")
+            || BUDGETED_PROPERTIES.contains(&p)
+            || matches!(p, "background-color" | "background" | "mask" | "font-size" | "line-height" | "font");
         let unread =
             counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())));
         if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet || unread {

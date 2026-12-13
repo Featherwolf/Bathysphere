@@ -397,7 +397,7 @@ impl Core {
                 format!("a frame took {ms} ms after its element tree was drawn in Steam: its element look is off until Bathysphere restarts")
             } else {
                 format!(
-                    "a frame took {ms} ms after its element tree was drawn in Steam: the frame backstop would turn its element look off (it only reports until it is tuned on a device)"
+                    "frames took {ms} ms while its element tree was shown in Steam (the frame backstop only reports until it is tuned on a device)"
                 )
             };
             self.host_log(plugin, LogLevel::Warn, &msg);
