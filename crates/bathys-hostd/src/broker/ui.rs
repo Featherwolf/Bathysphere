@@ -115,6 +115,22 @@ pub(super) fn check_navigation(sh: &Shared, call: &CallCtx, p: &Value) -> RpcRes
     }
 }
 
+/// A page a user action asked for that can't open where it was pressed (`EBUSY` from [`check_navigation`]: Steam with
+/// the route point paused, no Home or overlay): a dialog of the plugin there says so, so the press is answered (the
+/// VM device test: nothing happened). The caller has spent the action, so it is one dialog per press. The page keeps
+/// the path's values, so Home's Pages opens what was asked for (it said `board: undefined`).
+pub(super) fn tell_unopened(sh: &Shared, call: &CallCtx, p: &Value) {
+    if let Some(Navigation::Route(r, params)) = navigation(call, p) {
+        sh.ctx.svc().supervisor.set_route_params(&call.plugin.id, &r.id, params);
+    }
+    let Ok(conn) = target(sh, &call.plugin.id) else { return };
+    let mut d = dialog(&call.plugin, DialogKind::Details, "This page can't open here".into());
+    d.over = over(sh, &call.plugin.id);
+    d.body = Some("Open Bathysphere Home to see it.".into());
+    let dialogs = sh.dialogs.clone();
+    tokio::spawn(async move { dialogs.show(conn, d).await });
+}
+
 /// `ui.navigate` (§5.6), activation consumed: a route opens full-screen where the plugin was last used (a
 /// `route.open` push), a reviewed Steam page through its `steam://` URL (L0).
 async fn navigate_to(sh: &Shared, call: &CallCtx, p: &Value) -> RpcResult<()> {
@@ -755,6 +771,25 @@ mod tests {
         nav("/settings/internet").await.unwrap();
         assert_eq!(env.urls.opened(), ["steam://nav/games/details/570", "steam://open/settings/network"]);
         assert_eq!(home.pushes().len(), 2, "a Steam page is no route");
+
+        // A route that can't open where the plugin is shown (Steam, its route point paused, no Home): EBUSY, and the
+        // press gets a dialog of the plugin there saying so, once (the VM device test: nothing happened).
+        // The page keeps the path's values for Home's Pages (it said `board: undefined`).
+        env.sup.route_busy.store(true, std::sync::atomic::Ordering::Relaxed);
+        let stored = env.sup.route_params.lock().unwrap().len();
+        assert_eq!(nav("/notes/440").await.unwrap_err().code, ErrorCode::Ebusy, "no press: no dialog");
+        assert_eq!(env.sup.route_params.lock().unwrap().len(), stored, "no press: no values");
+        act();
+        assert_eq!(nav("/notes/620").await.unwrap_err().code, ErrorCode::Ebusy);
+        let kept = std::collections::BTreeMap::from([("appid".to_owned(), "620".to_owned())]);
+        assert_eq!(env.sup.route_params.lock().unwrap().last().unwrap(), &("game".to_owned(), kept));
+        assert_eq!(nav("/notes/570").await.unwrap_err().code, ErrorCode::Ebusy, "the press is spent");
+        tokio::task::yield_now().await;
+        let dialogs: Vec<_> = home.pushes().into_iter().filter(|(ev, _)| ev == "dialog.open").collect();
+        assert_eq!(dialogs.len(), 1, "{dialogs:?}");
+        assert_eq!(dialogs[0].1["title"], "This page can't open here");
+        assert_eq!(dialogs[0].1["body"], "Open Bathysphere Home to see it.");
+        assert_eq!(dialogs[0].1["plugin"], json!(c.plugin.id));
     }
 
     /// §5.6: `back` closes each open page of the plugin where it is shown (`route.close`), without a press, and does

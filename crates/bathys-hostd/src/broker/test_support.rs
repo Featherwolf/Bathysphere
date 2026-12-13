@@ -45,6 +45,8 @@ pub(crate) struct FakeSupervisor {
     pub(crate) route_params: Mutex<Vec<(String, std::collections::BTreeMap<String, String>)>>,
     /// The plugin's open route pages: the connection showing each, and the route id.
     pub(crate) route_pages: Mutex<Vec<(ConnId, String)>>,
+    /// Routes can't open where the plugin is shown (Steam with the route point paused, no Home): `EBUSY`.
+    pub(crate) route_busy: std::sync::atomic::AtomicBool,
 }
 
 impl FakeSupervisor {
@@ -123,7 +125,12 @@ impl Supervisor for FakeSupervisor {
         *self.target.lock().unwrap()
     }
     fn route_targets(&self, _plugin: &PluginId, _id: &str) -> RpcResult<Vec<ConnId>> {
-        self.target.lock().unwrap().map(|c| vec![c]).ok_or_else(|| rpc_err(ErrorCode::Einval, "nothing shown"))
+        let targets =
+            self.target.lock().unwrap().map(|c| vec![c]).ok_or_else(|| rpc_err(ErrorCode::Einval, "nothing shown"))?;
+        match self.route_busy.load(Ordering::Relaxed) {
+            true => Err(rpc_err(ErrorCode::Ebusy, "open Bathysphere Home to see it")),
+            false => Ok(targets),
+        }
     }
     fn set_route_params(&self, _plugin: &PluginId, id: &str, params: std::collections::BTreeMap<String, String>) {
         self.route_params.lock().unwrap().push((id.to_owned(), params));

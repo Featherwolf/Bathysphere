@@ -1941,7 +1941,9 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     dialog target, §5.3): Home and the overlay get a `route.open {plugin, id}` push (§8.2) and draw the page
     full-screen (§8.3); in Steam, shim-l3 gets it while the route is mounted there (§7.3); from the web UI, which
     draws no pages, or from Steam while the route point is paused, every Home and overlay window does, else the call
-    fails with `EBUSY` ("open Bathysphere Home to see this page"); with no renderer showing the plugin it is
+    fails with `EBUSY` ("open Bathysphere Home to see this page"), and when a user action asked for it, that action is
+    spent on a host dialog of the plugin where it was pressed saying so (one per press), and the route keeps the
+    path's values as its `params` for when Home's Pages opens it (§8.3); with no renderer showing the plugin it is
     `EINVAL`. Both are checked before the activation is consumed (§5.3 step 4);
   - the reviewed list of Steam pages, from the corpus (§10.2; at Decky's plugin database `d2e3ba8`, 129 plugins): 31
     plugins pass paths to `Navigation.Navigate` and 17 to `Router.Navigate`; those that name a Steam page name a
@@ -3386,7 +3388,9 @@ Result shapes:
 - `plugins.list` entry: `state` `"running"|"stopped"|"crashed"|"suspended"|"revoked"`; `robustness`
   `"outsideSteam"|"stableApi"|"mayPause"`; `source` `"catalog"|"file"`; `contributes` the manifest's
   (instructions included, each step with hostd's `runsCode` flag); `permissions` and `granted` name lists;
-  `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]`; `lateReplies` the count of
+  `surfaces` `[{surface, id, title, status: "works"|"paused"|"unavailable"}]` (an L3 surface is paused when its
+  own Steam point is, §7.1, and works while its layer is on and healthy otherwise; any other surface follows its
+  layer; it changes with `health.changed`); `lateReplies` the count of
   dropped late replies (§5.2); `settings` the installed manifest's `settings` (absent when it has none; the
   settings form is generated from it); `icon` `/plugin-assets/<id>/<manifest icon path>`, which serves the
   re-encoded manifest icon (absent without one); `shimCallsSuspended` true while the crash breaker suspends the

@@ -390,6 +390,11 @@ pub trait SteamService: Component {
         false
     }
 
+    /// The L3 mount points a failed self-test pauses now (§7.1): their surfaces are paused, the others work.
+    fn paused_points(&self) -> std::collections::HashSet<bathys_proto::shim::MountPoint> {
+        Default::default()
+    }
+
     /// Did the frame backstop turn the plugin's element look off (§6.8 rule 15), so that it gets §6 trees in Steam?
     fn look_off(&self, plugin: &PluginId) -> bool {
         let _ = plugin;

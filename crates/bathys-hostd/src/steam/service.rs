@@ -1646,6 +1646,10 @@ impl SteamService for SteamSvc {
         lock(&self.inner.st).l3.elements_ok()
     }
 
+    fn paused_points(&self) -> HashSet<MountPoint> {
+        l3::paused_points(&lock(&self.inner.st).l3.points)
+    }
+
     fn look_off(&self, plugin: &PluginId) -> bool {
         lock(&self.inner.st).look_off.contains_key(plugin)
     }

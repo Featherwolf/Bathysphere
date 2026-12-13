@@ -1005,6 +1005,8 @@ impl App {
             n::HEALTH_CHANGED => {
                 self.req("health", json!({}), Pending::Health);
                 self.req("settings.get", json!({}), Pending::Settings);
+                // A surface's status (Works, Paused) follows its layer and Steam point.
+                self.req("plugins.list", json!({}), Pending::PluginsList);
             }
             n::CONSENT_REQUEST => {
                 if let Ok(c) = serde_json::from_value::<ConsentRequest>(p.p) {

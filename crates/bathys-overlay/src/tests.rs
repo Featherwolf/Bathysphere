@@ -739,6 +739,16 @@ fn hostd_dialogs_answer_and_b_cancels() {
     assert!(!a.sent.iter().any(|(op, p)| op == "dialog.answer" && p["dialogId"] == json!("c".repeat(32))));
 }
 
+/// A health change asks for the plugin list again: its surfaces' status follows the layers and Steam points (the VM
+/// device test: chips stayed "Paused" after the points were fine).
+#[test]
+fn a_health_change_refetches_surface_status() {
+    let (mut a, _ctx) = app(false);
+    a.on_push(bathys_proto::api::Push { ev: "health.changed".into(), p: json!({}) });
+    let ops: Vec<_> = a.sent.iter().map(|(op, _)| op.as_str()).collect();
+    assert_eq!(ops, ["health", "settings.get", "plugins.list"]);
+}
+
 /// Before Phase D is served: an action dialog (Home's approval prompt, §12) is not shown, a route
 /// is listed as a page in Steam (§7.3), and an update names the Phase D consent fields.
 #[test]

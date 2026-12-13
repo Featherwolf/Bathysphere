@@ -15,7 +15,7 @@ use bathys_proto::api::{
     self as api, check_access, op_names as n, ops, ClientKind, ContributesView, GamescopeHealth, Health, HelloResult,
     Op, PluginEntry, PluginState, Request, Response, SurfaceEntry, WebHealth,
 };
-use bathys_proto::layers::SurfaceStatus;
+use bathys_proto::layers::{LayerState, SurfaceStatus};
 use bathys_proto::rpc::broker::Empty;
 
 use super::server::ApiState;
@@ -308,6 +308,17 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         Layer::L2 => health.l2.state,
         Layer::L3 => health.l3.state,
     };
+    // An L3 surface works while its own point does, whatever another point did (the VM device test: every chip said
+    // "Paused" for a failed pages point); others follow their layer.
+    let paused = svc.steam.paused_points();
+    let status = |kind: bathys_proto::manifest::SurfaceKind| match (
+        layer_state(kind.layer()),
+        crate::steam::l3::mount_point(kind),
+    ) {
+        (LayerState::Ok | LayerState::Degraded, Some(p)) if paused.contains(&p) => SurfaceStatus::Paused,
+        (LayerState::Ok | LayerState::Degraded, Some(_)) => SurfaceStatus::Works,
+        (s, _) => SurfaceStatus::from_layer_state(s),
+    };
     // Read now, not at the registry's last reload: the crash breaker suspends without one.
     let shim_suspended = ctx.state().read(|d| d.file.shim_calls_suspended.clone());
     svc.registry
@@ -334,7 +345,7 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
                         surface: s.kind,
                         id: s.id.to_owned(),
                         title: s.title.to_owned(),
-                        status: SurfaceStatus::from_layer_state(layer_state(s.kind.layer())),
+                        status: status(s.kind),
                     })
                     .collect(),
                 late_replies: rt.late_replies,

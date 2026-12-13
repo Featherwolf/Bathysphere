@@ -449,7 +449,15 @@ impl CoreBroker {
             )
         };
         if let Some(window) = window {
-            self.before_activation(call, method, &p)?;
+            if let Err(e) = self.before_activation(call, method, &p) {
+                if method == "ui.navigate"
+                    && e.code == ErrorCode::Ebusy
+                    && self.sh.limits.consume_activation(plugin, method, window)
+                {
+                    ui::tell_unopened(&self.sh, call, &p);
+                }
+                return Err(e);
+            }
             if !self.sh.limits.has_activation(plugin, method, window) {
                 return Err(no_activation(window));
             }
