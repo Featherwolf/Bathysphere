@@ -52,6 +52,8 @@ const STATE = /:(?:hover|active|focus(?:-visible|-within)?|checked|indeterminate
 const COLOR = /(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark)\((?:[^()]|\([^()]*\))*\)|#[\da-f]+/gi;
 const NUM = /(-?(?:\d*\.)?\d+(?:e[+-]?\d+)?)([a-z%]*)/gi;
 const BLURS = /(?:blur|drop-shadow)\(/;
+/** A filter list's functions (not the `rgb()` or `calc()` in their arguments). */
+const FILTERS = /(?:blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia)\(/g;
 const D3 = /(?:matrix3d|translate3d|translateZ|scale3d|scaleZ|rotate3d|rotate[XY]|perspective)\(/i;
 const UNIT: Record<string, number> = { "": 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 4 / 3, pc: 16 };
 const AXIS: Record<string, string> = { x: "1,0,0", y: "0,1,0", z: "0,0,1" };
@@ -61,7 +63,9 @@ interface Ctx {
   rem: number;
   /** 1% of the window's larger side. */
   vw: number;
+  /** The largest font size and line height the element has now or in its keyframes and state rules. */
   fs(): number;
+  lh(): number;
   /** 1% of an SVG element's normalised viewport diagonal. */
   pct(): number;
   /** A geometry element's length. */
@@ -92,17 +96,35 @@ const split = (v: string): string[] => {
   return l;
 };
 const count = (v: string): number => (NEUTRAL.test(v) ? 0 : split(v).length);
-const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g;
-/** A value with its `var()`s read: once with the custom properties' values now, then once with each value a state rule or keyframe gives them. */
-const vars = (x: string, cs: CSSStyleDeclaration, more: Map<string, string[]>): string[] => {
-  if (!x.includes("var(")) return [x];
-  const k = Math.max(1, ...[...x.matchAll(VAR)].map(([, n]) => 1 + (more.get(n!)?.length ?? 0)));
-  return Array.from({ length: k }, (_, i) =>
-    x.replace(VAR, (_, n: string, fb?: string) => ([cs.getPropertyValue(n).trim(), ...(more.get(n) ?? [])][i] ?? cs.getPropertyValue(n).trim()) || fb?.trim() || ""),
-  );
+/**
+ * A value with its `var()`s read: once for each value its custom property takes, on the element now or in any of the
+ * plugin's rules and keyframes (on any element: an ancestor's passes down), and its fallback; the values' own `var()`s
+ * read too (8 deep, at most 64 values; none past that).
+ */
+const vars = (x: string, cs: CSSStyleDeclaration, all: Map<string, string[]>, depth = 0): string[] => {
+  const at = x.indexOf("var(");
+  if (at < 0) return [x];
+  if (depth > 8) return [];
+  // the var()'s end and its first comma, its parentheses balanced
+  let [d, end, comma] = [0, at + 3, -1];
+  for (; end < x.length; end++) {
+    if (x[end] === "(") d++;
+    else if (x[end] === ")" && --d === 0) break;
+    else if (x[end] === "," && d === 1 && comma < 0) comma = end;
+  }
+  const name = x.slice(at + 4, comma < 0 ? end : comma).trim();
+  const values = new Set([cs.getPropertyValue(name).trim(), ...(all.get(name) ?? []), comma < 0 ? "" : x.slice(comma + 1, end).trim()]);
+  const out: string[] = [];
+  for (const v of values) for (const r of vars(x.slice(0, at) + v + x.slice(end + 1), cs, all, depth + 1)) if (out.push(r) >= 64) return out;
+  return out;
+};
+/** A font size or line height in px (relative to the element's now), or none. */
+const size = (v: string, now: number, rem: number): number => {
+  const m = /^(-?[\d.]+)(px|rem|em|%)?$/.exec(v.trim());
+  return !m ? 0 : +m[1]! * (m[2] === "rem" ? rem : m[2] === "em" ? now : m[2] === "%" ? now / 100 : 1);
 };
 const px = (n: string, u: string, c: Ctx): number =>
-  +n * (u === "%" ? c.pct() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|lh|cap|ic)$/.test(u) ? c.fs() : /^(?:[sld]?v|cq)/.test(u) ? c.vw : (UNIT[u] ?? 1));
+  +n * (u === "%" ? c.pct() : u === "lh" ? c.lh() : u[0] === "r" ? c.rem : /^(?:em|ex|ch|cap|ic)$/.test(u) ? c.fs() : /^(?:[sld]?v|cq)/.test(u) ? c.vw : (UNIT[u] ?? 1));
 const lens = (s: string, c: Ctx): number[] => [...s.matchAll(NUM)].map(([, n, u]) => px(n!, u!.toLowerCase(), c));
 /** A shadow's blur radius: its third length. */
 const shadow = (s: string, c: Ctx): number => Math.abs(lens(s.replace(COLOR, " "), c)[2] ?? 0);
@@ -149,7 +171,7 @@ const KINDS: [string, string[], Metric, number, 0 | 1 | 2][] = [
   ["shadows", ["box-shadow", "text-shadow"], (_, v) => count(v), 8, 0],
   ["dashesStroke", ["stroke-dasharray"], dashes, 1000, 0],
   // a backdrop filter counts each function in it, a filter each blurring one (a long list costs as many)
-  ["blend", ["backdrop-filter", "mix-blend-mode"], (p, v) => (NEUTRAL.test(v) ? 0 : p === "backdrop-filter" ? Math.max(1, (v.match(/[\w-]+\(/g) ?? []).length) : 1), 4, 2],
+  ["blend", ["backdrop-filter", "mix-blend-mode"], (p, v) => (NEUTRAL.test(v) ? 0 : p === "backdrop-filter" ? Math.max(1, (v.match(FILTERS) ?? []).length) : 1), 4, 2],
   ["blurFilter", ["filter"], (_, v) => (v.match(/(?:blur|drop-shadow)\(/g) ?? []).length, 64, 2],
   ["layer3d", ["transform", "translate", "rotate", "scale", "perspective", "mask-image"], is3d, 64, 1],
   ["filter", ["filter"], (_, v) => +!(NEUTRAL.test(v) || BLURS.test(v)), 256, 1],
@@ -178,9 +200,9 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
   let s = read.get(sheet);
   if (s) return s;
   const t: Sheet = { frames: new Map(), all: new Map(), state: [], media: [], pseudo: [] };
-  // the budgeted declarations, and the custom properties a `var()` in one may read
+  // the budgeted declarations, the custom properties a `var()` in one may read, and the sizes an `em` or `lh` is of
   const take = (d: CSSStyleDeclaration): Decl => {
-    const e = [...PROPS, "animation-name", ...[...d].filter((p) => p.startsWith("--"))].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p).trim()]] : []));
+    const e = [...PROPS, "animation-name", "font-size", "line-height", ...[...d].filter((p) => p.startsWith("--"))].flatMap((p): Decl => (d.getPropertyValue(p) ? [[p, d.getPropertyValue(p).trim()]] : []));
     for (const [p, v] of e) if (p !== "animation-name") add(t.all, p, v);
     return e;
   };
@@ -207,6 +229,8 @@ function sheetOf(sheet: CSSStyleSheet): Sheet {
           if (ps) t.pseudo.push([sel, ps]);
           // a state rule with budgeted declarations, or one that gives a `::before` or `::after` its content
           if ((d.length || (CONTENT.has(ps) && style.getPropertyValue("content"))) && one.search(STATE) >= 0) t.state.push([sel, d, ps]);
+          // a rule whose budgeted declarations read custom properties: those values, read, on the elements it matches
+          else if (d.some(([p, v]) => PROPS.includes(p) && v.includes("var("))) t.state.push([sel, d.filter(([p, v]) => PROPS.includes(p) && v.includes("var(")), ps]);
         }
       } else {
         if ("media" in r && "cssRules" in r) t.media.push((r as CSSMediaRule).media.mediaText);
@@ -322,10 +346,8 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const now = new Map<string, string>();
       for (const p of PROPS) {
         const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
-        // a value of the plugin's sheets whose `var()` reads a custom property a state rule or keyframe here sets
-        const reads = (x: string): boolean => [...x.matchAll(VAR)].some(([, n]) => more.has(n!));
-        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || []), ...(all.get(p) ?? []).filter(reads)] : [v])
-          .flatMap((x) => vars(x, cs, more))
+        const vs = (inline || more.size || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...(more.get(p) ?? []), ...((tp.has(p) && all.get(p)) || [])] : [v])
+          .flatMap((x) => vars(x, cs, all))
           .filter((x) => !NEUTRAL.test(x));
         if (!NEUTRAL.test(v)) now.set(p, v);
         if (vs.length) V.set(p, vs);
@@ -334,7 +356,14 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const c: Ctx = {
         rem,
         vw,
-        fs: once(() => parseFloat(cs.fontSize) || 16),
+        fs: once(() => {
+          const now = parseFloat(cs.fontSize) || 16;
+          return Math.max(now, ...(more.get("font-size") ?? []).map((v) => size(v, now, rem)));
+        }),
+        lh: once(() => {
+          const fs = c.fs();
+          return Math.max(parseFloat(cs.lineHeight) || 1.2 * fs, ...(more.get("line-height") ?? []).map((v) => (/^[\d.]+$/.test(v) ? +v * fs : size(v, fs, rem))));
+        }),
         pct: once(() => {
           const svg = (el as SVGGraphicsElement).ownerSVGElement;
           const b = svg?.viewBox.baseVal;

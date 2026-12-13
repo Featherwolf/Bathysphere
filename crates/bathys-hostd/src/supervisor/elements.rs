@@ -42,6 +42,9 @@ use crate::types::{rpc_err, ConnId, ErrorCode, PluginCtx, PluginId, RpcResult, R
 
 /// A user activation counts for video sound and `ui.ref` this long (§6.8 rules 4 and 10, §5.3).
 pub const ACTIVATION_MS: u64 = 2000;
+/// Does the frame backstop turn a plugin's element look off (§6.8 rule 15)? Not until step 5 tunes it on a
+/// device: until then a slow frame is only logged.
+pub const BACKSTOP_TURNS_OFF: bool = false;
 /// A plugin's checks may use one core over this many times the time that passes, on average.
 const SHARE: u32 = 4;
 /// How much check time a plugin may use at once before [`SHARE`] applies.
@@ -390,9 +393,13 @@ impl Core {
             self.host_log(plugin, LogLevel::Info, &format!("turned off in Steam by the paint budget: {kind} ({n})"));
         }
         if let Some(ms) = slow_ms {
-            let msg = format!(
-                "a frame took {ms} ms after its element tree was drawn in Steam: its element look is off until Bathysphere restarts"
-            );
+            let msg = if BACKSTOP_TURNS_OFF {
+                format!("a frame took {ms} ms after its element tree was drawn in Steam: its element look is off until Bathysphere restarts")
+            } else {
+                format!(
+                    "a frame took {ms} ms after its element tree was drawn in Steam: the frame backstop would turn its element look off (it only reports until it is tuned on a device)"
+                )
+            };
             self.host_log(plugin, LogLevel::Warn, &msg);
         }
         Ok(())

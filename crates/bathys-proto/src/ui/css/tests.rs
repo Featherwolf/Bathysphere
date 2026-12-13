@@ -229,6 +229,12 @@ fn an_easing_whose_outputs_leave_0_to_1_is_dropped() {
     assert_eq!(scoped(".a{transition:filter 1s cubic-bezier(0,9,1,1);color:red}"), ":scope .a{color:red}");
     // Adversarial review, round 3: `accumulate` added an animation's blur to the one under it.
     assert_eq!(scoped(".a{animation-composition:accumulate;color:red}"), ":scope .a{color:red}");
+    // Round 4: a value differing from element to element, which the budget cannot read from a rule, in what it counts
+    // or a custom property (`calc(sibling-index() * 1px)` read as 1px blurred the 200th sibling 200px).
+    assert_eq!(
+        scoped(".a{filter:blur(calc(sibling-index() * 1px));--r:calc(sibling-count() * 1px);box-shadow:0 0 if(media(x):1px;else:2px) red;color:rgb(0 0 calc(sibling-index() * 1))}"),
+        ":scope .a{color:rgb(0 0 calc(sibling-index() * 1))}"
+    );
 }
 
 #[test]

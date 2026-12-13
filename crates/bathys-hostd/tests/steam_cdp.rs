@@ -1243,23 +1243,25 @@ async fn only_a_press_is_a_user_activation_and_a_large_tree_is_answered_body() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_slow_frame_turns_the_plugins_element_look_off() {
-    tokio::time::timeout(TEST_TIME, a_slow_frame_turns_the_plugins_element_look_off_body())
+async fn a_slow_frame_is_reported_and_the_look_stays_on() {
+    tokio::time::timeout(TEST_TIME, a_slow_frame_is_reported_and_the_look_stays_on_body())
         .await
         .expect("the test finishes");
 }
 
-/// §6.8 rule 15: `ui.paint`'s drops are logged; its `slowMs` turns the plugin's element look off (later instances in
-/// Steam get §6 trees, `health.l3.lookOff` names it, the first frame wins); an unknown kind, and a §6 tree's report, are
-/// refused.
-async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
+const PLAIN: &str = "io.example.steam.plain";
+
+/// §6.8 rule 15: `ui.paint`'s drops are logged, and so is its `slowMs`: until the frame backstop is tuned on a device it
+/// only reports, so the look stays on (later instances still get element trees, `health.l3.lookOff` stays empty); an
+/// unknown kind, another instance and a §6 tree's report are refused.
+async fn a_slow_frame_is_reported_and_the_look_stays_on_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
-    let big = harness::manifest(
-        BIG,
-        json!({"api": "^1.2", "look": "elements", "contributes": {"gamePageSections": [{"id": "s", "title": "S"}]}}),
-    );
-    let (h, _doubles, _packs, page) = element_host(&chrome, &[("big", big, BIG_JS)], true).await;
+    let sections = json!({"gamePageSections": [{"id": "s", "title": "S"}]});
+    let big = harness::manifest(BIG, json!({"api": "^1.2", "look": "elements", "contributes": sections}));
+    let plain = harness::manifest(PLAIN, json!({"api": "^1.2", "contributes": sections}));
+    let (h, _doubles, _packs, page) =
+        element_host(&chrome, &[("plain", plain, BIG_JS), ("big", big, BIG_JS)], true).await;
     let open = format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', ctx: {{appid: 620}}}}");
     let r = shim_request(&page, "surface.open", open.clone()).await;
     assert_eq!(r["v"]["tree"]["type"], "elements");
@@ -1277,21 +1279,31 @@ async fn a_slow_frame_turns_the_plugins_element_look_off_body() {
     for ms in [340, 900] {
         assert_eq!(shim_request(&page, "ui.paint", paint(&format!("drops: [], slowMs: {ms}"))).await["ok"], true);
     }
-    let off = h.ctx().svc().steam.health().await.l3.look_off;
-    assert_eq!(off.len(), 1);
-    assert_eq!((off[0].plugin.as_str(), off[0].frame_ms), (BIG, 340), "the first frame wins");
+    assert!(h.ctx().svc().steam.health().await.l3.look_off.is_empty(), "the backstop only reports");
     let r = shim_request(&page, "surface.open", open).await;
-    assert_eq!(r["v"]["tree"]["type"], "panel", "a §6 tree once the look is off: {r}");
-    // an instance drawn as a §6 tree takes no paint report
-    let six = format!("{{plugin: '{BIG}', surface: 'gamePageSection', id: 's', inst: {}, drops: []}}", r["v"]["inst"]);
+    assert_eq!(r["v"]["tree"]["type"], "elements", "the look stays on: {r}");
+    // an instance drawn as a §6 tree (a plugin without the element look) takes no paint report
+    let r = shim_request(
+        &page,
+        "surface.open",
+        format!("{{plugin: '{PLAIN}', surface: 'gamePageSection', id: 's', ctx: {{appid: 620}}}}"),
+    )
+    .await;
+    assert_eq!(r["v"]["tree"]["type"], "panel", "{r}");
+    let six =
+        format!("{{plugin: '{PLAIN}', surface: 'gamePageSection', id: 's', inst: {}, drops: []}}", r["v"]["inst"]);
     assert_eq!(shim_request(&page, "ui.paint", six).await["e"]["code"], "EINVAL");
-    // the plugin's log: the drop once per kind, and the look going off once
+    // the plugin's log: the drop once per kind, and each slow frame reported (shim-l3 reports once a window)
     let log: Vec<String> =
         h.ctx().svc().supervisor.logs(&BIG.parse().unwrap(), Some(2000)).unwrap().into_iter().map(|e| e.msg).collect();
     let count = |s: &str| log.iter().filter(|m| m.contains(s)).count();
     assert_eq!(count("turned off in Steam by the paint budget: blend (2)"), 1, "{log:?}");
-    assert_eq!(count("a frame took 340 ms after its element tree was drawn in Steam"), 1, "{log:?}");
-    assert_eq!(count("a frame took 900 ms"), 0, "{log:?}");
+    assert_eq!(
+        count("a frame took 340 ms after its element tree was drawn in Steam: the frame backstop would turn"),
+        1,
+        "{log:?}"
+    );
+    assert_eq!(count("a frame took 900 ms"), 1, "{log:?}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 

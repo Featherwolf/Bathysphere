@@ -224,8 +224,16 @@ const STRIKE_MS = 30_000;
 const EVERY_FRAMES = 60;
 const PROBE_MS = 1000;
 
+/**
+ * Does the frame backstop turn a plugin's element look off? Not until step 5 tunes it on a device: until then it reports
+ * the plugin once a window (`ui.paint` `slowMs`, which hostd logs) and samples it there no more.
+ */
+const TURNS_OFF = false;
+
 /** Plugins whose element look the frame backstop turned off (the frame, ms), and each plugin's live targets (rule 15 acts on all its mounts). */
 const slowPlugins = new Map<string, number>();
+/** The plugins the backstop reported in each window. */
+const reported = new WeakMap<Document, Set<string>>();
 const targetsOf = new Map<string, Set<Target>>();
 /** Each plugin's strikes (performance time). */
 const strikesOf = new Map<string, number[]>();
@@ -388,7 +396,7 @@ export class Target {
   frames(): void {
     const win = this.doc.defaultView;
     const on = sampled.get(this.doc) ?? sampled.set(this.doc, new Map()).get(this.doc)!;
-    if (this.closed || this.slow !== null || !win) return;
+    if (this.closed || this.slow !== null || reported.get(this.doc)?.has(this.plugin) || !win) return;
     const awake = on.get(this.plugin);
     if (awake) return awake();
     if (this.doc.hidden) return void this.doc.addEventListener("visibilitychange", this.resume, { once: true });
@@ -433,9 +441,12 @@ export class Target {
     const stop = (): void => void (on.delete(this.plugin), win.clearTimeout(timer), end());
     const trip = (ms: number): true => {
       stop();
-      slowPlugins.set(this.plugin, Math.round(ms));
       this.send("ui.paint", { drops: [], slowMs: Math.round(ms) });
-      for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
+      (reported.get(this.doc) ?? reported.set(this.doc, new Set()).get(this.doc)!).add(this.plugin);
+      if (TURNS_OFF) {
+        slowPlugins.set(this.plugin, Math.round(ms));
+        for (const t of targetsOf.get(this.plugin) ?? []) t.notify();
+      }
       return true;
     };
     const strike = (now: number, ms: number): boolean => {

@@ -249,7 +249,7 @@ test("the frame backstop: a hitch, or Steam's own slow frames (as slow with the 
   assert.deepEqual(pageErrors, []);
 });
 
-test("the frame backstop: a plugin's steady cost under 100 ms a frame turns its look off; every instance of it then draws nothing", async () => {
+test("the frame backstop: a plugin's steady cost under 100 ms a frame is reported once; until it is tuned on a device every instance draws on", async () => {
   await start();
   await section();
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:9", tree: confirm([{ key: "mp", tag: "p", children: [{ key: "mpt", text: "in a modal" }] }]), rev: 2 });
@@ -260,13 +260,15 @@ test("the frame backstop: a plugin's steady cost under 100 ms a frame turns its 
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
   assert.ok((p["slowMs"] as number) >= 90 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual({ ...p, slowMs: 0 }, { ...at, drops: [], slowMs: 0 });
-  await host.until(() => host.value<boolean>(`!document.querySelector('${SCOPE}')?.textContent.includes("costly")`), "the section draws nothing");
-  await host.until(() => host.value<boolean>(`!document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("in a modal")`), "nor the modal");
-  // it trips once: later draws are not watched again
+  await sleep(300);
+  assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}')?.textContent.includes("costly")`), "the section draws on");
+  assert.ok(await host.value<boolean>(`document.querySelector('.fake-modal-dialog ${SCOPE}')?.textContent.includes("in a modal")`), "so does the modal");
+  // reported once: the plugin is sampled no more in this window, its later draws neither
   await host.push("surface.tree", { ...at, tree: tree(), rev: 4 });
-  await slowFrames(15, 150);
+  await slowFrames(30, 150, true);
   await sleep(500);
   assert.equal(paints().length, 1);
+  assert.equal(await host.value<boolean>(`getComputedStyle(document.querySelector('${SCOPE}').closest("[data-bathysphere-l3-mount]")).contentVisibility === "hidden"`), false, "no trial since");
   assert.deepEqual(pageErrors, []);
 });
 

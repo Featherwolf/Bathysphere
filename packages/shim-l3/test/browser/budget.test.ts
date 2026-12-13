@@ -227,6 +227,25 @@ test("what an effect can reach through a custom property, a container unit or a 
   assert.deepEqual((await drops()).flat(), [{ kind: "blend", n: 1 }, { kind: "blurFilter", n: 1 }]);
 });
 
+test("a var() counts with every value its custom property takes in the plugin's rules and keyframes, on the elements whose rules read it; em and lh with the sizes theirs reach", async () => {
+  // set on a parent by keyframes or a state rule, through another property, with a fallback in parentheses; the parent's
+  // own filter is not the one that reads it
+  await mount(
+    `<div id="p" class="p" style="height: 40px">${n(4, (i) => `<div id="c${i}" class="c${i}" style="height: 2px"></div>`)}</div>`,
+    `@keyframes kr { 50% { --s: 300px; } } ${scoped(`:scope .p { filter: brightness(1.1); animation: kr 10s infinite; --r: var(--s); } :scope .p:hover { --h: 300px; }
+      :scope .c0 { filter: blur(var(--s, 0px)); } :scope .c1 { filter: blur(var(--r)); } :scope .c2 { filter: blur(var(--h, calc(1px))); } :scope .c3 { filter: blur(var(--zz, var(--h))); }`)}`,
+  );
+  assert.deepEqual(await offs(), ["c0:filter", "c1:filter", "c2:filter", "c3:filter"]);
+  assert.deepEqual((await drops()).flat(), [{ kind: "blurRadius", n: 4 }]);
+  // a keyframe's font size and a state rule's line height
+  await mount(`<div id="e" class="e" style="height: 2px"></div><div id="l" class="l" style="height: 2px"></div>`,
+    `@keyframes big { to { font-size: 300px; filter: blur(1em); } } ${scoped(`:scope .e { animation: big 10s infinite; } :scope .l:hover { line-height: 300px; filter: blur(1lh); }`)}`);
+  assert.deepEqual(await offs(), ["e:filter", "l:filter"]);
+  // a colour in a backdrop filter's function is not a function of the list
+  await mount(n(2, (i) => `<div id="b${i}" style="height: 2px; backdrop-filter: blur(1px) drop-shadow(0 0 1px rgb(1, 2, 3))"></div>`));
+  assert.deepEqual(await offs(), []);
+});
+
 test("a positioned pseudo-element whose content a state rule gives counts as the whole mount before it is drawn", async () => {
   await mount(n(20, () => `<div class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { position: absolute; inset: 0; background: linear-gradient(red, blue); } :scope .g:hover::before { content: ""; }`));
   assert.deepEqual((await drops()).flat(), [{ kind: "area", n: 16 }]);

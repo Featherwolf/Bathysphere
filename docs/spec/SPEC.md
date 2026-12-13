@@ -2759,7 +2759,11 @@ they leave out.
     left out, a one-off hitch) over 60 ms and over twice the hidden ones turn the look off at once, and a frame over
     1 s and over twice them is another strike. 3 strikes within 30 s turn it off too. A trial ends when its window is
     hidden. Then every mount of the plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd
-    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. So a cost that starts late (an
+    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. **Until step 5 tunes it on a device the
+    backstop only reports** (in a VM, a fork's autoplaying trailers decoded in software, and Steam's own hitches as game
+    pages open, were taken for the plugin's): shim-l3 sends the `slowMs` once a plugin and window and samples that
+    plugin there no more, hostd logs that it would turn the look off, and every mount draws on (`lookOff` stays empty).
+    So a cost that starts late (an
     animation's delay), one that comes back between trials (a stall every few seconds) and spaced spikes are caught,
     while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture scrolling a
     game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a one-off cost, such
@@ -2923,7 +2927,8 @@ decided separately (§7.2).
   installed manifest's instructions with hostd's `runsCode` flags), and (Phase D) `ui.layout {plugin, surface, id,
   inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2) and `ui.paint {plugin, surface, id,
   inst?, drops: [{kind, n}], slowMs?} -> {}` (§6.8 rule 15: hostd logs the first drop of each kind per sandbox run, and
-  `slowMs` turns the plugin's element look off until hostd restarts, naming it in `health.l3.lookOff`; `kind` ∈
+  `slowMs` turns the plugin's element look off until hostd restarts, naming it in `health.l3.lookOff`, once the
+  backstop enforces (until step 5 hostd only logs it); `kind` ∈
   `blend`, `blurFilter`, `layer3d`, `filter`, `blurRadius`, `shadows`, `dashesStroke`, `dashesMount`, `textShadow`,
   `area`, `reused`). `point` ∈ `resolver`, `gamePage`,
   `quickAccessTab`, `contextMenu`, `media`, (Phase D) `route`, `elements`.

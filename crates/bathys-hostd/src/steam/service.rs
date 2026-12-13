@@ -862,10 +862,11 @@ impl Svc {
             }
             op_names::UI_PAINT => {
                 let pp: UiPaint = serde_json::from_value(p).map_err(|e| rpc_err(ErrorCode::Einval, e.to_string()))?;
-                // the first slow frame wins; the plugin's later instances in Steam get §6 trees (§6.8 rule 15)
+                // the first slow frame wins; the plugin's later instances in Steam get §6 trees (§6.8 rule 15), once
+                // the backstop turns looks off (until then it only reports)
                 let slow = pp.slow_ms.filter(|_| !lock(&self.st).look_off.contains_key(&pp.plugin));
                 svc.supervisor.paint(inj.conn, &pp, slow)?;
-                if let Some(ms) = slow {
+                if let Some(ms) = slow.filter(|_| crate::supervisor::elements::BACKSTOP_TURNS_OFF) {
                     lock(&self.st).look_off.entry(pp.plugin.clone()).or_insert(ms);
                     self.ctx.emit(Event::HealthChanged);
                 }
