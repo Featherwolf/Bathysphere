@@ -421,6 +421,23 @@ async function ourPanelOpens(): Promise<void> {
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "our plugin's panel");
 }
 
+test("Quick Access: injected again (hostd restarted), the tab is back though Steam draws only the menu's body when it opens", async () => {
+  await freshPage();
+  // as on the device: opening the menu draws its body again, not the renderer our wrapper is on (the VM device test)
+  await host.fake("set({ qamStore: true })");
+  await start();
+  await host.fake("set({ qamGen: 1 })"); // the menu's view comes up: the renderer is drawn, through our wrapper
+  await qamHealth();
+  await ourPanelOpens();
+  // as hostd shutting down: it unmounts shim-l3's UI, then stops the shim; the new hostd injects anew
+  await host.push("l3.mounts", { points: [] });
+  await page.waitForTimeout(100);
+  await start(); // the old shim-l3 tears down with our tab selected; the new one starts
+  await tabsBecome(OUR_TABS, "our tab back after the restart");
+  await ourPanelOpens();
+  assert.deepEqual(pageErrors, []);
+});
+
 test("Quick Access beside another loader's tab, its wrapper there first: found from the tab panels, both tabs show, A opens ours", async () => {
   await freshPage();
   await host.fake("otherLoader()");

@@ -3208,7 +3208,11 @@ decided separately (§7.2).
   itself: in the renderer's output the body's element gets a stand-in, the same function every render, that renders
   the body and adds the tab to the list it hands to its parts (the first element whose `tabs` is an array), or takes
   it out when no contribution is enabled or the point stopped. The body picks its tab from the list before the
-  stand-in adds ours, so when the list changed the stand-in renders once more. The renderers are looked for every
+  stand-in adds ours, so when the list changed the stand-in renders once more. Steam draws the body again when the
+  menu opens without drawing the renderer, so after a new injection (hostd restarted) the body may still be drawn
+  through the stopped one's stand-in: the new injection gives such a body fiber its own stand-in for the same body
+  (stand-ins never wrap stand-ins), matches the body through one, and replaces a tab the stopped one left in the
+  list Steam keeps. The renderers are looked for every
   250 ms for 10 s, then every 2 s, for 3 minutes after injection, since Steam mounts the menu only once its main
   window is up; the point fails when neither way finds one. Then, for the rest of the injection, every 2 s it reads
   each wrapped renderer's type and, when that is no longer its newest wrapper (another loader replaced or wrapped

@@ -40,6 +40,13 @@ import { get, hasOwn, isBag, isObject, safely, type Clock, type Log } from "../u
 export const TAB_KEY = "bathysphere-l3";
 export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
+/** On a menu body's stand-in (of any injection): the body it draws. */
+const BODY = Symbol.for("bathysphere.l3.qamBody");
+/** The body a stand-in of ours draws (Steam's, or another loader's): ours are never stacked. */
+const bodyBase = (t: unknown): unknown => {
+  while (typeof t === "function" && (t as { [BODY]?: unknown })[BODY]) t = (t as { [BODY]?: unknown })[BODY];
+  return t;
+};
 const REACT_PORTAL = Symbol.for("react.portal");
 /** The menu renderers' lookups, found by their own markers. */
 const RENDERERS = ["qam.browserView", "qam.embedded"];
@@ -301,14 +308,26 @@ export class QamPoint {
 
   /**
    * Already-rendered menus keep their old fiber type until React re-creates them: move those fibers,
-   * on what our newest wrapper wraps or on an older one of ours, to our newest wrapper.
+   * on what our newest wrapper wraps or on an older one of ours, to our newest wrapper. A menu body
+   * still drawn through an earlier injection's stand-in gets ours (with the same hooks first): Steam
+   * draws the body again when the menu opens without drawing the renderer, so that stand-in, its
+   * injection stopped, would keep our tab out (the VM device test, after hostd restarted).
    */
   private refreshLiveFibers(): void {
     const doc = mainDocument(this.d.root);
     if (!doc || !this.wraps.length) return;
     walk(rootFiberOfDoc(doc), (f: Fiber) => {
-      const w = this.newest(get(f, "elementType"));
       const t = get(f, "type");
+      const base = bodyBase(t);
+      if (base !== t && this.bodies.get(base as AnyFn) !== t) {
+        // `type` only: the element Steam draws again still names that stand-in, which `elementType` must match
+        const mine = this.bodyOf(base as AnyFn);
+        safely(() => {
+          for (const x of [f, get(f, "alternate")]) if (isBag(x) && get(x, "type") === t) (x as Record<string, unknown>)["type"] = mine;
+        });
+        return;
+      }
+      const w = this.newest(get(f, "elementType"));
       if (!w || t === w.fn || (t !== w.prev && !this.wraps.some((x) => x.fn === t))) return;
       safely(() => {
         (f as Record<string, unknown>)["type"] = w.fn;
@@ -461,11 +480,12 @@ export class QamPoint {
     if (out == null) return out; // the renderer draws nothing yet (its view is not up): not a miss
     const host = this.d.res.get("qam.tabsHost");
     const matches = host && host.status === "live" && typeof host.value === "function" ? (host.value as (t: unknown) => boolean) : null;
+    // Steam may hand back the element an earlier injection gave its stand-in: matched through it
     const body =
       matches &&
-      (findElement(out, (x) => matches(get(x, "type"))) ??
+      (findElement(out, (x) => matches(bodyBase(get(x, "type")))) ??
         (foreign ? findElement(out, (x) => typeof get(x, "type") === "function" && hasOwn(get(x, "props"), "onFocusNavDeactivated")) : null));
-    const type = body ? get(body, "type") : null;
+    const type = body ? bodyBase(get(body, "type")) : null;
     if (typeof type === "function") safely(() => ((body as Record<string, unknown>)["type"] = this.bodyOf(type as AnyFn)));
     if (!body || get(body, "type") === type) this.missed();
     return out;
@@ -507,13 +527,15 @@ export class QamPoint {
       return out;
     };
     keepStatics(type, fn);
+    (fn as { [BODY]?: unknown })[BODY] = type;
     this.bodies.set(type, fn);
     return fn;
   }
 
   /**
    * The body's render: the first element given the tab list as `tabs` gets the Bathysphere tab, or
-   * loses it once the point stopped or no plugin has a tab. Whether the list changed.
+   * loses it once the point stopped or no plugin has a tab. A tab an earlier injection left in the
+   * list Steam keeps (its panel is that injection's) is replaced. Whether the list changed.
    */
   private putTab(out: unknown, props: unknown): boolean {
     const el = findElement(out, (x) => Array.isArray(get(get(x, "props"), "tabs")));
@@ -527,13 +549,14 @@ export class QamPoint {
     const list = p["tabs"] as unknown[];
     const at = list.findIndex((x) => get(x, "key") === TAB_KEY);
     if (this.stopped || !this.tabs.size) return at >= 0 && list.splice(at, 1).length > 0;
-    if (at < 0) list.push({ key: TAB_KEY, title: this.d.R.h(this.titleComponent, null), tab: this.tabIcon(), panel: this.panel(), bathysphere: true });
+    const mine = at >= 0 && get(list[at], "bathysphere") === this;
+    if (!mine) list.splice(at < 0 ? list.length : at, 1, { key: TAB_KEY, title: this.d.R.h(this.titleComponent, null), tab: this.tabIcon(), panel: this.panel(), bathysphere: this });
     this.shown = true;
     this.stats.decorated++;
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
     if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
-    return at < 0;
+    return !mine;
   }
 
   /** The Bathysphere tab's icon, drawn by the host: a sphere with a porthole. */

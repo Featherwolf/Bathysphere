@@ -396,15 +396,21 @@ const modules: Record<string, Factory> = {
       const doc = W["__qamInFrame"] ? qamFrameDoc(true)! : document;
       return doc.getElementById("qam-view") ?? doc.body.appendChild(Object.assign(doc.createElement("div"), { id: "qam-view" }));
     };
-    const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void }) {
+    // With `qamStore` (as on the device): the renderer's props stay the same, and what it draws follows the menu
+    // through a store, so opening the menu draws the body again without the renderer.
+    function Shown(props: { children: React.ReactElement<{ visible: boolean; activeTab: string }> }): React.ReactElement {
+      const [, force] = R.useReducer((x: number) => x + 1, 0);
+      R.useEffect(() => (qamListeners.add(force), () => void qamListeners.delete(force)), []);
+      const { qamVisible: visible, qamTab: activeTab } = state;
+      return R.createElement("div", { style: { display: visible ? "block" : "none" } }, R.cloneElement(props.children, { visible, activeTab }));
+    }
+    const BrowserView = R.memo(function QuickAccessMenuBrowserViewImpl(props: { visible: boolean; activeTab: string; setActive: (k: string) => void; store?: boolean }) {
       const name = "QuickAccessMenuBrowserView";
+      const body = R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined });
       return R.createElement(
         "div",
         { className: qcls["Container"], "data-name": name },
-        RD.createPortal(
-          R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, R.createElement(MenuBody, { visible: props.visible, activeTab: props.activeTab, setActive: props.setActive, onFocusNavDeactivated: () => undefined })),
-          view(),
-        ),
+        RD.createPortal(props.store ? R.createElement(Shown, null, body) : R.createElement("div", { style: { display: props.visible ? "block" : "none" } }, body), view()),
       );
     });
     const Embedded = R.memo(function QuickAccessMenuEmbeddedImpl() {
@@ -570,7 +576,12 @@ interface AppState {
   noAnchorProp: boolean;
   coverSlot: boolean;
   qamGen: number;
+  /** The menu renderer's props stay the same and the body follows the menu through a store, as on the device. */
+  qamStore?: boolean;
 }
+/** The Quick Access store's listeners (`qamStore`), and its one `setActive`. */
+const qamListeners = new Set<() => void>();
+const qamSetActive = (k: string): void => fake.qam(true, k);
 // react-router's history under Steam's basename /routes; B on a node that leaves it unused goes
 // back, as the root of Steam's focus tree does
 const routeListeners = new Set<() => void>();
@@ -639,7 +650,12 @@ function App(): React.ReactElement {
     React.createElement("div", { className: "fake-header" }),
     React.createElement("div", { className: "fake-footer" }),
     React.createElement(req("20008")["other"] as React.FC),
-    React.createElement(BrowserView, { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) }),
+    React.createElement(
+      BrowserView,
+      state.qamStore
+        ? { key: state.qamGen, store: true, visible: false, activeTab: "", setActive: qamSetActive }
+        : { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) },
+    ),
     state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
   );
@@ -663,6 +679,7 @@ const fake = {
     state.qamVisible = visible;
     if (tab) state.qamTab = tab;
     rerender();
+    for (const f of qamListeners) f();
   },
   qamShown(): boolean {
     return state.qamVisible;
