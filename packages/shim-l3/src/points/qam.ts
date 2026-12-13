@@ -40,10 +40,17 @@ import { get, hasOwn, isBag, isObject, safely, type Clock, type Log } from "../u
 export const TAB_KEY = "bathysphere-l3";
 export const TAB_TITLE = "Bathysphere";
 const WRAPPED = Symbol.for("bathysphere.l3.qamWrapper");
-/** On a menu body's stand-in (of any injection): the body it draws. */
-const BODY = Symbol.for("bathysphere.l3.qamBody");
+/**
+ * On a menu body's stand-in (of any injection): the body it draws. Versioned with the stand-in's hooks (one `useState`,
+ * then the body): a stand-in of another shape is never swapped for ours, which would break React's hook order.
+ */
+const BODY = Symbol.for("bathysphere.l3.qamBody.1");
+/** Mark `fn` as a stand-in drawing `body`; not enumerable, so a patcher copying a function's properties leaves it. */
+export function markBody(fn: AnyFn, body: unknown): void {
+  Object.defineProperty(fn, BODY, { value: body });
+}
 /** The body a stand-in of ours draws (Steam's, or another loader's): ours are never stacked. */
-const bodyBase = (t: unknown): unknown => {
+export const bodyBase = (t: unknown): unknown => {
   while (typeof t === "function" && (t as { [BODY]?: unknown })[BODY]) t = (t as { [BODY]?: unknown })[BODY];
   return t;
 };
@@ -527,7 +534,7 @@ export class QamPoint {
       return out;
     };
     keepStatics(type, fn);
-    (fn as { [BODY]?: unknown })[BODY] = type;
+    markBody(fn, type);
     this.bodies.set(type, fn);
     return fn;
   }

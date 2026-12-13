@@ -274,15 +274,6 @@ function align(el: Element, a: TextAlign | undefined): void {
   if (a) el.setAttribute("data-align", a);
 }
 
-/** A block image or clip of a block that had an alignment (a clip in a centred heading): in a line aligned so. */
-function aligned(doc: Document, el: Element | null, a: TextAlign | undefined): Element | null {
-  if (!el || !a) return el;
-  const box = h(doc, "div");
-  align(box, a);
-  box.appendChild(el);
-  return box;
-}
-
 function dimension(el: Element, prop: "width" | "height", v: string | undefined): void {
   if (!v) return;
   if (v.endsWith("%")) css(el, prop, v);
@@ -398,7 +389,9 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
       const fail = (): void => void img.parentNode?.replaceChild(h(doc, "div", { class: "bs-ph", role: "img", "aria-label": b.alt }, b.alt), img);
       img.addEventListener("error", fail);
       c.setSrc(img, "src", url, fail);
-      return aligned(doc, img, b.align);
+      // an image or clip of a block that had an alignment (a clip in a centred heading) is placed so (CSS)
+      align(img, b.align);
+      return img;
     }
     case "clip": {
       // Forced muted, autoplay, loop and playsinline; plays only from media.video hosts and only
@@ -411,9 +404,10 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         const fail = (): void => void img.parentNode?.removeChild(img);
         img.addEventListener("error", fail);
         c.setSrc(img, "src", url, fail);
+        align(img, b.align);
         return img;
       };
-      if (!source) return aligned(doc, posterUrl ? posterImg(posterUrl) : null, b.align);
+      if (!source) return posterUrl ? posterImg(posterUrl) : null;
       const v = probe;
       v.className = "bs-rich-clip";
       v.muted = true;
@@ -440,7 +434,8 @@ export function drawBlock(c: DocDrawContext, b: Block): Element | null {
         v.pause();
         v.removeAttribute("src");
       });
-      return aligned(doc, v, b.align);
+      align(v, b.align);
+      return v;
     }
   }
 }
