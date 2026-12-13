@@ -20,13 +20,18 @@ test("PanelSection is a section; PanelSectionRow draws its children", () => {
 test("texts of neighbouring elements are drawn apart: a label and its value, a title and its details (the VM device test)", () => {
   const [row, rich] = draw(
     h(ui.Focusable, null, h("span", null, "Steam Deck"), h("span", null, "Verified")),
-    h("div", null, h("b", null, "Version 3.30.1 Hotfix Now Live!"), h("span", null, "Community Announcements"), " · 10/28", h("b", null, "Bold"), " text"),
+    h("div", null, h("b", null, "Version 3.30.1 Hotfix Now Live!"), h("span", null, "Community Announcements"), " · 10/28", h("span", null, "Bold"), " text"),
   );
   assert.deepEqual(row, { type: "column", children: [{ type: "text", text: "Steam Deck Verified" }] });
   assert.deepEqual(rich, { type: "text", text: "Version 3.30.1 Hotfix Now Live! Community Announcements · 10/28 Bold text" });
   // a label made of elements; strings next to each other kept as written (`{first}{last}`)
   assert.equal(text([h("span", null, "Reviews"), h("span", null, "30544")]), "Reviews 30544");
   assert.equal(text(["Up", "date"]), "Update");
+  // inline elements are part of the line, and punctuation takes no space before it (the bug-fix review)
+  assert.equal(text(["Uninstall ", h("b", null, "Notes"), "?"]), "Uninstall Notes?");
+  assert.equal(text([h("b", null, "Bath"), "ysphere"]), "Bathysphere");
+  const [line] = draw(h("div", null, "Click ", h("a", { href: "https://example.com/" }, "here"), ". ", h("span", null, "Then"), ": go"));
+  assert.deepEqual(line, { type: "text", text: "Click here. Then: go" });
 });
 
 test("Focusable is a row with flow-children horizontal, else a column; with handlers around no controls, a card", () => {

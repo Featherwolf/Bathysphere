@@ -672,7 +672,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   lease and Reset confirm actions. Consent and confirms are not a boundary against same-uid processes, which
   can call a backend directly; the provider's envelope is that boundary (§11.1).
 - **Safe mode**: `bathys-hostd --safe`, `bathys safe-mode on` or Home's "Restart Bathysphere in safe mode" (both
-  through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd; `off` removes the file;
+  through the trusted op `safemode.set`, which writes `state/safe-mode` and restarts hostd in place, the same
+  process to systemd: no `STOPPING=1`, and the new hostd sends `READY=1` again; `off` removes the file;
   while hostd is stopped, `bathys safe-mode on|off` writes or removes the file itself), or 3 abnormal hostd exits
   within 5 minutes (hostd records each start and each clean exit in `state/runs.json`) each start hostd with all
   plugins disabled and `layers.l2`/`layers.l3` treated as off until a trusted client clears safe mode. Safe mode

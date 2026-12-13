@@ -28,6 +28,7 @@ import { focusFirstStop } from "../focusutil";
 import type { Health } from "../health";
 import type { Media } from "../media";
 import type { SteamReact, El } from "../react";
+import { installOverrides } from "../render/bridge";
 import type { SlotKit } from "../render/slot";
 import { liveType, type Resolution } from "../resolver";
 import { mainDocument } from "../steamwin";
@@ -372,13 +373,14 @@ export class QamPoint {
       return () => this.subs.delete(f);
     }, []);
     const steam = get(this.d.res.value("classes.quickAccessMenuClasses"), "Title");
-    const className = `bathysphere-l3-qam-heading${typeof steam === "string" ? ` ${steam}` : ""}`;
+    // the host style (and the fallback where the pack has no class map) in the menu's document, panel or not
+    const heading = { className: `bathysphere-l3-qam-heading${typeof steam === "string" ? ` ${steam}` : ""}`, ref: (el: Element | null) => el && installOverrides(el.ownerDocument) };
     const t = this.chosen ? this.tabs.get(this.chosen) : undefined;
-    if (!t) return R.h("div", { className }, TAB_TITLE);
+    if (!t) return R.h("div", heading, TAB_TITLE);
     const back = { className: "bathysphere-l3-qam-back", role: "button", "aria-label": "Back", onClick: () => this.choose(null) };
     return R.h(
       "div",
-      { className },
+      heading,
       R.h("svg", { ...back, viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", strokeWidth: 2.5 }, R.h("path", { d: "M15 5l-7 7 7 7" })),
       this.icon(t, 22),
       R.h("span", { className: "bathysphere-l3-qam-title" }, t.mount.pluginName),

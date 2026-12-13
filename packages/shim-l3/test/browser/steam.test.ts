@@ -382,6 +382,8 @@ test("Quick Access in a view of its own (Steam: a browser view's document): the 
   const frame = `document.getElementById("qam-frame").contentDocument`;
   await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list in the view's document");
+  // the title's host style is there with the list, before any panel opens (the bug-fix review)
+  assert.equal(await h.value<string>(`getComputedStyle(${frame}.querySelector(".bathysphere-l3-qam-heading")).display`), "flex");
   assert.equal(await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
   await h.fake(`press("A")`);
   await h.until(() => h.value<boolean>(`${frame}.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tree in the view's document");
