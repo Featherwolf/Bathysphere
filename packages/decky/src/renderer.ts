@@ -99,14 +99,21 @@ const h = (i: Inst, slot: string, run: (value: any) => unknown) => {
   return id;
 };
 
+/**
+ * Texts joined; where an element's text meets another's with no space between (a label and its value, which a row lays
+ * out apart), a space. `parts` are each text and whether an element gave it.
+ */
+const apart = (parts: (readonly [string, boolean])[]): string =>
+  parts.reduce((s, [t, el], k) => s + (k && s && t && (el || parts[k - 1]![1]) && !/\s$/.test(s) && !/^\s/.test(t) ? " " : "") + t, "");
 /** The text of a ReactNode held in a prop: a label, a description, an option's label. */
 export const text = (v: any): string =>
-  typeof v === "string" || typeof v === "number" ? `${v}` : Array.isArray(v) ? v.map(text).join("") : v?.props ? text(v.props.children) : "";
+  typeof v === "string" || typeof v === "number" ? `${v}` : Array.isArray(v) ? apart(v.map((x) => [text(x), !!x?.props] as const)) : v?.props ? text(v.props.children) : "";
 const DROP = /^(svg|canvas|audio|style)$/;
 const BLOCK = /^(div|p|h[1-6]|li)$/;
 const FOCUS = /^(button|toggle|slider|select|textField|video|richText)$/;
 const IMAGE = /^(asset:|data:image\/(png|jpeg|webp);base64,|https:\/\/)/;
-const hostText = (i: Inst): string => (i.type === "#text" ? i.text! : i.type === "br" ? "\n" : DROP.test(i.type) || i.hidden ? "" : i.children.map(hostText).join(""));
+const hostText = (i: Inst): string =>
+  i.type === "#text" ? i.text! : i.type === "br" ? "\n" : DROP.test(i.type) || i.hidden ? "" : apart(i.children.map((c) => [hostText(c), c.type !== "#text"] as const));
 const some = (...xs: unknown[]) => xs.filter(Boolean) as Node[];
 const t = (v: unknown) => (text(v) ? { type: "text", text: text(v) } : undefined);
 const focusable = (n: Node): boolean => FOCUS.test(n.type) || !!(n.onClick || n.actions) || !!n.children?.some(focusable);
@@ -147,7 +154,20 @@ function nodes(xs: Item[]): Node[] {
   return out;
 }
 
-const kids = (i: Inst | Root): Item[] => i.children.flatMap((c) => (c.hidden ? [] : items(c)));
+/** Its children's items, a space between two texts that meet where an element's begins or ends (as `apart`). */
+const kids = (i: Inst | Root): Item[] => {
+  const out: Item[] = [];
+  let el = false;
+  for (const c of i.children) {
+    if (c.hidden) continue;
+    const xs = items(c);
+    const [a, b] = [out.at(-1), xs[0]];
+    if (typeof a === "string" && typeof b === "string" && a && b && (el || c.type !== "#text") && !/\s$/.test(a) && !/^\s/.test(b)) out.push(" ");
+    out.push(...xs);
+    el = c.type !== "#text";
+  }
+  return out;
+};
 
 /** Focusable's gamepad props: A's description as `actionLabel`, X and Y as `actions`; B and Menu stay the host's (§6.6). */
 function pad(i: Inst) {

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement as h, Fragment, Suspense, useEffect, useRef, useState } from "react";
 import * as ui from "../src/index.js";
-import { mount, update, type Node } from "../src/renderer.js";
+import { mount, text, update, type Node } from "../src/renderer.js";
 import { turn, valid } from "./helpers.js";
 
 /** What the elements draw: the children of their panel. */
@@ -15,6 +15,18 @@ const noop = () => {};
 
 test("PanelSection is a section; PanelSectionRow draws its children", () => {
   assert.deepEqual(draw(h(ui.PanelSection, { title: "Main" }, h(ui.PanelSectionRow, null, "Hello"))), [{ type: "section", title: "Main", children: [{ type: "text", text: "Hello" }] }]);
+});
+
+test("texts of neighbouring elements are drawn apart: a label and its value, a title and its details (the VM device test)", () => {
+  const [row, rich] = draw(
+    h(ui.Focusable, null, h("span", null, "Steam Deck"), h("span", null, "Verified")),
+    h("div", null, h("b", null, "Version 3.30.1 Hotfix Now Live!"), h("span", null, "Community Announcements"), " · 10/28", h("b", null, "Bold"), " text"),
+  );
+  assert.deepEqual(row, { type: "column", children: [{ type: "text", text: "Steam Deck Verified" }] });
+  assert.deepEqual(rich, { type: "text", text: "Version 3.30.1 Hotfix Now Live! Community Announcements · 10/28 Bold text" });
+  // a label made of elements; strings next to each other kept as written (`{first}{last}`)
+  assert.equal(text([h("span", null, "Reviews"), h("span", null, "30544")]), "Reviews 30544");
+  assert.equal(text(["Up", "date"]), "Update");
 });
 
 test("Focusable is a row with flow-children horizontal, else a column; with handlers around no controls, a card", () => {

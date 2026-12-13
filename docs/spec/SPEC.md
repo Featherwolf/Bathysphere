@@ -2934,7 +2934,8 @@ decided separately (§7.2).
   new binding name and nonce (subject to the §4 crash breaker).
 - Shim ops: `hello {steamBuild, bundler, contract: {ok, missing: [string], arity: [{method, expected, actual}]}} ->
   {hostVersion, api}` (`arity` ≤ 1,000 entries; a function whose `length` is 0, as CEF's native bindings report, is
-  no evidence and never listed), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store`, `shim.internal`,
+  no evidence and never listed; L2 is degraded by a missing or changed method, named in its reason, but not by one
+  Steam has only inside browser views, `BrowserView.RegisterForMessageFromParent`), `shim.result {id, ok, v|e}` (answers `shim.call`, `shim.store`, `shim.internal`,
   `shim.register` and `shim.unregister`), `shim.event {name, payload}`, (Phase D) `shim.callback {handles, args}` (a
   Steam callback of the plugin registrations `handles`, §7.2), `l3.health {point, ok, reason?}`, and for the L3 renderer
   `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `menu.run`, `dialog.answer` (shapes as in

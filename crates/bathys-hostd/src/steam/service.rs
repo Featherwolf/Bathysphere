@@ -463,15 +463,10 @@ impl Svc {
             return;
         }
         let contract_line = |c: Option<bathys_proto::shim::ShimContract>| match c {
-            Some(c) if c.ok => layer(LayerState::Ok, None),
-            Some(c) => layer(
-                LayerState::Degraded,
-                Some(format!(
-                    "{} contract methods are missing and {} changed on this Steam build",
-                    c.missing.len(),
-                    c.arity.len()
-                )),
-            ),
+            Some(c) => match contract_reason(&c) {
+                None => layer(LayerState::Ok, None),
+                Some(r) => layer(LayerState::Degraded, Some(r)),
+            },
             None => layer(LayerState::Unavailable, Some("the shim has not said hello".into())),
         };
         let h = match &self.cdp {
@@ -1730,6 +1725,28 @@ impl SteamService for SteamSvc {
     }
 }
 
+/// Contract methods Steam has only inside browser views, never in SharedJSContext where the shim looks: their absence
+/// there says nothing (the VM device test's L2 was "degraded" for this one alone).
+const BROWSER_VIEW_ONLY: &[&str] = &["BrowserView.RegisterForMessageFromParent"];
+
+/// L2's reason when the shim's contract check failed (none when only browser-view methods are missing): the counts,
+/// and the first missing methods by name, so a tester can tell which.
+fn contract_reason(c: &bathys_proto::shim::ShimContract) -> Option<String> {
+    let missing: Vec<&str> = c.missing.iter().map(String::as_str).filter(|m| !BROWSER_VIEW_ONLY.contains(m)).collect();
+    if missing.is_empty() && c.arity.is_empty() {
+        return None;
+    }
+    let named = match missing.len() {
+        0 => String::new(),
+        n => format!(" ({}{})", missing[..n.min(3)].join(", "), if n > 3 { ", …" } else { "" }),
+    };
+    Some(format!(
+        "{} contract methods are missing{named} and {} changed on this Steam build",
+        missing.len(),
+        c.arity.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1738,6 +1755,23 @@ mod tests {
 
     /// Home's shortcut appid in these tests (a non-Steam shortcut id has the top bit set).
     const HOME: u32 = 0x8000_0001;
+
+    #[test]
+    fn l2s_reason_names_the_first_missing_methods_and_leaves_browser_view_ones_out() {
+        let r = |m: &[&str]| {
+            let missing = m.iter().map(|s| s.to_string()).collect();
+            contract_reason(&bathys_proto::shim::ShimContract { ok: false, missing, arity: vec![] })
+        };
+        let one = Some("1 contract methods are missing (UI.GetUIMode) and 0 changed on this Steam build".to_string());
+        assert_eq!(r(&["UI.GetUIMode"]), one);
+        assert_eq!(
+            r(&["A.a", "B.b", "C.c", "D.d"]).unwrap(),
+            "4 contract methods are missing (A.a, B.b, C.c, …) and 0 changed on this Steam build"
+        );
+        // the VM device test: only a method Steam has inside browser views was missing in SharedJSContext: L2 ok
+        assert_eq!(r(&["BrowserView.RegisterForMessageFromParent"]), None);
+        assert_eq!(r(&["BrowserView.RegisterForMessageFromParent", "UI.GetUIMode"]), one);
+    }
 
     fn ctx_with_steam(dir: &std::path::Path, edit: impl FnOnce(&mut SteamConfig)) -> HostCtx {
         crate::testing::ctx_with(dir, |ctx, svc| {
