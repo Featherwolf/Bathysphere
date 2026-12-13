@@ -1411,15 +1411,15 @@ impl Svc {
         let manifest = self.ctx.paths().install_manifest_file();
         let r = blocking(move || {
             let decky = steam.decky_installed();
-            flag::sync(&steam.debug_flag(), on, decky, &manifest).map(|_| ())
+            flag::sync(&steam.debug_flag(), on, decky, &manifest)
         })
         .await;
         match r {
-            Ok(()) => {}
+            Ok(c) if c.created.is_empty() && c.removed.is_empty() => {}
+            Ok(_) => self.ctx.emit(Event::HealthChanged),
             Err(e) if e.code == ErrorCode::Enotsup => {} // no Steam directory: nothing to flag
             Err(e) => tracing::warn!(code = e.code.as_str(), "could not update Steam's debug flag"),
         }
-        self.ctx.emit(Event::HealthChanged);
     }
 
     async fn on_bus(&self, e: Event) {
@@ -1563,6 +1563,10 @@ impl Component for SteamSvc {
                     if n.is_multiple_of(30) {
                         svc.refresh_locale_and_build().await;
                         svc.refresh_own_shortcuts().await;
+                        // Something deleted the flag while hostd runs (the VM device test): back for Steam's next start.
+                        if svc.ctx.settings().layers.l2 {
+                            svc.sync_flag().await;
+                        }
                     }
                 }
             }));

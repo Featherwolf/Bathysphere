@@ -182,8 +182,10 @@ action as a transient system service. All but the helper and those services run 
 
 The unit is `~/.config/systemd/user/bathysphere-hostd.service`:
 `[Unit] Description=Bathysphere host`, `After=graphical-session.target`, `PartOf=graphical-session.target`,
-`StartLimitIntervalSec=300`, `StartLimitBurst=6`; `[Service] ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd`,
-`Restart=on-failure`, `RestartSec=2`; `[Install] WantedBy=graphical-session.target`. Never `RequiredBy=` anything,
+`StartLimitIntervalSec=300`, `StartLimitBurst=6`; `[Service] Type=notify`,
+`ExecStart=%h/.local/lib/bathysphere/bin/bathys-hostd`, `Restart=on-failure`, `RestartSec=2`; `[Install]
+WantedBy=graphical-session.target`. hostd sends `READY=1` once its socket listens, so `systemctl start` (and the
+installer) returns when `bathys` can reach it. Never `RequiredBy=` anything,
 so a failing hostd cannot block Game Mode (hostd's own crash-loop rule is in §4 Safe mode). There is no
 `EnvironmentFile`: hostd reads `%t/gamescope-environment` itself at start and whenever it changes, because Desktop
 Mode has none and CachyOS deletes it at Game Mode stop. hostd parses its `KEY=VALUE` lines as data, without a
@@ -684,8 +686,9 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
 - **Shim**: only when the user turned L2 (and optionally L3) on. Trusted clients show the debug-port notice
   first. Ensure Steam's debug flag file exists (`~/.steam/steam/.cef-enable-remote-debugging`, or
   `~/.var/app/com.valvesoftware.Steam/data/Steam/` for Flatpak Steam; created by us only after the notice and
-  recorded in the install manifest, §9.4; removed when L2 turns off if we created it and Decky is absent). A
-  flag hostd creates takes effect at Steam's next start; hostd restarts Steam only under the restart rule
+  recorded in the install manifest, §9.4; removed when L2 turns off if we created it and Decky is absent; made
+  again within 30 s if something deletes it while L2 is on). A flag hostd creates takes effect at Steam's next
+  start; hostd restarts Steam only under the restart rule
   below. Before connecting, hostd checks that the `127.0.0.1:8080` listener's socket inode belongs to a
   `steamwebhelper` process of hostd's uid (via `/proc/net/tcp*` and `/proc/<pid>/fd`); otherwise it does not
   connect and health reports `cdp.bind: "foreign"`. After opening the injection's WebSocket, and before sending
@@ -726,8 +729,8 @@ web UI) with the same tree, so an L3 pause never hides a plugin's whole UI.
   naming it, and the CLI prints it and exits 4), (2) Steam's main process has run for at least 90 s, (3)
   `/tmp/steamos-short-session-tracker` is absent or empty, and (4) no game is running, or the user confirmed a
   host dialog that names the running game and says it will be closed. It uses `systemctl --user restart
-  steam-launcher.service` when that unit exists, and otherwise asks the user to switch modes (Desktop Mode
-  and back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never
+  steam-launcher.service` when that unit is active (it runs Steam in Game Mode), and otherwise answers `ENOTSUP`
+  and asks the user to restart Steam themselves (in Game Mode, Desktop Mode and back). It never creates `~/.config/inhibit-short-session-tracker`, never edits the tracker and never
   kills steamwebhelper. A refused restart fails with `EBUSY` and says which condition failed. Health
   reports the tracker line count.
 - **Overlay**: built, with no trigger by default. hostd starts `bathys-overlay --mode overlay --overlay-slot

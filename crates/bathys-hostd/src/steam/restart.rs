@@ -110,11 +110,13 @@ async fn check_conditions(i: &RestartInputs<'_>) -> RpcResult<u32> {
             "SteamOS's short-session tracker lists {n} short sessions; restarting Steam now could end Game Mode"
         )));
     }
+    // Loaded but inactive in Desktop Mode, where Steam runs outside it: restarting it would not restart this Steam.
     let unit = i.session.unit_state(STEAM_LAUNCHER_UNIT).await?;
-    if unit.load != "loaded" {
+    if unit.load != "loaded" || unit.active != "active" {
         return Err(rpc_err(
             ErrorCode::Enotsup,
-            "this session has no steam-launcher.service: switch to Desktop Mode and back to Game Mode to restart Steam",
+            "Steam does not run in steam-launcher.service here: in Desktop Mode, close Steam and open it again; in \
+             Game Mode, switch to Desktop Mode and back",
         ));
     }
     Ok(pid)

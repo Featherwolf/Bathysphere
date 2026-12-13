@@ -475,7 +475,11 @@ async fn session_env_and_units_from_the_user_manager() {
 
 #[tokio::test]
 async fn debug_flag_follows_layers_l2_and_is_recorded() {
-    let h = HarnessBuilder::new().fake_steam().start().await;
+    let h = HarnessBuilder::new()
+        .fake_steam()
+        .configure(|c| c.steam.timing.apps_poll = Duration::from_millis(50))
+        .start()
+        .await;
     let flag = steam_root(&h).join(".cef-enable-remote-debugging");
     let manifest_file = h.paths.install_manifest_file();
     assert!(!flag.exists());
@@ -488,6 +492,9 @@ async fn debug_flag_follows_layers_l2_and_is_recorded() {
     // No DevTools port in the fake config: L2 is unavailable, not ok.
     let ctx = h.ctx().clone();
     wait_for("L2 health", || ctx.layer_health().l2.state == LayerState::Unavailable).await;
+    // deleted while hostd runs (the VM device test): made again for Steam's next start
+    fs::remove_file(&flag).unwrap();
+    wait_for("the flag made again", || flag.exists()).await;
     h.ctx().set_setting("layers.l2", &json!(false)).unwrap();
     wait_for("the flag removed", || !flag.exists()).await;
     wait_for("manifest entry removed", || {

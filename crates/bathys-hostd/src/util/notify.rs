@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The systemd readiness protocol (`sd_notify(3)`), without libsystemd.
 //!
-//! `bathys-hostd` runs as `bathysphere-hostd.service` (§2). When systemd sets `NOTIFY_SOCKET`
-//! (a `Type=notify` unit), hostd sends `READY=1` once its unix socket listens and `STOPPING=1`
-//! when it starts shutting down. With the default `Type=simple` unit the variable is unset and
-//! nothing is sent. `main` reads the variable once and removes it from the environment so no
-//! child process (overlay, `systemd-run`, bwrap) inherits it.
+//! `bathys-hostd` runs as `bathysphere-hostd.service` (§2), a `Type=notify` unit: when systemd sets
+//! `NOTIFY_SOCKET`, hostd sends `READY=1` once its unix socket listens and `STOPPING=1` when it
+//! starts shutting down. Run any other way the variable is unset and nothing is sent. `main` reads
+//! the variable once and removes it from the environment so no child process (overlay,
+//! `systemd-run`, bwrap) inherits it.
 
 use std::io;
 use std::os::unix::net::UnixDatagram;
