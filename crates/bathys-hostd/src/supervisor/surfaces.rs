@@ -231,7 +231,11 @@ impl Shown {
             }
         }
         let any = view.both().find_map(|d| d.handlers.get(&h))?;
-        Some((any.clone(), self.elements.is_none()))
+        // A node tree's handler presses as on a §6 target: only an element tree's needs the tree it was drawn from
+        // (rule 6). A Decky fork built with an older stand-in draws nodes under the element look (the VM device test: no
+        // press counted, so `ui.navigate` was EPERM).
+        let nodes = view.both().filter_map(|d| d.handlers.get(&h)).all(|i| i.node_type.is_some());
+        Some((any.clone(), self.elements.is_none() || nodes))
     }
 
     /// Deliver `d`, converted from tree `seq`, to `conn`; when it is the latest tree, its element tree is the one
@@ -2053,9 +2057,18 @@ mod tests {
         sh.show(conn, 4, &tree(4, "event"));
         assert_eq!(press(&sh, Some(4)), Some(false), "the tree it was drawn from holds an event");
         assert_eq!(sh.handler(conn, 6, Some(4)), None, "a handler no tree holds");
+        // A node tree under the element look (a fork built with an older Decky stand-in, the VM device test): its
+        // button presses as on a §6 target, no tree named; a handler an element tree also holds still needs one.
+        let mut nodes = Delivered::host(Value::Null);
+        nodes.handlers.extend([(7, info(NodeType::Button, "onClick")), (5, info(NodeType::Button, "onClick"))]);
+        nodes.rev = 5;
+        sh.show(conn, 5, &Arc::new(nodes));
+        let node_press = |h| sh.handler(conn, h, None).map(|(i, ok)| ok && activates(&i, None));
+        assert_eq!(node_press(7), Some(true));
+        assert_eq!(node_press(5), Some(false), "tree 4 holds it as an element event");
         // A §6 target keeps its rule: the newest tree that holds the handler, named or not.
         sh.elements = None;
-        sh.show(conn, 5, &tree(5, "press"));
+        sh.show(conn, 6, &tree(6, "press"));
         assert_eq!(press(&sh, None), Some(true));
     }
 }

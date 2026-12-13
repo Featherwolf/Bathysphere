@@ -2494,6 +2494,8 @@ they leave out.
    press, so a handler id a newer tree turns into a press does not make an event of an older tree one, and when its
    `value`'s `type`, if it has one, is `click`, `contextmenu` or `submit`. A tree holds a handler id as a press only
    when every prop of it that uses the id is a press prop (one id on `onOKButton` and `onGamepadFocus` is no press).
+   A §6 tree the plugin delivers instead (a Decky fork built with an older stand-in) has its presses taken as on any
+   §6 surface, with no `rev`, for a handler id no element tree it is shown with holds.
    An event that names no tree, or one hostd no longer holds, still goes to the plugin, as no user activation; hostd
    keeps the newest tree and the one before it, where a tree that took the place of one still queued for shim-l3
    (§7.1) leaves that one out, as it never reached shim-l3.
