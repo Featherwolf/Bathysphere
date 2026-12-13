@@ -276,6 +276,47 @@ test("a var() takes values only from keyframes and state rules that reach the el
   assert.deepEqual(await offs(), ["m0:filter", "m1:filter", "s:filter"]);
 });
 
+test("the reader's cost is counted before it is spent; fallbacks read; relative font sizes from the parent's largest; the window in the cache", async () => {
+  // 300 var()s of a property 3,000 state rules set: unreadable at once (it took 49 s), so over the limit
+  const many = Array.from({ length: 300 }, () => "var(--a)").join(" ");
+  const t0 = Date.now();
+  await mount(`<div id="h" class="h" style="height: 2px"></div>`, scoped(`:scope .h { filter: ${many}; } ${n(3000, (i) => `:scope .h:hover:not(.z${i}) { --a: blur(${i % 50}px); } `)}`));
+  assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+  assert.deepEqual(await offs(), ["h:filter"]);
+  // a fallback is read whatever the property is now (a state rule may make it fall back)
+  await mount(`<div id="f" class="f" style="height: 2px"></div>`, scoped(`:scope .f { --f: none; filter: var(--f, blur(500px)); } :scope .f:hover { --f: initial; }`));
+  assert.deepEqual(await offs(), ["f:filter"]);
+  // a state rule's relative font size is of its parent's (1000px), and sizes compound down the tree
+  await mount(
+    `<div style="font-size: 1000px"><div id="e" class="e" style="height: 2px"></div></div><div class="p3"><div id="g" class="g" style="height: 2px"></div></div>`,
+    scoped(`:scope .e { font-size: 10px; filter: blur(3em); } :scope .e:hover { font-size: 100%; } :scope .p3 { font-size: 1px; } :scope .p3:hover { font-size: 60px; } :scope .g { font-size: 10em; box-shadow: 0 0 1em red; }`),
+  );
+  assert.deepEqual(await offs(), ["e:filter", "g:box-shadow"]);
+  // a 20vmax blur is 60px in a 300px window and 256px in a 1280px one: measured again as the window grows
+  await page.setViewportSize({ width: 300, height: 300 });
+  await mount(`<div id="v" class="v" style="height: 2px"></div>`, scoped(`:scope .v { filter: blur(var(--r, 0px)); } :scope .v:hover { --r: 20vmax; }`), "200px");
+  assert.deepEqual(await offs(), []);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await change(`document.getElementById("m").title = "t"`);
+  assert.deepEqual(await offs(), ["v:filter"]);
+});
+
+test("Tailwind's shadows with transitions, colour variants and a hover variant: nothing over, nothing turned off", async () => {
+  const colours = n(10, (i) => `:scope .sc${i} { --tw-shadow-color: #${i}${i}${i}; --tw-shadow: var(--tw-shadow-colored); } `);
+  // every shadow size and ring repeats the same box-shadow, and a transition reads them all
+  const sizes = n(30, (i) => `:scope .s${i} { --tw-shadow: 0 ${i}px 3px 0 rgb(0 0 0 / 0.1); --tw-shadow-colored: 0 ${i}px 3px 0 var(--tw-shadow-color); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow); } `);
+  await mount(
+    n(20, (i) => `<div class="transition shadow-md hshadow sc${i % 10}" style="height: 2px"></div>`),
+    scoped(`:scope * { --tw-ring-offset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; --tw-shadow: 0 0 #0000; --tw-shadow-colored: 0 0 #0000; }
+      :scope .shadow-md { --tw-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1); --tw-shadow-colored: 0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow); }
+      ${colours} ${sizes}
+      :scope .transition { transition-property: color, background-color, box-shadow, filter; transition-duration: 150ms; }
+      :scope .hshadow:hover { --tw-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow); }`),
+  );
+  assert.deepEqual(await offs(), []);
+  assert.deepEqual(await drops(), []);
+});
+
 test("a positioned pseudo-element whose content a state rule gives counts as the whole mount before it is drawn", async () => {
   await mount(n(20, () => `<div class="g" style="height: 2px"></div>`), scoped(`:scope .g::before { position: absolute; inset: 0; background: linear-gradient(red, blue); } :scope .g:hover::before { content: ""; }`));
   assert.deepEqual((await drops()).flat(), [{ kind: "area", n: 16 }]);

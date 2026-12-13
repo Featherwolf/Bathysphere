@@ -264,7 +264,8 @@ test("the frame backstop: a plugin's steady cost under 100 ms a frame is reporte
   // 99 ms a frame, never one over 100 ms: caught by the 10-frame mean
   await slowFrames(45, 99, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
-  assert.ok((p["slowMs"] as number) >= 90 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
+  // the first 10-frame mean over 60 ms (a few fast frames in it, while the backstop only reports)
+  assert.ok((p["slowMs"] as number) > 60 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual({ ...p, slowMs: 0 }, { ...at, drops: [], slowMs: 0 });
   await sleep(300);
   assert.ok(await host.value<boolean>(`document.querySelector('${SCOPE}')?.textContent.includes("costly")`), "the section draws on");
@@ -285,7 +286,8 @@ test("the frame backstop samples while a mount is shown: a cost that starts long
   await sleep(1500);
   await slowFrames(60, 99, true);
   const p = await host.until(() => paints().find((x) => typeof x["slowMs"] === "number"), "ui.paint with slowMs");
-  assert.ok((p["slowMs"] as number) >= 90 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
+  // the first 10-frame mean over 60 ms (a few fast frames in it, while the backstop only reports)
+  assert.ok((p["slowMs"] as number) > 60 && (p["slowMs"] as number) < 1000, JSON.stringify(p));
   assert.deepEqual(pageErrors, []);
 });
 

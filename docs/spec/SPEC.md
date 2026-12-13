@@ -2497,9 +2497,10 @@ they leave out.
    `animation-composition`, `view-transition-name`, `will-change`, `animation-timeline`, `scroll-timeline`,
    `scroll-timeline-axis`, `scroll-timeline-name`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`,
    `view-timeline-name`, `timeline-scope`, `anchor-name`, `anchor-scope`, `position-anchor`, `container`,
-   `container-name`, `marker`, `marker-start`, `marker-mid` and `marker-end` (they hide text as a password, add an
-   animation's values past what rule 15's budget measured, name what is outside the plugin's elements, which such
-   global names can reach, or draw outside its mounts), no `appearance: base-select` (no
+   `container-name`, `container-type`, `marker`, `marker-start`, `marker-mid` and `marker-end` (they hide text as a
+   password, reach past what rule 15's budget measured (an animation's values added, container units of a container
+   larger than the window), name what is outside the plugin's elements, which such global names can reach, or draw
+   outside its mounts), no `appearance: base-select` (no
    `base-select` anywhere in a value, so a custom property cannot carry it), no `attr()` with a type, no `anchor()`
    or `anchor-size()`, no `url()`, `var()` or other function in `cursor` (a cursor image is drawn outside the mount), and no
    `url(#id)` but as a value of `fill`, `stroke`, `clip-path` or `mask*` (not in a function, not in a custom property, so
@@ -2705,9 +2706,11 @@ they leave out.
     - a rule's value that reads custom properties (`var()`, in any case) or the font's size (`em`, `lh` and the like)
       counts on the elements the rule matches, read as each text it may take: every `var()` as it is now, then one
       at a time with each value its custom property takes in the keyframes and state rules that reach the element or
-      an ancestor (or, through another `var()`, in any of the plugin's rules), computed by the browser on a hidden
-      element with the largest font size and line height those reach; a value past 256 such texts counts as over
-      every limit. Container-query units count as the window's larger side.
+      an ancestor (or, through another `var()`, in any of the plugin's rules), or its fallback; each text read once and
+      counted before it is made, computed by the browser on a hidden element in the document's head with the largest
+      font size and line height the element reaches (its parent's largest carried down; a relative size computed in a
+      parent of that size). Past 256 texts for an element, or 512 values computed anew in a measure, a value counts as
+      over every limit. Container-query units count as the window's larger side (`container-type` is dropped).
 
     So that these are the most an effect reaches, the checks drop an easing whose outputs leave 0..1 (a
     `cubic-bezier()` whose second or fourth argument, or a `linear()` whose stop's first, is not a plain number in

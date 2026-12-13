@@ -235,6 +235,11 @@ fn an_easing_whose_outputs_leave_0_to_1_is_dropped() {
         scoped(".a{filter:blur(calc(sibling-index() * 1px));--r:calc(sibling-count() * 1px);box-shadow:0 0 if(media(x):1px;else:2px) red;color:rgb(0 0 calc(sibling-index() * 1))}"),
         ":scope .a{color:rgb(0 0 calc(sibling-index() * 1))}"
     );
+    // Round 6: a custom property set to a CSS-wide keyword, and a container larger than the window
+    assert_eq!(
+        scoped(".a{--f:initial;--g:INHERIT;--h:revert-layer;--k:none;container-type:size;color:red}"),
+        ":scope .a{--k:none;color:red}"
+    );
     // nor in the sizes an `em` or `lh` is of (review round 5)
     assert_eq!(
         scoped(".a{font-size:calc(sibling-index() * 10px);line-height:random(1px, 300px);font:if(media(x):1px;else:2px) x;color:red}"),

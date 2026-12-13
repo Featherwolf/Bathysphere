@@ -40,8 +40,9 @@ pub const MAX_BLOCK_NESTING: usize = 32;
 
 /// Declarations of these properties are dropped (§6.8 rule 7): they hide text as a password, name
 /// what is outside the plugin's elements (timelines, anchors, containers, view transitions), draw
-/// outside its mounts (markers), or add an animation's values to the value under it, past what the
-/// paint budget measured (rule 15).
+/// outside its mounts (markers), or reach past what the paint budget measured (rule 15): an
+/// animation's values added to the value under it, container units of a container larger than
+/// the window.
 pub const DROPPED_PROPERTIES: &[&str] = &[
     "-webkit-text-security",
     "animation-composition",
@@ -61,6 +62,7 @@ pub const DROPPED_PROPERTIES: &[&str] = &[
     "position-anchor",
     "container",
     "container-name",
+    "container-type",
     "marker",
     "marker-start",
     "marker-mid",
@@ -781,8 +783,9 @@ impl Values<'_> {
         let counted = prop.starts_with("--")
             || BUDGETED_PROPERTIES.contains(&p)
             || matches!(p, "background-color" | "background" | "mask" | "font-size" | "line-height" | "font");
-        let unread =
-            counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())));
+        let unread = counted && any(cvs, &|c| matches!(c, Cv::Func(n, _) if UNMEASURED_FUNCTIONS.contains(&n.to_ascii_lowercase().as_str())))
+            // a custom property set to a CSS-wide keyword makes a `var()` take its fallback or another rule's value
+            || (prop.starts_with("--") && matches!(trim(cvs), [Cv::T(T::Ident(k))] if ["initial", "inherit", "unset", "revert", "revert-layer"].iter().any(|w| k.eq_ignore_ascii_case(w))));
         if DROPPED_PROPERTIES.contains(&prop) || (prop == "cursor" && !keywords) || id || sheet || unread {
             return None;
         }

@@ -122,50 +122,77 @@ const varsIn = (x: string): Var[] => {
 /**
  * The texts an element's values with `var()`s may take: each `var()` as it is now (its fallback if unset), then in turn
  * with each value its custom property takes in a keyframe or state rule that reaches the element or an ancestor
- * (`cand`), or through another `var()` in any of the plugin's rules (`all`); one `var()` at a time, each property read
- * once (a cycle reads as nothing), and past 256 texts the value is unreadable.
+ * (`cand`), through another `var()` in any of the plugin's rules (`all`), or its fallback; one `var()` at a time, each
+ * property and text read once (a cycle reads as nothing), every text counted before it is made: past 256 for the
+ * element, its value is unreadable.
  */
 function reader(cs: CSSStyleDeclaration, cand: Map<string, string[]>, all: Map<string, string[]>): (x: string) => string[] {
-  const memo = new Map<string, string[]>();
+  const ways = new Map<string, string[]>();
+  const texts = new Map<string, string[]>();
   let spent = 0;
-  const ways = (v: Var): string[] => {
+  const way = (v: Var): string[] => {
     const key = `${v.name}\u0001${v.fb ?? ""}`;
-    let w = memo.get(key);
+    let w = ways.get(key);
     if (w) return w;
-    memo.set(key, [""]);
+    ways.set(key, [""]);
     const now = cs.getPropertyValue(v.name).trim();
-    const alts = [...(cand.get(v.name) ?? []), ...(all.get(v.name) ?? []).filter((y) => VAR.test(y))];
-    w = [...new Set([...(now ? [now] : v.fb !== null ? reach(v.fb) : [""]), ...alts.flatMap(reach)])];
-    memo.set(key, w);
+    const alts = [...(cand.get(v.name) ?? []), ...(all.get(v.name) ?? []).filter((y) => VAR.test(y)), ...(v.fb === null ? [] : [v.fb])];
+    w = alts.length > 256 ? [UNREAD] : [...new Set([...(now ? [now] : v.fb !== null ? reach(v.fb) : [""]), ...alts.flatMap(reach)])];
+    ways.set(key, w);
     return w;
   };
   const reach = (x: string): string[] => {
+    let r = texts.get(x);
+    if (r) return r;
     const vs = varsIn(x);
     if (!vs.length) return [x];
-    const w = vs.map(ways);
-    const sub = (i: number, val: string): string => vs.reduceRight((s, v, j) => s.slice(0, v.at) + (j === i ? val : w[j]![0]!) + s.slice(v.end + 1), x);
-    const out = new Set([sub(-1, "")]);
-    vs.forEach((_, i) => w[i]!.slice(1).forEach((val) => out.add(sub(i, val))));
-    spent += out.size;
-    return spent > 256 || [...out].some((t) => t.includes(UNREAD)) ? [UNREAD] : [...out];
+    const w = vs.map(way);
+    spent += 1 + w.reduce((s, y) => s + y.length - 1, 0);
+    if (spent > 256 || w.some((y) => y.includes(UNREAD))) r = [UNREAD];
+    else {
+      const sub = (i: number, val: string): string => vs.reduceRight((s, v, j) => s.slice(0, v.at) + (j === i ? val : w[j]![0]!) + s.slice(v.end + 1), x);
+      const out = new Set([sub(-1, "")]);
+      vs.forEach((_, i) => w[i]!.slice(1).forEach((val) => out.add(sub(i, val))));
+      r = [...out];
+    }
+    texts.set(x, r);
+    return r;
   };
   return reach;
 }
-/** A hidden element in each document, on which a rule's value is computed by the browser (gone at teardown). */
+/** What a measure computes values with: its window, root font size, and how many more it may compute (past: unreadable). */
+interface Eval {
+  win: Window;
+  rem: number;
+  left: number;
+}
+/** A hidden element in each document's head, on whose child a rule's value is computed by the browser (gone at teardown). */
 const probes = new Set<HTMLElement>();
 const computed = new Map<string, string>();
-/** What `p: text` computes to on an element whose font size and line height are `fs` and `lh` px ("" if not a value). */
-function evaluate(doc: Document, p: string, text: string, fs: number, lh: number): string {
+const SIZED = /\d(?:em|ex|ch|lh|cap|ic)\b|%/i;
+/**
+ * What `p: text` computes to ("" if not a value) on an element whose font size and line height are `fs` and `lh` px,
+ * in a parent whose font size is `pfs` px; at most 512 not computed before in a measure.
+ */
+function evaluate(ev: Eval, p: string, text: string, fs: number, lh: number, pfs: number): string {
   if (text === UNREAD) return UNREAD;
-  const key = `${p}\u0001${fs}\u0001${lh}\u0001${text}`;
+  const doc = ev.win.document;
+  const sized = SIZED.test(text) || p === "font-size" || p === "line-height";
+  const key = `${p}\u0001${text}\u0001${sized ? `${fs},${lh},${pfs}` : ""}\u0001${ev.win.innerWidth}x${ev.win.innerHeight},${ev.rem}`;
   let v = computed.get(key);
   if (v !== undefined) return v;
+  if (ev.left-- <= 0) return UNREAD;
   let e = [...probes].find((x) => x.ownerDocument === doc && x.isConnected);
-  if (!e) probes.add((e = doc.documentElement.appendChild(doc.createElement("bathysphere-probe"))));
-  e.style.cssText = `display: none; font-size: ${fs}px; line-height: ${lh}px`;
-  e.style.setProperty(p, text);
-  v = e.style.getPropertyValue(p) ? doc.defaultView!.getComputedStyle(e).getPropertyValue(p) : "";
-  if (computed.size > 2000) computed.clear();
+  if (!e) {
+    probes.add((e = (doc.head ?? doc.documentElement).appendChild(doc.createElement("bathysphere-probe"))));
+    e.appendChild(doc.createElement("i"));
+  }
+  const i = e.firstElementChild as HTMLElement;
+  e.style.cssText = `display: none; font-size: ${pfs}px`;
+  i.style.cssText = `font-size: ${fs}px; line-height: ${lh}px`;
+  i.style.setProperty(p, text);
+  v = i.style.getPropertyValue(p) ? ev.win.getComputedStyle(i).getPropertyValue(p) : "";
+  if (computed.size > 4000) computed.clear();
   computed.set(key, v);
   return v;
 }
@@ -330,7 +357,8 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     const state = new Map<string, Map<Element, Decl[]>>((["", ...PSEUDOS] as string[]).map((p) => [p, new Map()]));
     const varsOf = new Map<string, Map<Element, Decl[]>>((["", ...PSEUDOS] as string[]).map((p) => [p, new Map()]));
     const cands = new Map<Element, Map<string, string[]>>();
-    const doc = mount.ownerDocument;
+    // each element's font size now and the largest it and its line height reach (an ancestor's carried down)
+    const sizes = new Map<Element, { now: number; fs: number; lh: number }>();
     const pseudos = new Map<Element, Set<string>>();
     const all$ = (sel: string): Iterable<Element> => {
       try {
@@ -366,6 +394,9 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
     const box = { x: r.left - mount.scrollLeft, y: r.top - mount.scrollTop, w: Math.max(r.width, mount.scrollWidth), h: Math.max(r.height, mount.scrollHeight) };
     const rem = parseFloat(win.getComputedStyle(mount.ownerDocument.documentElement).fontSize) || 16;
     const vw = Math.max(win.innerWidth, win.innerHeight) / 100;
+    const ev: Eval = { win, rem, left: 512 };
+    const mfs = parseFloat(win.getComputedStyle(mount).fontSize) || rem;
+    sizes.set(mount, { now: mfs, fs: mfs, lh: parseFloat(win.getComputedStyle(mount).lineHeight) || 1.2 * mfs });
     // text-shadow is inherited: an element counts it only where it is not its parent's
     const shadows = new Map<Element, string>([[mount, win.getComputedStyle(mount).textShadow]]);
     // the budgeted properties a transition list covers (those with a duration), by its durations and properties
@@ -394,17 +425,28 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
       const tp = td === "0s" ? NONE : cover(td, cs.transitionProperty);
       const ts = cs.textShadow;
       if (!pe) shadows.set(el, ts);
-      // the custom properties, font sizes and line heights its keyframes and state rules reach (an ancestor's pass down)
+      // the custom properties its keyframes and state rules reach (an ancestor's pass down)
       const cand = new Map(cands.get(pe ? el : el.parentElement!) ?? []);
-      for (const [k, vs] of more) if (k.startsWith("--") || k === "font-size" || k === "line-height") cand.set(k, [...(cand.get(k) ?? []), ...vs]);
+      for (const [k, vs] of more) if (k.startsWith("--")) cand.set(k, [...(cand.get(k) ?? []), ...vs]);
       if (!pe) cands.set(el, cand);
       const read = reader(cs, cand, all);
       const size = (v: string): number => (v === UNREAD ? Infinity : parseFloat(v) || 0);
+      // the largest font size and line height it reaches: its own now, grown as its parent's largest over its parent's now,
+      // and those its keyframes and state rules give it, computed in a parent of that largest size
+      const up = sizes.get(pe ? el : el.parentElement!) ?? sizes.get(mount)!;
+      const fsNow = parseFloat(cs.fontSize) || up.now;
+      const fs = Math.max(fsNow * (up.fs / up.now), ...(more.get("font-size") ?? []).flatMap(read).map((t) => size(evaluate(ev, "font-size", t, up.fs, up.lh, up.fs))));
+      const lh = Math.max(
+        (parseFloat(cs.lineHeight) || 1.2 * fsNow) * (fs / fsNow),
+        up.lh,
+        ...(more.get("line-height") ?? []).flatMap(read).map((t) => size(evaluate(ev, "line-height", t, fs, up.lh, up.fs))),
+      );
+      if (!pe) sizes.set(el, { now: fsNow, fs, lh });
       const c: Ctx = {
         rem,
         vw,
-        fs: once(() => Math.max(parseFloat(cs.fontSize) || 16, ...(cand.get("font-size") ?? []).flatMap(read).map((t) => size(evaluate(doc, "font-size", t, rem, rem))))),
-        lh: once(() => Math.max(parseFloat(cs.lineHeight) || 1.2 * c.fs(), ...(cand.get("line-height") ?? []).flatMap(read).map((t) => size(evaluate(doc, "line-height", t, c.fs(), c.fs()))))),
+        fs: () => fs,
+        lh: () => lh,
         pct: once(() => {
           const svg = (el as SVGGraphicsElement).ownerSVGElement;
           const b = svg?.viewBox.baseVal;
@@ -441,7 +483,9 @@ export function budget(mount: HTMLElement, sheets: () => CSSStyleSheet[], report
         const v = p !== "text-shadow" ? cs.getPropertyValue(p) : ts === shadows.get(pe ? el : el.parentElement!) ? "" : ts;
         const rules = [...(more.get(p) ?? []), ...(varsOf.get(pe)!.get(el) ?? []).flatMap((d) => d.flatMap(([q, x]) => (q === p ? [x] : [])))];
         const vs = (inline || more.size || rules.length || tp.size ? [v, inline?.getPropertyValue(p) ?? "", ...rules, ...((tp.has(p) && all.get(p)) || [])] : [v])
-          .flatMap((x) => (VAR.test(x) ? read(x).map((t) => evaluate(doc, p, t, c.fs(), c.lh())) : [x]))
+          // a keyword taking the value from the parent or another layer: the parent's, and every value the sheets give it
+          .flatMap((x) => (/^(?:inherit|unset|revert|revert-layer)$/i.test(x.trim()) ? [win.getComputedStyle(pe ? el : el.parentElement!).getPropertyValue(p), ...(all.get(p) ?? [])] : [x]))
+          .flatMap((x) => (VAR.test(x) ? read(x).map((t) => evaluate(ev, p, t, fs, lh, up.fs)) : [x]))
           .filter((x) => !NEUTRAL.test(x));
         if (!NEUTRAL.test(v)) now.set(p, v);
         if (vs.length) V.set(p, vs);

@@ -24,6 +24,7 @@ declare module "playwright" {
     evaluate<T>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T>;
     addScriptTag(o: { content?: string; path?: string }): Promise<unknown>;
     setContent(html: string): Promise<void>;
+    setViewportSize(size: { width: number; height: number }): Promise<void>;
     click(selector: string): Promise<void>;
     focus(selector: string): Promise<void>;
     keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void> };
