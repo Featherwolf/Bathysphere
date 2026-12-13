@@ -259,10 +259,11 @@ const modules: Record<string, Factory> = {
       void props.setHeaderId;
       return R.createElement("div", { className: "DialogHeader", role: "heading" }, props.children);
     }
-    // as Steam's: B and Cancel run onGamepadCancel, else onCancel, then closeModal; OK runs onOK, then closeModal
+    // as Steam's: B and Cancel run onGamepadCancel, else onCancel, then closeModal; OK runs onOK, then closeModal. As on
+    // the stable client of the VM device test (10397658), it reads no strGamepadCancelDescription.
     function ConfirmModal(props: Record<string, unknown>): React.ReactElement {
-      const { strTitle, strDescription, strOKButtonText, strCancelButtonText, onGamepadCancel, strGamepadCancelDescription, bProgressDialog, children } = props;
-      void [strGamepadCancelDescription, bProgressDialog];
+      const { strTitle, strDescription, strOKButtonText, strCancelButtonText, onGamepadCancel, bProgressDialog, children } = props;
+      void bProgressDialog;
       const then = (f: unknown) => (): void => {
         if (typeof f === "function") f();
         (props["closeModal"] as (() => void) | undefined)?.();
@@ -717,7 +718,8 @@ const fake = {
 W["__fake"] = fake;
 W["__fakeReq"] = req;
 
-// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu)
+// Steam's SteamUIStore global: CloseSideMenus closes the side menus (here the Quick Access menu). Shaped as on the
+// stable client of the VM device test (10397658), which has no BWindowInstanceSupportsKeyboard.
 class SteamUIStore {
   closes = 0;
   CloseSideMenus(): void {
@@ -725,9 +727,6 @@ class SteamUIStore {
     fake.qam(false);
   }
   OpenPowerMenu(): void {}
-  BWindowInstanceSupportsKeyboard(): boolean {
-    return true;
-  }
 }
 W["SteamUIStore"] = new SteamUIStore();
 

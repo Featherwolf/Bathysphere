@@ -3182,8 +3182,8 @@ decided separately (§7.2).
   location is that page's path. Steam's side menus (the main menu and Quick Access) close when a page opens and on
   `sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through one reviewed Steam internal: the
   `CloseSideMenus` method of `window.SteamUIStore`, used only once that live value has the shape of the pack's
-  `route.sideMenus` (a live class lookup: `CloseSideMenus`, `OpenPowerMenu` and
-  `BWindowInstanceSupportsKeyboard`). The point needs the lookups in `points.route.lookups` (a pack without the
+  `route.sideMenus` (a live class lookup: `CloseSideMenus` and `OpenPowerMenu`, which stable and beta clients
+  have). The point needs the lookups in `points.route.lookups` (a pack without the
   point pauses it); self-tests: `SteamUIStore` matching `route.sideMenus` at start, one switch with a container
   element and a router history above it when a page opens, and within 3 s of the page's path the nav-node capture
   (as the game-page slot's) and `elementFromPoint` at the centre of the bar hitting the bar. A failure goes back
