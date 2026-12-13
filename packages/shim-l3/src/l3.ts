@@ -103,8 +103,9 @@ export class L3 {
   ) {
     this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
-    const win = (mainWindows(env.root)[0] ?? null) as (Window & typeof globalThis) | null;
-    this.media = new Media(host, blobApi(win), (plugin, ref) => {
+    // blob: URLs from shim-l3's own context, which outlives Steam's windows: the desktop window closes when Big
+    // Picture opens, and Big Picture may close and open again (the VM device test: the icons were gone)
+    this.media = new Media(host, blobApi(null), (plugin, ref) => {
       this.surfaces.refreshPlugin(plugin, ref);
       this.qam?.refresh(plugin);
       this.route?.refresh(plugin);
@@ -177,7 +178,7 @@ export class L3 {
     const themeBad = Object.keys(res.pack.points).includes("themes") && !res.point("themes").ok ? res.point("themes").reason : undefined;
     if (themeBad) notes.push(`theme tokens use the renderer's defaults (${themeBad})`);
     this.health.set("resolver", true, notes.length ? `degraded: ${notes.join("; ")}` : undefined);
-    this.health.set("media", !!blobApi((mainWindows(root)[0] ?? null) as (Window & typeof globalThis) | null), undefined);
+    this.health.set("media", !!blobApi(null), undefined);
     const comps: SteamComponents = {
       Focusable: res.value("renderer.focusable"),
       DialogButton: res.value("renderer.dialogButton"),

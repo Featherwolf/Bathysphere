@@ -438,6 +438,22 @@ test("Quick Access: injected again (hostd restarted), the tab is back though Ste
   assert.deepEqual(pageErrors, []);
 });
 
+test("Quick Access: a plugin's icon shows though the window that was Steam's main one when shim-l3 started has closed", async () => {
+  await freshPage();
+  // Desktop Mode before Big Picture opens: the main window is the desktop one, which closes when Big Picture opens
+  // (its URL API then throws). The VM device test: the icons were gone.
+  await host.value(`(window.g_PopupManager = { GetPopups: () => [{ GetName: () => "SP Desktop_uid0", window: { document, URL: { createObjectURL() { throw new Error("the window closed"); }, revokeObjectURL() {} }, Blob } }] }, true)`);
+  host.answers.set("media.get", () => ({ mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }));
+  await start();
+  await host.push("l3.mounts", { points: [] });
+  await host.push("l3.mounts", { points: MOUNTS.points.map((p) => (p.point === "quickAccessTab" ? { ...p, icon: "asset:icon.png" } : p)) });
+  await qamHealth();
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host
+    .until(() => host.value<boolean>(`/^blob:/.test(document.querySelector(".bathysphere-l3-qam-entry img")?.src ?? "")`), "the icon")
+    .catch(async (e) => assert.fail(`${e}: ${host.ops("media.get").length} media.get; ${await host.value<string>(`document.querySelector(".bathysphere-l3-qam-entry")?.outerHTML ?? "no entry"`)}`));
+});
+
 test("Quick Access beside another loader's tab, its wrapper there first: found from the tab panels, both tabs show, A opens ours", async () => {
   await freshPage();
   await host.fake("otherLoader()");

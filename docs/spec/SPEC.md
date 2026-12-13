@@ -2197,7 +2197,8 @@ Fetching:
   no delivered tree contains them any more), re-encoded, cached (§2) and served. egui and the web UI get
   re-encoded copies through `/plugin-assets/` (raster assets) and `GET /media/<plugin id>?u=<percent-encoded
   URL or data-sha256 reference>` (§8.1); shim-l3 gets them through `media.get` (§7.1), which it turns into a
-  `blob:` URL revoked on unmount.
+  `blob:` URL revoked on unmount, made in its own context (SharedJSContext), which outlives Steam's windows (the
+  desktop window closes when Big Picture opens, and Big Picture may close and open again).
 - hostd serves a media URL only while it appears in a tree (or a richText document) of that plugin that is
   currently delivered to some renderer, and only if its host is on the plugin's `media.images` list (directly
   or as a group member) and, for a hostname that is also a `when` network entry, only while that toggle is
