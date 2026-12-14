@@ -138,7 +138,7 @@ Bathysphere releases bundle no plugins; a release with `test_plugin` off carries
 
 The workflow never pushes a tag or a commit. A draft is visible only to people with write access; the
 tag `v<ver>` is made at the built commit when the owner publishes the draft, which is the release's
-publication (RULES.md rule 19). The repository is public, and so are the run's logs and its artifacts
+publication. The repository is public, and so are the run's logs and its artifacts
 (to anyone signed in to GitHub): the build's files go to the release job as an artifact kept for one day,
 built from public source. The workflow reads no secret. Inputs reach the shell steps only through `env`,
 and every action is pinned to a commit.

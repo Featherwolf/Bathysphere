@@ -25,7 +25,7 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
   and routes), `ui.event`, `layout`, `surface.closed`, `backend.event`, `steam.callback`, `deactivate`.
 
 The stand-ins are written from the names, signatures and behaviour Decky plugins rely on, never from Decky's
-code (RULES.md rule 9).
+code.
 
 Porting a plugin: [docs/porting-decky.md](../../docs/porting-decky.md) says what works, what falls back and what to
 change, and `bathys-port-check` (`tools/port-check`) reports it for a fork.

@@ -39,9 +39,9 @@ Conventions:
   Phase D fork (§9.3) once Phase D lands. "Phase A" marks what milestone M2 (OXP3Deck-lite) needed, "Phase B"
   what M3 (EnhancedGV) needs, and "Phase H" the hardware surface (§11); root work in goal 1 is a §3.2
   instruction card. All three phases are part of host API `1.1.0`.
-- "Phase D" marks Decky compatibility (RULES.md rules 8–12): Decky plugins run as forks, their React frontends
+- "Phase D" marks Decky compatibility: Decky plugins run as forks, their React frontends
   (§5.6) and Python backends (§5.5) unchanged in the sandbox, with Decky's APIs provided by host stand-ins
-  written only from Decky's public definitions (RULES.md rule 9). It is host API `1.2.0`: bathys-proto, the
+  written only from Decky's public definitions. It is host API `1.2.0`: bathys-proto, the
   schemas and the lists and tables its tests read (§1) carry Phase D's names, except the plugin-callable list's
   writes and registrations, which land with the first reviewed one (§7.2); hostd, the runtime, the native sandbox,
   Home and the installer serve them as phase 3 lands. hostd serves the element look (§6.8, §6.9), which the
@@ -1794,7 +1794,7 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   (`EPERM`), the bridge sends the request again without it, and from the first such request that is not refused as
   well, it sends every request inline; no request is sent twice. Inline, a body over the inline rule fails with
   `EQUOTA`, and the porting report says to add `files.plugin`. Raw sockets, servers, WebSockets, `http://`, LAN or
-  localhost services and other ports are genuine incompatibilities (RULES.md rule 4).
+  localhost services and other ports are genuine incompatibilities.
 - **Programs**: a backend runs only its `programs`, as the user, inside its sandbox and scope. A program that
   needs what the sandbox leaves out (the session bus, PipeWire, X11, other processes, sockets, Flatpak's own
   sandbox) does not work there, and the porting report says so.
@@ -1998,7 +1998,7 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     until then the stand-in defines no store globals, since a defined one breaks plugins that test for it;
   - Decky's class maps (`staticClasses`, `gamepadDialogClasses` and the others the corpus imports) → class tokens
     (§6.8 rule 8); `findClass`, `findClassModule` and `classMap` search Steam's modules and stay `ENOTSUP`;
-  - genuine incompatibilities (RULES.md rules 2 and 10), named by the porting report: other route patches,
+  - genuine incompatibilities, named by the porting report: other route patches,
     `addGlobalComponent` (until its own step, §6.8 rule 10), `afterPatch`, `findModule*`, `findInReactTree` on
     Steam's tree, `executeInTab`, `injectCssIntoTab`, portals into Steam, `WebSocket` (§5.4);
   - small helpers (`sleep`, `joinClassNames`) work as their names say, and `GamepadButton` numbers Steam's buttons as
@@ -2572,10 +2572,10 @@ they leave out.
    `DialogControlsSectionHeader`), their readable class, which shim-l3 draws a `div` with, as Steam's component does
    (a heading of level 3 for the two headers); `ProgressBarItem` is Steam's `ProgressBarWithInfo`. Decky's own
    components (`PanelSection`, `PanelSectionRow`, `ButtonItem` and the stand-ins' others) are host-written
-   equivalents, built from Steam's components and class names to their public props, never from Decky's code
-   (RULES.md rule 9), and so are `Button` (Steam's `Focusable`: Steam's focusable button is made by a factory too) and
+   equivalents, built from Steam's components and class names to their public props, never from Decky's code,
+   and so are `Button` (Steam's `Focusable`: Steam's focusable button is made by a factory too) and
    `SimpleModal` (Steam's `ModalRoot` with the host's close; Steam does not export its own). Props: per component, those of
-   `crates/bathys-proto/element-components.json`, a reviewed allowlist (RULES.md rule 16) written from §5.6's map
+   `crates/bathys-proto/element-components.json`, a reviewed allowlist written from §5.6's map
    and the components' public prop names, which review checks against the public typings at compat-ci's pinned
    `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
@@ -2687,7 +2687,7 @@ they leave out.
     own focus stop, else its
     first.
 13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
-    adversarial review (RULES.md rule 16). Since an element-look plugin can look like Steam where no host bar is
+    adversarial review. Since an element-look plugin can look like Steam where no host bar is
     drawn (a game-page section), catalogue review checks it for imitations of Steam's or Bathysphere's own UI.
     A ref'd image's box tells the plugin the size of an image from its `media.images` hosts: accepted, as those
     hosts already receive what its image URLs carry.
@@ -3039,8 +3039,8 @@ decided separately (§7.2).
 - Every entry's `kind` is what its name says: `read` (the name after the namespace matches
   `^(Get|Is|Has|BIs|BHas|BCan)[A-Z]`; every store member is one), `register` (it starts with `Register`) or `write`
   (any other name). Every method has a known arity in the contract. `plugins` names, as Decky's plugin database
-  does, the 1 to 128 Decky plugins the entry unblocks (each `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, unique; RULES.md
-  rule 12). A write's and a registration's `args` hold one rule for each argument: a write's for each of its most
+  does, the 1 to 128 Decky plugins the entry unblocks (each `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, unique).
+  A write's and a registration's `args` hold one rule for each argument: a write's for each of its most
   arguments in the contract, a registration's for each before its callback, the last; a read has none. A rule is
   `{"type"}` (`integer`, `number`, `string`, `boolean` or `appid`) with exactly one value rule, none for a boolean
   or an `appid`: `enum` (1 to 64 unique values of the type), `min` and `max` (numbers of the type, `min` ≤ `max`)
@@ -3074,9 +3074,9 @@ decided separately (§7.2).
   Steam-styled UI with plugin text or passes bytes, markup, URLs or paths that Steam parses; and any registration
   that reports input, keyboard or text entry: by name, a `Register*` method in `Input.*` or whose name contains,
   ASCII case-insensitively, `Input`, `Keyboard`, `Mouse`, `Touch` or `Text`.
-- Adding an entry (Phase D; RULES.md rule 10): a host change in this repository, one function or store member at a
+- Adding an entry (Phase D): a host change in this repository, one function or store member at a
   time, with the Decky plugins that use it (from the corpus, §10.2) and those it unblocks (rule 12). A maintainer
-  reviews every entry (RULES.md rule 16). A write's `reason` names the change in plain words, as the consent line
+  reviews every entry. A write's `reason` names the change in plain words, as the consent line
   shows it (§4.1 `steam.writes`). `permission` is a §3.3 permission whose consent words cover what the entry reads
   or name the change it makes, or one the same change adds to §3.3. A write runs only if the manifest's
   `steamWrites` lists it, and only from a user action of the plugin (an activation, §5.3) or while a surface of the
@@ -3685,7 +3685,7 @@ publishing unless the maintainer sets `allow_findings`. Additions to bathys-prot
 `plugin-callable.json` are host changes, reviewed by a maintainer in this repository, never by the catalog
 pipeline.
 
-Phase D (RULES.md rules 7 and 8):
+Phase D:
 - Catalog plugins are open source: `license` is an SPDX expression of OSI-approved licences, `source` the public
   repository the build uses, every binary in the package (`programs`, C extensions) is built from source in the
   build, and no code is deliberately obfuscated (bundles the build minifies are fine). The catalog refuses any ELF,
@@ -3908,7 +3908,7 @@ Three staged kits and an `overlay` profile, each a filter over the checklist:
   check still flags is left out. It is the text a tester pastes back (`docs/device-test.md`).
 
 ### 10.2 Budgets and compatibility (Phase D)
-Each compatibility layer has a latency budget (RULES.md rule 11). `tests/budgets/` measures them in CI on the
+Each compatibility layer has a latency budget. `tests/budgets/` measures them in CI on the
 pinned CPython (§5.5), inside the §5.1 sandboxes with the device's scope limits (`CPUQuota=50%` included), on real
 panels of the corpus below: `tests/budgets/panels.json`, pinned with the corpus commit, names the 8 running plugins
 with the largest first panel trees (by node count) and 8 more drawn with a fixed seed from the other running
@@ -3932,7 +3932,7 @@ full gallery, news, reviews and patch notes) and the first tree of every panel a
 arrival to its paint, and whether 4 trees/s to shim-l3 lags focus highlights a plugin keeps in React state; §6.8's
 tree limits and that budget are then set with the owner.
 
-Compatibility (RULES.md rule 12): `tools/decky-compat` takes every plugin of Decky's plugin database at a pinned
+Compatibility: `tools/decky-compat` takes every plugin of Decky's plugin database at a pinned
 commit, makes a fork of it that adds only the generated manifest (§9.3), runs it in the sandbox and smoke-tests
 it. It records in `tools/decky-compat/results.json`, committed with each change that moves it, two shares: the
 plugins that run unchanged (the frontend draws its first tree without an error card and the backend is `ready`,
@@ -4182,7 +4182,7 @@ card.
 
 A root action is a reviewed action type from the list Bathysphere ships, with parameters a plugin fixes in its
 manifest (§3.2 `actions`); `bathys-helper` runs it as root after an administrator approved it. Plugin code never
-runs as root, and hardware is never an action (§11; RULES.md rule 1).
+runs as root, and hardware is never an action (§11).
 
 - **Types**: `crates/bathys-helper/action-types.json` (`bathysphere.action-types/1`), compiled into the helper and
   hostd, gives each type its id; a host-written description with `{param}` placeholders; each parameter's rule
@@ -4190,8 +4190,8 @@ runs as root, and hardware is never an action (§11; RULES.md rule 1).
   path, a parameter only ever a whole word); every path it reads, writes or executes (`paths`: each absolute path
   to `read`, `write` or `exec`, `argv[0]` an `exec` one); the service properties it relaxes (`relaxes`: a default
   property below other than `RuntimeMaxSec`, mapped to the value it runs with instead); and the Decky plugins it
-  unblocks (RULES.md rule 12). Examples: restart a named systemd unit, write a reviewed sysfs value, install a
-  package from the distribution's repositories. A type is added by review in this repository (RULES.md rule 16)
+  unblocks. Examples: restart a named systemd unit, write a reviewed sysfs value, install a
+  package from the distribution's repositories. A type is added by review in this repository
   only if it touches nothing but root-owned paths, writes no §11 knob and nothing on the §11.9 list, is safe to run
   at any moment and repeatedly with any values its rules allow, and its command reads nothing a same-uid process or
   the network controls (a service it starts runs as the system configures it; a package type: only the
@@ -4443,8 +4443,8 @@ Specified from the first device test, where the owner chose that Decky forks loo
 with CSS) and that new plugins may choose that look too: manifest `look` (§3.2), element trees
 and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` invoke (§5.2), `ui.styles` and `ui.ref`
 (§5.3), the shim's `ui.layout`, `styles` and `ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class
-tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0;
-RULES.md rule 2 names them. Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
+tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0.
+Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
 (`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took and its
 reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its

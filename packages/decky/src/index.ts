@@ -2,8 +2,7 @@
 /**
  * What `@decky/ui`, `@decky/api`, `decky-frontend-lib` and `react-dom` resolve to in a
  * `bathys-plugin build --decky` bundle (SPEC §5.6): every name the plugins of Decky's database import.
- * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code
- * (RULES.md rule 9).
+ * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code.
  */
 import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
 import { bg, bridge, broker, components, Elements, inSlot, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";

@@ -22,7 +22,7 @@ or `packages/decky` and React it bundles, the runtime and protocol types that ru
 libraries it is built with (PSF License, OpenSSL's Apache-2.0, SQLite, libffi and others; their notices in the
 release's `LICENSES/`).
 
-Decky's interfaces are reimplemented from their public definitions, never from Decky's code (RULES.md rule 9);
+Decky's interfaces are reimplemented from their public definitions, never from Decky's code;
 the plugin template's `decky.pyi` (BSD-3-Clause) may be used with its notice.
 
 Code adapted from EnhancedGV (BSD-3-Clause, Copyright (c) 2026, Featherwolf) is in three packages.

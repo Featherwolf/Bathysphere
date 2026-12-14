@@ -348,7 +348,7 @@ pub struct Entry {
     pub permission: Permission,
     /// What it does; a store member is a `read`.
     pub kind: Kind,
-    /// The Decky plugins (their names in Decky's plugin database) it unblocks (RULES.md rule 12).
+    /// The Decky plugins (their names in Decky's plugin database) it unblocks.
     pub plugins: Vec<String>,
     /// A write's arguments, or a registration's before its callback, one rule each (absent for a read).
     #[serde(default, skip_serializing_if = "Option::is_none")]

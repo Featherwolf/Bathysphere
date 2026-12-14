@@ -1,7 +1,6 @@
 # Contributing
 
-Thanks for helping. A few rules keep the project healthy and legally clean. The platform's
-non-negotiables are in [RULES.md](RULES.md).
+Thanks for helping. A few rules keep the project healthy and legally clean.
 
 ## Developer Certificate of Origin
 
@@ -72,7 +71,7 @@ python3 -m pytest tools installer/release
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable
   seams listed in `docs/spec/SPEC.md`; anything else lives in `packages/shim-l3`.
-- Reviews follow [RULES.md](RULES.md): one reviewer per change, plus an adversarial review for the
+- Reviews: one reviewer per change, plus an adversarial review for the
   sandbox, broker, consent, egress, store signatures and hardware guards.
 
 ## Conduct

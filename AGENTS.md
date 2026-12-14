@@ -5,8 +5,7 @@ changing anything. It is kept current with each step.
 
 ## Read first
 
-- `RULES.md`: the non-negotiables. They win over anything else, this file included.
-- `docs/spec/SPEC.md`: what to build. It changes with the code (rule 15).
+- `docs/spec/SPEC.md`: what to build. It changes with the code.
 - `LICENSING.md` and `CONTRIBUTING.md`.
 
 ## The goal
@@ -14,24 +13,24 @@ changing anything. It is kept current with each step.
 Run the majority of Decky plugins, with their full features, as Bathysphere forks that need as
 few changes by their developers as possible, while keeping Bathysphere's security and stability
 wins. Whatever the platform needs for that gets built; a plugin changes only where it meets a
-genuine incompatibility (rule 8). EnhancedGV and other plugins are forked for their Bathysphere
+genuine incompatibility. EnhancedGV and other plugins are forked for their Bathysphere
 versions. After that: how developers get approved, and the template and documentation they need
 to make Bathysphere plugins easily.
 
 ## The owner's instructions
 
-The owner is Featherwolf. These hold alongside RULES.md:
+The owner is Featherwolf.
 
 - Measure, then fix the gaps found, keeping Bathysphere's original aim. Keep code minimal; of two
-  edits that do the same thing, take the shorter (rule 13).
-- Never copy Decky's code (rule 9). Decky's APIs, including the Python `decky` module, are
+  edits that do the same thing, take the shorter.
+- Never copy Decky's code. Decky's APIs, including the Python `decky` module, are
   stand-ins written from their public definitions. Run the clean-room check before each commit.
 - EnhancedGV's own repository is reference only: don't push to it, open pull requests or file
   issues there.
-- Post nothing publicly and contact no one (rule 19). Notes for the owner go in pull request
+- Post nothing publicly and contact no one. Notes for the owner go in pull request
   descriptions, never in comments.
 - Ask the owner before creating a GitHub repository.
-- Commit as Featherwolf, with no AI trailers (rule 18):
+- Commit as Featherwolf, with no AI trailers:
   `git -c user.name=Featherwolf -c user.email=179754133+Featherwolf@users.noreply.github.com commit`.
   No "Generated with" lines in pull request descriptions, and no model names anywhere.
 - Open pull requests as drafts; the owner marks them ready and merges. Ask before anything
@@ -39,12 +38,12 @@ The owner is Featherwolf. These hold alongside RULES.md:
 - Consent messages are brief, standardized and easy for anyone to understand.
   `docs/consent-faq.md`, generated from `crates/bathys-proto/consent-lines.json`, explains each
   one and will be published on the website.
-- Catalog plugins may use any OSI-approved open-source licence (rule 7).
+- Catalog plugins may use any OSI-approved open-source licence.
 - Must work fully: EnhancedGV, CSS Loader, Audio Loader and Lossless Scaling (decky-lsfg-vk), and
   plugins that bring in other services, such as music players and YouTube videos. The roadmap
   has their steps.
 - One reviewer per change. Security-critical code also gets an adversarial review: the sandbox,
-  broker, consent, egress, store signatures, hardware guards and the root helper (rule 16).
+  broker, consent, egress, store signatures, hardware guards and the root helper.
 
 ## How work is organized
 
@@ -94,7 +93,7 @@ python3 -m pytest packages/decky/python/tests -q
 
 `tools/hw-conformance` and `packages/plugin-cli/wasm` each run their own `cargo fmt --check` and
 `cargo test --locked`. Between milestones, run the tests of what changed, and everything at the
-end of a step (rule 20).
+end of a step.
 
 - The sandbox tests need bubblewrap, Landlock and unprivileged user namespaces.
   `BATHYS_TEST_REQUIRE_SANDBOX=1` makes them fail instead of skip when those are missing.
@@ -104,7 +103,7 @@ end of a step (rule 20).
   `/tmp` (a backend's sandbox mounts its own `/tmp`).
 - `e2e_cli` fails when run as root with a build folder other users can't read.
 
-The clean-room check (rule 9) exits 0 when nothing is shared with Decky's sources:
+The clean-room check exits 0 when nothing is shared with Decky's sources:
 
 ```sh
 python3 tools/clean-room/check.py ~/decky-legal/* --root .
@@ -210,8 +209,8 @@ Next, in the order the owner agreed:
   WebSockets, control media players or audio devices over D-Bus or PipeWire (MusicControl's MPRIS,
   the volume and output plugins), or run local servers. Measure each group, then build host seams
   for them; what stays out is a genuine incompatibility with a stated reason.
-- Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails
-  (rule 12). #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
+- Measuring the corpus: run released Decky plugins (not source checkouts) and fix what fails.
+  #24 lists what C1's run found: `aiohttp.web`, `PATH` and `LD_LIBRARY_PATH`, and system
   libraries loaded through ctypes. #29 ranks the next plugin-callable entries by the plugins that
   call them (`Apps.RegisterForAppDetails` first) and lists the corpus's calls outside Steam's
   contract (`System.RegisterForOnSuspendRequest` and `System.RegisterForOnResumeFromSuspend`).
