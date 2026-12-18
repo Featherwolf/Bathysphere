@@ -2565,7 +2565,10 @@ they leave out.
    `DropdownItem`, `TextField`, `Spinner`, `SteamSpinner`, `ProgressBar`, `ProgressBarWithInfo`, `ProgressBarItem`,
    `Marquee`, `Tabs`, `SidebarNavigation`, `ScrollPanelGroup`, `DialogBody`, `DialogBodyText`, `DialogHeader`,
    `DialogSubHeader`, `DialogFooter`, `DialogControlsSection` and `DialogControlsSectionHeader`; `Menu`, `MenuGroup`
-   and `MenuItem` through Steam's context menu (a modal whose tree is one `Menu`, §5.6); `ModalRoot` and
+   and `MenuItem` through Steam's context menu (a modal whose tree is one `Menu`, §5.6: Steam draws its label and
+   cancel text, the host bar comes first and the items in a mount; an item Steam hides the menu for is the stand-ins'
+   to close, and Steam hiding it any other way, B or a tap outside, closes it at once through hostd; Steam exports no
+   submenu item, so a group is its label, as an item that does nothing, then its items); `ModalRoot` and
    `ConfirmModal` through Steam's own modal manager (a `ModalPosition` in a `ModalRoot`). Each is found by a lookup of the pack's
    `elements` point (§7.3): the component itself, or, for the dialog parts Steam makes with a factory that leaves no
    marker in their code (`DialogBody`, `DialogBodyText`, `DialogFooter`, `DialogSubHeader`, `DialogControlsSection`,

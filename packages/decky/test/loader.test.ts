@@ -139,6 +139,35 @@ test("showModal opens a second root on the surface last used; OK runs onOK and c
   assert.deepEqual(host.calls.at(-1), { method: "ui.modal.close", params: { modalId: "m:4" } });
 });
 
+test("showContextMenu opens its Menu as the plugin's one modal; a MenuItem's press runs onSelected and closes it; B runs the Menu's onCancel", async () => {
+  let n = 100;
+  host.answers["ui.modal.open"] = () => ({ modalId: `m:${++n}` });
+  host.answers["ui.modal.close"] = () => ({});
+  const picked: string[] = [];
+  const menu = () =>
+    h(
+      decky.Menu,
+      { label: "Sort", onCancel: () => picked.push("cancel") },
+      h(decky.MenuItem, { onSelected: () => picked.push("name") }, "By name"),
+      h(decky.MenuItem, { onSelected: () => picked.push("date") }, "By date"),
+    );
+  host.reset();
+  decky.showContextMenu(menu());
+  await turn();
+  const open = host.calls.find((c) => c.method === "ui.modal.open")!.params;
+  const byDate = find(valid(open.tree), (x) => x.type === "button" && x.label === "By date");
+  await invoke("ui.event", { surface: "modal", id: "m:101", handler: byDate.onClick });
+  await turn();
+  assert.deepEqual(picked, ["date"]);
+  assert.deepEqual(host.calls.at(-1), { method: "ui.modal.close", params: { modalId: "m:101" } });
+  host.reset();
+  decky.showContextMenu(menu());
+  await turn();
+  await invoke("surface.closed", { surface: "modal", id: "m:102" });
+  assert.deepEqual(picked, ["date", "cancel"]);
+  assert.equal(decky.state.modal, undefined);
+});
+
 test("a route draws the component routerHook.addRoute gave its path; useQuickAccessVisible follows the tab", async () => {
   const page = valid(await invoke("render", { ...route, ctx: {} }));
   assert.equal(page.children[0].title, "Page");

@@ -73,7 +73,7 @@ export const {
   afterPatch, beforePatch, callOriginal, classMap, createModuleMapping, createPortal, createReactTreePatcher,
   fakeRenderComponent, findClass, findClassModule, findInReactTree, findInTree, findModule, findModuleByExport,
   findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, getFocusNavController,
-  getGamepadNavigationTrees, getReactRoot, openFilePicker, removeHookStubs, replacePatch, showContextMenu,
+  getGamepadNavigationTrees, getReactRoot, openFilePicker, removeHookStubs, replacePatch,
   wrapReactType,
 } = Object.fromEntries(UNSUPPORTED.map((n) => [n, unsupported(n)])) as Record<(typeof UNSUPPORTED)[number], (...args: unknown[]) => never>;
 
@@ -259,8 +259,8 @@ export const SteamClient = new Proxy({}, {
   }),
 }) as Record<string, Record<string, (...args: unknown[]) => any>>;
 
-/** The first ModalRoot or ConfirmModal in a modal. */
-const dialog = (i: Root | Inst): Inst | undefined => i.children.map((c) => (/^(ModalRoot|ConfirmModal)$/.test(c.type) ? c : dialog(c))).find(Boolean);
+/** The first ModalRoot, ConfirmModal or Menu in a modal. */
+const dialog = (i: Root | Inst): Inst | undefined => i.children.map((c) => (/^(ModalRoot|ConfirmModal|Menu)$/.test(c.type) ? c : dialog(c))).find(Boolean);
 
 /**
  * `showModal`: the element (with `closeModal`) in a second React root, opened with `ui.modal.open` on the
@@ -308,4 +308,15 @@ export function showModal(element: unknown) {
   }
   state.modal = modal;
   return { Close: () => void close(), Update: (e: unknown) => update(root, withClose(e)) };
+}
+
+/**
+ * `showContextMenu`: its `Menu` opened as the plugin's one modal (§5.6), which shim-l3 shows through Steam's context
+ * menu and other renderers as a modal. A `MenuItem`'s press runs its `onSelected`, then closes it; the host closing it
+ * (B, a tap outside) runs the `Menu`'s `onCancel`.
+ */
+export function showContextMenu(menu: unknown, _parent?: unknown) {
+  const shown = showModal(menu);
+  if (state.modal?.root) state.modal.root.menu = shown.Close;
+  return shown;
 }

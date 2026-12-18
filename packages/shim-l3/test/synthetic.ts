@@ -61,6 +61,8 @@ function factory(src: string): (m: { exports: unknown }, e: Record<string, unkno
 export interface Tweak {
   /** Leave this marker out of the lookup's source. */
   drop?: Record<string, string>;
+  /** Build no module for these module lookups (missing), nor for the components found in them. */
+  absent?: string[];
   /** Emit a second, distinct value for these lookups (ambiguous). */
   twice?: string[];
   /** Also re-export the same value from a second module (still exactly one value). */
@@ -85,9 +87,23 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
   const live = new Map<string, unknown>();
   const classMaps = new Map<string, string>();
   let id = 1000;
+  // a component found `in` a module lookup lives in that module (a module of several exports, as Steam bundles them)
+  const within = (mod: string): Lookup[] => pack.lookups.filter((l) => l.kind === "component" && l.reach !== "live" && l.find.in === mod);
   for (const lk of pack.lookups) {
     const mid = String(id++);
-    if (lk.kind === "component") {
+    if (lk.kind === "module" && tweak.absent?.includes(lk.id)) continue;
+    if (lk.kind === "module") {
+      const f = lk.find as { props?: string[]; strings?: string[] };
+      const marks = [...(f.strings ?? []).map(lit), ...(f.props ?? []).map((p) => `props.${p}`)].join(", ");
+      const parts = within(lk.id).map((c, i) => {
+        expected.set(c.id, `${mid}#E${i}`);
+        return `${componentSource(c as Lookup & { kind: "component" }, `C${mid}_${i}`)}\n Object.defineProperty(e, "E${i}", { enumerable: true, get: () => C${mid}_${i} });`;
+      });
+      modules[mid] = factory(`function (m, e, n) { const marks = (props) => [${marks}];\n ${parts.join("\n ")} }`);
+      expected.set(lk.id, `${mid}#module`);
+    } else if (lk.kind === "component" && lk.reach !== "live" && lk.find.in) {
+      continue;
+    } else if (lk.kind === "component") {
       const src = componentSource(lk, `C${mid}`, tweak.drop?.[lk.id]);
       if (lk.reach === "live") {
         live.set(lk.id, vm.runInThisContext(`(${src})`));
@@ -156,6 +172,10 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
   /** The value a lookup must resolve to (read after resolving: modules then sit in the cache). */
   const value = (lookupId: string): unknown => {
     const v = expected.get(lookupId);
+    if (typeof v === "string" && v.includes("#")) {
+      const [m, name] = v.split("#") as [string, string];
+      return name === "module" ? m : (req(m) as Record<string, unknown>)[name];
+    }
     if (typeof v !== "string" || !modules[v]) return v;
     const exp = req(v) as Record<string, unknown>;
     return "Z" in exp ? exp["Z"] : "Q" in exp ? exp["Q"] : exp;

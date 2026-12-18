@@ -98,8 +98,11 @@ rest) give Steam's class names in Steam.
   on Steam's Vite builds (the beta; stable Steam is built with webpack).
 - A class map a Steam build doesn't have: its class names stay as written ("class tokens as written: …").
 - `titleView` and a JSX `title` aren't drawn; the tab shows your plugin's name. A toast's icon is dropped.
+- `showContextMenu` opens your `Menu` in Steam's context menu, under a bar with your plugin's name. Choosing a
+  `MenuItem` runs its `onSelected` and closes the menu; B runs the `Menu`'s `onCancel`. Steam has no submenu
+  Bathysphere can use, so a `MenuGroup` shows its label as an item that does nothing, with its items after it.
 - Not available yet; each throws `ENOTSUP`: `findModule*`, `findInReactTree`, `afterPatch` and the other patch
-  helpers, `createPortal`, `showContextMenu`, `openFilePicker`, `getFocusNavController`, `addGlobalComponent`,
+  helpers, `createPortal`, `openFilePicker`, `getFocusNavController`, `addGlobalComponent`,
   `executeInTab`, `injectCssIntoTab`, `Intl`, `Audio`, `XMLHttpRequest`, `getComputedStyle`, a ref's `click()`,
   `getContext()` and `innerHTML` (except a `style` element's). There is no `WebSocket`.
 - Refs: `focus()`, `scrollIntoView()`, `play()` and the like go through Bathysphere; sizes and positions are up to a

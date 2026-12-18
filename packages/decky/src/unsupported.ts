@@ -4,6 +4,6 @@ export const UNSUPPORTED = [
   "afterPatch", "beforePatch", "callOriginal", "classMap", "createModuleMapping", "createPortal", "createReactTreePatcher",
   "fakeRenderComponent", "findClass", "findClassModule", "findInReactTree", "findInTree", "findModule", "findModuleByExport",
   "findModuleChild", "findModuleDetailsByExport", "findModuleExport", "findSP", "getFocusNavController",
-  "getGamepadNavigationTrees", "getReactRoot", "openFilePicker", "removeHookStubs", "replacePatch", "showContextMenu",
+  "getGamepadNavigationTrees", "getReactRoot", "openFilePicker", "removeHookStubs", "replacePatch",
   "wrapReactType",
 ] as const;
