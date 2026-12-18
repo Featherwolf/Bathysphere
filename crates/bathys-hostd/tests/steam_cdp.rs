@@ -945,7 +945,11 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     let entry = format!("bathysphere:bathysphere-l3:{LOOK_FORK}:main");
     step("entry", page.eval(&format!("window.__fake.focusLabel('{entry}'), window.__fake.press('A'), true"))).await;
     let mount = format!("document.querySelector('[data-bs-plugin=\"{LOOK_FORK}\"]')");
-    let text = |t: &str| format!("({mount}?.textContent ?? '').includes('{t}')");
+    // every mount of the plugin's: its panel, and the host layer the press opens, which draws the ref's node in its own
+    let all = format!(
+        "[...document.querySelectorAll('[data-bs-plugin=\"{LOOK_FORK}\"]')].map((e) => e.textContent).join(' ')"
+    );
+    let text = |t: &str| format!("({all}).includes('{t}')");
     step("panel", page.until(&text("width"), "the panel's element tree")).await;
 
     // hostd's tree: Decky's components by name, the style element scoped, a class token, a handler id for each prop.
@@ -989,7 +993,7 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     assert_eq!(layer["op"], "requestFullscreen", "{layer}");
     assert_eq!(layer["key"], div["key"], "{layer}");
     assert_eq!(shim_count(&page, "m.ev === 'ref'").await, 1);
-    let shown = step("shown", page.eval(&format!("{mount}.textContent"))).await;
+    let shown = step("shown", page.eval(&all)).await;
     assert!(!shown.as_str().unwrap().contains("focus ok"), "{shown}");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }

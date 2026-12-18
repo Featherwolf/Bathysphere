@@ -616,3 +616,160 @@ test("EnhancedGV's captured element trees draw with no page errors", async (t) =
   await page.screenshot({ path: join(SHOTS, "egv-qam.png") });
   assert.deepEqual(pageErrors, []);
 });
+
+/** A gallery whose slide a ref shows full screen (§6.8 rules 10 and 12), and a button after it. */
+function gallery(withNode = true): Tree {
+  return {
+    type: "elements",
+    children: [
+      ...(withNode
+        ? [
+            {
+              key: "g",
+              tag: "div",
+              ref: true,
+              props: { class: "gallery" },
+              children: [
+                {
+                  key: "gw",
+                  tag: "Focusable",
+                  props: { "data-label": "slides", onGamepadDirection: "h:13" },
+                  children: [
+                    { key: "gf", tag: "Focusable", props: { "data-label": "slide", focusable: true, onGamepadDirection: "h:10", onCancelButton: "h:11" }, children: [{ key: "gt", text: "Slide 1" }] },
+                    { key: "gn", tag: "Focusable", props: { "data-label": "next", focusable: true }, children: [{ key: "gnt", text: "Slide 2" }] },
+                  ],
+                },
+              ],
+            },
+          ]
+        : []),
+      { key: "after", tag: "DialogButton", props: { onClick: "h:12" }, children: [{ key: "at", text: "After" }] },
+    ],
+  };
+}
+
+test("the host layer: a ref's showPopover shows its node over the window, under a host bar; B, hidePopover, the node leaving and the window's blur close it", async () => {
+  let withNode = true;
+  await start(testPack("webpack"), () => gallery(withNode));
+  await host.until(() => host.lastHealth("elements"), "elements health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector('${SCOPE}')?.textContent.includes("Slide 1")`), "the gallery");
+  const LAYER = "[data-bathysphere-l3-layer]";
+  const state = (): Promise<{ open: boolean; bar: string; inLayer: boolean; inline: boolean; inert: number; mount: boolean }> =>
+    host.value(`(() => {
+      const l = document.querySelector('${LAYER}');
+      const section = [...document.querySelectorAll('${SCOPE}')].find((e) => !l?.contains(e));
+      return {
+        open: !!l && l.matches(":popover-open"),
+        bar: l?.querySelector(".bathysphere-l3-modal-bar")?.textContent ?? "",
+        inLayer: !!l?.querySelector('${SCOPE}')?.textContent.includes("Slide 1"),
+        inline: !!section?.textContent.includes("Slide 1"),
+        inert: document.querySelectorAll("body > [inert]").length,
+        mount: !!l?.querySelector("[data-bathysphere-l3-mount] > [data-bs-plugin]"),
+      };
+    })()`);
+  const open = async (op = "showPopover"): Promise<void> => {
+    await host.push("ref", { ...at, key: "g", op });
+    await host.until(async () => (await state()).open && (await host.fake("focused()")) === "slide", "the layer open, focus in it");
+  };
+  const layouts = (): unknown[] => host.ops("ui.layout").map((m) => m.p["layer"]);
+
+  await host.fake(`focusLabel("button:After")`);
+  await open();
+  const s = await state();
+  assert.deepEqual([s.bar, s.inLayer, s.inline, s.mount], ["Notes", true, false, true]);
+  assert.ok(s.inert > 0, "the rest of the window is inert");
+  await host.until(() => layouts().includes("g"), "layout reports the layer");
+  // left and right on the focused Focusable go to its onGamepadDirection (not to the container around it); up and
+  // down are the layer's, even inside a container that moves between its stops
+  assert.equal(await host.fake(`press("LEFT")`), true);
+  assert.deepEqual(events("h:10").map((e) => e["value"]), [{ detail: { button: 11 } }]);
+  assert.equal(events("h:13").length, 0);
+  assert.equal(await host.fake(`press("UP")`), true);
+  assert.equal(await host.fake(`press("DOWN")`), true);
+  assert.equal(await host.fake("focused()"), "slide");
+  assert.equal(events("h:10").length, 1);
+  // B is the host's: the layer closes, and the focused Focusable's onCancelButton runs
+  assert.equal(await host.fake(`press("B")`), true);
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by B");
+  assert.equal(events("h:11").length, 1);
+  const closed = await state();
+  assert.deepEqual([closed.inline, closed.inert], [true, 0]);
+  await host.until(() => layouts().at(-1) === null, "layout reports it closed");
+  // Steam's focus is back where it was
+  await host.until(async () => (await host.fake("focused()")) === "button:After", "focus back");
+
+  // hidePopover closes it, without the onCancelButton
+  await open();
+  await host.push("ref", { ...at, key: "g", op: "hidePopover" });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by hidePopover");
+  assert.equal(events("h:11").length, 1);
+
+  // a host dialog of the plugin: the layer closes first (its onCancelButton runs), and none opens over the dialog
+  await open();
+  await host.push("dialog.open", { dialogId: "d:9", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by the host dialog");
+  assert.equal(events("h:11").length, 2);
+  await host.push("ref", { ...at, key: "g", op: "showPopover" });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await host.value<boolean>(`!!document.querySelector('${LAYER}')`), false, "no layer over the dialog");
+  await host.push("dialog.closed", { dialogId: "d:9", plugin: PLUGIN });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".bs-dialog")`)), "the dialog gone", 3000).catch(() => undefined);
+
+  // exitFullscreen closes it, without the onCancelButton
+  await open("requestFullscreen");
+  await host.push("ref", { ...at, key: "g", op: "exitFullscreen" });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by exitFullscreen");
+  assert.equal(events("h:11").length, 2);
+
+  // the window losing focus (Steam's Quick Access or Steam menu): the host closes it
+  await open();
+  await host.value(`window.dispatchEvent(new Event("blur")), true`);
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by the blur");
+  assert.equal(events("h:11").length, 3);
+  assert.equal((await state()).inert, 0);
+
+  // a new element at the top of the page (a modal of Steam's)
+  await open();
+  await host.value(`document.body.appendChild(document.createElement("div")).className = "a-modal", true`);
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed by a modal");
+  assert.equal((await state()).inert, 0);
+
+  // the node leaving the tree
+  await open();
+  withNode = false;
+  await host.push("surface.tree", { ...at, rev: 99, tree: gallery(false) });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed as its node left");
+  assert.equal((await state()).inert, 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the host layer goes with its view: a slot Steam stops drawing closes it, and drawing it again shows no layer without a new call", async () => {
+  const tree = (selected: number): Tree => ({
+    type: "elements",
+    children: [
+      {
+        key: "dd",
+        tag: "DropdownItem",
+        props: { label: "Order", rgOptions: [{ data: 0 }, { data: 1, label: "Other" }], selectedOption: selected, onChange: "h:3" },
+        children: [{ key: "dd.l", slot: "rgOptions/0/label", children: [{ key: "L", tag: "div", ref: true, children: [{ key: "Lt", text: "Picture" }] }] }],
+      },
+      { key: "after", tag: "DialogButton", props: { onClick: "h:12" }, children: [{ key: "at", text: "After" }] },
+    ],
+  });
+  await start(testPack("webpack"), () => tree(0));
+  await host.until(() => host.lastHealth("elements"), "elements health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector('${SCOPE}')?.textContent.includes("Picture")`), "the slot drawn");
+  const LAYER = "[data-bathysphere-l3-layer]";
+  await host.push("ref", { ...at, key: "L", op: "showPopover" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('${LAYER}')?.matches(":popover-open")`), "the layer open");
+  await host.push("surface.tree", { ...at, rev: 50, tree: tree(1) });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector('${LAYER}')`)), "closed with its view");
+  assert.equal(await host.value<number>(`document.querySelectorAll("body > [inert]").length`), 0);
+  await host.push("surface.tree", { ...at, rev: 51, tree: tree(0) });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('${SCOPE}')?.textContent.includes("Picture")`), "the slot drawn again");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await host.value<boolean>(`!!document.querySelector('${LAYER}')`), false);
+  assert.deepEqual(pageErrors, []);
+});

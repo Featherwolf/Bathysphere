@@ -16,7 +16,7 @@ import type { Host } from "./host";
 import type { Media } from "./media";
 import type { Elements } from "./elements";
 import { RendererBridge } from "./render/bridge";
-import { Target, type ElementKit } from "./render/elements";
+import { closeLayersIn, closeLayersOf, Target, type ElementKit } from "./render/elements";
 import { pausedTree, placeholderTree, type TextFieldInfo } from "./render/preprocess";
 import { get, isObject, Log } from "./util";
 
@@ -86,7 +86,7 @@ export class SurfaceInstance {
     readonly mount: Mount,
     readonly surface: SurfaceKind,
     readonly ctx: { appid?: number },
-    private readonly doc: Document,
+    readonly doc: Document,
     private readonly onPause: (why: string) => void,
   ) {
     const deps = set.deps;
@@ -153,6 +153,7 @@ export class SurfaceInstance {
   pause(why: string): void {
     if (this.paused) return;
     this.paused = true;
+    this.target?.closeLayer(false);
     try {
       this.bridge.show(pausedTree(this.mount.title), true);
     } catch {
@@ -187,7 +188,10 @@ export class SurfaceInstance {
 
   newTarget(doc: Document, mainOnly: boolean, send: Target["send"], modalId?: string): Target {
     const hidden = (): boolean => modalId !== undefined && this.bridge.layered && this.dialogIn === modalId;
-    return new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered, hidden);
+    const t = new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered, hidden);
+    const icon = this.mount.icon;
+    t.bar = { name: this.mount.pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
+    return t;
   }
 
   /** Is the host dialog drawn in an open element-tree modal (else over the instance's own view)? */
@@ -231,6 +235,8 @@ export class SurfaceInstance {
       this.send("surface.close", {}, modalId);
     };
     const entry: { t: Target; close: (() => void) | null } = { t, close: null };
+    // a host layer open in the window closes first: none is ever over a modal (§6.8 rule 10)
+    closeLayersIn(win);
     this.elementModals.set(modalId, entry);
     // a host dialog already open stays on top: it moves into the newest modal (hostd opens none over one, §5.3)
     if (this.bridge.layered) this.dialogIn = modalId;
@@ -314,6 +320,8 @@ export class Surfaces {
 
   constructor(readonly deps: SurfaceDeps) {
     const h = deps.host;
+    // no host layer opens over a host dialog or an element-tree modal of any instance in its document
+    Target.blockedIn = (doc) => [...this.all].some((s) => s.doc === doc && (s.bridge.layered || s.elementModals.size > 0));
     h.on("surface.tree", (p) => {
       const { plugin, surface, id, inst, tree, rev } = p as Record<string, unknown>;
       if (surface === "modal") {
@@ -334,7 +342,11 @@ export class Surfaces {
         if (s.mount.plugin === plugin && s.surface === surface && s.mount.id === id && s.inst === inst) {
           s.modals.add(modalId);
           const name = typeof pluginName === "string" ? pluginName : s.mount.pluginName;
-          if (!s.openElementModal(modalId, tree, rev, name)) s.bridge.openModal(modalId, tree, name);
+          // (a §6 modal too: a host layer open in Steam's main window closes before it)
+          if (!s.openElementModal(modalId, tree, rev, name)) {
+            closeLayersIn(deps.mainWindow?.());
+            s.bridge.openModal(modalId, tree, name);
+          }
         }
       }
     });
@@ -373,6 +385,9 @@ export class Surfaces {
         void h.request("dialog.answer", { dialogId: d.dialogId, value: d.kind === "details" ? null : false }).catch((e) => deps.log.add(`dialog.answer failed: ${String(get(e, "code") ?? e)}`));
         return;
       }
+      // a host layer of the plugin, or in the dialog's window, closes first: none is ever over a host dialog (§6.8 rule 10)
+      closeLayersOf(String(d.plugin));
+      closeLayersIn(target.doc.defaultView);
       target.dialogs.add(d.dialogId);
       // over an element-tree modal: drawn in it, on top (§6.8 rule 12)
       target.dialogIn = d.over && target.elementModals.has(d.over) ? d.over : null;

@@ -211,6 +211,24 @@ renderer's styles into the main window's modal); a slot has an error boundary of
 skip a mount's elements. Self-test at start in a hidden test mount (scoped rule, fixed child kept
 inside, Popover API, `inert`).
 
+The host layer (SPEC §6.8 rules 10 and 12): a `ref` push of `showPopover` or `requestFullscreen` (hostd
+spent the user activation) puts a host element in the node's window, and the kit draws the node's subtree
+into it through a portal (the subtree is drawn anew there, and again in place when the layer closes): under
+the host bar, in a mount of its own that fills the rest of the layer, on an opaque host background. The
+element shows nothing until its view is drawn and shown in the window's top layer; the view going (its node
+or slot no longer drawn, an error, the look turned off) closes the layer, and only a new call shows it
+again. One layer per plugin, one view per layer, and none opens while a host dialog or an element-tree modal
+is open in that document. The rest of the window is `inert` (counted per document, so two layers never
+undo each other's) and Steam's focus goes to the layer's first stop, then back where it was when it closes.
+`layout` reports the node's key as `layer` while it is open. B and Escape are caught on the layer's element
+before anything in it, as are up and down; left and right go to the focused Focusable's own
+`onGamepadDirection` and move between the layer's stops, never out of it. It closes on `hidePopover`,
+`exitFullscreen` or its node leaving the tree, and the host closes it, running the plugin's `onCancelButton`
+of the focused Focusable or the nearest one around it, on B, a host dialog of the plugin (before it opens),
+a modal opening through shim-l3, the surface pausing, Steam's focus going outside it, a new element at the
+top of its document (a modal of Steam's) and its window losing focus (Steam's Quick Access and Steam menus
+are windows of their own).
+
 ### Theme tokens
 
 `--bs-*` semantic tokens only (`src/theme.ts`): text colour and font from the page,
@@ -285,7 +303,10 @@ A report is sent when it changes; a failure is final for the injection.
   naming unresolved lookups; mounts, CSS scoping and tokens, fixed elements, slots, rich text,
   unsafe tags, props and URLs; presses with `rev`, typing, refs, `ui.layout` and its 2,000-box
   limit, the `ref` push; modals with B, a tap outside and Cancel; a host dialog over a tree; a
-  failed self-test; a slot in another window). `BATHYS_EGV_TREES` set to a folder of EnhancedGV's
+  failed self-test; a slot in another window; the host layer: its bar, mount and `inert`, `layout`'s
+  `layer`, left and right to the focused Focusable and up and down kept, and its closing by B with the
+  plugin's `onCancelButton`, `exitFullscreen`, the window's blur, a new top-level element and its node
+  leaving). `BATHYS_EGV_TREES` set to a folder of EnhancedGV's
   checked trees (hostd's measurement) also draws its game-page section, panel and a modal.
   `test/browser/elements-guards.test.ts`: an error in a modal or a slot, the modal bar first, host
   scans skipping mounts, refs while a host dialog is open or after a stale key, `ui.layout` and

@@ -31,7 +31,7 @@
 //   root of its own).
 import type { Elements } from "../elements";
 import { confine, MODALS } from "../elements";
-import { MOUNT_ATTR } from "../constants";
+import { GAMEPAD, MOUNT_ATTR } from "../constants";
 import { child, hostNode, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
@@ -236,6 +236,61 @@ const slowPlugins = new Map<string, number>();
 /** The plugins the backstop reported in each window. */
 const reported = new WeakMap<Document, Set<string>>();
 const targetsOf = new Map<string, Set<Target>>();
+/** The host layer's element (rule 10). */
+export const LAYER_ATTR = "data-bathysphere-l3-layer";
+/** Its look: the whole window, on an opaque host background, set inline with `!important`. */
+const LAYER_STYLE: [string, string][] = [
+  ["position", "fixed"], ["inset", "0"], ["width", "100%"], ["height", "100%"], ["max-width", "none"], ["max-height", "none"],
+  ["margin", "0"], ["padding", "16px"], ["border", "0"], ["box-sizing", "border-box"], ["overflow", "hidden"],
+  ["flex-direction", "column"], ["background", "#0e141b"], ["color", "#fff"],
+];
+/** Targets with a host layer open. */
+const openLayers = new Set<Target>();
+
+/** Close every host layer open in `win` (a host dialog or a modal is about to open there); none is ever under it. */
+export function closeLayersIn(win: Window | null | undefined): void {
+  if (!win) return;
+  for (const t of [...openLayers]) if (t.layer?.el.ownerDocument.defaultView === win) t.closeLayer(true);
+}
+
+/** Close `plugin`'s host layer, wherever it is (a host dialog of the plugin opens). */
+export function closeLayersOf(plugin: string): void {
+  for (const t of [...openLayers]) if (t.plugin === plugin) t.closeLayer(true);
+}
+
+/** Each document's elements a host layer made `inert`, with how many open layers hold each. */
+const inertHeld = new WeakMap<Document, Map<Element, number>>();
+
+/** Make `doc`'s top-level elements but `keep` inert; returns the release (an element stays inert while any layer holds it). */
+function holdInert(doc: Document, keep: Element): () => void {
+  const held = inertHeld.get(doc) ?? new Map<Element, number>();
+  inertHeld.set(doc, held);
+  const mine: Element[] = [];
+  for (const c of Array.from(doc.body.children)) {
+    if (c === keep) continue;
+    const n = held.get(c);
+    // inert already, and not by a layer: left as it is
+    if (n === undefined && c.hasAttribute("inert")) continue;
+    held.set(c, (n ?? 0) + 1);
+    c.setAttribute("inert", "");
+    mine.push(c);
+  }
+  // the layer's own element is never inert, even when another layer holds it
+  if (held.has(keep)) keep.removeAttribute("inert");
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    for (const c of mine) {
+      const n = (held.get(c) ?? 1) - 1;
+      if (n > 0) held.set(c, n);
+      else {
+        held.delete(c);
+        c.removeAttribute("inert");
+      }
+    }
+  };
+}
 /** Each plugin's strikes (performance time). */
 const strikesOf = new Map<string, number[]>();
 /** The backstop's sampler of each plugin in each window, by what wakes it to sample every frame. */
@@ -264,6 +319,42 @@ export class Target {
   private held: [unknown, unknown] | null = null;
   /** Ends a trial this target started (it closed, or its window was hidden). */
   private untrial: (() => void) | null = null;
+  /** The plugin's icon and name, for the host layer's bar. */
+  bar: { name: string; icon: () => string | null } = { name: "", icon: () => null };
+  /**
+   * The host layer (rule 10): the node it shows, its element in that node's window, and what undoes
+   * its open (the rest of the window inert again, its listeners gone).
+   */
+  layer: { key: string; el: HTMLElement; undo: (() => void) | null; owner: object | null; before: Element | null } | null = null;
+  /** A host dialog or a modal is open in a document (set by the surfaces): no layer opens over it. */
+  static blockedIn: (doc: Document) => boolean = () => false;
+  /** The layer `layout` last reported. */
+  private layerSent: string | null = null;
+  /** The last draw found the layer's node (else it left the tree, and the layer closes). */
+  layerDrawn = false;
+  /** In the layer: each component's element (its key), and each key's plugin `onCancelButton`. */
+  readonly layerEls = new WeakMap<Element, string>();
+  readonly cancelHandlers = new Map<string, string>();
+  private readonly layerNodes = new Map<string, (el: unknown) => void>();
+
+  /** The node callback of a component drawn in the layer: its element, and its box when watched (one function per key). */
+  layerNode(key: string, box: boolean): (el: unknown) => void {
+    const id = `${box ? "b" : ""}:${key}`;
+    let f = this.layerNodes.get(id);
+    if (!f) {
+      f = (el: unknown) => {
+        if (box) this.refOf(key)(el);
+        if (el && typeof el === "object" && "nodeType" in el) this.layerEls.set(el as Element, key);
+      };
+      this.layerNodes.set(id, f);
+    }
+    return f;
+  }
+
+  /** The key of the layer's component whose element `el` is. */
+  layerKeyOf(el: unknown): string | undefined {
+    return el && typeof el === "object" && "nodeType" in el ? this.layerEls.get(el as Element) : undefined;
+  }
 
   /** A trial hides (or shows again) this target's mounts; a tree that came meanwhile is drawn when they show. */
   hold(on: boolean): void {
@@ -565,11 +656,13 @@ export class Target {
     }
     const view = { w: win.innerWidth, h: win.innerHeight };
     const vs = `${view.w}x${view.h}`;
-    if (n || vs !== this.viewSent) {
-      this.send("ui.layout", { view, boxes, layer: null });
+    const layer = this.layer?.key ?? null;
+    if (n || vs !== this.viewSent || layer !== this.layerSent) {
+      this.send("ui.layout", { view, boxes, layer });
       this.lastLayout = Date.now();
     }
     this.viewSent = vs;
+    this.layerSent = layer;
     if (more) this.laid();
   }
 
@@ -579,13 +672,14 @@ export class Target {
     return !!a && [...this.mounts].some((m) => m.contains(a));
   }
 
-  /** hostd's `ref` push (§5.3 `ui.ref`); the host layer's operations come with the host layer. */
+  /** hostd's `ref` push (§5.3 `ui.ref`). */
   ref(p: Record<string, unknown>): string | null {
-    const el = this.els.get(String(p["key"])) as HTMLElement | undefined;
+    const key = String(p["key"]);
+    const el = this.els.get(key) as HTMLElement | undefined;
     if (!el?.isConnected) return "its node is not drawn";
     const op = p["op"];
     const args = isObject(p["args"]) ? p["args"] : undefined;
-    if (/^(focus|scroll)/.test(String(op)) && this.layered()) return "a host dialog of the instance is open";
+    if (/^(focus|scroll|showPopover|requestFullscreen)/.test(String(op)) && this.layered()) return "a host dialog of the instance is open";
     switch (op) {
       case "focus": {
         const mv = moveTracker(this.doc);
@@ -618,12 +712,87 @@ export class Target {
         if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => undefined);
         return null;
       }
+      // hostd spent the user activation these need (§5.3)
+      case "showPopover":
+      case "requestFullscreen":
+        return this.openLayer(key, el);
+      case "hidePopover":
+      case "exitFullscreen":
+        if (this.layer?.key === key) this.closeLayer(false);
+        return null;
       default:
-        return `${String(op)} comes with the host layer`;
+        return `${String(op)} is not a ref operation`;
     }
   }
 
+  /**
+   * Show `key`'s subtree in a host layer over the window `el` is in (rule 10): drawn there by the
+   * kit through a portal, in a mount of its own under a host bar. A plugin has one layer: another of
+   * its layers closes first.
+   */
+  openLayer(key: string, el: HTMLElement): string | null {
+    const doc = el.ownerDocument;
+    if (!doc.body || typeof (doc.body as HTMLElement & { showPopover?: unknown }).showPopover !== "function") return "the host layer needs the Popover API";
+    if (this.layer?.key === key) return null;
+    if (Target.blockedIn(doc)) return "a host dialog or a modal is open in its window";
+    for (const t of targetsOf.get(this.plugin) ?? []) t.closeLayer(false);
+    const host = doc.createElement("div");
+    host.setAttribute(LAYER_ATTR, this.plugin);
+    host.setAttribute("popover", "manual");
+    for (const [k, v] of LAYER_STYLE) host.style.setProperty(k, v, "important");
+    // drawn only once it is shown in the top layer, with its view in it
+    host.style.setProperty("display", "none", "important");
+    doc.body.appendChild(host);
+    this.layer = { key, el: host, undo: null, owner: null, before: doc.activeElement };
+    openLayers.add(this);
+    this.notify();
+    return null;
+  }
+
+  /**
+   * Close the host layer: B, a host dialog, a modal or Steam's side menus (`byHost`: the focused
+   * Focusable's `onCancelButton` in it runs, or the nearest one's around it, rule 12), or the plugin's
+   * `hidePopover`/`exitFullscreen` and its node leaving the tree.
+   */
+  closeLayer(byHost: boolean): void {
+    const l = this.layer;
+    if (!l) return;
+    if (byHost) {
+      const doc = l.el.ownerDocument;
+      for (let e: Element | null = doc.activeElement; e && l.el.contains(e); e = e.parentElement) {
+        const k = this.layerEls.get(e);
+        const handler = k === undefined ? undefined : this.cancelHandlers.get(k);
+        if (handler) {
+          this.event(handler, undefined, this.rev);
+          break;
+        }
+      }
+    }
+    this.layer = null;
+    openLayers.delete(this);
+    l.undo?.();
+    try {
+      (l.el as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+    } catch {
+      // not shown yet
+    }
+    l.el.remove();
+    this.layerNodes.clear();
+    this.notify();
+    this.laid();
+    // Steam's focus goes back where it was, else to the first stop of the target's mounts once drawn again
+    const back = l.before;
+    const win = l.el.ownerDocument.defaultView;
+    if (back?.isConnected && back !== l.el.ownerDocument.body) (back as HTMLElement).focus?.();
+    else
+      win?.requestAnimationFrame(() => {
+        const m = [...this.mounts].find((x) => x.isConnected);
+        if (m && !this.focused()) focusFirstStop(m);
+      });
+  }
+
   close(): void {
+    this.closeLayer(false);
     this.closed = true;
     this.untrial?.();
     targetsOf.get(this.plugin)?.delete(this);
@@ -690,7 +859,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   }
 
   /** A mount (§6.8 rule 10): a host element, confined, around the element plugin CSS is scoped to. */
-  function Mount(p: { t: Target; slot?: boolean; cap?: string; children?: El }): El {
+  function Mount(p: { t: Target; slot?: boolean; cap?: string; fill?: boolean; children?: El }): El {
     const { t } = p;
     const ref = useRef(null);
     const [shown, setShown] = useState(!p.slot || !t.mainOnly) as [boolean, (v: boolean) => void];
@@ -720,8 +889,9 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     // backstop turned the plugin's look off
     const kids = shown && t.slow === null ? (p.children ?? null) : null;
     // in a modal: no taller than its share of Steam's dialog, which so never scrolls the bar away; hidden under a host dialog
-    const style = { ...(p.cap ? { maxHeight: p.cap, overflowY: "auto" } : {}), ...(t.hidden() ? { display: "none" } : {}) };
-    return h("div", { ref, [MOUNT]: "", style }, h("div", { "data-bs-plugin": t.plugin }, p.slot ? h(Boundary, null, kids) : kids));
+    // in the host layer: the rest of the layer, scrolling in itself
+    const style = { ...(p.cap ? { maxHeight: p.cap, overflowY: "auto" } : {}), ...(p.fill ? { flex: "1 1 auto", minHeight: 0, overflow: "auto" } : {}), ...(t.hidden() ? { display: "none" } : {}) };
+    return h("div", { ref, [MOUNT]: "", style }, h("div", { "data-bs-plugin": t.plugin, ...(p.fill ? { style: { height: "100%" } } : {}) }, p.slot ? h(Boundary, null, kids) : kids));
   }
 
   /** An `input`, `textarea` or `TextField`: what the user types stays while it has focus. */
@@ -749,6 +919,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
     useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
     useLayoutEffect(() => t.laid());
+    useLayoutEffect(() => void (t.layer && !t.layerDrawn && t.closeLayer(false)));
     return h(Mount, { t }, ...draw(t).els);
   }
 
@@ -779,9 +950,22 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       svg: boolean;
       /** The parent has `ref`: element children's boxes are reported too. */
       within: boolean;
+      /** Drawn in the host layer (rule 12's mappings apply). */
+      layer?: boolean;
     }
 
+    /** A node, or the layer's: drawn through a portal into the host layer, under its bar (rule 10). */
     function node(n: Node, cx: Cx): El {
+      const l = t.layer;
+      if (!l || l.key !== n.key || cx.layer || n.text !== undefined) return drawNode(n, cx);
+      const el = drawNode(n, { ...cx, layer: true });
+      const portal = R.portal(h(LayerView, { t, key: `layer:${n.key}` }, el), l.el);
+      if (portal === null) return el;
+      t.layerDrawn = true;
+      return portal;
+    }
+
+    function drawNode(n: Node, cx: Cx): El {
       if (n.text !== undefined) return n.text;
       const tag = n.tag ?? "div";
       if (/^[A-Z]/.test(tag) && !cx.svg) return component(n, tag, cx);
@@ -826,7 +1010,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
           : // a textarea's text, split over 4 KiB by the stand-ins, as its one child (React takes no more)
             tag === "textarea"
             ? [(n.children ?? []).map((c) => c.text ?? "").join("")].filter(Boolean)
-            : kids(n.children, { svg, within: !!n.ref });
+            : kids(n.children, { svg, within: !!n.ref, layer: cx.layer });
       if ((tag === "input" || tag === "textarea") && "value" in p) return h(Typed, { ...props, __type: tag });
       return h(tag, props, ...inner);
     }
@@ -842,26 +1026,42 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     }
 
     /** A component's props: its own, class tokens mapped, handlers, slots in mounts of their own. */
-    function componentProps(n: Node, name: string): Record<string, unknown> {
+    function componentProps(n: Node, name: string, layer = false): Record<string, unknown> {
       const props: Record<string, unknown> = { key: n.key };
       for (const [k, v] of Object.entries(n.props ?? {})) {
+        // in the host layer, left and right on a focused Focusable go to its onGamepadDirection; up and down are
+        // the layer's (rule 12)
+        if (layer && k === "onGamepadDirection" && isHandler(k, v)) {
+          props[k] = (a: unknown) => {
+            const b = Number(get(get(a, "detail"), "button"));
+            // the focused Focusable's own: one around it does not take it
+            if ((b !== GAMEPAD.DIR_LEFT && b !== GAMEPAD.DIR_RIGHT) || t.layerKeyOf(get(a, "target")) !== n.key) return false;
+            fire(v, componentValue(name, k, a));
+            return true;
+          };
+          continue;
+        }
         if (HOSTS.has(k) || (/^dangerously/i.test(k))) continue;
         if (k === "style") props[k] = css(v);
         else if (CLASS_PROPS.has(k)) props[k] = E.classes(v);
         else if (isHandler(k, v)) props[k] = (a: unknown) => void (first(a, k) && fire(v, componentValue(name, k, a)));
         else props[k] = v;
       }
-      for (const c of n.children ?? []) if (c.slot !== undefined) setPath(props, c.slot.split("/"), h(Mount, { t, slot: true }, ...kids(c.children, { svg: false, within: false })));
+      for (const c of n.children ?? []) if (c.slot !== undefined) setPath(props, c.slot.split("/"), h(Mount, { t, slot: true }, ...kids(c.children, { svg: false, within: false, layer })));
       return props;
     }
 
     function component(n: Node, name: string, cx: Cx): El {
-      const props = componentProps(n, name);
+      const props = componentProps(n, name, cx.layer);
       const box = watch(n, props, cx.within);
       delete props["ref"];
-      const children = kids(n.children, { svg: false, within: !!n.ref });
+      const children = kids(n.children, { svg: false, within: !!n.ref, layer: cx.layer });
       const el = drawn(n, name, props, children);
-      return h(HostOf, { key: n.key, onNode: box ? t.refOf(n.key) : undefined }, el);
+      // in the host layer, the plugin's onCancelButton runs when the host closes it from inside this component (rule 12)
+      const cancel = cx.layer ? n.props?.["onCancelButton"] : undefined;
+      if (isHandler("onCancelButton", cancel)) t.cancelHandlers.set(n.key, cancel);
+      const onNode = cx.layer ? t.layerNode(n.key, box) : box ? t.refOf(n.key) : undefined;
+      return h(HostOf, { key: n.key, onNode }, el);
     }
 
     function drawn(n: Node, name: string, props: Record<string, unknown>, children: El[]): El {
@@ -949,6 +1149,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     const top = modal ? t.tree.find((n) => n.text === undefined && MODALS.has(n.tag ?? "")) : undefined;
     let root: { name: string; props: Record<string, unknown> } | null = null;
     const els: El[] = [];
+    t.layerDrawn = false;
+    t.cancelHandlers.clear();
     for (const n of t.tree) {
       if (n !== top) els.push(node(n, { svg: false, within: false }));
       else {
@@ -1003,6 +1205,97 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   }
 
   /**
+   * The host layer's content (rule 10), drawn by a portal into the layer's element: the host bar, then the
+   * node's subtree in a mount of its own. Shown in the window's top layer, it takes Steam's focus and makes
+   * the rest of the window inert. B is the host's and closes it; so do a host dialog of the instance, Steam's
+   * focus going outside it (a modal of Steam's, in a part the inert left out), a new element at the top of
+   * the page (a modal's), and the window losing focus (Steam's Quick Access or Steam menu, in their own
+   * windows). Up and down are the layer's; left and right move between its stops and never leave it.
+   */
+  function LayerView(p: { t: Target; children?: El }): El {
+    const { t } = p;
+    const l = t.layer;
+    const me = useRef(null) as { current: object | null };
+    me.current ??= {};
+    // one view per layer: a second place that draws the node (Steam drawing a slot twice) draws nothing of it
+    const mine = !!l && (l.owner === null || l.owner === me.current);
+    if (l && mine) l.owner = me.current;
+    useLayoutEffect(() => {
+      const host = l?.el;
+      const doc = host?.ownerDocument;
+      const win = doc?.defaultView;
+      // closed before this ran: nothing to show
+      if (!l || t.layer !== l || l.owner !== me.current || !host || !doc?.body || !win) return undefined;
+      host.style.setProperty("display", "flex", "important");
+      try {
+        (host as HTMLElement & { showPopover(): void }).showPopover();
+      } catch {
+        // shown already
+      }
+      const release = holdInert(doc, host);
+      const byHost = (): void => t.closeLayer(true);
+      const out = (e: Event): void => {
+        const n = e.target as Element | null;
+        if (n && !host.contains(n)) byHost();
+      };
+      // B and Escape are the host's, and up and down the layer's, before anything in it sees them
+      const cancel = (e: Event): void => {
+        if (e.type === "keydown" && (e as KeyboardEvent).key !== "Escape") return;
+        e.stopPropagation();
+        e.preventDefault();
+        byHost();
+      };
+      const dir = (e: Event): void => {
+        const b = Number(get(get(e, "detail"), "button"));
+        if (b !== GAMEPAD.DIR_UP && b !== GAMEPAD.DIR_DOWN) return;
+        e.stopPropagation();
+        e.preventDefault();
+      };
+      const mo = new win.MutationObserver((records) => {
+        const added = records.some((r) => Array.from(r.addedNodes).some((n) => n.nodeType === 1 && n !== host && !["STYLE", "SCRIPT", "LINK"].includes((n as Element).tagName) && !(n as Element).hasAttribute(LAYER_ATTR)));
+        if (added) byHost();
+      });
+      mo.observe(doc.body, { childList: true });
+      host.addEventListener("vgp_oncancel", cancel, true);
+      host.addEventListener("keydown", cancel, true);
+      host.addEventListener("vgp_ondirection", dir, true);
+      doc.addEventListener("focusin", out, true);
+      win.addEventListener("blur", byHost);
+      const frame = win.requestAnimationFrame(() => focusFirstStop(host));
+      let undone = false;
+      l.undo = () => {
+        if (undone) return;
+        undone = true;
+        win.cancelAnimationFrame(frame);
+        mo.disconnect();
+        host.removeEventListener("vgp_oncancel", cancel, true);
+        host.removeEventListener("keydown", cancel, true);
+        host.removeEventListener("vgp_ondirection", dir, true);
+        doc.removeEventListener("focusin", out, true);
+        win.removeEventListener("blur", byHost);
+        release();
+      };
+      t.laid();
+      // its view went (the node no longer drawn, an error, the look off): the layer goes with it, and only a new
+      // ref call, with a new press, shows it again
+      return () => {
+        if (t.layer === l) t.closeLayer(false);
+        else l.undo?.();
+      };
+    }, [l]);
+    // a host dialog of the instance opens over it: closed first, so it is never under the layer
+    useLayoutEffect(() => void (mine && t.layered() && t.closeLayer(true)));
+    if (!mine) return null;
+    const F = steam("Focusable");
+    const column = { display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 };
+    const body = h(Mount, { t, fill: true }, p.children ?? null);
+    const bar = h(Bar, { ...t.bar });
+    if (!F || typeof F === "string") return h("div", { style: column }, bar, body);
+    // directions never leave it: what its stops do not take, it keeps
+    return h(F, { className: "bathysphere-l3-layer", "flow-children": "column", style: column, onCancelButton: () => (t.closeLayer(true), true), onGamepadDirection: () => true }, bar, h(F, { "flow-children": "row", style: column }, body));
+  }
+
+  /**
    * A modal's share of Steam's dialog: a ConfirmModal's title, description and content each scroll in
    * their own; a ModalRoot's content, alone, takes what the three share.
    */
@@ -1024,6 +1317,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
     useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
     useLayoutEffect(() => t.laid());
+    useLayoutEffect(() => void (t.layer && !t.layerDrawn && t.closeLayer(false)));
     const { els, root } = draw(t, true);
     const bar = h(Bar, { key: "bar", ...p.bar });
     const layer = (p.layer() ?? null) as El;
