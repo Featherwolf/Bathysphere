@@ -38,16 +38,17 @@ export const CLASS_MAPS = [
   "playSectionClasses",
 ] as const;
 
-/** Steam's components (§6.8 rule 9; Menu, MenuGroup and MenuItem come with Steam's context menu). */
+/** Steam's components (§6.8 rule 9; Menu and MenuItem drawn in Steam's context menu, MenuGroup host-written). */
 export const STEAM_COMPONENTS = [
   "Focusable", "DialogButton", "DialogButtonPrimary", "DialogButtonSecondary", "Field", "ToggleField", "Toggle", "DialogCheckbox",
   "SliderField", "Dropdown", "DropdownItem", "TextField", "Spinner", "SteamSpinner", "ProgressBar", "ProgressBarWithInfo",
   "ProgressBarItem", "Marquee", "Tabs", "SidebarNavigation", "ScrollPanelGroup", "DialogBody", "DialogBodyText", "DialogHeader",
-  "DialogSubHeader", "DialogFooter", "DialogControlsSection", "DialogControlsSectionHeader", "ModalRoot", "ConfirmModal",
+  "DialogSubHeader", "DialogFooter", "DialogControlsSection", "DialogControlsSectionHeader", "ModalRoot", "ConfirmModal", "Menu",
+  "MenuItem",
 ] as const;
 
-/** Modal components: drawn by Steam's modal manager first in a modal's tree, elsewhere as a `div`. */
-export const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition"]);
+/** Modal components: drawn by Steam's modal manager (a `Menu` by its context menu) first in a modal's tree, elsewhere as a `div`. */
+export const MODALS = new Set(["ModalRoot", "ConfirmModal", "SimpleModal", "ModalPosition", "Menu"]);
 
 /** The lookup of a component, where it is not `component.<name>`. */
 const LOOKUP: Record<string, string> = {
@@ -57,6 +58,7 @@ const LOOKUP: Record<string, string> = {
   ModalRoot: "renderer.modalRoot",
   TextField: "renderer.textField",
   ProgressBarItem: "component.progressBarWithInfo",
+  MenuItem: "contextMenu.menuItem",
 };
 export const lookupOf = (name: string): string => LOOKUP[name] ?? `component.${name[0]!.toLowerCase()}${name.slice(1)}`;
 
@@ -74,6 +76,8 @@ export class Elements {
     res: Resolution,
     readonly showModal: unknown,
     media: (plugin: string, ref: string) => string | null,
+    /** Steam's function that opens a context menu (`contextMenu.show`). */
+    readonly showContextMenu: unknown = null,
   ) {
     for (const n of STEAM_COMPONENTS) {
       const v = res.value(lookupOf(n));

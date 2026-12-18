@@ -773,3 +773,58 @@ test("the host layer goes with its view: a slot Steam stops drawing closes it, a
   assert.equal(await host.value<boolean>(`!!document.querySelector('${LAYER}')`), false);
   assert.deepEqual(pageErrors, []);
 });
+
+/** A context menu (§5.6 `showContextMenu`): a Menu with a group and two items. */
+const menu = (): Tree => ({
+  type: "elements",
+  children: [
+    {
+      key: "mn",
+      tag: "Menu",
+      props: { label: "Sort by", cancelText: "Back", onCancel: "h:40" },
+      children: [
+        { key: "mi1", tag: "MenuItem", props: { onSelected: "h:41" }, children: [{ key: "mi1t", text: "Name" }] },
+        { key: "mg", tag: "MenuGroup", props: { label: "More" }, children: [{ key: "mi2", tag: "MenuItem", props: { onSelected: "h:42" }, children: [{ key: "mi2t", text: "Date" }] }] },
+      ],
+    },
+  ],
+});
+
+test("a Menu modal: Steam's context menu under a host bar; an item's press is the plugin's onSelected and hides it, B closes it through hostd", async () => {
+  await start();
+  await section0();
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:5", tree: menu(), rev: 6 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-context-menu-layer ${SCOPE}')?.textContent.includes("Date")`), "the context menu");
+  const m = await host.value<Record<string, unknown>>(`(() => {
+    const menu = document.querySelector(".fakeContextMenu");
+    const bar = menu.querySelector(".bathysphere-l3-modal-bar");
+    return { label: menu.querySelector(".fakeMenuLabel")?.textContent, cancel: menu.querySelector(".fakeMenuCancel")?.textContent, bar: bar?.textContent, outside: !menu.querySelector("[data-bathysphere-l3-mount] .bathysphere-l3-modal-bar"), items: [...menu.querySelectorAll(".contextMenuItem")].map((e) => e.textContent), modal: !!document.querySelector(".fake-modal-dialog") };
+  })()`);
+  // Steam draws the label and cancel text; the host bar before the plugin's items, which are Steam's menu items; the group is its label
+  assert.deepEqual(m, { label: "Sort by", cancel: "Back", bar: "Notes", outside: true, items: ["Name", "More", "Date"], modal: false });
+  await page.screenshot({ path: join(SHOTS, "elements-menu.png") });
+  // A on an item: the plugin's onSelected with the tree's rev; Steam hides the menu, and the host sends no close (the stand-ins close it)
+  assert.equal(await host.fake(`focusLabel("menu:Date")`), true);
+  await host.fake(`press("A")`);
+  assert.deepEqual(await host.until(() => events("h:42")[0], "onSelected"), { plugin: PLUGIN, surface: "modal", id: "m:5", handler: "h:42", rev: 6 });
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`)), "hidden");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(host.ops("surface.close").filter((x) => x.p["id"] === "m:5").length, 0);
+  await host.push("modal.closed", { plugin: PLUGIN, modalId: "m:5" });
+  // the group's label does nothing
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:6", tree: menu(), rev: 7 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), "the menu again");
+  assert.equal(await host.fake(`focusLabel("menu:More")`), true);
+  const before = host.ops("ui.event").length;
+  await host.fake(`press("A")`);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(host.ops("ui.event").length, before, "the group's label sends nothing");
+  assert.equal(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), true, "and keeps the menu open");
+  // B closes it at once through hostd (its surface.closed runs the Menu's onCancel in the stand-ins)
+  assert.equal(await host.fake(`focusLabel("menu:Name")`), true);
+  await host.fake(`press("B")`);
+  await host.until(() => host.ops("surface.close").some((x) => x.p["id"] === "m:6"), "surface.close");
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`)), "hidden by B");
+  assert.equal(events("h:40").length + events("h:41").length, 0);
+  assert.deepEqual(pageErrors, []);
+});

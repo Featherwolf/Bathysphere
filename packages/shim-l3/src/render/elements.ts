@@ -332,6 +332,8 @@ export class Target {
   private layerSent: string | null = null;
   /** The last draw found the layer's node (else it left the tree, and the layer closes). */
   layerDrawn = false;
+  /** In a context menu: an item's `onSelected` was sent (its menu hides for it; the stand-ins close the modal). */
+  menuSelected: (() => void) | null = null;
   /** In the layer: each component's element (its key), and each key's plugin `onCancelButton`. */
   readonly layerEls = new WeakMap<Element, string>();
   readonly cancelHandlers = new Map<string, string>();
@@ -1044,7 +1046,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         if (HOSTS.has(k) || (/^dangerously/i.test(k))) continue;
         if (k === "style") props[k] = css(v);
         else if (CLASS_PROPS.has(k)) props[k] = E.classes(v);
-        else if (isHandler(k, v)) props[k] = (a: unknown) => void (first(a, k) && fire(v, componentValue(name, k, a)));
+        else if (isHandler(k, v))
+          props[k] = (a: unknown) => {
+            if (!first(a, k)) return;
+            if (name === "MenuItem" && k === "onSelected") t.menuSelected?.();
+            fire(v, componentValue(name, k, a));
+          };
         else props[k] = v;
       }
       for (const c of n.children ?? []) if (c.slot !== undefined) setPath(props, c.slot.split("/"), h(Mount, { t, slot: true }, ...kids(c.children, { svg: false, within: false, layer })));
@@ -1176,6 +1183,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         typeof title === "string" && title ? h("div", { className: cls("quickAccessControlsClasses", "PanelSectionTitle") }, title, spinner === true && S && typeof S !== "string" ? h(S, null) : null) : null,
         ...children,
       );
+    },
+    // Steam exports no submenu item: a group is its label, as an item that does nothing, then its items
+    MenuGroup: ({ key, label }, children) => {
+      const Item = steam("MenuItem");
+      const head = typeof label === "string" && label && Item && typeof Item !== "string" ? h(Item, { key: "label", disabled: true }, label) : null;
+      return h(R.Fragment, { key }, head, ...children);
     },
     PanelSectionRow: ({ key, className, style }, children) => h("div", { key, style, className: join(cls("quickAccessControlsClasses", "PanelSectionRow"), className) }, ...children),
     ButtonItem: (p, children) => {
@@ -1336,7 +1349,47 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     );
   }
 
+  /**
+   * An element-tree modal whose tree is one `Menu` (§6.8 rule 9, §5.6 `showContextMenu`): drawn by Steam's context
+   * menu in `win`, its `label` and `cancelText` Steam's, the host bar first, then the plugin's items in a mount.
+   * Steam hides it when an item is chosen (the stand-ins then close the modal through hostd); hidden any other way
+   * (B, a tap outside, its cancel), it closes at once through hostd (`dismiss`), whose `surface.closed` runs the
+   * Menu's `onCancel`.
+   */
+  function openMenu(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null {
+    const show = E.showContextMenu;
+    const M = steam("Menu");
+    if (typeof show !== "function" || !M || typeof M === "string") return null;
+    let chosen = false;
+    t.menuSelected = () => void (chosen = true);
+    function MenuView(): El {
+      const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
+      useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
+      useLayoutEffect(() => t.laid());
+      const { els, root } = draw(t, true);
+      const own = root?.props ?? {};
+      const texts = Object.fromEntries(["label", "cancelText"].filter((k) => own[k] !== undefined && own[k] !== null).map((k) => [k, own[k]]));
+      return h(M, { ...texts, onCancel: dismiss }, h(Bar, { key: "bar", ...bar }), h(Mount, { key: "mount", t }, ...els));
+    }
+    const doc = win.document;
+    const anchor = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : doc.body;
+    let inst: unknown;
+    try {
+      inst = Reflect.apply(show as (...a: unknown[]) => unknown, null, [h(Boundary, { onError: dismiss }, h(MenuView, {})), anchor, {}]);
+    } catch {
+      return null;
+    }
+    const onHide = get(inst, "SetOnHideCallback");
+    if (typeof onHide === "function") Reflect.apply(onHide, inst, [() => void (chosen || dismiss())]);
+    return () => {
+      const hide = get(inst, "Hide");
+      if (typeof hide === "function") Reflect.apply(hide, inst, []);
+    };
+  }
+
   function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer: () => unknown = () => null): (() => void) | null {
+    const top = t.tree.find((n) => n.text === undefined && MODALS.has(n.tag ?? ""));
+    if (top?.tag === "Menu") return openMenu(win, t, bar, dismiss);
     const show = E.showModal;
     if (typeof show !== "function" || !steam("ModalRoot")) return null;
     let close: unknown = null;

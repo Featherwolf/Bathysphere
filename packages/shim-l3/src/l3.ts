@@ -220,7 +220,7 @@ export class L3 {
       this.health.set("elements", false, "renderer.focusable is not usable");
       return null;
     }
-    const E = new Elements(res, res.value("renderer.showModal"), (plugin, ref) => this.media.resolve(plugin, ref));
+    const E = new Elements(res, res.value("renderer.showModal"), (plugin, ref) => this.media.resolve(plugin, ref), res.value("contextMenu.show"));
     const doc = mainDocument(this.env.root) ?? (get(this.env.root, "document") as Document);
     return reportElements(this.health, doc, E) ? { kit: elementKit(R, E), E } : null;
   }

@@ -48,6 +48,8 @@ test("webpack: every lookup of the shipped webpack pack resolves on a registry b
     assert.equal(r.status, "resolved", `${lk.id}: ${r.reason ?? ""}`);
     if (lk.kind === "route") assert.deepEqual(r.value, routeSegments(lk.find.path));
     else if (lk.kind === "cssClass") assert.equal(r.value, lk.find.via === "classMap" ? rig.value(lk.id) : lk.find.via === "cssModule" ? lk.find.value : lk.find.name);
+    // a module lookup's value is the registry's unit: the module of that id
+    else if (lk.kind === "module") assert.equal(String((r.value as { id?: unknown })?.id ?? ""), rig.value(lk.id), lk.id);
     else assert.equal(r.value, rig.value(lk.id), lk.id);
   }
   for (const pt of Object.keys(p.points)) assert.deepEqual(res.point(pt), { ok: true }, pt);
@@ -177,7 +179,7 @@ test("dependencies: a component `in` a missing module is blocked, and so is ever
   ];
   const points = Object.fromEntries(["quickAccessTab", "gamePageSection", "libraryContextMenu", "themes"].map((n) => [n, { description: "d", lookups: ["ui.module", "ui.comp", "ui.live", "ui.anchor"] }]));
   const p = validatePack({ schema: "bathysphere.l3-anchors/1", id: "t", version: 1, appliesTo: { bundler: "webpack" }, description: "t", points, lookups });
-  const rig = webpackRig(p);
+  const rig = webpackRig(p, { absent: ["ui.module"] });
   const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => new Set() });
   assert.equal(res.get("ui.module")!.status, "missing");
   assert.equal(res.get("ui.comp")!.status, "blocked");

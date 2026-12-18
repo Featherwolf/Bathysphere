@@ -492,18 +492,40 @@ const modules: Record<string, Factory> = {
   "40002": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
     const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
-    class MenuItem extends R.Component<{ onSelected?: () => void; children?: React.ReactNode }> {
+    // the menu instance a context menu's items hide (Steam's context-menu context)
+    const MenuContext = R.createContext<{ ForceHide(): void } | null>(null);
+    class MenuItem extends R.Component<{ onSelected?: () => void; disabled?: boolean; bInteractableItem?: boolean; children?: React.ReactNode }> {
+      static override contextType = MenuContext;
       OnOKButton(): void {
-        this.props.onSelected?.();
+        this.OnClick();
       }
       OnMouseEnter(): void {}
       OnClick(): void {
+        if (this.props.disabled) return;
         this.props.onSelected?.();
+        // as Steam's: a chosen item hides its menu
+        if (!this.props.bInteractableItem) (this.context as { ForceHide(): void } | null)?.ForceHide();
       }
       Focus(): void {}
       override render(): React.ReactNode {
-        return R.createElement(F, { focusable: true, className: "contextMenuItem", onActivate: () => this.OnOKButton(), "data-label": `menu:${String(this.props.children)}` }, this.props.children);
+        return R.createElement(F, { focusable: !this.props.disabled, className: "contextMenuItem", onActivate: () => this.OnOKButton(), "data-label": `menu:${String(this.props.children)}` }, this.props.children);
       }
+    }
+    // Steam's context menu: B cancels it (its onCancel, then hides it)
+    class ContextMenuView extends R.Component<{ label?: React.ReactNode; cancelText?: React.ReactNode; labelId?: string; onCancel?: () => void; children?: React.ReactNode }> {
+      static override contextType = MenuContext;
+      HideIfSubmenu(): boolean {
+        return false;
+      }
+      override render(): React.ReactNode {
+        const { label, cancelText, labelId, onCancel, children } = this.props;
+        const hide = (): boolean => (onCancel?.(), (this.context as { ForceHide(): void } | null)?.ForceHide(), true);
+        return R.createElement(F, { "flow-children": "column", className: "fakeContextMenu", role: "menu", "aria-labelledby": labelId, onCancelButton: hide, "data-label": "context-menu" }, label ? R.createElement("div", { id: labelId, className: "fakeMenuLabel" }, label) : null, children, cancelText ? R.createElement("div", { className: "fakeMenuCancel" }, cancelText) : null);
+      }
+    }
+    function Menu(props: Record<string, unknown>): React.ReactElement {
+      const labelId = R.useId();
+      return R.createElement(ContextMenuView, { labelId, ...props });
     }
     class LibraryAppContextMenu extends R.Component<{ overview: { appid: number } }> {
       GetOnSelectFunctionForAppActions(): () => void {
@@ -521,7 +543,60 @@ const modules: Record<string, Factory> = {
         );
       }
     }
-    d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu });
+    d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu, o: () => Menu, ctx: () => MenuContext });
+  },
+  // Steam's showContextMenu: a menu instance from the window's context-menu manager, drawn in a layer of its own
+  "40003": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const C = n("17002") as unknown as typeof ReactDOMClient;
+    const Ctx = n("40002")["ctx"] as React.Context<{ ForceHide(): void } | null>;
+    const manager = {
+      GetContextMenuManagerFromWindow(win: Window) {
+        return {
+          CreateContextMenuInstance(el: React.ReactElement, _target: unknown, _x?: number, _y?: number, opts?: { bCreateHidden?: boolean }) {
+            let onHide: (() => void) | null = null;
+            let layer: HTMLElement | null = null;
+            let root: ReturnType<typeof C.createRoot> | null = null;
+            const inst = {
+              SetOnHideCallback(f: () => void): void {
+                onHide = f;
+              },
+              Show(): void {
+                if (layer) return;
+                layer = win.document.createElement("div");
+                layer.className = "fake-context-menu-layer";
+                win.document.body.appendChild(layer);
+                root = C.createRoot(layer);
+                root.render(R.createElement(Ctx.Provider, { value: inst }, el));
+              },
+              Hide(): void {
+                if (!layer) return;
+                const l = layer;
+                layer = null;
+                setTimeout(() => {
+                  root?.unmount();
+                  l.remove();
+                }, 0);
+                onHide?.();
+              },
+              ForceHide(): void {
+                inst.Hide();
+              },
+            };
+            void opts?.bCreateHidden;
+            return inst;
+          },
+        };
+      },
+    };
+    function showContextMenu(el: React.ReactElement, target: Element | Event, opts?: { bRootContextMenu?: boolean; bCreateHidden?: boolean }) {
+      const owner = (target as Element).ownerDocument?.defaultView ?? window;
+      const inst = manager.GetContextMenuManagerFromWindow(owner).CreateContextMenuInstance(el, target, undefined, undefined, opts);
+      inst.Show();
+      if (opts?.bCreateHidden && !opts?.bRootContextMenu) inst.Hide();
+      return inst;
+    }
+    d(exports, { n: () => showContextMenu });
   },
   // react-router's context and Steam's top-level route switch: the page of the first route
   // matching the location in a container element, nothing for a path it does not know

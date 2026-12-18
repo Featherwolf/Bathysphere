@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-vite",
-  "version": 6,
+  "version": 7,
   "appliesTo": {
     "bundler": "vite"
   },
@@ -22,6 +22,11 @@
       "clstamp": "11299077",
       "commit": "7d1eaaf0c5f6b9a4b7294259a0e88ae74425d71c",
       "date": "2026-12-03T18:36:23+00:00"
+    },
+    {
+      "clstamp": "11347972",
+      "commit": "1c121a72913e17fe585f399fd5f5465591698985",
+      "date": "2026-12-18T01:53:16+00:00"
     }
   ],
   "points": {
@@ -121,7 +126,11 @@
         "component.dialogFooter",
         "component.dialogSubHeader",
         "component.dialogControlsSection",
-        "component.dialogControlsSectionHeader"
+        "component.dialogControlsSectionHeader",
+        "contextMenu.module",
+        "component.menu",
+        "contextMenu.show",
+        "contextMenu.menuItem"
       ]
     }
   },
@@ -821,6 +830,60 @@
         "props": [
           "onGamepadCancel",
           "bProgressDialog"
+        ]
+      }
+    },
+    {
+      "id": "contextMenu.module",
+      "description": "The module that holds Steam's context-menu components (its menu, menu item and submenu item), which the menu lookup is found in.",
+      "kind": "module",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "find": {
+        "props": [
+          "cancelText",
+          "HideIfSubmenu",
+          "bInteractableItem"
+        ]
+      }
+    },
+    {
+      "id": "component.menu",
+      "description": "Steam's context menu (the function that gives its menu class a label id): an element-tree modal whose tree is one Menu is drawn in it (SPEC §6.8 rule 9).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "in": "contextMenu.module",
+        "props": [
+          "labelId",
+          "useId"
+        ]
+      }
+    },
+    {
+      "id": "contextMenu.show",
+      "description": "Steam's function that opens a context menu for an element in its window, through that window's context-menu manager; returns the menu instance (Show, Hide, SetOnHideCallback).",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "GetContextMenuManagerFromWindow",
+          "CreateContextMenuInstance",
+          "bRootContextMenu",
+          "bCreateHidden"
         ]
       }
     },

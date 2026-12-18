@@ -73,6 +73,8 @@ export interface Root {
   full?: (() => void)[];
   /** A record's change waits for the next tree. */
   queued?: boolean;
+  /** Closes the context menu this root is (`showContextMenu`): after a `MenuItem`'s `onSelected`. */
+  menu?: () => void;
 }
 
 type Waiting = { go(): void; stop(e: Error): void };
@@ -295,6 +297,12 @@ function convert(i: Inst): Item[] {
       const s = hostText(i).trim();
       return s ? [{ type: "text", text: s, wrap: false }] : [];
     }
+    case "MenuItem":
+      // a button whose press runs onSelected and closes the context menu (§5.6)
+      return [{ type: "button", label: hostText(i).trim().slice(0, 200) || "Item", ...opt("disabled", !!p.disabled), onClick: h(i, "onSelected", () => {
+        p.onSelected?.(ev("click"));
+        i.root.menu?.();
+      }) }];
     case "ConfirmModal": {
       const button = (slot: string, label: string, run: (() => unknown) | undefined, more: object) => ({
         type: "button",
@@ -424,6 +432,7 @@ const run = (i: Inst, k: string, f: (v: unknown) => unknown, options: unknown[])
   if (typeof v?.type === "string" && EVENTS.includes(k.slice(2))) return dispatch(i, k, v);
   const r = f(v === undefined || typeof v === "object" ? { ...v, preventDefault() {}, stopPropagation() {} } : v);
   if (i.type === "ConfirmModal" && /^on(OK|Cancel|MiddleButton)$/.test(k)) (i.props.closeModal ?? i.root.close)();
+  if (i.type === "MenuItem" && k === "onSelected") i.root.menu?.();
   return r;
 };
 
