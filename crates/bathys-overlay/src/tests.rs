@@ -302,7 +302,7 @@ fn richtext_fixture_docs_render() {
     }
 }
 
-/// A clip of a centred heading (its block's `align`, §6.4) is drawn centred, as Decky draws it (the VM device test).
+/// A clip of a centred heading (its block's `align`, §6.4) is drawn centred, as Decky draws it.
 #[test]
 fn an_aligned_clip_is_drawn_so() {
     let label = "Clip (plays in Steam and in the web UI)";
@@ -774,8 +774,8 @@ fn hostd_dialogs_answer_and_b_cancels() {
     assert!(!a.sent.iter().any(|(op, p)| op == "dialog.answer" && p["dialogId"] == json!("c".repeat(32))));
 }
 
-/// A health change asks for the plugin list again: its surfaces' status follows the layers and Steam points (the VM
-/// device test: chips stayed "Paused" after the points were fine).
+/// A health change asks for the plugin list again: its surfaces' status follows the layers and Steam points (no
+/// chip stays "Paused" once the points are fine).
 #[test]
 fn a_health_change_refetches_surface_status() {
     let (mut a, _ctx) = app(false);

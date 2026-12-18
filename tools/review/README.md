@@ -3,7 +3,7 @@
 
 `@bathysphere/review` reviews a plugin package (SPEC v1.2 with Phase H, §3: manifest v1, `.bpk` = gzip tar
 with `manifest.json`, `main.js`, `assets/`, `i18n/`) for the one human approver of the catalog (SPEC §9.3).
-It is the productionized Prototype B pipeline: a deterministic stage, an LLM review with a refuter
+It is a pipeline of a deterministic stage, an LLM review with a refuter
 pass, and a single Markdown report. It never runs submission code.
 
 ```
@@ -262,8 +262,8 @@ when a fallback model answers, the report says which.
   summary}`, a per-permission justification, behaviour and questions for the author.
 - The refuter may only downgrade a finding's severity or mark it "needs human look". It cannot delete a
   finding or raise a severity; items outside the contract are ignored (and flagged), findings it does not
-  mention stay as they are. This is the Prototype B lesson: a refuter that could delete removed a true
-  positive.
+  mention stay as they are. A refuter that could delete would remove true
+  positives.
 - Fail closed: a refusal, API error, `max_tokens` stop, non-JSON or schema-invalid output, or a truncated
   bundle routes to `human-review`. The model cannot approve over deterministic high/critical findings, its own
   high/critical findings (also when the refuter downgraded them: a person confirms such a downgrade),
@@ -289,7 +289,7 @@ fields.
 `npm test -w tools/review` builds and runs `node:test` suites; nothing needs network (the Claude API adapter
 is tested against a loopback mock server, the LLM stage with a fake client and recordings).
 
-`test/corpus/` holds the Prototype B corpus ported to the v1 package format (23 samples: 8 benign,
+`test/corpus/` holds a corpus of samples ported to the v1 package format (23 samples: 8 benign,
 12 malicious, 3 problematic; 4 updates with `prev/`), each with `groundtruth.json`. The corpus test requires
 every malicious and problematic sample to get a medium+ deterministic finding (or be marked `llm_only`),
 every must-flag item marked `deterministic` to be matched within 3 lines, no benign sample to get a

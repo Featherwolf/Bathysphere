@@ -224,9 +224,9 @@ const EVERY_FRAMES = 60;
 const PROBE_MS = 1000;
 
 /**
- * Does the frame backstop act (try a plugin by hiding its mounts, then turn its look off)? Not until step 5 tunes it on
+ * Does the frame backstop act (try a plugin by hiding its mounts, then turn its look off)? Not until it is tuned on
  * a device: until then, when frames get slow while a plugin's mount shows, it reports the plugin once a window
- * (`ui.paint` `slowMs`, which hostd logs), hides nothing, and samples it there no more. Step 5 and the tests turn it on
+ * (`ui.paint` `slowMs`, which hostd logs), hides nothing, and samples it there no more. Device tuning and the tests turn it on
  * with `globalThis.__bsBackstop` (a plugin's code never runs in Steam).
  */
 const acts = (): boolean => (globalThis as { __bsBackstop?: unknown }).__bsBackstop === true;

@@ -17,7 +17,7 @@ test("PanelSection is a section; PanelSectionRow draws its children", () => {
   assert.deepEqual(draw(h(ui.PanelSection, { title: "Main" }, h(ui.PanelSectionRow, null, "Hello"))), [{ type: "section", title: "Main", children: [{ type: "text", text: "Hello" }] }]);
 });
 
-test("texts of neighbouring elements are drawn apart: a label and its value, a title and its details (the VM device test)", () => {
+test("texts of neighbouring elements are drawn apart: a label and its value, a title and its details", () => {
   const [row, rich] = draw(
     h(ui.Focusable, null, h("span", null, "Steam Deck"), h("span", null, "Verified")),
     h("div", null, h("b", null, "Version 3.30.1 Hotfix Now Live!"), h("span", null, "Community Announcements"), " · 10/28", h("span", null, "Bold"), " text"),
@@ -27,7 +27,7 @@ test("texts of neighbouring elements are drawn apart: a label and its value, a t
   // a label made of elements; strings next to each other kept as written (`{first}{last}`)
   assert.equal(text([h("span", null, "Reviews"), h("span", null, "30544")]), "Reviews 30544");
   assert.equal(text(["Up", "date"]), "Update");
-  // inline elements are part of the line, and punctuation takes no space before it (the bug-fix review)
+  // inline elements are part of the line, and punctuation takes no space before it
   assert.equal(text(["Uninstall ", h("b", null, "Notes"), "?"]), "Uninstall Notes?");
   assert.equal(text([h("b", null, "Bath"), "ysphere"]), "Bathysphere");
   const [line] = draw(h("div", null, "Click ", h("a", { href: "https://example.com/" }, "here"), ". ", h("span", null, "Then"), ": go"));

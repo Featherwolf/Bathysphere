@@ -90,7 +90,7 @@ async fn restart_conditions_in_order() {
     assert!(e.message.contains("Desktop Mode"), "{}", e.message);
     assert!(session.restarted().is_empty());
 
-    // The unit exists but Steam runs outside it (Desktop Mode, the VM device test): the same, nothing restarted.
+    // The unit exists but Steam runs outside it (Desktop Mode): the same, nothing restarted.
     let inactive = UnitState { active: "inactive".into(), ..launcher("loaded") };
     session.units.lock().unwrap().insert(STEAM_LAUNCHER_UNIT.into(), inactive);
     let e = assert_code(home.request("steam.restart", json!({})).await, ErrorCode::Enotsup);

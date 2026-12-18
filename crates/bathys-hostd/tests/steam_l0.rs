@@ -492,7 +492,7 @@ async fn debug_flag_follows_layers_l2_and_is_recorded() {
     // No DevTools port in the fake config: L2 is unavailable, not ok.
     let ctx = h.ctx().clone();
     wait_for("L2 health", || ctx.layer_health().l2.state == LayerState::Unavailable).await;
-    // deleted while hostd runs (the VM device test): made again for Steam's next start
+    // deleted while hostd runs: made again for Steam's next start
     fs::remove_file(&flag).unwrap();
     wait_for("the flag made again", || flag.exists()).await;
     h.ctx().set_setting("layers.l2", &json!(false)).unwrap();

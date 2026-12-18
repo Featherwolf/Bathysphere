@@ -701,7 +701,7 @@ async fn l3_pack_shim_l3_health_and_mounts_body() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(points().await, ["quickAccessTab"]);
-    // plugins.list: the surfaces on failed points are paused, the Quick Access tab still works (the VM device test).
+    // plugins.list: the surfaces on failed points are paused, the Quick Access tab still works.
     let entry = bathys_hostd::api::ops::plugins_list(&ctx).into_iter().find(|e| e.id == plugin).unwrap();
     let status: Vec<_> = entry.surfaces.iter().map(|s| (s.id.as_str(), s.status.label())).collect();
     assert_eq!(
@@ -998,7 +998,7 @@ async fn a_decky_fork_with_the_element_look_draws_through_the_stand_ins_body() {
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
 
-/// §7.3: a developer pack turns the element look on as a shipped one does (step 4b lifted 4a's pause): with one handed to
+/// §7.3: a developer pack turns the element look on as a shipped one does (no longer paused): with one handed to
 /// shim-l3, the `elements` point it reports healthy is healthy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_developer_pack_turns_the_element_look_on() {
@@ -1131,7 +1131,7 @@ b.onInvoke(async (m, p) => {
 
 const FOCUS: &str = "io.example.steam.focus";
 
-/// Probe E2 of round 2: a Focusable holds h:5 as its `onGamepadFocus`, no press; on a `layout` two trees come 30 ms apart
+/// A Focusable holds h:5 as its `onGamepadFocus`, no press; on a `layout` two trees come 30 ms apart
 /// where h:5 is its `onClick`, a press. On h:5 it asks for fullscreen.
 const FOCUS_JS: &str = r##"const b = globalThis.__bathys;
 let mode = 0, refs = [];
@@ -1218,7 +1218,7 @@ async fn only_a_press_is_a_user_activation_and_a_large_tree_is_answered_body() {
     shim_got(&page, "a click", 0, &tree_with("refs EPERM,EPERM,EPERM,EPERM,requestFullscreen\"")).await;
     assert_eq!(shim_count(&page, "m.ev === 'ref'").await, 1);
 
-    // Probe E2: a component event with no `type` from the first tree, while two trees where h:5 is a press are on
+    // A component event with no `type` from the first tree, while two trees where h:5 is a press are on
     // their way, is no press (hostd no longer holds the tree it names); the same from the newest tree is one.
     let r = shim_request(
         &page,
@@ -1553,9 +1553,9 @@ async fn the_element_look_follows_its_point_body() {
 
 const FLOOD: &str = "io.example.steam.flood";
 
-/// Probe J of round 2: on a press, the plugin opens a modal, asks every 20 ms to `pause` a node of each of its game-page
+/// On a press, the plugin opens a modal, asks every 20 ms to `pause` a node of each of its game-page
 /// sections (`ui.ref`, counting the `EBUSY` answers) and pushes each a tree every 250 ms; 5 s later it closes the modal
-/// (probe K of round 3), trying again until the broker's 50 calls a second, which its refs use up, let the close through.
+/// trying again until the broker's 50 calls a second, which its refs use up, let the close through.
 /// It stops 13 s after the press.
 const FLOOD_JS: &str = r##"const b = globalThis.__bathys;
 const shown = {};
@@ -1603,11 +1603,11 @@ async fn one_plugin_cannot_end_the_shim_connection() {
     tokio::time::timeout(TEST_TIME, one_plugin_cannot_end_the_shim_connection_body()).await.expect("the test finishes");
 }
 
-/// §7.1 (probe J of round 2): while Steam's UI is busy for 15 s, a plugin asks for refs as fast as its limits let it
+/// §7.1: while Steam's UI is busy for 15 s, a plugin asks for refs as fast as its limits let it
 /// and pushes trees to four game-page sections. Its refs beyond its share of shim-l3's queue are refused (`EBUSY`), its
 /// trees take the place of the ones still queued, and the connection, which another plugin uses, stays. The close of
-/// its modal meanwhile is hostd's own message, which its share does not refuse (probe K of round 3). The share is its
-/// own (round 5): at most 32 of its refs wait at once, and another plugin's ref still goes through.
+/// its modal meanwhile is hostd's own message, which its share does not refuse. The share is its
+/// own: at most 32 of its refs wait at once, and another plugin's ref still goes through.
 async fn one_plugin_cannot_end_the_shim_connection_body() {
     let site = serve(double_pages()).await;
     let Some(chrome) = chromium(site).await else { return };
@@ -1676,7 +1676,7 @@ async fn one_plugin_cannot_end_the_shim_connection_body() {
 
 const BACK: &str = "io.example.steam.back";
 
-/// Probe L of round 4: on a press, the plugin asks every 5 ms for 8 s to go back from its page (`ui.navigate {back}`,
+/// On a press, the plugin asks every 5 ms for 8 s to go back from its page (`ui.navigate {back}`,
 /// which needs no press).
 const BACK_JS: &str = r##"const b = globalThis.__bathys;
 let started = false;
@@ -1725,7 +1725,7 @@ async fn closes_cannot_flood_shim_l3() {
     tokio::time::timeout(TEST_TIME, closes_cannot_flood_shim_l3_body()).await.expect("the test finishes");
 }
 
-/// §7.1 (probe L of round 4): while Steam's UI is busy for 10 s, one plugin keeps closing its page, and another keeps
+/// §7.1: while Steam's UI is busy for 10 s, one plugin keeps closing its page, and another keeps
 /// closing its modal and opening another with its share of shim-l3's queue full. Closes are one per target shim-l3
 /// has (a close whose open is still queued sends neither), a modal whose open is refused is not opened (`EBUSY`), and
 /// the connection, which a third plugin uses, stays.

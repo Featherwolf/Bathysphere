@@ -335,8 +335,8 @@ test("Quick Access: one Bathysphere tab lists the plugins; A opens a panel, B go
   assert.deepEqual(open.p, { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", ctx: {} });
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel").textContent.includes("Section qam")`), "the panel's tree");
   assert.equal(await host.value<string>(`document.querySelector(".bathysphere-l3-qam-title").textContent`), "Notes");
-  // the tab's title is in Steam's Quick Access title class, the plugin's name with a back control over its panel (the
-  // VM device test: a bare string, small, grey and flush left)
+  // the tab's title is in Steam's Quick Access title class, the plugin's name with a back control over its panel (not
+  // a bare string, small, grey and flush left)
   const heading = `document.querySelector('[data-tab-key="${QAM_KEY}"] .bathysphere-l3-qam-heading')`;
   assert.deepEqual(await host.value<string[]>(`[...${heading}.classList]`), ["bathysphere-l3-qam-heading", "_fakeQamTitle"]);
   assert.equal(await host.value<string>(`${heading}.textContent`), "Notes");
@@ -382,7 +382,7 @@ test("Quick Access in a view of its own (Steam: a browser view's document): the 
   const frame = `document.getElementById("qam-frame").contentDocument`;
   await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
   await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list in the view's document");
-  // the title's host style is there with the list, before any panel opens (the bug-fix review)
+  // the title's host style is there with the list, before any panel opens
   assert.equal(await h.value<string>(`getComputedStyle(${frame}.querySelector(".bathysphere-l3-qam-heading")).display`), "flex");
   assert.equal(await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`), true);
   await h.fake(`press("A")`);
@@ -423,7 +423,7 @@ async function ourPanelOpens(): Promise<void> {
 
 test("Quick Access: injected again (hostd restarted), the tab is back though Steam draws only the menu's body when it opens", async () => {
   await freshPage();
-  // as on the device: opening the menu draws its body again, not the renderer our wrapper is on (the VM device test)
+  // as on the device: opening the menu draws its body again, not the renderer our wrapper is on
   await host.fake("set({ qamStore: true })");
   await start();
   await host.fake("set({ qamGen: 1 })"); // the menu's view comes up: the renderer is drawn, through our wrapper
@@ -441,7 +441,7 @@ test("Quick Access: injected again (hostd restarted), the tab is back though Ste
 test("Quick Access: a plugin's icon shows though the window that was Steam's main one when shim-l3 started has closed", async () => {
   await freshPage();
   // Desktop Mode before Big Picture opens: the main window is the desktop one, which closes when Big Picture opens
-  // (its URL API then throws). The VM device test: the icons were gone.
+  // (its URL API then throws), else the icons are gone.
   await host.value(`(window.g_PopupManager = { GetPopups: () => [{ GetName: () => "SP Desktop_uid0", window: { document, URL: { createObjectURL() { throw new Error("the window closed"); }, revokeObjectURL() {} }, Blob } }] }, true)`);
   host.answers.set("media.get", () => ({ mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }));
   await start();

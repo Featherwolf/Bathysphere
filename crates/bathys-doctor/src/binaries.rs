@@ -1197,7 +1197,7 @@ mod tests {
             "/run/media/deck/sd/Steam/.cef-enable-remote-debugging",
         ]);
         assert_eq!(p.status, CheckStatus::Pass, "{}", p.observed);
-        // L1-13 with no shortcut yet: the warning names the command the CLI has (the VM device test's finding 1)
+        // L1-13 with no shortcut yet: the warning names the command the CLI has
         let h = home_shortcut(&cfg, &env);
         assert_eq!(h.status, CheckStatus::Warn, "{}", h.observed);
         assert!(h.observed.contains("`bathys home add`"), "{}", h.observed);

@@ -174,7 +174,7 @@ async function section0(): Promise<void> {
 const events = (handler: string): Record<string, unknown>[] => host.ops("ui.event").filter((m) => m.p["handler"] === handler).map((m) => m.p);
 const at = { plugin: PLUGIN, surface: "gamePageSection", id: "notes", inst: 7 };
 
-test("the shipped packs hold the elements point (step 4b)", () => {
+test("the shipped packs hold the elements point", () => {
   for (const era of ["webpack", "vite"] as const) assert.ok((shippedPack(era) as { points: Record<string, unknown> }).points["elements"], era);
 });
 

@@ -790,7 +790,7 @@ fn the_spec_lists_these_names_and_limits() {
     }
 }
 
-/// Adversarial review, hole 2: the 9-node tree of nested markers is delivered without them.
+/// The 9-node tree of nested markers is delivered without them.
 #[test]
 fn markers_are_not_drawn() {
     let line = |k: &str| json!({"key": k, "tag": "polyline", "props": {"points": "0 0 9 0", "marker-mid": "url(#m)", "style": {"marker": "url(#m)"}}});
@@ -801,7 +801,7 @@ fn markers_are_not_drawn() {
     assert_eq!(t[0]["children"], json!([{"key": "l0", "tag": "polyline", "props": {"points": "0 0 9 0", "style": {}}}]));
 }
 
-/// Adversarial review, hole 3, and third pass, hole 4: the check reports each id's references and
+/// The check reports each id's references and
 /// what its element shows, for hostd to count them across the plugin's trees; a repeated id is
 /// kept, and its references count against its largest element.
 #[test]
@@ -842,9 +842,10 @@ fn references_count_against_the_largest_element_with_their_id() {
     assert_eq!(shows(t), 1 + 3 + 4 + 4 + 5);
 }
 
-/// Adversarial review, hole 6, and the first review's component gaps and finding 5.
+/// A `Dropdown`'s options keep their known fields; `MenuItem`, `ModalRoot`, `PanelSectionRow` and
+/// `SidebarNavigation` keep their listed props.
 #[test]
-fn component_props_from_the_reviews() {
+fn listed_component_props_keep_their_shapes() {
     let options = json!({"focusable": false, "rgOptions": [{"label": "G", "options": [{"data": 1, "label": "a", "x": {"y": 2}}]}]});
     assert_eq!(
         props("Dropdown", options),
@@ -868,7 +869,6 @@ fn component_props_from_the_reviews() {
     assert_eq!(t[0]["children"][0]["slot"], "pages/2/content");
 }
 
-/// First review, finding 6.
 #[test]
 fn what_is_dropped_is_reported() {
     let r = check(json!([
@@ -892,10 +892,10 @@ fn what_is_dropped_is_reported() {
     );
 }
 
-/// First review's nits: a data URL's 256 KiB only for a real one, `aria-*` from WAI-ARIA 1.2 only,
+/// A data URL's 256 KiB only for a real one, `aria-*` from WAI-ARIA 1.2 only,
 /// and no `doc` on a void element.
 #[test]
-fn nits_from_the_first_review() {
+fn data_urls_aria_and_void_docs_are_checked() {
     let fake = format!("url(data:image/png;base64,{})", "!".repeat(5000));
     assert_eq!(fails(json!([{"key": "a", "tag": "div", "props": {"style": {"background": fake}}}])).1, "string-too-long");
     let both = format!("{} url(data:image/png;base64,iVBORw0KGgo=)", "x".repeat(5000));
@@ -904,7 +904,7 @@ fn nits_from_the_first_review() {
     assert!(out(json!([{"key": "i", "tag": "img", "html": "<p>x</p>"}]))[0].get("doc").is_none());
 }
 
-/// Re-check, hole 1: nested `clip-path`s multiply painting as markers did, so each `url(#id)` in
+/// Nested `clip-path`s multiply painting as markers did, so each `url(#id)` in
 /// an attribute or inline style counts what it paints, as a `use` does.
 #[test]
 fn paint_references_count_what_they_paint() {
@@ -939,7 +939,7 @@ fn paint_references_count_what_they_paint() {
     assert_eq!(shows(t), 1 + 3 + (1 + 3 * 3));
 }
 
-/// Re-check, hole 2: an id that a URL's fragment would decode or strip is no id, so `%78` cannot
+/// An id that a URL's fragment would decode or strip is no id, so `%78` cannot
 /// stand in for `x`.
 #[test]
 fn ids_a_url_would_decode_or_strip_are_dropped() {
@@ -956,7 +956,7 @@ fn ids_a_url_would_decode_or_strip_are_dropped() {
     assert_eq!(props("label", json!({"id": "a%62", "for": "b\u{0}", "aria-labelledby": "a b\u{7f}"})), json!({}));
 }
 
-/// Re-check, holes 3 and 4: no `var()` in `cursor`, and drop entries that forge no log line.
+/// No `var()` in `cursor`, and drop entries that forge no log line.
 #[test]
 fn cursor_and_drop_entries() {
     let data = "url(data:image/png;base64,iVBORw0KGgo=)";
@@ -971,8 +971,8 @@ fn cursor_and_drop_entries() {
     assert!(at.len() <= 80 && at.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) && at.contains("\\u{a}"), "{at}");
 }
 
-/// Third pass, hole 1: in a `clipPath` or `mask`, the element itself included, nothing clips or
-/// masks, however it is spelt; and hole 2: a custom property names no id. The probe: three levels
+/// In a `clipPath` or `mask`, the element itself included, nothing clips or
+/// masks, however it is spelt; and a custom property names no id. The probe: three levels
 /// of 100 rects, each clipped by the next through `var()` (20 s a frame in Chrome).
 #[test]
 fn clip_and_mask_contents_clip_and_mask_nothing() {
@@ -1004,7 +1004,7 @@ fn clip_and_mask_contents_clip_and_mask_nothing() {
     assert_eq!(t[0]["children"][3]["props"]["style"]["clip-path"], "inherit");
 }
 
-/// Third pass, hole 3, and fourth pass, hole 3: a clip or mask is drawn for its element and each
+/// A clip or mask is drawn for its element and each
 /// descendant that inherits it, so it counts once for each. The probes: 200 rects inheriting a
 /// clip of 200 rects (refused), and a plot of 5,000 circles under a one-rect clip (0.37 s, kept).
 #[test]
@@ -1045,7 +1045,7 @@ fn a_clip_counts_once_per_node_that_inherits_it() {
     assert_eq!(shows(t), 1 + 2 + 201 + 201 + (1 + 202 + 202) + (1 + 202 + 1) * 2);
 }
 
-/// Third pass, hole 5: a reference in a cycle is dropped, as browsers ignore it, and the tree drawn.
+/// A reference in a cycle is dropped, as browsers ignore it, and the tree drawn.
 #[test]
 fn references_in_cycles_are_dropped() {
     let r = check(json!([{"key": "s", "tag": "svg", "children": [
@@ -1066,7 +1066,7 @@ fn references_in_cycles_are_dropped() {
     assert_eq!(r.dropped.0, [("reference", "t: href".to_owned())]);
 }
 
-/// Fourth pass, hole 1: a `fill` or `stroke` naming a `pattern` paints it once for each node its
+/// A `fill` or `stroke` naming a `pattern` paints it once for each node its
 /// element shows, set on the element or inherited; a gradient once. The probe: a group filled
 /// with a pattern of 1,900 circles around 6,000 rects (107 s a paint in Chrome).
 #[test]
@@ -1104,7 +1104,7 @@ fn pattern_fills_count_once_per_node_that_paints_them() {
     assert!(t[0]["children"][0]["children"][0]["props"].get("filter").is_none());
 }
 
-/// Fourth pass, hole 2: a text counts one node per 64 bytes. The probe: a 4 KiB text shown by
+/// A text counts one node per 64 bytes. The probe: a 4 KiB text shown by
 /// 3,300 `use`s (1.97 s a paint).
 #[test]
 fn text_counts_by_its_length() {
@@ -1127,7 +1127,7 @@ fn text_counts_by_its_length() {
     assert!(r.css_bytes > 200_000);
 }
 
-/// Fifth pass, finding 1 (a): no `pathLength`, which sets a dashed stroke's dash count apart from
+/// No `pathLength`, which sets a dashed stroke's dash count apart from
 /// its size. The probe: 50 paths of a million dashes each (33 s a paint).
 #[test]
 fn path_length_is_dropped() {
@@ -1136,7 +1136,7 @@ fn path_length_is_dropped() {
     assert_eq!(t[0]["children"][0]["props"], json!({"d": "M0 0C400 0 800 800 1280 0", "stroke-dasharray": "3 3", "style": {}}));
 }
 
-/// Fifth pass, finding 2, and its sequel: a plugin's trees in one document share its ids, so
+/// A plugin's trees in one document share its ids, so
 /// they are counted as one tree, where a reference names the largest element with its id in any
 /// of them, however often it is reached, against what each shows alone and 10,000 more.
 #[test]
@@ -1172,7 +1172,7 @@ fn a_documents_trees_are_counted_as_one() {
     assert!(count_document(&[&a, &b, &reach, &pattern(250)]).is_err());
 }
 
-/// Sixth pass, finding 2: an id names one element in Chrome, so a cycle through several trees is
+/// An id names one element in Chrome, so a cycle through several trees is
 /// one that Chrome may not see, and that the delivered trees keep: the document is refused, not
 /// cut. The probe: 4,900 `use`s of a `g` of 5,000 rects (24.5 million nodes in Chrome).
 #[test]
@@ -1194,7 +1194,7 @@ fn a_cycle_through_several_trees_is_refused() {
     assert_eq!(count_document(&[&a, &b]).unwrap_err().kind.code(), "invalid-tree");
 }
 
-/// Sixth pass, finding 3: a document may show what its trees show alone and 10,000 more, so empty
+/// A document may show what its trees show alone and 10,000 more, so empty
 /// trees add nothing. The probe: a pattern and its fill in two trees, with 120 empty trees.
 #[test]
 fn empty_trees_add_nothing_to_a_document() {
@@ -1216,7 +1216,7 @@ fn empty_trees_add_nothing_to_a_document() {
     assert_eq!(count_document(&[&empty; 9]).unwrap_err().kind.code(), "invalid-tree");
 }
 
-/// Sixth pass, finding 4: text drawn once counts one node, however long (deckfaqs' long `<pre>`
+/// Text drawn once counts one node, however long (deckfaqs' long `<pre>`
 /// guides); the tree's size limit bounds it.
 #[test]
 fn text_drawn_once_counts_one() {
@@ -1225,7 +1225,6 @@ fn text_drawn_once_counts_one() {
     assert_eq!(shows(json!([{"key": "pre", "tag": "pre", "children": kids}])), 1 + 230);
 }
 
-/// Sixth pass, the Critical hole, in a tree's `style` element.
 #[test]
 fn a_style_elements_rules_stay_in_scope() {
     let t = out(

@@ -227,7 +227,7 @@ const slowFrames = (frames: number, ms: number, onlyShown = false): Promise<unkn
     const spin = () => { if (!${onlyShown} || getComputedStyle(m).contentVisibility !== "hidden") { const t = performance.now(); while (performance.now() - t < ${ms}); } if (--n > 0) requestAnimationFrame(spin); };
     requestAnimationFrame(spin); return true; })()`);
 const paints = (): Record<string, unknown>[] => host.ops("ui.paint").map((m) => m.p);
-/** The backstop acting, as step 5 will have it (it only reports until then): trials, strikes, the look off. */
+/** The backstop acting, as a device tuning will have it (it only reports until then): trials, strikes, the look off. */
 const acting = (): Promise<unknown> => host.value("globalThis.__bsBackstop = true");
 
 test("the frame backstop: a hitch, or Steam's own slow frames (as slow with the mount hidden), are nothing; the trial keeps the mount's size", async () => {
@@ -582,7 +582,6 @@ test("modals take tree updates, ref pushes and media; a SimpleModal is Steam's M
   assert.deepEqual(pageErrors, []);
 });
 
-// Review round 2.
 
 const openUrl = (over?: string): Record<string, unknown> => ({ dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", ...(over ? { over } : {}), title: "Open this page?", body: "https://evil.example/", ok: "Open", cancel: "Close" });
 const claim = (): Node => ({
@@ -726,7 +725,6 @@ test("a component keeps its node as its ref mark comes and goes; nested enter ha
   assert.deepEqual(pageErrors, []);
 });
 
-// Review round 3.
 
 test("a component marked, unmarked and marked again reports its box again; a textarea's doc is not drawn", async () => {
   const doc = { v: 1, blocks: [{ t: "p", inl: [{ t: "text", s: "x".repeat(500) }] }, { t: "p", inl: [{ t: "text", s: "y".repeat(500) }] }] };

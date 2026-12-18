@@ -13,7 +13,7 @@ import { bodyBase, markBody, QAM_REWRAPS, QamPoint, scanTick, type QamDeps } fro
 import { Resolution } from "../src/resolver";
 import { Log, type Clock } from "../src/util";
 
-test("a menu body stand-in's marker: ours of this hook shape unwrap to the body; a patcher's copy and another shape's do not (the review)", () => {
+test("a menu body stand-in's marker: ours of this hook shape unwrap to the body; a patcher's copy and another shape's do not", () => {
   const body = (): null => null;
   const stand = (): null => null;
   markBody(stand, body);

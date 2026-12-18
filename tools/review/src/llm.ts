@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // LLM review stage. One structured review pass over the nonce-fenced bundle, then a refuter pass
 // that may only downgrade a finding's severity or mark it "needs human look" — it can never
-// delete one (Prototype B: a refuter that could delete removed a true positive). Refusals,
+// delete one (a refuter that could delete would remove true positives). Refusals,
 // API errors, invalid output and truncated input are routed to human review, never to approve.
 // The model client is an interface, so tests run with a recorded/fake client and no network.
 
