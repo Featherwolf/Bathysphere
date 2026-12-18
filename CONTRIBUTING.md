@@ -66,7 +66,7 @@ python3 -m pytest tools installer/release
 ## Before you open a pull request
 
 - The tests of what you changed pass. Every suite (`cargo test --workspace`, `npm test --workspaces`,
-  `python3 -m pytest tools installer/release`) runs at the end of each wave, and CI runs the commands
+  `python3 -m pytest tools installer/release`) runs before each release, and CI runs the commands
   above on every pull request.
 - New source files start with an SPDX licence line.
 - In-Steam code (`packages/shim*`) passes `tools/compat-ci` lint: L2 code may use only the stable

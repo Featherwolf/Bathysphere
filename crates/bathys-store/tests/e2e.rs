@@ -1056,7 +1056,7 @@ async fn root_renewal_and_timestamp_key_rotation() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Network and mirror attackers (adversarial review)
+// Network and mirror attackers
 // ---------------------------------------------------------------------------------------------
 
 impl Fx {

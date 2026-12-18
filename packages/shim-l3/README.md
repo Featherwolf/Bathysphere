@@ -13,7 +13,7 @@ the L2 shim (`packages/shim`), and only while `layers.l3` is on and L3 is health
   at `/bathysphere/<plugin id>/<route id>`, under a bar the host draws;
 - **theme tokens** for the renderer, from Steam's own styles (semantic tokens only);
 - **element trees** (SPEC §6.8, §6.9) in those slots, the tab and pages: a Decky fork's own elements, Steam's
-  components, its CSS and modals, while the `elements` point is healthy (test packs only until step 4b).
+  components, its CSS and modals, while the `elements` point is healthy (test packs only until the paint budget and frame backstop).
 
 Plugin trees are drawn inside Steam by `@bathysphere/renderer` (bundled) with Steam's own
 `Focusable`, `DialogButton`, `TextField` and modal manager around it, so Steam's gamepad
@@ -195,7 +195,7 @@ with the app's appid. Restored on teardown.
 `component.<name>` for Steam's components and `classes.<map>` (a `classMap` lookup without `key`,
 the whole map) for the class tokens; one that does not resolve draws as a `div`, or leaves its
 tokens as written, and health names it with `ok: true`. The shipped packs hold the point since
-rule 15's paint budget and the frame backstop exist (step 4b). Every mount is a host element with
+rule 15's paint budget and the frame backstop exist. Every mount is a host element with
 `contain: layout paint` and `isolation: isolate` (inline, `!important`) around a `data-bs-plugin`
 element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
 `styles` push as one host `style` per document and plugin and a tree's `style` elements where they
@@ -291,11 +291,11 @@ A report is sent when it changes; a failure is final for the injection.
   scans skipping mounts, refs while a host dialog is open or after a stale key, `ui.layout` and
   media refreshes bounded, a component's box, one `ui.event` per DOM event, the host-written
   Button, an uncontrolled TextField, boxes not sent again, a view switching targets, modals' tree
-  updates, ref pushes and media, and the ref operations; and round 2's: a host dialog in a modal on
+  updates, ref pushes and media, and the ref operations; a host dialog in a modal on
   top (opened over it, or before it), the bar in view however tall the modal, a `ModalRoot`'s props,
   a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
   `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most;
-  and round 3's: a box reported again once a component is marked again, no `doc` on a `textarea`, a
+  a box reported again once a component is marked again, no `doc` on a `textarea`, a
   commit ending the user move for the plugin's trees in the document but not another plugin's, a
   Quick Access dialog styled in a main-window modal (the renderer's sheet installed once), and a
   `ModalRoot`'s content cap.

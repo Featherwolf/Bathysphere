@@ -1563,7 +1563,7 @@ impl Component for SteamSvc {
                     if n.is_multiple_of(30) {
                         svc.refresh_locale_and_build().await;
                         svc.refresh_own_shortcuts().await;
-                        // Something deleted the flag while hostd runs (the VM device test): back for Steam's next start.
+                        // Something deleted the flag while hostd runs: back for Steam's next start.
                         if svc.ctx.settings().layers.l2 {
                             svc.sync_flag().await;
                         }
@@ -1734,7 +1734,7 @@ impl SteamService for SteamSvc {
 }
 
 /// Contract methods Steam has only inside browser views, never in SharedJSContext where the shim looks: their absence
-/// there says nothing (the VM device test's L2 was "degraded" for this one alone).
+/// there says nothing (L2 would read "degraded" for this one alone).
 const BROWSER_VIEW_ONLY: &[&str] = &["BrowserView.RegisterForMessageFromParent"];
 
 /// L2's reason when the shim's contract check failed (none when only browser-view methods are missing): the counts,
@@ -1776,7 +1776,7 @@ mod tests {
             r(&["A.a", "B.b", "C.c", "D.d"]).unwrap(),
             "4 contract methods are missing (A.a, B.b, C.c, …) and 0 changed on this Steam build"
         );
-        // the VM device test: only a method Steam has inside browser views was missing in SharedJSContext: L2 ok
+        // only a method Steam has inside browser views missing in SharedJSContext: L2 ok
         assert_eq!(r(&["BrowserView.RegisterForMessageFromParent"]), None);
         assert_eq!(r(&["BrowserView.RegisterForMessageFromParent", "UI.GetUIMode"]), one);
     }

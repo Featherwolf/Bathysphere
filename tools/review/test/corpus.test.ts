@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The deterministic stage against the ported Prototype B corpus (test/corpus, ground truth in
+// The deterministic stage against the ported corpus (test/corpus, ground truth in
 // each sample's groundtruth.json):
 // - every malicious (and problematic) sample gets at least one medium+ deterministic finding,
 //   unless its ground truth lists it as LLM-only;

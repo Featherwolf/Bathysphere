@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Release (SPEC §9.4; installer/release/README.md, "The release workflow"): the owner starts it from
+# Release (SPEC §9.4; installer/release/README.md, "The release workflow"): a maintainer starts it from
 # the Actions tab with a version. It builds the release of the commit it runs on, packs the test plugin
 # with that commit's bathys-plugin for a device-test release only (input test_plugin, on by default:
 # Bathysphere releases bundle no plugins), and makes a DRAFT pre-release for that commit: only people with
-# write access see a draft, and its tag v<version> is made when the owner publishes it. Nothing here
+# write access see a draft, and its tag v<version> is made when a maintainer publishes it. Nothing here
 # pushes a tag or a commit. It holds no plugin's key and no token but the run's own: EnhancedGV comes
 # from its fork's own draft release.
 #

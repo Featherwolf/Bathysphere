@@ -34,7 +34,7 @@ Conventions:
 - JSON is UTF-8. A lone UTF-16 surrogate escape (`\ud800` without its pair) invalidates the whole
   document. Writers replace lone surrogates with U+FFFD before serialising: the runtime for every line
   it writes, the SDK for every tree.
-- Goal 1: Bathysphere on the owner's ONEXPLAYER 3 (CachyOS Handheld, Decky removed) with EnhancedGV, and a
+- Goal 1: Bathysphere on an ONEXPLAYER 3 (CachyOS Handheld, Decky removed) with EnhancedGV, and a
   second tester on a stock Steam Deck. Today's `plugins/enhancedgv` is a native rewrite, not a fork; it becomes a
   Phase D fork (§9.3) once Phase D lands. "Phase A" marks what milestone M2 (OXP3Deck-lite) needed, "Phase B"
   what M3 (EnhancedGV) needs, and "Phase H" the hardware surface (§11); root work in goal 1 is a §3.2
@@ -2351,8 +2351,8 @@ screen (2.56 on a 4K TV).
 
 A plugin whose manifest `look` is `elements` (§3.2; a Decky fork's default) is drawn inside Steam from element trees:
 its own HTML and SVG elements with their inline styles and class names, the stand-ins' components by name (§5.6),
-which shim-l3 draws as Steam's own, and its CSS (§6.9). That is how a fork looks as it does on Decky (the owner's
-call after the first device test: identical, with CSS). Its surfaces in Home, the overlay and the web UI, and every
+which shim-l3 draws as Steam's own, and its CSS (§6.9). That is how a fork looks as it does on Decky: identical, with
+its CSS. Its surfaces in Home, the overlay and the web UI, and every
 surface of a plugin with the `bathysphere` look, keep §6 trees. Measured on Decky's plugin database at `d2e3ba8`
 (128 plugins, the template left out): inline `style` in 107 plugins (on Decky's components in 77), `className` in
 118 (Decky's class maps in 113), plugin CSS in 47, react-icons in 118, inline `svg` in 28, refs with DOM methods in
@@ -2715,7 +2715,7 @@ they leave out.
       its poster;
     - `addGlobalComponent`, `createPortal`, canvas drawing, audio and iframes (above).
 
-15. **Paint budget (step 4).** Some effects cost the browser much per element, however few the nodes, and the checks
+15. **Paint budget.** Some effects cost the browser much per element, however few the nodes, and the checks
     cannot count them: a stylesheet's rules and an element's state decide where they apply. shim-l3 bounds them where
     they are drawn, from the browser's own computed styles. It is a stability guard: the security boundary is the static
     checks, `@scope` and egress. shim-l3 reads, for the mount's elements (and each `::before`, `::after`,
@@ -2795,7 +2795,7 @@ they leave out.
     As a backstop, shim-l3 watches a window's frames while one of the plugin's mounts is in it and it is shown (a
     hidden window draws no frames, and the gap across one is no frame): every frame after a draw, and once 60 in a row
     are fast, a probe a second (how late a timer ran, which a long task holds up, and one frame) until one is slow, so
-    an idle page draws no frames for it (sampling every frame cost about 30% of a core in the VM). 10 frames averaging
+    an idle page draws no frames for it (sampling every frame costs about 30% of a core). 10 frames averaging
     over 60 ms (under 16 a second), or one over 1 s, are tried: the plugin's mounts in that window are hidden
     (`content-visibility: hidden`, their size kept, so nothing moves; the focus given back; trees that come meanwhile
     wait) for 10 frames. If those average more than half as much, the frames are Steam's own, and until 10 frames are
@@ -2804,25 +2804,25 @@ they leave out.
     left out, a one-off hitch) over 60 ms and over twice the hidden ones turn the look off at once, and a frame over
     1 s and over twice them is another strike. 3 strikes within 30 s turn it off too. A trial ends when its window is
     hidden. Then every mount of the plugin draws nothing, hostd gives its later instances in Steam §6 trees until hostd
-    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. **Until step 5 tunes it on a device the
-    backstop only reports** (in a VM, a fork's autoplaying trailers decoded in software, and Steam's own hitches as game
-    pages open, were taken for the plugin's): it tries nothing and hides nothing; when frames get slow while a plugin's
+    restarts, logs it in the plugin's log and names it in `health.l3.lookOff`. **Until it is tuned on a device the
+    backstop only reports** (with video decoded in software, a fork's autoplaying trailers, and Steam's own hitches as
+    game pages open, were taken for the plugin's): it tries nothing and hides nothing; when frames get slow while a plugin's
     mount shows, shim-l3 sends their `slowMs` once a plugin and window and samples that plugin there no more, hostd logs
-    it, and every mount draws on (`lookOff` stays empty). Step 5 and the tests turn the trials on with
+    it, and every mount draws on (`lookOff` stays empty). Device tuning and the tests turn the trials on with
     `globalThis.__bsBackstop` in Steam's page.
     So a cost that starts late (an
     animation's delay), one that comes back between trials (a stall every few seconds) and spaced spikes are caught,
-    while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in a VM's Big Picture scrolling a
+    while a steady cost under 60 ms a frame is allowed. Steam itself holds up frames (in Big Picture drawn in software, scrolling a
     game page, 6 of 120 frames over 100 ms whether EnhancedGV's section was drawn or hidden), and a one-off cost, such
     as images decoded on a first draw or a stall of Steam's as a game starts, is tried and is nothing; three stalls of
     Steam's within 30 s while a plugin's mount shows count against that plugin. SVG filter primitives
     (`feTurbulence` and the rest) and
     `filter: url(#id)` are not admitted (rules 3 and 5), and markers are dropped. The numbers are software-raster
-    measurements of the fifth and sixth adversarial passes (a thousand mount-sized `backdrop-filter`s took 125 s,
+    measurements (a thousand mount-sized `backdrop-filter`s took 125 s,
     `blur(20px)` on 2,000 elements 18 s, fifty strokes of a million dashes 33 s, a blurred group used 2,000 times
     31.7 s, 10,000 stacked mount-sized radial gradients 51 s, 20 gradient layers on each of 2,000 elements 97 s, eight
     64px text shadows on 2,000 elements 9.9 s, 300 elements animating to `backdrop-filter: blur(20px)` 48.5 s;
-    `box-shadow` measured cheap), so step 5 measures them again on the device.
+    `box-shadow` measured cheap), so they are measured again on a device.
 
 ### 6.9 Plugin CSS (Phase D)
 
@@ -2976,7 +2976,7 @@ decided separately (§7.2).
   inst?, view, boxes, layer}` (§6.8: forwarded to the plugin as `layout`, §5.2) and `ui.paint {plugin, surface, id,
   inst?, drops: [{kind, n}], slowMs?} -> {}` (§6.8 rule 15: hostd logs the first drop of each kind per sandbox run, and
   `slowMs` turns the plugin's element look off until hostd restarts, naming it in `health.l3.lookOff`, once the
-  backstop enforces (until step 5 hostd only logs it); `kind` ∈
+  backstop enforces (until it is tuned on a device hostd only logs it); `kind` ∈
   `blend`, `blurFilter`, `layer3d`, `filter`, `blurRadius`, `shadows`, `dashesStroke`, `dashesMount`, `textShadow`,
   `area`, `reused`). `point` ∈ `resolver`, `gamePage`,
   `quickAccessTab`, `contextMenu`, `media`, (Phase D) `route`, `elements`.
@@ -3289,8 +3289,8 @@ decided separately (§7.2).
   shim-l3's instances, shim-l3 closes its element-tree instances and opens them again, and those plugins are drawn from
   §6 trees in Steam. Until the point reports ok in an injection it counts as paused; a pack without the point reports
   nothing, as nothing of the build pauses it; health names it `element look` once its self-test failed, and its pause
-  pauses no other point. The shipped packs hold the point since rule 15's paint budget exists (4b; its frame backstop
-  only reports until step 5), and a developer pack's counts as a shipped one's.
+  pauses no other point. The shipped packs hold the point since rule 15's paint budget exists (its frame backstop
+  only reports until it is tuned on a device), and a developer pack's counts as a shipped one's.
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -3715,13 +3715,13 @@ Goal 1 needs no catalog. Plugins install as developer-mode local packages: a tru
 ships as a GitHub pre-release with `bathysphere-<ver>-x86_64.tar.gz` (install.sh, uninstall.sh, Phase D's
 install-helper.sh and uninstall-helper.sh, bin/, share/ with the pinned Python and the Decky bridge (§5.5),
 LICENSES/), `bathysphere-<ver>-src.tar.gz` (the exact source, as GPL-2.0-or-later requires) and `SHA256SUMS`.
-Testers compare the checksum with a value sent over a separate channel. The owner makes the pre-release with the release
+Testers compare the checksum with a value sent over a separate channel. A maintainer makes the pre-release with the release
 workflow (`.github/workflows/release.yml`, started by hand with a version): CI builds and checks the release of the
 commit it runs on, packs with that commit's `bathys-plugin`, for a device-test pre-release only (the `test_plugin` input, on by default), the test plugin (hostd's end-to-end Decky fork,
 `crates/bathys-hostd/tests/fixtures/e2e/decky`, whose page, Steam event and write the device checklist tries), and
 makes a draft pre-release of that commit with both tarballs, for a device-test pre-release that test plugin, and a `SHA256SUMS` over them, once
 the build's `SHA256SUMS` matches the build job's output. Only the job that makes the draft can write, and nothing is
-tagged until the owner publishes it. Bathysphere releases bundle no plugins. The workflow reads no secret: a plugin's keys and tokens live with the plugin. The
+tagged until a maintainer publishes it. Bathysphere releases bundle no plugins. The workflow reads no secret: a plugin's keys and tokens live with the plugin. The
 EnhancedGV fork makes its own draft release, with its package and the package's SHA-256, packed by the `bathys-plugin`
 of the Bathysphere commit it pins (which should be the release's commit) and with EnhancedGV's Hasheous app key from
 the fork's own repository secret. Anyone with that package can read the key: a developer-mode package may carry one,
@@ -3925,12 +3925,12 @@ and its test fails when a value is over the limit. A Phase D device kit runs the
 | Idle memory | summed PSS of the plugin's processes (sandboxes, bwrap, interpreter), 3 s after its first tree with one surface open | ≤ 40 MiB |
 
 Panel open and cold start hold for every sample. In CI, panel open ends when hostd sends the first tree; on the
-device kit, when the renderer has drawn it. Budgets for `steam.call` and the L3 points are measured first, then set with the owner.
+device kit, when the renderer has drawn it. Budgets for `steam.call` and the L3 points are measured first, then set from those measurements.
 Panel open and re-render also hold for element trees (§6.8), on the same panels with `format: "elements"`. The
 device kit also measures, for element trees, the largest tree EnhancedGV's game-page section pushes (a game with a
 full gallery, news, reviews and patch notes) and the first tree of every panel above, shim-l3's time from a tree's
 arrival to its paint, and whether 4 trees/s to shim-l3 lags focus highlights a plugin keeps in React state; §6.8's
-tree limits and that budget are then set with the owner.
+tree limits and that budget are then set from those measurements.
 
 Compatibility: `tools/decky-compat` takes every plugin of Decky's plugin database at a pinned
 commit, makes a fork of it that adds only the generated manifest (§9.3), runs it in the sandbox and smoke-tests
@@ -4419,13 +4419,12 @@ path with each write's reviewed reason, which every consent renderer shows, refu
 counts `steamWrites` in `update.check` (§8.2) and in the catalog (§9.1), records the API of each consent
 (`consentedApi`, §2), runs writes after a press or from an open surface (§5.3), and serves registrations,
 `steam.callback` and `steam.unregister` through the shim (§7.1, §7.2); `init` gains `utcOffsets`, and the Decky
-stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6). Then, from the owner's answers to
-C3's calls: callbacks over the rate wait in order instead of being dropped, at most 32 per plugin in hostd and per
+stand-ins' `SteamClient` registrations and local `Date` follow them (§5.2, §5.6). Then: callbacks over the rate wait in order instead of being dropped, at most 32 per plugin in hostd and per
 registration in the shim, and go with their handle or run (§4, §7.2); hostd looks the device's time zone up every
 minute and sends a change to running runtimes as the `zone` line, which the stand-ins' `Date` follows (§5.2, §5.6);
 the three `User.*` power registrations need `system.info`, whose FAQ text names sleep, wake and shutdown (§4.1,
 §7.2); and the stand-ins answer Steam's older `System.RegisterForOnSuspendRequest` and
-`System.RegisterForOnResumeFromSuspend` through them (§5.6). Also from those answers: `ui.navigate` gains `back`
+`System.RegisterForOnResumeFromSuspend` through them (§5.6). Also: `ui.navigate` gains `back`
 and `closeSideMenus`, part of host API 1.2.0 (§5.3), for the stand-ins' `Navigation.NavigateBack`, which closes the
 plugin's open route page in Steam, Home or the overlay (`route.close`, §7.1, §8.2, §8.3), and
 `Navigation.CloseSideMenus` (`sideMenus.close`, §5.6); Steam's side menus close when a route page opens in Steam,
@@ -4433,95 +4432,94 @@ through `SteamUIStore.CloseSideMenus` and the `route.sideMenus` lookup, and shim
 Access tab that lists the plugins' panels in place of a tab per contribution (§7.3); both anchor packs are now
 version 4, and the Vite pack is verified on the public beta of 2026-12-03 (CLSTAMP 11299077) as well (SteamTracking
 holds no webpack build newer than the webpack pack's verified one).
-From step D1, measured on EnhancedGV's fork under hostd with the real network: a fork's game-page content is a
+For the first downloadable version, measured on EnhancedGV's fork under hostd with the real network: a fork's game-page content is a
 component of `definePlugin`'s `gamePageSections`, drawn in its section with the section's ctx (§5.6, §7.3); a game
 never installed on the device has an app ctx without a name (§5.2, §8.2); the stand-ins' globals gain `navigator`'s
 languages and `requestAnimationFrame`, a ref's element reads as shown, empty and, as a video, playing, HTML set with
 `dangerouslySetInnerHTML` is `richText`, and an enabled button around an image is a `card` (§5.6); and `build`
 copies a backend's `package.json` (§5.6).
-Specified from the first device test, where the owner chose that Decky forks look as they do on Decky (identical,
-with CSS) and that new plugins may choose that look too: manifest `look` (§3.2), element trees
+Decky forks look as they do on Decky (identical, with CSS), and new plugins may choose that look too: manifest `look` (§3.2), element trees
 and plugin CSS in Steam (§6.8, §6.9), `render`'s `format` and the `layout` invoke (§5.2), `ui.styles` and `ui.ref`
 (§5.3), the shim's `ui.layout`, `styles` and `ref` and the `elements` point (§7.1, §7.3), and the stand-ins' class
 tokens, `document`, `showContextMenu` and imported CSS, which the SDK will share (§5.6), all part of host API 1.2.0.
-Then, from their code's first step (2a): bathys-proto checks element trees and plugin CSS
+Then bathys-proto checks element trees and plugin CSS
 (`ui::elements`, `ui::css`) with `element-components.json`, and §6.8 and §6.9 name the readings it took and its
-reviews' fixes (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
+guards (no `marker`, global names dropped, ids without `%`, spaces or controls, every reference counted by the
 elements that paint with it, against the largest element with its id and across a plugin's trees, text counted by its
 length, references in cycles dropped, nothing that clips or masks in clip, mask and pattern contents, no reference in
 stylesheets or custom properties, no function in `cursor`, drop reports escaped, no `pathLength`, a plugin's trees in one
 document counted as one, at most 8 of them, against their own counts and 10,000 more, a cycle through them refused, text counted by length
 only where it is drawn again, and the written stylesheet read back and refused unless all but its keyframes are in
-`@scope`), and rule 15's paint budget, which shim-l3 applies at draw time
-from step 4. Then (2b) hostd serves them: manifest `look`, `format: "elements"` for shim-l3's instances while the
+`@scope`), and rule 15's paint budget, which shim-l3 applies at draw time.
+Then hostd serves them: manifest `look`, `format: "elements"` for shim-l3's instances while the
 `elements` point is healthy, each tree checked off its async runtime within a per-plugin budget and counted with the
 plugin's trees in its document and its CSS, host media and rich text for the checks, videos muted until a press, drops
 logged, `ui.styles`, `ui.ref` and `layout`, and the `styles` and `ref` pushes (§5.2, §5.3, §6.8, §6.9, §7.1, §7.3);
-the stand-ins and shim-l3 do not use them yet. Its reviews' fixes: only trees delivered together are counted together,
+the stand-ins and shim-l3 do not use them yet. Also: only trees delivered together are counted together,
 and what may move to Steam's main window is counted there too; a press is an activation only when every tree holding
 its handler holds a press, with a press's `type`; `surface.open` answers up to 4 MiB, and an instance whose answer
 cannot be sent closes; `ui.styles` is for the element look and ends with its run, and its push waits for a healthy
 `elements` point, whose loss closes the element-tree instances; a video's sound is decided when its tree comes, by key
 and source; a failed check draws the error card; `layout` boxes only of the tree's nodes, keys of at most 64 bytes;
-`ui.ref` only on a node with `ref: true`. Then (round 2): a press is looked up in the very tree shim-l3 drew it from
+`ui.ref` only on a node with `ref: true`. Then: a press is looked up in the very tree shim-l3 drew it from
 (`rev`, §8.2); a plugin's pushes take a bounded share of shim-l3's queue, its trees and stylesheets coalesced, so it
 can neither end nor fill the connection; an instance still opening when the `elements` point fails is closed once
 open, and the point's recovery pushes every set, empty ones too; `layout` keys checked against each tree's key set.
-Then (round 3): a handler id is a press only when every prop of the tree that uses it is one; only the pushes a plugin
+Then: a handler id is a press only when every prop of the tree that uses it is one; only the pushes a plugin
 starts take its share, closes and the host's sheets being hostd's own; what is queued for a closed target is dropped;
-a tree that replaced a queued one leaves the tree shim-l3 drew its place. Then (round 4): closes are one per target
+a tree that replaced a queued one leaves the tree shim-l3 drew its place. Then: closes are one per target
 shim-l3 has (a close whose open is still queued cancels both), take no place in the queue, a refused `ui.modal.open`
 opens no modal (`EBUSY`), and a host message about a plugin that would not fit is dropped rather than end the
-connection. Then (round 5): a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
-leaves nothing behind. Then (round 6): shim-l3 answers a dialog it has nowhere to draw as its Cancel (§7.3).
-Then (3) the stand-ins send them (§5.6, §6.8, §6.9): element-tree nodes keyed by host instance ids, attributes as HTML
+connection. Then: a refused `ui.confirm`, `ui.details` or page `ui.navigate` also fails with `EBUSY` and
+leaves nothing behind. Then: shim-l3 answers a dialog it has nowhere to draw as its Cancel (§7.3).
+Then the stand-ins send them (§5.6, §6.8, §6.9): element-tree nodes keyed by host instance ids, attributes as HTML
 and SVG name them, inline styles as CSS, Decky's components by name with their React content in slots, a handler id per
 function prop, a `Dropdown`'s options by position, refs as records whose host methods go through `ui.ref` once
 `layout` reported their box, the renderer's `document`, `window`'s size from `layout`, imported CSS files and
 `document` stylesheets through `ui.styles`, the class maps' tokens and `GamepadButton`; a component handler's `value`
 is its first argument; a `Focusable`'s `onFocus` and `onBlur` join `element-components.json` (EnhancedGV's focus
-highlights). Its reviews' fixes: an element-tree modal always closes on B or a tap outside, through hostd, and every
+highlights). Also: an element-tree modal always closes on B or a tap outside, through hostd, and every
 button a `ConfirmModal` shows closes it; React's commit of a prop wins only over what a record set of it; offsets count
 from the parent's content; `scrollLeft` and `scrollTop` can be set; a `ui.ref` call fails when its node leaves or after
 5 s without a box, a search's mark goes once answered, and boxes are the tree's; a handler's `value` is nothing else
 than rule 6 lists; slots come after a component's children; a long string prop goes in a slot and a long attribute is
 cut; attribute values as React DOM writes them; `:not()`; `document.fullscreenElement`; a default CSS import gets its
-text only. Then (round 2): a long string in a component prop of another kind than `node` is cut, each cut logged once;
+text only. Then: a long string in a component prop of another kind than `node` is cut, each cut logged once;
 the importer's parse tells a CSS import's use, a re-export being one for its text; a search's marks keep a tree within
 100 nodes with `ref`; a focus move the user made is a gamepad or keyboard one; and in hostd (§5.3) a plugin's modal the
-user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. Then (round 3): the
+user closed opens again only after a user activation, and `ui.modal.open` takes 2 calls a second. Then: the
 dismissal covers host dialogs (a confirm's Cancel or B, a closed details sheet), the close of a modal's parent and an
 already closed modal's id, and `ui.confirm` and `ui.details` take 2 calls a second each; a search's call fails with
 `EBUSY` when refs alone hold 100 nodes and with `EINVAL` when its tree unmounts while it waits; a long string in a list
-field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. Then (round 4): a crash
-or stop with a dialog open dismisses nothing, and a press counts from when hostd takes it. Then (4a) shim-l3 draws
+field of another kind than `node` is cut; decorators no longer stop the CSS import's parse. Then: a crash
+or stop with a dialog open dismisses nothing, and a press counts from when hostd takes it. Then shim-l3 draws
 them (§6.8, §6.9, §7.3): the `elements` point's lookups (`component.<name>`, `classes.<map>` with `key` optional on
 class maps), its self-test and health; mounts; elements, attributes and inline styles through React, with no HTML or
 script sink; Steam's components and the host-written ones; slots in mounts of their own, a main-window tree's only in
 that window; rich text from a `doc`; plugin CSS with class tokens and host media; events with their tree's `rev`, the
 innermost element only, moves coalesced; typed text kept while focused; `ui.layout` and the `ref` push; modals through
 Steam's modal manager under a host bar, B, a tap outside and Cancel closing them at once; a host dialog over an
-element tree. The point is in the test packs only until step 4b's paint budget and frame backstop. Then (4a, review
-round 1): hostd drops a void element's children and a `textarea`'s but its first text, refuses `data-bathysphere-*`,
+element tree. The point is in the test packs only until rule 15's paint budget and frame backstop. Then:
+hostd drops a void element's children and a `textarea`'s but its first text, refuses `data-bathysphere-*`,
 takes `on…ActionDescription` as strings and keeps the point paused with a developer pack; the stand-ins bubble a
 component's DOM event as an element's; shim-l3 sends one `ui.event` per DOM event and stops none, cuts a `value` in
 UTF-8, closes a modal on an error in it and gives a slot a boundary, puts the modal bar first, skips mounts in its scans
 of Steam's page, reports a component's box (its first host node) and boxes at most 10 times a second, holds focus and
 scrolls while a host dialog is open, counts a user move only within a second of a key, and draws a plugin again on
-media at most once a frame. Then (round 2): hostd refuses `ui.modal.open` while a host dialog of the plugin is open,
+media at most once a frame. Then: hostd refuses `ui.modal.open` while a host dialog of the plugin is open,
 keeps `html` to elements that hold flow content and a `textarea`'s texts (shim-l3 joins them), takes a `ConfirmModal`'s
 button texts as strings and bounds the slider's and indent numbers; shim-l3 draws a host dialog over an element-tree
 modal in it, on top, with the D-pad kept in it and the plugin's events held, caps the modal's parts so its bar stays in
 view, keeps a `ModalRoot`'s props but no class names on Steam's containers, keeps a component's node as its `ref` mark
 changes, sends every element's enter and leave, makes a disabled `Button` inert, counts no move after a focus it made or
 a plugin's commit, writes a plugin's styles at most once every 100 ms, and cuts a `value` as hostd counts escapes.
-Then (round 3): hostd bounds a slider's range as Steam reads it, its values and notch labels and a marquee's numbers,
+Then: hostd bounds a slider's range as Steam reads it, its values and notch labels and a marquee's numbers,
 and keeps a continuous `step` of 0; shim-l3 reports a component's box again once its `ref` mark comes back, gives a
 Quick Access dialog drawn in a main-window modal the renderer's styles there, draws a `doc` only where hostd keeps one,
 gives a `ModalRoot`'s content 64% of the window, ends a user move only on its own tree's commit, and forgets a
 plugin's last style write with its last element (the user's lone surrogates already went as U+FFFD: the L2 shim's
 wire writes every message well-formed).
-Then (round 4): hostd keeps a slider's range and step as given (Steam walks no steps) and takes only Steam's three
+Then: hostd keeps a slider's range and step as given (Steam walks no steps) and takes only Steam's three
 `validValues` words; a commit of any of a plugin's trees in a document ends a user move there for all of them; a
 renderer's stylesheet goes into a document once, however it got there.
 For fork developers (§5.6): `docs/porting-decky.md` and `bathys-port-check`, the porting report, which runs hostd's

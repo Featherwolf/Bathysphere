@@ -42,7 +42,7 @@ use crate::types::{rpc_err, ConnId, ErrorCode, PluginCtx, PluginId, RpcResult, R
 
 /// A user activation counts for video sound and `ui.ref` this long (§6.8 rules 4 and 10, §5.3).
 pub const ACTIVATION_MS: u64 = 2000;
-/// Does the frame backstop turn a plugin's element look off (§6.8 rule 15)? Not until step 5 tunes it on a
+/// Does the frame backstop turn a plugin's element look off (§6.8 rule 15)? Not until it is tuned on a
 /// device: until then a slow frame is only logged.
 pub const BACKSTOP_TURNS_OFF: bool = false;
 /// A plugin's checks may use one core over this many times the time that passes, on average.

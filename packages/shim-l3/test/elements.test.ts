@@ -31,7 +31,7 @@ test("checked CSS: class selectors' tokens mapped, never inside strings; host me
   );
   // a string that only looks like a reference stays; an escaped quote does not end a string
   assert.equal(E.css(`a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`, media), `a { content: "x\\" .bs-gamepadDialogClasses-Field"; }`);
-  // an escaped quote outside a string (an ident's) starts none: the adversarial review's `@scope` breakout
+  // an escaped quote outside a string (an ident's) starts none: a `@scope` breakout
   const breakout = `@scope ([data-bs-plugin="p"]) { :scope .a\\"asset:hover { color: red } :scope .b::before { content: "x" } :scope .bs-gamepadDialogClasses-Field { color: lime } }`;
   assert.equal(E.css(breakout, media), breakout.replace(".bs-gamepadDialogClasses-Field", ".c2"));
 });

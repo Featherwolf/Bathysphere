@@ -226,7 +226,7 @@ mod tests {
     }
 
     /// A safe-mode restart in place under the `Type=notify` unit (§2): no `STOPPING=1`, which would have systemd kill
-    /// the restarted hostd once `TimeoutStopSec` ran out (the bug-fix review), and the socket handed on.
+    /// the restarted hostd once `TimeoutStopSec` ran out, and the socket handed on.
     #[test]
     fn a_restart_in_place_is_no_stop_to_systemd() {
         assert_eq!(stopping(&ShutdownReason::Restart), None);
