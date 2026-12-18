@@ -59,6 +59,12 @@ export class SteamReact {
     return out;
   }
 
+  /** `child` drawn into `container` from where it is in the tree (react-dom `createPortal`), or null. */
+  portal(child: El, container: Element): El | null {
+    const cp = get(this.reactDom, "createPortal");
+    return typeof cp === "function" ? Reflect.apply(cp, this.reactDom, [child, container]) : null;
+  }
+
   /** A React root on a host-owned container (react-dom/client `createRoot`), or null. */
   createRoot(container: Element): Root | null {
     const cr = get(this.reactDomClient, "createRoot");
