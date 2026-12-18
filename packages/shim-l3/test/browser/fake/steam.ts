@@ -140,6 +140,8 @@ const modules: Record<string, Factory> = {
         layer.remove();
       };
       root.render(R.cloneElement(el, { closeModal: close } as Record<string, unknown>));
+      // Steam hides Quick Access when a modal or a menu opens
+      if (state.qamVisible) fake.qam(false);
       return { Close: close };
     }
     d(exports, { Sr: () => showModal });
@@ -594,6 +596,7 @@ const modules: Record<string, Factory> = {
       const inst = manager.GetContextMenuManagerFromWindow(owner).CreateContextMenuInstance(el, target, undefined, undefined, opts);
       inst.Show();
       if (opts?.bCreateHidden && !opts?.bRootContextMenu) inst.Hide();
+      if (state.qamVisible) fake.qam(false);
       return inst;
     }
     d(exports, { n: () => showContextMenu });
