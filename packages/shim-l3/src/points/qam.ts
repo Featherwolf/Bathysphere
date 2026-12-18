@@ -379,8 +379,10 @@ export class QamPoint {
     this.focusPanel = key !== null;
     this.chosen = key;
     this.notify();
-    if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
+    this.later();
   }
+
+  private readonly later = (): void => void (this.flushTimer ??= this.d.clock.setTimeout(() => this.flush(), 0));
 
   /** The tab's panel element (one per menu render; a Steam component that reads this point). */
   private readonly panel = (): El => this.d.R.h(this.panelComponent, { key: TAB_KEY });
@@ -562,7 +564,7 @@ export class QamPoint {
     this.stats.decorated++;
     const visible = get(props, "visible");
     this.pending = { visible: visible === undefined ? true : visible === true, active: p["activeTab"] };
-    if (this.flushTimer === null) this.flushTimer = this.d.clock.setTimeout(() => this.flush(), 0);
+    this.later();
     return !mine;
   }
 
@@ -610,11 +612,15 @@ export class QamPoint {
           s?.close();
           const fresh = this.d.surfaces.create(t.mount, "quickAccessTab", {}, doc, (why) => this.d.log.add(`tab ${t.key} paused: ${why}`));
           t.surface = fresh;
+          fresh.onModalsClosed = this.later;
           this.stats.opens++;
           void fresh.start();
           this.notify();
         }
-        t.surface?.bridge.setVisible(true);
+        t.surface?.setAway(false);
+      } else if (s && !st.visible && s.elementModals.size) {
+        // Steam hides Quick Access for a modal or menu of the panel (drawn in its main window): the instance stays for it
+        s.setAway(true);
       } else if (s) {
         if (s.open) this.stats.closes++;
         s.close();

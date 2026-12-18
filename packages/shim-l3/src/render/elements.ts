@@ -376,7 +376,7 @@ export class Target {
     readonly send: Send,
     /** A host dialog of the instance is open (its focus and scrolls are the host's; the plugin's events wait). */
     readonly layered: () => boolean = () => false,
-    /** A host dialog is drawn in this modal: its mounts are hidden. */
+    /** Its mounts are hidden: a host dialog is drawn in this modal, or Quick Access is hidden for the instance's modals. */
     readonly hidden: () => boolean = () => false,
   ) {
     moveTracker(doc);

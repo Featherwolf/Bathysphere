@@ -79,6 +79,10 @@ export class SurfaceInstance {
   readonly elementModals = new Map<string, { t: Target; close: (() => void) | null }>();
   /** The element-tree modal a host dialog of the instance is drawn in (on top, the modal's own parts hidden). */
   dialogIn: string | null = null;
+  /** Kept open, its view hidden, while Quick Access is hidden for its element-tree modals. */
+  away = false;
+  /** The last element-tree modal closed. */
+  onModalsClosed: (() => void) | null = null;
   private readonly subs = new Set<() => void>();
 
   constructor(
@@ -187,11 +191,19 @@ export class SurfaceInstance {
   }
 
   newTarget(doc: Document, mainOnly: boolean, send: Target["send"], modalId?: string): Target {
-    const hidden = (): boolean => modalId !== undefined && this.bridge.layered && this.dialogIn === modalId;
+    const hidden = (): boolean => (modalId === undefined ? this.away : this.bridge.layered && this.dialogIn === modalId);
     const t = new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered, hidden);
     const icon = this.mount.icon;
     t.bar = { name: this.mount.pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
     return t;
+  }
+
+  /** Hide the view (it takes no focus) or show it again. */
+  setAway(v: boolean): void {
+    if (this.away === v) return;
+    this.away = v;
+    this.bridge.setVisible(!v);
+    this.notify();
   }
 
   /** Is the host dialog drawn in an open element-tree modal (else over the instance's own view)? */
@@ -257,6 +269,7 @@ export class SurfaceInstance {
     m.close?.();
     // a host dialog drawn in it goes back over the instance
     if (this.dialogIn === modalId) this.notify();
+    if (!this.elementModals.size) this.onModalsClosed?.();
   }
 
   /** Media or instructions arrived: draw again. */

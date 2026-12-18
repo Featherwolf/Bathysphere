@@ -806,6 +806,66 @@ test("a Quick Access tab's host dialog drawn in a modal of the main window has t
   await ctx.close();
 });
 
+test("a Quick Access tab's modal and menu stay open when Steam hides Quick Access for them; the tab's instance closes with the last of them", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: tree(buttons("First")), rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  const q = { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 8 };
+  const tabCloses = (): number => h.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length;
+  const shown = (sel: string): Promise<boolean> => h.value<boolean>(`!!document.querySelector('${sel} ${SCOPE}')`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`), "the panel's element tree");
+  // a ConfirmModal: Steam hides Quick Access as it opens; the modal and the tab's instance stay
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await h.until(() => shown(".fake-modal-dialog"), "the modal");
+  assert.equal(await h.fake("qamShown()"), false);
+  await sleep(300);
+  assert.equal(await shown(".fake-modal-dialog"), true, "the modal stays");
+  assert.equal(tabCloses(), 0);
+  // the hidden panel takes no focus, and its OK reaches hostd
+  await h.push("ref", { ...q, key: "First", op: "focus" });
+  assert.equal(await h.value<boolean>(`(document.querySelector(".fake-modal-dialog [data-label^='primary:']").focus(), true)`), true);
+  await h.fake(`press("A")`);
+  assert.deepEqual(await h.until(() => h.ops("ui.event").find((m) => m.p["handler"] === "h:20")?.p, "onOK"), { plugin: PLUGIN, surface: "modal", id: "m:1", handler: "h:20", rev: 3 });
+  assert.equal(await h.value<boolean>(`!!${frame}.activeElement?.closest('${SCOPE}')`), false);
+  // B closes it: the last modal, so the tab's instance closes too
+  await h.fake(`press("B")`);
+  await h.until(() => tabCloses() === 1, "the tab's instance closed");
+  // a menu: the same; Quick Access shown with another tab closes the instance and the menu
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.ops("surface.open").length === 2, "the panel again");
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`), "its element tree");
+  const menu = { type: "elements", children: [{ key: "mn", tag: "Menu", props: { label: "Sort by" }, children: [{ key: "mi", tag: "MenuItem", props: { onSelected: "h:41" }, children: [{ key: "mit", text: "Name" }] }] }] };
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:2", tree: menu, rev: 4 });
+  await h.until(() => shown(".fake-context-menu-layer"), "the menu");
+  assert.equal(await h.fake("qamShown()"), false);
+  await sleep(300);
+  assert.equal(await shown(".fake-context-menu-layer"), true, "the menu stays");
+  assert.equal(await h.fake(`focusLabel("menu:Name")`), true);
+  await h.fake(`press("A")`);
+  assert.deepEqual(await h.until(() => h.ops("ui.event").find((m) => m.p["handler"] === "h:41")?.p, "onSelected"), { plugin: PLUGIN, surface: "modal", id: "m:2", handler: "h:41", rev: 4 });
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:3", tree: menu, rev: 5 });
+  await h.until(() => shown(".fake-context-menu-layer"), "the menu again");
+  assert.equal(tabCloses(), 1);
+  await h.fake(`qam(true, "notifications")`);
+  await h.until(() => tabCloses() === 2, "the tab's instance closed");
+  await h.until(async () => !(await shown(".fake-context-menu-layer")), "the menu closed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("a focus the host makes is no user move, nor one after the plugin's commit; style rewrites at most one per plugin every 100 ms", async () => {
   await start(() => tree(buttons("First", "Second", "Third")));
   await section();
