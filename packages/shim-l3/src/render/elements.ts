@@ -1083,6 +1083,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       }
       const own = HOST_WRITTEN[name];
       if (own) return own(props, children);
+      // Steam's MenuItem reads its menu's context, so outside Steam's context menu it is Steam's DialogButton
+      if (name === "MenuItem" && !t.menuSelected) return drawn(n, "DialogButton", { ...pick(props, "key", "disabled"), onClick: props["onSelected"] }, children);
       if (C && !MODALS.has(name)) return h(C, props, ...children);
       // not drawn by Steam here (a lookup that did not resolve, a modal component outside a modal, a menu): its children
       return h("div", pick(props, "key"), ...children);
@@ -1184,12 +1186,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         ...children,
       );
     },
-    // Steam exports no submenu item: a group is its label, as an item that does nothing, then its items
-    MenuGroup: ({ key, label }, children) => {
-      const Item = steam("MenuItem");
-      const head = typeof label === "string" && label && Item && typeof Item !== "string" ? h(Item, { key: "label", disabled: true }, label) : null;
-      return h(R.Fragment, { key }, head, ...children);
-    },
+    // Steam exports no submenu item: a group is its label, then its items
+    MenuGroup: ({ key, label }, children) => h(R.Fragment, { key }, menuLabel(label), ...children),
     PanelSectionRow: ({ key, className, style }, children) => h("div", { key, style, className: join(cls("quickAccessControlsClasses", "PanelSectionRow"), className) }, ...children),
     ButtonItem: (p, children) => {
       const { onClick, disabled, layout, childrenLayout, ...field } = p;
@@ -1313,6 +1311,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
    * their own; a ModalRoot's content, alone, takes what the three share.
    */
   const CAPS = { title: "8vh", description: "16vh", content: "40vh", root: "64vh" };
+  /** A plugin text kept to one line. */
+  const line = (x: unknown): El => (typeof x === "string" ? h("span", { style: { display: "inline-block", maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" } }, x) : undefined);
+  /** A menu's or menu group's label: host text on one line, never a Steam menu item. */
+  const menuLabel = (x: unknown): El => (typeof x === "string" && x ? h("div", { key: "label", className: "bathysphere-l3-menu-label", style: { padding: "4px 0", fontSize: "14px", opacity: 0.7 } }, line(x)) : null);
 
   /**
    * An element-tree modal (§6.8 rule 9): a ConfirmModal or ModalRoot first in its tree drawn by
@@ -1340,7 +1342,6 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     if (!C || typeof C === "string") return h(steam("ModalRoot"), { ...(root?.name === "ModalRoot" ? own : {}), onCancel: dismiss, closeModal: dismiss }, bar, layer, mount);
     const hide = t.hidden();
     const cap = (x: unknown, max: string): El => (x === undefined || x === null || hide ? undefined : h("div", { className: "bathysphere-l3-cap", style: { maxHeight: max, overflowY: "auto" } }, x as El));
-    const line = (x: unknown): El => (typeof x === "string" ? h("span", { style: { display: "inline-block", maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" } }, x) : undefined);
     const texts = Object.fromEntries(["strOKButtonText", "strCancelButtonText", "strMiddleButtonText"].filter((k) => own[k] !== undefined).map((k) => [k, line(own[k])]));
     return h(
       C,
@@ -1351,10 +1352,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
 
   /**
    * An element-tree modal whose tree is one `Menu` (§6.8 rule 9, §5.6 `showContextMenu`): drawn by Steam's context
-   * menu in `win`, its `label` and `cancelText` Steam's, the host bar first, then the plugin's items in a mount.
-   * Steam hides it when an item is chosen (the stand-ins then close the modal through hostd); hidden any other way
-   * (B, a tap outside, its cancel), it closes at once through hostd (`dismiss`), whose `surface.closed` runs the
-   * Menu's `onCancel`.
+   * menu in `win`: the host bar first, then the plugin's `label`, on one line, then its items in a capped mount, then
+   * its `cancelText`, on one line, drawn by Steam. Steam hides it when an item is chosen: the stand-ins then close the
+   * modal through hostd, and if it is still open a second later the host closes it. Hidden any other way (B, a tap
+   * outside, its cancel), it closes at once through hostd (`dismiss`), whose `surface.closed` runs the Menu's `onCancel`.
    */
   function openMenu(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null {
     const show = E.showContextMenu;
@@ -1368,8 +1369,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       useLayoutEffect(() => t.laid());
       const { els, root } = draw(t, true);
       const own = root?.props ?? {};
-      const texts = Object.fromEntries(["label", "cancelText"].filter((k) => own[k] !== undefined && own[k] !== null).map((k) => [k, own[k]]));
-      return h(M, { ...texts, onCancel: dismiss }, h(Bar, { key: "bar", ...bar }), h(Mount, { key: "mount", t }, ...els));
+      return h(M, { cancelText: line(own["cancelText"]), onCancel: dismiss }, h(Bar, { key: "bar", ...bar }), menuLabel(own["label"]), h(Mount, { key: "mount", t, cap: CAPS.root }, ...els));
     }
     const doc = win.document;
     const anchor = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : doc.body;
@@ -1380,7 +1380,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       return null;
     }
     const onHide = get(inst, "SetOnHideCallback");
-    if (typeof onHide === "function") Reflect.apply(onHide, inst, [() => void (chosen || dismiss())]);
+    if (typeof onHide === "function") Reflect.apply(onHide, inst, [() => void (chosen ? win.setTimeout(dismiss, 1000) : dismiss())]);
     return () => {
       const hide = get(inst, "Hide");
       if (typeof hide === "function") Reflect.apply(hide, inst, []);
@@ -1389,7 +1389,8 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
 
   function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer: () => unknown = () => null): (() => void) | null {
     const top = t.tree.find((n) => n.text === undefined && MODALS.has(n.tag ?? ""));
-    if (top?.tag === "Menu") return openMenu(win, t, bar, dismiss);
+    // a host dialog of the instance open: Steam's modal, which draws it (`layer`), not its context menu
+    if (top?.tag === "Menu" && !t.layered()) return openMenu(win, t, bar, dismiss);
     const show = E.showModal;
     if (typeof show !== "function" || !steam("ModalRoot")) return null;
     let close: unknown = null;

@@ -317,6 +317,6 @@ export function showModal(element: unknown) {
  */
 export function showContextMenu(menu: unknown, _parent?: unknown) {
   const shown = showModal(menu);
-  if (state.modal?.root) state.modal.root.menu = shown.Close;
+  state.modal!.root!.menu = shown.Close;
   return shown;
 }

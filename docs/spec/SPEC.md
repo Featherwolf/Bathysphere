@@ -1901,7 +1901,8 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     closes the first; when the host closes it (B, or its surface closing), its first `ModalRoot`'s or
     `ConfirmModal`'s `onEscKeypress`, else `onCancel`, runs before it unmounts; `showContextMenu(menu)` opens its
     `Menu` the same way, as the plugin's one modal, which shim-l3 shows through Steam's context menu (§6.8) and
-    other renderers as a modal, and a `MenuItem` → `button` whose press runs `onSelected` and closes it;
+    other renderers as a modal, and a `MenuItem` → `button` whose press runs `onSelected` and closes it, even when
+    it has none or it throws;
   - `ConfirmModal` → a `section` titled `strTitle` with `strDescription`, its children and OK and Cancel buttons
     (`strOKButtonText`, `strCancelButtonText`; no Cancel with `bAlertDialog`, OK `danger` with
     `bDestructiveWarning`, disabled by `bOKDisabled` and `bCancelDisabled`) that run `onOK` or `onCancel`, then
@@ -2565,10 +2566,13 @@ they leave out.
    `DropdownItem`, `TextField`, `Spinner`, `SteamSpinner`, `ProgressBar`, `ProgressBarWithInfo`, `ProgressBarItem`,
    `Marquee`, `Tabs`, `SidebarNavigation`, `ScrollPanelGroup`, `DialogBody`, `DialogBodyText`, `DialogHeader`,
    `DialogSubHeader`, `DialogFooter`, `DialogControlsSection` and `DialogControlsSectionHeader`; `Menu`, `MenuGroup`
-   and `MenuItem` through Steam's context menu (a modal whose tree is one `Menu`, §5.6: Steam draws its label and
-   cancel text, the host bar comes first and the items in a mount; an item Steam hides the menu for is the stand-ins'
-   to close, and Steam hiding it any other way, B or a tap outside, closes it at once through hostd; Steam exports no
-   submenu item, so a group is its label, as an item that does nothing, then its items); `ModalRoot` and
+   and `MenuItem` through Steam's context menu (a modal whose tree is one `Menu`, §5.6, while no host dialog of the
+   instance is open, else through Steam's modal manager: the host bar first, then the menu's label on one line, the
+   items in a capped mount and Steam's cancel item with the cancel text on one line; an item Steam hides the menu for
+   is the stand-ins' to close, and the host closes it if it is still open a second later; Steam hiding it any other
+   way, B or a tap outside, closes it at once through hostd; elsewhere a menu item is Steam's dialog button, as
+   Steam's item needs its menu; Steam exports no submenu item, so a group is its label, as text, then its items);
+   `ModalRoot` and
    `ConfirmModal` through Steam's own modal manager (a `ModalPosition` in a `ModalRoot`). Each is found by a lookup of the pack's
    `elements` point (§7.3): the component itself, or, for the dialog parts Steam makes with a factory that leaves no
    marker in their code (`DialogBody`, `DialogBodyText`, `DialogFooter`, `DialogSubHeader`, `DialogControlsSection`,

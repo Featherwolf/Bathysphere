@@ -299,10 +299,7 @@ function convert(i: Inst): Item[] {
     }
     case "MenuItem":
       // a button whose press runs onSelected and closes the context menu (§5.6)
-      return [{ type: "button", label: hostText(i).trim().slice(0, 200) || "Item", ...opt("disabled", !!p.disabled), onClick: h(i, "onSelected", () => {
-        p.onSelected?.(ev("click"));
-        i.root.menu?.();
-      }) }];
+      return [{ type: "button", label: hostText(i).trim().slice(0, 200) || "Item", ...opt("disabled", !!p.disabled), onClick: h(i, "onSelected", run(i, "onSelected", p.onSelected ?? noop, [])) }];
     case "ConfirmModal": {
       const button = (slot: string, label: string, run: (() => unknown) | undefined, more: object) => ({
         type: "button",
@@ -430,10 +427,12 @@ function attributes(i: Inst): Props {
 const run = (i: Inst, k: string, f: (v: unknown) => unknown, options: unknown[]) => (v: any) => {
   if (options.length && k === "onChange") return options[v?.data] && f(options[v.data]);
   if (typeof v?.type === "string" && EVENTS.includes(k.slice(2))) return dispatch(i, k, v);
-  const r = f(v === undefined || typeof v === "object" ? { ...v, preventDefault() {}, stopPropagation() {} } : v);
-  if (i.type === "ConfirmModal" && /^on(OK|Cancel|MiddleButton)$/.test(k)) (i.props.closeModal ?? i.root.close)();
-  if (i.type === "MenuItem" && k === "onSelected") i.root.menu?.();
-  return r;
+  try {
+    return f(v === undefined || typeof v === "object" ? { ...v, preventDefault() {}, stopPropagation() {} } : v);
+  } finally {
+    if (i.type === "ConfirmModal" && /^on(OK|Cancel|MiddleButton)$/.test(k)) (i.props.closeModal ?? i.root.close)();
+    if (i.type === "MenuItem" && k === "onSelected") i.root.menu?.();
+  }
 };
 
 /** A component's props (rule 9): its own as JSON, a handler id for each function, a Dropdown's options by position (§5.6). */
@@ -441,6 +440,7 @@ function component(i: Inst): Props {
   let p = i.props;
   const options: unknown[] = [];
   // Every button a ConfirmModal shows closes it through hostd, as its §6 drawing does.
+  if (i.type === "MenuItem") p = { ...p, onSelected: p.onSelected ?? noop };
   if (i.type === "ConfirmModal") p = { ...p, onOK: p.onOK ?? noop, onCancel: p.onCancel ?? noop, ...(p.strMiddleButtonText && { onMiddleButton: p.onMiddleButton ?? noop }) };
   if (/^Dropdown/.test(i.type)) {
     const at = (os: any): any => (Array.isArray(os) ? os.map((o) => (o?.options ? { ...o, options: at(o.options) } : { ...o, data: options.push(o) - 1 })) : os);

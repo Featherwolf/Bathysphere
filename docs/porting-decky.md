@@ -100,7 +100,7 @@ rest) give Steam's class names in Steam.
 - `titleView` and a JSX `title` aren't drawn; the tab shows your plugin's name. A toast's icon is dropped.
 - `showContextMenu` opens your `Menu` in Steam's context menu, under a bar with your plugin's name. Choosing a
   `MenuItem` runs its `onSelected` and closes the menu; B runs the `Menu`'s `onCancel`. Steam has no submenu
-  Bathysphere can use, so a `MenuGroup` shows its label as an item that does nothing, with its items after it.
+  Bathysphere can use, so in Steam a `MenuGroup` shows its label as text, with its items after it. A `MenuItem` outside a `Menu` is a button in Steam: Steam's own needs a menu around it.
 - Not available yet; each throws `ENOTSUP`: `findModule*`, `findInReactTree`, `afterPatch` and the other patch
   helpers, `createPortal`, `openFilePicker`, `getFocusNavController`, `addGlobalComponent`,
   `executeInTab`, `injectCssIntoTab`, `Intl`, `Audio`, `XMLHttpRequest`, `getComputedStyle`, a ref's `click()`,
