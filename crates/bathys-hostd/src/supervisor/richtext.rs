@@ -1189,7 +1189,7 @@ mod tests {
             (&json!("img"), &json!(1), &json!("center"))
         );
         assert_eq!(s.doc["blocks"][1]["sources"][0]["url"], "https://shared.akamai.steamstatic.com/a.webm");
-        // the heading's clip is centred as the heading is (Decky's look, the VM device test); the paragraph's is not
+        // the heading's clip is centred as the heading is (Decky's look); the paragraph's is not
         assert_eq!((&s.doc["blocks"][1]["align"], s.doc["blocks"][3].get("align")), (&json!("center"), None));
         bathys_proto::ui::richtext::validate_doc(&s.doc).expect("a doc the check accepts");
         // a video from a host the plugin may not show splits nothing
@@ -1199,7 +1199,7 @@ mod tests {
 
     #[test]
     fn at_most_ten_clips_and_fifty_images_are_kept() {
-        // one more of each made a doc the check refuses (review round 5): the plugin's tree drew the error card
+        // one more of each would make a doc the check refuses, and the plugin's tree would draw the error card
         let clips = (0..12).map(|i| {
             format!(r#"<h2><span><video src="https://video.akamai.steamstatic.com/{i}.webm"></video></span></h2>"#)
         });

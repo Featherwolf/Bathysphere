@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Regression tests for problems found by adversarial review of the pipeline: ways to reach the
+// Regression tests for attacks on the pipeline: ways to reach the
 // bridge that were not recognised, code wrongly treated as dead, taint lost through classes,
 // globals and storage (or smeared by shared helpers), clock gates written as arithmetic, false
 // positives on the real SDK, tar/gzip constructs that different readers extract differently,

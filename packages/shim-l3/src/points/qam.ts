@@ -318,7 +318,7 @@ export class QamPoint {
    * on what our newest wrapper wraps or on an older one of ours, to our newest wrapper. A menu body
    * still drawn through an earlier injection's stand-in gets ours (with the same hooks first): Steam
    * draws the body again when the menu opens without drawing the renderer, so that stand-in, its
-   * injection stopped, would keep our tab out (the VM device test, after hostd restarted).
+   * injection stopped, would keep our tab out (as after hostd restarts).
    */
   private refreshLiveFibers(): void {
     const doc = mainDocument(this.d.root);

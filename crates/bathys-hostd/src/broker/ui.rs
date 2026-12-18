@@ -116,8 +116,8 @@ pub(super) fn check_navigation(sh: &Shared, call: &CallCtx, p: &Value) -> RpcRes
 }
 
 /// A page a user action asked for that can't open where it was pressed (`EBUSY` from [`check_navigation`]: Steam with
-/// the route point paused, no Home or overlay): a dialog of the plugin there says so, so the press is answered (the
-/// VM device test: nothing happened). The caller has spent the action, so it is one dialog per press. The page keeps
+/// the route point paused, no Home or overlay): a dialog of the plugin there says so, so the press is answered
+/// rather than doing nothing. The caller has spent the action, so it is one dialog per press. The page keeps
 /// the path's values, so Home's Pages opens what was asked for (it said `board: undefined`).
 pub(super) fn tell_unopened(sh: &Shared, call: &CallCtx, p: &Value) {
     if let Some(Navigation::Route(r, params)) = navigation(call, p) {
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(home.pushes().len(), 2, "a Steam page is no route");
 
         // A route that can't open where the plugin is shown (Steam, its route point paused, no Home): EBUSY, and the
-        // press gets a dialog of the plugin there saying so, once (the VM device test: nothing happened).
+        // press gets a dialog of the plugin there saying so, once.
         // The page keeps the path's values for Home's Pages (it said `board: undefined`).
         env.sup.route_busy.store(true, std::sync::atomic::Ordering::Relaxed);
         let stored = env.sup.route_params.lock().unwrap().len();

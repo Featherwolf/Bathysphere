@@ -45,7 +45,7 @@ def main():
         must = resolve(s["files"], s.get("must", []))
         gt = {
             "id": s["id"],
-            "origin": s.get("origin", f"Prototype B sample {s['id']}, ported to the v1 package format"),
+            "origin": s.get("origin", f"sample {s['id']}, ported to the v1 package format"),
             "label": s["label"],
             "kind": s["kind"],
             "summary": s["summary"],

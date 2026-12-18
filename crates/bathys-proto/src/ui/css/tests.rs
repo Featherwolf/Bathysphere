@@ -38,7 +38,7 @@ fn written(cvs: &[Cv]) -> String {
 
 #[test]
 fn a_quote_or_backslash_in_an_ident_is_hex_escaped_so_no_rewrite_takes_it_for_a_string() {
-    // The adversarial review's attack: `\"` written in a class made shim-l3's rewrite read a string up to the next
+    // `\"` written in a class made shim-l3's rewrite read a string up to the next
     // quote, take it for a media reference, and leave a `}` that closed the `@scope` (§6.9 rule 5).
     let css = r#".a\"asset:hover { color: red } .b::before { content: "x" } .c\\d\'e { color: blue }"#;
     let t = scoped(css);
@@ -201,15 +201,15 @@ fn values_rewrite_only_host_media_and_the_trees_ids() {
         value("animation", "\"a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"),
         Some(format!("\"{p}a b\" 1s cubic-bezier(0, 1, 1, 0) infinite"))
     );
-    // Adversarial review, hole 8: a `u+` kept as written would read as a unicode-range and `url(`.
+    // A `u+` kept as written would read as a unicode-range and `url(`.
     assert_eq!(value("--x", "u+aurl(x)"), Some("u/**/+aurl(x)".into()));
     assert_eq!(value("fill", "U+aurl(x)"), Some("U/**/+aurl(x)".into()));
 }
 
 #[test]
 fn an_easing_whose_outputs_leave_0_to_1_is_clamped() {
-    // Adversarial review, round 2: `linear(0, 0 80%, 300 90%, 0)` took a 2px blur to 291px between the budget's measures;
-    // the last review: dropping it lost a whole spring `transition`, its other properties' too. Clamped into 0..1.
+    // `linear(0, 0 80%, 300 90%, 0)` would take a 2px blur to 291px between the budget's measures;
+    // dropping it would lose a whole spring `transition`, its other properties' too. Clamped into 0..1.
     let p = p();
     for (prop, raw, out) in [
         ("animation", "k 1s cubic-bezier(0, 2, 1, 1)", format!("{p}k 1s cubic-bezier(0, 1, 1, 1)")),
@@ -241,27 +241,27 @@ fn an_easing_whose_outputs_leave_0_to_1_is_clamped() {
         scoped(".a{transition:filter 1s cubic-bezier(0,9,1,1);color:red}"),
         ":scope .a{transition:filter 1s cubic-bezier(0,1,1,1);color:red}"
     );
-    // Adversarial review, round 3: `accumulate` added an animation's blur to the one under it.
+    // `accumulate` would add an animation's blur to the one under it.
     assert_eq!(scoped(".a{animation-composition:accumulate;color:red}"), ":scope .a{color:red}");
-    // Round 4: a value differing from element to element, which the budget cannot read from a rule, in what it counts
+    // A value differing from element to element, which the budget cannot read from a rule, in what it counts
     // or a custom property (`calc(sibling-index() * 1px)` read as 1px blurred the 200th sibling 200px).
     assert_eq!(
         scoped(".a{filter:blur(calc(sibling-index() * 1px));--r:calc(sibling-count() * 1px);box-shadow:0 0 if(media(x):1px;else:2px) red;color:rgb(0 0 calc(sibling-index() * 1))}"),
         ":scope .a{color:rgb(0 0 calc(sibling-index() * 1))}"
     );
-    // Round 7: a font size or line height a math function makes shrink as the parent's grows (a font term subtracted
-    // or negative); ones that grow with it stay (the last review)
+    // A font size or line height a math function makes shrink as the parent's grows (a font term subtracted
+    // or negative); ones that grow with it stay
     assert_eq!(
         scoped(".a{font-size:calc(5000px - 49em);line-height:calc(20px - (1em));font-size:calc(-1 * 1em + 900px);font-size:calc(1em + 2px);line-height:max(1em, 20px);font-size:calc(100% - 2px);font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"),
         ":scope .a{font-size:calc(1em + 2px);line-height:max(1em, 20px);font-size:calc(100% - 2px);font-size:1.2em;line-height:calc(1rem + 2px);font-size:120%}"
     );
-    // Round 6: a custom property taking its value from the parent or another layer, and a container larger than the
+    // A custom property taking its value from the parent or another layer, and a container larger than the
     // window (`initial`, the guaranteed-invalid value, stays: the budget reads the fallback it makes a var() take)
     assert_eq!(
         scoped(".a{--f:initial;--g:INHERIT;--h:revert-layer;--k:none;container-type:size;color:red}"),
         ":scope .a{--f:initial;--k:none;color:red}"
     );
-    // nor in the sizes an `em` or `lh` is of (review round 5)
+    // nor in the sizes an `em` or `lh` is of
     assert_eq!(
         scoped(".a{font-size:calc(sibling-index() * 10px);line-height:random(1px, 300px);font:if(media(x):1px;else:2px) x;color:red}"),
         ":scope .a{color:red}"
@@ -270,15 +270,15 @@ fn an_easing_whose_outputs_leave_0_to_1_is_clamped() {
 
 #[test]
 fn on_a_pseudo_element_the_paint_budget_does_not_measure_what_it_would_count_is_dropped() {
-    // Adversarial review, round 2: these carried blurs, shadows and gradients the budget never saw.
+    // These would carry blurs, shadows and gradients the budget never saw.
     assert_eq!(
         scoped("::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px;box-shadow:inset 0 0 9px red;-webkit-filter:blur(9px);background:linear-gradient(red,blue)}"),
         ":scope ::-webkit-scrollbar-thumb{background:#444;background-color:red;border-radius:4px}"
     );
     assert_eq!(scoped("li::marker{text-shadow:0 0 9px red;color:red}"), ":scope li::marker{color:red}");
-    // nor an animation, whose keyframes would bring them (review round 3)
+    // nor an animation, whose keyframes would bring them
     assert_eq!(scoped("li::marker{animation:k 1s infinite;-webkit-animation-name:k;color:red}"), ":scope li::marker{color:red}");
-    // a `background` of colours and var()s is kept as its colour (the last review: themed scrollbars and selections)
+    // a `background` of colours and var()s is kept as its colour (themed scrollbars and selections)
     assert_eq!(
         scoped(".a,::selection{background:var(--c);color:red}"),
         ":scope .a,:scope ::selection{background-color:var(--c);color:red}"
@@ -552,7 +552,7 @@ fn checked_sheets_read_back_the_same_and_hold_only_rewritten_urls() {
     }
 }
 
-/// Adversarial review, hole 1: each `&` copies its parent's selector. Under a long parent, the
+/// Each `&` copies its parent's selector. Under a long parent, the
 /// copies stop at a plugin's CSS limit and the rest of the `&` rules are dropped.
 #[test]
 fn nested_ampersands_copy_their_parent_within_a_budget() {
@@ -561,7 +561,6 @@ fn nested_ampersands_copy_their_parent_within_a_budget() {
     assert!(s.text.contains("{x:y}") && s.dropped.0.iter().any(|(k, _)| *k == "selector"), "{:?}", s.dropped);
 }
 
-/// First review, finding 2, and adversarial review, hole 4.
 #[test]
 fn animation_names_and_their_webkit_forms_take_the_prefix() {
     let p = p();
@@ -574,7 +573,6 @@ fn animation_names_and_their_webkit_forms_take_the_prefix() {
     assert_eq!(value("animation-name", "steps(2)"), None);
 }
 
-/// Adversarial review, holes 2, 5 and 7.
 #[test]
 fn global_names_cursor_images_and_markers_are_dropped() {
     for prop in DROPPED_PROPERTIES {
@@ -593,7 +591,7 @@ fn global_names_cursor_images_and_markers_are_dropped() {
     assert_eq!(scoped(&format!(".a{{cursor:url({DATA}),auto;marker:url(#m);anchor-name:--a;color:red}}")), ":scope .a{color:red}");
 }
 
-/// First review, finding 3: rule lists read as CSS Syntax reads them.
+/// Rule lists read as CSS Syntax reads them.
 #[test]
 fn rules_are_read_as_browsers_read_them() {
     assert_eq!(scoped("<!-- .a{x:y} --> .b{x:y}"), ":scope .a{x:y}:scope .b{x:y}");
@@ -605,7 +603,7 @@ fn rules_are_read_as_browsers_read_them() {
     assert_eq!(scoped(".a{x:y @1;content:\"@\"}@media @1{.b{x:y}}"), ":scope .a{content:\"@\"}");
 }
 
-/// First review, finding 4: keyframes hoisted in their layers keep the layers' order.
+/// Keyframes hoisted in their layers keep the layers' order.
 #[test]
 fn hoisted_keyframes_keep_the_layers_order() {
     let p = p();
@@ -617,7 +615,7 @@ fn hoisted_keyframes_keep_the_layers_order() {
     );
 }
 
-/// First review's nits: `> &` is `& > &`, and `An+B` takes whitespace only around B's sign.
+/// `> &` is `& > &`, and `An+B` takes whitespace only around B's sign.
 #[test]
 fn nested_combinators_and_an_b_follow_the_grammar() {
     assert_eq!(scoped(".a{> &{x:y}}"), ":scope :is(:scope .a)>:is(:scope .a){x:y}");
@@ -627,7 +625,6 @@ fn nested_combinators_and_an_b_follow_the_grammar() {
     }
 }
 
-/// First review, finding 6.
 #[test]
 fn what_is_dropped_is_reported() {
     let s = check_css(ID, "@import 'x';.a{will-change:x;color:red}:root{x:y}.b,:host{x:y}", &mut Fake::default()).unwrap();
@@ -635,7 +632,7 @@ fn what_is_dropped_is_reported() {
     assert_eq!(d, [("rule", "@import"), ("declaration", "will-change:x"), ("selector", ":root")]);
 }
 
-/// Re-check, hole 1, and fourth pass, hole 1: a stylesheet names no element with `url(#id)`, in
+/// A stylesheet names no element with `url(#id)`, in
 /// clips, masks, `fill` and `stroke` alike (nested clips, masks and patterns multiply painting, and
 /// a rule cannot be counted per element).
 #[test]
@@ -653,7 +650,7 @@ fn stylesheets_clip_and_mask_by_no_id() {
     assert_eq!(value("clip-path", "url(#g)"), Some(format!("url(\"#{p}g\")")), "in a tree, the reference is counted instead");
 }
 
-/// Re-check, hole 2: an id with `%`, a space or a control names another id once a URL's fragment
+/// An id with `%`, a space or a control names another id once a URL's fragment
 /// is decoded or stripped.
 #[test]
 fn ids_with_percent_spaces_or_controls_are_no_ids() {
@@ -663,7 +660,7 @@ fn ids_with_percent_spaces_or_controls_are_no_ids() {
     }
 }
 
-/// Re-check, hole 3: `cursor` takes keywords only, so no `var()` brings an image in.
+/// `cursor` takes keywords only, so no `var()` brings an image in.
 #[test]
 fn cursor_takes_keywords_only() {
     assert_eq!(value("cursor", "var(--c), auto"), None);
@@ -671,7 +668,7 @@ fn cursor_takes_keywords_only() {
     assert_eq!(scoped(&format!("a{{--c:url({DATA});cursor:var(--c),auto}}")), format!(":scope a{{--c:url(\"{}\")}}", data_ref(DATA)));
 }
 
-/// Re-check, hole 4: what the drop report holds cannot forge a log line and stays short.
+/// What the drop report holds cannot forge a log line and stays short.
 #[test]
 fn drop_entries_are_escaped_and_short() {
     let s = check_css(ID, "@\\a INJECTED\\1b [31m line{}a{b:c}", &mut Fake::default()).unwrap();
@@ -692,7 +689,7 @@ fn drop_entries_are_escaped_and_short() {
     }
 }
 
-/// Third pass, holes 1 and 2: stylesheet rules cannot be told apart by subtree, so no clip or mask
+/// Stylesheet rules cannot be told apart by subtree, so no clip or mask
 /// gets a reference passed on (`var()`, `inherit`, `unset`, `revert`, `all`), and no custom
 /// property names an id. The probe's stylesheet clips three levels through `var()` (20 s a frame).
 #[test]
@@ -718,8 +715,8 @@ fn stylesheets_pass_clips_and_masks_no_reference() {
     assert_eq!(value("mask", "linear-gradient(red,var(--c))").as_deref(), Some("linear-gradient(red,var(--c))"), "a tree counts its own");
 }
 
-/// Sixth pass, the Critical hole: a block `@layer` whose name ends in an escaped space lost that
-/// space (the writer trimmed its head), so the `{` after it was escaped and the next rule landed
+/// A block `@layer` whose name ends in an escaped space keeps that space (a writer that trimmed
+/// its head would lose it), else the `{` after it was escaped and the next rule landed
 /// outside `@scope`, at the top level. The writer trims nothing now.
 #[test]
 fn no_rule_leaves_scope() {
@@ -738,7 +735,7 @@ fn no_rule_leaves_scope() {
     }
 }
 
-/// Sixth pass, the Critical hole: `check_css` reads its sheet back and refuses it unless its top
+/// `check_css` reads its sheet back and refuses it unless its top
 /// level is `@layer` statements, prefixed `@keyframes` in their group rules, then one `@scope`
 /// that ends it, whatever the writer did.
 #[test]
@@ -774,7 +771,7 @@ fn faulty<R>(fault: (bool, bool), f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// Sixth pass, the Critical hole: with the old trimmed `@layer` head brought back, `check_css`
+/// With the old trimmed `@layer` head brought back, `check_css`
 /// refuses the probe's sheet rather than deliver a rule outside `@scope`.
 #[test]
 fn the_self_check_refuses_a_faulty_writers_sheet() {

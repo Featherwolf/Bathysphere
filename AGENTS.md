@@ -30,9 +30,9 @@ The owner is Featherwolf.
 - Post nothing publicly and contact no one. Notes for the owner go in pull request
   descriptions, never in comments.
 - Ask the owner before creating a GitHub repository.
-- Commit as Featherwolf, with no AI trailers:
+- Commit as Featherwolf; an AI co-author trailer (`Co-Authored-By:`) is allowed:
   `git -c user.name=Featherwolf -c user.email=179754133+Featherwolf@users.noreply.github.com commit`.
-  No "Generated with" lines in pull request descriptions, and no model names anywhere.
+  No "Generated with" lines in pull request descriptions, and no model names outside that trailer.
 - Open pull requests as drafts; the owner marks them ready and merges. Ask before anything
   destructive or outward-facing.
 - Consent messages are brief, standardized and easy for anyone to understand.
@@ -62,7 +62,7 @@ the folder.
 
 ## Setting up a machine
 
-Development happens in cloud sessions on Ubuntu 24.04, like CI; the owner's PC works too, in WSL2
+Development happens in cloud sessions on Ubuntu 24.04, like CI; a local PC works too, in WSL2
 with Ubuntu 24.04. The sandbox needs Linux, with bubblewrap, Landlock and user namespaces.
 `tools/dev-setup.sh` installs what CI installs, uses the checkout it runs in (or clones the
 repository to `~/Bathysphere`) and fetches the Decky sources to `~/decky-legal`. Run it again any
@@ -144,15 +144,15 @@ Done:
 - Step C3, pages and Steam: routes as full pages in Steam (shim-l3's route point) and in Home,
   `ui.navigate` with the reviewed list of Steam pages, `steamWrites` and the plugin-callable list's
   first reviewed writes and registrations with `steam.callback` and the stand-ins' Register* handles,
-  and `init.utcOffsets` for the stand-ins' local `Date`; then, from the owner's answers, one
+  and `init.utcOffsets` for the stand-ins' local `Date`; then one
   Bathysphere Quick Access tab, Steam's side menus closing, `Navigation.NavigateBack` and
   `CloseSideMenus`, and the anchor packs verified on the newest beta (#29).
-- Step D1, the first downloadable version: a release workflow the owner starts makes a draft
+- Step D1, the first downloadable version: a release workflow a maintainer starts makes a draft
   pre-release built in CI; the EnhancedGV fork (Featherwolf/EnhancedGV-Bathysphere, from EnhancedGV
   0.21.1) and what it needed from the platform (game-page sections through `definePlugin`, the app
   ctx of games not installed, the stand-ins' `navigator`, `requestAnimationFrame`, ref elements and
-  `richText`); `bathys doctor --logs`; and the device checklist `docs/device-test.md`. Then, from the
-  owner's answers: the release carries a test plugin (hostd's end-to-end Decky fork, with a page, a
+  `richText`); `bathys doctor --logs`; and the device checklist `docs/device-test.md`. Then the
+  release carries a test plugin (hostd's end-to-end Decky fork, with a page, a
   Steam event and a harmless write), and the fork's own CI packs with `bathys-plugin pack --decky`
   instead of making a Decky zip (#30). Then plugin secrets moved to the plugin: the fork makes its own
   draft release, with EnhancedGV's Hasheous key from its own secret, packed with the Bathysphere
@@ -163,21 +163,19 @@ Done:
 In progress: Decky plugins drawn as they look on Decky (under Next), in steps: 2a, bathys-proto's checks of element
 trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#45: manifest `look`, `format:
 "elements"`, the checks off the async runtime within a per-plugin budget, the document count, `ui.styles`, `ui.ref`,
-`layout` and the `styles` and `ref` pushes), reviewed in six rounds and a check of round 6's fixes; 3, the stand-ins
+`layout` and the `styles` and `ref` pushes); 3, the stand-ins
 (#46: element trees from the stand-ins, refs as records through `ui.ref` and `layout`, the renderer's `document`,
-`ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts), with four
-rounds of review fixed, the last three with hostd refusing a modal or host dialog again after the user dismissed one,
-until a press; 4a, shim-l3 drawing element trees in Steam (Steam's components, plugin CSS, events with their tree's
+`ui.styles` for imported CSS and `document` stylesheets, measured on EnhancedGV, whose trees hostd accepts, and hostd
+refusing a modal or host dialog again after the user dismissed one, until a press); 4a, shim-l3 drawing element trees in Steam (Steam's components, plugin CSS, events with their tree's
 `rev`, refs and modals), its `elements` point verified on Steam's real UI code and kept in the test packs, a developer
-pack's paused by hostd (#47, review rounds 1 to 4 fixed); then 4b, the paint budget and its drops, the 100 ms frame backstop with hostd's look-off
+pack's paused by hostd (#47); then 4b, the paint budget and its drops, the 100 ms frame backstop with hostd's look-off
 switch, the host layer, menus through Steam's context menu, shim-l3 reporting where it draws, and the point switched
 on in the shipped packs and allowed from developer packs; 5, the device test.
 
-Next, in the order the owner agreed:
-- The device test with the owner: a draft of the release workflow, the EnhancedGV fork's draft release
+Next, in this order:
+- The device test: a draft of the release workflow, the EnhancedGV fork's draft release
   (its `BATHYSPHERE_COMMIT` moved to the release's commit first) and `docs/device-test.md`, on Bazzite
-  first, then SteamOS 3.7 or later and CachyOS; the owner tries EnhancedGV, then names more plugins to
-  test. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
+  first, then SteamOS 3.7 or later and CachyOS; EnhancedGV first, then more plugins. It covers what #28 could not try (the helper's hardened service under a real systemd: PAM,
   `systemd-run`, Bazzite's SELinux label), §10.2's budgets on the pinned Python, and EnhancedGV's
   section on Steam's game page, its dialogs and the Bathysphere Quick
   Access tab in Steam's real UI, which #29 and #30 checked against Steam's UI code only; and with the
@@ -185,13 +183,13 @@ Next, in the order the owner agreed:
   icon, the page's size), Steam's side menus closing, `Navigation.NavigateBack`, a Steam event and a Steam write.
   #30 lists EnhancedGV's open gaps: store data for non-Steam shortcuts, and no video `ended` event for
   its gallery.
-- Decky plugins drawn as they look on Decky (the owner's call in the device test: identical, with CSS; SPEC §6.8
+- Decky plugins drawn as they look on Decky (identical, with CSS; SPEC §6.8
   and §6.9, specified in #41, where new plugins may choose this look too). The
   stand-ins hand the host each plugin's own elements, inline styles, class names and CSS, and Decky's components;
   in Steam, shim-l3 draws them with Steam's own components, the plugin's CSS checked (nothing loaded from the
   network) and kept to the plugin's own area, and full-screen views and popups go through the host. The first
   measure is EnhancedGV's game-page section on Decky: its rows, media gallery, fullscreen and patch notes.
-- Themes, sounds and audio: CSS Loader and Audio Loader must work fully (the owner's requirement).
+- Themes, sounds and audio: CSS Loader and Audio Loader must work fully.
   After C3 their panels and pages work, but applying a theme or a sound pack needs host points (rules
   2 and 10): checked CSS applied to Steam's UI (`contributes.themes`, reserved in §3.2), checked sound
   files in place of Steam's UI sounds, and audio the host plays for plugins (`Audio` throws `ENOTSUP`,

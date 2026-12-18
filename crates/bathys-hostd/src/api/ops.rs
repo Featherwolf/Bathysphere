@@ -308,8 +308,8 @@ pub fn plugins_list(ctx: &HostCtx) -> Vec<PluginEntry> {
         Layer::L2 => health.l2.state,
         Layer::L3 => health.l3.state,
     };
-    // An L3 surface works while its own point does, whatever another point did (the VM device test: every chip said
-    // "Paused" for a failed pages point); others follow their layer.
+    // An L3 surface works while its own point does, whatever another point did (a failed pages point
+    // pauses no other surface); others follow their layer.
     let paused = svc.steam.paused_points();
     let status = |kind: bathys_proto::manifest::SurfaceKind| match (
         layer_state(kind.layer()),

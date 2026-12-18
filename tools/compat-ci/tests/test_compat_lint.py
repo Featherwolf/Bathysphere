@@ -199,7 +199,7 @@ def test_steamclient_values_in_ambiguous_positions_stay_flagged():
 
 
 
-# ---------------------------------------------------------------- evasions (adversarial review)
+# ---------------------------------------------------------------- evasions
 def _errors(src, layer_line="", **kw):
     out = lint_source(layer_line + src, "f.ts", Allowlist(fixture_contract()), **kw)
     return Counter(f.rule for f in out if f.verdict == "error")

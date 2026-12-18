@@ -139,7 +139,7 @@ Exit codes: 0 when finished (also when some tools were missing, or when you said
 report folder could not be created, 2 when it refused to start (run as root, no terminal without
 `--yes`, unknown option).
 
-## For the owner: CachyOS Handheld on the ONEXPLAYER 3
+## CachyOS Handheld on the ONEXPLAYER 3
 
 - The login shell is fish, so always start it with `sh bathys-probe.sh` (or `bash bathys-probe.sh`),
   never with `sudo`. `--yes` answers every question, which suits SSH runs.

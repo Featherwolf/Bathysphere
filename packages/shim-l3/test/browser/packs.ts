@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The anchor packs the tests hand to shim-l3: the shipped packs (anchors/*.json, owned by compat-ci, with the
-// `elements` point since step 4b; steamui.test.ts verifies their lookups on Steam's real UI code), and a pack with one
+// `elements` point; steamui.test.ts verifies their lookups on Steam's real UI code), and a pack with one
 // lookup taken out (to see the points that list it pause).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

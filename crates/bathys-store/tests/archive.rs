@@ -691,7 +691,7 @@ fn tricky_cases() -> Vec<Case> {
         Stricter("ambiguous-archive"),
     ));
 
-    // --- attacks added by the adversarial review -----------------------------------------
+    // --- archive attacks ------------------------------------------------------------------
     v.push(case(
         "deflate-literals-only",
         {

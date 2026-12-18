@@ -104,7 +104,7 @@ export class L3 {
     this.choice = typeof boot === "string" ? null : choosePack(boot.packs, boot.bundler, boot.clstamp);
     this.health = new Health(host);
     // blob: URLs from shim-l3's own context, which outlives Steam's windows: the desktop window closes when Big
-    // Picture opens, and Big Picture may close and open again (the VM device test: the icons were gone)
+    // Picture opens, and Big Picture may close and open again (else the icons are gone)
     this.media = new Media(host, blobApi(null), (plugin, ref) => {
       this.surfaces.refreshPlugin(plugin, ref);
       this.qam?.refresh(plugin);

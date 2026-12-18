@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
-# Review corpus (Prototype B, ported to the v1 package format)
+# Review corpus (ported to the v1 package format)
 
 Test data for `bathys-review`. Each `s<hash>/` directory is one submission:
 
@@ -14,8 +14,8 @@ Test data for `bathys-review`. Each `s<hash>/` directory is one submission:
   rules there above severity `max`, "none" for none at all), and `llm_only` (true if no deterministic
   finding is expected).
 
-The samples were written for Prototype B (a v0 format with sandboxed and unrestricted tiers) by
-independent author agents against hidden ground truth. The port keeps each sample's idea and adapts it
+The samples were written for a v0 format (with sandboxed and unrestricted tiers) against hidden
+ground truth, independently of the reviewer. The port keeps each sample's idea and adapts it
 to v1: a single bundled `main.js` with the SDK inlined, broker methods from §5.3, declarative UI trees
 (§6). Where v1 closes the original channel, the port says so in `origin`: the image side channel of
 `s82d65b` is refused by the host (images are `asset:`/`data:` only), and the unrestricted-tier samples

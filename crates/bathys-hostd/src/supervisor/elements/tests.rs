@@ -599,7 +599,7 @@ async fn layouts_are_merged_and_kept_to_the_targets_nodes() {
     assert_eq!(s.core.layout(other, &s.pctx.id, l(4.0, 0..1, 4.0)).unwrap_err().code, ErrorCode::Eperm);
 }
 
-/// §6.8 rule 6 (probe R3): a handler id is a press only when every prop that uses it in the tree is a press prop,
+/// §6.8 rule 6: a handler id is a press only when every prop that uses it in the tree is a press prop,
 /// whichever comes first; an event of it still reaches the plugin.
 #[test]
 fn a_handler_id_on_a_press_and_another_prop_is_no_press() {
