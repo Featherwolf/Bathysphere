@@ -200,7 +200,7 @@ rule 15's paint budget and the frame backstop exist. Every mount is a host eleme
 element; the plugin's CSS (wrapped by hostd in `@scope ([data-bs-plugin="<id>"])`) is the
 `styles` push as one host `style` per document and plugin and a tree's `style` elements where they
 are, class tokens mapped, written again on media only when it names a reference that arrived (at
-most once every 100 ms). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
+most once every 100 ms, less often when a write is slow). Events carry their tree's `rev`, one `ui.event` per DOM event (the innermost
 handler's; Steam's listeners still get it); refs report boxes with `ui.layout` (a component's first
 host node, at most 10 reports a second); modals open through Steam's modal manager with the host
 bar first and each part the plugin draws capped in a box of its own (Steam's dialog never scrolls
@@ -315,7 +315,7 @@ A report is sent when it changes; a failure is final for the injection.
   updates, ref pushes and media, and the ref operations; a host dialog in a modal on
   top (opened over it, or before it), the bar in view however tall the modal, a `ModalRoot`'s props,
   a portal skipped for a box, a component's node kept as its mark changes, nested enters, a disabled
-  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most;
+  `Button`, no move after a host focus or a plugin's commit, and style writes every 100 ms at most, and both they and box measurements ten times their cost apart;
   a box reported again once a component is marked again, no `doc` on a `textarea`, a
   commit ending the user move for the plugin's trees in the document but not another plugin's, a
   Quick Access dialog styled in a main-window modal (the renderer's sheet installed once), and a

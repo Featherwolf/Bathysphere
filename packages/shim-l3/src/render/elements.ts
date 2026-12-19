@@ -30,7 +30,7 @@
 //   and so does an error in it. A slot has an error boundary of its own (Steam may draw it in a
 //   root of its own).
 import type { Elements } from "../elements";
-import { confine, MODALS } from "../elements";
+import { confine, MODALS, pause } from "../elements";
 import { GAMEPAD, MOUNT_ATTR } from "../constants";
 import { child, hostNode, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
@@ -309,7 +309,8 @@ export class Target {
   private readonly refs = new Map<string, (el: unknown) => void>();
   private viewSent = "";
   private frame: number | null = null;
-  private lastLayout = -Infinity;
+  /** When the boxes may be measured again. */
+  private nextLayout = 0;
   private readonly timers = new Map<string, { at: number; t: unknown; v: () => void }>();
   private ro: ResizeObserver | null = null;
   /** Steam's own frames, as a trial found them (as slow with the mounts hidden): a trial needs frames over twice these, until 10 frames are fast. */
@@ -618,7 +619,7 @@ export class Target {
     wake();
   }
 
-  /** A mount was drawn or updated: report the boxes that changed, at most 10 times a second. */
+  /** A mount was drawn or updated: report the boxes that changed, at most 10 times a second, less often when measuring is slow. */
   laid(): void {
     const win = this.doc.defaultView;
     if (this.closed || this.frame !== null || !win) return;
@@ -629,12 +630,13 @@ export class Target {
     this.frame = win.setTimeout(() => {
       this.frame = null;
       this.measure();
-    }, Math.max(16, this.lastLayout + LAYOUT_MS - Date.now()));
+    }, Math.max(16, this.nextLayout - performance.now()));
   }
 
   private measure(): void {
     const win = this.doc.defaultView;
     if (this.closed || !win) return;
+    const t0 = performance.now();
     const boxes: Record<string, number[]> = {};
     let n = 0;
     let more = false;
@@ -659,10 +661,10 @@ export class Target {
     const view = { w: win.innerWidth, h: win.innerHeight };
     const vs = `${view.w}x${view.h}`;
     const layer = this.layer?.key ?? null;
-    if (n || vs !== this.viewSent || layer !== this.layerSent) {
-      this.send("ui.layout", { view, boxes, layer });
-      this.lastLayout = Date.now();
-    }
+    const changed = n || vs !== this.viewSent || layer !== this.layerSent;
+    if (changed) this.send("ui.layout", { view, boxes, layer });
+    // a second at most: a slow layout may be Steam's own, and the plugin waits for its boxes
+    this.nextLayout = performance.now() + Math.min(1000, pause(performance.now() - t0, changed ? LAYOUT_MS : 0));
     this.viewSent = vs;
     this.layerSent = layer;
     if (more) this.laid();
