@@ -55,12 +55,11 @@ const LAYOUTS_PER_SECOND: u32 = 30;
 /// Which of Steam's documents an element tree is counted in (§6.8 rule 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doc {
-    /// Steam's main window: game-page sections and route pages, and their modals.
+    /// Steam's main window: game-page sections, route pages and every modal or menu.
     Main,
     /// The Quick Access menu's: its tab.
     QuickAccess,
-    /// Either: what the Quick Access tab opens or holds that Steam may draw in another window (its modal or menu, a
-    /// slot), counted with both until shim-l3 reports where it is drawn.
+    /// Either: a Quick Access tab's tree with a slot, which Steam may draw in its main window (a dropdown's menu).
     Both,
 }
 
