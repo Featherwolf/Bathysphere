@@ -25,6 +25,13 @@ function styles(p: Pack): Set<string> {
   return s;
 }
 
+test("a component a MobX observer hides is the one memo its module exports; of two, neither", async () => {
+  const p = pack("webpack");
+  const rig = webpackRig(p, { twice: ["component.tabs"] });
+  const res = await resolve(p, { era: "webpack", modules: WebpackRegistry.from(rig.root), slicer: slicer(), styleClasses: async () => styles(p) });
+  assert.equal(res.get("component.tabs")!.status, "ambiguous");
+});
+
 test("webpack: every lookup of the shipped webpack pack resolves on a registry built from its markers", async () => {
   const p = pack("webpack");
   const rig = webpackRig(p);

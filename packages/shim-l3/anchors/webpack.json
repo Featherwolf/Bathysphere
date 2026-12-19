@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-webpack",
-  "version": 7,
+  "version": 8,
   "appliesTo": {
     "bundler": "webpack"
   },
@@ -130,7 +130,14 @@
         "contextMenu.module",
         "component.menu",
         "contextMenu.show",
-        "contextMenu.menuItem"
+        "contextMenu.menuItem",
+        "tabs.module",
+        "component.tabs",
+        "classes.staticClasses",
+        "classes.gamepadSliderClasses",
+        "classes.mainMenuAppRunningClasses",
+        "classes.libraryAssetImageClasses",
+        "classes.achievementClasses"
       ]
     }
   },
@@ -1242,6 +1249,135 @@
           "ScrollX",
           "ScrollY",
           "ScrollBoth"
+        ]
+      }
+    },
+    {
+      "id": "tabs.module",
+      "description": "The module of Steam's tabbed page (gamepadtabbedpage), which component.tabs is found in.",
+      "kind": "module",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "props": [
+          "cancelSkipTabHeader",
+          "renderTabAddon",
+          "onShowTab",
+          "tabAddonPosition"
+        ]
+      }
+    },
+    {
+      "id": "component.tabs",
+      "description": "Steam's tabbed page: a row of tabs over the chosen one's content. A MobX observer hides its code, so at runtime it is its module's one exported memo.",
+      "kind": "component",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "in": "tabs.module",
+        "props": [
+          "BIsFeatureBlocked",
+          "feature",
+          "tabs"
+        ],
+        "types": [
+          "expr"
+        ]
+      }
+    },
+    {
+      "id": "classes.staticClasses",
+      "description": "The class map of Steam's quickaccessmenu.module.scss, whole, as classes.quickAccessMenuClasses.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "QuickAccessMenu",
+          "Title",
+          "Container",
+          "ViewPlaceholder"
+        ]
+      }
+    },
+    {
+      "id": "classes.gamepadSliderClasses",
+      "description": "The class map of Steam's gamepad slider (SliderControl, SliderTrack, SliderHandle and the rest), whole.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "SliderControlPanelGroup",
+          "SliderControlAndNotches",
+          "SliderTrack",
+          "SliderHandle"
+        ]
+      }
+    },
+    {
+      "id": "classes.mainMenuAppRunningClasses",
+      "description": "The class map of the main menu's page while a game runs, whole.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "AppRunningControls",
+          "OverlayAchievements",
+          "NavigationColumn"
+        ]
+      }
+    },
+    {
+      "id": "classes.libraryAssetImageClasses",
+      "description": "The class map of Steam's library asset images (capsules and headers), whole.",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "PortraitImage",
+          "LandscapeImage",
+          "GreyBackground",
+          "LongTitles"
+        ]
+      }
+    },
+    {
+      "id": "classes.achievementClasses",
+      "description": "The class map of Steam's achievement list on the game page, whole (the achievements page has one of its own, with Page).",
+      "kind": "cssClass",
+      "eras": [
+        "webpack"
+      ],
+      "cardinality": "one",
+      "find": {
+        "via": "classMap",
+        "keys": [
+          "AchievementListItemBase",
+          "AchievementList",
+          "ListTitle"
+        ],
+        "notKeys": [
+          "Page"
         ]
       }
     }

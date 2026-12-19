@@ -103,7 +103,7 @@ function section(value = "Ada"): Tree {
           {
             key: "card",
             tag: "div",
-            props: { class: "note bs-gamepadDialogClasses-FieldLabel bs-staticClasses-Title art", style: { "background-color": "rgb(1, 2, 3)", "--gap": "4px", "margin-top": "2px" }, onClick: "h:6" },
+            props: { class: "note bs-gamepadDialogClasses-FieldLabel bs-achievementClasses-ListTitle art", style: { "background-color": "rgb(1, 2, 3)", "--gap": "4px", "margin-top": "2px" }, onClick: "h:6" },
             children: [
               { key: "inner", tag: "span", props: { id: "bsabc-inner", onClick: "h:7" }, children: [{ key: "it", text: "inner" }] },
               { key: "fx", tag: "div", props: { class: "fixed" } },
@@ -182,9 +182,9 @@ test("the elements point: its self-test passes and health names what draws as a 
   await start();
   const h = await host.until(() => host.lastHealth("elements"), "elements health");
   assert.equal(h["ok"], true, JSON.stringify(h));
-  assert.match(String(h["reason"]), /drawn as a div: .*SliderField.*Tabs/);
-  assert.match(String(h["reason"]), /class tokens as written: staticClasses/);
-  assert.doesNotMatch(String(h["reason"]), /ToggleField|DropdownItem|gamepadDialogClasses|quickAccessControlsClasses/);
+  assert.match(String(h["reason"]), /drawn as a div: .*SliderField.*SidebarNavigation/);
+  assert.match(String(h["reason"]), /class tokens as written: .*gamepadSliderClasses/);
+  assert.doesNotMatch(String(h["reason"]), /ToggleField|DropdownItem|Tabs|gamepadDialogClasses|quickAccessControlsClasses|staticClasses/);
   // the hidden test mount and its style are gone
   assert.equal(await host.value<number>(`document.querySelectorAll('[data-bs-plugin="bathysphere.selftest"]').length`), 0);
   assert.equal((await host.until(() => host.lastHealth("resolver"), "resolver"))["ok"], true);
@@ -211,7 +211,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
   assert.equal(css.inside, "rgb(10, 20, 30)");
   assert.notEqual(css.beside, "rgb(10, 20, 30)");
   // the class map's token became Steam's class, in the class and in the CSS; an unmapped one stays
-  assert.equal(css.cls, "note _fakeFieldLabel bs-staticClasses-Title art");
+  assert.equal(css.cls, "note _fakeFieldLabel bs-achievementClasses-ListTitle art");
   assert.equal(css.spacing, "3px");
   assert.deepEqual([css.bg, css.gap, css.margin], ["rgb(1, 2, 3)", "4px", "2px"]);
   // a fixed element stays in its mount
@@ -431,6 +431,27 @@ test("a failed self-test pauses the element look: health names it, and §6 trees
   await o.host.until(() => o.host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")?.textContent.includes("Section notes")`), "a §6 tree");
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test("Tabs: Steam's tabbed page, its titles and contents in slots, its titles never translated; without a tab, a div", async () => {
+  const tab = (id: string, i: number): unknown[] => [
+    { key: `t${i}`, slot: `tabs/${i}/title`, children: [{ key: `t${i}b`, tag: "b", children: [{ key: `t${i}t`, text: `Title ${id}` }] }] },
+    { key: `c${i}`, slot: `tabs/${i}/content`, children: [{ key: `c${i}t`, text: `Content ${id}` }] },
+  ];
+  const tabs = (active: string): unknown => ({ key: "tb", tag: "Tabs", props: { activeTab: active, onShowTab: "h:60", tabs: [{ id: "one" }, { id: "two" }, { id: "three", title: "#Three" }] }, children: [...tab("one", 0), ...tab("two", 1)] });
+  await start(undefined, () => ({ type: "elements", children: [tabs("one"), { key: "mute", tag: "Tabs", props: { tabs: [{ id: "x", title: "X" }, { id: "quiet", title: "Quiet" }] } }, { key: "none", tag: "Tabs", props: { tabs: [] }, children: [{ key: "nt", text: "Save the note" }] }] }));
+  await section0();
+  const shown = (): Promise<string> => host.value<string>(`[...document.querySelector('${SCOPE} .fake-tabs').children].map((e) => e.textContent).join("|")`);
+  assert.equal(await shown(), "Title one|Title two|#Three|oneContent one");
+  await host.fake(`focusLabel("tab:two")`);
+  await host.fake(`press("A")`);
+  assert.equal((await host.until(() => events("h:60")[0], "onShowTab"))["value"], "two");
+  // tabs without an onShowTab: a press does nothing (page errors are checked below)
+  await host.fake(`focusLabel("tab:quiet")`);
+  await host.fake(`press("A")`);
+  await host.push("surface.tree", { ...at, tree: { type: "elements", children: [tabs("two")] }, rev: 9 });
+  await host.until(async () => (await shown()).endsWith("twoContent two"), "the second tab's content");
+  assert.deepEqual(pageErrors, []);
 });
 
 test("a main-window tree's slot, a Quick Access tab's modal's too, is not drawn where Steam puts it in another window (a menu of its own)", async () => {

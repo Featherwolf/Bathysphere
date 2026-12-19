@@ -331,6 +331,8 @@ export async function resolve(pack: Pack, env: ResolveEnv): Promise<Resolution> 
             await env.slicer.tick();
             for (const v of await valuesOf(u)) if (res.componentMatches(lk, v)) found.push(v);
           }
+          // a MobX observer hides the code it wraps: with `types: ["expr"]` only, the one memo its `in` module exports
+          if (!found.length && inUnit && lk.find.types?.join() === "expr") for (const v of await valuesOf(inUnit)) if (isBag(v) && hasOwn(v, "type") && hasOwn(v, "compare")) found.push(v);
           const d = distinct(found);
           if (d.length === 1) put({ status: "resolved", value: d[0], via: "module" });
           else if (d.length > 1) put({ status: "ambiguous", reason: `${d.length} exported values match` });
