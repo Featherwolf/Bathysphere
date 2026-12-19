@@ -135,9 +135,12 @@ const modules: Record<string, Factory> = {
       layer.className = "fake-modal-layer";
       win.document.body.appendChild(layer);
       const root = C.createRoot(layer);
+      const hid = state.qamVisible;
       const close = (): void => {
         root.unmount();
         layer.remove();
+        // Steam shows the Quick Access it hid again after the modal closes
+        if (hid && state.qamBack) setTimeout(() => fake.qam(true), 100);
       };
       root.render(R.cloneElement(el, { closeModal: close } as Record<string, unknown>));
       // Steam hides Quick Access when a modal or a menu opens
@@ -658,6 +661,8 @@ interface AppState {
   qamGen: number;
   /** The menu renderer's props stay the same and the body follows the menu through a store, as on the device. */
   qamStore?: boolean;
+  /** A modal that hid Quick Access shows it again 100 ms after it closes, as on the device. */
+  qamBack?: boolean;
 }
 /** The Quick Access store's listeners (`qamStore`), and its one `setActive`. */
 const qamListeners = new Set<() => void>();

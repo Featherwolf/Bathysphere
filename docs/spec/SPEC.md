@@ -3262,8 +3262,9 @@ decided separately (§7.2).
   and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
   to the list, and `surface.open` when the tab is shown again with the plugin still chosen. Steam hides the menu
   when one of the tab's element-tree modals or menus opens (they are drawn in its main window, §6.8 rule 1): the
-  tab's instance then stays open, its view hidden and taking no focus, until its last such modal closes or the
-  menu is shown with another tab or plugin chosen. The point's self-test is as before.
+  tab's instance then stays open, its view hidden and taking no focus, until the menu is shown again (with the
+  plugin still chosen, the panel resumes as it was; with another tab or plugin chosen, the instance closes) or a
+  second passes after its last such modal closes with the menu still hidden. The point's self-test is as before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this

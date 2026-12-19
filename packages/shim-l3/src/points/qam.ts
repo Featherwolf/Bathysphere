@@ -612,13 +612,16 @@ export class QamPoint {
           s?.close();
           const fresh = this.d.surfaces.create(t.mount, "quickAccessTab", {}, doc, (why) => this.d.log.add(`tab ${t.key} paused: ${why}`));
           t.surface = fresh;
-          fresh.onModalsClosed = this.later;
+          // Steam shows Quick Access again about 100 ms after the last modal closes: the hidden instance waits a second for it
+          fresh.onModalsClosed = () => this.d.clock.setTimeout(() => {
+            if (!fresh.elementModals.size) (fresh.away = false), this.later();
+          }, 1000);
           this.stats.opens++;
           void fresh.start();
           this.notify();
         }
         t.surface?.setAway(false);
-      } else if (s && !st.visible && s.elementModals.size) {
+      } else if (s && !st.visible && (s.elementModals.size || s.away)) {
         // Steam hides Quick Access for a modal or menu of the panel (drawn in its main window): the instance stays for it
         s.setAway(true);
       } else if (s) {
