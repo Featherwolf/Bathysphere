@@ -1577,9 +1577,8 @@ impl Core {
             slot.modal_seq += 1;
             let id = format!("m:{}", slot.modal_seq);
             let mut shown = Shown::with(conn, meta);
-            // §6.8 rules 1 and 3: the modal of an element-tree instance takes its format, in Steam's main window; one
-            // the Quick Access menu opens is counted there too.
-            shown.elements = i.shown.elements.map(|d| if d == Doc::Main { Doc::Main } else { Doc::Both });
+            // §6.8 rules 1 and 3: the modal of an element-tree instance takes its format, in Steam's main window.
+            shown.elements = i.shown.elements.map(|_| Doc::Main);
             self.watch_settings(&run.plugin, &Target::Modal(id.clone()), &mut shown);
             slot.modal = Some(Modal {
                 id: id.clone(),

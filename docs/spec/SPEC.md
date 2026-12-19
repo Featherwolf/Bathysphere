@@ -2364,8 +2364,7 @@ they leave out.
 
 1. **Where.** `render` carries `format: "elements"` for an instance of such a plugin that shim-l3 opens while its
    `elements` point is healthy (§5.2, §7.3): the Quick Access panel, game-page sections and route pages. Their
-   modals and context menus (§5.6) take their format, in Steam's main window (rule 3 counts the Quick Access tab's in
-   its menu's document too). The plugin may still answer with a §6
+   modals and context menus (§5.6) take their format, in Steam's main window. The plugin may still answer with a §6
    tree. A Decky fork's
    trees come from the stand-ins (§5.6); an SDK plugin with the element look will use the same renderer and
    component map (future code).
@@ -2421,9 +2420,9 @@ they leave out.
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
    plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
    names the first element with its id there, wherever it is reached from (hostd puts a Quick Access tab's tree in
-   the Quick Access menu's, and game-page sections', route pages' and modals' in Steam's main window; what Steam may
-   draw in another window than its opener's, the Quick Access tab's modal and a Quick Access tree with a slot, it
-   counts in both, failing closed until shim-l3 reports where each is drawn). So hostd counts them as one tree, with
+   the Quick Access menu's, and game-page sections', route pages' and modals', the Quick Access tab's too, in Steam's
+   main window, where shim-l3 draws their slots only; a Quick Access tab's tree with a slot it counts in both, as
+   Steam may draw the slot in its main window, a dropdown's menu for one). So hostd counts them as one tree, with
    this
    count (bathys-proto's `count_document`), each time one of them changes, with the trees the document shows: a tree
    joins the count when it is delivered as its instance's or modal's newest, never while it is only checked, and the

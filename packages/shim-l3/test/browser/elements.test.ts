@@ -433,7 +433,7 @@ test("a failed self-test pauses the element look: health names it, and §6 trees
   await ctx.close();
 });
 
-test("a main-window tree's slot is not drawn where Steam puts it in another window (a menu of its own)", async () => {
+test("a main-window tree's slot, a Quick Access tab's modal's too, is not drawn where Steam puts it in another window (a menu of its own)", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await ctx.addInitScript("window.__menuInFrame = true");
   const errors: string[] = [];
@@ -455,6 +455,20 @@ test("a main-window tree's slot is not drawn where Steam puts it in another wind
   assert.match(menu, /One/);
   assert.doesNotMatch(menu, /Two/);
   assert.match(menu, /data-bathysphere-l3-mount/);
+  await h.fake(`navigate("/routes/library/home")`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`!!document.querySelector('#qam-view ${SCOPE}')`), "the tab's tree");
+  const dropdown = { key: "dd", tag: "DropdownItem", props: { label: "Order", rgOptions: [{ data: 1, label: "One" }, { data: 2 }], selectedOption: 1 }, children: [{ key: "dl", slot: "rgOptions/1/label", children: [{ key: "dt", text: "Two" }] }] };
+  await h.push("modal.open", { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 7, pluginName: "Notes", modalId: "m:1", tree: { type: "elements", children: [{ key: "mr", tag: "ModalRoot", children: [dropdown] }] }, rev: 2 });
+  await h.until(() => h.value<boolean>(`!!document.querySelector('.fake-modal-dialog [data-label="dropdown"]')`), "the modal");
+  await h.value(`document.querySelector('.fake-modal-dialog [data-label="dropdown"]').focus()`);
+  await h.fake(`press("A")`);
+  const own = await h.until(() => h.value<string | null>(`document.getElementById("qam-frame")?.contentDocument?.querySelector(".fake-dropdown-menu")?.innerHTML ?? null`), "the modal's menu in the frame");
+  assert.match(own, /One/);
+  assert.doesNotMatch(own, /Two/);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

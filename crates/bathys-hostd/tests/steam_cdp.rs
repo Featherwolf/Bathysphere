@@ -1336,7 +1336,7 @@ const text = () => "renders " + renders + " why " + why + " app " + app + " layo
 const button = (n) => ({ key: "b" + n, tag: "button", props: { onClick: "h:" + n } });
 const tab = () => ({ type: "elements", children: [
   { key: "card", tag: "div", ref: true, children: [{ key: "x", text: text() }] },
-  button(1), button(2), button(3), button(4), button(5), ...icon("x", "y")] });
+  button(1), button(2), button(3), button(4), button(5), button(6), ...icon("x", "y")] });
 b.onInvoke(async (m, p) => {
   if (m === "render") {
     renders++;
@@ -1360,6 +1360,8 @@ b.onInvoke(async (m, p) => {
     if (p.handler === "h:2") { why = "refresh"; await b.call("ui.refresh", at); }
     if (p.handler === "h:3") { const a = []; for (;;) a.push(new Array(1 << 20).fill(7)); }
     if (p.handler === "h:4") b.pushTree(p.surface, p.id, tab(), p.inst);
+    if (p.handler === "h:6") b.pushTree(p.surface, p.id, { type: "elements", children: [...tab().children, { key: "fd", tag: "Field",
+      children: [{ key: "sl", slot: "description", children: [{ key: "st", text: "slotted" }] }] }] }, p.inst);
   }
   if (m === "surface.closed") b.log("info", "CLOSED " + p.surface + " " + (p.inst === undefined ? "-" : p.inst));
   if (m === "surface.closed" && p.surface === "modal") {
@@ -1458,8 +1460,9 @@ async fn the_element_look_follows_its_point_body() {
     assert!(count >= 2 && most <= 32, "{text}");
     assert_eq!((field("overlap"), field("last"), field("w")), ("false".into(), "99".into(), "1099".into()), "{text}");
 
-    // A modal of the element instance takes its format; one counted with the Quick Access tab, and Steam's main
-    // window where it may be drawn, that closes a cycle with the tab draws its error card (§6.8 rule 3).
+    // A modal of the element instance takes its format. It is counted in Steam's main window (§6.8 rule 3): one that
+    // would close a cycle with the Quick Access tab is drawn, and once the tab has a slot, which Steam may draw in its
+    // main window, draws its error card.
     let n2 = shim_count(&page, "true").await;
     assert_eq!(shim_request(&page, "ui.event", event(1)).await["ok"], true);
     let m = shim_got(&page, "the modal", n2, "m.ev === 'modal.open'").await;
@@ -1470,6 +1473,15 @@ async fn the_element_look_follows_its_point_body() {
     logged(&h, &id, "REOPEN EPERM").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     let n3 = shim_count(&page, "true").await;
+    assert_eq!(shim_request(&page, "ui.event", event(5)).await["ok"], true);
+    let m = shim_got(&page, "the modal", n3, "m.ev === 'modal.open'").await;
+    assert_eq!(m["tree"]["type"], "elements", "{m}");
+    assert_eq!(shim_request(&page, "surface.close", close(&m["modalId"])).await["ok"], true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let n3 = shim_count(&page, "true").await;
+    assert_eq!(shim_request(&page, "ui.event", event(6)).await["ok"], true);
+    let slotted = "m.ev === 'surface.tree' && JSON.stringify(m.p.tree).includes('slotted')";
+    shim_got(&page, "the tab with a slot", n3, slotted).await;
     assert_eq!(shim_request(&page, "ui.event", event(5)).await["ok"], true);
     let m = shim_got(&page, "the modal", n3, "m.ev === 'modal.open'").await;
     assert!(m["tree"]["type"] == "panel" && m["tree"].to_string().contains("cycle"), "{m}");

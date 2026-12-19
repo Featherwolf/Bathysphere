@@ -235,7 +235,7 @@ export class SurfaceInstance {
     const el = this.set.deps.elements?.();
     const win = this.set.deps.mainWindow?.();
     if (!el || !win) return false;
-    const t = this.newTarget(win.document, this.surface !== "quickAccessTab", (op, p) => this.send(op, p, modalId), modalId);
+    const t = this.newTarget(win.document, true, (op, p) => this.send(op, p, modalId), modalId);
     if (!t.set(tree, rev)) return false;
     const icon = this.mount.icon;
     const bar = { name: pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };

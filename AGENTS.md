@@ -169,7 +169,7 @@ trees and plugin CSS and `element-components.json` (#42); 2b, hostd's wiring (#4
 refusing a modal or host dialog again after the user dismissed one, until a press); 4a, shim-l3 drawing element trees in Steam (Steam's components, plugin CSS, events with their tree's
 `rev`, refs and modals), its `elements` point verified on Steam's real UI code and kept in the test packs, a developer
 pack's paused by hostd (#47); then 4b, the paint budget and its drops, the 100 ms frame backstop with hostd's look-off
-switch, the host layer, menus through Steam's context menu, shim-l3 reporting where it draws, and the point switched
+switch, the host layer, menus through Steam's context menu, a Quick Access tab's modals counted in the window they are drawn in, and the point switched
 on in the shipped packs and allowed from developer packs; 5, the device test.
 
 Next, in this order:
