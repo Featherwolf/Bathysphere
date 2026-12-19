@@ -510,6 +510,8 @@ const modules: Record<string, Factory> = {
       }
       Focus(): void {}
       override render(): React.ReactNode {
+        // as Steam's, which reads its menu's context to draw
+        if (!this.context) throw new TypeError("Cannot read properties of null (reading 'presentation')");
         return R.createElement(F, { focusable: !this.props.disabled, className: "contextMenuItem", onActivate: () => this.OnOKButton(), "data-label": `menu:${String(this.props.children)}` }, this.props.children);
       }
     }
@@ -702,6 +704,7 @@ function App(): React.ReactElement {
   const AppOverview = req("40001")["page"] as React.FC<Record<string, unknown>>;
   const BrowserView = req("30001")["Gt"] as React.FC<Record<string, unknown>>;
   const Menu = req("40002")["menu"] as React.ComponentClass<Record<string, unknown>>;
+  const MenuContext = req("40002")["ctx"] as React.Context<{ ForceHide(): void } | null>;
   const { A4: Switch, router: Router } = req("50001") as { A4: React.FC<Record<string, unknown>>; router: React.Context<unknown> };
   const m = /\/library\/app\/(\d+)/.exec(state.path);
   const appid = m ? Number(m[1]) : null;
@@ -734,7 +737,7 @@ function App(): React.ReactElement {
         ? { key: state.qamGen, store: true, visible: false, activeTab: "", setActive: qamSetActive }
         : { key: state.qamGen, visible: state.qamVisible, activeTab: state.qamTab, setActive: (k: string) => fake.qam(true, k) },
     ),
-    state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(Menu, { overview: { appid: state.menuFor } })) : null,
+    state.menuFor !== null ? React.createElement("div", { className: "menu-layer" }, React.createElement(MenuContext.Provider, { value: { ForceHide() {} } }, React.createElement(Menu, { overview: { appid: state.menuFor } }))) : null,
     state.coverSlot ? React.createElement("div", { className: "cover" }) : null,
   );
 }

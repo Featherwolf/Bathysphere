@@ -790,7 +790,7 @@ const menu = (): Tree => ({
   ],
 });
 
-test("a Menu modal: Steam's context menu under a host bar; an item's press is the plugin's onSelected and hides it, B closes it through hostd", async () => {
+test("a Menu modal: Steam's context menu, the host bar first; an item's press is the plugin's onSelected and hides it, B closes it through hostd", async () => {
   await start();
   await section0();
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:5", tree: menu(), rev: 6 });
@@ -798,10 +798,13 @@ test("a Menu modal: Steam's context menu under a host bar; an item's press is th
   const m = await host.value<Record<string, unknown>>(`(() => {
     const menu = document.querySelector(".fakeContextMenu");
     const bar = menu.querySelector(".bathysphere-l3-modal-bar");
-    return { label: menu.querySelector(".fakeMenuLabel")?.textContent, cancel: menu.querySelector(".fakeMenuCancel")?.textContent, bar: bar?.textContent, outside: !menu.querySelector("[data-bathysphere-l3-mount] .bathysphere-l3-modal-bar"), items: [...menu.querySelectorAll(".contextMenuItem")].map((e) => e.textContent), modal: !!document.querySelector(".fake-modal-dialog") };
+    const labels = [...menu.querySelectorAll(".bathysphere-l3-menu-label")].map((e) => e.textContent);
+    const first = menu.querySelector(".bathysphere-l3-modal-bar, .bathysphere-l3-menu-label, .contextMenuItem, .fakeMenuLabel");
+    return { first: first?.className, steamLabel: !!menu.querySelector(".fakeMenuLabel"), labels, cancel: menu.querySelector(".fakeMenuCancel")?.textContent, bar: bar?.textContent, outside: !menu.querySelector("[data-bathysphere-l3-mount] .bathysphere-l3-modal-bar"), items: [...menu.querySelectorAll(".contextMenuItem")].map((e) => e.textContent), modal: !!document.querySelector(".fake-modal-dialog") };
   })()`);
-  // Steam draws the label and cancel text; the host bar before the plugin's items, which are Steam's menu items; the group is its label
-  assert.deepEqual(m, { label: "Sort by", cancel: "Back", bar: "Notes", outside: true, items: ["Name", "More", "Date"], modal: false });
+  // the host bar first, then the plugin's label (not Steam's, which comes before the items), its items, which are Steam's
+  // menu items (the group's label is text), and Steam's cancel text
+  assert.deepEqual(m, { first: "bathysphere-l3-modal-bar", steamLabel: false, labels: ["Sort by", "More"], cancel: "Back", bar: "Notes", outside: true, items: ["Name", "Date"], modal: false });
   await page.screenshot({ path: join(SHOTS, "elements-menu.png") });
   // A on an item: the plugin's onSelected with the tree's rev; Steam hides the menu, and the host sends no close (the stand-ins close it)
   assert.equal(await host.fake(`focusLabel("menu:Date")`), true);
@@ -810,21 +813,38 @@ test("a Menu modal: Steam's context menu under a host bar; an item's press is th
   await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`)), "hidden");
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(host.ops("surface.close").filter((x) => x.p["id"] === "m:5").length, 0);
+  // the stand-ins do not close it: the host does, a second later
+  await host.until(() => host.ops("surface.close").some((x) => x.p["id"] === "m:5"), "the host's close");
   await host.push("modal.closed", { plugin: PLUGIN, modalId: "m:5" });
-  // the group's label does nothing
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:6", tree: menu(), rev: 7 });
   await host.until(() => host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), "the menu again");
-  assert.equal(await host.fake(`focusLabel("menu:More")`), true);
-  const before = host.ops("ui.event").length;
-  await host.fake(`press("A")`);
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal(host.ops("ui.event").length, before, "the group's label sends nothing");
-  assert.equal(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), true, "and keeps the menu open");
   // B closes it at once through hostd (its surface.closed runs the Menu's onCancel in the stand-ins)
   assert.equal(await host.fake(`focusLabel("menu:Name")`), true);
   await host.fake(`press("B")`);
   await host.until(() => host.ops("surface.close").some((x) => x.p["id"] === "m:6"), "surface.close");
   await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`)), "hidden by B");
   assert.equal(events("h:40").length + events("h:41").length, 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a MenuItem outside Steam's context menu is Steam's DialogButton; with a host dialog open a Menu modal is Steam's modal, which draws the dialog", async () => {
+  await start(testPack("webpack"), () => {
+    const s = section();
+    s.children.push({ key: "stray", tag: "MenuItem", props: { onSelected: "h:50" }, children: [{ key: "strayt", text: "Stray item" }] });
+    return s;
+  });
+  await section0();
+  // Steam's MenuItem needs its menu (it throws without one): here it is a button that sends its onSelected
+  assert.equal(await host.value<boolean>(`!!document.querySelector('${SCOPE}')?.textContent.includes("Stray item")`), true);
+  const label = await host.value<string>(`[...document.querySelectorAll('${SCOPE} [data-label^="button:"]')].find((e) => e.textContent === "Stray item")?.dataset.label`);
+  assert.equal(await host.fake(`focusLabel(${JSON.stringify(label)})`), true);
+  await host.fake(`press("A")`);
+  await host.until(() => events("h:50")[0], "onSelected");
+  await host.push("dialog.open", { dialogId: "d:2", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Open?")`), "the dialog");
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:8", tree: menu(), rev: 9 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".fake-modal-dialog")?.textContent.includes("Open?")`), "the dialog in Steam's modal");
+  assert.equal(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), false);
+  assert.equal(await host.value<boolean>(`!!document.querySelector(".fake-modal-dialog")?.textContent.includes("Date")`), true);
   assert.deepEqual(pageErrors, []);
 });

@@ -200,6 +200,17 @@ test("component handlers get value as it is, as an event-like object, or none; a
   assert.equal(draw(h(ui.ConfirmModal, { strTitle: "Sure?" }))[0].props.onMiddleButton, undefined, "no middle button, no handler");
 });
 
+test("a MenuItem's press runs its onSelected, then closes its menu, also with no onSelected or one that throws", () => {
+  const got: string[] = [];
+  let closed = 0;
+  const r = Object.assign(root(h(ui.MenuItem, { onSelected: () => got.push("a") }, "A"), h(ui.MenuItem, null, "B"), h(ui.MenuItem, { onSelected: () => { throw new Error("C"); } }, "C")), { menu: () => closed++ });
+  const [a, b, c] = JSON.parse(JSON.stringify(r.tree)).children;
+  fire(a.props.onSelected);
+  fire(b.props.onSelected);
+  assert.throws(() => fire(c.props.onSelected), /C/);
+  assert.deepEqual([got, closed], [["a"], 3]);
+});
+
 test("an element's event bubbles through the records around it as React's does, until stopPropagation; its target takes its state", () => {
   const seen: string[] = [];
   let target: any;
