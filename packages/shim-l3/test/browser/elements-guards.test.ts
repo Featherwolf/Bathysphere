@@ -806,7 +806,7 @@ test("a Quick Access tab's host dialog drawn in a modal of the main window has t
   await ctx.close();
 });
 
-test("a Quick Access tab's modal and menu stay open when Steam hides Quick Access for them; the tab's instance closes with the last of them", async () => {
+test("a Quick Access tab's modal and menu stay open when Steam hides Quick Access for them; Quick Access shown again soon after resumes the instance, else it closes", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await ctx.addInitScript("window.__qamInFrame = true");
   const errors: string[] = [];
@@ -840,8 +840,24 @@ test("a Quick Access tab's modal and menu stay open when Steam hides Quick Acces
   await h.fake(`press("A")`);
   assert.deepEqual(await h.until(() => h.ops("ui.event").find((m) => m.p["handler"] === "h:20")?.p, "onOK"), { plugin: PLUGIN, surface: "modal", id: "m:1", handler: "h:20", rev: 3 });
   assert.equal(await h.value<boolean>(`!!${frame}.activeElement?.closest('${SCOPE}')`), false);
-  // B closes it: the last modal, so the tab's instance closes too
+  // B closes it and Steam shows Quick Access again: the same instance, its panel shown
+  await h.fake(`set({ qamBack: true })`);
   await h.fake(`press("B")`);
+  await h.until(() => h.fake("qamShown()"), "Quick Access again");
+  await sleep(1200);
+  assert.equal(tabCloses(), 0);
+  assert.equal(h.ops("surface.open").length, 1);
+  assert.equal(await h.value<boolean>(`${frame}.querySelector('${SCOPE}')?.checkVisibility() ?? false`), true);
+  // a modal after which Quick Access stays hidden: the instance closes a second later
+  await h.fake(`set({ qamBack: false })`);
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:4", tree: claim(), rev: 3 });
+  await h.until(() => shown(".fake-modal-dialog"), "the second modal");
+  assert.equal(await h.fake("qamShown()"), false);
+  await h.value(`document.querySelector(".fake-modal-dialog [data-label^='primary:']").focus()`);
+  await h.fake(`press("B")`);
+  await h.until(async () => !(await shown(".fake-modal-dialog")), "the second modal closed");
+  await sleep(500);
+  assert.equal(tabCloses(), 0);
   await h.until(() => tabCloses() === 1, "the tab's instance closed");
   // a menu: the same; Quick Access shown with another tab closes the instance and the menu
   await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
