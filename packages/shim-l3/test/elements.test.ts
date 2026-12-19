@@ -111,6 +111,34 @@ test("styles: the last write's time goes with the plugin's last element and at t
   styles.clear();
 });
 
+test("styles: a write that is slow to recalculate makes the next wait ten times as long; the latest sheets are written then", async () => {
+  // reading the layout after a write takes 40 ms
+  const el = {
+    setAttribute() {},
+    remove() {},
+    textContent: "",
+    get offsetHeight() {
+      for (const t = performance.now(); performance.now() - t < 40; );
+      return 0;
+    },
+  };
+  const sdoc = { createElement: () => el, head: { appendChild() {} } } as unknown as Document;
+  const styles = new Styles((_p, css) => css);
+  styles.attach("p", sdoc);
+  styles.set("p", ["a {}"]);
+  // the system's clock set back meanwhile changes nothing
+  const now = Date.now;
+  Date.now = () => now() - 3_600_000;
+  styles.set("p", ["b {}"]);
+  Date.now = now;
+  styles.set("p", ["c {}"]);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(el.textContent, "a {}");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(el.textContent, "c {}");
+  styles.clear();
+});
+
 test("a key's ref callback is forgotten when its node goes; a window that went keeps no move tracker", () => {
   class El {}
   const counts = new Map<string, number>();

@@ -460,6 +460,23 @@ test("ui.layout comes at most 10 times a second; media arrivals rewrite the plug
   assert.deepEqual(pageErrors, []);
 });
 
+test("a box that is slow to measure is measured less often: ten times its cost apart, a second at most", async () => {
+  await start(() =>
+    tree(
+      { key: "st", tag: "style", children: [{ key: "stt", text: `@keyframes grow { from { width: 1px } to { width: 50px } } @scope (${SCOPE}) { :scope .g { height: 1px; animation: grow 0.5s infinite alternate linear; } }` }] },
+      { key: "g", tag: "div", ref: true, props: { class: "g" } },
+    ),
+  );
+  await section();
+  await host.value(`(() => { const e = document.querySelector('${SCOPE} .g'), f = e.getBoundingClientRect.bind(e); window.__reads = 0; window.__cost = 40; e.getBoundingClientRect = () => { window.__reads++; for (const t = performance.now(); performance.now() - t < window.__cost; ); return f(); }; return true; })()`);
+  await sleep(2000);
+  const reads = await host.value<number>("window.__reads");
+  assert.ok(reads >= 2 && reads <= 6, `${reads} measurements in 2 s`);
+  await host.value("((window.__cost = 400), (window.__reads = 0), true)");
+  await host.until(async () => (await host.value<number>("window.__reads")) >= 3, "three measurements of 400 ms, a second apart");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("a component's box is its first host node (a class component's, one that ignores its ref), and a ref focus reaches it", async () => {
   await start(() => tree({ key: "dd", tag: "DropdownItem", ref: true, props: { rgOptions: [{ data: 0, label: "One" }], selectedOption: 0, onChange: "h:3" } }, { key: "tf", tag: "TextField", ref: true, props: { label: "Name" } }));
   await section();

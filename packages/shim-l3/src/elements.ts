@@ -136,6 +136,9 @@ function cssEscape(s: string): string {
   return C?.escape ? C.escape(s) : s.replace(/[^\w-]/g, (c) => `\\${c}`);
 }
 
+/** How long (ms) work for a plugin that took `ms` waits before it runs again (§6.8 rule 15): ten times that, at least `least`. */
+export const pause = (ms: number, least: number): number => Math.max(least, 10 * ms);
+
 /**
  * Plugin CSS in Steam's documents: one host `style` element per plugin in each document that holds
  * one of its mounts, while one is there (§6.9 rule 5).
@@ -143,8 +146,8 @@ function cssEscape(s: string): string {
 export class Styles {
   private readonly sheets = new Map<string, string[]>();
   private readonly docs = new Map<Document, Map<string, { n: number; el: HTMLStyleElement }>>();
-  /** When each plugin's elements were last written, and the write that waits for its 100 ms. */
-  private readonly written = new Map<string, number>();
+  /** When each plugin's elements may be written again, and the write that waits for it. */
+  private readonly next = new Map<string, number>();
   private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly text: (plugin: string, css: string) => string) {}
@@ -159,18 +162,21 @@ export class Styles {
   refresh(plugin: string, refs: Set<string> | null = null): void {
     const css = (this.sheets.get(plugin) ?? []).join("\n");
     if (refs && ![...refs].some((r) => css.includes(r))) return;
-    // at most once per plugin every 100 ms (each write recalculates the document's styles)
+    // each write recalculates the document's styles and layout: the next waits ten times as long, at least 100 ms
     if (this.waiting.has(plugin)) return;
-    const wait = (this.written.get(plugin) ?? -Infinity) + 100 - Date.now();
+    const wait = (this.next.get(plugin) ?? 0) - performance.now();
     if (wait > 0) {
       this.waiting.set(plugin, setTimeout(() => (this.waiting.delete(plugin), this.refresh(plugin)), wait));
       return;
     }
-    this.written.set(plugin, Date.now());
+    const t0 = performance.now();
     for (const m of this.docs.values()) {
       const e = m.get(plugin);
-      if (e) e.el.textContent = this.text(plugin, (this.sheets.get(plugin) ?? []).join("\n"));
+      if (!e) continue;
+      e.el.textContent = this.text(plugin, (this.sheets.get(plugin) ?? []).join("\n"));
+      void e.el.offsetHeight; // the recalculation, now: it counts
     }
+    this.next.set(plugin, performance.now() + pause(performance.now() - t0, 100));
   }
 
   /** A mount of `plugin` is in `doc`: its CSS is there until the last one leaves. */
@@ -194,7 +200,7 @@ export class Styles {
       e.el.remove();
       m.delete(plugin);
       if (!m.size) this.docs.delete(doc);
-      if (![...this.docs.values()].some((x) => x.has(plugin))) this.written.delete(plugin);
+      if (![...this.docs.values()].some((x) => x.has(plugin))) this.next.delete(plugin);
     };
   }
 
@@ -208,7 +214,7 @@ export class Styles {
   clear(): void {
     for (const t of this.waiting.values()) clearTimeout(t);
     this.waiting.clear();
-    this.written.clear();
+    this.next.clear();
     for (const m of this.docs.values()) for (const e of m.values()) e.el.remove();
     this.docs.clear();
   }

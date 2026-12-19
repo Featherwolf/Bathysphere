@@ -2663,7 +2663,7 @@ they leave out.
       from the last `layout` (§5.2), which shim-l3 reports for every node with `ref` and its element children (as
       EnhancedGV's gallery reads `strip.children[i].offsetLeft`; a component's box is its first host node), at most
       2,000 nodes in tree order, on mount, when a node is first drawn with `ref` and whenever a box changes, at most
-      10 reports a second; so a read is up to a tenth of a second old, and an empty box before the first. `offsetLeft` and `offsetTop` count from the offset
+      10 reports a second, fewer when measuring is slow (rule 15); so a read is usually up to a tenth of a second old, at most about a second, and an empty box before the first. `offsetLeft` and `offsetTop` count from the offset
       parent's content, its scroll included. Setting `scrollLeft` or `scrollTop` is a `scrollTo`. `window.innerWidth`, `innerHeight`
       and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first); `fullscreenchange` reaches
       `document` too, whose `fullscreenElement` is the record of the node the layer shows.
@@ -2798,6 +2798,13 @@ they leave out.
     hostd logs as it logs the checks' (rule 3) (`ui.paint`, §7.1, only for an element-tree target the connection
     shows).
 
+    Two kinds of work shim-l3 does for a plugin wait ten times as long as they last took before they run again:
+    writing the plugin's `style` elements of shim-l3's own again (§6.9 rule 5; the browser's recalculation of styles
+    and layout counted), per plugin, and measuring the boxes for `ui.layout` (rule 11; the layout it forces counted),
+    per surface instance or modal and a second at most, as a slow layout may be Steam's own. A first write, the
+    `style` elements of the plugin's trees and the drawing of its trees do not wait: they are the backstop's. An ordinary plugin's 300 rules take 2
+    to 16 ms, and 2,000 boxes about as long; 1,000 `:has()` rules over 5,000 elements took 12 s.
+
     As a backstop, shim-l3 watches a window's frames while one of the plugin's mounts is in it and it is shown (a
     hidden window draws no frames, and the gap across one is no frame): every frame after a draw, and once 60 in a row
     are fast, a probe a second (how late a timer ran, which a long task holds up, and one frame) until one is slow, so
@@ -2893,7 +2900,7 @@ pseudo-classes in 20).
    mapped (§6.8 rule 8; never inside a string). Each host-media reference (a string `asset:…` or `data-sha256:…`,
    which hostd rewrote a `url()` to) gets its `blob:` URL (`media.get`), `about:invalid` until it arrives (the
    plugin's surfaces are drawn again then, at most once a frame, and its `style` elements of shim-l3's own are written
-   again only when they name a reference that arrived, at most once every 100 ms); inline styles likewise. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
+   again only when they name a reference that arrived); it writes them again at most once every 100 ms, less often when a write is slow (§6.8 rule 15). Inline styles get their references' URLs likewise. §6.8 rule 15's paint budget covers what the plugin's CSS gives its
    elements, in every state.
 
 ## 7. L2 contract (the shim's only view of Steam)
