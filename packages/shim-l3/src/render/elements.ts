@@ -1083,6 +1083,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
         if (props["bIsPassword"] === true) return h("span", { key: n.key, role: "note" }, HOST_LINE_SECRET);
         if ("value" in props) return h(Typed, { ...props, __type: C }, ...children);
       }
+      if (name === "Tabs") {
+        // Steam's Tabs fails without a tab or an onShowTab, and translates a title (a string only) not marked as translated
+        const tabs = Array.isArray(props["tabs"]) ? props["tabs"].filter(isObject) : [];
+        if (C && tabs.length) return h(C, { onShowTab: () => undefined, ...props, tabs: tabs.map((x) => ({ ...x, bTitleAlreadyLocalized: true })) }, ...children);
+        return h("div", pick(props, "key"), ...children);
+      }
       const own = HOST_WRITTEN[name];
       if (own) return own(props, children);
       // Steam's MenuItem reads its menu's context, so outside Steam's context menu it is Steam's DialogButton

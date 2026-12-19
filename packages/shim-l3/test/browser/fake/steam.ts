@@ -177,7 +177,7 @@ const modules: Record<string, Factory> = {
   },
   // Steam's dialog components the element look draws (each holds the markers of its lookup in the shipped
   // packs' `elements` point), its modal position and confirm dialog, its spinner and marquee, and two class maps.
-  // Left out, so they draw as a div with their children: SliderField, Tabs, SidebarNavigation,
+  // Left out, so they draw as a div with their children: SliderField, SidebarNavigation,
   // ScrollPanelGroup, SteamSpinner and the progress bars.
   "60001": (m, exports, n) => {
     const R = n("17000") as unknown as typeof React;
@@ -300,6 +300,33 @@ const modules: Record<string, Factory> = {
       return R.createElement(R.Fragment, null, echo, R.createElement("div", { className: "fake-marquee" }, props.children));
     }
     d(exports, { pos: () => ModalPos, fld: () => Field, tgl: () => Toggle, tgf: () => ToggleField, chk: () => DialogCheckbox, dd: () => Dropdown, ddi: () => DropdownItem, pri: () => Primary, hdr: () => DialogHeader, cm: () => ConfirmModal, spn: () => Spinner, mq: () => Marquee });
+  },
+  // Steam's tabbed page, in a MobX observer that hides its code (a Vite build exports it beside many others)
+  "60004": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = n("20001")["M"] as React.FC<Record<string, unknown>>;
+    type Tab = { id: string; title: React.ReactNode; content: React.ReactNode; feature?: number; bTitleAlreadyLocalized?: boolean; renderTabAddon?: () => React.ReactNode; tabAddonPosition?: string };
+    const observer = <P extends object>(render: (p: P) => React.ReactElement) => R.memo((p: P) => render(p));
+    const BIsFeatureBlocked = (f: number) => f < 0;
+    const Page = (props: { tabs: Tab[]; activeTab: string; onShowTab: (id: string) => void; cancelSkipTabHeader?: boolean }): React.ReactElement => {
+      const tabs = props.tabs.filter((t) => !t.feature || !BIsFeatureBlocked(t.feature));
+      void [props.cancelSkipTabHeader, tabs[0]?.renderTabAddon, tabs[0]?.tabAddonPosition];
+      const on = tabs.find((t) => t.id === props.activeTab) ?? tabs[0]!;
+      // a title not marked as translated is looked up as a string
+      const title = (t: Tab) => (t.bTitleAlreadyLocalized ? t.title : (t.title as string).charAt(0) === "#" ? "translated" : t.title);
+      return R.createElement(
+        "div",
+        { className: "fake-tabs" },
+        tabs.map((t) => R.createElement(F, { key: t.id, focusable: true, "data-label": `tab:${t.id}`, onActivate: () => props.onShowTab(t.id) }, title(t))),
+        R.createElement("div", { className: "fake-tab-content" }, on.id, on.content),
+      );
+    };
+    d(exports, { xC: () => Tabs, ctx: () => Ctx, V: () => Count });
+    const Tabs = observer(Page);
+    const Ctx = R.createContext(null);
+    function Count(): null {
+      return null;
+    }
   },
   // the gamepad dialog's and the Quick Access controls' class maps
   "60002": (m) => {

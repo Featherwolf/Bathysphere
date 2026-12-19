@@ -97,6 +97,9 @@ export function webpackRig(pack: Pack, tweak: Tweak = {}): WebpackRig {
       const marks = [...(f.strings ?? []).map(lit), ...(f.props ?? []).map((p) => `props.${p}`)].join(", ");
       const parts = within(lk.id).map((c, i) => {
         expected.set(c.id, `${mid}#E${i}`);
+        // an `expr` is a MobX observer's memo: its own function shows none of the code it wraps
+        if ((c.find as { types?: string[] }).types?.join() === "expr")
+          return `${componentSource(c as Lookup & { kind: "component" }, `H${mid}_${i}`)}\n const W${mid}_${i} = { type: (p, r) => run(p, r), compare: null };\n Object.defineProperty(e, "E${i}", { enumerable: true, get: () => W${mid}_${i} });${tweak.twice?.includes(c.id) ? " e.Memo = { ...W" + mid + "_" + i + " };" : ""} e.Ctx = { Provider: {} }; e.Other = function () {};`;
         return `${componentSource(c as Lookup & { kind: "component" }, `C${mid}_${i}`)}\n Object.defineProperty(e, "E${i}", { enumerable: true, get: () => C${mid}_${i} });`;
       });
       modules[mid] = factory(`function (m, e, n) { const marks = (props) => [${marks}];\n ${parts.join("\n ")} }`);
