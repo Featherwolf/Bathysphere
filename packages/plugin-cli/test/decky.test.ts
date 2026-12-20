@@ -160,15 +160,16 @@ test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, 
     "node_modules/probe/index.js": 'let r = "none"; try { if (typeof require === "function" && require) r = require("./x" + Date.now()); } catch { r = "caught"; }\nmodule.exports = r;\n',
     "src/lazy.ts": 'export const word = "lazy";\n',
   }, ["storage"], { api: "^1.2", look: "elements" });
-  const clock = new ManualClock();
-  const host = await start(p.dir, { clock });
+  // Before the host starts: a command blocks this process, and the host's watchdog ends a plugin that looks busy for 2 s.
   const built = JSON.parse(cli(["build", "--decky", "--json"], p.dir).stdout).diagnostics as { code: string; severity: string }[];
   assert.deepEqual(built.filter((d) => d.code === "build.require").map((d) => d.severity), ["warning"]);
+  const packed = cli(["pack", "--no-build", "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
+  assert.deepEqual((JSON.parse(packed.stdout).diagnostics as { code: string }[]).filter((d) => d.code === "build.unavailable-global"), [], "pack knows the stand-ins' globals too");
+  const clock = new ManualClock();
+  const host = await start(p.dir, { clock });
   try {
     const main = readFileSync(join(p.dir, "dist", "main.js"), "utf8");
     assert.doesNotMatch(main, /^\s*import[\s({]/m, "one module: dynamic import() is bundled in");
-    const packed = cli(["pack", "--no-build", "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
-    assert.deepEqual((JSON.parse(packed.stdout).diagnostics as { code: string }[]).filter((d) => d.code === "build.unavailable-global"), [], "pack knows the stand-ins' globals too");
     assert.ok(existsSync(join(p.dir, "dist", "assets", "logo.png")));
     assert.ok(existsSync(join(p.dir, "dist", "assets", "src", "img", "badge.png")), "an image from outside assets/ is copied into the package");
     const tab = await host.render("quickAccessTab", "main");
