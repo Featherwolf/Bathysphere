@@ -566,6 +566,59 @@ test("layout reads come from the last layout report; window's size and resize fo
   assert.deepEqual(host.calls.map((c) => c.params.args), [{ left: 50 }, { top: 7 }], "setting scrollLeft and scrollTop scrolls through ui.ref");
 });
 
+test("ResizeObserver and IntersectionObserver report from layout's boxes: a first time, then on a change", async () => {
+  let el: any;
+  const ref = (n: any) => void (el = n);
+  const r = root(h("div", { ref }));
+  const sizes: number[][] = [];
+  const seen: [boolean, number][] = [];
+  const resize = new g.ResizeObserver((es: any[]) => sizes.push(...es.map((e) => [e.contentRect.width, e.contentRect.height])));
+  const within = new g.IntersectionObserver((es: any[]) => seen.push(...es.map((e) => [e.isIntersecting, e.intersectionRatio] as [boolean, number])), { threshold: [0, 0.5], rootMargin: "100px 0px", root: el.parentElement ?? g.document.body });
+  resize.observe(el);
+  within.observe(el);
+  await turn();
+  assert.deepEqual([sizes, seen], [[], []], "nothing before the first box");
+  const at = (y: number, height = 200) => laid(r, { view: { w: 1280, h: 800 }, boxes: { [el.i.id]: [0, y, 100, height, 0, 0, 100, height] } });
+  at(1000);
+  at(850);
+  at(840);
+  at(700);
+  assert.deepEqual(sizes, [[100, 200]], "a move is no resize");
+  assert.deepEqual(seen, [[false, 0], [true, 0.25], [true, 1]], "only when a threshold is crossed, the margin counted");
+  at(900, 0);
+  assert.deepEqual([sizes.length, seen.length], [2, 3], "an empty box at the margin's edge is in view");
+  within.unobserve(el);
+  resize.disconnect();
+  at(5000);
+  assert.deepEqual([sizes.length, seen.length], [2, 3]);
+});
+
+test("observers: a repeated observe is ignored, a first check waits a frame, one that throws stops no other, each surface has its own window", async () => {
+  let el: any;
+  const r = root(h("div", { ref: (n: any) => n && (el = n) }));
+  const other = root(h("p"));
+  const seen: string[] = [];
+  const box = { [el.i.id]: [400, 300, 100, 200, 0, 0, 100, 200] };
+  laid(r, { view: { w: 1280, h: 800 }, boxes: box });
+  const bad = new g.ResizeObserver(() => {
+    throw new Error("expected by the test");
+  });
+  const again = new g.ResizeObserver((_: unknown, o: any) => {
+    seen.push("size");
+    o.disconnect();
+    if (seen.length < 50) o.observe(el);
+  });
+  const half = new g.IntersectionObserver(([e]: any[]) => seen.push(`${e.isIntersecting}`), { threshold: 0.5 });
+  for (const o of [bad, again, half, half]) o.observe(el);
+  await turn();
+  assert.deepEqual(seen, []);
+  laid(other, { view: { w: 300, h: 250 } });
+  assert.deepEqual(seen, ["size", "true"], "once each, in the window of its own surface");
+  laid(r, { boxes: { [el.i.id]: [400, 750, 100, 200, 0, 0, 100, 200] } });
+  assert.deepEqual(seen.filter((s) => s !== "size"), ["true", "false"], "a quarter in view is under the threshold");
+  for (const o of [bad, again, half]) o.disconnect();
+});
+
 test("document: style elements in its head and body are the plugin's stylesheets, sent with ui.styles; searches over element trees", async () => {
   host.reset();
   const at: number[] = [];

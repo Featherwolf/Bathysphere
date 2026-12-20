@@ -1820,12 +1820,13 @@ and `react-dom` to `@bathysphere/decky` (their `dist/logger` to a `Logger` whose
 write to the console) and `scheduler` to its microtask scheduler, the plugin's own tsconfig JSX settings,
 `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` defined (from `plugin.json` and `package.json`), dynamic `import()` bundled
 in (the runtime still loads one module, §5.2), and imported images (png, jpg, jpeg, webp) as `asset:` references, one
-from outside `assets/` copied to `assets/<its path>`, and imported CSS files, their local `@import`s bundled in, as
+from outside `assets/` copied to `assets/<its path>`, and imported CSS files, their local `@import`s bundled in, and Sass files (`.scss`, `.sass`), compiled first, as
 stylesheets added to the stand-ins' `document.head` when their module runs, or as their text for a default import or a
 re-export (as rollup's CSS plugins give it, the importer's parse telling which; §6.9; other imported files, such as
 fonts and video, as empty strings). `@bathysphere/decky` exports every name the corpus (§10.2) imports; importing any
 other fails the build
-(esbuild's "No matching export"). A globals module sets `window` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
+(esbuild's "No matching export"). A `require` a bundled library looks for and does without (localforage, moment) is a warning, not an error as in an
+SDK plugin's bundle. A globals module sets `window` and `self` (= `globalThis`), `SP_REACT`, `SP_REACTDOM`, `DFL`,
 `document` (§6.8 rule 11), minimal `Event`, `EventTarget` and `CustomEvent`, `localStorage` (each item the `storage`
 key of its name, holding its
 string; read before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
@@ -1833,7 +1834,9 @@ string; read before the plugin's modules run when the manifest requests `storage
 else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
-corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), `Intl` with `DateTimeFormat` and
+corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), `LocalizationManager` with
+Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no texts, so a plugin's own fallback shows,
+`IntersectionObserver`, `ResizeObserver` and `MutationObserver` (§6.8 rule 11), `Intl` with `DateTimeFormat` and
 `NumberFormat` (below), and `Audio`, `XMLHttpRequest` and `getComputedStyle`, whose constructors and functions throw
 `ENOTSUP`.
 
@@ -2003,7 +2006,11 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), `Intl` with `Da
     callback once a sleep or wake without arguments (no caller reads any): on the entry's first progress since one in
     state Invalid (0) or Complete (1). Unlike Steam's, the sleep one comes when Steam starts preparing the sleep, the
     wake one when Steam starts resuming its games after waking, both through hostd while the plugin runs, so Steam
-    does not wait for them;
+    does not wait for them. `SteamClient.Apps.SetCustomArtworkForApp(appid, base64, format, type)` writes the image to a
+    file in `files/`, calls `steam.artwork.set` and deletes the file, and `ClearCustomArtworkForApp(appid, type)` calls
+    `steam.artwork.reset`, with Steam's types 0 to 4 as `grid`, `hero`, `logo`, `wide` and `icon`, one call
+    after another; both need `steam.artwork`, the first `files.plugin` too, and neither `steam.shim`. The second undoes
+    the plugin's own change only;
     Decided by phase 3's measurements on the corpus: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
     them (10 calls/s, 2 in flight): a blocking `steam.call` in the runtime, or snapshots the stand-in keeps fresh;
     until then the stand-in defines no store globals, since a defined one breaks plugins that test for it;
@@ -2678,6 +2685,11 @@ they leave out.
       parent's content, its scroll included. Setting `scrollLeft` or `scrollTop` is a `scrollTo`. `window.innerWidth`, `innerHeight`
       and the `resize` event follow `layout`'s `view` (1,280 × 800 before the first); `fullscreenchange` reaches
       `document` too, whose `fullscreenElement` is the record of the node the layer shows.
+    - `ResizeObserver` and `IntersectionObserver` report from those boxes after a `layout`, an element's first box first,
+      so they count among the 100 `ref` nodes like other refs. `IntersectionObserver` compares with the size of its surface's window, or
+      its `root`'s box when one was reported, and `rootMargin`; other boxes that clip the element do not count.
+      `MutationObserver` never reports: a plugin changes its own tree itself, and Steam's is out of its sight. On §6
+      instances none of them report.
     - `document.head` and `document.body` take `style` elements (plugin CSS, §6.9); appending anything else to them
       throws `ENOTSUP` (that is `addGlobalComponent`'s step). `document.createElement`, `createTextNode`,
       `getElementById` and `querySelector(All)` work over the plugin's element trees.

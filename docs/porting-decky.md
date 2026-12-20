@@ -87,7 +87,9 @@ Home and the web UI draw the same components as Bathysphere's own controls.
 **Other APIs.** `callable`, `call` and `callPluginMethod` reach your Python backend, and `addEventListener` its events.
 `toaster.toast` shows a toast (title and body). `fetch` and `fetchNoCors` fetch over https from the hosts in
 `network`. `localStorage` is kept for you. `SteamClient` methods work when they are on the
-[plugin-callable list](../crates/bathys-steam/plugin-callable.json). Decky's class maps (`staticClasses` and the
+[plugin-callable list](../crates/bathys-steam/plugin-callable.json). `SteamClient.Apps.SetCustomArtworkForApp` and
+`ClearCustomArtworkForApp` change a game's artwork; the
+second only undoes your plugin's own change. `.scss` and `.sass` files are compiled. Decky's class maps (`staticClasses` and the
 rest) give Steam's class names in Steam.
 
 ## 4. What falls back
@@ -107,7 +109,11 @@ rest) give Steam's class names in Steam.
   name, compact notation and units), `Audio`, `XMLHttpRequest`, `getComputedStyle`, a ref's `click()`,
   `getContext()` and `innerHTML` (except a `style` element's). There is no `WebSocket`.
 - Refs: `focus()`, `scrollIntoView()`, `play()` and the like go through Bathysphere; sizes and positions are up to a
-  tenth of a second old.
+  tenth of a second old. `IntersectionObserver` and `ResizeObserver` report from those, for elements that have a
+  ref or whose parent has one. A tree takes 100 refs, so don't
+  give every item of a long list one.
+- `MutationObserver` never reports: it can't see Steam's elements.
+- `LocalizationManager` has Steam's language but none of its texts: give each text you look up a fallback.
 
 ## 5. Permissions, consent and presses
 
@@ -121,6 +127,7 @@ A plugin can use only what its manifest lists and the user agreed to at install.
 | `toaster.toast` | `notifications` |
 | `NavigateToExternalWeb`, `window.open` | `ui.openUrl` |
 | `SteamClient` methods | `steam.shim` and the method's own permission; a write also a `steamWrites` entry |
+| `SetCustomArtworkForApp`, `ClearCustomArtworkForApp` | `steam.artwork`, and `files.plugin` for the first |
 | files under your plugin's folder | `files.plugin` |
 
 Some actions need a press: the user pressing one of your controls in the last 2 seconds. Opening a page or a link,

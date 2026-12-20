@@ -14,6 +14,7 @@ import { builtinModules, createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { parse, type Node } from "acorn";
 import { build, transform, type BuildFailure, type Loader, type Message, type Metafile, type Plugin, type PluginBuild } from "esbuild";
+import { compile } from "sass";
 import type { Diagnostic } from "./diagnostics.js";
 
 export interface BundleOptions {
@@ -117,7 +118,7 @@ function sandboxPlugin(diags: Diagnostic[], dynamicImports: boolean): Plugin {
  * `decky-frontend-lib` and `react-dom` resolve to the stand-in, `react` and `react/jsx-runtime` to its
  * React and `scheduler` to its microtask scheduler, and their deep `dist/logger` to its Logger; imported
  * images become `asset:` references (one from outside assets/ is copied to assets/<its path>, since the
- * package holds only assets/, §3.1), imported CSS files (their `@import`s bundled in) stylesheets added to the
+ * package holds only assets/, §3.1), imported CSS and Sass files (Sass compiled, their `@import`s bundled in) stylesheets added to the
  * stand-ins' `document.head` when their module runs (§6.9), or their text for a default import or a re-export, and other imported files
  * empty strings; JSX follows the fork's tsconfig;
  * `__PLUGIN_NAME__` and `__PLUGIN_VERSION__` come from plugin.json and package.json; dynamic `import()` is
@@ -142,7 +143,7 @@ function decky(root: string, entry: string) {
       b.onResolve({ filter: /^(react(\/jsx-runtime)?|scheduler)$/ }, (a) => ({ path: to[a.path]! }));
       // A CSS file imported for its text (`import css from "./x.css"`, as rollup's CSS plugins give it, or re-exported)
       // gets only that; one imported for its effect is added to the stand-ins' document.head. The importer's parse says which.
-      b.onResolve({ filter: /\.css$/ }, async (a) => {
+      b.onResolve({ filter: /\.(css|s[ac]ss)$/ }, async (a) => {
         if (a.pluginData === "css" || !a.importer) return undefined;
         const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: "css" });
         const loader = (/\.[cm]?([jt]sx?)$/.exec(a.importer)?.[1] ?? "js") as Loader;
@@ -152,9 +153,10 @@ function decky(root: string, entry: string) {
         const bound = (parse(code, { ecmaVersion: "latest", sourceType: "module" }).body as any[]).some((s) => s.source?.value === a.path && s.specifiers?.length);
         return r.errors.length ? { errors: r.errors } : { path: r.path, suffix: bound ? "?text" : "" };
       });
-      b.onLoad({ filter: /\.css$/ }, async (a) => {
+      b.onLoad({ filter: /\.(css|s[ac]ss)$/ }, async (a) => {
         const url = { name: "url", setup: (c: PluginBuild) => c.onResolve({ filter: /.*/ }, (u) => (u.kind === "url-token" ? { external: true } : undefined)) };
-        const sheet = await build({ entryPoints: [a.path], bundle: true, write: false, logLevel: "silent", plugins: [url] });
+        const sass = { name: "sass", setup: (c: PluginBuild) => c.onLoad({ filter: /\.s[ac]ss$/ }, (f) => ({ contents: compile(f.path, { loadPaths: [join(root, "node_modules")] }).css, loader: "css" })) };
+        const sheet = await build({ entryPoints: [a.path], bundle: true, write: false, logLevel: "silent", plugins: [url, sass] });
         const css = JSON.stringify(sheet.outputFiles[0]!.text);
         const apply = `const s = document.createElement("style");\ns.textContent = ${css};\ndocument.head.appendChild(s);\n`;
         return { contents: `${a.suffix === "?text" ? "" : apply}export default ${css};\n`, loader: "js" };
@@ -177,8 +179,8 @@ function decky(root: string, entry: string) {
   };
 }
 
-/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` and `Intl` only these members; its XMLHttpRequest throws ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages", "Intl.DateTimeFormat", "Intl.NumberFormat"]);
+/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` and `Intl` only these members; its XMLHttpRequest throws ENOTSUP. `require` has a warning of its own. */
+const DECKY_GLOBALS = new Set(["require", "window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages", "Intl.DateTimeFormat", "Intl.NumberFormat"]);
 /** A `--decky` bundle, which `pack --no-build` is not told of: esbuild heads the globals module with its path. */
 const DECKY_BUNDLE = /^\/\/ .*\bdecky\/src\/globals\.ts$/m;
 
@@ -211,11 +213,12 @@ const UNAVAILABLE = new Map<string, string>([
 
 /**
  * Checks the bundled module: it parses as ES2023, has no `import`/`export … from`/`import()`,
- * no leftover `require`, and which unavailable globals it references (warnings; a `typeof X`
+ * no leftover `require` (a warning in a Decky bundle), and which unavailable globals it references (warnings; a `typeof X`
  * check does not count).
  */
 export function checkBundle(code: string, file: string): Diagnostic[] {
-  const provided = DECKY_BUNDLE.test(code) ? DECKY_GLOBALS : new Set<string>();
+  const fork = DECKY_BUNDLE.test(code);
+  const provided = fork ? DECKY_GLOBALS : new Set<string>();
   const diags: Diagnostic[] = [];
   let program: AnyNode;
   try {
@@ -288,8 +291,9 @@ export function checkBundle(code: string, file: string): Diagnostic[] {
     }
   };
   visit(program, undefined, undefined);
+  // Libraries Decky plugins bundle look for require and do without (localforage, moment).
   if (/\bDynamic require of "/.test(code)) {
-    diags.push({ severity: "error", code: "build.require", file, message: "the bundle calls require() on a module esbuild could not bundle; the runtime has no CommonJS loader" });
+    diags.push({ severity: fork ? "warning" : "error", code: "build.require", file, message: "the bundle calls require() on a module esbuild could not bundle; the runtime has no CommonJS loader" });
   }
   const reported = new Set<string>();
   for (const r of refs) {

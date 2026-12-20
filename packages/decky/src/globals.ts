@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 /**
  * The browser globals Decky frontends expect (SPEC §5.6), set before the plugin's modules run: `window`
- * (`globalThis`, an EventTarget like a browser's, whose `innerWidth`, `innerHeight` and `resize` follow `layout`),
+ * and `self` (`globalThis`, an EventTarget like a browser's, whose `innerWidth`, `innerHeight` and `resize` follow `layout`),
  * `SP_REACT`, `SP_REACTDOM`, `DFL`, the renderer's `document` (§6.8 rule 11), minimal `Event`,
  * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
- * time zone, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
+ * time zone, the observers, `LocalizationManager` with Steam's language and no texts, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
  * and `getComputedStyle`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
 import { dateMethods, intl, numberString } from "./intl.js";
-import { bg, bridge, broker, document, EventTarget, unsupported } from "./renderer.js";
+import { bg, bridge, broker, document, EventTarget, IntersectionObserver, MutationObserver, ResizeObserver, unsupported } from "./renderer.js";
 
 class Event {
   defaultPrevented = false;
@@ -140,9 +140,11 @@ export async function loadLocalStorage() {
 const g = globalThis as any;
 const win = new EventTarget();
 const b = bridge();
+const locale = `${b.locale ?? "en"}`.toLowerCase();
 Object.assign(g, {
   Date: localDate(() => (Array.isArray(b.utcOffsets) ? b.utcOffsets : [[0, Number(b.utcOffsetMin) || 0]])),
   window: g,
+  self: g,
   SP_REACT: React,
   SP_REACTDOM: { createPortal: DFL.createPortal },
   DFL,
@@ -157,6 +159,16 @@ Object.assign(g, {
   SteamClient: DFL.SteamClient,
   open: (url: unknown) => void DFL.Navigation[/^https?:/i.test(`${url}`) ? "NavigateToExternalWeb" : "Navigate"](url),
   navigator: { language: b.locale, languages: [b.locale] },
+  // Steam's names for its languages: a region only where Steam has two of the language.
+  LocalizationManager: {
+    m_rgLocalesToUse: [/^(pt-br|es-419|zh-cn|zh-tw)$/.test(locale) ? locale : locale.split("-")[0]],
+    m_mapTokens: new Map(),
+    m_mapFallbackTokens: new Map(),
+    LocalizeString: () => undefined,
+  },
+  IntersectionObserver,
+  MutationObserver,
+  ResizeObserver,
   // The sandbox draws no frames: a frame is a 16 ms timer.
   requestAnimationFrame: (run: (t: number) => unknown) => setTimeout(() => run(Date.now()), 16),
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
