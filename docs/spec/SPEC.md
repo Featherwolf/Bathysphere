@@ -1173,7 +1173,7 @@ and `layer` the latest's, `boxes` joined, the latest's alone once they would be 
 within a line); the reply is not used.
 `ctx` is `{appid, name, isShortcut, installed}` for game-page sections and menus: Steam shows the page and menu of
 every game in the library, and one never installed on this device has no manifest, so a Steam appid hostd does not
-know there has `name` `""` and `installed` false (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
+know there has `installed` false and Steam's own `name` for it (L2: `shim.internal` `app.name`, §7.1), `""` when Steam gives none within a second (a shortcut it does not know, or Home's, is `ENOENT`). For panels,
 quick access tabs, routes and commands it is `{appid?}`: the game page on screen (the last `gamePage.opened` while
 Steam's route is still that page), else the running game, else absent. Home's shortcut is never an app (§8.3): while
 Home has focus, the running game is the one that ran before Home, if it still runs. A route's ctx is
@@ -2014,7 +2014,7 @@ Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no
     `appStore` is there for a manifest with `steam.apps.read` only, since a defined one breaks plugins that test for it.
     Plugins read it while they render, so it is a copy of `steam.apps.list`, read before the plugin's modules run and
     again when a surface opens, at most once a minute: the games installed on this device, with non-Steam ones under
-    `steam.shortcuts.read`, and the game of a game-page section (its name empty when it is not installed and was not before). A read that takes more
+    `steam.shortcuts.read`, and the game of a game-page section (of one never installed here, the name is Steam's, or empty when Steam gives none). A read that takes more
     than 2 s at the start goes on after it. It has `GetAppOverviewByAppID`,
     `GetAppOverviewByGameID` and `allApps`. An overview is one object per app, with `appid`, `display_name`, `app_type` (1, or
     1073741824 for a non-Steam game; the host does not know Steam's others), `installed`, `BIsShortcut()`,
@@ -3037,7 +3037,7 @@ decided separately (§7.2).
   with the media worker's re-encoded copy.
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
-  unregistered after it or after 2 s, and `launchOptions.set {appid, text} -> {}`; any other `op` → `EINVAL`),
+  unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, and `app.name {appid} -> {name}`, `""` for an app Steam does not know; any other `op` → `EINVAL`),
   (Phase D) `shim.register {id, handle, method, args} -> {}` and `shim.unregister {id, handle} -> {}` (§7.2),
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
   `quickAccessTab`, `contextMenu` or (Phase D) `route`; `icon` an `asset:` path the shim fetches with `media.get`,
@@ -3165,6 +3165,7 @@ decided separately (§7.2).
   `app.stopped`, the running app), `User.RegisterForPrepareForSystemSuspendProgress` and
   `User.RegisterForResumeSuspendedGamesProgress` (`steam.suspend`, `steam.resume`),
   `SteamUIStore.MainRunningAppID` (fallback `SteamUIStore.m_runningAppIDs`) for the running app,
+  `appStore.GetAppOverviewByAppID` (an app's `display_name`, for the ctx of a game never installed here),
   `g_PopupManager.GetPopups` and `GetName` with the main window's `location` and `navigation` (route watch,
   `gamePage.opened`, `gamePage.closed`), and the globals `CLSTAMP`, `location` and `navigation`. The list
   equals bathys-proto's (a test compares them). compat-ci's shim lint takes both lists (`--host-internal
@@ -4483,7 +4484,7 @@ version 4, and the Vite pack is verified on the public beta of 2026-12-03 (CLSTA
 holds no webpack build newer than the webpack pack's verified one).
 For the first downloadable version, measured on EnhancedGV's fork under hostd with the real network: a fork's game-page content is a
 component of `definePlugin`'s `gamePageSections`, drawn in its section with the section's ctx (§5.6, §7.3); a game
-never installed on the device has an app ctx without a name (§5.2, §8.2); the stand-ins' globals gain `navigator`'s
+never installed on the device has an app ctx too, with the name Steam gives it (§5.2, §7.1, §8.2); the stand-ins' globals gain `navigator`'s
 languages and `requestAnimationFrame`, a ref's element reads as shown, empty and, as a video, playing, HTML set with
 `dangerouslySetInnerHTML` is `richText`, and an enabled button around an image is a `card` (§5.6); and `build`
 copies a backend's `package.json` (§5.6).

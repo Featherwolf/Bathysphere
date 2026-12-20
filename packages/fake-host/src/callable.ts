@@ -38,6 +38,7 @@ export const HOST_INTERNAL_METHODS: readonly string[] = [
 export const HOST_INTERNAL_STORES: Readonly<Record<string, readonly string[]>> = {
   g_PopupManager: ["GetPopups", "GetName", "window.location", "window.navigation"],
   SteamUIStore: ["MainRunningAppID", "m_runningAppIDs"],
+  appStore: ["GetAppOverviewByAppID"],
 };
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
