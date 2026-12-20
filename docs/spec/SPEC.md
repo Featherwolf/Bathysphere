@@ -1459,17 +1459,19 @@ Per method:
   `data/plugin-data/<id>/artwork-backup/`; `reset` restores it, or removes the file when there was none.
 - `steam.storage.usage`: the apps with a folder in `steamapps/shadercache` or `steamapps/compatdata` of any Steam library
   (folder names that are app ids; Home's shortcut never), with the bytes of their regular files, most first; the walk
-  follows no links and stops at 1,000,000 entries (`EQUOTA`). 1 call per second, 1 `steam.storage.*` in flight.
+  follows no links and stops at 1,000,000 entries (`EQUOTA`). 2 calls per second (one per kind), 1 `steam.storage.*` in flight.
 - `steam.storage.clear`: needs a user activation within 5 s; refuses a running game's app id and one without a folder
   (`EBUSY`, `ENOENT`, before asking). hostd then shows its own confirm (§5.3 dialogs, the 1 s input delay) in the
   renderer the plugin was used in: "Delete shader cache?" or "Delete game data?", the plugin's name, the games with
   their sizes, and for compatibility data "Games may keep saves and settings here that are not in Steam Cloud."
-  Cancelled → `ECANCELED`. It removes each folder without following links (a link is removed, not followed).
+  Cancelled → `{appids: [], bytes: 0}`. It removes each folder without following links (a link is removed, not followed).
 - `steam.movies.set`: `path` is `asset:<package path>`, a path under `files/` (needs `files.plugin`) or under
   `decky/runtime/` (the Decky backend's runtime dir); a webm (EBML header) of ≤ 50 MiB (`EQUOTA`, `EINVAL`). hostd copies
   it to Steam's `config/uioverrides/movies/<file>` (`deck_startup.webm`, `steam_os_suspend.webm`,
   `steam_os_suspend_from_throbber.webm`) as `steam.artwork.set` writes, saving the user's own file first to
-  `data/plugin-data/<id>/movies-backup/`; `reset` restores it, or removes the file when there was none. Steam plays it
+  `data/plugin-data/<id>/movies-backup/`; a later `set` while Steam's file is no longer the plugin's is `EBUSY`. `reset`
+  removes the plugin's file and restores the saved one; while Steam's file is someone else's it changes nothing and keeps
+  the saved one. Steam plays it
   as it is: it is not re-encoded.
 - `system.info`: `vendor`, `product`, `board` are DMI strings (`""` when unreadable; serials are never read);
   `os` from os-release (`id` = ID, `name` = NAME, `version` = VERSION_ID or BUILD_ID, `""` if neither);
@@ -3595,7 +3597,8 @@ sends it, and a push without it means 4,000),
 `overlay.visibility {shown}`, `dialog.open {dialogId, plugin, pluginName, kind:
 "confirm"|"details"|"openUrl"|"hardware"|"action", over?, title, body?, lines?, ok?, cancel?, destructive?, url?, domain?,
 confirm?, knob?, prompt?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable domain,
-`confirm` whether it is a confirm, §5.3; `hardware` is a §4 hardware confirm with host-written text and `knob`,
+`confirm` whether it is a confirm, §5.3; for a `confirm` hostd writes itself, `steam.storage.clear`'s, `true`: hostd
+refuses an OK within its 1 s input delay; `hardware` is a §4 hardware confirm with host-written text and `knob`,
 sent only to Home and overlay connections; `action` (Phase D) is a §12 root-action approval with its §4.1 lines as
 `prompt`, sent only to Home connections; a host dialog of no plugin, such as the Steam restart confirm,
 carries `plugin` `io.github.featherwolf.bathysphere` and `pluginName` `Bathysphere`, §3.2),

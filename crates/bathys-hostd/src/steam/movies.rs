@@ -22,15 +22,17 @@ pub fn set(movies: &Path, backups: &Path, movie: SteamMovie, video: &[u8]) -> Rp
     ensure_dir(backups)?;
     let (m, b) = (open_dir_rw(movies)?, open_dir_rw(backups)?);
     let (name, note) = (movie.file(), format!("{}.written", movie.file()));
-    // The first write saves what is there (unless it is a link or special file: then it is left alone).
-    if matches!(existing(&b, &note)?, Existing::None) {
-        match existing(&m, name)? {
-            Existing::Other => {
-                return Err(rpc_err(ErrorCode::Eperm, "Steam's movie is a link or special file; it is left alone"))
-            }
-            Existing::Regular(own) => write_into(&b, name, &own)?,
-            Existing::None => {}
+    // The first write saves what is there; a later one replaces only the plugin's own (a link or special file, or a
+    // movie someone put there since, is left alone).
+    match (existing(&b, &note)?, existing(&m, name)?) {
+        (_, Existing::Other) => {
+            return Err(rpc_err(ErrorCode::Eperm, "Steam's movie is a link or special file; it is left alone"))
         }
+        (Existing::None, Existing::Regular(own)) => write_into(&b, name, &own)?,
+        (Existing::Regular(w), Existing::Regular(now)) if sha_hex(&now).as_bytes() != w.as_slice() => {
+            return Err(rpc_err(ErrorCode::Ebusy, "Steam's movie changed since the plugin set it; reset it first"))
+        }
+        _ => {}
     }
     write_into(&b, &note, sha_hex(video).as_bytes())?;
     write_into(&m, name, video)
@@ -48,8 +50,11 @@ pub fn reset(movies: &Path, backups: &Path, movie: SteamMovie) -> RpcResult<()> 
                 .map_err(|e| internal(format!("movies: {e}")))?;
         }
     }
-    if let (Existing::Regular(own), Existing::None) = (existing(&b, name)?, existing(&m, name)?) {
-        write_into(&m, name, &own)?;
+    // The saved movie goes back, and only then is it forgotten: while Steam holds another's, both stay.
+    match (existing(&b, name)?, existing(&m, name)?) {
+        (Existing::Regular(own), Existing::None) => write_into(&m, name, &own)?,
+        (Existing::None, Existing::None) => {}
+        _ => return Ok(()),
     }
     for f in [name, note.as_str()] {
         let _ = rustix::fs::unlinkat(&b, f, rustix::fs::AtFlags::empty());
@@ -77,10 +82,18 @@ mod tests {
         set(&movies, &bk, SteamMovie::Suspend, b"\x1a\x45\xdf\xa3 ours").unwrap();
         reset(&movies, &bk, SteamMovie::Suspend).unwrap();
         assert!(!movies.join("steam_os_suspend.webm").exists());
+        // Someone else's movie since: a set refuses it, a reset leaves it and keeps the user's, which comes back on
+        // the plugin's reset once the other is gone.
+        let throbber = movies.join("steam_os_suspend_from_throbber.webm");
+        std::fs::write(&throbber, b"user").unwrap();
         set(&movies, &bk, SteamMovie::Throbber, b"\x1a\x45\xdf\xa3 ours").unwrap();
-        std::fs::write(movies.join("steam_os_suspend_from_throbber.webm"), b"someone else").unwrap();
+        std::fs::write(&throbber, b"someone else").unwrap();
+        assert_eq!(set(&movies, &bk, SteamMovie::Throbber, b"\x1a\x45\xdf\xa3 2").unwrap_err().code, ErrorCode::Ebusy);
         reset(&movies, &bk, SteamMovie::Throbber).unwrap();
-        assert_eq!(std::fs::read(movies.join("steam_os_suspend_from_throbber.webm")).unwrap(), b"someone else");
+        assert_eq!(std::fs::read(&throbber).unwrap(), b"someone else");
+        std::fs::remove_file(&throbber).unwrap();
+        reset(&movies, &bk, SteamMovie::Throbber).unwrap();
+        assert_eq!(std::fs::read(&throbber).unwrap(), b"user", "never lost");
         reset(&movies, &bk, SteamMovie::Boot).unwrap();
         // A link in Steam's folder is never written through.
         std::fs::remove_file(&boot).unwrap();

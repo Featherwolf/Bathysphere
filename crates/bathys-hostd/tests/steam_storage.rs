@@ -100,8 +100,10 @@ async fn a_clear_needs_a_press_and_the_users_yes() {
 
     // Yes deletes that game's folder only.
     let d = ask(&mut home, 802, ev("h:1")).await;
-    tokio::time::sleep(Duration::from_millis(1100)).await;
     let dialog = d.p["dialogId"].as_str().unwrap().to_owned();
+    let yes = json!({"dialogId": dialog, "value": true});
+    assert!(home.request("dialog.answer", yes.clone()).await.is_err(), "a yes within the 1 s input delay is refused");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     home.request("dialog.answer", json!({"dialogId": dialog, "value": true})).await.unwrap();
     let r = result_n(&h, &id, 3).await;
     assert_eq!(r["clear"]["ok"], json!({"appids": [620], "bytes": 1500}));

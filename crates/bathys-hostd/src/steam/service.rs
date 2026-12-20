@@ -556,7 +556,7 @@ impl Svc {
             url: None,
             domain: None,
             knob: None,
-            confirm: None,
+            confirm: Some(true),
             prompt: None,
         };
         let svc = self.ctx.svc();

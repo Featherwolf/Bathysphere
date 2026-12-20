@@ -558,7 +558,7 @@ impl HostDialogs {
             util::random::try_hex(16).map_err(|_| crate::types::internal("the OS random source is unavailable"))?;
         dialog.dialog_id = id.clone();
         let delayed = matches!(dialog.kind, DialogKind::Hardware | DialogKind::Action)
-            || (dialog.kind == DialogKind::OpenUrl && dialog.confirm == Some(true));
+            || (matches!(dialog.kind, DialogKind::OpenUrl | DialogKind::Confirm) && dialog.confirm == Some(true));
         let (tx, rx) = oneshot::channel();
         {
             let mut t = self.lock();

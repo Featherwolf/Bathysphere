@@ -2536,7 +2536,8 @@ pub struct DialogOpenPush {
     /// `hardware`: the knob the confirm is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob: Option<crate::hardware::Knob>,
-    /// `openUrl`: whether the sheet is a confirm.
+    /// `openUrl`: whether the sheet is a confirm; a host-written `confirm` (`steam.storage.clear`): true, for the 1 s input
+    /// delay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<bool>,
     /// `action`: the approval's §4.1 lines in order.
