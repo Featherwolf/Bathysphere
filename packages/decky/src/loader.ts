@@ -13,13 +13,18 @@
  * the callback of a `SteamClient` registration.
  */
 import "./globals.js";
-import { createElement, Fragment, isValidElement } from "react";
+import { cloneElement, createElement, Fragment, isValidElement } from "react";
 import { know, loadLibrary } from "./library.js";
+import { drawAgain } from "./texts.js";
 import { listeners, RouteParams, routes, serverAPI, state, steamCallback } from "./index.js";
 import { bg, bridge, broker, fail, handlers, laid, mount, opt, unmount, update, type Root } from "./renderer.js";
 
 type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any>; format?: string };
 const ref = ({ surface, id, inst }: Ref) => ({ surface, id, inst });
+
+/** A copy of an element and the elements in its children, which React all draws again. */
+const fresh = (n: any): any =>
+  Array.isArray(n) ? n.map(fresh) : isValidElement(n) ? cloneElement(n, (n.props as any).children === undefined ? undefined : { children: fresh((n.props as any).children) }) : n;
 
 /** Does it hold a component, which may be pressed? A title in plain elements is the host's to draw. */
 const live = (n: any): boolean => (Array.isArray(n) ? n.some(live) : isValidElement(n) && ((typeof n.type !== "string" && n.type !== Fragment) || live((n.props as any).children)));
@@ -27,7 +32,11 @@ const live = (n: any): boolean => (Array.isArray(n) ? n.some(live) : isValidElem
 export function start(definePlugin: (api: typeof serverAPI) => any) {
   let plugin: any;
   /** Open surface instances; `sent` once the host has a root's first tree. */
-  const roots = new Map<number, Root & { sent?: boolean; params?: string }>();
+  const roots = new Map<number, Root & { sent?: boolean; params?: string; el?: unknown }>();
+  drawAgain.run = () => {
+    roots.forEach((r) => update(r, fresh(r.el)));
+    if (state.modal?.root) update(state.modal.root, fresh(state.modal.el));
+  };
   const quickAccess = (open: boolean) => {
     state.quickAccess = open;
     state.watchers.forEach((w) => w());
@@ -59,7 +68,8 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
         // the page may be of a game that is not installed, which the library does not list
         if (surface === "gamePageSection" && p.ctx) know(p.ctx as Parameters<typeof know>[0]);
         if (surface === "quickAccessTab") quickAccess(true);
-        r = mount(content(p), (root: Root & { sent?: boolean }) => {
+        const el = content(p);
+        r = mount(el, (root: Root & { sent?: boolean }) => {
           if (!root.sent) return;
           if (root.error === undefined) return bridge().pushTree(surface, id, root.tree, inst);
           // Dropped: the host renders again (ui.refresh), and that render fails with EPLUGIN.
@@ -67,10 +77,11 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
           bg(broker("ui.refresh", { surface, id, inst }));
         }, undefined, p.format);
         r.at = { surface, id, inst };
+        r.el = el;
         roots.set(inst, r);
       } else if (surface === "route" && JSON.stringify(p.ctx?.params ?? {}) !== r.params) {
         r.sent = false;
-        update(r, content(p));
+        update(r, (r.el = content(p)));
       }
       if (surface === "route") r.params = JSON.stringify(p.ctx?.params ?? {});
       if (r.error !== undefined) throw fail("EPLUGIN", r.error instanceof Error ? r.error.message : `${r.error}`);

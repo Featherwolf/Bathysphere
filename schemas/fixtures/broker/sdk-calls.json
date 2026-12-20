@@ -372,6 +372,14 @@
       "p": {}
     },
     {
+      "m": "steam.texts.get",
+      "p": {
+        "keys": [
+          "Settings_Bluetooth_Devices"
+        ]
+      }
+    },
+    {
       "m": "steam.artwork.set",
       "p": {
         "appid": 570,

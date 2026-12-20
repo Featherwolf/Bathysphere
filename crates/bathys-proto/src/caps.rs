@@ -76,6 +76,7 @@ pub const METHODS: &[MethodSpec] = &[
     m("steam.gamefiles.read", Some(P::SteamGamefilesRead)),
     m("steam.gamefiles.fileVersion", Some(P::SteamGamefilesRead)),
     m("steam.user.current", Some(P::SteamUserRead)),
+    m("steam.texts.get", None),
     m("steam.artwork.set", Some(P::SteamArtwork)),
     m("steam.artwork.reset", Some(P::SteamArtwork)),
     m("system.info", Some(P::SystemInfo)),

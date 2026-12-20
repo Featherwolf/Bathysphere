@@ -289,6 +289,10 @@ export const PROTO_TABLES = {
       "steam.user.read"
     ],
     [
+      "steam.texts.get",
+      null
+    ],
+    [
       "steam.artwork.set",
       "steam.artwork"
     ],

@@ -89,7 +89,7 @@ export const {
   wrapReactType,
 } = Object.fromEntries(UNSUPPORTED.map((n) => [n, unsupported(n)])) as Record<(typeof UNSUPPORTED)[number], (...args: unknown[]) => never>;
 
-type Modal = { id?: string; closed?: boolean; root?: Root; close(): Promise<unknown>; cancel(): void };
+type Modal = { id?: string; closed?: boolean; root?: Root; el?: unknown; close(): Promise<unknown>; cancel(): void };
 /** Set by the loader: the surface instance the user last used (a modal's parent, with its format), the modal, the Quick Access tab. */
 export const state = {
   active: undefined as { surface: string; id: string; inst: number; format?: string } | undefined,
@@ -309,7 +309,7 @@ export function showModal(element: unknown) {
   const after = state.modal?.close() ?? Promise.resolve();
   const modal: Modal = { close, cancel };
   const withClose = (e: unknown) => (isValidElement(e) ? cloneElement(e, { closeModal: close }) : e);
-  const root = (modal.root = mount(withClose(element), (r) => {
+  const root = (modal.root = mount((modal.el = withClose(element)), (r) => {
     if (modal.closed) return;
     if (r.error !== undefined) queueMicrotask(close);
     else if (modal.id) bridge().pushTree("modal", modal.id, r.tree);

@@ -37,7 +37,7 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["steam.apps.launchOptions.get", "steam.apps.launchOptions"], ["steam.apps.launchOptions.set", "steam.apps.launchOptions"],
   ["steam.gamefiles.find", "steam.gamefiles.read"], ["steam.gamefiles.stat", "steam.gamefiles.read"],
   ["steam.gamefiles.read", "steam.gamefiles.read"], ["steam.gamefiles.fileVersion", "steam.gamefiles.read"],
-  ["steam.user.current", "steam.user.read"],
+  ["steam.user.current", "steam.user.read"], ["steam.texts.get", null],
   ["steam.artwork.set", "steam.artwork"], ["steam.artwork.reset", "steam.artwork"],
   ["system.info", "system.info"], ["system.hardware.get", "system.info"],
   ["system.hardware.release", null],

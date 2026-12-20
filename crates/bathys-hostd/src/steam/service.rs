@@ -46,6 +46,7 @@ use crate::steam::cdp::{
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
 use crate::steam::shim::{ShimLink, ShimRequest};
+use crate::steam::texts;
 use crate::steam::{
     artwork, callable, flag, l3, launchopts, registrations, restart, session, SteamConfig, SteamHealthReport,
     SteamService,
@@ -1302,11 +1303,36 @@ impl Svc {
             }
             "steam.apps.details" => {
                 let ap = b::parse_params::<methods::SteamAppsDetails>(p)?;
-                to_value(
-                    &apps::details(&self.steam, ap.appid, plugin.has(Permission::SteamShortcutsRead), &home).await?,
-                )
+                match apps::details(&self.steam, ap.appid, plugin.has(Permission::SteamShortcutsRead), &home).await {
+                    // A game never installed here: its name, when Steam knows it.
+                    Err(e) if e.code == ErrorCode::Enoent => match self.app_ctx(ap.appid).await?.name {
+                        name if name.is_empty() => Err(e),
+                        name => to_value(&b::AppDetails {
+                            appid: ap.appid,
+                            name,
+                            installed: false,
+                            is_shortcut: false,
+                            install_dir: None,
+                            size_on_disk: None,
+                            build_id: None,
+                            last_updated: None,
+                            compat_tool: None,
+                            shortcut: None,
+                        }),
+                    },
+                    r => to_value(&r?),
+                }
             }
             "steam.apps.current" => to_value(&self.current_app().await?),
+            "steam.texts.get" => {
+                let tp = b::parse_params::<methods::SteamTextsGet>(p)?;
+                let dir = self.steam.root().rpc()?.path.join("steamui/localization");
+                let lang = lock(&self.st).locale.steam_language.clone().unwrap_or_else(|| "english".into());
+                let texts = tokio::task::spawn_blocking(move || texts::pick(&tp.keys, &texts::texts(&dir, &lang)))
+                    .await
+                    .map_err(|e| rpc_err(ErrorCode::Einternal, e.to_string()))?;
+                to_value(&b::SteamTexts { texts })
+            }
             "steam.apps.launch" => {
                 let ap = b::parse_params::<methods::SteamAppsLaunch>(p)?;
                 if apps::lookup(&self.steam, ap.appid, &home).await?.is_shortcut() {

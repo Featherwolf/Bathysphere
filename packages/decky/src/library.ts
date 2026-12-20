@@ -8,7 +8,16 @@ import { bg, bridge, broker, opt } from "./renderer.js";
 
 type App = { appid: number; name: string; installed: boolean; isShortcut?: boolean; sizeOnDisk?: number; lastPlayed?: number; playtimeMinutes?: number };
 const apps = new Map<number, object>();
-const byAppID = (appid: number) => apps.get(Number(appid));
+const asked = new Set<number>();
+/** An app's overview; for one the library does not list, Steam's name is asked for the next look. */
+const byAppID = (appid: number) => {
+  const id = Number(appid);
+  if (!apps.has(id) && Number.isInteger(id) && id > 0 && !asked.has(id)) {
+    asked.add(id);
+    bg(broker("steam.apps.details", { appid: id }).then(know, () => asked.delete(id)));
+  }
+  return apps.get(id);
+};
 const appStore = {
   GetAppOverviewByAppID: byAppID,
   /** A non-Steam game's id holds its app id in the upper half. */

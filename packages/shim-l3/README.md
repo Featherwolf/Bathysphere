@@ -184,12 +184,11 @@ opens routes in Home.
 
 ### Library context menu (`contextMenu`)
 
-The library app context menu class (`contextMenu.libraryApp`, live) gets one chain-safe wrapper
-on `prototype.render` that appends `contextMenu.menuItem` entries; selecting one sends `menu.run`
-with the app's appid. The class comes from
-`contextMenu.libraryAppOpener`, the exported component that draws it, run once at start; without that lookup it
-is met when a game's menu first opens, and that one menu lacks the entries. A menu that Steam draws again while
-it is open loses them. Restored on teardown.
+The library app context menu class (`contextMenu.libraryApp`, live) draws its `additionalActions` prop; a
+`props` accessor on its prototype adds `contextMenu.menuItem` entries there whenever the menu gets props, so every
+draw has them. Selecting one sends `menu.run` with the app's appid. The class comes from
+`contextMenu.libraryAppOpener`, the exported component that draws it, run once at start; without that lookup it is
+met when a game's menu first opens, and that one menu lacks the entries. Stopped, the accessor passes props through.
 
 ### Element trees (`elements`)
 

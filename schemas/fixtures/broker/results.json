@@ -153,6 +153,11 @@
       "steamid": "76561197960287930",
       "persona": "alice"
     },
+    "steam.texts.get": {
+      "texts": {
+        "Settings_Bluetooth_Devices": "Devices"
+      }
+    },
     "steam.artwork.set": {},
     "steam.artwork.reset": {},
     "system.info": {

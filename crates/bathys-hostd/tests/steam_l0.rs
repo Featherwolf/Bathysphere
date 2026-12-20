@@ -397,6 +397,10 @@ async fn artwork_is_for_every_game_steam_knows() {
     assert!(!unknown(call(&h, &c, "steam.artwork.set", set(570)).await.unwrap_err()));
     assert!(unknown(call(&h, &blind, "steam.artwork.set", set(570)).await.unwrap_err()), "needs steam.apps.read");
     assert!(unknown(call(&h, &c, "steam.artwork.set", set(999_999)).await.unwrap_err()), "Steam does not know it");
+    // Its details: only the name Steam knows.
+    let d = call(&h, &c, "steam.apps.details", json!({"appid": 570})).await.unwrap();
+    assert_eq!(d, json!({"appid": 570, "name": "Dota 2", "installed": false, "isShortcut": false}));
+    assert_eq!(code(call(&h, &c, "steam.apps.details", json!({"appid": 999_999})).await), ErrorCode::Enoent);
 
     let grid = steam_root(&h).join("userdata/39734273/config/grid");
     fs::create_dir_all(&grid).unwrap();

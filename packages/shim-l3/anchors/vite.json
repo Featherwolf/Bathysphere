@@ -498,7 +498,7 @@
     },
     {
       "id": "contextMenu.libraryApp",
-      "description": "The library app context menu (a class component). Entries are added by one chain-safe wrapper around its render (the approach of the GabeCubeAura and SteamGridDB plugins); found by its method names.",
+      "description": "The library app context menu (a class component). It draws its additionalActions prop, where the entries are added; found by its method names and that prop.",
       "kind": "component",
       "eras": [
         "webpack",
@@ -509,7 +509,8 @@
       "find": {
         "props": [
           "GetOnSelectFunctionForAppActions",
-          "AddToNewCollection"
+          "AddToNewCollection",
+          "additionalActions"
         ],
         "types": [
           "class"

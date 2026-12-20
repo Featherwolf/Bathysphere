@@ -7,13 +7,14 @@
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
- * time zone, the observers, `appStore` (src/library.ts), `LocalizationManager` with Steam's language and no texts, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
+ * time zone, the observers, `appStore` (src/library.ts), `LocalizationManager` with Steam's language and its texts (src/texts.ts), `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
  * and `getComputedStyle`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
 import { dateMethods, intl, numberString } from "./intl.js";
 import { loadLibrary } from "./library.js";
+import { texts } from "./texts.js";
 import { bg, bridge, broker, document, EventTarget, IntersectionObserver, MutationObserver, ResizeObserver, unsupported } from "./renderer.js";
 
 class Event {
@@ -163,9 +164,9 @@ Object.assign(g, {
   // Steam's names for its languages: a region only where Steam has two of the language.
   LocalizationManager: {
     m_rgLocalesToUse: [/^(pt-br|es-419|zh-cn|zh-tw)$/.test(locale) ? locale : locale.split("-")[0]],
-    m_mapTokens: new Map(),
+    m_mapTokens: texts,
     m_mapFallbackTokens: new Map(),
-    LocalizeString: () => undefined,
+    LocalizeString: (token: unknown) => texts.get(`${token}`.replace(/^#/, "")),
   },
   IntersectionObserver,
   MutationObserver,

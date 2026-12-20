@@ -521,6 +521,10 @@ test("library context menu: our entry is added and runs menu.run with the appid"
   assert.deepEqual(run.p, { plugin: PLUGIN, id: "pin", ctx: { appid: 570 } });
   // Steam's own entries are still there
   assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="menu:Play"]')`), true);
+  // and ours stay when Steam draws the open menu again
+  await host.fake("redrawMenu()");
+  await page.waitForTimeout(100);
+  assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), true);
   assert.deepEqual(pageErrors, []);
 });
 
