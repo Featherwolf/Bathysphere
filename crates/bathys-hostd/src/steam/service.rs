@@ -1328,13 +1328,9 @@ impl Svc {
                 let tp = b::parse_params::<methods::SteamTextsGet>(p)?;
                 let dir = self.steam.root().rpc()?.path.join("steamui/localization");
                 let lang = lock(&self.st).locale.steam_language.clone().unwrap_or_else(|| "english".into());
-                let texts = tokio::task::spawn_blocking(move || {
-                    let english = texts::read(&dir, "english").unwrap_or_default();
-                    let own = if lang == "english" { None } else { texts::read(&dir, &lang) };
-                    texts::pick(&tp.keys, own.as_ref().unwrap_or(&english), &english)
-                })
-                .await
-                .map_err(|e| rpc_err(ErrorCode::Einternal, e.to_string()))?;
+                let texts = tokio::task::spawn_blocking(move || texts::pick(&tp.keys, &texts::texts(&dir, &lang)))
+                    .await
+                    .map_err(|e| rpc_err(ErrorCode::Einternal, e.to_string()))?;
                 to_value(&b::SteamTexts { texts })
             }
             "steam.apps.launch" => {

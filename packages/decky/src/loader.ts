@@ -22,6 +22,10 @@ import { bg, bridge, broker, fail, handlers, laid, mount, opt, unmount, update, 
 type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any>; format?: string };
 const ref = ({ surface, id, inst }: Ref) => ({ surface, id, inst });
 
+/** A copy of an element and the elements in its children, which React all draws again. */
+const fresh = (n: any): any =>
+  Array.isArray(n) ? n.map(fresh) : isValidElement(n) ? cloneElement(n, (n.props as any).children === undefined ? undefined : { children: fresh((n.props as any).children) }) : n;
+
 /** Does it hold a component, which may be pressed? A title in plain elements is the host's to draw. */
 const live = (n: any): boolean => (Array.isArray(n) ? n.some(live) : isValidElement(n) && ((typeof n.type !== "string" && n.type !== Fragment) || live((n.props as any).children)));
 
@@ -29,8 +33,10 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
   let plugin: any;
   /** Open surface instances; `sent` once the host has a root's first tree. */
   const roots = new Map<number, Root & { sent?: boolean; params?: string; el?: unknown }>();
-  // a copy of the element, which React draws again
-  drawAgain.run = () => roots.forEach((r) => update(r, isValidElement(r.el) ? cloneElement(r.el) : r.el));
+  drawAgain.run = () => {
+    roots.forEach((r) => update(r, fresh(r.el)));
+    if (state.modal?.root) update(state.modal.root, fresh(state.modal.el));
+  };
   const quickAccess = (open: boolean) => {
     state.quickAccess = open;
     state.watchers.forEach((w) => w());

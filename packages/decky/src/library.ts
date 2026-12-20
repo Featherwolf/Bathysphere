@@ -14,7 +14,7 @@ const byAppID = (appid: number) => {
   const id = Number(appid);
   if (!apps.has(id) && Number.isInteger(id) && id > 0 && !asked.has(id)) {
     asked.add(id);
-    bg(broker("steam.apps.details", { appid: id }).then(know, () => undefined));
+    bg(broker("steam.apps.details", { appid: id }).then(know, () => asked.delete(id)));
   }
   return apps.get(id);
 };

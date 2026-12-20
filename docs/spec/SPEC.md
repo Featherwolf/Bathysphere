@@ -1438,9 +1438,10 @@ Per method:
   `offset` the actual start and `size` the file size. `fileVersion`: the PE `VS_FIXEDFILEINFO` as `"a.b.c.d"`
   strings; not a PE file or no version resource → `null`; the host parser reads at most the first 16 MiB.
 - `steam.user.current`: `steamid` is the SteamID64 as a decimal string; `null` when nobody is logged in.
-- `steam.texts.get`: 1–64 `keys` of 1–128 ASCII letters, digits and `_` (`EINVAL` else); `texts` holds those of
-  Steam's `steamui/localization/steamui_<language>-json.js` in its language (`init.steamLanguage`), else English, and
-  leaves out the rest. They are Steam's own interface texts, so no permission guards them.
+- `steam.texts.get`: 1–64 `keys` of 1–128 ASCII letters, digits, `_`, `-` and `.` (`EINVAL` else); `texts` holds
+  those of Steam's `steamui/localization/shared_<language>-json.js` and `steamui_<language>-json.js` (the second
+  winning) in its language (`init.steamLanguage`), else English, and leaves out the rest; hostd reads the files
+  again only when they change. They are Steam's own interface texts, so no permission guards them.
 - `steam.artwork.set`: `appid` a game installed here, a non-Steam one, or with L2 and `steam.apps.read` any Steam knows
   (else `ENOENT`). `reset` takes any. With L2 Steam shows the change where it next draws the game (an `icon` from its
   next start, as every change without L2). A plugin's artwork may take 2 GiB (else `EQUOTA`). `path` is `asset:<package path>` or a path under the plugin's `files/` (needs

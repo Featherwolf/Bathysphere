@@ -137,7 +137,13 @@ export class ContextMenuPoint {
           return this[PROPS];
         },
         set(this: Record<symbol, unknown>, p: unknown) {
-          this[PROPS] = point.withEntries(p);
+          let out = p;
+          try {
+            out = point.withEntries(p);
+          } catch (e) {
+            point.d.clock.setTimeout(() => point.fail(`the entries failed: ${String((e as Error)?.message ?? e)}`), 0);
+          }
+          this[PROPS] = out;
         },
       });
     } catch {

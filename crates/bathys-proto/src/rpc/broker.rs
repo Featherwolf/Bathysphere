@@ -1046,15 +1046,15 @@ pub struct FileVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SteamTextsParams {
-    /// 1–64 keys of 1–128 ASCII letters, digits and `_`.
+    /// 1–64 keys of 1–128 ASCII letters, digits, `_`, `-` and `.`.
     pub keys: Vec<String>,
 }
 
 impl Validate for SteamTextsParams {
     fn validate(&self) -> Result<(), RpcError> {
-        let ok = |k: &String| (1..=128).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let ok = |k: &String| (1..=128).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
         if !(1..=64).contains(&self.keys.len()) || !self.keys.iter().all(ok) {
-            return Err(RpcError::invalid("`keys`: 1 to 64 keys of 1 to 128 ASCII letters, digits and `_`"));
+            return Err(RpcError::invalid("`keys`: 1 to 64 keys of 1 to 128 ASCII letters, digits, `_`, `-` and `.`"));
         }
         Ok(())
     }
