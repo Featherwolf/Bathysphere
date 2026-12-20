@@ -159,6 +159,8 @@ test("an @decky/api plugin with automatic JSX: defines, imported files and CSS, 
   try {
     const main = readFileSync(join(p.dir, "dist", "main.js"), "utf8");
     assert.doesNotMatch(main, /^\s*import[\s({]/m, "one module: dynamic import() is bundled in");
+    const packed = cli(["pack", "--no-build", "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
+    assert.deepEqual((JSON.parse(packed.stdout).diagnostics as { code: string }[]).filter((d) => d.code === "build.unavailable-global"), [], "pack knows the stand-ins' globals too");
     assert.ok(existsSync(join(p.dir, "dist", "assets", "logo.png")));
     assert.ok(existsSync(join(p.dir, "dist", "assets", "src", "img", "badge.png")), "an image from outside assets/ is copied into the package");
     const tab = await host.render("quickAccessTab", "main");

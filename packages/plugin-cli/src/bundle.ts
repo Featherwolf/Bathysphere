@@ -179,6 +179,8 @@ function decky(root: string, entry: string) {
 
 /** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` and `Intl` only these members; its XMLHttpRequest throws ENOTSUP. */
 const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages", "Intl.DateTimeFormat", "Intl.NumberFormat"]);
+/** A `--decky` bundle, which `pack --no-build` is not told of: esbuild heads the globals module with its path. */
+const DECKY_BUNDLE = /^\/\/ .*\bdecky\/src\/globals\.ts$/m;
 
 type AnyNode = Node & Record<string, unknown>;
 
@@ -212,7 +214,8 @@ const UNAVAILABLE = new Map<string, string>([
  * no leftover `require`, and which unavailable globals it references (warnings; a `typeof X`
  * check does not count).
  */
-export function checkBundle(code: string, file: string, provided: ReadonlySet<string> = new Set()): Diagnostic[] {
+export function checkBundle(code: string, file: string): Diagnostic[] {
+  const provided = DECKY_BUNDLE.test(code) ? DECKY_GLOBALS : new Set<string>();
   const diags: Diagnostic[] = [];
   let program: AnyNode;
   try {
@@ -347,7 +350,7 @@ export async function bundle(opts: BundleOptions): Promise<BundleResult> {
   const map = result.outputFiles.find((f) => f.path === `${outfile}.map`);
   if (!js) return { ok: false, diagnostics: [...diags, { severity: "error", code: "build.esbuild", message: "esbuild produced no output" }], inputs: [] };
   const code = Buffer.from(js.contents);
-  diags.push(...checkBundle(js.text, opts.main, fork ? DECKY_GLOBALS : undefined));
+  diags.push(...checkBundle(js.text, opts.main));
   const outMeta = result.metafile.outputs[relative(opts.root, outfile).split("\\").join("/")];
   const inputs = Object.entries(outMeta?.inputs ?? {})
     .map(([path, v]) => ({ path, bytesInOutput: v.bytesInOutput }))
