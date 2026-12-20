@@ -3214,8 +3214,9 @@ decided separately (§7.2).
   every context above the container re-provided, so its Focusables join Steam's focus tree there; no router or
   render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
   and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin
-  can neither cover nor style it. Focus moves into the page when it opens; B, when the tree does not use it, is
-  left to Steam, whose root goes back, as from its own pages, and the page closes with its location;
+  can neither cover nor style it; an element tree there is at least as tall as that space, so a percentage height
+  fills it, and one whose content is taller scrolls. Focus moves into the page when it opens; B, when the tree
+  does not use it, is left to Steam, whose root goes back, as from its own pages, and the page closes with its location;
   `route.close {plugin, id}` (§7.1, the plugin's `Navigation.NavigateBack`, §5.6) goes back the same way while the
   location is that page's path. Steam's side menus (the main menu and Quick Access) close when a page opens and on
   `sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through one reviewed Steam internal: the

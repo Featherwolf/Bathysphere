@@ -454,6 +454,29 @@ test("Tabs: Steam's tabbed page, its titles and contents in slots, its titles ne
   assert.deepEqual(pageErrors, []);
 });
 
+test("a route page: a percentage height fills the page below the bar, and a taller tree scrolls", async () => {
+  const tree = (height: string): Tree => ({ type: "elements", children: [{ key: "p", tag: "div", props: { class: "fill", style: { "margin-top": "40px", height } } }] });
+  await start(undefined, () => tree("calc(100% - 40px)"));
+  await host.until(() => host.lastHealth("elements"), "elements health");
+  await host.push("l3.mounts", { points: [...MOUNTS.points, { plugin: PLUGIN, pluginName: "Notes", point: "route", id: "board", title: "Board" }] });
+  await host.push("route.open", { plugin: PLUGIN, id: "board" });
+  const boxes = (): Promise<number[] | null> =>
+    host.value(`(() => {
+      const b = document.querySelector(".bathysphere-l3-route-body"), f = b?.querySelector('${SCOPE} .fill');
+      return f && [b.clientHeight, b.scrollHeight, f.getBoundingClientRect().height];
+    })()`);
+  const [client, scroll, fill] = (await host.until(boxes, "the page's tree"))!;
+  // (the body's padding is 16 px above and below)
+  assert.deepEqual([scroll, fill], [client, client! - 32 - 40]);
+  // a host dialog lies over the tree and adds nothing to scroll to
+  await host.push("dialog.open", { dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Open?")`), "the dialog");
+  assert.deepEqual(await boxes(), [client, client, fill]);
+  await host.push("surface.tree", { plugin: PLUGIN, surface: "route", id: "board", inst: 7, tree: tree("2000px"), rev: 9 });
+  await host.until(async () => (await boxes())?.[1] === 2000 + 40 + 32, "the taller tree scrolls");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("a main-window tree's slot, a Quick Access tab's modal's too, is not drawn where Steam puts it in another window (a menu of its own)", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await ctx.addInitScript("window.__menuInFrame = true");
