@@ -186,7 +186,8 @@ opens routes in Home.
 
 The library app context menu class (`contextMenu.libraryApp`, live) gets one chain-safe wrapper
 on `prototype.render` that appends `contextMenu.menuItem` entries; selecting one sends `menu.run`
-with the app's appid. Restored on teardown.
+with the app's appid. The class is met when a game's menu first opens, so the entries are there from the
+second opening after Steam starts; a menu that Steam draws again while it is open loses them. Restored on teardown.
 
 ### Element trees (`elements`)
 

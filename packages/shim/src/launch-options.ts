@@ -68,7 +68,7 @@ export function readLaunchOptions(
   });
 }
 
-/** `launchOptions.set`: the shim's only write; `{}` once Steam accepted the call. */
+/** `launchOptions.set`: `{}` once Steam accepted the call. */
 export function writeLaunchOptions(adapter: Adapter, appid: number, text: string): Record<string, never> {
   if (utf8Length(text) > MAX_LAUNCH_OPTIONS_BYTES) throw new ShimError("EINVAL", "launch options over 4,096 bytes");
   adapter.call("Apps.SetAppLaunchOptions", appid, text);

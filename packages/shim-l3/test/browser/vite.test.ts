@@ -161,7 +161,7 @@ test("vite: the game-page slot, the Quick Access tab and the context menu work o
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tab's tree");
   await host.fake("qam(false)");
 
-  await host.fake("set({ menuFor: 570 })");
+  await host.openMenu();
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), "our entry");
   assert.equal(await host.fake(`selectMenu("Pin note")`), true);
   const run = await host.until(() => host.ops("menu.run")[0], "menu.run");

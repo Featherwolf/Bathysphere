@@ -339,9 +339,39 @@ pub async fn reset(steam: &Steam, paths: &Paths, plugin: &PluginCtx, p: &Artwork
         .map_err(|e| internal(e.to_string()))?
 }
 
+/// The app's custom logo position, which Steam keeps beside its artwork; an error when it is none of Steam's.
+pub async fn logo_position(steam: &Steam, appid: u32) -> RpcResult<Option<String>> {
+    let grid = steam.root().rpc()?.grid_dir(steam.current_account_id().await.rpc()?);
+    tokio::task::spawn_blocking(move || read_logo_position(&grid, appid)).await.map_err(|e| internal(e.to_string()))?
+}
+
+fn read_logo_position(grid: &Path, appid: u32) -> RpcResult<Option<String>> {
+    match existing(&open_dir_rw(grid)?, &format!("{appid}.json"))? {
+        Existing::None => Ok(None),
+        Existing::Regular(b) if b.len() <= 4096 => {
+            String::from_utf8(b).map(Some).map_err(|_| internal("the logo position is not text"))
+        }
+        _ => Err(internal("the logo position is not one Steam wrote")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_logo_position_is_read_whole_or_not_at_all() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("620.json");
+        assert_eq!(read_logo_position(d.path(), 620).unwrap(), None);
+        std::fs::write(&f, "{\"nVersion\":1}").unwrap();
+        assert_eq!(read_logo_position(d.path(), 620).unwrap().as_deref(), Some("{\"nVersion\":1}"));
+        std::fs::write(&f, "x".repeat(4097)).unwrap();
+        assert!(read_logo_position(d.path(), 620).is_err());
+        std::fs::remove_file(&f).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", &f).unwrap();
+        assert!(read_logo_position(d.path(), 620).is_err());
+    }
 
     #[test]
     fn set_backs_up_then_reset_restores() {

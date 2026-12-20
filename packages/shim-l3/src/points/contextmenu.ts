@@ -5,8 +5,9 @@
 // live page; the approach of the GabeCubeAura and SteamGridDB plugins). The class is met the
 // first time the menu opens (a MutationObserver on the main window's document, stopped as soon
 // as the class is found); its prototype's `render` is wrapped once, so every later menu has the
-// entries. Entries are Steam's own menu item class (`contextMenu.menuItem`), labelled with the
-// mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. On unmount the original render
+// entries when it opens. The one open then does not, nor one Steam draws again while it is open:
+// Steam's menu is a MobX observer, whose first render fixes its own `render` for the later ones.
+// Entries are Steam's own menu item class (`contextMenu.menuItem`), labelled with the mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. On unmount the original render
 // is restored, or our wrapper becomes a pass-through when something wrapped on top of it.
 import { ancestors, fiberOf } from "../fiber";
 import type { Health } from "../health";
@@ -102,14 +103,14 @@ export class ContextMenuPoint {
           const type = get(f, "type");
           if (!isBag(inst) || typeof type !== "function" || typeof get(inst, "render") !== "function") continue;
           if (!matches(type)) continue;
-          this.install(type as AnyFn, inst);
+          this.install(type as AnyFn);
           return;
         }
       }
     }
   }
 
-  private install(cls: AnyFn, inst: unknown): void {
+  private install(cls: AnyFn): void {
     const proto = get(cls, "prototype");
     const prev = get(proto, "render");
     if (!isBag(proto) || typeof prev !== "function" || (prev as AnyFn)[WRAPPED]) return;
@@ -136,11 +137,6 @@ export class ContextMenuPoint {
     this.fn = fn;
     this.observer?.disconnect();
     this.observer = null;
-    // the menu that is open now gets the entries too (after this task, never during a render)
-    this.d.clock.setTimeout(() => {
-      const fu = get(inst, "forceUpdate");
-      if (typeof fu === "function") safely(() => Reflect.apply(fu, inst, []));
-    }, 0);
   }
 
   /** Inside Steam's render: append our entries to the menu's item list. */

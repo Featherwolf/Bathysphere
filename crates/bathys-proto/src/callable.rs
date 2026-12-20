@@ -97,7 +97,7 @@ pub const NEVER_WRITES_IN: [&str; 6] = ["User", "Updates", "FamilySharing", "Ins
 pub const NEVER_REGISTER_WORDS: [&str; 5] = ["Input", "Keyboard", "Mouse", "Touch", "Text"];
 
 /// Methods that are never callable.
-pub const NEVER_METHODS: [&str; 9] = [
+pub const NEVER_METHODS: [&str; 11] = [
     "User.GetLoginUsers",
     "Browser.OpenDevTools",
     "URL.ExecuteSteamURL",
@@ -107,6 +107,8 @@ pub const NEVER_METHODS: [&str; 9] = [
     "Apps.GetLaunchOptionsForApp",
     "Apps.CreateDesktopShortcutForApp",
     "Apps.InstallFlatpakAppAndCreateShortcut",
+    "Apps.ClearCustomLogoPositionForApp",
+    "Apps.SetCustomLogoPositionForApp",
 ];
 
 /// Method prefixes that are never callable (`Apps.SetShortcut*`, `RemotePlay.Install*`).
@@ -124,8 +126,10 @@ pub const FORBIDDEN_SEGMENTS: [&str; 3] = ["__proto__", "prototype", "constructo
 /// The §7.2 host-internal methods: the shim uses them for hostd; plugins cannot name them unless a
 /// reviewed entry lists one too (Phase D: a registration the shim then shares).
 /// `packages/shim/src/host-internal.json` lists the same names (a test compares them).
-pub const HOST_INTERNAL_METHODS: [&str; 5] = [
+pub const HOST_INTERNAL_METHODS: [&str; 7] = [
     "Apps.SetAppLaunchOptions",
+    "Apps.ClearCustomLogoPositionForApp",
+    "Apps.SetCustomLogoPositionForApp",
     "Apps.RegisterForAppDetails",
     "GameSessions.RegisterForAppLifetimeNotifications",
     // `steam.suspend` and `steam.resume`: the L2 contract's suspend and resume registrations.
@@ -925,9 +929,9 @@ mod tests {
         assert_eq!(member_never("SteamUIStore", "MainRunningAppIDX"), None, "segment-wise");
         assert_eq!(member_never("g_PopupManager", "GetPopups"), Some(NeverReason::HostInternal));
         // Phase D: a reviewed entry may list a host-internal registration (the shim shares it); the
-        // host-internal write stays on the never-list.
+        // host-internal writes stay on the never-list.
         let never: Vec<&str> = HOST_INTERNAL_METHODS.iter().copied().filter(|m| method_never(m).is_some()).collect();
-        assert_eq!(never, ["Apps.SetAppLaunchOptions"]);
+        assert_eq!(never, ["Apps.SetAppLaunchOptions", "Apps.ClearCustomLogoPositionForApp", "Apps.SetCustomLogoPositionForApp"]);
         let mut l = list();
         let e: Entry = serde_json::from_value(read("x", "steam.apps.read")).unwrap();
         l.stores.entry("SteamUIStore".into()).or_default().insert("MainRunningAppID".into(), e);

@@ -7,8 +7,8 @@
 //! `set` needs L2 (`ENOTSUP`), refuses while the app runs (`EBUSY`), reads the current text
 //! through the shim, rewrites it with bathys-proto's parser and rewriter (only manifest-declared
 //! vars and args, values checked against the manifest's and the host allowlist's patterns and
-//! the §3.2 character set), writes it through the shim (`Apps.SetAppLaunchOptions`, the shim's
-//! only write), and reads it back within 2 s (`EINTERNAL` on a mismatch). L0 files are never
+//! the §3.2 character set), writes it through the shim (`Apps.SetAppLaunchOptions`), and
+//! reads it back within 2 s (`EINTERNAL` on a mismatch). L0 files are never
 //! written. Non-Steam shortcuts are refused (`EPERM`).
 
 use std::collections::BTreeMap;

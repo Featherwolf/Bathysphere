@@ -38,7 +38,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     if (r) unmount(Object.assign(r, { sent: false }));
   };
   const content = ({ surface, id, ctx }: Ref) => {
-    if (surface === "quickAccessTab" && id === "main") return live(plugin.titleView) ? createElement(Fragment, null, plugin.titleView, plugin.content) : plugin.content;
+    if (surface === "quickAccessTab" && id === "main") return live(plugin.titleView) ? createElement(Fragment, null, createElement("div", { style: { padding: "0 16px 8px" } }, plugin.titleView), plugin.content) : plugin.content;
     const section = surface === "gamePageSection" && plugin.gamePageSections?.[id];
     if (section) return createElement(section, ctx);
     const path = bridge().manifest.contributes?.routes?.find((r: { id: string }) => r.id === id)?.path;

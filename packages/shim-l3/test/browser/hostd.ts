@@ -169,6 +169,14 @@ export class Hostd {
     }
   }
 
+  /** A game's menu, opened again: our entries are in it from the second opening on (§7.3). */
+  async openMenu(): Promise<void> {
+    await this.fake("set({ menuFor: 570 })");
+    await new Promise((r) => setTimeout(r, 100));
+    await this.fake("set({ menuFor: null })");
+    await this.fake("set({ menuFor: 570 })");
+  }
+
   /** Call a fake-page control. */
   fake<T = unknown>(call: string): Promise<T> {
     return this.value<T>(`window.__fake.${call}`);

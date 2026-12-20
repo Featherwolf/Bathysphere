@@ -41,13 +41,13 @@ export function appName(adapter: Adapter, appid: number): { name: string } {
   return { name: typeof name === "string" ? name.slice(0, 256) : "" };
 }
 
-/** `app.artworkChanged`: Steam's address of an app's custom images holds this time, so it loads them again where it next draws them. */
-export function artworkChanged(adapter: Adapter, appid: number, now: number): Record<string, never> {
-  const store = adapter.store("appStore");
-  const get = member(store, "GetAppOverviewByAppID");
-  const o = typeof get === "function" ? get.call(store, appid) : undefined;
-  if (!isBag(o)) throw new ShimError("ENOTSUP", "Steam has no overview of this app");
-  o["rt_custom_image_mtime"] = Math.floor(now / 1000);
+/**
+ * `app.artworkChanged`: Steam looks at an app's custom images again when its logo position is written, so the app's is
+ * written as it is: `logo`, or none.
+ */
+export function artworkChanged(adapter: Adapter, appid: number, logo?: string): Record<string, never> {
+  if (logo === undefined) adapter.call("Apps.ClearCustomLogoPositionForApp", appid);
+  else adapter.call("Apps.SetCustomLogoPositionForApp", appid, logo);
   return {};
 }
 

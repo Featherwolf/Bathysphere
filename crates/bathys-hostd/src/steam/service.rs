@@ -483,8 +483,10 @@ impl Svc {
 
     /// Steam shows changed artwork at once when the shim says so, else from its next start.
     async fn artwork_changed(&self, appid: AppId) {
-        if self.l2_healthy() {
-            let req = ShimRequest::Internal { op: InternalOp::AppArtworkChanged, appid, text: None };
+        // An unreadable logo position is left alone.
+        let logo = artwork::logo_position(&self.steam, appid.0).await;
+        if let (true, Ok(text)) = (self.l2_healthy(), logo) {
+            let req = ShimRequest::Internal { op: InternalOp::AppArtworkChanged, appid, text };
             if let Err(e) = self.link.request(req, self.cfg.timing.internal_timeout.min(APP_NAME_TIMEOUT)).await {
                 tracing::debug!(appid = appid.0, error = ?e, "Steam was not told of new artwork");
             }

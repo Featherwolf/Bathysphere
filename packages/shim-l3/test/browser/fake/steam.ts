@@ -577,6 +577,12 @@ const modules: Record<string, Factory> = {
         );
       }
     }
+    // as Steam's, a MobX observer: the first render fixes the menu's own render for the later ones
+    const draw = LibraryAppContextMenu.prototype.render;
+    LibraryAppContextMenu.prototype.render = function () {
+      Object.defineProperty(this, "render", { configurable: false, writable: false, value: () => draw.call(this) });
+      return this.render();
+    };
     d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu, o: () => Menu, ctx: () => MenuContext });
   },
   // Steam's showContextMenu: a menu instance from the window's context-menu manager, drawn in a layer of its own

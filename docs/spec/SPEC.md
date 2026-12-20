@@ -3043,7 +3043,7 @@ decided separately (§7.2).
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
   unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, `app.name {appid} -> {name}`, `""` for an app Steam does not know, and
-  `app.artworkChanged {appid} -> {}`, after which Steam loads the app's custom images again; any other `op` → `EINVAL`),
+  `app.artworkChanged {appid, text?} -> {}`, after which Steam loads the app's custom images again; any other `op` → `EINVAL`),
   (Phase D) `shim.register {id, handle, method, args} -> {}` and `shim.unregister {id, handle} -> {}` (§7.2),
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
   `quickAccessTab`, `contextMenu` or (Phase D) `route`; `icon` an `asset:` path the shim fetches with `media.get`,
@@ -3112,7 +3112,8 @@ decided separately (§7.2).
   `Browser.OpenDevTools`, `URL.ExecuteSteamURL`, System power, format, reboot and OS-branch methods, writes in
   `Updates.*`, `Parental.*`, writes in `FamilySharing.*`, writes in `InstallFolder.*`, `Apps.AddShortcut`,
   `Apps.RemoveShortcut` and `Apps.SetShortcut*`, `Apps.SetAppLaunchOptions`, `Apps.GetLaunchOptionsForApp`,
-  `Apps.CreateDesktopShortcutForApp`, `Apps.InstallFlatpakAppAndCreateShortcut`, writes in `Downloads.*`,
+  `Apps.CreateDesktopShortcutForApp`, `Apps.InstallFlatpakAppAndCreateShortcut`, `Apps.SetCustomLogoPositionForApp`,
+  `Apps.ClearCustomLogoPositionForApp`, writes in `Downloads.*`,
   `RemotePlay.Install*`, writes in `Settings.*`, any method or member that returns data a §3.3 permission gates
   beyond its entry's `permission` (launch options, shortcut fields, login users), and any method or store member
   whose name contains, ASCII case-insensitively, `Secret`, `Token`, `Password`, `Credential`, `SteamGuard`,
@@ -3165,14 +3166,15 @@ decided separately (§7.2).
 - Host-internal: `packages/shim/src/host-internal.json` lists every contract method and store member the shim
   uses for hostd; plugins cannot name them unless a reviewed entry also lists one (Phase D: only a registration,
   which the shim then shares). In v1.1:
-  `Apps.SetAppLaunchOptions` (`steam.apps.launchOptions.set`,
-  the shim's only write to Steam), `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
+  `Apps.SetAppLaunchOptions` (`steam.apps.launchOptions.set`),
+  `Apps.SetCustomLogoPositionForApp` and `Apps.ClearCustomLogoPositionForApp` (after artwork changed, the app's custom
+  logo position written as it is, or none: Steam then looks at its images again; the shim writes nothing else to Steam),
+  `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
   after the first callback or 2 s), `GameSessions.RegisterForAppLifetimeNotifications` (`app.started`,
   `app.stopped`, the running app), `User.RegisterForPrepareForSystemSuspendProgress` and
   `User.RegisterForResumeSuspendedGamesProgress` (`steam.suspend`, `steam.resume`),
   `SteamUIStore.MainRunningAppID` (fallback `SteamUIStore.m_runningAppIDs`) for the running app,
-  `appStore.GetAppOverviewByAppID` (an app's `display_name`, for the ctx of a game never installed here, and its
-  `rt_custom_image_mtime`, set to the time artwork changed; Steam's UI holds it in memory only),
+  `appStore.GetAppOverviewByAppID` (an app's `display_name`, for the ctx of a game never installed here),
   `g_PopupManager.GetPopups` and `GetName` with the main window's `location` and `navigation` (route watch,
   `gamePage.opened`, `gamePage.closed`), and the globals `CLSTAMP`, `location` and `navigation`. The list
   equals bathys-proto's (a test compares them). compat-ci's shim lint takes both lists (`--host-internal
@@ -3186,8 +3188,8 @@ decided separately (§7.2).
 
 - `shim-l3.js` is injected separately, only while `layers.l3` is on and an anchor pack applies to the running
   build.
-  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries and
-  (Phase D) routes. Each
+  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries (from
+  the second time a game's menu opens after Steam starts) and (Phase D) routes. Each
   point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test passes; a
   failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this Steam build".
   Theme tokens are not an L3 point in v1.1 (§3.2), and they colour only §6 trees. A plugin's own CSS styles only its

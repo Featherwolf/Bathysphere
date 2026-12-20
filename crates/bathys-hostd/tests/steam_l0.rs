@@ -398,21 +398,25 @@ async fn artwork_is_for_every_game_steam_knows() {
     assert!(unknown(call(&h, &blind, "steam.artwork.set", set(570)).await.unwrap_err()), "needs steam.apps.read");
     assert!(unknown(call(&h, &c, "steam.artwork.set", set(999_999)).await.unwrap_err()), "Steam does not know it");
 
-    let told = || {
-        link.requests()
-            .iter()
-            .filter(|r| matches!(r, ShimRequest::Internal { op: InternalOp::AppArtworkChanged, .. }))
-            .count()
+    let grid = steam_root(&h).join("userdata/39734273/config/grid");
+    fs::create_dir_all(&grid).unwrap();
+    fs::write(grid.join("570.json"), r#"{"nVersion":1}"#).unwrap();
+    let told = || -> Vec<Option<String>> {
+        let text = |r: &ShimRequest| match r {
+            ShimRequest::Internal { op: InternalOp::AppArtworkChanged, text, .. } => Some(text.clone()),
+            _ => None,
+        };
+        link.requests().iter().filter_map(text).collect()
     };
     let reset = json!({"appid": 570, "kind": "grid"});
     assert_eq!(call(&h, &blind, "steam.artwork.reset", reset.clone()).await.unwrap(), json!({}));
-    assert_eq!(told(), 0, "nothing to undo");
+    assert!(told().is_empty(), "nothing to undo");
     let dir = h.ctx().paths().plugin_data_dir(&c.plugin.id).join("artwork-backup");
     fs::create_dir_all(&dir).unwrap();
     let entry = json!({"account": 39734273, "appid": 570, "kind": "grid", "written": "00", "backups": []});
     fs::write(dir.join("ledger.json"), json!({"version": 1, "entries": [entry]}).to_string()).unwrap();
     assert_eq!(call(&h, &blind, "steam.artwork.reset", reset).await.unwrap(), json!({}));
-    assert_eq!(told(), 1);
+    assert_eq!(told(), [Some(r#"{"nVersion":1}"#.to_owned())], "the logo position goes back as it is");
     h.shutdown().await;
 }
 

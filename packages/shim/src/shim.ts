@@ -549,8 +549,8 @@ export class Shim {
         return encodeOwn(appName(this.adapter, needAppid()));
       }
       case "app.artworkChanged": {
-        if (!hasOnly(p, ["id", "op", "appid"], ["appid"])) throw new ShimError("EINVAL", "app.artworkChanged takes {id, op, appid}");
-        return encodeOwn(artworkChanged(this.adapter, needAppid(), Date.now()));
+        if (!hasOnly(p, ["id", "op", "appid", "text"], ["appid"]) || !["undefined", "string"].includes(typeof p["text"])) throw new ShimError("EINVAL", "app.artworkChanged takes {id, op, appid, text?}");
+        return encodeOwn(artworkChanged(this.adapter, needAppid(), p["text"] as string | undefined));
       }
       default:
         throw new ShimError("EINVAL", "unknown shim.internal op");

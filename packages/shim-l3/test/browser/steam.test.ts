@@ -513,7 +513,7 @@ test("library context menu: our entry is added and runs menu.run with the appid"
   await freshPage();
   await start();
   await host.until(() => host.lastHealth("contextMenu"), "menu health");
-  await host.fake("set({ menuFor: 570 })");
+  await host.openMenu();
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), "our entry");
   assert.equal(await host.fake(`selectMenu("Pin note")`), true);
   const run = await host.until(() => host.ops("menu.run")[0], "menu.run");
