@@ -3598,7 +3598,7 @@ sends it, and a push without it means 4,000),
 "confirm"|"details"|"openUrl"|"hardware"|"action", over?, title, body?, lines?, ok?, cancel?, destructive?, url?, domain?,
 confirm?, knob?, prompt?}` (`over` the modal id it covers; for `openUrl`: `url`, `domain` the registrable domain,
 `confirm` whether it is a confirm, §5.3; for a `confirm` hostd writes itself, `steam.storage.clear`'s, `true`: hostd
-refuses an OK within its 1 s input delay; `hardware` is a §4 hardware confirm with host-written text and `knob`,
+refuses an OK within its 1 s input delay, and shows it after a dismissed modal, since it follows a press of its own; `hardware` is a §4 hardware confirm with host-written text and `knob`,
 sent only to Home and overlay connections; `action` (Phase D) is a §12 root-action approval with its §4.1 lines as
 `prompt`, sent only to Home connections; a host dialog of no plugin, such as the Steam restart confirm,
 carries `plugin` `io.github.featherwolf.bathysphere` and `pluginName` `Bathysphere`, §3.2),
