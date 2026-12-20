@@ -13,7 +13,7 @@
 // Host → shim: responses `{id, ok, v|e}` and pushes `{ev, p}`; the L2 pushes are
 //   shim.call {id, method, args}     plugin steam.call, embedded plugin-callable allowlist checked again
 //   shim.store {id, store, path}     plugin steam.store.get, same
-//   shim.internal {id, op, appid, text?}  launchOptions.get / launchOptions.set / app.name (§7.2 host-internal)
+//   shim.internal {id, op, appid, text?}  launchOptions.get / launchOptions.set / app.name / app.artworkChanged (§7.2 host-internal)
 //   shim.register {id, handle, method, args}  a plugin registration (Phase D), shared per method and
 //                                    args with the shim's own (registry.ts); shim.unregister {id, handle}
 // Everything else goes to shim-l3 through its port (l3port.ts).
@@ -37,7 +37,7 @@
 // `receive` (forge host messages), `l3port` or `stop`, or stand in for the shim.
 import { createAdapter, type Adapter } from "./adapter";
 import { CONTRACT } from "./contract.generated";
-import { appName, RunningApps } from "./apps";
+import { appName, artworkChanged, RunningApps } from "./apps";
 import { ShimError, toShimError } from "./errors";
 import { readLaunchOptions, writeLaunchOptions } from "./launch-options";
 import {
@@ -547,6 +547,10 @@ export class Shim {
       case "app.name": {
         if (!hasOnly(p, ["id", "op", "appid"], ["appid"])) throw new ShimError("EINVAL", "app.name takes {id, op, appid}");
         return encodeOwn(appName(this.adapter, needAppid()));
+      }
+      case "app.artworkChanged": {
+        if (!hasOnly(p, ["id", "op", "appid"], ["appid"])) throw new ShimError("EINVAL", "app.artworkChanged takes {id, op, appid}");
+        return encodeOwn(artworkChanged(this.adapter, needAppid(), Date.now()));
       }
       default:
         throw new ShimError("EINVAL", "unknown shim.internal op");

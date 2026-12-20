@@ -29,7 +29,6 @@ use bathys_steam::artwork::{file_name, ArtworkKind as SteamKind, ImageFormat};
 use bathys_steam::Steam;
 
 use crate::broker::{ImageWant, Media};
-use crate::steam::apps::{lookup, HomeIds};
 use crate::steam::files;
 use crate::types::{internal, rpc_err, ErrorCode, Permission, PluginCtx, RpcResult, RpcResultExt};
 use bathys_proto::paths::Paths;
@@ -66,6 +65,9 @@ struct Entry {
     kind: ArtworkKind,
     /// SHA-256 (hex) of the PNG last written.
     written: String,
+    /// Its size.
+    #[serde(default)]
+    bytes: u64,
     /// The user's files saved before the first write.
     backups: Vec<Backup>,
 }
@@ -76,6 +78,9 @@ struct Ledger {
     version: u32,
     entries: Vec<Entry>,
 }
+
+/// The most a plugin's artwork may take in the grid folder: it stays there when the plugin goes.
+const MAX_PLUGIN_BYTES: u64 = 2 << 30;
 
 /// The per-plugin backup folder.
 pub fn backup_dir(paths: &Paths, plugin: &PluginCtx) -> PathBuf {
@@ -196,8 +201,12 @@ fn write_artwork(
         appid,
         kind,
         written: String::new(),
+        bytes: 0,
         backups: Vec::new(),
     });
+    if ledger.entries.iter().map(|e| e.bytes).sum::<u64>() + png.len() as u64 > MAX_PLUGIN_BYTES {
+        return Err(rpc_err(ErrorCode::Equota, "this plugin's artwork takes 2 GiB: reset some first"));
+    }
     let first = entry.written.is_empty();
     // Plan: back up the user's files (all of them before the first write; a JPEG that appeared
     // since afterwards), refuse links and other non-regular files.
@@ -228,6 +237,7 @@ fn write_artwork(
     }
     entry.backups.extend(new_backups.iter().cloned());
     entry.written = sha_hex(png);
+    entry.bytes = png.len() as u64;
     ledger.version = 1;
     ledger.entries.push(entry);
     // Record first, then copy the backups, then touch the grid folder.
@@ -242,12 +252,12 @@ fn write_artwork(
     write_into(&gfd, &target, png)
 }
 
-/// Undo the plugin's artwork for (account, appid, kind) (blocking).
-fn reset_artwork(grid: &Path, backups: &Path, account: u32, appid: u32, kind: ArtworkKind) -> RpcResult<()> {
+/// Undo the plugin's artwork for (account, appid, kind) (blocking): was there any?
+fn reset_artwork(grid: &Path, backups: &Path, account: u32, appid: u32, kind: ArtworkKind) -> RpcResult<bool> {
     let mut ledger = load(backups)?;
     let Some(pos) = ledger.entries.iter().position(|e| e.account == account && e.appid == appid && e.kind == kind)
     else {
-        return Ok(());
+        return Ok(false);
     };
     let entry = ledger.entries[pos].clone();
     let target = file_name(appid, steam_kind(kind), ImageFormat::Png);
@@ -273,23 +283,21 @@ fn reset_artwork(grid: &Path, backups: &Path, account: u32, appid: u32, kind: Ar
         }
     }
     ledger.entries.remove(pos);
-    save(backups, &ledger)
+    save(backups, &ledger).map(|()| true)
 }
 
 fn is_png_or_jpeg(b: &[u8]) -> bool {
     b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(b"\xFF\xD8\xFF")
 }
 
-/// `steam.artwork.set`.
+/// `steam.artwork.set`, for an app the caller checked.
 pub async fn set(
     steam: &Steam,
     paths: &Paths,
     media: Arc<dyn Media>,
     plugin: &PluginCtx,
     p: &ArtworkSetParams,
-    home: &HomeIds,
 ) -> RpcResult<()> {
-    lookup(steam, p.appid, home).await?;
     let (root, rel) = match p.source() {
         ArtworkSource::Asset(rel) => (plugin.package_dir.clone(), rel.to_owned()),
         ArtworkSource::Files(rel) => {
@@ -320,15 +328,8 @@ pub async fn set(
         .map_err(|e| internal(e.to_string()))?
 }
 
-/// `steam.artwork.reset`.
-pub async fn reset(
-    steam: &Steam,
-    paths: &Paths,
-    plugin: &PluginCtx,
-    p: &ArtworkResetParams,
-    home: &HomeIds,
-) -> RpcResult<()> {
-    lookup(steam, p.appid, home).await?;
+/// `steam.artwork.reset`: did it undo anything? Any app: only the plugin's own record says what there is to undo.
+pub async fn reset(steam: &Steam, paths: &Paths, plugin: &PluginCtx, p: &ArtworkResetParams) -> RpcResult<bool> {
     let account = steam.current_account_id().await.rpc()?;
     let grid = steam.root().rpc()?.grid_dir(account);
     let backups = backup_dir(paths, plugin);
@@ -361,7 +362,15 @@ mod tests {
         assert_eq!(std::fs::read(grid.join("620p.jpg")).unwrap(), b"user jpg");
         assert!(load(&bk).unwrap().entries.is_empty());
         // Reset again: nothing to do.
-        reset_artwork(&grid, &bk, 7, 620, ArtworkKind::Grid).unwrap();
+        assert!(!reset_artwork(&grid, &bk, 7, 620, ArtworkKind::Grid).unwrap());
+        // What the plugin wrote before counts, but not what this write replaces.
+        write_artwork(&grid, &bk, 7, 620, ArtworkKind::Grid, b"ours").unwrap();
+        let mut l = load(&bk).unwrap();
+        l.entries[0].bytes = MAX_PLUGIN_BYTES;
+        save(&bk, &l).unwrap();
+        let e = write_artwork(&grid, &bk, 7, 620, ArtworkKind::Hero, b"ours").unwrap_err();
+        assert_eq!(e.code, ErrorCode::Equota);
+        write_artwork(&grid, &bk, 7, 620, ArtworkKind::Grid, b"ours").unwrap();
     }
 
     #[test]

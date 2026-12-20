@@ -771,6 +771,34 @@ async fn commands_get_the_focus_ctx_and_logs_are_served() {
     h2.shutdown().await;
 }
 
+/// §5.6: a page opened by a menu entry or command, with none of the plugin open, opens where that was chosen.
+#[tokio::test]
+async fn a_page_opens_where_a_command_ran_with_nothing_of_the_plugin_open() {
+    let (h, id) = start().await;
+    let sup = h.ctx().svc().supervisor.clone();
+    let mut home = h.connect(ClientKind::Home).await;
+    assert_code(sup.route_targets(&id, "big").map(|v| json!(v.len())), ErrorCode::Einval);
+    home.request("command.run", json!({"plugin": id, "id": "log-ctx"})).await.unwrap();
+    let home_conn = newest_conn(&h);
+    assert_eq!(sup.route_targets(&id, "big").unwrap(), vec![home_conn]);
+    // Open in another window: still where it was chosen last.
+    let mut overlay = h.connect(ClientKind::Overlay).await;
+    let _ = open(&mut overlay, &id, "main").await;
+    assert_eq!(sup.route_targets(&id, "big").unwrap(), vec![newest_conn(&h)]);
+    home.request("command.run", json!({"plugin": id, "id": "log-ctx"})).await.unwrap();
+    assert_eq!(sup.route_targets(&id, "big").unwrap(), vec![home_conn]);
+    drop(overlay);
+    drop(home);
+    for _ in 0..100 {
+        if sup.route_targets(&id, "big").is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_code(sup.route_targets(&id, "big").map(|v| json!(v.len())), ErrorCode::Einval);
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn safe_mode_runs_no_plugin() {
     let h = HarnessBuilder::new().native_runtime().configure(fast).safe_mode().start().await;

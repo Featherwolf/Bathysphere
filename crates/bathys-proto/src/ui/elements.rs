@@ -1311,6 +1311,7 @@ impl<'a> Walk<'a> {
                 | ("boolean", Value::Bool(_))
                 | ("node", Value::String(_) | Value::Number(_))
                 | ("json", _) => Some(v.clone()),
+                ("id", Value::String(s)) => is_id(s).then(|| Value::String(format!("{}{s}", self.prefix))),
                 ("handler", _) => self.handler(at, v, true, press)?,
                 ("style", Value::Object(s)) => Some(self.style(at, s, false)),
                 // `number:<lo>..<hi>`: a number in that range (one Steam would loop or allocate over is dropped).

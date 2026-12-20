@@ -3,22 +3,26 @@
  * The entry of a `bathys-plugin build --decky` bundle (SPEC §5.6). `start` answers the host's invokes
  * for the plugin a fork's `definePlugin` callback returns: `activate` runs the callback (with a ServerAPI,
  * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
- * `main`), the component of its id in the plugin's `gamePageSections` (a game-page section, with its ctx as
+ * `main`, under `titleView` when that holds a component), the component of its id in the plugin's `gamePageSections` (a game-page section, with its ctx as
  * props) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
  * new render with other params draws again), as element trees when the render has `format: "elements"` (§6.8),
  * and its first tree answers `render`, later ones are pushed; `layout` reaches its records (§6.8 rule 11);
+ * `menu` runs the function of its id in the plugin's `libraryContextMenu`;
  * `surface.closed` unmounts it (a modal's runs its cancel handler first); `deactivate` unmounts everything
  * and calls `onDismount`; `backend.event` reaches the listeners of `addEventListener`, and `steam.callback`
  * the callback of a `SteamClient` registration.
  */
 import "./globals.js";
-import { createElement } from "react";
+import { createElement, Fragment, isValidElement } from "react";
 import { know, loadLibrary } from "./library.js";
 import { listeners, RouteParams, routes, serverAPI, state, steamCallback } from "./index.js";
 import { bg, bridge, broker, fail, handlers, laid, mount, opt, unmount, update, type Root } from "./renderer.js";
 
 type Ref = { surface: string; id: string; inst: number; ctx?: Record<string, any>; format?: string };
 const ref = ({ surface, id, inst }: Ref) => ({ surface, id, inst });
+
+/** Does it hold a component, which may be pressed? A title in plain elements is the host's to draw. */
+const live = (n: any): boolean => (Array.isArray(n) ? n.some(live) : isValidElement(n) && ((typeof n.type !== "string" && n.type !== Fragment) || live((n.props as any).children)));
 
 export function start(definePlugin: (api: typeof serverAPI) => any) {
   let plugin: any;
@@ -34,7 +38,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     if (r) unmount(Object.assign(r, { sent: false }));
   };
   const content = ({ surface, id, ctx }: Ref) => {
-    if (surface === "quickAccessTab" && id === "main") return plugin.content;
+    if (surface === "quickAccessTab" && id === "main") return live(plugin.titleView) ? createElement(Fragment, null, plugin.titleView, plugin.content) : plugin.content;
     const section = surface === "gamePageSection" && plugin.gamePageSections?.[id];
     if (section) return createElement(section, ctx);
     const path = bridge().manifest.contributes?.routes?.find((r: { id: string }) => r.id === id)?.path;
@@ -76,6 +80,12 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
     async "ui.event"(p) {
       if (p.surface !== "modal") state.active = { ...ref(p), ...opt("format", roots.get(p.inst)?.format) };
       await handlers.get(p.handler)?.(p.value);
+      return {};
+    },
+    async menu({ id, ctx }) {
+      const run = plugin.libraryContextMenu?.[id];
+      if (!run) throw fail("EINVAL", `this plugin has no menu entry "${id}"`);
+      await run(ctx);
       return {};
     },
     layout(p) {

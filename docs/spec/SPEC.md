@@ -1323,8 +1323,8 @@ Rules that apply to every method:
 - `fs.*` and `plugin.asset.read` paths use the package-path syntax (§3.2), relative to the plugin's `files/`
   dir or the package root. Inline bytes in params and results obey the §5.2 inline payload rule.
 - User activation: an accepted `ui.event` for this plugin from any handler except a slider or `textField`
-  `onChange` and `onIndexChange`, or a `link.open` (§8.2); for `steam.apps.launch`, also a `command.run` or
-  `menu.run`. In an element tree (Phase D, §6.8 rule 6) only a `Click`, `ContextMenu` or `Submit` event and a
+  `onChange` and `onIndexChange`, or a `link.open` (§8.2); for `steam.apps.launch` and `ui.navigate`, also a
+  `command.run` or `menu.run`. In an element tree (Phase D, §6.8 rule 6) only a `Click`, `ContextMenu` or `Submit` event and a
   component's press props (`onClick`, `onActivate`, `onOKButton`, `onSecondaryButton`, `onOptionsButton`,
   `onSelected`) are one; its other events (`Load`, `AnimationEnd`, `TimeUpdate`, …) never are. A method that needs one
   consumes it (step 6 above): one activation allows one such call; a
@@ -1436,7 +1436,9 @@ Per method:
   `offset` the actual start and `size` the file size. `fileVersion`: the PE `VS_FIXEDFILEINFO` as `"a.b.c.d"`
   strings; not a PE file or no version resource → `null`; the host parser reads at most the first 16 MiB.
 - `steam.user.current`: `steamid` is the SteamID64 as a decimal string; `null` when nobody is logged in.
-- `steam.artwork.set`: `path` is `asset:<package path>` or a path under the plugin's `files/` (needs
+- `steam.artwork.set`: `appid` a game installed here, a non-Steam one, or with L2 and `steam.apps.read` any Steam knows
+  (else `ENOENT`). `reset` takes any. With L2 Steam shows the change where it next draws the game (an `icon` from its
+  next start, as every change without L2). A plugin's artwork may take 2 GiB (else `EQUOTA`). `path` is `asset:<package path>` or a path under the plugin's `files/` (needs
   `files.plugin`, else `EPERM`); the file is a png or jpg of ≤ 10 MiB (`EQUOTA`). The media worker decodes and
   re-encodes it to PNG (≤ 4096×4096, metadata stripped) before writing. hostd writes with `openat2`
   `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` to a temp file in the current user's grid folder and renames it into
@@ -1635,7 +1637,8 @@ Per method:
   else `{opened: false}`.
 - `ui.navigate` (Phase D): §5.6; `path` any string. A path that opens a route or a Steam page needs a user
   activation within 2 s, which it consumes (else `EPERM`); one that opens nothing needs none and is `{}`. A route
-  is checked before the activation is consumed: `EINVAL` when no renderer shows the plugin, `EBUSY` when no
+  is checked before the activation is consumed: `EINVAL` when no renderer shows the plugin or last ran a menu entry or
+  command of it (which comes first), `EBUSY` when no
   window can show the page. It is then pushed as `route.open {plugin, id}` (§8.2) to where the plugin was last used,
   if that is Home, the overlay, or Steam with the route mounted, else to every Home and overlay connection (the
   web UI draws no pages). A Steam page is handed to Steam as its `steam://` URL, as the openUrl sheet does.
@@ -1984,7 +1987,7 @@ Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no
     `home`, `library`, `store`, `developer` (not `security`, `family`, `account` or `internal`). Other Steam pages the
     corpus opens (a game's achievements, Steam's component zoo) open nothing;
   - `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
-  - `definePlugin`'s `content` is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
+  - `definePlugin`'s `content`, under its `titleView` when that holds a component (§6.8 rule 14), is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
   - `definePlugin`'s `gamePageSections` (named as the SDK's, §6) maps `contributes.gamePageSections` ids to
     components, each drawn in its section with the section's ctx (`{appid, name, isShortcut, installed}`, §5.2) as
@@ -1994,7 +1997,8 @@ Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no
     in D1 with EnhancedGV's fork, whose store panel moved there; a stand-in that runs such patches on a host-made
     skeleton of the page, for forks that keep theirs, waits for the corpus measurement);
   - `routerHook.addRoute(path, …)` → the route of the `contributes.routes` entry with that `path`; a library
-    context-menu patch → a `contributes.libraryContextMenu` entry (the porting report lists its `afterPatch`);
+    context-menu patch → a `contributes.libraryContextMenu` entry (the porting report lists its `afterPatch`), which runs
+    the function of its id in `definePlugin`'s `libraryContextMenu` with the game's ctx, and may open a page (§5.3);
   - `SteamClient` and the §7 stores → `steam.call` and `steam.store.get`, only for entries of the
     plugin-callable list (§7.2); any other name rejects with `EPERM`. `SteamClient.<Ns>.<Register…>(callback, …)`
     sends the arguments but the callback (a function argument) and returns `{unregister()}` at once, as Steam does;
@@ -2610,7 +2614,8 @@ they leave out.
    `SimpleModal` (Steam's `ModalRoot` with the host's close; Steam does not export its own). Props: per component, those of
    `crates/bathys-proto/element-components.json`, a reviewed allowlist written from §5.6's map
    and the components' public prop names, which review checks against the public typings at compat-ci's pinned
-   `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds only). A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
+   `decky_frontend_lib` revision (`tools/compat-ci/sources.json`; names and kinds only). A `Focusable`'s
+   `id` (kind `id`) follows rule 4's, with the plugin's prefix. A prop that navigates, opens a URL, takes focus or handles raw buttons (`SidebarNavigation`'s `route` and
    `link`, `focusOnMount`, `onButtonDown`) is left out unless rule 12 maps it; others are dropped. `style` and
    `className` follow rules 7 and 8; the `on…ActionDescription` props and a `ConfirmModal`'s button texts are strings
    (no corpus plugin passes them anything else), so nothing the plugin draws reaches Steam's footer or a modal's
@@ -2743,8 +2748,8 @@ they leave out.
     - Consent is unchanged: drawing this way needs no permission the plugin does not already hold, whether it is a
       Decky fork or an SDK plugin.
 14. **Not covered yet.** Named, so the porting report and the corpus measurement count them:
-    - `definePlugin`'s `titleView` and JSX `title` (45 corpus plugins): the Bathysphere tab's header stays the
-      host's plugin name (§7.3), so they are not drawn;
+    - JSX `title`, and a `titleView` in plain elements: the Bathysphere tab's header stays the host's plugin name
+      (§7.3). A `titleView` that holds a component (CSS Loader's and TabMaster's buttons) is drawn above the panel;
     - `click()` on refs (6, mostly a `TextField`'s `.element.click()` to raise the keyboard), `innerHTML` assignment
       (7) and `findSP().document` (2) throw `ENOTSUP`;
     - `ReorderableList` (6) and `ColorPickerModal` (3) draw only their children;
@@ -3037,7 +3042,8 @@ decided separately (§7.2).
   with the media worker's re-encoded copy.
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
-  unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, and `app.name {appid} -> {name}`, `""` for an app Steam does not know; any other `op` → `EINVAL`),
+  unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, `app.name {appid} -> {name}`, `""` for an app Steam does not know, and
+  `app.artworkChanged {appid} -> {}`, after which Steam loads the app's custom images again; any other `op` → `EINVAL`),
   (Phase D) `shim.register {id, handle, method, args} -> {}` and `shim.unregister {id, handle} -> {}` (§7.2),
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
   `quickAccessTab`, `contextMenu` or (Phase D) `route`; `icon` an `asset:` path the shim fetches with `media.get`,
@@ -3160,12 +3166,13 @@ decided separately (§7.2).
   uses for hostd; plugins cannot name them unless a reviewed entry also lists one (Phase D: only a registration,
   which the shim then shares). In v1.1:
   `Apps.SetAppLaunchOptions` (`steam.apps.launchOptions.set`,
-  the shim's only write), `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
+  the shim's only write to Steam), `Apps.RegisterForAppDetails` (launch-options read from `strLaunchOptions`; unregistered
   after the first callback or 2 s), `GameSessions.RegisterForAppLifetimeNotifications` (`app.started`,
   `app.stopped`, the running app), `User.RegisterForPrepareForSystemSuspendProgress` and
   `User.RegisterForResumeSuspendedGamesProgress` (`steam.suspend`, `steam.resume`),
   `SteamUIStore.MainRunningAppID` (fallback `SteamUIStore.m_runningAppIDs`) for the running app,
-  `appStore.GetAppOverviewByAppID` (an app's `display_name`, for the ctx of a game never installed here),
+  `appStore.GetAppOverviewByAppID` (an app's `display_name`, for the ctx of a game never installed here, and its
+  `rt_custom_image_mtime`, set to the time artwork changed; Steam's UI holds it in memory only),
   `g_PopupManager.GetPopups` and `GetName` with the main window's `location` and `navigation` (route watch,
   `gamePage.opened`, `gamePage.closed`), and the globals `CLSTAMP`, `location` and `navigation`. The list
   equals bathys-proto's (a test compares them). compat-ci's shim lint takes both lists (`--host-internal

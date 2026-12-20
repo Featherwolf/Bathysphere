@@ -669,12 +669,15 @@ pub enum InternalOp {
     /// Read launch options (`Apps.RegisterForAppDetails`, `strLaunchOptions`).
     #[serde(rename = "launchOptions.get")]
     LaunchOptionsGet,
-    /// Write launch options (`Apps.SetAppLaunchOptions`, the shim's only write).
+    /// Write launch options (`Apps.SetAppLaunchOptions`, the shim's only write to Steam).
     #[serde(rename = "launchOptions.set")]
     LaunchOptionsSet,
     /// Read an app's name (`appStore.GetAppOverviewByAppID`, `display_name`).
     #[serde(rename = "app.name")]
     AppName,
+    /// Custom artwork of the app changed on disk: Steam loads it again (`rt_custom_image_mtime` of its overview).
+    #[serde(rename = "app.artworkChanged")]
+    AppArtworkChanged,
 }
 
 /// `shim.internal` push.
@@ -761,7 +764,9 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
             let i: ShimInternal = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
             match (i.op, &i.text) {
                 (InternalOp::LaunchOptionsSet, None) => Err("`launchOptions.set` needs `text`".into()),
-                (InternalOp::LaunchOptionsGet | InternalOp::AppName, Some(_)) => Err("only `launchOptions.set` takes `text`".into()),
+                (InternalOp::LaunchOptionsGet | InternalOp::AppName | InternalOp::AppArtworkChanged, Some(_)) => {
+                    Err("only `launchOptions.set` takes `text`".into())
+                }
                 _ => Ok(()),
             }
         }

@@ -117,6 +117,14 @@ test("helpers work as their names say; exports not provided yet throw ENOTSUP", 
   assert.equal(mount(createElement(decky.Tabs), () => {}).children[0]!.type, "Tabs", "a component the map does not know is a host type of its own name");
 });
 
+test("DialogButton.render({}).type is the plain button; IconsModule's icons draw nothing", () => {
+  const Plain = (decky.DialogButton as any).render({}).type;
+  assert.equal((decky.DialogButton as any).render({}).type, Plain);
+  const r = mount(createElement(Plain, { onClick: () => {} }, createElement(decky.IconsModule!.Search), "Go"), () => {}, undefined, "elements");
+  assert.equal(r.error, undefined);
+  assert.equal((r.tree as any).children[0].tag, "Button");
+});
+
 test("Decky's class maps give class tokens (§6.8 rule 8); GamepadButton numbers Steam's buttons", () => {
   assert.equal(decky.staticClasses!.Title, "bs-staticClasses-Title");
   assert.equal(decky.gamepadDialogClasses!.FieldLabel, "bs-gamepadDialogClasses-FieldLabel");

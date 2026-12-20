@@ -157,7 +157,7 @@ fn to_value<T: serde::Serialize>(v: &T) -> RpcResult<Value> {
 
 /// The media group shim-l3 loads directly inside Steam.
 const STEAM_MEDIA_GROUP: &str = "@steam-media";
-/// How long a game page waits for Steam's name of its game.
+/// How long hostd waits for Steam's name of a game, or to be told of its new artwork.
 const APP_NAME_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// `media-groups.json`, else the built-in groups.
@@ -453,6 +453,43 @@ impl Svc {
     }
 
     // --- layers ---------------------------------------------------------------------------
+
+    /// The §5.2 app ctx, with Steam's name for a game never installed here.
+    async fn app_ctx(&self, appid: AppId) -> RpcResult<AppCtx> {
+        let mut ctx = apps::app_ctx(&self.steam, appid, &self.home()).await?;
+        // Only Steam knows the name of a game never installed here; without its answer the name stays empty.
+        if ctx.name.is_empty() && self.l2_healthy() {
+            let req = ShimRequest::Internal { op: InternalOp::AppName, appid, text: None };
+            match self.link.request(req, self.cfg.timing.internal_timeout.min(APP_NAME_TIMEOUT)).await {
+                Ok(v) => {
+                    ctx.name =
+                        v["name"].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(256).collect()
+                }
+                Err(e) => tracing::debug!(appid = appid.0, error = ?e, "Steam gave no app name"),
+            }
+        }
+        Ok(ctx)
+    }
+
+    /// May the plugin set artwork for `appid` (§5.3)? A game installed here or, for one that may see the library, any
+    /// Steam knows; else `ENOENT`, also for Home.
+    async fn known(&self, plugin: &crate::types::PluginCtx, appid: AppId) -> RpcResult<()> {
+        let ctx = self.app_ctx(appid).await?;
+        match ctx.installed || (plugin.has(Permission::SteamAppsRead) && !ctx.name.is_empty()) {
+            true => Ok(()),
+            false => Err(rpc_err(ErrorCode::Enoent, format!("app {appid} is not known on this device"))),
+        }
+    }
+
+    /// Steam shows changed artwork at once when the shim says so, else from its next start.
+    async fn artwork_changed(&self, appid: AppId) {
+        if self.l2_healthy() {
+            let req = ShimRequest::Internal { op: InternalOp::AppArtworkChanged, appid, text: None };
+            if let Err(e) = self.link.request(req, self.cfg.timing.internal_timeout.min(APP_NAME_TIMEOUT)).await {
+                tracing::debug!(appid = appid.0, error = ?e, "Steam was not told of new artwork");
+            }
+        }
+    }
 
     fn l2_healthy(&self) -> bool {
         self.ctx.layer_switched_on(Layer::L2)
@@ -1333,11 +1370,17 @@ impl Svc {
             "steam.artwork.set" => {
                 let ap = b::parse_params::<methods::SteamArtworkSet>(p)?;
                 let media = self.ctx.svc().media.clone();
-                artwork::set(&self.steam, self.ctx.paths(), media, plugin, &ap, &home).await.map(|()| json!({}))
+                self.known(plugin, ap.appid).await?;
+                artwork::set(&self.steam, self.ctx.paths(), media, plugin, &ap).await?;
+                self.artwork_changed(ap.appid).await;
+                Ok(json!({}))
             }
             "steam.artwork.reset" => {
                 let ap = b::parse_params::<methods::SteamArtworkReset>(p)?;
-                artwork::reset(&self.steam, self.ctx.paths(), plugin, &ap, &home).await.map(|()| json!({}))
+                if artwork::reset(&self.steam, self.ctx.paths(), plugin, &ap).await? {
+                    self.artwork_changed(ap.appid).await;
+                }
+                Ok(json!({}))
             }
             "steam.call" | "steam.store.get" | "steam.unregister" => self.shim_call(call, method, p).await,
             "fs.home.read" | "fs.home.stat" => {
@@ -1624,20 +1667,7 @@ impl SteamService for SteamSvc {
     }
 
     async fn app_ctx(&self, appid: AppId) -> RpcResult<AppCtx> {
-        let me = &self.inner;
-        let mut ctx = apps::app_ctx(&me.steam, appid, &me.home()).await?;
-        // Only Steam knows the name of a game never installed here; without its answer the name stays empty.
-        if ctx.name.is_empty() && me.l2_healthy() {
-            let req = ShimRequest::Internal { op: InternalOp::AppName, appid, text: None };
-            match me.link.request(req, me.cfg.timing.internal_timeout.min(APP_NAME_TIMEOUT)).await {
-                Ok(v) => {
-                    ctx.name =
-                        v["name"].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(256).collect()
-                }
-                Err(e) => tracing::debug!(appid = appid.0, error = ?e, "Steam gave no app name"),
-            }
-        }
-        Ok(ctx)
+        self.inner.app_ctx(appid).await
     }
 
     fn running_apps(&self) -> Vec<AppId> {

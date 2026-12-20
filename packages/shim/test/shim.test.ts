@@ -284,6 +284,15 @@ test("shim.internal launchOptions.set: the only write, made only on request", as
   assert.equal(r.fake.callsOf("Apps.SetAppLaunchOptions").length, 1);
 });
 
+test("shim.internal app.artworkChanged: the overview gets the time, which Steam's image addresses hold", async () => {
+  const r = rig();
+  assert.deepEqual((await r.ask("shim.internal", { id: 1, op: "app.artworkChanged", appid: 570 })).v, {});
+  const at = (r.fake.apps.get(570) as { rt_custom_image_mtime?: number }).rt_custom_image_mtime!;
+  assert.ok(Math.abs(at - Date.now() / 1000) < 5, `${at}`);
+  assert.equal(errCode(await r.ask("shim.internal", { id: 2, op: "app.artworkChanged", appid: 999 })), "ENOTSUP");
+  assert.equal(errCode(await r.ask("shim.internal", { id: 3, op: "app.artworkChanged" })), "EINVAL");
+});
+
 test("shim.internal app.name: Steam's name of an app, installed or not", async () => {
   const r = rig();
   const name = async (appid: number) => (await r.ask("shim.internal", { id: 1, op: "app.name", appid })).v;

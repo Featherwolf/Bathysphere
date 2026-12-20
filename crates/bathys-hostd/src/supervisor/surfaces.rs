@@ -1471,8 +1471,11 @@ impl Core {
     /// [`super::Supervisor::route_targets`].
     pub fn route_targets(&self, plugin: &PluginId, id: &str) -> RpcResult<Vec<ConnId>> {
         use crate::types::Renderer::{Home, Overlay};
-        let conn = self
-            .dialog_target(plugin, DialogTarget::AnyRenderer)
+        // Where the plugin was last used, also with none of it open there (a menu entry), if that draws pages.
+        let last = self.lock().slots.get(plugin).and_then(|s| s.recent.front().copied());
+        let conn = last
+            .filter(|c| self.conn_meta(*c).is_some_and(|m| m.class == Class::Shim || m.home_or_overlay))
+            .or_else(|| self.dialog_target(plugin, DialogTarget::AnyRenderer))
             .ok_or_else(|| rpc_err(ErrorCode::Einval, "a page opens where the plugin is shown: none of it is open"))?;
         let clients = self.ctx.clients().list();
         let windows: Vec<ConnId> =

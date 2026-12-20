@@ -371,6 +371,51 @@ async fn the_name_of_a_game_never_installed_here_is_steams() {
     h.shutdown().await;
 }
 
+/// Artwork of a game never installed here: for a plugin that may see the library, when Steam knows the game. Undoing
+/// needs only the plugin's own record, and Steam is told when there was something to undo.
+#[tokio::test]
+async fn artwork_is_for_every_game_steam_knows() {
+    let link = FakeShimLink::connected();
+    link.respond(|r| match r {
+        ShimRequest::Internal { op: InternalOp::AppName, appid, .. } => {
+            Ok(json!({"name": if appid.0 == 570 { "Dota 2" } else { "" }}))
+        }
+        ShimRequest::Internal { op: InternalOp::AppArtworkChanged, .. } => Ok(json!({})),
+        _ => Err(RpcError::new(ErrorCode::Etimedout, "no answer")),
+    });
+    let link2 = link.clone();
+    let h = HarnessBuilder::new().fake_steam().configure(move |c| c.steam.link_override = Some(link2)).start().await;
+    h.ctx().set_setting("layers.l2", &json!(true)).unwrap();
+    let ctx = h.ctx().clone();
+    wait_for("L2 ok", || ctx.layer_health().l2.state == LayerState::Ok).await;
+    let m = manifest(json!({"permissions": ["steam.artwork", "steam.apps.read"]}));
+    let blind = call_ctx(&m, &[Permission::SteamArtwork]);
+    let c = call_ctx(&m, &[Permission::SteamArtwork, Permission::SteamAppsRead]);
+    // No such image: a game the plugin may set gets past the check of the game.
+    let set = |appid: u32| json!({"appid": appid, "kind": "grid", "path": "asset:assets/none.png"});
+    let unknown = |e: RpcError| e.message.contains("is not known on this device");
+    assert!(!unknown(call(&h, &c, "steam.artwork.set", set(570)).await.unwrap_err()));
+    assert!(unknown(call(&h, &blind, "steam.artwork.set", set(570)).await.unwrap_err()), "needs steam.apps.read");
+    assert!(unknown(call(&h, &c, "steam.artwork.set", set(999_999)).await.unwrap_err()), "Steam does not know it");
+
+    let told = || {
+        link.requests()
+            .iter()
+            .filter(|r| matches!(r, ShimRequest::Internal { op: InternalOp::AppArtworkChanged, .. }))
+            .count()
+    };
+    let reset = json!({"appid": 570, "kind": "grid"});
+    assert_eq!(call(&h, &blind, "steam.artwork.reset", reset.clone()).await.unwrap(), json!({}));
+    assert_eq!(told(), 0, "nothing to undo");
+    let dir = h.ctx().paths().plugin_data_dir(&c.plugin.id).join("artwork-backup");
+    fs::create_dir_all(&dir).unwrap();
+    let entry = json!({"account": 39734273, "appid": 570, "kind": "grid", "written": "00", "backups": []});
+    fs::write(dir.join("ledger.json"), json!({"version": 1, "entries": [entry]}).to_string()).unwrap();
+    assert_eq!(call(&h, &blind, "steam.artwork.reset", reset).await.unwrap(), json!({}));
+    assert_eq!(told(), 1);
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn launch_options_through_the_shim_and_running_apps() {
     let link = FakeShimLink::connected();

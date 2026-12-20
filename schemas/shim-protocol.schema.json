@@ -741,7 +741,8 @@
                     "enum": [
                       "launchOptions.get",
                       "launchOptions.set",
-                      "app.name"
+                      "app.name",
+                      "app.artworkChanged"
                     ]
                   },
                   "appid": {

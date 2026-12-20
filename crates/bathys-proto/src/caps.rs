@@ -365,7 +365,7 @@ pub const CLIPBOARD_LOCKOUT_AFTER_HOST_COPY_MS: u64 = 60_000;
 
 /// What counts as a user activation for `method` (§5.3): an accepted `ui.event` from any handler
 /// except a slider or `textField` `onChange` and `onIndexChange`, a `link.open`, and for
-/// `steam.apps.launch` also a `command.run` or `menu.run`.
+/// `steam.apps.launch` and `ui.navigate` also a `command.run` or `menu.run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activation<'a> {
     /// A `ui.event` for a handler prop of a node type (`"slider"`, `"onChange"`).
@@ -389,7 +389,7 @@ impl Activation<'_> {
                 !(prop == "onIndexChange" || (prop == "onChange" && matches!(node_type, "slider" | "textField")))
             }
             Activation::LinkOpen => true,
-            Activation::CommandOrMenu => method == "steam.apps.launch",
+            Activation::CommandOrMenu => matches!(method, "steam.apps.launch" | "ui.navigate"),
         }
     }
 }
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(activation_window_ms("ui.navigate"), Some(2000));
         assert_eq!(activation_window_ms("storage.get"), None);
         let click = Activation::UiEvent { node_type: "button", prop: "onClick" };
-        assert!(click.counts_for("ui.navigate") && !Activation::CommandOrMenu.counts_for("ui.navigate"));
+        assert!(click.counts_for("ui.navigate") && Activation::CommandOrMenu.counts_for("ui.navigate"));
         assert!(click.counts_for("clipboard.write"));
         assert!(!Activation::UiEvent { node_type: "slider", prop: "onChange" }.counts_for("ui.openUrl"));
         assert!(!Activation::UiEvent { node_type: "textField", prop: "onChange" }.counts_for("ui.openUrl"));

@@ -747,7 +747,7 @@ def shim_schema():
     push_params = {
         "shim.call": obj({"id": SAFE_INT, "method": STR, "args": arr(ANY, 0, 16)}, ["id", "method", "args"]),
         "shim.store": obj({"id": SAFE_INT, "store": STR, "path": STR}, ["id", "store", "path"]),
-        "shim.internal": obj({"id": SAFE_INT, "op": enum("launchOptions.get", "launchOptions.set", "app.name"), "appid": APPID, "text": STR}, ["id", "op", "appid"]),
+        "shim.internal": obj({"id": SAFE_INT, "op": enum("launchOptions.get", "launchOptions.set", "app.name", "app.artworkChanged"), "appid": APPID, "text": STR}, ["id", "op", "appid"]),
         "shim.register": obj({"id": SAFE_INT, "handle": SAFE_INT, "method": STR, "args": arr(ANY)}, ["id", "handle", "method", "args"]),
         "shim.unregister": obj({"id": SAFE_INT, "handle": SAFE_INT}, ["id", "handle"]),
         "l3.mounts": obj({"points": arr(mount)}, ["points"]),
