@@ -243,6 +243,7 @@
     "focusClassName": "class",
     "focusWithinClassName": "class",
     "focusableIfNoChildren": "boolean",
+    "id": "id",
     "noFocusRing": "boolean",
     "onActivate": "handler",
     "onBlur": "handler",

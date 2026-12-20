@@ -41,6 +41,7 @@ export const NEVER_NAMESPACES = ["Console", "Auth", "Messaging", "WebChat", "Par
 export const NEVER_METHODS = [
   "User.GetLoginUsers", "Browser.OpenDevTools", "URL.ExecuteSteamURL", "Apps.AddShortcut", "Apps.RemoveShortcut", "Apps.SetAppLaunchOptions",
   "Apps.GetLaunchOptionsForApp", "Apps.CreateDesktopShortcutForApp", "Apps.InstallFlatpakAppAndCreateShortcut",
+  "Apps.ClearCustomLogoPositionForApp", "Apps.SetCustomLogoPositionForApp",
 ];
 export const NEVER_METHOD_PREFIXES = ["Apps.SetShortcut", "RemotePlay.Install"];
 /** Namespaces whose writes are never callable (callable.rs NEVER_WRITES_IN, never-list.json writesIn). */
@@ -55,7 +56,7 @@ export const KEY_WORDS = ["LaunchOption"];
 export const NEVER_STORE = "securitystore";
 export const READ_PREFIXES = ["Get", "Is", "Has", "BIs", "BHas", "BCan"];
 export const HOST_INTERNAL_METHODS = [
-  "Apps.SetAppLaunchOptions", "Apps.RegisterForAppDetails", "GameSessions.RegisterForAppLifetimeNotifications",
+  "Apps.SetAppLaunchOptions", "Apps.ClearCustomLogoPositionForApp", "Apps.SetCustomLogoPositionForApp", "Apps.RegisterForAppDetails", "GameSessions.RegisterForAppLifetimeNotifications",
   "User.RegisterForPrepareForSystemSuspendProgress", "User.RegisterForResumeSuspendedGamesProgress",
 ];
 /** callable.rs HOST_INTERNAL_STORES: store members the shim reads only for hostd (a member, or a path below one). */

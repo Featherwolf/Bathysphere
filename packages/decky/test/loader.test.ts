@@ -64,7 +64,7 @@ start((serverAPI) => {
   api = serverAPI;
   decky.routerHook.addRoute("/decky-test/page", Page);
   decky.addEventListener("progress", (...args: unknown[]) => got.push(args));
-  return { name: "Decky Test", content: h(Content), gamePageSections: { store: Store }, onDismount: () => void dismounted++ };
+  return { name: "Decky Test", libraryContextMenu: { art: (ctx: unknown) => void got.push(ctx) }, content: h(Content), gamePageSections: { store: Store }, onDismount: () => void dismounted++ };
 });
 
 test("activate runs the definePlugin callback with a ServerAPI", async () => {
@@ -187,6 +187,15 @@ test("useParams gives a route the values of its path's :name segments; other par
   await turn();
   assert.equal(host.pushes.filter((x) => x.inst === page.inst).length, 0, "the new tree answers the render, it is not pushed as well");
   await invoke("surface.closed", page);
+});
+
+test("a library menu entry runs the function of its id with the game's ctx", async () => {
+  got.length = 0;
+  const ctx = { appid: 570, name: "Dota 2", isShortcut: false, installed: true };
+  assert.deepEqual(await invoke("menu", { id: "art", ctx }), {});
+  assert.deepEqual(got, [ctx]);
+  await assert.rejects(invoke("menu", { id: "none", ctx }), { code: "EINVAL" });
+  got.length = 0;
 });
 
 test("a game-page section draws the component of its id in definePlugin's gamePageSections, its ctx as props", async () => {

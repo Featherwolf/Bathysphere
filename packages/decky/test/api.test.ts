@@ -50,6 +50,15 @@ test("fetchNoCors is net.fetch with a Response; ServerAPI's answers {success, re
   assert.deepEqual(await decky.serverAPI.fetchNoCors("https://api.example.com/y"), { success: true, result: { status: 200, body: '{"ok":2}' } });
 });
 
+test("a URL with spaces or other letters is encoded as a browser does, what is encoded already stays", async () => {
+  host.answers["net.fetch"] = () => ({ status: 200, headers: {}, body: "", bodyEncoding: "utf8" });
+  host.answers["ui.openUrl"] = () => ({ opened: true });
+  host.reset();
+  await decky.fetchNoCors("https://a.example/Portal 2?order=Last Updated&q=é%20x");
+  decky.Navigation.NavigateToExternalWeb!("https://a.example/a b");
+  assert.deepEqual(host.calls.map((c) => c.params.url), ["https://a.example/Portal%202?order=Last%20Updated&q=%C3%A9%20x", "https://a.example/a%20b"]);
+});
+
 test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate, NavigateBack and CloseSideMenus ask the host, the rest do nothing", async () => {
   host.answers["ui.openUrl"] = () => ({ opened: true });
   host.answers["ui.navigate"] = () => ({});
@@ -106,6 +115,14 @@ test("helpers work as their names say; exports not provided yet throw ENOTSUP", 
   assert.ok(Date.now() - t0 >= 15);
   for (const f of [...UNSUPPORTED.map((n) => decky[n]), decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
   assert.equal(mount(createElement(decky.Tabs), () => {}).children[0]!.type, "Tabs", "a component the map does not know is a host type of its own name");
+});
+
+test("DialogButton.render({}).type is the plain button; IconsModule's icons draw nothing", () => {
+  const Plain = (decky.DialogButton as any).render({}).type;
+  assert.equal((decky.DialogButton as any).render({}).type, Plain);
+  const r = mount(createElement(Plain, { onClick: () => {} }, createElement(decky.IconsModule!.Search), "Go"), () => {}, undefined, "elements");
+  assert.equal(r.error, undefined);
+  assert.equal((r.tree as any).children[0].tag, "Button");
 });
 
 test("Decky's class maps give class tokens (§6.8 rule 8); GamepadButton numbers Steam's buttons", () => {

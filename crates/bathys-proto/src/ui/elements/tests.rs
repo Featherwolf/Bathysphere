@@ -670,12 +670,20 @@ fn slots_name_node_props_of_their_component() {
 }
 
 #[test]
+fn a_focusables_id_takes_the_plugins_prefix_as_an_elements_does() {
+    let p = p();
+    assert_eq!(props("Focusable", json!({"id": "grid"})), json!({"id": format!("{p}grid")}));
+    assert_eq!(props("Focusable", json!({"id": "has space"})), json!({}));
+    assert_eq!(props("DialogButton", json!({"id": "x"})), json!({}));
+}
+
+#[test]
 fn element_components_json_is_well_formed() {
     fn kind_ok(k: &Value) -> bool {
         match k {
             Value::String(s) => {
                 s.starts_with('=')
-                    || ["string", "number", "boolean", "handler", "node", "json", "class", "style"].contains(&s.as_str())
+                    || ["string", "number", "boolean", "handler", "node", "json", "class", "style", "id"].contains(&s.as_str())
                     || s.strip_prefix("number:")
                         .and_then(|r| r.split_once(".."))
                         .is_some_and(|(lo, hi)| lo.parse::<f64>().is_ok_and(|lo| hi.parse::<f64>().is_ok_and(|hi| lo <= hi)))

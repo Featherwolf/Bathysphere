@@ -289,7 +289,7 @@ export class FakeHost {
   private activationFits(method: string, windowMs: number): boolean {
     const a = this.activation;
     if (!a) return false;
-    if (a.kind === "command" && method !== "steam.apps.launch") return false;
+    if (a.kind === "command" && method !== "steam.apps.launch" && method !== "ui.navigate") return false;
     return this.clock.now() - a.at - (this.dialogMsNow() - a.dialogMs) <= windowMs;
   }
   private dialogOpenSince: number | undefined;

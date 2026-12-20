@@ -23,12 +23,16 @@ const NEVER_METHODS = [
   "Apps.GetLaunchOptionsForApp",
   "Apps.CreateDesktopShortcutForApp",
   "Apps.InstallFlatpakAppAndCreateShortcut",
+  "Apps.ClearCustomLogoPositionForApp",
+  "Apps.SetCustomLogoPositionForApp",
 ];
 const NEVER_METHOD_PREFIXES = ["Apps.SetShortcut", "RemotePlay.Install"];
 const SYSTEM_POWER_WORDS = ["Shutdown", "Restart", "Reboot", "Suspend", "Format", "Power", "Sleep"];
 /** `bathys_proto::callable::HOST_INTERNAL_METHODS`: the shim uses them for hostd; plugins name one only as a listed registration. */
 export const HOST_INTERNAL_METHODS: readonly string[] = [
   "Apps.SetAppLaunchOptions",
+  "Apps.ClearCustomLogoPositionForApp",
+  "Apps.SetCustomLogoPositionForApp",
   "Apps.RegisterForAppDetails",
   "GameSessions.RegisterForAppLifetimeNotifications",
   "User.RegisterForPrepareForSystemSuspendProgress",

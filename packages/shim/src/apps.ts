@@ -41,6 +41,16 @@ export function appName(adapter: Adapter, appid: number): { name: string } {
   return { name: typeof name === "string" ? name.slice(0, 256) : "" };
 }
 
+/**
+ * `app.artworkChanged`: Steam looks at an app's custom images again when its logo position is written, so the app's is
+ * written as it is: `logo`, or none.
+ */
+export function artworkChanged(adapter: Adapter, appid: number, logo?: string): Record<string, never> {
+  if (logo === undefined) adapter.call("Apps.ClearCustomLogoPositionForApp", appid);
+  else adapter.call("Apps.SetCustomLogoPositionForApp", appid, logo);
+  return {};
+}
+
 export interface LifetimeHooks {
   started(appid: number): void;
   stopped(appid: number): void;

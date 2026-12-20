@@ -3,8 +3,10 @@
   "note": "SPEC §7.2 host-internal list: every contract method and store member the shim uses for hostd. Plugins cannot name these (steam.call / steam.store.get answer EPERM). SPEC v1.1 names System.RegisterForOnSuspendRequest and System.RegisterForOnResumeFromSuspend, which are not in the L2 contract of the committed build (11272995); the shim uses the contract's suspend and resume registrations in the User namespace instead.",
   "methods": {
     "Apps.SetAppLaunchOptions": {
-      "use": "shim.internal launchOptions.set (steam.apps.launchOptions.set): the shim's only write, made only when hostd asks"
+      "use": "shim.internal launchOptions.set (steam.apps.launchOptions.set): made only when hostd asks"
     },
+    "Apps.ClearCustomLogoPositionForApp": { "use": "shim.internal app.artworkChanged of an app with no custom logo position: Steam looks at its custom images again" },
+    "Apps.SetCustomLogoPositionForApp": { "use": "shim.internal app.artworkChanged of an app with one: written back as it is, for the same" },
     "Apps.RegisterForAppDetails": {
       "use": "shim.internal launchOptions.get: strLaunchOptions of the first details callback; unregistered after that callback or 2 s"
     },

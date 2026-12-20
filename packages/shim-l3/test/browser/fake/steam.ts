@@ -577,7 +577,18 @@ const modules: Record<string, Factory> = {
         );
       }
     }
-    d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu, o: () => Menu, ctx: () => MenuContext });
+    // as Steam's, a MobX observer: the first render fixes the menu's own render for the later ones
+    const draw = LibraryAppContextMenu.prototype.render;
+    LibraryAppContextMenu.prototype.render = function () {
+      Object.defineProperty(this, "render", { configurable: false, writable: false, value: () => draw.call(this) });
+      return this.render();
+    };
+    // the menu is opened through this component, the only one of the two a real build exports
+    function LibraryMenuOpener(props: { overview: { appid: number } }): React.ReactElement {
+      const navigator = R.useContext(MenuContext);
+      return R.createElement(LibraryAppContextMenu, { navigator, instance: null, ...props } as { overview: { appid: number } });
+    }
+    d(exports, { c: () => MenuItem, menu: () => LibraryMenuOpener, o: () => Menu, ctx: () => MenuContext });
   },
   // Steam's showContextMenu: a menu instance from the window's context-menu manager, drawn in a layer of its own
   "40003": (m, exports, n) => {

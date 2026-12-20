@@ -271,7 +271,7 @@ test("shim.internal launchOptions.get: first details callback, unregistered; 2 s
   }
 });
 
-test("shim.internal launchOptions.set: the only write, made only on request", async () => {
+test("shim.internal launchOptions.set: a write, made only on request", async () => {
   const r = rig();
   assert.deepEqual(r.fake.callsOf("Apps.SetAppLaunchOptions"), [], "nothing written at start");
   const res = await r.ask("shim.internal", { id: 1, op: "launchOptions.set", appid: 570, text: "DXVK_ASYNC=1 %command% -novid" });
@@ -282,6 +282,16 @@ test("shim.internal launchOptions.set: the only write, made only on request", as
   assert.equal(errCode(await r.ask("shim.internal", { id: 3, op: "launchOptions.set", appid: 570 })), "EINVAL");
   assert.equal(errCode(await r.ask("shim.internal", { id: 4, op: "launchOptions.delete", appid: 570 })), "EINVAL");
   assert.equal(r.fake.callsOf("Apps.SetAppLaunchOptions").length, 1);
+});
+
+test("shim.internal app.artworkChanged: writes the app's logo position as it is, so Steam looks at its images", async () => {
+  const r = rig();
+  assert.deepEqual((await r.ask("shim.internal", { id: 1, op: "app.artworkChanged", appid: 570 })).v, {});
+  assert.deepEqual((await r.ask("shim.internal", { id: 2, op: "app.artworkChanged", appid: 620, text: '{"nVersion":1}' })).v, {});
+  assert.deepEqual(r.fake.callsOf("Apps.ClearCustomLogoPositionForApp"), [[570]]);
+  assert.deepEqual(r.fake.callsOf("Apps.SetCustomLogoPositionForApp"), [[620, '{"nVersion":1}']]);
+  assert.equal(errCode(await r.ask("shim.internal", { id: 3, op: "app.artworkChanged", appid: 570, text: 1 })), "EINVAL");
+  assert.equal(errCode(await r.ask("shim.internal", { id: 4, op: "app.artworkChanged" })), "EINVAL");
 });
 
 test("shim.internal app.name: Steam's name of an app, installed or not", async () => {

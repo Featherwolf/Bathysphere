@@ -38,6 +38,9 @@ Access panel, a page, a game-page section and a Python backend.
 - What you added to Steam's game page goes in `gamePageSections: { store: Store }` in what your `definePlugin`
   callback returns, one `gamePageSections` entry each. Your component gets `{appid, name, isShortcut, installed}` as
   props.
+- An entry you added to a game's library menu goes in `libraryContextMenu: [{ "id": "art", "label": "Change artwork" }]`
+  under `contributes`, and its function in `libraryContextMenu: { art: ({ appid }) => Navigation.Navigate(…) }` in what
+  your `definePlugin` callback returns. It gets a section's props.
 - `upstream` gives the fork Decky's look in Steam (`look: "elements"`): your own elements, styles and CSS.
 
 ## 2. Build, check, install
@@ -89,7 +92,7 @@ Home and the web UI draw the same components as Bathysphere's own controls.
 `network`. `localStorage` is kept for you. `SteamClient` methods work when they are on the
 [plugin-callable list](../crates/bathys-steam/plugin-callable.json). `SteamClient.Apps.SetCustomArtworkForApp` and
 `ClearCustomArtworkForApp` change a game's artwork; the
-second only undoes your plugin's own change. `appStore` (`GetAppOverviewByAppID`, `GetAppOverviewByGameID`, `allApps`)
+second only undoes your plugin's own change. `IconsModule`'s icons draw nothing. `appStore` (`GetAppOverviewByAppID`, `GetAppOverviewByGameID`, `allApps`)
 and `SteamClient.Apps.RegisterForAppDetails` know the installed games: name, size, play time, compatibility tool. `.scss` and `.sass` files are compiled. Decky's class maps (`staticClasses` and the
 rest) give Steam's class names in Steam.
 
@@ -100,7 +103,8 @@ rest) give Steam's class names in Steam.
   names it ("drawn as a div: …"). Today that is `Tabs`, the spinners, progress bars and `Marquee`
   on Steam's Vite builds (the beta; stable Steam is built with webpack).
 - A class map a Steam build doesn't have: its class names stay as written ("class tokens as written: …").
-- `titleView` and a JSX `title` aren't drawn; the tab shows your plugin's name. A toast's icon is dropped.
+- The tab's title is your plugin's name. A `titleView` with a component in it, such as a button, is drawn above your
+  panel; one in plain elements and a JSX `title` aren't drawn. A toast's icon is dropped.
 - `showContextMenu` opens your `Menu` in Steam's context menu, under a bar with your plugin's name. Choosing a
   `MenuItem` runs its `onSelected` and closes the menu; B runs the `Menu`'s `onCancel`. Steam has no submenu
   Bathysphere can use, so in Steam a `MenuGroup` shows its label as text, with its items after it. A `MenuItem` outside a `Menu` is a button in Steam: Steam's own needs a menu around it.
@@ -131,7 +135,7 @@ A plugin can use only what its manifest lists and the user agreed to at install.
 | `toaster.toast` | `notifications` |
 | `NavigateToExternalWeb`, `window.open` | `ui.openUrl` |
 | `SteamClient` methods | `steam.shim` and the method's own permission; a write also a `steamWrites` entry |
-| `SetCustomArtworkForApp`, `ClearCustomArtworkForApp` | `steam.artwork`, and `files.plugin` for the first |
+| `SetCustomArtworkForApp`, `ClearCustomArtworkForApp` | `steam.artwork`; for the first also `files.plugin`, and `steam.apps.read` for games not installed |
 | `appStore`, `RegisterForAppDetails` | `steam.apps.read`, and `steam.shortcuts.read` for non-Steam games |
 | files under your plugin's folder | `files.plugin` |
 

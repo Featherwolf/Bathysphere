@@ -23,6 +23,20 @@ function slots(type: string, p: object, path = "", out: unknown[] = [], depth = 
 }
 
 /**
+ * The component `name`. Called without a ref, as in `DialogButton.render({}).type`, it gives Steam's button without its
+ * look, which plugins get this way.
+ */
+function component(name: string) {
+  const c = forwardRef((...[p, ...ref]: any[]) =>
+    // On an element-tree root its children always come first in one list, so a slot appearing remounts nothing.
+    ref.length ? createElement(name, { ...p, ref: ref[0], ...(useContext(Elements) && { children: [p.children, ...slots(name, p)] }) }) : createElement(PlainButton),
+  );
+  components.add(c);
+  return c;
+}
+const PlainButton = component("Button");
+
+/**
  * Components: host types of their own name. The renderer draws those §5.6 maps; any other draws its children. On an
  * element-tree root they draw the React content of their props in slots too.
  */
@@ -34,7 +48,7 @@ export const {
   Dropdown, DropdownItem, DropdownItemProps, DropdownOption, DropdownProps, EHIDKeyboardKey, ELibraryAssetType,
   EResult, ESuspendResumeProgressState, EThirdPartyControllerConfiguration, EUIMode, Export, Field, FieldProps,
   FilePickerRes, FileSelectionType, Focusable, FocusableProps, FooterLegendProps, GamepadEvent,
-  GamepadEventDetail, IconsModule, ItemProps, LifetimeNotification, Marquee, Menu, MenuGroup, MenuGroupProps,
+  GamepadEventDetail, ItemProps, LifetimeNotification, Marquee, Menu, MenuGroup, MenuGroupProps,
   MenuItem, MenuItemProps, ModalPosition, ModalRoot, ModalRootProps, Module, MultiDropdownOption,
   NavEntryPositionPreferences, NotchLabel, Panel, PanelSection, PanelSectionProps, PanelSectionRow, Patch,
   PatchOptions, ProgressBar, ProgressBarItem, ProgressBarWithInfo, QuickAccessTab, ReactRouter, ReorderableEntry,
@@ -43,14 +57,11 @@ export const {
   SingleDropdownOption, SliderField, SliderFieldProps, Spinner, SteamAppOverview, SteamSpinner, SuspendProgress,
   SuspensefulImage, SystemInfo, Tab, Tabs, TabsProps, TextField, TextFieldProps, ToastData, ToastNotification,
   Toaster, Toggle, ToggleField, ToggleFieldProps, ToggleProps, Unregisterable, WindowRouter,
-} = new Proxy({}, {
-  get(_, name: string) {
-    // On an element-tree root its children always come first in one list, so a slot appearing remounts nothing.
-    const c = forwardRef((p: any, ref: unknown) => createElement(name, { ...p, ref, ...(useContext(Elements) && { children: [p.children, ...slots(name, p)] }) }));
-    components.add(c);
-    return c;
-  },
-}) as Record<string, any>;
+} = new Proxy({}, { get: (_, name: string) => component(name) }) as Record<string, any>;
+
+/** Steam's icons by name, which can't be looked up: each draws nothing. */
+const NoIcon = () => null;
+export const IconsModule = new Proxy({}, { get: () => NoIcon }) as Record<string, any>;
 
 /** Steam's gamepad buttons, numbered as @decky/ui's public typings number them (a gamepad event's `detail.button`). */
 export const GamepadButton = Object.fromEntries(
@@ -114,9 +125,12 @@ export const toaster = {
     ),
 };
 
+/** A URL as a browser sends it: hostd takes visible ASCII only, and plugins put names with spaces in. */
+const encoded = (url: unknown) => `${url}`.trim().replace(/[^\x21-\x7e]+/g, encodeURIComponent);
+
 /** `fetchNoCors`, and the global `fetch`: `net.fetch` (§5.4) with a minimal Response. */
 export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) {
-  const r = await broker("net.fetch", { url: `${url}`, ...opt("method", init.method), ...opt("headers", init.headers), ...opt("body", init.body !== undefined && `${init.body}`) });
+  const r = await broker("net.fetch", { url: encoded(url), ...opt("method", init.method), ...opt("headers", init.headers), ...opt("body", init.body !== undefined && `${init.body}`) });
   const bytes = () => (r.bodyEncoding === "base64" ? Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(r.body));
   const body = async (): Promise<string> => (r.bodyEncoding === "base64" ? new TextDecoder().decode(bytes()) : r.body);
   return {
@@ -140,7 +154,7 @@ export const Navigation = new Proxy(
     Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
     NavigateBack: () => bg(broker("ui.navigate", { back: true })),
     CloseSideMenus: () => bg(broker("ui.navigate", { closeSideMenus: true })),
-    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: `${url}` })),
+    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: encoded(url) })),
     RunningApps: [],
     MainRunningApp: undefined,
     WindowStore: undefined,
