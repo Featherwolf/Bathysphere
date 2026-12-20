@@ -1833,8 +1833,9 @@ string; read before the plugin's modules run when the manifest requests `storage
 else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
-corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Audio`, `XMLHttpRequest` and
-`getComputedStyle`, whose constructors and functions (`Intl`'s members) throw `ENOTSUP`.
+corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), `Intl` with `DateTimeFormat` and
+`NumberFormat` (below), and `Audio`, `XMLHttpRequest` and `getComputedStyle`, whose constructors and functions throw
+`ENOTSUP`.
 
 - **Renderer**: a react-reconciler host config whose instances are plain records, Decky components being host types
   of their own name; every update renders in a microtask of the turn that caused it (no Scheduler timers). After
@@ -1873,8 +1874,17 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
   the globals module's `Date` reads the runtime's latest (a `zone` line replaces them when the device's time zone
   changes) in its local getters and setters, `getTimezoneOffset`, a constructor or
   `Date.parse` given local fields or a date and time without a zone, `toString`, `toDateString`, `toTimeString` and
-  the `toLocale…String` methods (which format as the engine does, without `Intl`); `Date.now`, the UTC methods and
-  `toISOString` are unchanged.
+  the `toLocale…String` methods; `Date.now`, the UTC methods and `toISOString` are unchanged.
+- **`Intl`**: the engine has none, so the globals module brings `Intl.DateTimeFormat` and `Intl.NumberFormat`
+  (`format`, `formatToParts`, `resolvedOptions`, `supportedLocalesOf`), and the `toLocale…String` methods of dates and
+  numbers on them, with a table generated from CLDR for Steam's languages, European Portuguese and British, Australian
+  and Canadian English. Another region gets its language's nearest (`de-AT` German's, `en-IN` Australian English's);
+  another language falls back to the next one asked for, then to the init `locale`. They write what Chromium does for
+  a date's common fields and its styles, and for decimal, percent and currency numbers (a rare mix of fields may
+  differ in order or punctuation), in the device's time zone, UTC or a UTC offset. `resolvedOptions().timeZone` is
+  the device's offset, not its name, and asked for again means the device's zone. A time zone by name, a range, the
+  options they do not have (units, compact notation, sign display, other rounding) and `Intl`'s other members throw
+  `ENOTSUP`.
 - **Components** (→ §6 node on §6 instances, while element trees carry them by name, §6.8; what the Decky prop
   receives back):
   - `PanelSection` → `section`; `PanelSectionRow` → its children; `Focusable`, and a `div` holding controls →
@@ -2004,7 +2014,7 @@ corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), and `Intl`, `Au
     Steam's tree, `executeInTab`, `injectCssIntoTab`, portals into Steam, `WebSocket` (§5.4);
   - small helpers (`sleep`, `joinClassNames`) work as their names say, and `GamepadButton` numbers Steam's buttons as
     @decky/ui's typings do (a gamepad event's `detail.button`, §6.8 rule 6); not provided yet (throw `ENOTSUP`,
-    listed by the porting report): `openFilePicker`, `Intl`, `Audio`, `XMLHttpRequest`, `createPortal`, and
+    listed by the porting report): `openFilePicker`, `Intl`'s other members, `Audio`, `XMLHttpRequest`, `createPortal`, and
     every other non-component export (other components: above); `packages/decky/src/unsupported.ts` lists the
     stand-ins' exports that throw.
 - **Porting report**: `bathys-port-check <fork-dir>` (`tools/port-check`; `docs/porting-decky.md` is the developers'

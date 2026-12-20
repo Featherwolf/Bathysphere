@@ -7,10 +7,12 @@
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
- * time zone, and `Intl`, `Audio`, `XMLHttpRequest` and `getComputedStyle`, which throw ENOTSUP.
+ * time zone, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
+ * and `getComputedStyle`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
+import { dateMethods, intl, numberString } from "./intl.js";
 import { bg, bridge, broker, document, EventTarget, unsupported } from "./renderer.js";
 
 class Event {
@@ -118,9 +120,12 @@ export function localDate(offsets: () => readonly (readonly [number, number])[])
         return this.setTime(utc(w.getTime()));
       };
   }
-  for (const f of ["toDateString", "toLocaleString", "toLocaleDateString", "toLocaleTimeString"])
-    p[f] = function (this: Date, ...a: unknown[]) {
-      return (UTCDate.prototype as any)[f].apply(shown(this), a);
+  p.toDateString = function (this: Date) {
+    return UTCDate.prototype.toDateString.call(shown(this));
+  };
+  for (const [f, run] of Object.entries(dateMethods))
+    p[f] = function (this: Date, ...a: []) {
+      return Number.isNaN(this.getTime()) ? "Invalid Date" : run(this, ...a);
     };
   // Called without `new`, Date gives the time now as a string.
   return new Proxy(LocalDate, { apply: () => new LocalDate().toString() }) as unknown as DateConstructor;
@@ -155,7 +160,7 @@ Object.assign(g, {
   // The sandbox draws no frames: a frame is a 16 ms timer.
   requestAnimationFrame: (run: (t: number) => unknown) => setTimeout(() => run(Date.now()), 16),
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
-  Intl: new Proxy({}, { get: (_, name) => unsupported(`Intl.${String(name)}`) }),
+  Intl: intl,
   Audio: unsupported("Audio"),
   XMLHttpRequest: unsupported("XMLHttpRequest"),
   getComputedStyle: unsupported("getComputedStyle"),
@@ -163,5 +168,9 @@ Object.assign(g, {
   removeEventListener: win.removeEventListener.bind(win),
   dispatchEvent: win.dispatchEvent.bind(win),
 });
+for (const { prototype } of [Number, BigInt])
+  prototype.toLocaleString = function (this: unknown, ...a: []) {
+    return numberString(this, ...a);
+  };
 // Before the plugin's modules run, which may read it at module scope (§5.2: calls go out before `ready`).
 await loadLocalStorage().catch((e) => console.error(e));

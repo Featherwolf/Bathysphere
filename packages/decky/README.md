@@ -20,7 +20,11 @@ bundles a fork's unchanged frontend with this package: `@decky/ui`, `@decky/api`
   `Event`, `EventTarget`, `CustomEvent`,
   `localStorage` on `storage.*` (read before the plugin's modules run), `fetch` on `net.fetch`, `SteamClient`,
   `open` on `Navigation`, `navigator`'s languages, `requestAnimationFrame` on timers, a `Date` in the device's time
-  zone (the runtime's latest offsets), and `Intl`, `Audio`, `XMLHttpRequest` and `getComputedStyle` (ENOTSUP).
+  zone (the runtime's latest offsets), and `Audio`, `XMLHttpRequest` and `getComputedStyle` (ENOTSUP).
+- `src/intl.ts`: `Intl.DateTimeFormat`, `Intl.NumberFormat` and the `toLocale…String` methods, on `src/locales.ts`,
+  which `scripts/locales.mjs` generates from Node's CLDR data with what that Node's own `Intl` makes of
+  `test/intl-cases.ts` (`test/intl.json`). Regenerate both with
+  `node --experimental-strip-types scripts/locales.mjs`.
 - `src/loader.ts`: the invokes of §5.2: `activate`, `render` (the Quick Access tab, `gamePageSections`' components
   and routes), `ui.event`, `layout`, `surface.closed`, `backend.event`, `steam.callback`, `deactivate`.
 
@@ -35,4 +39,5 @@ change, and `bathys-port-check` (`tools/port-check`) reports it for a fork.
 
 ## License
 
-MIT
+MIT; `src/locales.ts` holds data from the Unicode CLDR (Unicode-3.0, `LICENSES/Unicode-3.0.txt`), whose notice
+stays in every bundle

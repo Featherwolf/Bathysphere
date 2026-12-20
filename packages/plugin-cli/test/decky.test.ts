@@ -200,7 +200,7 @@ test("a decky-frontend-lib plugin with classic JSX: ServerAPI.callPluginMethod, 
     "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "window.SP_REACT.createElement", jsxFragmentFactory: "window.SP_REACT.Fragment" } }),
     "src/index.tsx": DFL_PLUGIN,
   }, []);
-  const host = await start(p.dir, { unavailable: ["XMLHttpRequest", "Intl", "navigator.clipboard"] });
+  const host = await start(p.dir, { unavailable: ["XMLHttpRequest", "Intl.Locale", "navigator.clipboard"] });
   try {
     const tab = await host.render("quickAccessTab", "main");
     assert.deepEqual({ ...find(tab.tree, { type: "slider" }), onChange: 0 }, { type: "slider", label: "Level", min: 0, max: 10, step: 1, value: 3, valueLabel: "3", onChange: 0 });

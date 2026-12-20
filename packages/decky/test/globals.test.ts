@@ -61,7 +61,7 @@ test("localStorage is read from storage.* before the plugin's modules run, and w
   g.__bathys.manifest.permissions = ["storage"];
 });
 
-test("fetch is net.fetch; SteamClient is steam.call; Intl, Audio and XMLHttpRequest throw ENOTSUP", async () => {
+test("fetch is net.fetch; SteamClient is steam.call; Audio, XMLHttpRequest and what Intl has no data for throw ENOTSUP", async () => {
   host.answers["net.fetch"] = () => ({ status: 404, headers: {}, body: "missing", bodyEncoding: "utf8" });
   const r = await g.fetch("https://api.example.com/z");
   assert.equal(r.ok, false);
@@ -69,9 +69,52 @@ test("fetch is net.fetch; SteamClient is steam.call; Intl, Audio and XMLHttpRequ
   host.answers["steam.call"] = () => 1;
   assert.equal(await g.SteamClient.Apps.GetCount(), 1);
   assert.deepEqual(host.calls.map((c) => c.method), ["net.fetch", "steam.call"]);
-  assert.throws(() => new g.Intl.NumberFormat("en"), enotsup);
+  assert.throws(() => new g.Intl.RelativeTimeFormat("en"), enotsup);
+  assert.throws(() => new g.Intl.NumberFormat("en", { notation: "compact" }), enotsup);
+  assert.throws(() => new g.Intl.DateTimeFormat("en", { timeZone: "Europe/Berlin" }), enotsup);
+  assert.throws(() => new g.Intl.NumberFormat("en").formatRange(1, 2), enotsup);
+  assert.ok(new g.Intl.NumberFormat("en") instanceof g.Intl.NumberFormat);
+  assert.deepEqual([JSON.stringify(g.Intl), await g.Intl === g.Intl], ["{}", true], "looked at, it throws nothing");
   assert.throws(() => new g.Audio("a.mp3"), enotsup);
   assert.throws(() => new g.XMLHttpRequest(), enotsup);
+});
+
+test("dates and numbers are written in the init locale or the one asked for, in the device's time zone", () => {
+  const n = 2850382.5;
+  assert.equal(n.toLocaleString(), "2.850.382,5", "the init locale is pt-BR");
+  assert.equal(n.toLocaleString("en"), "2,850,382.5");
+  assert.equal((12345678901234567890n).toLocaleString("en"), "12,345,678,901,234,567,890");
+  assert.equal(g.Intl.NumberFormat("en-US", { style: "currency", currency: "EUR" }).format(9.5), "€9.50", "without new");
+  assert.deepEqual(new g.Intl.NumberFormat("de").formatToParts(-1234.5).map((p: any) => p.type), ["minusSign", "integer", "group", "integer", "decimal", "fraction"]);
+  const usd = new g.Intl.NumberFormat("en", { style: "currency", currency: "usd" });
+  assert.deepEqual([usd.format(5n), usd.format("7.5"), usd.format(null)], ["$5.00", "$7.50", "$0.00"]);
+  assert.equal((9007199254740993n).toLocaleString("en", { maximumSignificantDigits: 3 }), "9,010,000,000,000,000");
+  const D = localDate(() => [[0, 330]]);
+  const d = new D(Date.UTC(2026, 11, 4, 20, 0)); // 01:30 on the 5th there
+  const day = { year: "numeric", month: "short", day: "numeric" } as const;
+  assert.equal(d.toLocaleDateString("en", day), "Dec 5, 2026");
+  assert.equal(d.toLocaleDateString(undefined, day), "5 de dez. de 2026");
+  assert.equal(d.toLocaleDateString(["xx", "de-AT"]), "5.12.2026", "the first language it knows");
+  assert.equal(d.toLocaleTimeString("en"), "1:30:00 AM");
+  assert.equal(d.toLocaleString("en"), "12/5/2026, 1:30:00 AM");
+  assert.equal(d.toLocaleTimeString("en", { timeZone: "UTC", timeZoneName: "short", hour: "numeric", minute: "2-digit" }), "8:00 PM UTC");
+  assert.equal(new g.Intl.DateTimeFormat("en", { timeZone: "+05:30", ...day }).format(d), "Dec 5, 2026");
+  assert.equal(new D(NaN).toLocaleDateString(), "Invalid Date");
+  assert.throws(() => d.toLocaleDateString("en", { dateStyle: "short", month: "long" }), TypeError);
+  assert.throws(() => new g.Intl.DateTimeFormat("en").format("2026-12-05"), RangeError);
+  assert.throws(() => new g.Intl.DateTimeFormat("en").format(NaN), RangeError);
+  assert.throws(() => n.toLocaleString("not a tag"), RangeError);
+});
+
+test("the device's time zone, read from resolvedOptions and asked for again, keeps its summer time", () => {
+  const b = g.__bathys;
+  // Berlin, the change to winter long past
+  b.utcOffsets = [[0, 120], [Date.UTC(2025, 9, 26, 1), 60]];
+  const { timeZone } = new g.Intl.DateTimeFormat().resolvedOptions();
+  assert.equal(timeZone, "+01:00");
+  const at = (zone: string) => new g.Intl.DateTimeFormat("en", { timeZone: zone, hour: "numeric", hour12: false }).format(Date.UTC(2025, 6, 1, 12));
+  assert.deepEqual([at(timeZone), at("UTC")], ["14", "12"]);
+  delete b.utcOffsets;
 });
 
 test("window.open: a web page opens through ui.openUrl, anything else (a steam:// URL) through ui.navigate", async () => {
