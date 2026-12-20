@@ -3214,8 +3214,9 @@ decided separately (§7.2).
   every context above the container re-provided, so its Focusables join Steam's focus tree there; no router or
   render patching, no portal. A bar the host draws outside the plugin's tree carries the plugin's icon, its name
   and "Bathysphere plugin"; the plugin's tree (surface `route`) fills the rest, clipped below the bar, so the plugin
-  can neither cover nor style it. Focus moves into the page when it opens; B, when the tree does not use it, is
-  left to Steam, whose root goes back, as from its own pages, and the page closes with its location;
+  can neither cover nor style it; an element tree there is at least as tall as that space, so a percentage height
+  fills it, and one whose content is taller scrolls. Focus moves into the page when it opens; B, when the tree
+  does not use it, is left to Steam, whose root goes back, as from its own pages, and the page closes with its location;
   `route.close {plugin, id}` (§7.1, the plugin's `Navigation.NavigateBack`, §5.6) goes back the same way while the
   location is that page's path. Steam's side menus (the main menu and Quick Access) close when a page opens and on
   `sideMenus.close` (the plugin's `Navigation.CloseSideMenus`), through one reviewed Steam internal: the
@@ -3296,9 +3297,9 @@ decided separately (§7.2).
   written, and `l3.health {point: "elements", ok: true, reason}` names them. A pack leaves out a lookup its era cannot
   resolve: a Vite build has no class map objects (its CSS-module classes are constants), and holds `Marquee`, the
   progress bars and the spinners in module scope or with constants for their classes. `ModalPosition` and
-  `SimpleModal` have no lookup (a modal of either is drawn in `ModalRoot`). Not found yet on any build: `Tabs` (a
-  MobX observer hides its code), and the maps `staticClasses`, `gamepadSliderClasses` (two of Steam's maps fit),
-  `mainMenuAppRunningClasses`, `libraryAssetImageClasses` and `achievementClasses`. Its self-test runs at start in a
+  `SimpleModal` have no lookup (a modal of either is drawn in `ModalRoot`). `Tabs`, whose code a MobX observer hides, is the
+  one memo its module exports (webpack builds only: a Vite chunk exports many); shim-l3 marks its titles as translated,
+  as Steam would look them up otherwise, and draws it as a `div` when it has no tab. Its self-test runs at start in a
   hidden test mount in Steam's main window (else SharedJSContext's document): a scoped rule applies inside it and not
   beside it, a `position: fixed` child's box stays inside it, and the Popover API and `inert` are there. A pack
   without the point, or a failed self-test, pauses it: hostd then sends `render` without `format` to the plugins for

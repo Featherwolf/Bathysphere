@@ -94,7 +94,7 @@ rest) give Steam's class names in Steam.
 
 - A component Bathysphere doesn't draw (`ReorderableList`, `ColorPickerModal`): drawn as a `div` with its children.
 - A Steam component a Steam build doesn't have where Bathysphere looks: drawn as a `div`. Bathysphere's health report
-  names it ("drawn as a div: …"). Today that is `Tabs` on every build, and the spinners, progress bars and `Marquee`
+  names it ("drawn as a div: …"). Today that is `Tabs`, the spinners, progress bars and `Marquee`
   on Steam's Vite builds (the beta; stable Steam is built with webpack).
 - A class map a Steam build doesn't have: its class names stay as written ("class tokens as written: …").
 - `titleView` and a JSX `title` aren't drawn; the tab shows your plugin's name. A toast's icon is dropped.

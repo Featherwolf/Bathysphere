@@ -29,9 +29,9 @@ test("the test fork: each section names what it should", async () => {
       "Intl (src/index.tsx:25): throws ENOTSUP",
     ],
     "Falls back in Steam": [
-      "Tabs (quickAccessTab main): drawn as a div on Steam's webpack and vite builds (Steam's is not found there)",
+      "Tabs (quickAccessTab main): drawn as a div on Steam's vite builds (Steam's is not found there)",
       "ReorderableList (quickAccessTab main): drawn as a div: not a component Bathysphere draws",
-      "staticClasses: class tokens stay as written on Steam's webpack and vite builds (its map is not found there)",
+      "staticClasses: class tokens stay as written on Steam's vite builds (its map is not found there)",
       "gamepadDialogClasses: class tokens stay as written on Steam's vite builds (its map is not found there)",
     ],
     "Dropped by hostd's checks": [
