@@ -383,6 +383,10 @@ const SPECS: Record<string, MethodParams> = {
     if (!isGamefilesPath(p.path as string)) fail("`path` must be relative, without `.`/`..`, NUL or control characters, ≤ 1024 bytes");
   }),
   "steam.user.current": EMPTY,
+  "steam.texts.get": M({ keys: arrayOf(str) }, (p) => {
+    const keys = p.keys as string[];
+    if (keys.length < 1 || keys.length > 64 || !keys.every((k) => /^[A-Za-z0-9_]{1,128}$/.test(k))) fail("`keys`: 1 to 64 keys of 1 to 128 ASCII letters, digits and `_`");
+  }),
   "steam.artwork.set": M({ appid, kind: oneOf(["grid", "hero", "logo", "icon", "wide"]), path: str }, (p) => {
     const s = p.path as string;
     const rel = s.startsWith("asset:") ? s.slice("asset:".length) : s;

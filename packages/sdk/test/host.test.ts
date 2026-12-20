@@ -152,6 +152,7 @@ describe("every broker method of SPEC §5.3", () => {
     ],
     ["steam.gamefiles.fileVersion", () => host.steam.gamefiles.fileVersion(1000, "install", "bin/game.exe"), "steam.gamefiles.fileVersion", { appid: 1000, root: "install", path: "bin/game.exe" }, { fileVersion: "1.2.3.4", productVersion: "1.2.0.0" }, { fileVersion: "1.2.3.4", productVersion: "1.2.0.0" }],
     ["steam.gamefiles.fileVersion null", () => host.steam.gamefiles.fileVersion(1000, "install", "readme.txt"), "steam.gamefiles.fileVersion", { appid: 1000, root: "install", path: "readme.txt" }, null, null],
+    ["steam.texts.get", () => host.steam.texts.get(["Generic_Close"]), "steam.texts.get", { keys: ["Generic_Close"] }, { texts: { Generic_Close: "Close" } }, { Generic_Close: "Close" }],
     ["steam.user.current", () => host.steam.user.current(), "steam.user.current", {}, { steamid: "76561197960287930", persona: "gaben" }, { steamid: "76561197960287930", persona: "gaben" }],
     ["steam.artwork.set asset", () => host.steam.artwork.set(440, "hero", asset("assets/hero.png")), "steam.artwork.set", { appid: 440, kind: "hero", path: "asset:assets/hero.png" }, {}, undefined],
     ["steam.artwork.set files", () => host.steam.artwork.set(440, "grid", "art/grid.jpg"), "steam.artwork.set", { appid: 440, kind: "grid", path: "art/grid.jpg" }, {}, undefined],

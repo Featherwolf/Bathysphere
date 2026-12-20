@@ -55,6 +55,7 @@ pub mod restart;
 pub mod service;
 pub mod session;
 pub mod shim;
+pub mod texts;
 
 use std::path::PathBuf;
 use std::sync::Arc;

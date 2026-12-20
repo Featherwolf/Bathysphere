@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // @layer L3
-// Library context-menu entries (§7.3): one chain-safe wrapper around the render method of the
-// library app context menu (the pack's `contextMenu.libraryApp`, a class component; the approach of
-// the GabeCubeAura and SteamGridDB plugins). The exported component that draws it
-// (`contextMenu.libraryAppOpener`), run once at start, gives the class. Without that, it is met the
-// first time the menu opens (a MutationObserver on the main window's document, stopped as soon as
-// the class is found), and that one menu lacks the entries: Steam's menu is a MobX observer, whose
-// first render fixes its own `render` for the later ones. A menu Steam draws again while it is open
-// loses them for the same reason. Entries are Steam's own menu item class (`contextMenu.menuItem`),
-// labelled with the mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. On unmount the
-// original render is restored, or our wrapper becomes a pass-through when something wrapped on top
-// of it.
+// Library context-menu entries (§7.3): the library app context menu (the pack's
+// `contextMenu.libraryApp`, a class component that draws its `additionalActions` prop, as Steam's
+// downloads page uses it) gets our entries in that prop, through a `props` accessor on its
+// prototype, every time it gets props. So they are in every draw, also when Steam's MobX observer
+// draws it again. The exported component that draws the menu (`contextMenu.libraryAppOpener`),
+// run once at start, gives the class. Without that, it is met the first time the menu opens (a
+// MutationObserver on the main window's document, stopped as soon as the class is found), and that
+// one menu lacks the entries. Entries are Steam's own menu item class (`contextMenu.menuItem`),
+// labelled with the mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. Once stopped the
+// accessor passes props through.
 import { ancestors, fiberOf } from "../fiber";
 import type { Health } from "../health";
 import type { Host } from "../host";
@@ -18,9 +17,10 @@ import type { SteamReact, El } from "../react";
 import type { Resolution } from "../resolver";
 import { mainDocument } from "../steamwin";
 import type { Mount } from "../surfaces";
-import { get, isBag, isObject, safely, type Clock, type Log } from "../util";
+import { get, isBag, safely, type Clock, type Log } from "../util";
 
-const WRAPPED = Symbol.for("bathysphere.l3.menuWrapper");
+/** Where an instance keeps its props: shared by every injection, so a later one reads the earlier one's. */
+const PROPS = Symbol.for("bathysphere.l3.menuProps");
 const ITEM_KEY = "bathysphere-l3:";
 
 export interface MenuDeps {
@@ -33,7 +33,7 @@ export interface MenuDeps {
   log: Log;
 }
 
-type AnyFn = ((...a: unknown[]) => unknown) & { [WRAPPED]?: { live: boolean } };
+type AnyFn = (...a: unknown[]) => unknown;
 
 /** The appid of a library context menu from its props. */
 export function menuAppid(props: unknown): number | null {
@@ -46,13 +46,11 @@ export function menuAppid(props: unknown): number | null {
 
 export class ContextMenuPoint {
   private mounts: Mount[] = [];
-  private proto: Record<string, unknown> | null = null;
-  private prev: AnyFn | null = null;
-  private fn: AnyFn | null = null;
+  private proto: object | null = null;
   private observer: MutationObserver | null = null;
   private stopped = false;
   private failedReason: string | null = null;
-  readonly stats = { renders: 0, added: 0, runs: 0 };
+  readonly stats = { added: 0, runs: 0 };
 
   constructor(private readonly d: MenuDeps) {}
 
@@ -130,72 +128,34 @@ export class ContextMenuPoint {
 
   private install(cls: AnyFn): void {
     const proto = get(cls, "prototype");
-    const prev = get(proto, "render");
-    if (!isBag(proto) || typeof prev !== "function" || (prev as AnyFn)[WRAPPED]) return;
+    if (!isBag(proto)) return;
     const point = this;
-    const state = { live: true };
-    const fn = function (this: unknown, ...args: unknown[]): unknown {
-      const out = Reflect.apply(prev as AnyFn, this, args);
-      if (!state.live || point.stopped) return out;
-      try {
-        return point.decorate(out, get(this, "props"));
-      } catch (e) {
-        point.d.clock.setTimeout(() => point.fail(`the wrapper failed: ${String((e as Error)?.message ?? e)}`), 0);
-        return out;
-      }
-    } as AnyFn;
-    fn[WRAPPED] = state;
     try {
-      (proto as Record<string, unknown>)["render"] = fn;
+      Object.defineProperty(proto, "props", {
+        configurable: true,
+        get(this: Record<symbol, unknown>) {
+          return this[PROPS];
+        },
+        set(this: Record<symbol, unknown>, p: unknown) {
+          this[PROPS] = point.withEntries(p);
+        },
+      });
     } catch {
-      return this.fail("the context menu's render cannot be wrapped");
+      return this.fail("the context menu's props cannot be reached");
     }
-    this.proto = proto as Record<string, unknown>;
-    this.prev = prev as AnyFn;
-    this.fn = fn;
+    this.proto = proto;
     this.observer?.disconnect();
     this.observer = null;
   }
 
-  /** Inside Steam's render: append our entries to the menu's item list. */
-  decorate(out: unknown, props: unknown): unknown {
-    this.stats.renders++;
-    if (!this.mounts.length) return out;
+  /** A menu's props with our entries after its `additionalActions`. */
+  withEntries(props: unknown): unknown {
     const appid = menuAppid(props);
-    if (appid === null) return out;
+    if (this.stopped || !this.mounts.length || appid === null || !isBag(props)) return props;
     const Item = this.d.res.value("contextMenu.menuItem");
-    const R = this.d.R;
-    const isItem = (x: unknown): boolean => isObject(x) && get(x, "type") === Item;
-    const clone = get(R.react, "cloneElement") as ((el: unknown, props: unknown) => unknown) | undefined;
-    if (typeof clone !== "function") return out;
-    const entries = this.mounts.map((m) =>
-      R.h(Item, { key: `${ITEM_KEY}${m.plugin}:${m.id}`, onSelected: () => this.run(m, appid) }, m.title) as El,
-    );
-    // Find the element whose children list holds Steam's menu items, then clone the path to it.
-    const visit = (el: unknown, depth: number): unknown => {
-      if (!isObject(el) || depth > 8) return el;
-      const p = get(el, "props");
-      const kids = get(p, "children");
-      const list = Array.isArray(kids) ? kids.flat(2) : [kids];
-      if (list.some(isItem)) {
-        this.stats.added++;
-        return Reflect.apply(clone, R.react, [el, { children: [...list, ...entries] }]);
-      }
-      for (let i = 0; i < list.length; i++) {
-        const next = visit(list[i], depth + 1);
-        if (next !== list[i]) {
-          const copy = [...list];
-          copy[i] = next;
-          return Reflect.apply(clone, R.react, [el, { children: copy }]);
-        }
-      }
-      return el;
-    };
-    const res = visit(out, 0);
-    if (res === out) {
-      this.d.clock.setTimeout(() => this.fail("no menu item list in the library context menu"), 0);
-    }
-    return res;
+    const entries = this.mounts.map((m) => this.d.R.h(Item, { key: `${ITEM_KEY}${m.plugin}:${m.id}`, onSelected: () => this.run(m, appid) }, m.title) as El);
+    this.stats.added++;
+    return { ...props, additionalActions: [get(props, "additionalActions"), ...entries] };
   }
 
   private run(m: Mount, appid: number): void {
@@ -208,15 +168,6 @@ export class ContextMenuPoint {
     this.stopped = true;
     this.observer?.disconnect();
     this.observer = null;
-    if (this.fn) {
-      const st = this.fn[WRAPPED];
-      if (st) st.live = false;
-      const proto = this.proto;
-      const prev = this.prev;
-      safely(() => {
-        if (proto && proto["render"] === this.fn) proto["render"] = prev;
-      });
-    }
   }
 
   get installed(): boolean {

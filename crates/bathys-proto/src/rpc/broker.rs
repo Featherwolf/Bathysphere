@@ -1042,6 +1042,32 @@ pub struct FileVersion {
     pub product_version: String,
 }
 
+/// `steam.texts.get` params: Steam's text keys, as its UI names them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamTextsParams {
+    /// 1–64 keys of 1–128 ASCII letters, digits and `_`.
+    pub keys: Vec<String>,
+}
+
+impl Validate for SteamTextsParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        let ok = |k: &String| (1..=128).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !(1..=64).contains(&self.keys.len()) || !self.keys.iter().all(ok) {
+            return Err(RpcError::invalid("`keys`: 1 to 64 keys of 1 to 128 ASCII letters, digits and `_`"));
+        }
+        Ok(())
+    }
+}
+
+/// `steam.texts.get` result: the keys Steam has a text for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamTexts {
+    /// Key → text, in Steam's language, else English.
+    pub texts: BTreeMap<String, String>,
+}
+
 /// `steam.user.current` result (or `null`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2081,6 +2107,8 @@ pub mod methods {
     SteamGamefilesFileVersion = "steam.gamefiles.fileVersion": GamefilesPathParams => Option<FileVersion>;
     /// `steam.user.current {} -> {steamid, persona}|null`
     SteamUserCurrent = "steam.user.current": Empty => Option<SteamUser>;
+    /// `steam.texts.get {keys} -> {texts}`
+    SteamTextsGet = "steam.texts.get": SteamTextsParams => SteamTexts;
     /// `steam.artwork.set {appid, kind, path}`
     SteamArtworkSet = "steam.artwork.set": ArtworkSetParams => Empty;
     /// `steam.artwork.reset {appid, kind}`

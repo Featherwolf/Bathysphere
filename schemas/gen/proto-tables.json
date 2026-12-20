@@ -1164,6 +1164,10 @@
       "permission": "steam.user.read"
     },
     {
+      "name": "steam.texts.get",
+      "permission": null
+    },
+    {
       "name": "steam.artwork.set",
       "permission": "steam.artwork"
     },

@@ -795,6 +795,10 @@ export const host = {
       fileVersion: async (appid: number, root: GameFilesRoot, path: string): Promise<FileVersion | null> =>
         call<FileVersion | null>("steam.gamefiles.fileVersion", gameFileParams("steam.gamefiles.fileVersion", appid, root, path)),
     },
+    /** Steam's own UI texts by key, in Steam's language, else English; keys Steam has no text for are left out. */
+    texts: {
+      get: async (keys: string[]): Promise<Record<string, string>> => (await call<{ texts: Record<string, string> }>("steam.texts.get", { keys })).texts,
+    },
     /** Permission `steam.user.read`. */
     user: {
       /** Logged-in user, or `null`. */

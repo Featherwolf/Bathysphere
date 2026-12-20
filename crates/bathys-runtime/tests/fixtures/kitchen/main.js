@@ -3173,6 +3173,10 @@ var host = {
       /** PE file and product version (`"a.b.c.d"`), or `null` for files without one. */
       fileVersion: async (appid, root, path) => call("steam.gamefiles.fileVersion", gameFileParams("steam.gamefiles.fileVersion", appid, root, path))
     },
+    /** Steam's own UI texts by key, in Steam's language, else English; keys Steam has no text for are left out. */
+    texts: {
+      get: async (keys) => (await call("steam.texts.get", { keys })).texts
+    },
     /** Permission `steam.user.read`. */
     user: {
       /** Logged-in user, or `null`. */

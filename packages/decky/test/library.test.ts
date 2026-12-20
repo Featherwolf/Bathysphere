@@ -40,6 +40,16 @@ test("read again at most once a minute: an overview stays the same object, an ap
   assert.deepEqual([g.appStore.GetAppOverviewByAppID(620).installed, g.appStore.GetAppOverviewByAppID(620).display_name], [false, ""]);
 });
 
+test("an app the library does not list: Steam's name is asked once, for the next look", async () => {
+  host.answers["steam.apps.details"] = ({ appid }) => ({ appid, name: "Portal 2", installed: false, isShortcut: false });
+  host.reset();
+  assert.equal(g.appStore.GetAppOverviewByAppID(400), undefined);
+  assert.equal(g.appStore.GetAppOverviewByAppID(400), undefined);
+  await turn();
+  assert.deepEqual([g.appStore.GetAppOverviewByAppID(400).display_name, g.appStore.GetAppOverviewByAppID(400).installed], ["Portal 2", false]);
+  assert.deepEqual(host.calls.map((c: any) => [c.method, c.params]), [["steam.apps.details", { appid: 400 }]]);
+});
+
 test("SteamClient.Apps.RegisterForAppDetails: one callback from steam.apps.details, none once unregistered or for an unknown app", async () => {
   host.answers["steam.apps.details"] = ({ appid }) => {
     if (appid === 1) throw Object.assign(new Error("unknown"), { code: "ENOENT" });

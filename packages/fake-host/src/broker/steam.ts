@@ -214,6 +214,10 @@ export const steamMethods: Record<string, MethodImpl> = {
     return peFileVersion(node.bytes);
   },
   "steam.user.current": (_p, ctx) => ctx.state.user,
+  /** Steam's texts: a few of its English ones. */
+  "steam.texts.get": (p) => ({
+    texts: Object.fromEntries(Object.entries({ Generic_Close: "Close", Settings_Bluetooth_Devices: "Devices" }).filter(([k]) => (p.keys as string[]).includes(k))),
+  }),
   "steam.artwork.set": (p, ctx) => {
     const a = app(ctx, p.appid as number);
     const path = p.path as string;

@@ -511,7 +511,7 @@ Phase H, §11) and extends `system.info`, `system.performance` and `system.batte
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
 |---|---|---|---|
-| (none needed) | `log`, `timers`, `plugin.info`, `plugin.asset.read`, `settings.get`, `events.subscribe`, `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open`, `ui.modal.close`, `system.hardware.release`, `ui.navigate`, `ui.styles`, `ui.ref`, `backend.call`, `actions.run` | – | always allowed; each event still needs its own permission (§5.2); `system.hardware.release` releases only the plugin's own leases; (Phase D) `backend.call` needs manifest `backend` and `actions.run` a declared action (else `EPERM`) |
+| (none needed) | `log`, `timers`, `plugin.info`, `plugin.asset.read`, `settings.get`, `events.subscribe`, `steam.texts.get`, `ui.refresh`, `ui.confirm`, `ui.details`, `ui.modal.open`, `ui.modal.close`, `system.hardware.release`, `ui.navigate`, `ui.styles`, `ui.ref`, `backend.call`, `actions.run` | – | always allowed; each event still needs its own permission (§5.2); `system.hardware.release` releases only the plugin's own leases; (Phase D) `backend.call` needs manifest `backend` and `actions.run` a declared action (else `EPERM`) |
 | `storage` | `storage.get/set/delete/keys` | L1 | JSON values, one value ≤ 512 KiB, 1 MiB quota per plugin |
 | `secrets` | `secrets.get/set/delete` | L1 | encrypted at rest (XChaCha20-Poly1305, key file `state/secrets.key` 0600); values never logged |
 | `files.plugin` | `fs.read/write/list/delete/stat` | L1 | under the plugin's files dir only; 50 MiB quota, net.fetch saveTo files included |
@@ -1262,6 +1262,7 @@ steam.gamefiles.stat {appid, root, path} -> {dir, size, modifiedMs}
 steam.gamefiles.read {appid, root, path, offset?, maxBytes?, fromEnd?, encoding?} -> {data, encoding, offset, size}
 steam.gamefiles.fileVersion {appid, root, path} -> {fileVersion, productVersion}|null
 steam.user.current {} -> {steamid, persona}|null
+steam.texts.get {keys} -> {texts}                          (L0: Steam's own UI texts; no permission)
 steam.artwork.set {appid, kind:"grid"|"hero"|"logo"|"icon"|"wide", path} -> {} ; steam.artwork.reset {appid, kind} -> {}
 system.info {} -> {vendor, product, board, os:{id, name, version}, kernel, bootId, battery:{percent, charging, ac}|null, steamos:bool}
 system.hardware.get {} -> {provider:{name, version, device, api, state}|null, knobs:[{knob, backend, available, owner, lease?, overridden, lastReadBack?, reason?}]}
@@ -1389,7 +1390,8 @@ Per method:
   not a path), `buildId` integer, `lastUpdated` Unix seconds, `compatTool` `{name, perGame}` (the effective
   compatibility tool's internal name, from Steam's per-app mapping with `perGame: true` or from the default
   mapping `"0"` with `perGame: false`; absent when neither applies), `shortcut` `{exe, startDir, launchOptions}`
-  (strings; only for shortcuts and only with `steam.shortcuts.read`).
+  (strings; only for shortcuts and only with `steam.shortcuts.read`). For a game not installed here, with L2 and
+  Steam's name for it, only `appid`, `name`, `installed: false` and `isShortcut: false`; else `ENOENT`.
 - `steam.apps.current`: the game Steam reports as running (L2 game-session notifications when healthy, else the
   L0 running-app scan), else gamescope's focused Steam app, else `null`; never Home's shortcut (§8.3).
 - `steam.apps.launch`: hands `steam://rungameid/<appid>` to Steam and returns `{}`. It needs a user activation
@@ -1436,6 +1438,9 @@ Per method:
   `offset` the actual start and `size` the file size. `fileVersion`: the PE `VS_FIXEDFILEINFO` as `"a.b.c.d"`
   strings; not a PE file or no version resource → `null`; the host parser reads at most the first 16 MiB.
 - `steam.user.current`: `steamid` is the SteamID64 as a decimal string; `null` when nobody is logged in.
+- `steam.texts.get`: 1–64 `keys` of 1–128 ASCII letters, digits and `_` (`EINVAL` else); `texts` holds those of
+  Steam's `steamui/localization/steamui_<language>-json.js` in its language (`init.steamLanguage`), else English, and
+  leaves out the rest. They are Steam's own interface texts, so no permission guards them.
 - `steam.artwork.set`: `appid` a game installed here, a non-Steam one, or with L2 and `steam.apps.read` any Steam knows
   (else `ENOENT`). `reset` takes any. With L2 Steam shows the change where it next draws the game (an `icon` from its
   next start, as every change without L2). A plugin's artwork may take 2 GiB (else `EQUOTA`). `path` is `asset:<package path>` or a path under the plugin's `files/` (needs
@@ -1838,7 +1843,9 @@ else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list bel
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
 corpus plugins), `innerWidth` and `innerHeight` (§6.8 rule 11), `LocalizationManager` with
-Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no texts, so a plugin's own fallback shows,
+Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and its texts: `m_mapTokens.get` and
+`LocalizeString` ask `steam.texts.get` for a key the first time it is read, and the plugin's surfaces draw again when
+texts arrive,
 `IntersectionObserver`, `ResizeObserver` and `MutationObserver` (§6.8 rule 11), `Intl` with `DateTimeFormat` and
 `NumberFormat` (below), and `Audio`, `XMLHttpRequest` and `getComputedStyle`, whose constructors and functions throw
 `ENOTSUP`.

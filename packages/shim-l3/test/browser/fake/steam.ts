@@ -561,11 +561,14 @@ const modules: Record<string, Factory> = {
       const labelId = R.useId();
       return R.createElement(ContextMenuView, { labelId, ...props });
     }
-    class LibraryAppContextMenu extends R.Component<{ overview: { appid: number } }> {
+    class LibraryAppContextMenu extends R.Component<{ overview: { appid: number }; additionalActions?: React.ReactNode }> {
       GetOnSelectFunctionForAppActions(): () => void {
         return () => undefined;
       }
       AddToNewCollection(): void {}
+      override componentDidMount(): void {
+        (window as unknown as { __menu?: { forceUpdate(): void } }).__menu = this;
+      }
       override render(): React.ReactNode {
         return R.createElement(
           F,
@@ -573,6 +576,7 @@ const modules: Record<string, Factory> = {
           [
             R.createElement(MenuItem, { key: "play", onSelected: this.GetOnSelectFunctionForAppActions() }, "Play"),
             R.createElement(MenuItem, { key: "coll", onSelected: () => this.AddToNewCollection() }, "Add to collection"),
+            (this.props as { additionalActions?: React.ReactNode }).additionalActions,
           ],
         );
       }
@@ -847,6 +851,10 @@ const fake = {
   },
   activeIsSlot(): boolean {
     return !!document.activeElement?.closest("[data-bathysphere-l3-gamepage]");
+  },
+  /** The open library menu draws again, as when Steam's data for it changes. */
+  redrawMenu(): void {
+    (window as unknown as { __menu?: { forceUpdate(): void } }).__menu?.forceUpdate();
   },
   selectMenu(label: string): boolean {
     const el = document.querySelector(`[data-label="menu:${label}"]`) as HTMLElement | null;
