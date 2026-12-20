@@ -201,7 +201,9 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
         R.h(kit.View, { t: surface.target }),
       ),
       // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it (or in its modal)
-      surface.bridge.layered && !surface.dialogInModal() ? R.h(SlotFocus, { bridge: surface.bridge, onNode: focusSoon }) : null,
+      surface.bridge.layered && !surface.dialogInModal()
+        ? R.h(SlotFocus, { bridge: surface.bridge, className: "bathysphere-l3-slot bathysphere-l3-dialog", onNode: focusSoon })
+        : null,
     );
   }
 
