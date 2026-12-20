@@ -121,7 +121,8 @@ class ClientSession:
         await self.close()
 
     def request(self, method, url, **kwargs):
-        return _RequestContext(self._request(method, url, **kwargs))
+        # aiohttp takes a method in any case
+        return _RequestContext(self._request(method.upper(), url, **kwargs))
 
     get = functools.partialmethod(request, "GET")
     post = functools.partialmethod(request, "POST")
