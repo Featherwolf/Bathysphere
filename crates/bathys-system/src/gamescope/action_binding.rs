@@ -509,13 +509,33 @@ mod tests {
         a.write_all(b"x").unwrap();
         assert!(socket_has_data(&fd));
         assert!(socket_has_data(&fd), "a peek leaves the byte in place");
+        // A process another test forks in this moment holds a copy of `a` until it execs: the
+        // stream ends when that copy closes too.
+        let copy = a.try_clone().unwrap();
         drop(a);
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(copy);
+        });
         assert!(socket_has_data(&fd), "unread data before the end of stream");
         let mut buf = [0u8; 1];
         assert_eq!(std::io::Read::read(&mut &b, &mut buf).unwrap(), 1);
         assert!(
-            socket_has_data(&fd),
+            ended(&fd),
             "end of stream counts, so the next read reports it"
         );
+        late.join().unwrap();
+    }
+
+    /// Does the socket report data within 5 s, once every copy of its peer has closed?
+    fn ended(fd: &OwnedFd) -> bool {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !socket_has_data(fd) {
+            if std::time::Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        true
     }
 }
