@@ -83,7 +83,7 @@ async function works(host: Hostd): Promise<Record<string, boolean>> {
   await host.fake("qam(true)");
   await host.fake(`qam(true, "notifications")`);
   await host.fake("qam(true)");
-  await host.openMenu();
+  await host.fake("set({ menuFor: 570 })");
   await new Promise((r) => setTimeout(r, 900));
   return {
     gamePage: await host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")`),

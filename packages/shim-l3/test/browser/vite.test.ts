@@ -77,9 +77,9 @@ export { require_react as a, require_react_dom as b, require_client as c };
 ${FAKE}
 }
 const R = window.__fakeVite.req;
-const focusable = R("20001").M, dialogButton = R("20002").En, modalRoot = R("20003").Dt, showModal = R("20004").Sr, textField = R("20005").vn, embedded = R("30001").pZ, menuItem = R("40002").c, menu = R("40002").o, showContextMenu = R("40003").n;
+const focusable = R("20001").M, dialogButton = R("20002").En, modalRoot = R("20003").Dt, showModal = R("20004").Sr, textField = R("20005").vn, embedded = R("30001").pZ, menuItem = R("40002").c, menu = R("40002").o, appMenu = R("40002").menu, showContextMenu = R("40003").n;
 const E = R("60001");
-export { focusable as M, dialogButton as En, modalRoot as Dt, showModal as Sr, textField as vn, embedded as pZ, menuItem as c, menu as o, showContextMenu as n };
+export { focusable as M, dialogButton as En, modalRoot as Dt, showModal as Sr, textField as vn, embedded as pZ, menuItem as c, menu as o, appMenu as am, showContextMenu as n };
 export const pos = E.pos, fld = E.fld, tgl = E.tgl, tgf = E.tgf, chk = E.chk, dd = E.dd, ddi = E.ddi, pri = E.pri, hdr = E.hdr, cm = E.cm;
 `,
   "/chunk~lazy.js": `window.__fakeLazyRan = true;\nexport const lazyThing = 1;\n`,
@@ -161,7 +161,7 @@ test("vite: the game-page slot, the Quick Access tab and the context menu work o
   await host.until(() => host.value<boolean>(`document.querySelector(".qam-panel")?.textContent.includes("Section qam") ?? false`), "the tab's tree");
   await host.fake("qam(false)");
 
-  await host.openMenu();
+  await host.fake("set({ menuFor: 570 })");
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), "our entry");
   assert.equal(await host.fake(`selectMenu("Pin note")`), true);
   const run = await host.until(() => host.ops("menu.run")[0], "menu.run");

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
+import type { Lookup, Pack } from "../../src/pack";
 import { CLSTAMP, MOUNTS, openFakeSteam, PLUGIN, QAM_ENTRY, QAM_KEY } from "./fakepage";
 import { Hostd } from "./hostd";
 import { packWithout, shippedPack, testPack } from "./packs";
@@ -513,13 +514,29 @@ test("library context menu: our entry is added and runs menu.run with the appid"
   await freshPage();
   await start();
   await host.until(() => host.lastHealth("contextMenu"), "menu health");
-  await host.openMenu();
+  await host.fake("set({ menuFor: 570 })");
   await host.until(() => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`), "our entry");
   assert.equal(await host.fake(`selectMenu("Pin note")`), true);
   const run = await host.until(() => host.ops("menu.run")[0], "menu.run");
   assert.deepEqual(run.p, { plugin: PLUGIN, id: "pin", ctx: { appid: 570 } });
   // Steam's own entries are still there
   assert.equal(await host.value<boolean>(`!!document.querySelector('[data-label="menu:Play"]')`), true);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("library context menu: without the component that opens it, our entry is there from the second menu on", async () => {
+  await freshPage();
+  const pack = testPack("webpack") as unknown as Pack;
+  (pack.lookups.find((l) => l.id === "contextMenu.libraryAppOpener") as Lookup & { kind: "component" }).find.props = ["notInThisBuild"];
+  await start(pack);
+  await host.until(() => host.lastHealth("contextMenu"), "menu health");
+  const ours = () => host.value<boolean>(`!!document.querySelector('[data-label="menu:Pin note"]')`);
+  await host.fake("set({ menuFor: 570 })");
+  await page.waitForTimeout(200);
+  assert.equal(await ours(), false, "the menu that was met");
+  await host.fake("set({ menuFor: null })");
+  await host.fake("set({ menuFor: 570 })");
+  await host.until(ours, "our entry");
   assert.deepEqual(pageErrors, []);
 });
 

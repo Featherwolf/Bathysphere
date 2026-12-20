@@ -86,7 +86,8 @@
       "lookups": [
         "core.react",
         "contextMenu.libraryApp",
-        "contextMenu.menuItem"
+        "contextMenu.menuItem",
+        "contextMenu.libraryAppOpener"
       ]
     },
     "themes": {
@@ -969,6 +970,26 @@
       "find": {
         "via": "global",
         "name": "DialogControlsSectionHeader"
+      }
+    },
+    {
+      "id": "contextMenu.libraryAppOpener",
+      "description": "The function component that draws the library app context menu with Steam's navigator and window instance. Run once, it gives the menu's class before a menu opens. The point works without it: the class is met when the first menu opens.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "module",
+      "find": {
+        "props": [
+          "navigator",
+          "instance"
+        ],
+        "types": [
+          "function"
+        ]
       }
     }
   ]

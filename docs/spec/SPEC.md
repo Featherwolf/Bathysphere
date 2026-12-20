@@ -3188,8 +3188,8 @@ decided separately (§7.2).
 
 - `shim-l3.js` is injected separately, only while `layers.l3` is on and an anchor pack applies to the running
   build.
-  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries (from
-  the second time a game's menu opens after Steam starts) and (Phase D) routes. Each
+  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries and
+  (Phase D) routes. Each
   point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test passes; a
   failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this Steam build".
   Theme tokens are not an L3 point in v1.1 (§3.2), and they colour only §6 trees. A plugin's own CSS styles only its

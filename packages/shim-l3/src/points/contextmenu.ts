@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // @layer L3
 // Library context-menu entries (§7.3): one chain-safe wrapper around the render method of the
-// library app context menu (the pack's `contextMenu.libraryApp`, a class component met in the
-// live page; the approach of the GabeCubeAura and SteamGridDB plugins). The class is met the
-// first time the menu opens (a MutationObserver on the main window's document, stopped as soon
-// as the class is found); its prototype's `render` is wrapped once, so every later menu has the
-// entries when it opens. The one open then does not, nor one Steam draws again while it is open:
-// Steam's menu is a MobX observer, whose first render fixes its own `render` for the later ones.
-// Entries are Steam's own menu item class (`contextMenu.menuItem`), labelled with the mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. On unmount the original render
-// is restored, or our wrapper becomes a pass-through when something wrapped on top of it.
+// library app context menu (the pack's `contextMenu.libraryApp`, a class component; the approach of
+// the GabeCubeAura and SteamGridDB plugins). The exported component that draws it
+// (`contextMenu.libraryAppOpener`), run once at start, gives the class. Without that, it is met the
+// first time the menu opens (a MutationObserver on the main window's document, stopped as soon as
+// the class is found), and that one menu lacks the entries: Steam's menu is a MobX observer, whose
+// first render fixes its own `render` for the later ones. A menu Steam draws again while it is open
+// loses them for the same reason. Entries are Steam's own menu item class (`contextMenu.menuItem`),
+// labelled with the mount's title, and run `menu.run {plugin, id, ctx: {appid}}`. On unmount the
+// original render is restored, or our wrapper becomes a pass-through when something wrapped on top
+// of it.
 import { ancestors, fiberOf } from "../fiber";
 import type { Health } from "../health";
 import type { Host } from "../host";
@@ -55,7 +57,7 @@ export class ContextMenuPoint {
   constructor(private readonly d: MenuDeps) {}
 
   start(): void {
-    const pt = this.d.res.point("libraryContextMenu");
+    const pt = this.d.res.point("libraryContextMenu", ["contextMenu.libraryAppOpener"]);
     if (!pt.ok) return this.fail(pt.reason ?? "lookups failed");
     if (typeof this.d.res.value("contextMenu.menuItem") !== "function") return this.fail("contextMenu.menuItem is not a class");
     this.d.health.set("contextMenu", true);
@@ -71,6 +73,20 @@ export class ContextMenuPoint {
       if (added.length) this.scan(added);
     });
     this.observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true });
+    this.meet(doc);
+  }
+
+  /** The class from the component that draws it, run in a root of our own that draws nothing. */
+  private meet(doc: Document): void {
+    const open = this.d.res.value<AnyFn>("contextMenu.libraryAppOpener");
+    const root = open && this.d.R.createRoot(doc.createElement("div"));
+    if (!root) return;
+    const Meet = (): null => {
+      safely(() => this.installIf(get(open({ overview: {} }), "type")));
+      return null;
+    };
+    root.render(this.d.R.h(Meet));
+    this.d.clock.setTimeout(() => root.unmount(), 1000);
   }
 
   get failed(): string | null {
@@ -92,22 +108,24 @@ export class ContextMenuPoint {
   /** Look at new nodes' fibers for an instance of the library context menu class. */
   private scan(els: Element[]): void {
     if (this.proto || this.stopped) return;
-    const r = this.d.res.get("contextMenu.libraryApp");
-    const matches = r && r.status === "live" && typeof r.value === "function" ? (r.value as (t: unknown) => boolean) : null;
-    if (!matches) return;
     for (const el of els) {
       const nodes = [el, ...Array.from(el.querySelectorAll("*")).slice(0, 40)];
       for (const n of nodes) {
         for (const f of ancestors(fiberOf(n), 30)) {
           const inst = get(f, "stateNode");
-          const type = get(f, "type");
-          if (!isBag(inst) || typeof type !== "function" || typeof get(inst, "render") !== "function") continue;
-          if (!matches(type)) continue;
-          this.install(type as AnyFn);
-          return;
+          if (!isBag(inst) || typeof get(inst, "render") !== "function") continue;
+          if (this.installIf(get(f, "type"))) return;
         }
       }
     }
+  }
+
+  /** Wrap `type` if it is the library context menu class. */
+  private installIf(type: unknown): boolean {
+    const matches = this.d.res.get("contextMenu.libraryApp")?.value;
+    if (this.proto || this.stopped || typeof type !== "function" || typeof matches !== "function" || !matches(type)) return false;
+    this.install(type as AnyFn);
+    return true;
   }
 
   private install(cls: AnyFn): void {

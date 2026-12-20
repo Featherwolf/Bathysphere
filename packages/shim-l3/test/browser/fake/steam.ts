@@ -583,7 +583,12 @@ const modules: Record<string, Factory> = {
       Object.defineProperty(this, "render", { configurable: false, writable: false, value: () => draw.call(this) });
       return this.render();
     };
-    d(exports, { c: () => MenuItem, menu: () => LibraryAppContextMenu, o: () => Menu, ctx: () => MenuContext });
+    // the menu is opened through this component, the only one of the two a real build exports
+    function LibraryMenuOpener(props: { overview: { appid: number } }): React.ReactElement {
+      const navigator = R.useContext(MenuContext);
+      return R.createElement(LibraryAppContextMenu, { navigator, instance: null, ...props } as { overview: { appid: number } });
+    }
+    d(exports, { c: () => MenuItem, menu: () => LibraryMenuOpener, o: () => Menu, ctx: () => MenuContext });
   },
   // Steam's showContextMenu: a menu instance from the window's context-menu manager, drawn in a layer of its own
   "40003": (m, exports, n) => {
