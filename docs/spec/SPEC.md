@@ -2280,8 +2280,9 @@ Rich text (hostd sanitises; renderers draw):
 - Clips (`video` inside richText) are forced muted, autoplay, loop and playsinline, play only from
   `media.video` hosts, pause off-screen, and become their poster (or are left out) where video cannot play.
 - Focus: the document is split at block boundaries into readable stops of at most `chunk` chars (a longer block
-  splits at the last space before the limit). A on a stop with one link opens it; with more, it opens a host
-  list of that stop's links (legend "Open link"). With `clamp`, only the first `clamp` lines show, followed by a
+  splits at the last space before the limit; outside the overlay, a paragraph or heading first at the last blank
+  line, else line break, in the second half of the limit). A on a stop with one link opens it; with more, it opens a
+  host list of that stop's links (legend "Open link"). With `clamp`, only the first `clamp` lines show, followed by a
   "Show more" stop.
 - BBCode tags mapped: `[b] [i] [u] [s] [strike] [h1] [h2] [h3] [p] [hr] [list] [olist] [*] [quote] [code]
   [noparse] [url] [url=…] [img] [table] [tr] [th] [td]`; other tags stay as text. Markdown: CommonMark 0.31

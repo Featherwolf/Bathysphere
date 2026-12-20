@@ -40,6 +40,15 @@ describe("richText splitting", () => {
     assert.equal(text, words(100), "no text lost or duplicated");
     for (const p of pieces) assert.equal((p as { inl: { b?: boolean }[] }).inl[0]!.b, true, "formatting kept");
   });
+  test("a long paragraph with line breaks splits at a blank line, else a line break, not within a sentence", () => {
+    const br = { t: "br" } as const;
+    const text = (n: number) => ({ t: "text", s: words(n) }) as const;
+    const cuts = (...inl: (typeof br | ReturnType<typeof text>)[]): number[] => splitBlock({ t: "p", inl }, 100).map((p) => (p as { inl: unknown[] }).inl.length);
+    // 49 chars, a blank line, a heading on its own line, then more than fits: the heading stays with its text
+    assert.deepEqual(cuts(text(15), br, br, text(3), br, text(20)), [3, 3]);
+    assert.deepEqual(cuts(text(18), br, text(20)), [2, 1], "no blank line: at the line break");
+    assert.deepEqual(cuts(text(2), br, text(40)), [3, 1], "a break in the first half is too early: at a space");
+  });
   test("lists split at items, tables at rows, links are kept whole when they fit", () => {
     const list: Block = { t: "ol", items: Array.from({ length: 10 }, (_, i) => [{ t: "p", inl: [{ t: "text", s: `item number ${i}` }] } as Block]) };
     const lp = splitBlock(list, 40);
