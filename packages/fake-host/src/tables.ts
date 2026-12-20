@@ -153,6 +153,14 @@ export const PROTO_TABLES = {
     [
       "fs.system.read",
       "l0"
+    ],
+    [
+      "steam.storage",
+      "l0"
+    ],
+    [
+      "steam.movies",
+      "l0"
     ]
   ],
   "methods": [
@@ -299,6 +307,22 @@ export const PROTO_TABLES = {
     [
       "steam.artwork.reset",
       "steam.artwork"
+    ],
+    [
+      "steam.storage.usage",
+      "steam.storage"
+    ],
+    [
+      "steam.storage.clear",
+      "steam.storage"
+    ],
+    [
+      "steam.movies.set",
+      "steam.movies"
+    ],
+    [
+      "steam.movies.reset",
+      "steam.movies"
     ],
     [
       "system.info",

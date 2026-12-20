@@ -396,6 +396,18 @@ const SPECS: Record<string, MethodParams> = {
     if (!["png", "jpg", "jpeg"].includes(ext)) fail("`path` must be a png or jpg file");
   }),
   "steam.artwork.reset": M({ appid, kind: oneOf(["grid", "hero", "logo", "icon", "wide"]) }),
+  "steam.storage.usage": M({ kind: oneOf(["shaderCache", "compatData"]) }),
+  "steam.storage.clear": M({ kind: oneOf(["shaderCache", "compatData"]), appids: arrayOf(appid) }, (p) => {
+    const ids = p.appids as number[];
+    if (ids.length < 1 || ids.length > 256 || new Set(ids).size !== ids.length) fail("`appids`: 1 to 256 different apps");
+  }),
+  "steam.movies.set": M({ movie: oneOf(["boot", "suspend", "throbber"]), path: str }, (p) => {
+    const s = p.path as string;
+    const rel = s.startsWith("asset:") ? s.slice("asset:".length) : s.startsWith("decky/runtime/") ? s.slice("decky/runtime/".length) : s;
+    path("path", rel);
+    if (!rel.toLowerCase().endsWith(".webm")) fail("`path` must be a webm file");
+  }),
+  "steam.movies.reset": M({ movie: oneOf(["boot", "suspend", "throbber"]) }),
   "system.info": EMPTY,
   "system.hardware.get": EMPTY,
   "system.hardware.release": M({ knobs: opt(arrayOf(oneOf(KNOB_NAMES))) }, (p) => {

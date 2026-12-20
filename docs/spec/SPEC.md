@@ -505,8 +505,8 @@ wasm build, with a high `manifest.proto-unavailable` finding):
 
 ### 3.3 Permissions (v1)
 
-Names are stable across v1.x; v1.1 adds the last twelve rows (`system.sensors` among them; the last four in
-Phase H, §11) and extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
+Names are stable across v1.x; v1.1 adds the twelve rows from `steam.apps.launchOptions` on (`system.sensors` among
+them; the last four in Phase H, §11), host API 1.2.0 the last two (`steam.storage`, `steam.movies`), and v1.1 extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
 `system.sensors`.
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
@@ -539,6 +539,8 @@ Phase H, §11) and extends `system.info`, `system.performance` and `system.batte
 | `system.fan` | `system.fan.get/set` | L0 (steamos-manager FanControl1, Hw1 provider) | modes from the backend only; leased; host confirm before the first non-default mode; the provider returns the fan to its default on its own safety rules (§11.7) |
 | `system.profiles` | `system.profiles.get/set/clear` | L0 | rules hostd applies on app, power-source, battery-level and resume changes (§11.8); only knobs whose own permission is granted; never Steam-owned knobs |
 | `fs.system.read` | `fs.system.read/stat` | L0 | manifest systemRead paths only; world-readable regular files ≤ 512 KiB; no symlinks |
+| `steam.storage` | `steam.storage.usage/clear` | L0 (`steamapps/shadercache` and `compatdata` of every library) | sizes per app; a clear needs a user action and a host confirm naming the games and sizes, with a warning about saves for compatibility data; never a running game's (§5.3) |
+| `steam.movies` | `steam.movies.set/reset` | L0 (`config/uioverrides/movies`) | webm ≤ 50 MiB from the package, `files/` or the Decky backend's `runtime` dir, not re-encoded; the user's own movie saved first, `reset` restores it (§5.3) |
 
 `steam.shortcuts.read` only widens other methods' results (shortcuts in `steam.apps.list`, the `shortcut` field
 of `steam.apps.details`), and `system.power.advanced` also adds `packageW` to `system.sensors.read`;
@@ -821,6 +823,8 @@ while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are th
 | `steam.apps.launch` | Start games when you press its buttons |
 | `steam.user.read` | See your Steam account name and ID |
 | `steam.artwork` | Change artwork in your Steam library |
+| `steam.storage` | Clear Steam's shader cache and game data, which you confirm |
+| `steam.movies` | Change Steam's startup and suspend animations |
 | `steam.shim` | Use some of Steam's own functions |
 | `steam.apps.launchOptions` | Read all your games' launch options (may hold passwords) |
 | `launch.vars` | Set these launch options: {vars} |
@@ -1264,6 +1268,9 @@ steam.gamefiles.fileVersion {appid, root, path} -> {fileVersion, productVersion}
 steam.user.current {} -> {steamid, persona}|null
 steam.texts.get {keys} -> {texts}                          (L0: Steam's own UI texts; no permission)
 steam.artwork.set {appid, kind:"grid"|"hero"|"logo"|"icon"|"wide", path} -> {} ; steam.artwork.reset {appid, kind} -> {}
+steam.storage.usage {kind:"shaderCache"|"compatData"} -> {apps:[{appid, bytes}]}
+steam.storage.clear {kind, appids:[appid]} -> {appids, bytes}
+steam.movies.set {movie:"boot"|"suspend"|"throbber", path} -> {} ; steam.movies.reset {movie} -> {}
 system.info {} -> {vendor, product, board, os:{id, name, version}, kernel, bootId, battery:{percent, charging, ac}|null, steamos:bool}
 system.hardware.get {} -> {provider:{name, version, device, api, state}|null, knobs:[{knob, backend, available, owner, lease?, overridden, lastReadBack?, reason?}]}
 system.hardware.release {knobs?:[string]} -> {}
@@ -1450,6 +1457,20 @@ Per method:
   `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` to a temp file in the current user's grid folder and renames it into
   place. Before the plugin's first `set` for an (appid, kind), hostd copies what was there to
   `data/plugin-data/<id>/artwork-backup/`; `reset` restores it, or removes the file when there was none.
+- `steam.storage.usage`: the apps with a folder in `steamapps/shadercache` or `steamapps/compatdata` of any Steam library
+  (folder names that are app ids; Home's shortcut never), with the bytes of their regular files, most first; the walk
+  follows no links and stops at 1,000,000 entries (`EQUOTA`). 1 call per second, 1 `steam.storage.*` in flight.
+- `steam.storage.clear`: needs a user activation within 5 s; refuses a running game's app id and one without a folder
+  (`EBUSY`, `ENOENT`, before asking). hostd then shows its own confirm (§5.3 dialogs, the 1 s input delay) in the
+  renderer the plugin was used in: "Delete shader cache?" or "Delete game data?", the plugin's name, the games with
+  their sizes, and for compatibility data "Games may keep saves and settings here that are not in Steam Cloud."
+  Cancelled → `ECANCELED`. It removes each folder without following links (a link is removed, not followed).
+- `steam.movies.set`: `path` is `asset:<package path>`, a path under `files/` (needs `files.plugin`) or under
+  `decky/runtime/` (the Decky backend's runtime dir); a webm (EBML header) of ≤ 50 MiB (`EQUOTA`, `EINVAL`). hostd copies
+  it to Steam's `config/uioverrides/movies/<file>` (`deck_startup.webm`, `steam_os_suspend.webm`,
+  `steam_os_suspend_from_throbber.webm`) as `steam.artwork.set` writes, saving the user's own file first to
+  `data/plugin-data/<id>/movies-backup/`; `reset` restores it, or removes the file when there was none. Steam plays it
+  as it is: it is not re-encoded.
 - `system.info`: `vendor`, `product`, `board` are DMI strings (`""` when unreadable; serials are never read);
   `os` from os-release (`id` = ID, `name` = NAME, `version` = VERSION_ID or BUILD_ID, `""` if neither);
   `kernel` is the release string; `bootId` the first 32 hex of HMAC-SHA256(key = the boot UUID, message = the
@@ -1791,7 +1812,9 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   section forbids: emit args or broker-call params over the inline rule raise `EQUOTA` in the plugin, an event name
   outside its rule and emit args that would nest the delivering invoke past 128 levels raise `EINVAL`, and a reply
   that would nest past them answers `EPLUGIN`. The backend's own broker calls are checked as the frontend's, its own
-  `backend.call` is `EPERM`; the bridge makes `net.fetch`, `fs.delete` and `actions.run`.
+  `backend.call` is `EPERM`; the bridge makes `net.fetch`, `fs.delete` and `actions.run`, and a fork's backend any
+  other through `bathysphere.call(method, params)` (the bridge's `bathysphere` module: the result, or `HostError` with
+  the host's code).
 - **Network**: no socket reaches anything (§5.1). HTTPS goes through `net.fetch` (§5.4): the bridge replaces
   `urllib.request`'s handlers and `requests`' adapter when the plugin imports them and provides a client-only
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
@@ -4451,7 +4474,8 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
   alone, and a never-offered list.
 
 ## Changes in v1.2 (Phase D)
-Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); manifest `backend`, `programs`, `actions`, `steamWrites`,
+Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); the permissions `steam.storage` and
+`steam.movies` (§3.3, §5.3); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions`, `steamWrites`, `routes` and `upstream` in the catalog

@@ -124,6 +124,10 @@ export class BrokerState {
   readonly net: NetFixtures;
   /** Artwork set by the plugin: `${appid}:${kind}` → bytes. */
   readonly artwork = new Map<string, { source: string; bytes: Uint8Array }>();
+  /** `steam.storage.*`: each kind's apps and bytes. */
+  steamStorage: Record<"shaderCache" | "compatData", { appid: number; bytes: number }[]> = { shaderCache: [], compatData: [] };
+  /** `steam.movies.set`: movie → its path. */
+  readonly movies = new Map<string, string>();
   /** Steam launches the plugin asked for. */
   readonly launched: number[] = [];
   look: string | null = null;

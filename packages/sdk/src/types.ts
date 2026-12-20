@@ -39,7 +39,9 @@ export type Permission =
   | "system.power.advanced"
   | "system.fan"
   | "system.profiles"
-  | "fs.system.read";
+  | "fs.system.read"
+  | "steam.storage"
+  | "steam.movies";
 
 export const PERMISSIONS: readonly Permission[] = [
   "storage",
@@ -69,6 +71,8 @@ export const PERMISSIONS: readonly Permission[] = [
   "system.fan",
   "system.profiles",
   "fs.system.read",
+  "steam.storage",
+  "steam.movies",
 ];
 
 export interface PanelContribution {
@@ -432,6 +436,18 @@ export interface SteamUser {
 }
 
 export type ArtworkKind = "grid" | "hero" | "logo" | "icon" | "wide";
+
+/** What `host.steam.storage` reads and clears: compiled shaders, or Proton prefixes (which may hold saves). */
+export type StorageKind = "shaderCache" | "compatData";
+
+/** An app's bytes of a {@link StorageKind}. */
+export interface AppStorage {
+  appid: number;
+  bytes: number;
+}
+
+/** Steam's animations `host.steam.movies` changes. */
+export type SteamMovie = "boot" | "suspend" | "throbber";
 
 /** Warnings of `steam.apps.launchOptions.get` (§5.3). */
 export type LaunchOptionsWarning = "unparsed" | "wrapper" | "tail" | "fromFile";

@@ -24,6 +24,8 @@ export const RATE_LIMITS: readonly RateLimit[] = [
   { methods: ["steam.gamefiles.find"], shared: false, max: 1, perMs: 1000 },
   { methods: ["system.sensors.read"], shared: false, max: 2, perMs: 1000 },
   { methods: ["steam.apps.launch"], shared: false, max: 1, perMs: 30_000 },
+  { methods: ["steam.storage.usage"], shared: false, max: 1, perMs: 1000 },
+  { methods: ["steam.movies.set"], shared: false, max: 1, perMs: 1000 },
   { methods: ["toasts.show"], shared: false, max: 1, perMs: 1000 },
   { methods: ["toasts.show"], shared: false, max: 10, perMs: 60_000 },
   { methods: ["ui.refresh"], shared: false, max: 4, perMs: 1000, perInstance: true },
@@ -34,6 +36,7 @@ export const IN_FLIGHT_LIMITS: ReadonlyArray<{ methods: readonly string[]; max: 
   { methods: ["net.fetch"], max: 8 },
   { methods: SYSTEM_SET_METHODS, max: 1 },
   { methods: ["steam.gamefiles.find"], max: 1 },
+  { methods: ["steam.storage.usage", "steam.storage.clear"], max: 1 },
 ];
 
 /** Methods that consume a user activation, and the window it must fall in (§5.3). */
@@ -41,6 +44,7 @@ export const ACTIVATION_WINDOWS: Readonly<Record<string, number>> = {
   "steam.apps.launch": 5000,
   "clipboard.write": 2000,
   "ui.openUrl": 2000,
+  "steam.storage.clear": 5000,
 };
 
 export const CALLS_PER_SECOND = 50;

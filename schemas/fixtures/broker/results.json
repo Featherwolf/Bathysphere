@@ -158,6 +158,22 @@
         "Settings_Bluetooth_Devices": "Devices"
       }
     },
+    "steam.storage.usage": {
+      "apps": [
+        {
+          "appid": 570,
+          "bytes": 1500
+        }
+      ]
+    },
+    "steam.storage.clear": {
+      "appids": [
+        570
+      ],
+      "bytes": 1500
+    },
+    "steam.movies.set": {},
+    "steam.movies.reset": {},
     "steam.artwork.set": {},
     "steam.artwork.reset": {},
     "system.info": {

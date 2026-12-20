@@ -266,6 +266,20 @@
       "why": "For example, custom artwork in a style you like."
     },
     {
+      "allows": "Lets the plugin see how much shader cache and Proton data each game has, and ask to delete it for the games you choose.",
+      "id": "steam.storage",
+      "line": "Clear Steam's shader cache and game data, which you confirm",
+      "prevents": "Bathysphere asks you every time, naming the games and sizes, and warns when Proton data may hold saves; it never deletes anything else.",
+      "why": "For example, to free space on your device."
+    },
+    {
+      "allows": "Lets the plugin replace the videos Steam plays when it starts and when your device goes to sleep.",
+      "id": "steam.movies",
+      "line": "Change Steam's startup and suspend animations",
+      "prevents": "Bathysphere saves your own videos first, so they can be restored, and changes nothing else of Steam's.",
+      "why": "For example, animations you download from a community site."
+    },
+    {
       "allows": "Lets the plugin get information from Steam, through Steam functions Bathysphere has reviewed one by one.",
       "id": "steam.shim",
       "line": "Use some of Steam's own functions",
@@ -1174,6 +1188,22 @@
     {
       "name": "steam.artwork.reset",
       "permission": "steam.artwork"
+    },
+    {
+      "name": "steam.storage.usage",
+      "permission": "steam.storage"
+    },
+    {
+      "name": "steam.storage.clear",
+      "permission": "steam.storage"
+    },
+    {
+      "name": "steam.movies.set",
+      "permission": "steam.movies"
+    },
+    {
+      "name": "steam.movies.reset",
+      "permission": "steam.movies"
     },
     {
       "name": "system.info",
@@ -2688,6 +2718,14 @@
     {
       "layer": "l0",
       "name": "fs.system.read"
+    },
+    {
+      "layer": "l0",
+      "name": "steam.storage"
+    },
+    {
+      "layer": "l0",
+      "name": "steam.movies"
     }
   ],
   "pluginCallable": {

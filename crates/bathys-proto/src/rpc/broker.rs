@@ -54,6 +54,8 @@ pub mod limits {
     pub const TOAST_DEFAULT_MS: u32 = 4000;
     /// `steam.artwork.set`: png/jpg ≤ 10 MiB.
     pub const ARTWORK_MAX_BYTES: u64 = 10 * 1024 * 1024;
+    /// `steam.movies.set`: the largest video.
+    pub const MOVIE_MAX_BYTES: u64 = 50 * 1024 * 1024;
     /// `clipboard.write`: text ≤ 64 KiB.
     pub const CLIPBOARD_MAX_BYTES: usize = 64 * 1024;
     /// `net.fetch` request body ≤ 768 KiB encoded (the inline rule).
@@ -1137,6 +1139,164 @@ impl Validate for ArtworkSetParams {
     }
 }
 
+/// What `steam.storage.*` reads or clears: a folder of Steam's library, one subfolder per app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageKind {
+    /// `steamapps/shadercache`: compiled shaders, which Steam builds again.
+    ShaderCache,
+    /// `steamapps/compatdata`: Proton prefixes, where games may keep saves and settings.
+    CompatData,
+}
+
+impl StorageKind {
+    /// The folder under `steamapps`.
+    pub fn dir(self) -> &'static str {
+        match self {
+            StorageKind::ShaderCache => "shadercache",
+            StorageKind::CompatData => "compatdata",
+        }
+    }
+}
+
+/// `steam.storage.usage` params.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageUsageParams {
+    /// Kind.
+    pub kind: StorageKind,
+}
+
+impl Validate for StorageUsageParams {}
+
+/// One app's use of a [`StorageKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppStorage {
+    /// App id.
+    pub appid: AppId,
+    /// Bytes of its files.
+    pub bytes: u64,
+}
+
+/// `steam.storage.usage` result: the apps with a folder, most bytes first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageUsage {
+    /// Apps.
+    pub apps: Vec<AppStorage>,
+}
+
+/// `steam.storage.clear` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageClearParams {
+    /// Kind.
+    pub kind: StorageKind,
+    /// 1–256 different apps.
+    pub appids: Vec<AppId>,
+}
+
+impl Validate for StorageClearParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        let unique = self.appids.iter().collect::<HashSet<_>>().len() == self.appids.len();
+        if !(1..=256).contains(&self.appids.len()) || !unique {
+            return Err(RpcError::invalid("`appids`: 1 to 256 different apps"));
+        }
+        Ok(())
+    }
+}
+
+/// `steam.storage.clear` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageCleared {
+    /// The apps whose folder was removed.
+    pub appids: Vec<AppId>,
+    /// Bytes freed.
+    pub bytes: u64,
+}
+
+/// Steam's animations `steam.movies.*` change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SteamMovie {
+    /// Shown while Steam starts.
+    Boot,
+    /// Shown when the device goes to sleep.
+    Suspend,
+    /// Shown when it goes to sleep from the loading animation.
+    Throbber,
+}
+
+impl SteamMovie {
+    /// Its file in Steam's `config/uioverrides/movies`.
+    pub fn file(self) -> &'static str {
+        match self {
+            SteamMovie::Boot => "deck_startup.webm",
+            SteamMovie::Suspend => "steam_os_suspend.webm",
+            SteamMovie::Throbber => "steam_os_suspend_from_throbber.webm",
+        }
+    }
+}
+
+/// `steam.movies.set` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovieSetParams {
+    /// Movie.
+    pub movie: SteamMovie,
+    /// `asset:<package path>`, a path under `files/`, or under the Decky backend's `decky/runtime/`.
+    pub path: String,
+}
+
+/// Where `steam.movies.set` takes its video from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MovieSource<'a> {
+    /// `asset:<package path>`.
+    Asset(&'a str),
+    /// A path under the plugin's `files/` (needs `files.plugin`).
+    Files(&'a str),
+    /// A path under the Decky backend's `runtime` dir (`decky/runtime/…`).
+    DeckyRuntime(&'a str),
+}
+
+impl MovieSetParams {
+    /// The parsed source (valid after [`Validate::validate`]).
+    pub fn source(&self) -> MovieSource<'_> {
+        if let Some(p) = self.path.strip_prefix("asset:") {
+            MovieSource::Asset(p)
+        } else if let Some(p) = self.path.strip_prefix("decky/runtime/") {
+            MovieSource::DeckyRuntime(p)
+        } else {
+            MovieSource::Files(&self.path)
+        }
+    }
+}
+
+impl Validate for MovieSetParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        let p = match self.source() {
+            MovieSource::Asset(p) | MovieSource::Files(p) | MovieSource::DeckyRuntime(p) => p,
+        };
+        check_path("path", p)?;
+        if !p.to_ascii_lowercase().ends_with(".webm") {
+            return Err(RpcError::invalid("`path` must be a webm file"));
+        }
+        Ok(())
+    }
+}
+
+/// `steam.movies.reset` params.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovieResetParams {
+    /// Movie.
+    pub movie: SteamMovie,
+}
+
+impl Validate for MovieResetParams {}
+
 /// `steam.artwork.reset` params.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2113,6 +2273,14 @@ pub mod methods {
     SteamArtworkSet = "steam.artwork.set": ArtworkSetParams => Empty;
     /// `steam.artwork.reset {appid, kind}`
     SteamArtworkReset = "steam.artwork.reset": ArtworkResetParams => Empty;
+    /// `steam.storage.usage {kind} -> {apps}`
+    SteamStorageUsage = "steam.storage.usage": StorageUsageParams => StorageUsage;
+    /// `steam.storage.clear {kind, appids} -> {appids, bytes}`
+    SteamStorageClear = "steam.storage.clear": StorageClearParams => StorageCleared;
+    /// `steam.movies.set {movie, path}`
+    SteamMoviesSet = "steam.movies.set": MovieSetParams => Empty;
+    /// `steam.movies.reset {movie}`
+    SteamMoviesReset = "steam.movies.reset": MovieResetParams => Empty;
     /// `system.info {} -> {..}`
     SystemInfo = "system.info": Empty => super::SystemInfo;
     /// `system.hardware.get {} -> {provider, knobs}` (Phase H)

@@ -184,6 +184,20 @@
       "prevents": "Bathysphere saves the original first, so it can be restored, and redraws every picture before using it."
     },
     {
+      "id": "steam.storage",
+      "line": "Clear Steam's shader cache and game data, which you confirm",
+      "allows": "Lets the plugin see how much shader cache and Proton data each game has, and ask to delete it for the games you choose.",
+      "why": "For example, to free space on your device.",
+      "prevents": "Bathysphere asks you every time, naming the games and sizes, and warns when Proton data may hold saves; it never deletes anything else."
+    },
+    {
+      "id": "steam.movies",
+      "line": "Change Steam's startup and suspend animations",
+      "allows": "Lets the plugin replace the videos Steam plays when it starts and when your device goes to sleep.",
+      "why": "For example, animations you download from a community site.",
+      "prevents": "Bathysphere saves your own videos first, so they can be restored, and changes nothing else of Steam's."
+    },
+    {
       "id": "steam.shim",
       "line": "Use some of Steam's own functions",
       "allows": "Lets the plugin get information from Steam, through Steam functions Bathysphere has reviewed one by one.",

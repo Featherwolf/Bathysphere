@@ -403,6 +403,34 @@
       }
     },
     {
+      "m": "steam.storage.usage",
+      "p": {
+        "kind": "shaderCache"
+      }
+    },
+    {
+      "m": "steam.storage.clear",
+      "p": {
+        "kind": "compatData",
+        "appids": [
+          570
+        ]
+      }
+    },
+    {
+      "m": "steam.movies.set",
+      "p": {
+        "movie": "boot",
+        "path": "asset:assets/boot.webm"
+      }
+    },
+    {
+      "m": "steam.movies.reset",
+      "p": {
+        "movie": "boot"
+      }
+    },
+    {
       "m": "system.info",
       "p": {}
     },

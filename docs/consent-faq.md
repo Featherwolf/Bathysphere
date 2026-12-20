@@ -265,6 +265,26 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **What Bathysphere still prevents:** Bathysphere saves the original first, so it can be restored, and redraws every picture before using it.
 
+<a id="steam.storage"></a>
+
+## Clear Steam's shader cache and game data, which you confirm
+
+**What it allows:** Lets the plugin see how much shader cache and Proton data each game has, and ask to delete it for the games you choose.
+
+**Why a plugin might need it:** For example, to free space on your device.
+
+**What Bathysphere still prevents:** Bathysphere asks you every time, naming the games and sizes, and warns when Proton data may hold saves; it never deletes anything else.
+
+<a id="steam.movies"></a>
+
+## Change Steam's startup and suspend animations
+
+**What it allows:** Lets the plugin replace the videos Steam plays when it starts and when your device goes to sleep.
+
+**Why a plugin might need it:** For example, animations you download from a community site.
+
+**What Bathysphere still prevents:** Bathysphere saves your own videos first, so they can be restored, and changes nothing else of Steam's.
+
 <a id="steam.shim"></a>
 
 ## Use some of Steam's own functions

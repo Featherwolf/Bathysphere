@@ -47,7 +47,7 @@ function pe(): Uint8Array {
 }
 
 const fixtures: Fixtures = {
-  assets: { "i18n/de.json": '{"hello":"Hallo"}', "assets/icon.png": PNG, "assets/hero.png": PNG, "assets/warm.cube": cube(2) },
+  assets: { "i18n/de.json": '{"hello":"Hallo"}', "assets/icon.png": PNG, "assets/hero.png": PNG, "assets/boot.webm": new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x42]), "assets/warm.cube": cube(2) },
   files: { "a.txt": "hi", "big.log": "x".repeat(6000), "a.bin": new Uint8Array([0, 1, 2]), "sub/x.txt": "x", "art/grid.png": PNG },
   home: { ".cache/xess/driver-status": "[general]\nvsync=0\n" },
   systemFiles: { "/proc/cmdline": "quiet splash\n", "/usr/share/vulkan/icd.d/intel_icd.x86_64.json": '{"ICD":{}}' },
@@ -207,6 +207,7 @@ for (const mode of MODES) {
           "steam.apps.launch EPERM",
           // steam.gamefiles.find allows 1 call per second.
           "steam.gamefiles.find ERATE",
+          "steam.storage.clear EPERM",
           // balance -2 is outside this device's [0, 1]: refused, never clamped (§11.3).
           "system.socBalance.set EINVAL",
           "clipboard.write EPERM",

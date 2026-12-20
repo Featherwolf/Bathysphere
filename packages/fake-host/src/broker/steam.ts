@@ -248,6 +248,42 @@ export const steamMethods: Record<string, MethodImpl> = {
     return {};
   },
 
+  "steam.storage.usage": (p, ctx) => ({ apps: [...(ctx.state.steamStorage[p.kind as "shaderCache" | "compatData"] ?? [])].sort((a, b) => b.bytes - a.bytes) }),
+  "steam.storage.clear": async (p, ctx) => {
+    const list = ctx.state.steamStorage[p.kind as "shaderCache" | "compatData"];
+    const ids = p.appids as number[];
+    const found = ids.map((a) => list.find((s: { appid: number }) => s.appid === a) ?? ctx.fail("ENOENT", `app ${a} has no folder there`));
+    const bytes = found.reduce((n, s) => n + s.bytes, 0);
+    const yes = await ctx.host.openDialog({ kind: "confirm", title: p.kind === "shaderCache" ? "Delete shader cache?" : "Delete game data?", body: `${bytes} bytes`, ok: "Delete", destructive: true });
+    if (yes !== true) return { appids: [], bytes: 0 };
+    ctx.state.steamStorage[p.kind as "shaderCache" | "compatData"] = list.filter((s) => !ids.includes(s.appid));
+    return { appids: ids, bytes };
+  },
+  "steam.movies.set": (p, ctx) => {
+    const path = p.path as string;
+    if (path.startsWith("decky/runtime/")) return ctx.fail("ENOTSUP", "the fake host has no Decky backend dir");
+    let full: string;
+    if (path.startsWith("asset:")) full = join(ctx.state.pluginDir, path.slice("asset:".length));
+    else {
+      if (!ctx.host.granted.has("files.plugin")) ctx.fail("EPERM", "a movie from files/ needs permission `files.plugin`");
+      full = join(ctx.state.filesDir, path);
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(readFileSync(full));
+    } catch {
+      return ctx.fail("ENOENT", `${path} does not exist`);
+    }
+    if (bytes.length > 50 * 1024 * 1024) ctx.fail("EQUOTA", `${path} is over 50 MiB`);
+    if (!(bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)) ctx.fail("EINVAL", `${path} is not a webm video`);
+    ctx.state.movies.set(p.movie as string, path);
+    return {};
+  },
+  "steam.movies.reset": (p, ctx) => {
+    ctx.state.movies.delete(p.movie as string);
+    return {};
+  },
+
   "steam.call": async (p, ctx) => {
     requireL2(ctx, "steam.call");
     const method = p.method as string;
