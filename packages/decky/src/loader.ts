@@ -13,6 +13,7 @@
  */
 import "./globals.js";
 import { createElement } from "react";
+import { know, loadLibrary } from "./library.js";
 import { listeners, RouteParams, routes, serverAPI, state, steamCallback } from "./index.js";
 import { bg, bridge, broker, fail, handlers, laid, mount, opt, unmount, update, type Root } from "./renderer.js";
 
@@ -50,6 +51,9 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
       const { surface, id, inst } = (state.active = { ...ref(p), ...opt("format", p.format) });
       let r = roots.get(inst);
       if (!r) {
+        bg(loadLibrary());
+        // the page may be of a game that is not installed, which the library does not list
+        if (surface === "gamePageSection" && p.ctx) know(p.ctx as Parameters<typeof know>[0]);
         if (surface === "quickAccessTab") quickAccess(true);
         r = mount(content(p), (root: Root & { sent?: boolean }) => {
           if (!root.sent) return;

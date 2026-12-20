@@ -7,12 +7,13 @@
  * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
- * time zone, the observers, `LocalizationManager` with Steam's language and no texts, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
+ * time zone, the observers, `appStore` (src/library.ts), `LocalizationManager` with Steam's language and no texts, `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
  * and `getComputedStyle`, which throw ENOTSUP.
  */
 import React from "react";
 import * as DFL from "./index.js";
 import { dateMethods, intl, numberString } from "./intl.js";
+import { loadLibrary } from "./library.js";
 import { bg, bridge, broker, document, EventTarget, IntersectionObserver, MutationObserver, ResizeObserver, unsupported } from "./renderer.js";
 
 class Event {
@@ -185,4 +186,5 @@ for (const { prototype } of [Number, BigInt])
     return numberString(this, ...a);
   };
 // Before the plugin's modules run, which may read it at module scope (§5.2: calls go out before `ready`).
-await loadLocalStorage().catch((e) => console.error(e));
+// A library on a disk that hangs holds up the start for 2 s at most: hostd counts a start of 10 s as a crash.
+await Promise.all([loadLocalStorage(), Promise.race([loadLibrary(), new Promise((go) => setTimeout(go, 2000))])].map((p) => p.catch((e) => console.error(e))));

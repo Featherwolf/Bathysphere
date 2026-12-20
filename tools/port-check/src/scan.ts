@@ -18,7 +18,9 @@ const DECKY = new Set(["@decky/ui", "@decky/api", "decky-frontend-lib", "react-d
 const ENOTSUP = "throws ENOTSUP";
 const STANDINS = new Set<string>(UNSUPPORTED);
 /** Globals the sandbox leaves out or makes throw. */
-const GLOBALS = new Map(Object.entries({ Intl: ENOTSUP, Audio: ENOTSUP, XMLHttpRequest: ENOTSUP, getComputedStyle: ENOTSUP, WebSocket: "not in the sandbox" }));
+const GLOBALS = new Map(Object.entries({ Intl: ENOTSUP, Audio: ENOTSUP, XMLHttpRequest: ENOTSUP, getComputedStyle: ENOTSUP, WebSocket: "not in the sandbox", appDetailsStore: "not in the sandbox", collectionStore: "not in the sandbox" }));
+/** What the stand-ins' `appStore` has (packages/decky/src/library.ts). */
+const APP_STORE = new Set(["GetAppOverviewByAppID", "GetAppOverviewByGameID", "allApps"]);
 /** Methods (called) that throw: the stand-ins' and those of refs. */
 const METHODS = new Map(Object.entries({
   addGlobalComponent: ENOTSUP,
@@ -30,10 +32,10 @@ const METHODS = new Map(Object.entries({
   getContext: `${ENOTSUP} (a canvas stays blank)`,
 }));
 /** Steam's older sleep and wake registrations and its artwork methods, which the stand-ins map to what the host has (§5.6). */
-const MAPPED = new Set(["Apps.SetCustomArtworkForApp", "Apps.ClearCustomArtworkForApp", "System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend"]);
+const MAPPED = new Set(["Apps.RegisterForAppDetails", "Apps.SetCustomArtworkForApp", "Apps.ClearCustomArtworkForApp", "System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend"]);
 
-/** Uses in `root`'s `src/` that throw or are refused; `callable` is the plugin-callable list (§7.2), `writes` the manifest's `steamWrites`. */
-export function scan(root: string, callable: Record<string, { kind: string }>, writes: Set<string>): Finding[] {
+/** Uses in `root`'s `src/` that throw or are refused; `callable` is the plugin-callable list (§7.2), `writes` the manifest's `steamWrites`, `permissions` its `permissions`. */
+export function scan(root: string, callable: Record<string, { kind: string }>, writes: Set<string>, permissions: string[] = []): Finding[] {
   const out: Finding[] = [];
   for (const file of sourceFiles(root, ["src"])) {
     const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
@@ -52,6 +54,10 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
         add(n.text, GLOBALS.get(n.text)!, n);
       } else if (ts.isPropertyAccessExpression(n)) {
         const name = n.name.text;
+        if (/(?:^|\.)appStore$/.test(n.expression.getText(sf))) {
+          if (!permissions.includes("steam.apps.read")) add("appStore", "not there without permission steam.apps.read", n);
+          else if (!APP_STORE.has(name)) add(`appStore.${name}`, "not in the stand-in's appStore", n);
+        }
         const steam = ts.isPropertyAccessExpression(n.expression) && /(?:^|\.)SteamClient$/.test(n.expression.expression.getText(sf)) ? `${n.expression.name.text}.${name}` : undefined;
         if (ts.isIdentifier(n.expression) && /^(?:window|globalThis)$/.test(n.expression.text) && GLOBALS.has(name)) add(name, GLOBALS.get(name)!, n);
         else if (ts.isIdentifier(n.expression) && spaces.has(n.expression.text) && STANDINS.has(name)) add(name, ENOTSUP, n);

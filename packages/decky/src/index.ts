@@ -5,6 +5,7 @@
  * Written from the names, signatures and behaviour those plugins rely on, never from Decky's code.
  */
 import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
+import { appDetails } from "./library.js";
 import { bg, bridge, broker, components, Elements, inSlot, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
 import { UNSUPPORTED } from "./unsupported.js";
 
@@ -271,12 +272,13 @@ const HOST: Record<string, (...args: any[]) => Promise<unknown>> = {
 
 /**
  * SteamClient (§7.2): `steam.call`, which the host refuses (EPERM) for every method not on the plugin-callable list;
- * the two artwork methods are the host's `steam.artwork.*`; a `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
+ * the two artwork methods are the host's `steam.artwork.*`; `Apps.RegisterForAppDetails` reads
+ * `steam.apps.details`; another `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
  * entries that answer them.
  */
 export const SteamClient = new Proxy({}, {
   get: (_, ns) => new Proxy({}, {
-    get: (__, m) => (...args: unknown[]) => (/^Register/.test(String(m)) ? register : (method: string, a: unknown[]) => HOST[method]?.(...a) ?? broker("steam.call", { method, args: a }))(`${String(ns)}.${String(m)}`, args),
+    get: (__, m) => (...args: unknown[]) => (m === "RegisterForAppDetails" ? (_: string, a: any[]) => appDetails(a[0], a[1]) : /^Register/.test(String(m)) ? register : (method: string, a: unknown[]) => HOST[method]?.(...a) ?? broker("steam.call", { method, args: a }))(`${String(ns)}.${String(m)}`, args),
   }),
 }) as Record<string, Record<string, (...args: unknown[]) => any>>;
 
