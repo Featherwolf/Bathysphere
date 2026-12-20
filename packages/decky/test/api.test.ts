@@ -114,3 +114,27 @@ test("Decky's class maps give class tokens (§6.8 rule 8); GamepadButton numbers
   assert.equal((decky.appDetailsClasses as any)["a-b"], undefined, "only keys of [A-Za-z0-9_]");
   assert.deepEqual([decky.GamepadButton.OK, decky.GamepadButton.DIR_LEFT, decky.GamepadButton.STEAM_QUICK_MENU, decky.GamepadButton[11]], [1, 11, 28, "DIR_LEFT"]);
 });
+
+test("SteamClient's artwork methods are steam.artwork.set, from a file the stand-in writes and deletes, and steam.artwork.reset", async () => {
+  for (const m of ["fs.write", "fs.delete", "steam.artwork.set", "steam.artwork.reset"]) host.answers[m] = () => ({});
+  host.reset();
+  const image = "A".repeat((768 << 10) + 4);
+  await decky.SteamClient.Apps!.SetCustomArtworkForApp!(620, image, "png", 3);
+  await decky.SteamClient.Apps!.ClearCustomArtworkForApp!(620, 0);
+  const path = host.calls[0]!.params.path;
+  assert.match(path, /^artwork\/\d+\.png$/, "steam.artwork.set takes a png or jpg path");
+  assert.deepEqual(host.calls.map((c) => [c.method, c.params.append, c.params.data?.length ?? c.params]), [
+    ["fs.write", false, 768 << 10],
+    ["fs.write", true, 4],
+    ["steam.artwork.set", undefined, { appid: 620, kind: "wide", path }],
+    ["fs.delete", undefined, { path }],
+    ["steam.artwork.reset", undefined, { appid: 620, kind: "grid" }],
+  ]);
+  host.reset();
+  await Promise.all([0, 1].map((type) => decky.SteamClient.Apps!.SetCustomArtworkForApp!(620, "AAAA", "png", type)));
+  assert.deepEqual(host.calls.map((c) => c.method), ["fs.write", "steam.artwork.set", "fs.delete", "fs.write", "steam.artwork.set", "fs.delete"], "one after another");
+  host.reset();
+  host.answers["steam.artwork.set"] = () => Promise.reject(Object.assign(new Error("no"), { code: "EPERM" }));
+  await assert.rejects(decky.SteamClient.Apps!.SetCustomArtworkForApp!(620, "AAAA", "png", 0), { code: "EPERM" });
+  assert.equal(host.calls.at(-1)!.method, "fs.delete", "the file goes when the host refuses too");
+});

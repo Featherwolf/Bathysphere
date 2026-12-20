@@ -187,3 +187,13 @@ test("the global Date takes the runtime's offsets, init's and each zone line's a
   delete bridge.utcOffsetMin;
   delete bridge.utcOffsets;
 });
+
+test("self is globalThis; LocalizationManager has Steam's name of the language and no texts; MutationObserver never reports", () => {
+  assert.equal(g.self, g);
+  assert.deepEqual(g.LocalizationManager.m_rgLocalesToUse, ["pt-br"]);
+  assert.equal(g.LocalizationManager.m_mapTokens.get("Settings") ?? g.LocalizationManager.m_mapFallbackTokens.get("Settings") ?? "fallback", "fallback");
+  const o = new g.MutationObserver(() => assert.fail("reported"));
+  o.observe({}, { childList: true });
+  assert.deepEqual(o.takeRecords(), []);
+  o.disconnect();
+});

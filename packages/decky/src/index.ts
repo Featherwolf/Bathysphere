@@ -248,14 +248,35 @@ export async function steamCallback({ handle, args }: { handle: number; args: un
   else if (pending) early.set(handle, [...(early.get(handle) ?? []), args]);
 }
 
+/** The host's kinds of artwork by Steam's library asset type: capsule, hero, logo, wide capsule, icon. */
+const ARTWORK = ["grid", "hero", "logo", "wide", "icon"];
+let images = 0;
+/** The artwork calls run one after another: hostd keeps one record of what they replaced. */
+let artwork: Promise<unknown> = Promise.resolve();
+const inTurn = (run: () => Promise<unknown>) => (artwork = artwork.catch(noop).then(run));
+/** What a SteamClient method asks of the host in place of `steam.call` (§5.6). */
+const HOST: Record<string, (...args: any[]) => Promise<unknown>> = {
+  "Apps.SetCustomArtworkForApp": (appid: number, data: string, _format: string, type: number) => inTurn(async () => {
+    const path = `artwork/${++images}.png`; // hostd reads the format from the bytes
+    try {
+      // §5.2's inline rule; a multiple of 4 keeps each piece whole base64
+      for (let at = 0; !at || at < data.length; at += 768 << 10) await broker("fs.write", { path, data: data.slice(at, at + (768 << 10)), encoding: "base64", append: at > 0 });
+      return await broker("steam.artwork.set", { appid, kind: ARTWORK[type], path });
+    } finally {
+      bg(broker("fs.delete", { path }));
+    }
+  }),
+  "Apps.ClearCustomArtworkForApp": (appid: number, type: number) => inTurn(() => broker("steam.artwork.reset", { appid, kind: ARTWORK[type] })),
+};
+
 /**
  * SteamClient (§7.2): `steam.call`, which the host refuses (EPERM) for every method not on the plugin-callable list;
- * a `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
+ * the two artwork methods are the host's `steam.artwork.*`; a `Register*` method registers its callback (an EPERM is logged); Steam's older sleep and wake ones register the
  * entries that answer them.
  */
 export const SteamClient = new Proxy({}, {
   get: (_, ns) => new Proxy({}, {
-    get: (__, m) => (...args: unknown[]) => (/^Register/.test(String(m)) ? register : (method: string, a: unknown[]) => broker("steam.call", { method, args: a }))(`${String(ns)}.${String(m)}`, args),
+    get: (__, m) => (...args: unknown[]) => (/^Register/.test(String(m)) ? register : (method: string, a: unknown[]) => HOST[method]?.(...a) ?? broker("steam.call", { method, args: a }))(`${String(ns)}.${String(m)}`, args),
   }),
 }) as Record<string, Record<string, (...args: unknown[]) => any>>;
 

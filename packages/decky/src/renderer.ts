@@ -66,6 +66,8 @@ export interface Root {
   at?: { surface: string; id: string; inst?: number };
   /** The boxes of the last `layout` reports, by key, and the key the host's layer shows. */
   boxes?: Record<string, number[]>;
+  /** The size of its window, from `layout`. */
+  view?: { w: number; h: number };
   layer?: string | null;
   /** `ui.ref` calls waiting for shim-l3 to report their node's box with `ref`, by key. */
   pending?: Map<string, Waiting[]>;
@@ -899,6 +901,91 @@ function styles() {
   }, Math.max(0, sheetsAt + 600 - Date.now()));
 }
 
+/** The box the last `layout` reports gave an element, if any. */
+const reported = (el?: Rec | null) => el?.i && rootOf(el.i)?.boxes?.[el.i.id];
+/** The live observers, checked after each `layout` report. */
+const observers = new Set<BoxObserver>();
+/**
+ * `ResizeObserver` and `IntersectionObserver` over the boxes of `layout` (rule 11): `read` gives an element's entry and
+ * the part of it whose change is reported. An element without a box yet (one of a §6 instance never has one) waits.
+ */
+abstract class BoxObserver {
+  #seen = new Map<Rec, string | undefined>();
+  constructor(private run: (entries: object[], o: BoxObserver) => unknown) {}
+  abstract read(el: Rec, box: number[]): [entry: object, state: string];
+  observe(el: Rec) {
+    if (this.#seen.has(el)) return;
+    this.#seen.set(el, undefined);
+    observers.add(this);
+    setTimeout(() => this.check(), 16); // a frame, as a plugin may observe again in each render its callback causes
+  }
+  unobserve(el: Rec) {
+    this.#seen.delete(el);
+  }
+  disconnect() {
+    this.#seen.clear();
+    observers.delete(this);
+  }
+  takeRecords() {
+    return [];
+  }
+  check() {
+    const entries: object[] = [];
+    for (const [el, was] of this.#seen) {
+      const box = reported(el);
+      if (!box) continue;
+      const [entry, state] = this.read(el, box);
+      if (state !== was) entries.push({ target: el, ...entry });
+      this.#seen.set(el, state);
+    }
+    try {
+      if (entries.length) this.run(entries, this);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+}
+
+export class ResizeObserver extends BoxObserver {
+  read(_: Rec, [, , width, height]: number[]): [object, string] {
+    const size = [{ inlineSize: width, blockSize: height }];
+    return [{ contentRect: { x: 0, y: 0, left: 0, top: 0, width, height, right: width, bottom: height }, borderBoxSize: size, contentBoxSize: size }, `${width} ${height}`];
+  }
+}
+
+/** In its surface's window, or in `root`'s box when it has one, grown by `rootMargin`; other boxes that clip the element do not count. */
+export class IntersectionObserver extends BoxObserver {
+  #root?: Rec | null;
+  #margin: string[];
+  #at: number[];
+  constructor(run: (entries: object[], o: BoxObserver) => unknown, { root, rootMargin = "0px", threshold = 0 }: { root?: Rec | null; rootMargin?: string; threshold?: number | number[] } = {}) {
+    super(run);
+    this.#root = root;
+    this.#margin = rootMargin.trim().split(/\s+/);
+    this.#at = [threshold].flat();
+  }
+  read(el: Rec, [x, y, w, h]: number[]): [object, string] {
+    const { w: vw, h: vh } = rootOf(el.i)!.view ?? { w: 1280, h: 800 };
+    const [rx, ry, rw, rh] = (reported(this.#root) ?? [0, 0, vw, vh]) as [number, number, number, number];
+    const m = this.#margin;
+    const [top, right, bottom, left] = [m[0], m[1] ?? m[0], m[2] ?? m[0], m[3] ?? m[1] ?? m[0]].map((v, i) => (parseFloat(v!) * (v!.endsWith("%") ? (i % 2 ? rw : rh) / 100 : 1)) || 0) as [number, number, number, number];
+    const iw = Math.min(x! + w!, rx + rw + right) - Math.max(x!, rx - left);
+    const ih = Math.min(y! + h!, ry + rh + bottom) - Math.max(y!, ry - top);
+    const intersectionRatio = iw < 0 || ih < 0 ? 0 : w! * h! ? (iw * ih) / (w! * h!) : 1;
+    const isIntersecting = iw >= 0 && ih >= 0 && intersectionRatio >= Math.min(...this.#at);
+    return [{ isIntersecting, intersectionRatio, boundingClientRect: el.getBoundingClientRect(), time: Date.now() }, `${isIntersecting} ${this.#at.filter((t) => intersectionRatio >= t).length}`];
+  }
+}
+
+/** Never reports: the plugin's own tree changes by its own doing, and Steam's is out of its sight. */
+export class MutationObserver {
+  observe() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+
 /** How long a `ui.ref` call waits for its node's box. */
 const BOX_WAIT_MS = 5000;
 /** The tree's `ref: true` nodes, of which hostd takes 100 (§6.8 rule 3). */
@@ -954,10 +1041,11 @@ function dispatch(i: Inst, k: string, value: unknown) {
 }
 
 /**
- * A `layout` report (§5.2): the boxes records read, `window`'s size and its `resize`, the host layer's `toggle` and
+ * A `layout` report (§5.2): the boxes records and observers read, `window`'s size and its `resize`, the host layer's `toggle` and
  * `fullscreenchange` on its node, and the `ui.ref` calls that waited for a node's first box.
  */
 export function laid(r: Root, { view, boxes = {}, layer }: { view?: { w: number; h: number }; boxes?: Record<string, number[]>; layer?: string | null }) {
+  r.view = view ?? r.view;
   const live = new Set(below(r).map((n) => `${n.id}`));
   r.boxes = Object.fromEntries(Object.entries({ ...r.boxes, ...boxes }).filter(([k]) => live.has(k)));
   for (const k of Object.keys(boxes)) {
@@ -970,6 +1058,7 @@ export function laid(r: Root, { view, boxes = {}, layer }: { view?: { w: number;
     Object.assign(g, { innerWidth: view.w, innerHeight: view.h });
     g.dispatchEvent(new g.Event("resize"));
   }
+  [...observers].forEach((o) => o.check());
   if (layer === undefined || layer === (r.layer ?? null)) return;
   for (const [key, newState] of [[r.layer, "closed"], [layer, "open"]]) {
     const i = below(r).find((n) => `${n.id}` === key);

@@ -29,8 +29,8 @@ const METHODS = new Map(Object.entries({
   execCommand: ENOTSUP,
   getContext: `${ENOTSUP} (a canvas stays blank)`,
 }));
-/** Steam's older sleep and wake registrations, which the stand-ins map to listed ones (§5.6). */
-const OLDER = new Set(["System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend"]);
+/** Steam's older sleep and wake registrations and its artwork methods, which the stand-ins map to what the host has (§5.6). */
+const MAPPED = new Set(["Apps.SetCustomArtworkForApp", "Apps.ClearCustomArtworkForApp", "System.RegisterForOnSuspendRequest", "System.RegisterForOnResumeFromSuspend"]);
 
 /** Uses in `root`'s `src/` that throw or are refused; `callable` is the plugin-callable list (§7.2), `writes` the manifest's `steamWrites`. */
 export function scan(root: string, callable: Record<string, { kind: string }>, writes: Set<string>): Finding[] {
@@ -61,7 +61,7 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
         else if (called && name === "addPatch") {
           const path = (p as ts.CallExpression).arguments[0];
           if (path && ts.isStringLiteralLike(path) && path.text !== "/library/app/:appid") add(`routerHook.addPatch("${path.text}")`, ENOTSUP, n);
-        } else if (steam && !OLDER.has(steam) && !ts.isPropertyAccessExpression(p)) {
+        } else if (steam && !MAPPED.has(steam) && !ts.isPropertyAccessExpression(p)) {
           const entry = Object.hasOwn(callable, steam) ? callable[steam] : undefined;
           if (!entry) add(`SteamClient.${steam}`, "refused (EPERM): not on the plugin-callable list", n);
           else if (entry.kind === "write" && !writes.has(steam)) add(`SteamClient.${steam}`, "refused (EPERM) until the manifest's steamWrites lists it", n);
