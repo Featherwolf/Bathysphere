@@ -6,7 +6,8 @@
  * not `<a href>` elements: A on a readable stop sends `link.open` and hostd runs the openUrl flow.
  *
  * Focus: the document is split at block boundaries into readable stops of at most `chunk` chars (a
- * longer block splits at the last space before the limit); `chunk: 0` makes no stops. A on a stop
+ * longer block splits at the last space before the limit, a paragraph or heading first at a blank line or line
+ * break in the limit's second half); `chunk: 0` makes no stops. A on a stop
  * with one link opens it; with more, a host list of that stop's links. With `clamp`, only the first
  * `clamp` lines show, followed by a "Show more" stop.
  */
@@ -104,6 +105,19 @@ function splitInlines(inls: Inline[], limit: number): [Inline[], Inline[]] {
   return [head, []];
 }
 
+/** How many of `inls` to keep in a piece of at most `limit` chars that ends at a blank line, else a line break, past its middle (0: none). */
+function lineCut(inls: Inline[], limit: number): number {
+  let [used, line, blank] = [0, 0, 0];
+  for (const [i, x] of inls.entries()) {
+    used += inlineLen(x);
+    if (used > limit) break;
+    if (x.t !== "br" || used <= limit / 2) continue;
+    line = i + 1;
+    if (inls[i - 1]?.t === "br") blank = line;
+  }
+  return blank || line;
+}
+
 /** Split one block into pieces of at most `limit` chars. */
 export function splitBlock(b: Block, limit: number): Block[] {
   if (limit <= 0 || blockLen(b) <= limit) return [b];
@@ -113,7 +127,8 @@ export function splitBlock(b: Block, limit: number): Block[] {
       const out: Block[] = [];
       let rest = b.inl;
       while (rest.length && inlinesLen(rest) > limit) {
-        const [head, tail] = splitInlines(rest, limit);
+        const at = lineCut(rest, limit);
+        const [head, tail] = at ? [rest.slice(0, at), rest.slice(at)] : splitInlines(rest, limit);
         out.push({ ...b, inl: head });
         if (tail.length === rest.length && tail.every((x, i) => x === rest[i])) break;
         rest = tail;
