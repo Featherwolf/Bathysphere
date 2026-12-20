@@ -37,7 +37,7 @@ export async function check(dir: string, opts: { build?: boolean } = {}): Promis
   }
   const manifest = JSON.parse(readFileSync(join(project.outDir, "manifest.json"), "utf8"));
   const writes = new Set<string>((manifest.steamWrites ?? []).map((w: { method: string }) => w.method));
-  const found = scan(project.root, protoTables().pluginCallable?.methods ?? {}, writes);
+  const found = scan(project.root, protoTables().pluginCallable?.methods ?? {}, writes, manifest.permissions);
   const r = await run(project.outDir, manifest);
   // what it threw while drawing, unless the source names that API already (its uses in dependencies, say)
   const api = (f: Finding) => f.what.replace(/^(?:document|routerHook|serverAPI|window)\./, "").replace(/(?:\(\)| =)$/, "").replace(/^Intl\..*/, "Intl");

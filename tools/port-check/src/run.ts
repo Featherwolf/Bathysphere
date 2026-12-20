@@ -37,7 +37,7 @@ export async function run(dist: string, manifest: Record<string, any>) {
   const dropped: Finding[] = [];
   let host: FakeHost;
   try {
-    host = await FakeHost.start({ pluginDir: dist, mode: "vm", strict: false });
+    host = await FakeHost.start({ pluginDir: dist, mode: "vm", strict: false, fixtures: { steam: { apps: [{ appid: APPID, name: "A game", installed: true }] } } });
   } catch (e) {
     // its module or definePlugin callback threw: nothing draws
     return { failed: [{ what: "activate", why: (e as Error).message }], unsupported: [], fallbacks: [], dropped, painted: [], sheets: [], backend: false };

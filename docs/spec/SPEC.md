@@ -2011,9 +2011,18 @@ Steam's name of the language (`m_rgLocalesToUse`, from the init `locale`) and no
     `steam.artwork.reset`, with Steam's types 0 to 4 as `grid`, `hero`, `logo`, `wide` and `icon`, one call
     after another; both need `steam.artwork`, the first `files.plugin` too, and neither `steam.shim`. The second undoes
     the plugin's own change only;
-    Decided by phase 3's measurements on the corpus: synchronous reads during render (`appStore.GetAppOverviewByAppID`) and §5.3's limits for
-    them (10 calls/s, 2 in flight): a blocking `steam.call` in the runtime, or snapshots the stand-in keeps fresh;
-    until then the stand-in defines no store globals, since a defined one breaks plugins that test for it;
+    `appStore` is there for a manifest with `steam.apps.read` only, since a defined one breaks plugins that test for it.
+    Plugins read it while they render, so it is a copy of `steam.apps.list`, read before the plugin's modules run and
+    again when a surface opens, at most once a minute: the games installed on this device, with non-Steam ones under
+    `steam.shortcuts.read`, and the game of a game-page section (its name empty when it is not installed and was not before). A read that takes more
+    than 2 s at the start goes on after it. It has `GetAppOverviewByAppID`,
+    `GetAppOverviewByGameID` and `allApps`. An overview is one object per app, with `appid`, `display_name`, `app_type` (1, or
+    1073741824 for a non-Steam game; the host does not know Steam's others), `installed`, `BIsShortcut()`,
+    `BIsModOrShortcut()` and, when known, `size_on_disk`, `rt_last_time_played` and `minutes_playtime_forever`.
+    `SteamClient.Apps.RegisterForAppDetails(appid, callback)` calls back once, from `steam.apps.details`, with `unAppID`,
+    `strDisplayName`, `iInstallFolder` (0, or -1 for a game not installed or not Steam's), `strCompatToolName` and a non-Steam
+    game's `strShortcut…` fields; never for an app the host does not know. Steam's other fields are undefined in both.
+    The other stores are not defined;
   - Decky's class maps (`staticClasses`, `gamepadDialogClasses` and the others the corpus imports) → class tokens
     (§6.8 rule 8); `findClass`, `findClassModule` and `classMap` search Steam's modules and stay `ENOTSUP`;
   - genuine incompatibilities, named by the porting report: other route patches,

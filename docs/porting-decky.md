@@ -89,7 +89,8 @@ Home and the web UI draw the same components as Bathysphere's own controls.
 `network`. `localStorage` is kept for you. `SteamClient` methods work when they are on the
 [plugin-callable list](../crates/bathys-steam/plugin-callable.json). `SteamClient.Apps.SetCustomArtworkForApp` and
 `ClearCustomArtworkForApp` change a game's artwork; the
-second only undoes your plugin's own change. `.scss` and `.sass` files are compiled. Decky's class maps (`staticClasses` and the
+second only undoes your plugin's own change. `appStore` (`GetAppOverviewByAppID`, `GetAppOverviewByGameID`, `allApps`)
+and `SteamClient.Apps.RegisterForAppDetails` know the installed games: name, size, play time, compatibility tool. `.scss` and `.sass` files are compiled. Decky's class maps (`staticClasses` and the
 rest) give Steam's class names in Steam.
 
 ## 4. What falls back
@@ -112,6 +113,10 @@ rest) give Steam's class names in Steam.
   tenth of a second old. `IntersectionObserver` and `ResizeObserver` report from those, for elements that have a
   ref or whose parent has one. A tree takes 100 refs, so don't
   give every item of a long list one.
+- `appStore` and app details leave out what Bathysphere doesn't know, such as cloud status, launch options and release
+  dates: those fields are `undefined`. A game that isn't installed is known only to a section on its own page, and there by its
+  app id: its name is empty.
+  `RegisterForAppDetails` calls back once. `appDetailsStore` and `collectionStore` aren't there.
 - `MutationObserver` never reports: it can't see Steam's elements.
 - `LocalizationManager` has Steam's language but none of its texts: give each text you look up a fallback.
 
@@ -128,6 +133,7 @@ A plugin can use only what its manifest lists and the user agreed to at install.
 | `NavigateToExternalWeb`, `window.open` | `ui.openUrl` |
 | `SteamClient` methods | `steam.shim` and the method's own permission; a write also a `steamWrites` entry |
 | `SetCustomArtworkForApp`, `ClearCustomArtworkForApp` | `steam.artwork`, and `files.plugin` for the first |
+| `appStore`, `RegisterForAppDetails` | `steam.apps.read`, and `steam.shortcuts.read` for non-Steam games |
 | files under your plugin's folder | `files.plugin` |
 
 Some actions need a press: the user pressing one of your controls in the last 2 seconds. Opening a page or a link,
