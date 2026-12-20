@@ -114,9 +114,12 @@ export const toaster = {
     ),
 };
 
+/** A URL as a browser sends it: hostd takes visible ASCII only, and plugins put names with spaces in. */
+const encoded = (url: unknown) => `${url}`.trim().replace(/[^\x21-\x7e]+/g, encodeURIComponent);
+
 /** `fetchNoCors`, and the global `fetch`: `net.fetch` (§5.4) with a minimal Response. */
 export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) {
-  const r = await broker("net.fetch", { url: `${url}`, ...opt("method", init.method), ...opt("headers", init.headers), ...opt("body", init.body !== undefined && `${init.body}`) });
+  const r = await broker("net.fetch", { url: encoded(url), ...opt("method", init.method), ...opt("headers", init.headers), ...opt("body", init.body !== undefined && `${init.body}`) });
   const bytes = () => (r.bodyEncoding === "base64" ? Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(r.body));
   const body = async (): Promise<string> => (r.bodyEncoding === "base64" ? new TextDecoder().decode(bytes()) : r.body);
   return {
@@ -140,7 +143,7 @@ export const Navigation = new Proxy(
     Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
     NavigateBack: () => bg(broker("ui.navigate", { back: true })),
     CloseSideMenus: () => bg(broker("ui.navigate", { closeSideMenus: true })),
-    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: `${url}` })),
+    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: encoded(url) })),
     RunningApps: [],
     MainRunningApp: undefined,
     WindowStore: undefined,

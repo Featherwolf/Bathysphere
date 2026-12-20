@@ -50,6 +50,15 @@ test("fetchNoCors is net.fetch with a Response; ServerAPI's answers {success, re
   assert.deepEqual(await decky.serverAPI.fetchNoCors("https://api.example.com/y"), { success: true, result: { status: 200, body: '{"ok":2}' } });
 });
 
+test("a URL with spaces or other letters is encoded as a browser does, what is encoded already stays", async () => {
+  host.answers["net.fetch"] = () => ({ status: 200, headers: {}, body: "", bodyEncoding: "utf8" });
+  host.answers["ui.openUrl"] = () => ({ opened: true });
+  host.reset();
+  await decky.fetchNoCors("https://a.example/Portal 2?order=Last Updated&q=é%20x");
+  decky.Navigation.NavigateToExternalWeb!("https://a.example/a b");
+  assert.deepEqual(host.calls.map((c) => c.params.url), ["https://a.example/Portal%202?order=Last%20Updated&q=%C3%A9%20x", "https://a.example/a%20b"]);
+});
+
 test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate, NavigateBack and CloseSideMenus ask the host, the rest do nothing", async () => {
   host.answers["ui.openUrl"] = () => ({ opened: true });
   host.answers["ui.navigate"] = () => ({});
