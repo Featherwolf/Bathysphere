@@ -32,7 +32,8 @@ use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::{self as b, limits, methods, CurrentApp, GamefilesRoot};
 use bathys_proto::rpc::{HostEvent, SteamCallbackParams};
 use bathys_proto::shim::{
-    op_names, push_names, HelloParams, L3HealthParams, L3Mount, L3Mounts, MountPoint, ShimEventParams, UiPaint,
+    op_names, push_names, HelloParams, InternalOp, L3HealthParams, L3Mount, L3Mounts, MountPoint, ShimEventParams,
+    UiPaint,
 };
 use bathys_steam::Steam;
 
@@ -156,6 +157,8 @@ fn to_value<T: serde::Serialize>(v: &T) -> RpcResult<Value> {
 
 /// The media group shim-l3 loads directly inside Steam.
 const STEAM_MEDIA_GROUP: &str = "@steam-media";
+/// How long a game page waits for Steam's name of its game.
+const APP_NAME_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// `media-groups.json`, else the built-in groups.
 fn load_media_groups(paths: &bathys_proto::paths::Paths) -> MediaGroups {
@@ -1621,8 +1624,20 @@ impl SteamService for SteamSvc {
     }
 
     async fn app_ctx(&self, appid: AppId) -> RpcResult<AppCtx> {
-        let home = self.inner.home();
-        apps::app_ctx(&self.inner.steam, appid, &home).await
+        let me = &self.inner;
+        let mut ctx = apps::app_ctx(&me.steam, appid, &me.home()).await?;
+        // Only Steam knows the name of a game never installed here; without its answer the name stays empty.
+        if ctx.name.is_empty() && me.l2_healthy() {
+            let req = ShimRequest::Internal { op: InternalOp::AppName, appid, text: None };
+            match me.link.request(req, me.cfg.timing.internal_timeout.min(APP_NAME_TIMEOUT)).await {
+                Ok(v) => {
+                    ctx.name =
+                        v["name"].as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(256).collect()
+                }
+                Err(e) => tracing::debug!(appid = appid.0, error = ?e, "Steam gave no app name"),
+            }
+        }
+        Ok(ctx)
     }
 
     fn running_apps(&self) -> Vec<AppId> {

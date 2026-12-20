@@ -114,8 +114,7 @@ rest) give Steam's class names in Steam.
   ref or whose parent has one. A tree takes 100 refs, so don't
   give every item of a long list one.
 - `appStore` and app details leave out what Bathysphere doesn't know, such as cloud status, launch options and release
-  dates: those fields are `undefined`. A game that isn't installed is known only to a section on its own page, and there by its
-  app id: its name is empty.
+  dates: those fields are `undefined`. A game that isn't installed is known only to a section on its own page.
   `RegisterForAppDetails` calls back once. `appDetailsStore` and `collectionStore` aren't there.
 - `MutationObserver` never reports: it can't see Steam's elements.
 - `LocalizationManager` has Steam's language but none of its texts: give each text you look up a fallback.

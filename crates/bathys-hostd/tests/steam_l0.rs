@@ -17,12 +17,13 @@ use std::time::Duration;
 
 use bathys_hostd::events::{Event, Received};
 use bathys_hostd::steam::session::FakeUserSession;
-use bathys_hostd::steam::shim::FakeShimLink;
+use bathys_hostd::steam::shim::{FakeShimLink, ShimRequest};
 use bathys_hostd::testing::call_ctx;
 use bathys_hostd::types::{AppId, CallCtx, ErrorCode, Permission, RpcError};
 use bathys_proto::layers::LayerState;
 use bathys_proto::rpc::broker::UnitState;
 use bathys_proto::rpc::HostEvent;
+use bathys_proto::shim::InternalOp;
 use harness::{Harness, HarnessBuilder};
 use serde_json::{json, Value};
 
@@ -345,6 +346,28 @@ async fn launch_options_without_the_shim_read_the_file_and_refuse_writes() {
     let sc = call_ctx(&m, &[Permission::SteamShim]);
     let r = call(&h, &sc, "steam.call", json!({"method": "Apps.GetPlaytime", "args": []})).await;
     assert!(matches!(code(r), ErrorCode::Eperm | ErrorCode::Enotsup));
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_name_of_a_game_never_installed_here_is_steams() {
+    let link = FakeShimLink::connected();
+    link.respond(|r| match r {
+        ShimRequest::Internal { op: InternalOp::AppName, appid: AppId(570), .. } => Ok(json!({"name": "Dota\u{7} 2"})),
+        _ => Err(RpcError::new(ErrorCode::Etimedout, "no answer")),
+    });
+    let link2 = link.clone();
+    let h = HarnessBuilder::new().fake_steam().configure(move |c| c.steam.link_override = Some(link2)).start().await;
+    h.ctx().set_setting("layers.l2", &json!(true)).unwrap();
+    let ctx = h.ctx().clone();
+    wait_for("L2 ok", || ctx.layer_health().l2.state == LayerState::Ok).await;
+    let steam = &h.ctx().svc().steam;
+    let dota = steam.app_ctx(AppId(570)).await.unwrap();
+    assert_eq!((dota.name.as_str(), dota.installed), ("Dota 2", false));
+    assert_eq!(steam.app_ctx(AppId(440)).await.unwrap().name, "", "Steam does not answer");
+    let asked = link.requests().len();
+    assert_eq!(steam.app_ctx(AppId(620)).await.unwrap().name, "Portal 2");
+    assert_eq!(link.requests().len(), asked, "a name from Steam's files needs no request");
     h.shutdown().await;
 }
 

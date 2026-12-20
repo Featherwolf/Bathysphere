@@ -342,7 +342,7 @@ pub trait SteamService: Component {
     fn focus_ctx(&self) -> FocusCtx;
 
     /// The app ctx `{appid, name, isShortcut, installed}` for game-page sections and menus; a Steam app without a
-    /// manifest on this device (in the library, never installed here) has no name and is not installed.
+    /// manifest on this device (in the library, never installed here) is not installed, and its name is Steam's (L2), or empty without it.
     /// Errors: `ENOENT` for a shortcut Steam does not know on this device, or Home's.
     async fn app_ctx(&self, appid: AppId) -> RpcResult<AppCtx>;
 

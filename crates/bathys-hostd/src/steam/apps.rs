@@ -273,7 +273,7 @@ pub async fn details(steam: &Steam, appid: AppId, with_shortcut_fields: bool, ho
     })
 }
 
-/// The §5.2 app ctx.
+/// The §5.2 app ctx from Steam's files.
 pub async fn app_ctx(steam: &Steam, appid: AppId, home: &HomeIds) -> RpcResult<AppCtx> {
     match lookup(steam, appid, home).await {
         Ok(k) => {

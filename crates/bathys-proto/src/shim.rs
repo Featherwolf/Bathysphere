@@ -672,6 +672,9 @@ pub enum InternalOp {
     /// Write launch options (`Apps.SetAppLaunchOptions`, the shim's only write).
     #[serde(rename = "launchOptions.set")]
     LaunchOptionsSet,
+    /// Read an app's name (`appStore.GetAppOverviewByAppID`, `display_name`).
+    #[serde(rename = "app.name")]
+    AppName,
 }
 
 /// `shim.internal` push.
@@ -758,7 +761,7 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
             let i: ShimInternal = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
             match (i.op, &i.text) {
                 (InternalOp::LaunchOptionsSet, None) => Err("`launchOptions.set` needs `text`".into()),
-                (InternalOp::LaunchOptionsGet, Some(_)) => Err("`launchOptions.get` takes no `text`".into()),
+                (InternalOp::LaunchOptionsGet | InternalOp::AppName, Some(_)) => Err("only `launchOptions.set` takes `text`".into()),
                 _ => Ok(()),
             }
         }
@@ -895,6 +898,8 @@ mod tests {
         assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.set", "appid": 570, "text": "%command%"})).is_ok());
         assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.set", "appid": 570})).is_err());
         assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "launchOptions.get", "appid": 570})).is_ok());
+        assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "app.name", "appid": 570})).is_ok());
+        assert!(check_host_push("shim.internal", &json!({"id": 1, "op": "app.name", "appid": 570, "text": "x"})).is_err());
         assert!(check_host_push("l3.mounts", &json!({"points": [{"plugin": id, "pluginName": "Notes", "point": "quickAccessTab", "id": "qam", "title": "Notes", "icon": "asset:assets/qam.png"}]})).is_ok());
         assert!(check_host_push(
             "l3.mounts",

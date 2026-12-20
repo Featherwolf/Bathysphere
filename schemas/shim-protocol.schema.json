@@ -740,7 +740,8 @@
                   "op": {
                     "enum": [
                       "launchOptions.get",
-                      "launchOptions.set"
+                      "launchOptions.set",
+                      "app.name"
                     ]
                   },
                   "appid": {

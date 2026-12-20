@@ -7,6 +7,7 @@
 // running when the shim was injected) the running set is reconciled with SteamUIStore's running
 // appids. hostd removes Home's shortcut (§8.3) and dedupes against its own running set.
 import type { Adapter } from "./adapter";
+import { ShimError } from "./errors";
 import { isBag, items, member, num } from "./probe";
 import type { Registry } from "./registry";
 import { toAppId } from "./wire";
@@ -29,6 +30,15 @@ export function storeRunningAppIds(adapter: Adapter): number[] | null {
   if (main === undefined) return null;
   const id = toAppId(main);
   return id === null ? [] : [id];
+}
+
+/** `app.name`: Steam's name of an app in the library, installed or not; `""` when Steam has none. */
+export function appName(adapter: Adapter, appid: number): { name: string } {
+  const store = adapter.store("appStore");
+  const get = member(store, "GetAppOverviewByAppID");
+  if (typeof get !== "function") throw new ShimError("ENOTSUP", "no app overviews on this Steam build");
+  const name = member(get.call(store, appid), "display_name");
+  return { name: typeof name === "string" ? name.slice(0, 256) : "" };
 }
 
 export interface LifetimeHooks {

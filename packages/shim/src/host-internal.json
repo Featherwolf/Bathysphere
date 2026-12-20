@@ -28,6 +28,9 @@
     "SteamUIStore": {
       "MainRunningAppID": { "use": "the running app at injection and for shortcuts (unAppID 0 in lifetime notifications)" },
       "m_runningAppIDs": { "use": "as MainRunningAppID, when the getter is missing" }
+    },
+    "appStore": {
+      "GetAppOverviewByAppID": { "use": "shim.internal app.name: display_name of a game that was never installed on this device, for the ctx of its page and menu" }
     }
   },
   "globals": {

@@ -284,7 +284,16 @@ test("shim.internal launchOptions.set: the only write, made only on request", as
   assert.equal(r.fake.callsOf("Apps.SetAppLaunchOptions").length, 1);
 });
 
-test("shim.internal has only the launch-option ops: the old extension reads are refused and read nothing", async () => {
+test("shim.internal app.name: Steam's name of an app, installed or not", async () => {
+  const r = rig();
+  const name = async (appid: number) => (await r.ask("shim.internal", { id: 1, op: "app.name", appid })).v;
+  assert.deepEqual(await name(620), { name: "Portal 2" }, "not installed in the fake");
+  assert.deepEqual(await name(3000000001), { name: "Emulator \ufffd shortcut" });
+  assert.deepEqual(await name(999), { name: "" });
+  for (const p of [{}, { appid: 0 }, { appid: 620, text: "x" }]) assert.equal(errCode(await r.ask("shim.internal", { id: 2, op: "app.name", ...p })), "EINVAL", JSON.stringify(p));
+});
+
+test("shim.internal has only the launch-option ops and app.name: the old extension reads are refused and read nothing", async () => {
   const r = rig();
   r.fake.notifyLifetime(570, 1, true);
   for (const [i, p] of [

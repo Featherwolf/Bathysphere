@@ -136,12 +136,14 @@ pub const HOST_INTERNAL_METHODS: [&str; 5] = [
 /// The §7.2 host-internal store reads, as `(store, members)`: Steam's main window through
 /// `g_PopupManager` (`GetPopups`, `GetName`, and that window's `location` and `navigation`, the
 /// route watch for `gamePage.opened`/`gamePage.closed`), and the running app from `SteamUIStore`
-/// (`MainRunningAppID`, or `m_runningAppIDs` where the getter is missing). Plugins cannot name
+/// (`MainRunningAppID`, or `m_runningAppIDs` where the getter is missing), and an app's name from
+/// `appStore` (`GetAppOverviewByAppID`). Plugins cannot name
 /// them: `g_PopupManager` is not a §7 store at all, and the `SteamUIStore` members are refused
 /// ([`member_never`]).
 pub const HOST_INTERNAL_STORES: &[(&str, &[&str])] = &[
     ("g_PopupManager", &["GetPopups", "GetName", "window.location", "window.navigation"]),
     ("SteamUIStore", &["MainRunningAppID", "m_runningAppIDs"]),
+    ("appStore", &["GetAppOverviewByAppID"]),
 ];
 
 /// The §7 SharedJSContext globals the shim reads for hostd: `CLSTAMP` (read only; `hello.steamBuild`,
