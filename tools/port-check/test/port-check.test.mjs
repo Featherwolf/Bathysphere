@@ -21,7 +21,7 @@ test("the test fork: each section names what it should", async () => {
   const r = await check(copy(at("fixtures/fork")));
   assert.deepEqual(r.notes, []);
   assert.deepEqual(Object.fromEntries(Object.entries(r.sections).map(([k, v]) => [k, lines(v)])), {
-    "Fails to draw": ["route page: render: EPLUGIN: Intl.NumberFormat is not available in Bathysphere yet"],
+    "Fails to draw": ["route page: render: EPLUGIN: Intl.RelativeTimeFormat is not available in Bathysphere yet"],
     Unsupported: [
       "findModuleChild (src/index.tsx:4): throws ENOTSUP",
       "getComputedStyle (src/index.tsx:17): throws ENOTSUP",

@@ -177,8 +177,8 @@ function decky(root: string, entry: string) {
   };
 }
 
-/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` only these members; its XMLHttpRequest and Intl throw ENOTSUP. */
-const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages"]);
+/** The globals @bathysphere/decky defines (its globals module), which a `--decky` bundle may use, and of `navigator` and `Intl` only these members; its XMLHttpRequest throws ENOTSUP. */
+const DECKY_GLOBALS = new Set(["window", "document", "localStorage", "fetch", "navigator.language", "navigator.languages", "Intl.DateTimeFormat", "Intl.NumberFormat"]);
 
 type AnyNode = Node & Record<string, unknown>;
 

@@ -38,5 +38,8 @@ writes the web UI's and the renderer's notices to `dist/app/NOTICE.txt`, which h
 the page. A release collects the notices of everything it ships in
 `LICENSES/THIRD-PARTY-NOTICES.txt` (`installer/release/README.md`).
 
+`packages/decky/src/locales.ts` holds language data from the Unicode CLDR (Unicode-3.0,
+`LICENSES/Unicode-3.0.txt`); its notice stays in the plugins that bundle it.
+
 Contributions are accepted under the licence of the directory they change, with a DCO sign-off
 (see `CONTRIBUTING.md`).

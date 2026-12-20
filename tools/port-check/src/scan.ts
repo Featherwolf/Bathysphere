@@ -41,6 +41,8 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
     const spaces = new Set<string>();
     const visit = (n: ts.Node): void => {
       const p = n.parent;
+      // what the stand-ins' Intl has (packages/decky/src/intl.ts)
+      if (/^(?:(?:window|globalThis)\.)?Intl(?:\?)?\.(?:DateTimeFormat|NumberFormat)$/.test(ts.isPropertyAccessExpression(n) ? n.getText(sf) : "")) return;
       const called = p && (ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === n;
       if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && DECKY.has(n.moduleSpecifier.text)) {
         const b = n.importClause?.namedBindings;

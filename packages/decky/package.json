@@ -2,7 +2,7 @@
   "name": "@bathysphere/decky",
   "version": "0.1.0",
   "description": "Decky frontends in Bathysphere (SPEC §5.6): a React renderer to UI trees and stand-ins for @decky/ui, @decky/api and decky-frontend-lib, bundled by bathys-plugin build --decky",
-  "license": "MIT",
+  "license": "MIT AND Unicode-3.0",
   "author": "Featherwolf",
   "type": "module",
   "exports": {

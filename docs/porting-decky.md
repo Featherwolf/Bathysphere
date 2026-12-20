@@ -103,7 +103,8 @@ rest) give Steam's class names in Steam.
   Bathysphere can use, so in Steam a `MenuGroup` shows its label as text, with its items after it. A `MenuItem` outside a `Menu` is a button in Steam: Steam's own needs a menu around it.
 - Not available yet; each throws `ENOTSUP`: `findModule*`, `findInReactTree`, `afterPatch` and the other patch
   helpers, `createPortal`, `openFilePicker`, `getFocusNavController`, `addGlobalComponent`,
-  `executeInTab`, `injectCssIntoTab`, `Intl`, `Audio`, `XMLHttpRequest`, `getComputedStyle`, a ref's `click()`,
+  `executeInTab`, `injectCssIntoTab`, `Intl` beyond `DateTimeFormat` and `NumberFormat` (and in those a time zone by
+  name, compact notation and units), `Audio`, `XMLHttpRequest`, `getComputedStyle`, a ref's `click()`,
   `getContext()` and `innerHTML` (except a `style` element's). There is no `WebSocket`.
 - Refs: `focus()`, `scrollIntoView()`, `play()` and the like go through Bathysphere; sizes and positions are up to a
   tenth of a second old.

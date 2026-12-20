@@ -22,6 +22,6 @@ function Content() {
 }
 
 export default definePlugin(() => {
-  routerHook.addRoute("/port-check/:appid", () => <div>{new Intl.NumberFormat().format(1)}</div>);
+  routerHook.addRoute("/port-check/:appid", () => <div>{new Intl.NumberFormat().format(1)}{new Intl.RelativeTimeFormat().format(1, "day")}</div>);
   return { name: "Port Check Fork", content: <Content />, icon: <span /> };
 });
