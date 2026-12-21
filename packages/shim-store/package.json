@@ -1,0 +1,20 @@
+{
+  "name": "@bathysphere/shim-store",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bathysphere's store-page bundle: the classic-script bundle hostd injects into an isolated world of a game's Steam store page over CDP (SPEC §7.4)",
+  "license": "GPL-2.0-or-later",
+  "author": "Featherwolf",
+  "type": "module",
+  "files": ["dist/shim-store.js", "dist/shim-store.meta.json", "README.md", "LICENSE", "NOTICE"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build-tests": "node scripts/build-tests.mjs",
+    "test": "npm run build && npm run typecheck && npm run build-tests && npm run test:browser:run",
+    "test:browser:run": "node --test --test-concurrency=1 --test-timeout=120000 --test-reporter=spec \".test-out/browser-*.test.mjs\""
+  },
+  "devDependencies": {
+    "@bathysphere/renderer": "^0.1.0"
+  }
+}

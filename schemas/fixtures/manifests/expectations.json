@@ -315,6 +315,10 @@
     "route-path-relative.json": {
       "pointer": "/contributes/routes/0/path",
       "kind": "pattern"
+    },
+    "store-section-position-bad.json": {
+      "pointer": "/contributes/storePageSections/0/position",
+      "kind": "enum"
     }
   }
 }

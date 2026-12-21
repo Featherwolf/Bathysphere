@@ -224,7 +224,8 @@ pub fn mount_point(kind: SurfaceKind) -> Option<MountPoint> {
         SurfaceKind::QuickAccessTab => Some(MountPoint::QuickAccessTab),
         SurfaceKind::GamePageSection => Some(MountPoint::GamePage),
         SurfaceKind::Route => Some(MountPoint::Route),
-        SurfaceKind::Panel => None,
+        // Store-page sections are drawn in the store page, not by shim-l3.
+        SurfaceKind::Panel | SurfaceKind::StorePageSection => None,
     }
 }
 

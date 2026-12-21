@@ -668,6 +668,7 @@
   "contributionKinds": [
     "panels",
     "gamePageSections",
+    "storePageSections",
     "quickAccessTabs",
     "libraryContextMenu",
     "commands",
@@ -3082,6 +3083,7 @@
       "shim.unregister",
       "surface.tree",
       "l3.mounts",
+      "store.sections",
       "dialog.open",
       "dialog.closed",
       "modal.open",
@@ -3100,12 +3102,14 @@
   "surfaceKinds": [
     "panel",
     "gamePageSection",
+    "storePageSection",
     "quickAccessTab",
     "route"
   ],
   "surfaces": [
     "panel",
     "gamePageSection",
+    "storePageSection",
     "quickAccessTab",
     "route",
     "modal"

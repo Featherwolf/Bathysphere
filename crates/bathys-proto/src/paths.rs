@@ -282,6 +282,11 @@ impl Paths {
         self.shim_dir().join("shim-l3.js")
     }
 
+    /// `shim/shim-store.js` (L3, §7.4).
+    pub fn shim_store_js(&self) -> PathBuf {
+        self.shim_dir().join("shim-store.js")
+    }
+
     /// `$prefix/share/bathysphere/media.wasm`: the media worker (§5.1).
     pub fn media_wasm(&self) -> PathBuf {
         self.share_dir().join("media.wasm")

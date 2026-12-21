@@ -1301,9 +1301,10 @@ pub(super) fn parse_value(v: &Value, vr: &Validation<'_>) -> Result<Manifest, Ma
     // Phase D fields need `api` `^1.2`: a range that includes host API 1.1.0 would let a 1.1 host
     // offer the plugin, which it then refuses.
     if api.as_ref().is_some_and(|r| r.matches(&semver::Version::new(1, 1, 0))) {
-        let routes = obj.get("contributes").and_then(Value::as_object).is_some_and(|o| o.contains_key("routes"));
+        let contributes = obj.get("contributes").and_then(Value::as_object);
+        let lists = ["routes", "storePageSections"].into_iter().filter(|k| contributes.is_some_and(|o| o.contains_key(*k)));
         let fields: Vec<FieldPath> = PHASE_D_FIELDS.iter().filter(|f| obj.contains_key(**f)).map(|f| root.key(f)).collect();
-        for p in fields.into_iter().chain(routes.then(|| root.key("contributes").key("routes"))) {
+        for p in fields.into_iter().chain(lists.map(|k| root.key("contributes").key(k))) {
             c.push(&p, IssueKind::Dependency, "Phase D fields need an `api` range without host API 1.1.0, such as `^1.2`");
         }
     }
@@ -1522,6 +1523,20 @@ fn parse_contributes(c: &mut Ctx, path: &FieldPath, v: &Value) -> Option<Contrib
         out.game_page_sections = contribution_list(c, &path.key("gamePageSections"), v, max, &["id", "title"], |c, p, o, id| {
             let title = c.req_text(p, o, "title", 1, t);
             Some(GamePageSectionDef { id: id?, title: title? })
+        });
+    }
+    if let Some(v) = obj.get("storePageSections") {
+        let keys = &["id", "title", "position"];
+        out.store_page_sections = contribution_list(c, &path.key("storePageSections"), v, max, keys, |c, p, o, id| {
+            let title = c.req_text(p, o, "title", 1, t);
+            let position = match o.get("position") {
+                None => Ok(None),
+                Some(v) => serde_json::from_value::<StorePosition>(v.clone()).map(Some).map_err(|_| {
+                    let msg = "`position` must be topLeft, topCenter, topRight, bottomLeft, bottomCenter or bottomRight";
+                    c.push(&p.key("position"), IssueKind::Enum, msg);
+                }),
+            };
+            Some(StorePageSectionDef { id: id?, title: title?, position: position.ok()? })
         });
     }
     if let Some(v) = obj.get("quickAccessTabs") {

@@ -21,7 +21,7 @@ export const MAX_TIMER_MS = 2 ** 31 - 1;
 export const MAX_ACTIVE_TIMERS = 1000;
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
-export type Surface = "panel" | "gamePageSection" | "quickAccessTab" | "modal";
+export type Surface = "panel" | "gamePageSection" | "storePageSection" | "quickAccessTab" | "modal";
 
 export interface WireError {
   code: string;

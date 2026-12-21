@@ -3,7 +3,7 @@
  * The entry of a `bathys-plugin build --decky` bundle (SPEC §5.6). `start` answers the host's invokes
  * for the plugin a fork's `definePlugin` callback returns: `activate` runs the callback (with a ServerAPI,
  * for decky-frontend-lib plugins); `render` of a new instance mounts `content` (the Quick Access tab
- * `main`, under `titleView` when that holds a component), the component of its id in the plugin's `gamePageSections` (a game-page section, with its ctx as
+ * `main`, under `titleView` when that holds a component), the component of its id in the plugin's `gamePageSections` or `storePageSections` (a game-page or store-page section, with its ctx as
  * props) or the component `routerHook.addRoute` gave a declared route (its ctx `params` are `useParams`, a
  * new render with other params draws again), as element trees when the render has `format: "elements"` (§6.8),
  * and its first tree answers `render`, later ones are pushed; `layout` reaches its records (§6.8 rule 11);
@@ -48,7 +48,8 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
   };
   const content = ({ surface, id, ctx }: Ref) => {
     if (surface === "quickAccessTab" && id === "main") return live(plugin.titleView) ? createElement(Fragment, null, createElement("div", { style: { padding: "0 16px 8px" } }, plugin.titleView), plugin.content) : plugin.content;
-    const section = surface === "gamePageSection" && plugin.gamePageSections?.[id];
+    const sections = surface === "gamePageSection" ? plugin.gamePageSections : surface === "storePageSection" ? plugin.storePageSections : undefined;
+    const section = sections?.[id];
     if (section) return createElement(section, ctx);
     const path = bridge().manifest.contributes?.routes?.find((r: { id: string }) => r.id === id)?.path;
     const component = surface === "route" && routes.get(path);
@@ -66,7 +67,7 @@ export function start(definePlugin: (api: typeof serverAPI) => any) {
       if (!r) {
         bg(loadLibrary());
         // the page may be of a game that is not installed, which the library does not list
-        if (surface === "gamePageSection" && p.ctx) know(p.ctx as Parameters<typeof know>[0]);
+        if ((surface === "gamePageSection" || surface === "storePageSection") && p.ctx) know(p.ctx as Parameters<typeof know>[0]);
         if (surface === "quickAccessTab") quickAccess(true);
         const el = content(p);
         r = mount(el, (root: Root & { sent?: boolean }) => {

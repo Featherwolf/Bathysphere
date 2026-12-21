@@ -64,7 +64,7 @@ start((serverAPI) => {
   api = serverAPI;
   decky.routerHook.addRoute("/decky-test/page", Page);
   decky.addEventListener("progress", (...args: unknown[]) => got.push(args));
-  return { name: "Decky Test", libraryContextMenu: { art: (ctx: unknown) => void got.push(ctx) }, content: h(Content), gamePageSections: { store: Store }, onDismount: () => void dismounted++ };
+  return { name: "Decky Test", libraryContextMenu: { art: (ctx: unknown) => void got.push(ctx) }, content: h(Content), gamePageSections: { store: Store }, storePageSections: { badge: Store }, onDismount: () => void dismounted++ };
 });
 
 test("activate runs the definePlugin callback with a ServerAPI", async () => {
@@ -204,6 +204,14 @@ test("a game-page section draws the component of its id in definePlugin's gamePa
   assert.equal(tree.children[0].title, "Dota 2 (570)");
   await invoke("surface.closed", section);
   await assert.rejects(invoke("render", { surface: "gamePageSection", id: "notes", inst: 9, ctx: { appid: 570 } }), { code: "EINVAL" });
+});
+
+test("a store-page section draws the component of its id in definePlugin's storePageSections, its ctx as props", async () => {
+  const section = { surface: "storePageSection", id: "badge", inst: 10 };
+  const tree = valid(await invoke("render", { ...section, ctx: { appid: 620, name: "Portal 2", isShortcut: false, installed: false } }));
+  assert.equal(tree.children[0].title, "Portal 2 (620)");
+  await invoke("surface.closed", section);
+  await assert.rejects(invoke("render", { surface: "storePageSection", id: "store", inst: 11, ctx: { appid: 620 } }), { code: "EINVAL" });
 });
 
 test("an error React does not catch fails the render with EPLUGIN, or drops the push and the host renders again", async () => {

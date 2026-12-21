@@ -68,6 +68,7 @@ fn surface_label(k: SurfaceKind) -> &'static str {
     match k {
         SurfaceKind::Panel => "Panel",
         SurfaceKind::GamePageSection => "Game page",
+        SurfaceKind::StorePageSection => "Store page",
         SurfaceKind::QuickAccessTab => "Quick Access tab",
         SurfaceKind::Route => "Page in Steam",
     }

@@ -287,7 +287,7 @@ export const SDK_ALIASES: Readonly<Record<string, string>> = {
 
 /** Contribution kinds (bathys-proto `ContributionKind::ALL`) and the layer they imply (§3.3). */
 export const CONTRIBUTION_LAYER: Readonly<Record<string, string>> = {
-  panels: "L1", gamePageSections: "L3", quickAccessTabs: "L3", libraryContextMenu: "L3", commands: "L1", looks: "L0", instructions: "L1",
+  panels: "L1", gamePageSections: "L3", storePageSections: "L3", quickAccessTabs: "L3", libraryContextMenu: "L3", commands: "L1", looks: "L0", instructions: "L1",
   routes: "L3",
 };
 

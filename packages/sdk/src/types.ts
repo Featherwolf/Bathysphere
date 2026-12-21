@@ -88,6 +88,16 @@ export interface GamePageSectionContribution {
   title: string;
 }
 
+/** Where on a game's store page a section sits (default `bottomCenter`). */
+export type StorePosition = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
+
+/** `contributes.storePageSections[]` (host API 1.2): a section on a game's page in Steam's store (L3). */
+export interface StorePageSectionContribution {
+  id: string;
+  title: string;
+  position?: StorePosition;
+}
+
 export interface QuickAccessTabContribution {
   id: string;
   title: string;
@@ -144,6 +154,7 @@ export interface RouteContribution {
 export interface Contributes {
   panels?: PanelContribution[];
   gamePageSections?: GamePageSectionContribution[];
+  storePageSections?: StorePageSectionContribution[];
   quickAccessTabs?: QuickAccessTabContribution[];
   libraryContextMenu?: LibraryContextMenuContribution[];
   commands?: CommandContribution[];
@@ -291,9 +302,9 @@ export interface Layers {
 }
 
 /** Surfaces a plugin contributes and renders into (§5.2). */
-export type SurfaceKind = "panel" | "gamePageSection" | "quickAccessTab" | "route";
+export type SurfaceKind = "panel" | "gamePageSection" | "storePageSection" | "quickAccessTab" | "route";
 
-export const SURFACE_KINDS: readonly SurfaceKind[] = ["panel", "gamePageSection", "quickAccessTab", "route"];
+export const SURFACE_KINDS: readonly SurfaceKind[] = ["panel", "gamePageSection", "storePageSection", "quickAccessTab", "route"];
 
 /** `surface` of invokes and tree pushes: a contributed surface or a modal (§5.2). */
 export type InvokeSurface = SurfaceKind | "modal";

@@ -240,7 +240,7 @@ build_all() {
     cd "$SRC"
     npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error
     local w
-    for w in packages/sdk packages/renderer packages/shim packages/shim-l3 apps/web; do
+    for w in packages/sdk packages/renderer packages/shim packages/shim-l3 packages/shim-store apps/web; do
       log "-- npm run build ($w)"
       npm run build --silent -w "$w"
     done
@@ -318,6 +318,7 @@ build_all() {
   cp -R -- "$SRC/apps/web/dist/." "$share/web/"
   cp -- "$SRC/packages/shim/dist/shim.js" "$share/shim/shim.js"
   cp -- "$SRC/packages/shim-l3/dist/shim-l3.js" "$share/shim/shim-l3.js"
+  cp -- "$SRC/packages/shim-store/dist/shim-store.js" "$share/shim/shim-store.js"
   # L3 anchor packs (bathysphere.l3-anchors/1, SPEC §7.3): the two packs compat-ci verifies,
   # packages/shim-l3/anchors/{webpack,vite}.json, shipped as <id>.json. hostd reads every *.json
   # in l3/ and hands the packs that apply to the running Steam build to shim-l3.

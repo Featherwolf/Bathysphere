@@ -227,6 +227,7 @@ for f in install.sh uninstall.sh bathys-verify-clean install-helper.sh uninstall
 done
 for f in README.txt VERSION PAYLOAD.sha256 share/bathysphere/runtime.wasm share/bathysphere/media.wasm \
   share/bathysphere/web/index.html share/bathysphere/shim/shim.js share/bathysphere/shim/shim-l3.js \
+  share/bathysphere/shim/shim-store.js \
   LICENSES/THIRD-PARTY-NOTICES.txt; do
   need_file "$f" -rw-r--r--
 done
@@ -244,7 +245,7 @@ only() { # <dir> <label> <allowed names...>: the directory holds nothing else
 only bin "bin/" bathys bathys-hostd bathys-sandbox bathys-overlay bathys-helper
 only share "share/" bathysphere
 only share/bathysphere "share/bathysphere/" runtime.wasm media.wasm web shim l3 python decky media-groups.json root.json
-only share/bathysphere/shim "share/bathysphere/shim/" shim.js shim-l3.js
+only share/bathysphere/shim "share/bathysphere/shim/" shim.js shim-l3.js shim-store.js
 # The pinned Python (SPEC §5.5): the interpreter python/bin/python3.N, its stdlib
 # python/lib/python3N.zip and the empty python/lib/python3.N/lib-dynload/, nothing else; and the
 # Decky bridge in decky/, compiled for that Python.

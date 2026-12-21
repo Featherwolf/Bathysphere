@@ -4274,6 +4274,7 @@
               "enum": [
                 "panel",
                 "gamePageSection",
+                "storePageSection",
                 "quickAccessTab",
                 "route"
               ]

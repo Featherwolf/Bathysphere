@@ -104,6 +104,8 @@ pub struct ConnMeta {
     pub class: Class,
     /// Home or the overlay (hardware confirms).
     pub home_or_overlay: bool,
+    /// A game's store page (§7.4): never a dialog's place, and its presses are no user activation.
+    pub store_page: bool,
 }
 
 /// The newest and previous tree delivered to one connection.
@@ -379,6 +381,7 @@ impl Core {
         Some(ConnMeta {
             class: if info.is_shim() { Class::Shim } else { Class::Normal },
             home_or_overlay: info.is_home_or_overlay(),
+            store_page: info.renderer() == Some(crate::types::Renderer::StorePage),
         })
     }
 
@@ -1025,9 +1028,8 @@ impl Core {
         let meta = self.conn_meta(conn).ok_or_else(|| rpc_err(ErrorCode::Einval, "connection is gone"))?;
         let steam = self.ctx.svc().steam.clone();
         let (ctx, appid) = match p.surface {
-            SurfaceKind::GamePageSection => {
-                let appid =
-                    p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a game-page section needs `ctx.appid`"))?;
+            SurfaceKind::GamePageSection | SurfaceKind::StorePageSection => {
+                let appid = p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a section needs `ctx.appid`"))?;
                 (RenderCtx::App(steam.app_ctx(appid).await?), Some(appid))
             }
             SurfaceKind::Route => {
@@ -1257,6 +1259,8 @@ impl Core {
 
     /// `ui.event` (§8.2, §6.2).
     pub async fn ui_event(self: &Arc<Self>, conn: ConnId, p: &UiEventParams) -> RpcResult<()> {
+        // §7.4: a press on a store page may have been aimed by the page's own scripts: it is no user activation.
+        let store_page = self.conn_meta(conn).is_some_and(|m| m.store_page);
         {
             let mut st = self.lock();
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
@@ -1279,7 +1283,7 @@ impl Core {
             }
             slot.touch(conn);
             // Under the lock, before the run is awaited: a close that came after this press stays a dismissal (§5.3).
-            if may_press && activates(&info, p.value.as_ref()) {
+            if may_press && !store_page && activates(&info, p.value.as_ref()) {
                 let node_type = info.node_type.map_or("elements", NodeType::as_str).to_owned();
                 self.ctx
                     .svc()
@@ -1446,7 +1450,8 @@ impl Core {
                 .and_then(|m| m.shown.conns.get(&conn).copied())
                 .or_else(|| slot.instances.values().find_map(|i| i.shown.conns.get(&conn).copied()))
         };
-        let fits = |m: ConnMeta| which == DialogTarget::AnyRenderer || m.home_or_overlay;
+        // §7.4: the store page's own scripts can hide or cover what is drawn there, so no dialog goes to it.
+        let fits = |m: ConnMeta| !m.store_page && (which == DialogTarget::AnyRenderer || m.home_or_overlay);
         if let Some(m) = &slot.modal {
             if meta(m.conn).is_some_and(fits) {
                 return Some(m.conn);
@@ -1724,7 +1729,7 @@ mod tests {
 
     /// An open panel instance showing `tree`, as `open_surface` leaves it after the first render.
     async fn open(core: &Arc<Core>, pctx: &Arc<PluginCtx>, conn: ConnId, inst: u64, tree: Value) -> Arc<Delivered> {
-        let meta = ConnMeta { class: Class::Normal, home_or_overlay: true };
+        let meta = ConnMeta { class: Class::Normal, home_or_overlay: true, store_page: false };
         let pending = Arc::new(Pending::plugin(core.next_tree_seq(), tree, pctx.clone(), "en".into()));
         {
             let mut st = core.lock();
@@ -1888,7 +1893,7 @@ mod tests {
         let (conn, rec) = connect(&ctx);
         let opening = |core: &Arc<Core>, inst: u64| {
             let (tx, rx) = watch::channel(None);
-            let shown = Shown::with(conn, ConnMeta { class: Class::Normal, home_or_overlay: true });
+            let shown = Shown::with(conn, ConnMeta { class: Class::Normal, home_or_overlay: true, store_page: false });
             core.lock().slot(&pctx.id).instances.insert(
                 inst,
                 Instance {
@@ -2076,5 +2081,42 @@ mod tests {
         sh.elements = None;
         sh.show(conn, 6, &tree(6, "press"));
         assert_eq!(press(&sh, None), Some(true));
+    }
+
+    #[tokio::test]
+    async fn no_dialog_goes_to_a_store_page() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = crate::testing::ctx(d.path());
+        let core = Core::new(ctx.clone(), SupervisorConfig::fake(ctx.paths()));
+        let pctx = crate::testing::plugin_ctx(MANIFEST, &[Permission::Network]);
+        let (web, _) = connect(&ctx);
+        let store =
+            ctx.clients().register(crate::types::Endpoint::StorePage { injection: 1 }, None, Arc::new(Rec::default()));
+        let show = |conn: ConnId, inst: u64| {
+            let meta = core.conn_meta(conn).unwrap();
+            let shown = Shown::with(conn, meta);
+            let mut st = core.lock();
+            let slot = st.slot(&pctx.id);
+            slot.instances.insert(
+                inst,
+                Instance {
+                    inst,
+                    kind: SurfaceKind::Panel,
+                    id: "main".into(),
+                    appid: None,
+                    ctx: RenderCtx::Focus(FocusCtx::default()),
+                    shown,
+                    opening: None,
+                    pushed: 0,
+                },
+            );
+            slot.touch(conn);
+        };
+        show(store, 1);
+        assert!(core.conn_meta(store).unwrap().store_page);
+        assert_eq!(core.dialog_target(&pctx.id, DialogTarget::AnyRenderer), None, "only a store page shows the plugin");
+        show(web, 2);
+        show(store, 3);
+        assert_eq!(core.dialog_target(&pctx.id, DialogTarget::AnyRenderer), Some(web), "the store page was used last");
     }
 }

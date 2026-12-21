@@ -124,7 +124,8 @@ VALID_MANIFESTS = {
                  actions=[{"id": "ntp-on", "title": "Set the clock automatically", "type": "time.ntp-on", "params": {}}],
                  permissions=["steam.shim"], steamWrites=[{"method": "Apps.SetAppResolutionOverride", "background": True}],
                  upstream={"repo": "https://github.com/alice/notes-decky", "commit": "0123456789abcdef0123456789abcdef01234567"},
-                 contributes={"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}]}),
+                 contributes={"routes": [{"id": "big", "title": "Big view", "path": "/notes/:appid"}],
+                              "storePageSections": [{"id": "badge", "title": "Badge", "position": "topRight"}, {"id": "times", "title": "Times"}]}),
 }
 
 D = {"api": "^1.2"}
@@ -210,6 +211,7 @@ bad("steam-writes-without-shim", m(**D, steamWrites=[{"method": "Apps.SetX"}]), 
 bad("steam-write-not-a-method", m(**D, permissions=["steam.shim"], steamWrites=[{"method": "SetX"}]), "/steamWrites/0/method", "pattern")
 bad("upstream-commit-short", m(**D, upstream={"repo": "https://github.com/a/b", "commit": "abc"}), "/upstream/commit", "pattern")
 bad("route-path-relative", m(**D, contributes={"routes": [{"id": "r", "title": "R", "path": "notes"}]}), "/contributes/routes/0/path", "pattern")
+bad("store-section-position-bad", m(**D, contributes={"storePageSections": [{"id": "s", "title": "S", "position": "middle"}]}), "/contributes/storePageSections/0/position", "enum")
 
 # ------------------------------------------------------------------------------------------------
 # UI trees

@@ -168,8 +168,8 @@ The workflow is checked with actionlint 1.7.12 (`actionlint_1.7.12_linux_amd64.t
    tree, or the tracked and untracked (not ignored) files of the working tree with
    `--allow-dirty`. Everything is built from there, so the repository is never written to.
    Unchanged files keep their time stamps between runs so cargo's rebuild check stays right.
-4. `npm ci`, then builds `packages/sdk`, `packages/renderer`, `packages/shim`, `packages/shim-l3`
-   and `apps/web` with their own `build` scripts, and copies the L3 anchor packs
+4. `npm ci`, then builds `packages/sdk`, `packages/renderer`, `packages/shim`, `packages/shim-l3`,
+   `packages/shim-store` and `apps/web` with their own `build` scripts, and copies the L3 anchor packs
    `packages/shim-l3/anchors/webpack.json` and `vite.json` to `share/bathysphere/l3/<id>.json`
    (`steamui-webpack.json`, `steamui-vite.json`) after checking that each is a
    `bathysphere.l3-anchors/1` pack for its bundler.
@@ -211,7 +211,7 @@ The workflow is checked with actionlint 1.7.12 (`actionlint_1.7.12_linux_amd64.t
 | `share/bathysphere/runtime.wasm` | The plugin runtime (`bathys-runtime`, wasm32-wasip1, `release-wasm`). |
 | `share/bathysphere/media.wasm` | The media worker (`bathys-media`, wasm32-wasip1, `release`). |
 | `share/bathysphere/web/` | The `apps/web` build (served by hostd). |
-| `share/bathysphere/shim/shim.js`, `shim-l3.js` | The L2 and L3 bundles hostd injects into Steam. |
+| `share/bathysphere/shim/shim.js`, `shim-l3.js`, `shim-store.js` | The L2 and L3 bundles hostd injects into Steam, and the store-page bundle (SPEC §7.4). |
 | `share/bathysphere/python/` | The pinned Python (SPEC §5.5): `bin/python3.14` (mode 0755; x86_64 glibc, at or below the glibc ceiling, needing only glibc's libraries), `lib/python314.zip` (the standard library, stored) and the empty `lib/python3.14/lib-dynload/`. Nothing else. |
 | `share/bathysphere/decky/` | The Decky bridge and stand-ins (`bridge.py`, `decky.py`, ...) and their `.pyc` in `__pycache__/`. |
 | `share/bathysphere/l3/steamui-webpack.json`, `steamui-vite.json` | The L3 anchor packs (`bathysphere.l3-anchors/1`, SPEC §7.3) compat-ci verifies, byte for byte `packages/shim-l3/anchors/webpack.json` and `vite.json`. hostd hands the packs that apply to the running Steam build to shim-l3; without them L3 (the Quick Access tab, the game-page section) never starts. Nothing else is in `l3/`. |

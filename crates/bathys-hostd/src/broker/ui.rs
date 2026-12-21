@@ -395,7 +395,7 @@ async fn open_url_flow(sh: &Arc<Shared>, plugin: &PluginCtx, conn: ConnId, url: 
         })?;
     }
     match renderer {
-        Renderer::Home | Renderer::Overlay | Renderer::ShimL3 => {
+        Renderer::Home | Renderer::Overlay | Renderer::ShimL3 | Renderer::StorePage => {
             let target = format!("steam://openurl/{}", su.url);
             sh.cfg.steam_urls.open(&sh.ctx, &target).await?;
         }

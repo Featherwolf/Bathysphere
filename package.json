@@ -12,6 +12,7 @@
     "packages/codemod",
     "packages/shim",
     "packages/shim-l3",
+    "packages/shim-store",
     "apps/web",
     "tools/review",
     "tools/port-check"

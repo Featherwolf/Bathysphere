@@ -158,6 +158,11 @@ pub enum Endpoint {
         /// Injection counter (a new binding name and nonce each time).
         injection: u64,
     },
+    /// One injection of `shim-store.js` into a game's store page (§7.4).
+    StorePage {
+        /// Injection counter.
+        injection: u64,
+    },
 }
 
 /// Which renderer draws on a connection (dialogs, openUrl wording and delivered-tree form
@@ -172,6 +177,8 @@ pub enum Renderer {
     Web,
     /// shim-l3 inside Steam.
     ShimL3,
+    /// `shim-store.js` in a game's store page (§7.4): §6 trees, links open in Steam's browser.
+    StorePage,
 }
 
 /// What hostd knows about one connection ([`crate::clients::ClientHub`]).
@@ -197,8 +204,10 @@ impl ClientInfo {
 
     /// The renderer on this connection, if it draws UI trees.
     pub fn renderer(&self) -> Option<Renderer> {
-        if matches!(self.endpoint, Endpoint::Shim { .. }) {
-            return Some(Renderer::ShimL3);
+        match self.endpoint {
+            Endpoint::Shim { .. } => return Some(Renderer::ShimL3),
+            Endpoint::StorePage { .. } => return Some(Renderer::StorePage),
+            _ => {}
         }
         // Home and the overlay are host windows only on the unix socket (trusted, §8.1): a TCP
         // or LAN client that names one of them in `hello` still draws as the web UI, so it

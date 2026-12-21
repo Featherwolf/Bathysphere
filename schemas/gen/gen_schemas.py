@@ -255,6 +255,7 @@ def manifest_schema():
         {
             "panels": arr(contribution({"icon": asset(image)}, []), 0, 8),
             "gamePageSections": arr(contribution({}, []), 0, 8),
+            "storePageSections": arr(contribution({"position": enum("topLeft", "topCenter", "topRight", "bottomLeft", "bottomCenter", "bottomRight")}, []), 0, 8),
             "quickAccessTabs": arr(contribution({"icon": asset(image)}, []), 0, 8),
             "libraryContextMenu": arr(contribution({}, [], title_key="label"), 0, 8),
             "commands": arr(contribution({}, []), 0, 8),

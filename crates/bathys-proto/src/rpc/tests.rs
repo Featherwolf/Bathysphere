@@ -253,9 +253,9 @@ fn invoke_methods_match_spec() {
     let para = &para[..para.find("`surface` is one of").unwrap()];
     let names: Vec<&str> = para.split('`').skip(1).step_by(2).map(|c| c.split_whitespace().next().unwrap()).collect();
     assert_eq!(names, invoke_methods::ALL);
-    assert!(s.contains("`panel | gamePageSection | quickAccessTab | route | modal`"));
+    assert!(s.contains("`panel | gamePageSection | storePageSection | quickAccessTab | route | modal`"));
     let ours: Vec<&str> = Surface::ALL.iter().map(|s| s.as_str()).collect();
-    assert_eq!(ours, ["panel", "gamePageSection", "quickAccessTab", "route", "modal"]);
+    assert_eq!(ours, ["panel", "gamePageSection", "storePageSection", "quickAccessTab", "route", "modal"]);
 }
 
 #[test]
