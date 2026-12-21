@@ -35,7 +35,7 @@ import { GAMEPAD, MOUNT_ATTR } from "../constants";
 import { child, hostNode, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
-import type { El, SteamReact } from "../react";
+import { Notices, useNotices, type El, type SteamReact } from "../react";
 import { get, isBag, isObject } from "../util";
 import { groupBlocks, linksOf, type Block, type Inline } from "@bathysphere/renderer";
 import { HOST_LINE_SECRET } from "./preprocess";
@@ -304,7 +304,7 @@ export class Target {
   readonly mounts = new Set<HTMLElement>();
   /** Keys whose box a report holds, in tree order (nodes with ref and their element children). */
   order: string[] = [];
-  private readonly subs = new Set<() => void>();
+  readonly notices = new Notices();
   private readonly sent = new Map<string, string>();
   private readonly refs = new Map<string, (el: unknown) => void>();
   private viewSent = "";
@@ -404,13 +404,8 @@ export class Target {
     return true;
   }
 
-  subscribe(f: () => void): () => void {
-    this.subs.add(f);
-    return () => this.subs.delete(f);
-  }
-
   notify(): void {
-    for (const f of [...this.subs]) f();
+    this.notices.notify();
   }
 
   event(handler: string, value: unknown, rev: unknown): void {
@@ -804,7 +799,7 @@ export class Target {
     const win = this.doc.defaultView;
     if (this.frame !== null) win?.clearTimeout(this.frame);
     for (const c of this.timers.values()) if (c.t) win?.clearTimeout(c.t as number);
-    this.subs.clear();
+    this.notices.subs.clear();
   }
 }
 
@@ -817,7 +812,6 @@ export interface ElementKit {
 
 export function elementKit(R: SteamReact, E: Elements): ElementKit {
   const useState = R.hook<(i: unknown) => [unknown, (f: unknown) => void]>("useState");
-  const useEffect = R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect");
   const useLayoutEffect = R.hook<(f: () => unknown, d?: unknown[]) => void>("useLayoutEffect");
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
   const steam = (n: string): unknown => E.steam.get(n);
@@ -920,8 +914,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
   /** The view of a target: its tree in a mount, drawn again when a tree or media arrives. */
   function View(p: { t: Target }): El {
     const { t } = p;
-    const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
-    useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
+    useNotices(R, t.notices);
     useLayoutEffect(() => t.laid());
     useLayoutEffect(() => void (t.layer && !t.layerDrawn && t.closeLayer(false)));
     return h(Mount, { t }, ...draw(t).els);
@@ -1337,8 +1330,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
    */
   function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void; layer: () => unknown }): El {
     const { t, dismiss } = p;
-    const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
-    useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
+    useNotices(R, t.notices);
     useLayoutEffect(() => t.laid());
     useLayoutEffect(() => void (t.layer && !t.layerDrawn && t.closeLayer(false)));
     const { els, root } = draw(t, true);
@@ -1372,8 +1364,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     let chosen = false;
     t.menuSelected = () => void (chosen = true);
     function MenuView(): El {
-      const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
-      useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
+      useNotices(R, t.notices);
       useLayoutEffect(() => t.laid());
       const { els, root } = draw(t, true);
       const own = root?.props ?? {};

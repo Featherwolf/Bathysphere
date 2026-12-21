@@ -9,6 +9,32 @@ import { get, isBag } from "./util";
 type AnyFn = (...a: unknown[]) => unknown;
 export type El = unknown;
 
+/** The views to draw again when what they show changes; `sent` counts the notices. */
+export class Notices {
+  sent = 0;
+  readonly subs = new Set<() => void>();
+
+  notify(): void {
+    this.sent++;
+    for (const f of [...this.subs]) f();
+  }
+}
+
+/**
+ * Draw the calling component again on each of `n`'s notices, one sent between its render and its
+ * subscription included (a reply to a request the render made, for media say, can come first).
+ */
+export function useNotices(R: Pick<SteamReact, "hook">, n: Notices): void {
+  const [, force] = R.hook<(i: number) => [number, (f: (k: number) => number) => void]>("useState")(0);
+  const seen = n.sent;
+  R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect")(() => {
+    const f = (): void => force((k) => k + 1);
+    n.subs.add(f);
+    if (n.sent !== seen) f();
+    return () => void n.subs.delete(f);
+  }, [n]);
+}
+
 export interface Root {
   render(el: El): void;
   unmount(): void;

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The Quick Access point's live scan: Steam mounts the menu renderer only once its main window is
 // up, which can take longer than the first 10 s after injection. Then, for the injection, the
-// check every 2 s that wraps the renderer again when another loader replaced its type.
+// check every 2 s that wraps the renderer again when another loader replaced its type, and the
+// plugin list drawn again for an icon that arrives before the list subscribed.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Health } from "../src/health";
+import type { Host } from "../src/host";
+import { Media } from "../src/media";
 import type { Pack } from "../src/pack";
 import { bodyBase, markBody, QAM_REWRAPS, QamPoint, scanTick, type QamDeps } from "../src/points/qam";
 import { Resolution } from "../src/resolver";
@@ -64,13 +67,13 @@ function fakeClock(): { clock: Clock; advance: (ms: number) => void } {
 }
 
 /** The point on a renderer memo found by its marker (no page: no fibers to move). */
-function pointOn(memo: Record<string, unknown>): { point: QamPoint; health: Health; advance: (ms: number) => void } {
+function pointOn(memo: Record<string, unknown>, deps: Record<string, unknown> = {}): { point: QamPoint; health: Health; advance: (ms: number) => void } {
   const pack = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "anchors/webpack.json"), "utf8")) as Pack;
   const res = new Resolution(pack, "webpack");
   res.results.set("qam.browserView", { id: "qam.browserView", kind: "component", status: "resolved", value: memo });
   const { clock, advance } = fakeClock();
   const health = new Health(null);
-  const point = new QamPoint({ root: {}, clock, res, health, log: new Log() } as unknown as QamDeps);
+  const point = new QamPoint({ root: {}, clock, res, health, log: new Log(), ...deps } as unknown as QamDeps);
   point.start();
   return { point, health, advance };
 }
@@ -118,4 +121,24 @@ test(`more than ${QAM_REWRAPS} wraps again in a minute pause the point, with the
   advance(2_000);
   assert.match(String(point.failed), /another loader replaced the Quick Access menu renderer more than 10 times in a minute/);
   assert.equal(health.get("quickAccessTab")?.ok, false);
+});
+
+test("the plugin list is drawn again for an icon whose media.get answer comes before the list subscribed", async () => {
+  // the list's render asks for the icon; the answer can come before React runs the list's effects (under load)
+  let answer: (v: unknown) => void = () => undefined;
+  const host = { request: () => new Promise((r) => (answer = r)) } as unknown as Host;
+  let ready = (_: string): void => undefined;
+  const media = new Media(host, { create: () => "blob:icon", revoke: () => undefined }, (plugin) => ready(plugin));
+  const effects: (() => unknown)[] = [];
+  let draws = 0;
+  const R = { h: (type: unknown, props: unknown) => ({ type, props }), hook: (name: string) => (name === "useState" ? (i: unknown) => [i, () => draws++] : (f: () => unknown) => void effects.push(f)) };
+  const { point } = pointOn(steam(), { R, media });
+  ready = (plugin) => point.refresh(plugin);
+  point.setMounts([{ plugin: "p", pluginName: "P", point: "quickAccessTab", id: "q", title: "Q", icon: "asset:icon.png" }]);
+  (point as unknown as { panelComponent: () => unknown }).panelComponent();
+  answer({ mime: "image/png", data: "AAAA" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(media.liveUrls(), ["blob:icon"]);
+  for (const f of effects) f();
+  assert.equal(draws, 1, "the list draws again, now with the icon");
 });
