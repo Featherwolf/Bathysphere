@@ -97,6 +97,8 @@ export const CONTRIB_FIELDS: Readonly<Record<string, readonly string[]>> = {
   routes: ["id", "title", "path"],
 };
 const CONTRIB_MAX: Readonly<Record<string, number>> = { instructions: 24 };
+/** `contributes.storePageSections[].position` (§3.2). */
+const STORE_POSITIONS = ["topLeft", "topCenter", "topRight", "bottomLeft", "bottomCenter", "bottomRight"];
 const SETTING_FIELDS: Record<string, string[]> = {
   toggle: ["type", "key", "label", "default"], slider: ["type", "key", "label", "default", "min", "max", "step"],
   select: ["type", "key", "label", "default", "options"], text: ["type", "key", "label", "default"],
@@ -1028,6 +1030,9 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
           else if (!files.has(item[pk] as string)) add("high", "manifest.path-missing", `${ip}/${pk}`, `contributes.${kind}["${String(id)}"].${pk} "${String(item[pk])}" does not exist`, String(item[pk]));
         }
         if (kind === "looks" && item.lut === undefined) add("high", "manifest.path", ip, `looks["${String(id)}"] needs "lut"`);
+        if (kind === "storePageSections" && item.position !== undefined && !STORE_POSITIONS.includes(item.position as string)) {
+          add("high", "manifest.enum", `${ip}/position`, `contributes.storePageSections["${String(id)}"].position must be one of ${STORE_POSITIONS.join(", ")}`, String(item.position));
+        }
         if (kind !== "routes") return;
         const why = !isRoutePath(item.path) ? "must match ^/[A-Za-z0-9/:._-]{1,127}$ without . or .. segments, and start with neither a parameter nor /bathysphere"
           : val.slice(0, k).some((x) => isObj(x) && x.path === item.path) ? "is used twice" : null;
@@ -1072,7 +1077,7 @@ export function validateManifest(text: string | null, files: ReadonlyMap<string,
   // once it includes the host API (bathys-proto checks only such a range).
   if (typeof m.api === "string" && satisfies(HOST_API_VERSION, m.api) && satisfies("1.1.0", m.api)) {
     const phaseD = ["backend", "programs", "actions", "steamWrites", "upstream", "look"].filter((f) => m[f] !== undefined).map((f) => `/${f}`);
-    if (isObj(c) && c.routes !== undefined) phaseD.push("/contributes/routes");
+    for (const k of ["routes", "storePageSections"]) if (isObj(c) && c[k] !== undefined) phaseD.push(`/contributes/${k}`);
     for (const p of phaseD) add("high", "manifest.phase-d-api", p, `Phase D fields need an api range without host API 1.1.0, such as ^1.2 (api is "${m.api}")`, m.api);
   }
 
