@@ -3375,9 +3375,9 @@ var host = {
       /** Whether there is an adapter and it is on, and the paired devices. */
       get: async () => call("system.bluetooth.get"),
       /** Turns the adapter on or off. */
-      setPowered: async (powered) => callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
+      set: async (powered) => callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
       /** Connects or disconnects the paired device at `address` (`AA:BB:CC:DD:EE:FF`). */
-      setConnected: async (address, connected) => callVoid("system.bluetooth.connect", {
+      connect: async (address, connected) => callVoid("system.bluetooth.connect", {
         address: requireString("system.bluetooth.connect", "address", address),
         connected: requireBool("system.bluetooth.connect", "connected", connected)
       })
@@ -4245,8 +4245,8 @@ async function exerciseHost(parent) {
   ]);
   await host.system.profiles.clear();
   await host.system.bluetooth.get();
-  await host.system.bluetooth.setPowered(true);
-  await host.system.bluetooth.setConnected("A0:AB:51:00:00:01", true);
+  await host.system.bluetooth.set(true);
+  await host.system.bluetooth.connect("A0:AB:51:00:00:01", true);
   await host.display.look.set("warm");
   await host.display.look.clear();
   await host.session.env.read("session");

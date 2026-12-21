@@ -1014,10 +1014,10 @@ export const host = {
       /** Whether there is an adapter and it is on, and the paired devices. */
       get: async (): Promise<BluetoothState> => call<BluetoothState>("system.bluetooth.get"),
       /** Turns the adapter on or off. */
-      setPowered: async (powered: boolean): Promise<void> =>
+      set: async (powered: boolean): Promise<void> =>
         callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
       /** Connects or disconnects the paired device at `address` (`AA:BB:CC:DD:EE:FF`). */
-      setConnected: async (address: string, connected: boolean): Promise<void> =>
+      connect: async (address: string, connected: boolean): Promise<void> =>
         callVoid("system.bluetooth.connect", {
           address: requireString("system.bluetooth.connect", "address", address),
           connected: requireBool("system.bluetooth.connect", "connected", connected),

@@ -658,8 +658,8 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   ]);
   await host.system.profiles.clear();
   await host.system.bluetooth.get();
-  await host.system.bluetooth.setPowered(true);
-  await host.system.bluetooth.setConnected("A0:AB:51:00:00:01", true);
+  await host.system.bluetooth.set(true);
+  await host.system.bluetooth.connect("A0:AB:51:00:00:01", true);
   await host.display.look.set("warm");
   await host.display.look.clear();
   await host.session.env.read("session");
