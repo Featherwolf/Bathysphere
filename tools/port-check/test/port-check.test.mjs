@@ -23,7 +23,7 @@ test("the test fork: each section names what it should", async () => {
   assert.deepEqual(Object.fromEntries(Object.entries(r.sections).map(([k, v]) => [k, lines(v)])), {
     "Fails to draw": ["route page: render: EPLUGIN: Intl.RelativeTimeFormat is not available in Bathysphere yet"],
     Unsupported: [
-      "findModuleChild (src/index.tsx:4): throws ENOTSUP",
+      "findModuleChild (src/index.tsx:4): finds nothing: Steam's modules are not in the sandbox",
       "getComputedStyle (src/index.tsx:17): throws ENOTSUP",
       "SteamClient.System.ShutdownPC (src/index.tsx:19): refused (EPERM): not on the plugin-callable list",
       "Intl (src/index.tsx:25): throws ENOTSUP",
@@ -53,9 +53,9 @@ const fork = (edit) => {
 };
 
 test("a fork whose definePlugin callback throws: the report says so, and its source is still read", async () => {
-  const r = await check(fork((s) => s.replace("routerHook.addRoute(", "findModuleChild(() => undefined);\n  routerHook.addRoute(")));
-  assert.match(lines(r.sections["Fails to draw"]).join(), /^activate: .*findModuleChild is not available in Bathysphere yet/);
-  assert.equal(lines(r.sections.Unsupported)[0], "findModuleChild (src/index.tsx:4): throws ENOTSUP");
+  const r = await check(fork((s) => s.replace("routerHook.addRoute(", "afterPatch({}, \"x\", () => undefined);\n  routerHook.addRoute(").replace("import { findModuleChild,", "import { afterPatch, findModuleChild,")));
+  assert.match(lines(r.sections["Fails to draw"]).join(), /^activate: .*afterPatch is not available in Bathysphere yet/);
+  assert.equal(lines(r.sections.Unsupported)[0], "afterPatch (src/index.tsx:4): throws ENOTSUP");
   assert.deepEqual(r.sections["Falls back in Steam"], []);
 });
 
