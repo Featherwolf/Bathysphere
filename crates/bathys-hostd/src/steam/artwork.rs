@@ -101,7 +101,7 @@ fn save(dir: &Path, l: &Ledger) -> RpcResult<()> {
         .map_err(|e| internal(format!("artwork ledger: {e}")))
 }
 
-fn sha_hex(b: &[u8]) -> String {
+pub(super) fn sha_hex(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
 }
 
@@ -110,13 +110,13 @@ fn resolve() -> ResolveFlags {
 }
 
 /// What is at `name` in the grid folder.
-enum Existing {
+pub(super) enum Existing {
     None,
     Regular(Vec<u8>),
     Other,
 }
 
-fn existing(grid: &OwnedFd, name: &str) -> RpcResult<Existing> {
+pub(super) fn existing(grid: &OwnedFd, name: &str) -> RpcResult<Existing> {
     match rustix::fs::statat(grid, name, AtFlags::SYMLINK_NOFOLLOW) {
         Err(rustix::io::Errno::NOENT) => Ok(Existing::None),
         Err(e) => Err(internal(format!("grid folder: {e}"))),
@@ -146,7 +146,7 @@ fn existing(grid: &OwnedFd, name: &str) -> RpcResult<Existing> {
 
 /// Write `bytes` as `name` in `dir` (temp file created beneath `dir` without following links,
 /// fsync, rename, directory fsync).
-fn write_into(dir: &OwnedFd, name: &str, bytes: &[u8]) -> RpcResult<()> {
+pub(super) fn write_into(dir: &OwnedFd, name: &str, bytes: &[u8]) -> RpcResult<()> {
     let tmp = format!(".bathys-art-{}.tmp", crate::util::random::try_hex(8).map_err(|_| internal("no OS randomness"))?);
     let fd = rustix::fs::openat2(
         dir,
@@ -170,12 +170,12 @@ fn write_into(dir: &OwnedFd, name: &str, bytes: &[u8]) -> RpcResult<()> {
     Ok(())
 }
 
-fn open_dir_rw(dir: &Path) -> RpcResult<OwnedFd> {
+pub(super) fn open_dir_rw(dir: &Path) -> RpcResult<OwnedFd> {
     rustix::fs::open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
         .map_err(|e| internal(format!("{}: {e}", dir.display())))
 }
 
-fn ensure_dir(dir: &Path) -> RpcResult<()> {
+pub(super) fn ensure_dir(dir: &Path) -> RpcResult<()> {
     std::fs::create_dir_all(dir).map_err(|e| internal(format!("{}: {e}", dir.display())))
 }
 

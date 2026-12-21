@@ -369,6 +369,10 @@
             "steam.texts.get",
             "steam.artwork.set",
             "steam.artwork.reset",
+            "steam.storage.usage",
+            "steam.storage.clear",
+            "steam.movies.set",
+            "steam.movies.reset",
             "system.info",
             "system.hardware.get",
             "system.hardware.release",
@@ -1892,6 +1896,163 @@
                     "required": [
                       "appid",
                       "kind"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.storage.usage"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "shaderCache",
+                          "compatData"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.storage.clear"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "appids": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "appids"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.movies.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "movie": {
+                        "enum": [
+                          "boot",
+                          "suspend",
+                          "throbber"
+                        ]
+                      },
+                      "path": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "movie",
+                      "path"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.movies.reset"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "movie": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "movie"
                     ]
                   },
                   {
@@ -5041,6 +5202,75 @@
           "required": [
             "appid",
             "kind"
+          ]
+        },
+        "steam.storage.usage": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "shaderCache",
+                "compatData"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        "steam.storage.clear": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "appids": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "appids"
+          ]
+        },
+        "steam.movies.set": {
+          "type": "object",
+          "properties": {
+            "movie": {
+              "enum": [
+                "boot",
+                "suspend",
+                "throbber"
+              ]
+            },
+            "path": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "movie",
+            "path"
+          ]
+        },
+        "steam.movies.reset": {
+          "type": "object",
+          "properties": {
+            "movie": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "movie"
           ]
         },
         "system.info": {

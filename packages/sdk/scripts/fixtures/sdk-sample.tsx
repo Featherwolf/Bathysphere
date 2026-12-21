@@ -116,6 +116,8 @@ export const MANIFEST: Manifest = {
     "steam.apps.launch",
     "steam.user.read",
     "steam.artwork",
+    "steam.storage",
+    "steam.movies",
     "system.info",
     "system.performance",
     "system.battery",
@@ -594,6 +596,10 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   await host.steam.artwork.set(570, "hero", asset("assets/hero.png"));
   await host.steam.artwork.set(570, "grid", "art/grid.png");
   await host.steam.artwork.reset(570, "grid");
+  await host.steam.storage.usage("shaderCache");
+  await host.steam.storage.clear("compatData", [570]);
+  await host.steam.movies.set("boot", asset("assets/boot.webm"));
+  await host.steam.movies.reset("boot");
   await host.system.info();
   await host.system.sensors.read();
   await host.system.sensors.read({ gpuClocks: true });

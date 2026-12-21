@@ -216,7 +216,9 @@ var PERMISSION_BASE_LAYER = {
   "system.power.advanced": "l0",
   "system.fan": "l0",
   "system.profiles": "l0",
-  "fs.system.read": "l0"
+  "fs.system.read": "l0",
+  "steam.storage": "l0",
+  "steam.movies": "l0"
 };
 function nonEmpty(v) {
   return Array.isArray(v) && v.length > 0;
@@ -3198,6 +3200,32 @@ var host = {
         appid: requireAppid("steam.artwork.reset", appid),
         kind: requireOneOf("steam.artwork.reset", "kind", kind, ["grid", "hero", "logo", "icon", "wide"])
       })
+    },
+    /** Permission `steam.storage`: Steam's shader cache and compatibility (Proton) data, per app. */
+    storage: {
+      /** The apps with a folder of `kind`, with their bytes, most first. */
+      usage: async (kind) => (await call("steam.storage.usage", { kind: requireOneOf("steam.storage.usage", "kind", kind, ["shaderCache", "compatData"]) })).apps,
+      /**
+       * Deletes the apps' folders of `kind` after a user action and the user's yes in a host dialog that names the
+       * games and sizes; the apps cleared (none when the user says no) and the bytes freed.
+       */
+      clear: async (kind, appids) => call("steam.storage.clear", {
+        kind: requireOneOf("steam.storage.clear", "kind", kind, ["shaderCache", "compatData"]),
+        appids: appids.map((a) => requireAppid("steam.storage.clear", a))
+      })
+    },
+    /** Permission `steam.movies`: Steam's boot and suspend animations, webm ≤ 50 MiB, not re-encoded. */
+    movies: {
+      /**
+       * `path` is `asset("assets/boot.webm")`, a path under `files/` (needs `files.plugin`) or, for a Decky backend,
+       * under `decky/runtime/`. The host saves the user's own movie before the plugin's first `set`.
+       */
+      set: async (movie, path) => callVoid("steam.movies.set", {
+        movie: requireOneOf("steam.movies.set", "movie", movie, ["boot", "suspend", "throbber"]),
+        path: requireString("steam.movies.set", "path", path)
+      }),
+      /** Puts the user's own movie back (or removes the plugin's). */
+      reset: async (movie) => callVoid("steam.movies.reset", { movie: requireOneOf("steam.movies.reset", "movie", movie, ["boot", "suspend", "throbber"]) })
     },
     /**
      * Permission `steam.shim` (L2) plus the entry's own permission:

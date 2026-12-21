@@ -145,6 +145,8 @@ def test_aiohttp(bridge):
                     await s.get("https://api.example.com/missing", raise_for_status=True)
                 except aiohttp.ClientResponseError as e:
                     out.append([e.status, e.message])
+                async with s.request("get", "https://api.example.com/text") as r:
+                    out.append(r.method)
                 for url in ("https://blocked.example.com/", "https://slow.example.com/"):
                     try:
                         await s.get(url)
@@ -163,7 +165,7 @@ def test_aiohttp(bridge):
         [200, "OK", "application/json; charset=utf-8", "application/json", {"ok": True}, '{"ok": true}', '{"ok": true}'],
         {"ok": True}, [200, "https://api.example.com/new", "moved"], [200, "https://api.example.com/new"],
         ["pla", "in \u00e9", "plain \u00e9"], "not json",
-        [404, "Not Found"], "EPERM: blocked.example.com is not a declared host", "timeout", True, "no servers"]
+        [404, "Not Found"], "GET", "EPERM: blocked.example.com is not a declared host", "timeout", True, "no servers"]
     get, post = fetches(b)[:2]
     assert get["headers"] == {"user-agent": "fixture"} and get["timeoutMs"] == 5000 and "body" not in get
     assert post["headers"]["authorization"] == "Basic bWU6cHc=" and post["headers"]["content-type"] == "application/json"

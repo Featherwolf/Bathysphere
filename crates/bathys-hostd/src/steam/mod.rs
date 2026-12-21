@@ -49,12 +49,14 @@ pub mod flag;
 pub mod l3;
 pub mod launchopts;
 pub mod listener;
+pub mod movies;
 pub mod pe;
 pub mod registrations;
 pub mod restart;
 pub mod service;
 pub mod session;
 pub mod shim;
+pub mod storage;
 pub mod texts;
 
 use std::path::PathBuf;

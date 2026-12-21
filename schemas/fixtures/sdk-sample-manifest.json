@@ -95,6 +95,8 @@
     "steam.apps.launch",
     "steam.user.read",
     "steam.artwork",
+    "steam.storage",
+    "steam.movies",
     "system.info",
     "system.performance",
     "system.battery",

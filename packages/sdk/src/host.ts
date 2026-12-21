@@ -21,6 +21,7 @@ import type { Element } from "./ui/nodes.js";
 import type {
   ActionResult,
   AppDetails,
+  AppStorage,
   AppSummary,
   ArtworkKind,
   BoostInfo,
@@ -31,19 +32,9 @@ import type {
   CpuLimitsChange,
   CpuLimitsInfo,
   EnergyInfo,
+  EnvSource,
   EppInfo,
   FanInfo,
-  GovernorInfo,
-  GpuPowerProfileInfo,
-  GpuRangeInfo,
-  GpuRangeSettings,
-  HardwareProfiles,
-  HardwareRule,
-  HardwareState,
-  LeasedKnob,
-  SocBalanceInfo,
-  SocBalanceSettings,
-  EnvSource,
   FileVersion,
   FsEncoding,
   FsEntry,
@@ -51,19 +42,31 @@ import type {
   GameFilesFindResult,
   GameFilesReadResult,
   GameFilesRoot,
+  GovernorInfo,
   GpuInfo,
+  GpuPowerProfileInfo,
+  GpuRangeInfo,
+  GpuRangeSettings,
+  HardwareProfiles,
+  HardwareRule,
+  HardwareState,
   Json,
   LaunchOptions,
   LaunchOptionsChange,
+  LeasedKnob,
   PerformanceProfileInfo,
   PluginInfo,
+  PowerConflict,
   RefArgs,
   RefOp,
-  PowerConflict,
   RunningApp,
   SensorReadings,
   Settings,
+  SocBalanceInfo,
+  SocBalanceSettings,
+  SteamMovie,
   SteamUser,
+  StorageKind,
   SurfaceKind,
   SystemInfo,
   TdpInfo,
@@ -822,6 +825,36 @@ export const host = {
           appid: requireAppid("steam.artwork.reset", appid),
           kind: requireOneOf("steam.artwork.reset", "kind", kind, ["grid", "hero", "logo", "icon", "wide"] as const),
         }),
+    },
+    /** Permission `steam.storage`: Steam's shader cache and compatibility (Proton) data, per app. */
+    storage: {
+      /** The apps with a folder of `kind`, with their bytes, most first. */
+      usage: async (kind: StorageKind): Promise<AppStorage[]> =>
+        (await call<{ apps: AppStorage[] }>("steam.storage.usage", { kind: requireOneOf("steam.storage.usage", "kind", kind, ["shaderCache", "compatData"] as const) })).apps,
+      /**
+       * Deletes the apps' folders of `kind` after a user action and the user's yes in a host dialog that names the
+       * games and sizes; the apps cleared (none when the user says no) and the bytes freed.
+       */
+      clear: async (kind: StorageKind, appids: number[]): Promise<{ appids: number[]; bytes: number }> =>
+        call("steam.storage.clear", {
+          kind: requireOneOf("steam.storage.clear", "kind", kind, ["shaderCache", "compatData"] as const),
+          appids: appids.map((a) => requireAppid("steam.storage.clear", a)),
+        }),
+    },
+    /** Permission `steam.movies`: Steam's boot and suspend animations, webm ≤ 50 MiB, not re-encoded. */
+    movies: {
+      /**
+       * `path` is `asset("assets/boot.webm")`, a path under `files/` (needs `files.plugin`) or, for a Decky backend,
+       * under `decky/runtime/`. The host saves the user's own movie before the plugin's first `set`.
+       */
+      set: async (movie: SteamMovie, path: string): Promise<void> =>
+        callVoid("steam.movies.set", {
+          movie: requireOneOf("steam.movies.set", "movie", movie, ["boot", "suspend", "throbber"] as const),
+          path: requireString("steam.movies.set", "path", path),
+        }),
+      /** Puts the user's own movie back (or removes the plugin's). */
+      reset: async (movie: SteamMovie): Promise<void> =>
+        callVoid("steam.movies.reset", { movie: requireOneOf("steam.movies.reset", "movie", movie, ["boot", "suspend", "throbber"] as const) }),
     },
     /**
      * Permission `steam.shim` (L2) plus the entry's own permission:

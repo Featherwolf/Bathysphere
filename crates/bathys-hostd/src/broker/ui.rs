@@ -558,14 +558,16 @@ impl HostDialogs {
             util::random::try_hex(16).map_err(|_| crate::types::internal("the OS random source is unavailable"))?;
         dialog.dialog_id = id.clone();
         let delayed = matches!(dialog.kind, DialogKind::Hardware | DialogKind::Action)
-            || (dialog.kind == DialogKind::OpenUrl && dialog.confirm == Some(true));
+            || (matches!(dialog.kind, DialogKind::OpenUrl | DialogKind::Confirm) && dialog.confirm == Some(true));
         let (tx, rx) = oneshot::channel();
         {
             let mut t = self.lock();
             if t.by_plugin.contains_key(&dialog.plugin) {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a host dialog open"));
             }
+            // A confirm hostd writes itself (`confirm`) follows a press of its own, which a closed modal does not undo.
             if matches!(dialog.kind, DialogKind::Confirm | DialogKind::Details)
+                && dialog.confirm != Some(true)
                 && self.shared.upgrade().is_some_and(|sh| sh.limits.dismissed(&dialog.plugin))
             {
                 return Err(rpc_err(
@@ -1049,6 +1051,19 @@ mod tests {
         }
         assert!(refused("ui.details", &details).await, "Cancel");
         assert!(refused("ui.confirm", &confirm).await);
+        // A confirm hostd writes itself still opens: it asks only after a press of its own (steam.storage.clear).
+        let mut own = dialog(&c.plugin, DialogKind::Confirm, "Delete game data?".into());
+        own.confirm = Some(true);
+        let (dialogs, to) = (env.ctx.svc().dialogs.clone(), home.conn);
+        let shown = tokio::spawn(async move { dialogs.show(to, own).await });
+        let (ev, p) = home.next_push().await;
+        assert_eq!(ev, "dialog.open");
+        env.ctx
+            .svc()
+            .dialogs
+            .answer(home.conn, &answer(p["dialogId"].as_str().unwrap().to_owned(), json!(false)))
+            .unwrap();
+        assert_eq!(shown.await.unwrap().unwrap(), Some(false));
         press();
         next().await;
         let (task, id) = ask(&home, "ui.details", &details).await;

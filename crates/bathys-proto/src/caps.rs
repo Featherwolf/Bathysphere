@@ -79,6 +79,10 @@ pub const METHODS: &[MethodSpec] = &[
     m("steam.texts.get", None),
     m("steam.artwork.set", Some(P::SteamArtwork)),
     m("steam.artwork.reset", Some(P::SteamArtwork)),
+    m("steam.storage.usage", Some(P::SteamStorage)),
+    m("steam.storage.clear", Some(P::SteamStorage)),
+    m("steam.movies.set", Some(P::SteamMovies)),
+    m("steam.movies.reset", Some(P::SteamMovies)),
     m("system.info", Some(P::SystemInfo)),
     m("system.hardware.get", Some(P::SystemInfo)),
     m("system.hardware.release", None),
@@ -324,6 +328,8 @@ pub const RATE_LIMITS: &[RateLimit] = &[
     rate(&["steam.gamefiles.find"], false, 1, 1000),
     rate(&["system.sensors.read"], false, 2, 1000),
     rate(&["steam.apps.launch"], false, 1, 30_000),
+    rate(&["steam.storage.usage"], false, 2, 1000),
+    rate(&["steam.movies.set"], false, 3, 1000),
     rate(&["toasts.show"], false, 1, 1000),
     rate(&["toasts.show"], false, 10, 60_000),
     RateLimit { methods: &["ui.refresh"], shared: false, max: 4, per_ms: 1000, per_instance: true },
@@ -338,6 +344,7 @@ pub const IN_FLIGHT_LIMITS: &[InFlightLimit] = &[
     InFlightLimit { methods: &["net.fetch"], max: 8 },
     InFlightLimit { methods: SYSTEM_SET_METHODS, max: 1 },
     InFlightLimit { methods: &["steam.gamefiles.find"], max: 1 },
+    InFlightLimit { methods: &["steam.storage.usage", "steam.storage.clear"], max: 1 },
 ];
 
 /// The rate limits that apply to `method`.
@@ -354,7 +361,7 @@ pub fn in_flight_limits(method: &str) -> impl Iterator<Item = &'static InFlightL
 /// while a host dialog of the plugin is open does not count). `ui.navigate` needs one only for a
 /// path that opens a route or a Steam page (§5.6).
 pub const ACTIVATION_WINDOWS: &[(&str, u64)] =
-    &[("steam.apps.launch", 5000), ("clipboard.write", 2000), ("ui.openUrl", 2000), ("ui.navigate", 2000)];
+    &[("steam.apps.launch", 5000), ("clipboard.write", 2000), ("ui.openUrl", 2000), ("ui.navigate", 2000), ("steam.storage.clear", 5000)];
 
 /// The user-activation window of `method`, if it needs one.
 pub fn activation_window_ms(method: &str) -> Option<u64> {

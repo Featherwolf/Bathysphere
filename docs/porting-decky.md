@@ -38,6 +38,11 @@ Access panel, a page, a game-page section and a Python backend.
 - What you added to Steam's game page goes in `gamePageSections: { store: Store }` in what your `definePlugin`
   callback returns, one `gamePageSections` entry each. Your component gets `{appid, name, isShortcut, installed}` as
   props.
+- Your backend can't reach Steam's folders. For the shader cache and Proton data, call
+  `bathysphere.call("steam.storage.usage", {"kind": "compatData"})` and `"steam.storage.clear"` (permission
+  `steam.storage`; one call with every app you clear: the user confirms them in one dialog). For Steam's boot and
+  suspend animations, `"steam.movies.set"` with a webm under your `DECKY_PLUGIN_RUNTIME_DIR` as `decky/runtime/<path>`
+  (permission `steam.movies`), instead of a link in `~/.steam/root/config/uioverrides/movies`.
 - An entry you added to a game's library menu goes in `libraryContextMenu: [{ "id": "art", "label": "Change artwork" }]`
   under `contributes`, and its function in `libraryContextMenu: { art: ({ appid }) => Navigation.Navigate(…) }` in what
   your `definePlugin` callback returns. It gets a section's props.

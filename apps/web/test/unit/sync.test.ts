@@ -82,7 +82,7 @@ describe("access table matches bathys-proto", () => {
 
 test("permission words match the consent prompt's (bathys_proto Permission)", () => {
   const rows = [...PERM_RS.matchAll(/^\s*[A-Za-z]+ = "([a-z.A-Z]+)", L\d,\s*"([^"]+)";/gm)].map((m) => [m[1]!, m[2]!]);
-  assert.equal(rows.length, 27, "every §3.3 permission");
+  assert.equal(rows.length, 29, "every §3.3 permission");
   assert.deepEqual(Object.entries(PERMISSION_WORDS), rows);
 });
 

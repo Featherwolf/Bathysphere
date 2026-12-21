@@ -39,6 +39,8 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["steam.gamefiles.read", "steam.gamefiles.read"], ["steam.gamefiles.fileVersion", "steam.gamefiles.read"],
   ["steam.user.current", "steam.user.read"], ["steam.texts.get", null],
   ["steam.artwork.set", "steam.artwork"], ["steam.artwork.reset", "steam.artwork"],
+  ["steam.storage.usage", "steam.storage"], ["steam.storage.clear", "steam.storage"],
+  ["steam.movies.set", "steam.movies"], ["steam.movies.reset", "steam.movies"],
   ["system.info", "system.info"], ["system.hardware.get", "system.info"],
   ["system.hardware.release", null],
   ["system.sensors.read", "system.sensors"],
@@ -110,6 +112,9 @@ export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2"; la
   { name: "system.fan", layer: "L0", layerText: "L0" },
   { name: "system.profiles", layer: "L0", layerText: "L0" },
   { name: "fs.system.read", layer: "L0", layerText: "L0" },
+  // host API 1.2.0
+  { name: "steam.storage", layer: "L0", layerText: "L0" },
+  { name: "steam.movies", layer: "L0", layerText: "L0" },
 ];
 
 /** Permission -> broker methods it allows (§3.3 / §5.3). `steam.shortcuts.read` has none of its own. */
@@ -152,7 +157,7 @@ export const SENSITIVE_PERMISSIONS = new Set([
   "secrets", "steam.user.read", "steam.apps.launch", "steam.artwork", "system.performance", "system.battery",
   "steam.shim", "network", "clipboard.write",
   "system.power.advanced", "system.fan", "system.profiles", "steam.apps.launchOptions", "steam.shortcuts.read",
-  "steam.gamefiles.read", "fs.home.read", "fs.system.read", "session.env.read", "ui.openUrl",
+  "steam.gamefiles.read", "fs.home.read", "fs.system.read", "session.env.read", "ui.openUrl", "steam.storage", "steam.movies",
 ]);
 
 /** Every broker method name (§5.3) -> permission ("" = always allowed). */
@@ -183,7 +188,13 @@ export const PROFILE_RULE_KNOBS: Readonly<Record<string, string>> = {
  * `steam.apps.launch` a command or menu entry counts too. `ui.navigate` needs one when it opens a
  * route or a Steam page (§5.6).
  */
-export const ACTIVATION_WINDOWS: Readonly<Record<string, number>> = { "steam.apps.launch": 5000, "clipboard.write": 2000, "ui.openUrl": 2000, "ui.navigate": 2000 };
+export const ACTIVATION_WINDOWS: Readonly<Record<string, number>> = {
+  "steam.apps.launch": 5000,
+  "clipboard.write": 2000,
+  "ui.openUrl": 2000,
+  "ui.navigate": 2000,
+  "steam.storage.clear": 5000,
+};
 
 /** Methods whose results carry user or device data (data-flow sources). */
 export const SOURCE_METHODS: Readonly<Record<string, SourceKind>> = {

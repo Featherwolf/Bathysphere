@@ -107,6 +107,11 @@ permissions! {
         "Can change boost, energy mode, CPU limits, SoC balance, GPU range, fan and charging pause automatically when a game starts or stops, the charger is plugged or unplugged, the battery falls below a level, or the device wakes";
     /// `fs.system.read` (Phase H): `fs.system.read/stat` (the manifest's `systemRead` paths only).
     FsSystemRead = "fs.system.read", L0, "Read the system files it lists";
+    /// `steam.storage`: `steam.storage.usage/clear` (shader cache and compatibility data; each clear confirmed in a
+    /// host dialog).
+    SteamStorage = "steam.storage", L0, "Clear Steam's shader cache and game data, which you confirm";
+    /// `steam.movies`: `steam.movies.set/reset` (Steam's boot and suspend animations).
+    SteamMovies = "steam.movies", L0, "Change Steam's startup and suspend animations";
 }
 
 impl Permission {
@@ -116,7 +121,7 @@ impl Permission {
         Permission::ALL.iter().copied().find(|p| p.as_str() == name)
     }
 
-    /// Permissions v1.1 added (the last twelve rows of §3.3).
+    /// Permissions added after v1.0: v1.1's twelve and host API 1.2.0's two (the last rows of §3.3).
     pub fn is_v1_1(self) -> bool {
         Permission::ALL.iter().position(|p| *p == self).is_some_and(|i| i >= 15)
     }
@@ -169,7 +174,7 @@ mod tests {
         for n in NOT_IN_V1_1 {
             assert_eq!(Permission::from_name(n), None, "{n}");
         }
-        assert_eq!(Permission::ALL.iter().filter(|p| p.is_v1_1()).count(), 12);
+        assert_eq!(Permission::ALL.iter().filter(|p| p.is_v1_1()).count(), 14, "v1.1's twelve and host API 1.2.0's two");
     }
 
     /// §3.3's table is the source of truth: the permission rows in order, and each row's base

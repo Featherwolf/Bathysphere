@@ -35,6 +35,8 @@ export const PERMISSION_BASE_LAYER: Readonly<Record<Permission, LayerName>> = {
   "system.fan": "l0",
   "system.profiles": "l0",
   "fs.system.read": "l0",
+  "steam.storage": "l0",
+  "steam.movies": "l0",
 };
 
 /** The store label (§3.4): `"outsideSteam"` (L0/L1), `"stableApi"` (L2), `"mayPause"` (L3). */

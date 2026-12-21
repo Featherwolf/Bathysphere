@@ -80,7 +80,7 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
 
   it("permissions: the 27 names in §3.3 order and their base layers", () => {
     assert.deepEqual(PERMISSIONS.map((p) => [p.name, p.layer]), tables().permissions.map((p) => [p.name, p.layer.toUpperCase()]));
-    assert.equal(KNOWN_PERMISSIONS.length, 27);
+    assert.equal(KNOWN_PERMISSIONS.length, 29);
     assert.deepEqual(NOT_IN_V1_1, tables().notInV1_1);
     for (const p of NOT_IN_V1_1) assert.ok(!KNOWN_PERMISSIONS.includes(p), p);
     assert.deepEqual(HARDWARE_CONSENT_PERMISSIONS, tables().hardwareConsentPermissions);

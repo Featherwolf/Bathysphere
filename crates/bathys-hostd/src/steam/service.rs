@@ -46,16 +46,19 @@ use crate::steam::cdp::{
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
 use crate::steam::shim::{ShimLink, ShimRequest};
-use crate::steam::texts;
 use crate::steam::{
     artwork, callable, flag, l3, launchopts, registrations, restart, session, SteamConfig, SteamHealthReport,
     SteamService,
 };
+use crate::steam::{movies, storage, texts};
+use crate::supervisor::DialogTarget;
+use crate::types::PluginCtx;
 use crate::types::{
     internal, rpc_err, AppCtx, AppId, CallCtx, ConnId, ErrorCode, FocusCtx, Layer, Locale, Permission, PluginId,
     RpcResult, RpcResultExt, SurfaceKind,
 };
 use crate::Component;
+use bathys_proto::api::{DialogKind, DialogOpenPush};
 use bathys_proto::manifest::MediaGroups;
 
 /// The L3 runtime state.
@@ -480,6 +483,97 @@ impl Svc {
             true => Ok(()),
             false => Err(rpc_err(ErrorCode::Enoent, format!("app {appid} is not known on this device"))),
         }
+    }
+
+    /// The `kind` folders of every library.
+    async fn storage_dirs(&self, kind: b::StorageKind) -> RpcResult<Vec<std::path::PathBuf>> {
+        let root = self.steam.root().rpc()?;
+        let libs = blocking(move || {
+            let folders = bathys_steam::library::library_folders(&root).map_err(|e| internal(e.to_string()))?;
+            Ok(folders.into_iter().filter(|f| f.available).map(|f| f.path).collect::<Vec<_>>())
+        })
+        .await?;
+        Ok(storage::dirs(&libs, kind))
+    }
+
+    /// `steam.storage.clear` (§5.3): the apps' folders, after the user confirmed in a host dialog.
+    async fn storage_clear(&self, plugin: &PluginCtx, sp: b::StorageClearParams) -> RpcResult<b::StorageCleared> {
+        let running = || async { self.running_named().await.into_iter().map(|(a, _)| a).collect::<Vec<_>>() };
+        let busy = |now: Vec<AppId>| sp.appids.iter().find(|a| now.contains(a)).copied();
+        if let Some(a) = busy(running().await) {
+            return Err(rpc_err(ErrorCode::Ebusy, format!("app {a} is running")));
+        }
+        let dirs = self.storage_dirs(sp.kind).await?;
+        let home = self.home();
+        let all = {
+            let d = dirs.clone();
+            blocking(move || storage::usage(&d, |a| home.is_home(a))).await?
+        };
+        let mut lines = Vec::new();
+        let mut bytes = 0;
+        for a in &sp.appids {
+            let s = all
+                .iter()
+                .find(|s| s.appid == *a)
+                .ok_or_else(|| rpc_err(ErrorCode::Enoent, format!("app {a} has no folder there")))?;
+            let name = self.app_ctx(*a).await.map(|c| c.name).unwrap_or_default();
+            let name = if name.is_empty() { format!("App {a}") } else { name };
+            if lines.len() < 20 {
+                lines.push(format!("{name}: {}", storage::human(s.bytes)));
+            }
+            bytes += s.bytes;
+        }
+        if sp.appids.len() > 20 {
+            lines.push(format!("and {} more", sp.appids.len() - 20));
+        }
+        let (title, what, warning) = match sp.kind {
+            b::StorageKind::ShaderCache => {
+                ("Delete shader cache?", "shader cache", " Steam builds it again when they run.")
+            }
+            b::StorageKind::CompatData => (
+                "Delete game data?",
+                "Proton data",
+                " Games may keep saves and settings here that are not in Steam Cloud.",
+            ),
+        };
+        let games = if sp.appids.len() == 1 { "1 game".to_owned() } else { format!("{} games", sp.appids.len()) };
+        let dialog = DialogOpenPush {
+            dialog_id: String::new(),
+            plugin: plugin.id.clone(),
+            plugin_name: plugin.manifest.name.clone(),
+            kind: DialogKind::Confirm,
+            over: None,
+            title: title.into(),
+            body: Some(format!(
+                "{} will delete the {what} of {games}, {}.{warning}",
+                plugin.manifest.name,
+                storage::human(bytes)
+            )),
+            lines: Some(lines),
+            ok: Some("Delete".into()),
+            cancel: None,
+            destructive: Some(true),
+            url: None,
+            domain: None,
+            knob: None,
+            confirm: Some(true),
+            prompt: None,
+        };
+        let svc = self.ctx.svc();
+        let conn = svc
+            .supervisor
+            .dialog_target(&plugin.id, DialogTarget::AnyRenderer)
+            .ok_or_else(|| rpc_err(ErrorCode::Einval, "the plugin is not shown anywhere to ask"))?;
+        if svc.dialogs.show(conn, dialog).await? != Some(true) {
+            return Ok(b::StorageCleared { appids: Vec::new(), bytes: 0 });
+        }
+        // The dialog may have been open a while: a game started since is not touched.
+        if let Some(a) = busy(running().await) {
+            return Err(rpc_err(ErrorCode::Ebusy, format!("app {a} started while the dialog was open")));
+        }
+        let ids: Vec<u32> = sp.appids.iter().map(|a| a.0).collect();
+        blocking(move || storage::clear(&dirs, &ids)).await?;
+        Ok(b::StorageCleared { appids: sp.appids, bytes })
     }
 
     /// Steam shows changed artwork at once when the shim says so, else from its next start.
@@ -1408,6 +1502,49 @@ impl Svc {
                 if artwork::reset(&self.steam, self.ctx.paths(), plugin, &ap).await? {
                     self.artwork_changed(ap.appid).await;
                 }
+                Ok(json!({}))
+            }
+            "steam.storage.usage" => {
+                let sp = b::parse_params::<methods::SteamStorageUsage>(p)?;
+                let dirs = self.storage_dirs(sp.kind).await?;
+                let home = self.home();
+                to_value(&b::StorageUsage { apps: blocking(move || storage::usage(&dirs, |a| home.is_home(a))).await? })
+            }
+            "steam.storage.clear" => {
+                let sp = b::parse_params::<methods::SteamStorageClear>(p)?;
+                to_value(&self.storage_clear(plugin, sp).await?)
+            }
+            "steam.movies.set" => {
+                let mp = b::parse_params::<methods::SteamMoviesSet>(p)?;
+                let (root, rel) = match mp.source() {
+                    b::MovieSource::Asset(rel) => (plugin.package_dir.clone(), rel.to_owned()),
+                    b::MovieSource::Files(rel) if plugin.has(Permission::FilesPlugin) => {
+                        (self.ctx.paths().plugin_files_dir(&plugin.id), rel.to_owned())
+                    }
+                    b::MovieSource::Files(_) => {
+                        return Err(rpc_err(ErrorCode::Eperm, "a movie from files/ needs `files.plugin`"))
+                    }
+                    b::MovieSource::DeckyRuntime(rel) => {
+                        (self.ctx.paths().plugin_data_dir(&plugin.id).join("decky/runtime"), rel.to_owned())
+                    }
+                };
+                let movies = self.steam.root().rpc()?.config_dir().join("uioverrides/movies");
+                let backups = self.ctx.paths().plugin_data_dir(&plugin.id).join("movies-backup");
+                blocking(move || {
+                    let video = files::read_file_capped(&root, &rel, limits::MOVIE_MAX_BYTES, "the movie")?;
+                    if !movies::is_webm(&video) {
+                        return Err(rpc_err(ErrorCode::Einval, "the movie is not a webm video"));
+                    }
+                    movies::set(&movies, &backups, mp.movie, &video)
+                })
+                .await?;
+                Ok(json!({}))
+            }
+            "steam.movies.reset" => {
+                let mp = b::parse_params::<methods::SteamMoviesReset>(p)?;
+                let movies = self.steam.root().rpc()?.config_dir().join("uioverrides/movies");
+                let backups = self.ctx.paths().plugin_data_dir(&plugin.id).join("movies-backup");
+                blocking(move || movies::reset(&movies, &backups, mp.movie)).await?;
                 Ok(json!({}))
             }
             "steam.call" | "steam.store.get" | "steam.unregister" => self.shim_call(call, method, p).await,
