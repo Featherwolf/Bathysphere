@@ -1958,7 +1958,12 @@ texts arrive,
     their pages, CSS Loader and Audio Loader among them). `Navigation.CloseSideMenus()` → `ui.navigate
     {closeSideMenus: true}`: Steam's side menus close once per user activation of the plugin, within 2 s of it,
     before or after a `Navigate` that uses it up; without one, while the route point is paused, or where the plugin was last used on L1, it
-    does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). `Router` is
+    does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). The stand-in
+    sends it only once every `NavigateToExternalWeb` called before it or in the same task (before its first
+    microtask runs) has been answered or refused: the openUrl sheet is drawn where the plugin was used, in Quick
+    Access, which closes with the side menus and would take the sheet along (SteamGridDB's social buttons call
+    `CloseSideMenus()` and then `NavigateToExternalWeb(url)`); the time the sheet is open does not count in the 2 s
+    (§5.3). `Router` is
     `Navigation`, whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore`
     are undefined (no game running);
   - a path matches a route's `path`, or a pattern of the list below, when it has as many `/`-separated segments, each

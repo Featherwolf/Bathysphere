@@ -144,17 +144,21 @@ export async function fetchNoCors(url: unknown, init: Record<string, any> = {}) 
   };
 }
 
+/** Settled once every `ui.openUrl` call so far is answered. */
+let sheet: Promise<unknown> = Promise.resolve();
+
 /**
  * `Navigate` asks the host for a declared route or a reviewed Steam page, `NavigateBack` closes the plugin's open
- * page and `CloseSideMenus` Steam's side menus; any other method does nothing (§5.6). Router's data reads as no game
- * running.
+ * page and `CloseSideMenus` Steam's side menus, once an openUrl sheet asked for by then or in the same moment is
+ * answered (Quick Access, where it is drawn, closes with them); any other method does nothing (§5.6). Router's data
+ * reads as no game running.
  */
 export const Navigation = new Proxy(
   {
     Navigate: (path: unknown) => bg(broker("ui.navigate", { path: `${path}` })),
     NavigateBack: () => bg(broker("ui.navigate", { back: true })),
-    CloseSideMenus: () => bg(broker("ui.navigate", { closeSideMenus: true })),
-    NavigateToExternalWeb: (url: unknown) => bg(broker("ui.openUrl", { url: encoded(url) })),
+    CloseSideMenus: () => bg(Promise.resolve().then(() => sheet).then(() => broker("ui.navigate", { closeSideMenus: true }))),
+    NavigateToExternalWeb: (url: unknown) => void (sheet = Promise.all([sheet, broker("ui.openUrl", { url: encoded(url) }).catch(console.error)])),
     RunningApps: [],
     MainRunningApp: undefined,
     WindowStore: undefined,
