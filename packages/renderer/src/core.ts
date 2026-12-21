@@ -75,7 +75,7 @@ export const DEFAULT_STRINGS: Strings = {
   runsCode: "Downloads or runs code",
   runYourself: "Run this yourself",
   neverRuns: "Bathysphere never runs these for you.",
-  openInNewTab: "Open in new tab",
+  openUrl: "Open in new tab",
   openUrlWarning: "This opens a page outside Bathysphere. Check the address before you open it.",
   qrCode: "QR code of {url}",
   from: "From {plugin}",
@@ -904,7 +904,7 @@ export class Core implements CoreApi, FocusHost, InputSink {
       const row = h(doc, "div", { class: "bs-sheet-buttons", "data-bs-flow": "row" });
       sheet.appendChild(row);
       const close = this.button(layer, row, "dialog/close", this.strings.close, () => answer(false), "secondary");
-      this.button(layer, row, "dialog/open", this.strings.openInNewTab, () => answer(true), "primary");
+      this.button(layer, row, "dialog/open", this.strings.openUrl, () => answer(true), "primary");
       this.dialogs.set(d.dialogId, layer);
       this.pushLayer(layer, close);
       return;
