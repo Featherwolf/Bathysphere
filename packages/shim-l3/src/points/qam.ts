@@ -140,6 +140,9 @@ export class QamPoint {
   private listEl: HTMLElement | null = null;
   /** The document the menu is drawn in (Steam: its own view, not the main window's). */
   private panelDoc: Document | null = null;
+  /** The element Steam's focus last had in a plugin's panel, and how to stop following it in each document. */
+  private lastStop: HTMLElement | null = null;
+  private readonly followed = new Map<Document, () => void>();
   private stopped = false;
   private failedReason: string | null = null;
   private pending: { visible: boolean; active: unknown } | null = null;
@@ -443,6 +446,7 @@ export class QamPoint {
     if (t) {
       const s = t.surface;
       const focus = (el: Element | null): void => {
+        if (el) this.follow(el.ownerDocument);
         if (el && this.focusPanel) focusFirstStop(el);
         if (el) this.focusPanel = false;
       };
@@ -623,7 +627,9 @@ export class QamPoint {
           this.notify();
         }
         // while its sheet is open the view stays hidden: Steam's focus stays in the sheet
+        const was = t.surface?.away;
         t.surface?.setAway(t.surface.sheet !== null);
+        if (was && t.surface && !t.surface.away) this.giveFocusBack();
       } else if (s && !st.visible && this.keeps(s)) {
         s.setAway(true);
       } else if (s) {
@@ -635,6 +641,32 @@ export class QamPoint {
     }
   }
   private lastSeen: { visible: boolean; active: unknown } | null = null;
+
+  /** Note where Steam's focus is in a plugin's panel in `doc`. */
+  private follow(doc: Document): void {
+    if (this.followed.has(doc)) return;
+    const f = (e: Event): void => {
+      const el = e.target as HTMLElement | null;
+      if (typeof el?.closest === "function" && el.closest(".bathysphere-l3-qam")) this.lastStop = el;
+    };
+    doc.addEventListener("focusin", f, true);
+    this.followed.set(doc, () => doc.removeEventListener("focusin", f, true));
+  }
+
+  /**
+   * The panel is shown again after it was away: where Steam left its focus outside the panel (it gives a stack of modals'
+   * focus back to the menu's tabs), the panel gets back the element it had, or its first stop once that is gone (Steam's
+   * focus follows DOM focus).
+   */
+  private giveFocusBack(): void {
+    this.d.clock.setTimeout(() => {
+      const el = this.lastStop;
+      const doc = el?.ownerDocument ?? this.panelDoc;
+      if (this.stopped || !doc || doc.activeElement?.closest(".bathysphere-l3-qam")) return;
+      if (el?.isConnected) el.focus();
+      else focusFirstStop(doc.querySelector(".bathysphere-l3-qam"));
+    }, 100);
+  }
 
   /**
    * Quick Access is hidden: Steam hides it for a modal or menu of the panel or its sheet (drawn in its main window), or
@@ -665,6 +697,8 @@ export class QamPoint {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    for (const off of this.followed.values()) off();
+    this.followed.clear();
     if (this.scanTimer !== null) this.d.clock.clearInterval(this.scanTimer);
     if (this.flushTimer !== null) this.d.clock.clearTimeout(this.flushTimer);
     // restore: put the original back where our wrapper is still the installed one (what it wraps is

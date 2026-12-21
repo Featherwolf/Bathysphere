@@ -1015,6 +1015,56 @@ test("a Quick Access tab's sheet stays on top of an element-tree modal that open
   await ctx.close();
 });
 
+test("Quick Access shown again after a sheet over the tab's modal: the panel gets back the element Steam's focus had, where Steam left it outside the panel", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: tree(buttons("First", "Second")), rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  const focusedInQam = (): Promise<string> => h.value<string>(`(${frame}.activeElement?.textContent ?? "").trim()`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`), "the panel");
+  assert.equal(await h.fake(`focusLabel("button:Second")`), true);
+  await h.until(async () => (await focusedInQam()) === "Second", "Steam's focus on Second");
+  // the tab's modal (Steam hides Quick Access and shows it again after the last modal), then a sheet on top
+  await h.fake(`set({ qamBack: true })`);
+  const q = { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 8 };
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await h.until(() => h.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
+  await h.push("dialog.open", openUrl("m:1"));
+  await h.until(() => h.value<boolean>(`!!document.querySelector(".bathysphere-l3-sheet")`), "the sheet");
+  await h.push("dialog.closed", { dialogId: "d:1" });
+  // Steam gives the stack's focus back to the menu's tabs: outside the panel
+  await h.value(`(${frame}.activeElement?.blur(), true)`);
+  await h.push("modal.closed", { plugin: PLUGIN, modalId: "m:1" });
+  await h.until(() => h.fake("qamShown()"), "Quick Access again");
+  await h.until(async () => (await focusedInQam()) === "Second", "Second has the focus again");
+  assert.equal(h.ops("surface.open").length, 1);
+  // the element is gone by then (the plugin's tree changed while Quick Access was hidden): the panel's first stop
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:2", tree: claim(), rev: 4 });
+  await h.until(() => h.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the second modal");
+  await h.push("surface.tree", { ...q, tree: tree(buttons("Third", "Fourth")), rev: 5 });
+  await h.push("dialog.open", { ...openUrl("m:2"), dialogId: "d:2" });
+  await h.until(() => h.value<boolean>(`!!document.querySelector(".bathysphere-l3-sheet")`), "the second sheet");
+  await h.push("dialog.closed", { dialogId: "d:2" });
+  await h.value(`(${frame}.activeElement?.blur(), true)`);
+  await h.push("modal.closed", { plugin: PLUGIN, modalId: "m:2" });
+  await h.until(() => h.fake("qamShown()"), "Quick Access once more");
+  await h.until(async () => (await focusedInQam()) === "Third", "the first stop has the focus");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("a Quick Access tab's sheet: its panel (a §6 tree) sends nothing while it is open; a tap outside, hostd's close, Steam taking it down and the instance's close each end it", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await ctx.addInitScript("window.__qamInFrame = true");
