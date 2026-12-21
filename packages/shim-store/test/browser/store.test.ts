@@ -23,7 +23,9 @@ before(async () => {
   browser = await playwright.chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
-  await page.setContent("<!doctype html><title>Portal 2 on Steam</title><p id=page>A store page</p>");
+  // The page defines the name the host once had as a custom element of its own, to grab its internals.
+  const grab = `customElements.define("bathysphere-store", class extends HTMLElement { constructor() { super(); window.__grabbed = this.attachInternals(); } });`;
+  await page.setContent(`<!doctype html><title>Portal 2 on Steam</title><script>${grab}</script><p id=page>A store page</p>`);
   cdp = await context.newCDPSession(page);
   const tree = await send<{ frameTree: { frame: { id: string } } }>("Page.getFrameTree");
   const world = await send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "bathysphere", grantUniversalAccess: false });
@@ -76,10 +78,10 @@ test("a section is drawn where the page cannot reach it, and its events reach ho
   assert.match(await allText(), /Hello store/);
   assert.match(await allText(), /Example · Bathysphere plugin/);
   const seen = await page.evaluate(`(() => {
-    const h = document.querySelector("bathysphere-store");
-    return { binding: typeof window["${BINDING}"], host: !!h, shadow: h ? h.shadowRoot : "none", text: document.documentElement.innerText.includes("Hello store") };
+    const h = document.documentElement.lastElementChild;
+    return { binding: typeof window["${BINDING}"], host: !!h, shadow: h ? h.shadowRoot : "none", text: document.documentElement.innerText.includes("Hello store"), grabbed: typeof window.__grabbed };
   })()`);
-  assert.deepEqual(seen, { binding: "undefined", host: true, shadow: null, text: false }, "the page sees only the host element");
+  assert.deepEqual(seen, { binding: "undefined", host: true, shadow: null, text: false, grabbed: "undefined" }, "the page sees only the host element");
 
   // A press: shim-store forwards it as ui.event for the instance.
   await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -106,8 +108,8 @@ test("a section is drawn where the page cannot reach it, and its events reach ho
   assert.doesNotMatch(await allText(), /Updated/);
 });
 
-test("the page cannot remove the host element for good", async () => {
-  await page.evaluate(`document.querySelector("bathysphere-store").remove()`);
+test("a page that defines custom elements or removes the host cannot reach the sections", async () => {
+  await page.evaluate(`document.documentElement.lastElementChild.remove()`);
   await page.waitForTimeout(50);
-  assert.equal(await page.evaluate(`document.querySelectorAll("bathysphere-store").length`), 1);
+  assert.equal(await page.evaluate(`document.documentElement.lastElementChild.tagName`), "DIV", "the host is back");
 });

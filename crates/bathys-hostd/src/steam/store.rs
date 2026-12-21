@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The store-page point (SPEC §7.4): `shim-store.js` in an isolated world of a game's store page draws the
 //! `storePageSections` of enabled plugins. hostd says which sections to draw (`store.sections`) for the page's app,
-//! which it reads from the target's URL and never from the page, and answers only the ops a section needs. Everything
-//! the page sends is untrusted.
+//! which it reads from the URL of the frame it injects into, and answers only `surface.open`, `surface.close` and
+//! `ui.event`. Everything the page sends is untrusted: the page's own scripts can cover or hide what is drawn, so no
+//! dialog is shown there and no press there is a user activation (`supervisor::surfaces`).
 
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use bathys_proto::api::{
-    DialogAnswerParams, LinkOpenParams, Push, SurfaceCloseParams, SurfaceOpenParams, UiEventParams, UiSettingParams,
-};
+use bathys_proto::api::{Push, SurfaceCloseParams, SurfaceOpenParams, UiEventParams};
 use bathys_proto::manifest::{StorePosition, SurfaceKind};
 use bathys_proto::shim::{op_names, push_names, HelloParams, StoreSection, StoreSections};
 use bathys_proto::Layer;
@@ -140,11 +139,6 @@ impl LinkEvents for Inner {
                 Ok(json!({}))
             }
             op_names::UI_EVENT => svc.supervisor.ui_event(inj.conn, &de::<UiEventParams>(p)?).await.map(|()| json!({})),
-            op_names::UI_SETTING => {
-                svc.supervisor.ui_setting(inj.conn, &de::<UiSettingParams>(p)?).await.map(|()| json!({}))
-            }
-            op_names::LINK_OPEN => to_value(&svc.supervisor.link_open(inj.conn, &de::<LinkOpenParams>(p)?).await?),
-            op_names::DIALOG_ANSWER => svc.dialogs.answer(inj.conn, &de::<DialogAnswerParams>(p)?).map(|()| json!({})),
             other => Err(rpc_err(ErrorCode::Einval, format!("`{other}` is not a store-page op"))),
         }
     }

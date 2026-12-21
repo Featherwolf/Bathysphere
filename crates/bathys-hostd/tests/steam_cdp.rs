@@ -2214,12 +2214,21 @@ async fn store_page_sections_are_drawn_in_an_isolated_world_body() {
     .await;
     let m = harness::manifest(
         "io.example.steam.store",
-        json!({"api": "^1.2", "contributes": {"storePageSections": [{"id": "times", "title": "Times", "position": "bottomRight"}]}}),
+        json!({"api": "^1.2", "permissions": ["ui.openUrl", "clipboard.write"],
+               "contributes": {"storePageSections": [{"id": "times", "title": "Times", "position": "bottomRight"}]}}),
     );
-    let js = r#"globalThis.__bathys.onInvoke(async (m, p) => {
+    // A press on the store page writes the clipboard, which needs a user activation, and asks to open a link, which also
+    // needs a renderer to show the sheet (§5.3).
+    let js = r#"const b = globalThis.__bathys;
+b.onInvoke(async (m, p) => {
+  if (m === "ui.event") {
+    b.call("clipboard.write", { text: "x" }).then(() => b.log("info", "CLIP ok"), (e) => b.log("info", "CLIP " + e.code));
+    b.call("ui.openUrl", { url: "https://example.com/" }).then(() => b.log("info", "OPENURL ok"), (e) => b.log("info", "OPENURL " + e.code));
+    return {};
+  }
   if (m !== "render") return {};
-  globalThis.__bathys.log("info", "RENDER " + JSON.stringify({ surface: p.surface, appid: p.ctx.appid }));
-  return { type: "panel", children: [{ type: "text", text: "Times" }] };
+  b.log("info", "RENDER " + JSON.stringify({ surface: p.surface, appid: p.ctx.appid }));
+  return { type: "panel", children: [{ type: "text", text: "Times" }, { type: "button", label: "HowLong", onClick: "h:1" }] };
 });"#;
     let id = h.install_dir(&h.write_plugin("store", &m, js, &[])).await;
     let ctx = h.ctx().clone();
@@ -2228,15 +2237,21 @@ async fn store_page_sections_are_drawn_in_an_isolated_world_body() {
     let url = "https://store.steampowered.com/app/620/Portal_2/";
     open_tab(chrome.port, url).await;
     let page = step("attach", Driver::attach_url(chrome.port, url)).await;
-    step("host", page.until("document.querySelector('bathysphere-store') !== null", "the store host element")).await;
+    step("host", page.until("document.documentElement.lastElementChild.tagName === 'DIV'", "the store host element"))
+        .await;
     let r: Value = serde_json::from_str(&logged(&h, &id, "RENDER ").await).unwrap();
     assert_eq!(r, json!({"surface": "storePageSection", "appid": 620}));
     let seen = step(
         "page",
-        page.eval("({ bindings: Object.keys(window).filter((k) => /^b[0-9a-f]{32}$/.test(k)).length, shadow: document.querySelector('bathysphere-store').shadowRoot, text: document.documentElement.innerText.includes('Times') })"),
+        page.eval("({ bindings: Object.keys(window).filter((k) => /^b[0-9a-f]{32}$/.test(k)).length, shadow: document.documentElement.lastElementChild.shadowRoot, text: document.documentElement.innerText.includes('Times') })"),
     )
     .await;
     assert_eq!(seen, json!({"bindings": 0, "shadow": null, "text": false}), "the page sees only the host element");
+
+    // A real press on the section's button is no user activation there, and no sheet is shown there.
+    step("press", press_text(&page, "HowLong")).await;
+    assert_eq!(logged(&h, &id, "CLIP ").await, "EPERM", "no user activation");
+    assert_eq!(logged(&h, &id, "OPENURL ").await, "EINVAL", "no renderer to show the sheet");
 
     // Another app's store page: a new injection, the section opened for that app.
     step("navigate", page.eval("location.href = 'https://store.steampowered.com/app/400/', true")).await;
@@ -2254,4 +2269,39 @@ async fn store_page_sections_are_drawn_in_an_isolated_world_body() {
     assert!(again, "the section was opened for app 400");
     drop(dir);
     h.shutdown().await;
+}
+
+/// Press the element showing `text` with real mouse input, closed shadow roots included (DevTools sees into them).
+async fn press_text(page: &Driver, text: &str) {
+    let t = Duration::from_secs(5);
+    let call = |m: &'static str, p: Value| page.s.call_with_timeout(m, p, t);
+    for _ in 0..100 {
+        call("DOM.getDocument", json!({"depth": -1, "pierce": true})).await.unwrap();
+        let found = call("DOM.performSearch", json!({"query": text, "includeUserAgentShadowDOM": true})).await.unwrap();
+        if found["resultCount"].as_u64().unwrap_or(0) == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        let ids = call("DOM.getSearchResults", json!({"searchId": found["searchId"], "fromIndex": 0, "toIndex": 1}))
+            .await
+            .unwrap();
+        let mut node = ids["nodeIds"][0].clone();
+        let quad = loop {
+            if let Ok(b) = call("DOM.getBoxModel", json!({"nodeId": node})).await {
+                break b["model"]["content"].clone();
+            }
+            node = call("DOM.describeNode", json!({"nodeId": node})).await.unwrap()["node"]["parentId"].clone();
+        };
+        let (x, y) = (
+            (quad[0].as_f64().unwrap() + quad[2].as_f64().unwrap()) / 2.0,
+            (quad[1].as_f64().unwrap() + quad[5].as_f64().unwrap()) / 2.0,
+        );
+        for kind in ["mousePressed", "mouseReleased"] {
+            call("Input.dispatchMouseEvent", json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}))
+                .await
+                .unwrap();
+        }
+        return;
+    }
+    panic!("no {text:?} on the page");
 }

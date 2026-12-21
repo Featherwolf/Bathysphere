@@ -313,7 +313,8 @@ fn setup() -> Setup {
 impl Setup {
     /// An open element-tree instance shim-l3 shows.
     fn open(&self, inst: u64, kind: SurfaceKind) {
-        let mut shown = Shown::with(self.conn, ConnMeta { class: Class::Shim, home_or_overlay: false });
+        let mut shown =
+            Shown::with(self.conn, ConnMeta { class: Class::Shim, home_or_overlay: false, store_page: false });
         shown.elements = Some(Doc::of(kind));
         let i = Instance {
             inst,
@@ -657,7 +658,7 @@ async fn a_tree_shim_l3_never_got_keeps_no_place_and_a_close_drops_what_is_queue
     let s = setup();
     let sink = Arc::new(Stalled::default());
     let conn = s.ctx.clients().register(Endpoint::Shim { injection: 2 }, None, sink.clone());
-    let mut shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false });
+    let mut shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false, store_page: false });
     shown.elements = Some(Doc::Main);
     let i = Instance {
         inst: 1,
@@ -704,7 +705,7 @@ async fn a_tree_shim_l3_never_got_keeps_no_place_and_a_close_drops_what_is_queue
         let mut st = s.core.lock();
         let slot = st.slot(&s.pctx.id);
         slot.modal_seq = 1;
-        let shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false });
+        let shown = Shown::with(conn, ConnMeta { class: Class::Shim, home_or_overlay: false, store_page: false });
         let m = crate::supervisor::surfaces::Modal {
             id: "m:1".into(),
             run: RunId(1),

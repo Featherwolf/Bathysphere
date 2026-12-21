@@ -3430,25 +3430,29 @@ own, signed in as the user; Steam's own UI cannot draw over it. While `layers.l3
 code), where the page's own scripts can neither read nor change them:
 - Target: a CDP target of `type` `page` whose URL has the origin exactly `https://store.steampowered.com` and the path
   `/app/<appid>`, then nothing, `/`, `?` or `#` (`appid` 1 to 10 digits, not 0); exactly one such target, else none.
-  The app is the one in the target's URL, never one the page names. A target that now shows another app, or none, ends
-  the injection; the next check injects again.
+  The app is the one in the URL of the main frame hostd injects into, read again right before the injection (the page can
+  change its own URL with `history.pushState`, so a section may be told another app than the page shows). A target
+  that now shows another app, or none, ends the injection; the next check (§4: every 2 s) injects again.
 - Injection, on the same checked DevTools listener as §7.1: `Page.getFrameTree`, `Page.createIsolatedWorld {frameId:
   <main frame>, worldName: "bathysphere", grantUniversalAccess: false}`, `Runtime.addBinding {name,
   executionContextName: "bathysphere"}` (a new binding name and nonce each time) and `Runtime.evaluate` of
   `shim-store.js` in that world's context, which evaluates to its handler `{receive(m), stop()}`. Only that world
   has the binding; binding calls from any other context are dropped as in §7.1.
 - `shim-store.js` (`packages/shim-store`, shipped in `share/bathysphere/shim/`) draws with `@bathysphere/renderer`
-  inside a closed shadow root on one element it appends to the document element (and appends again if the page
-  removes it): one fixed box at each of the six positions, each section under a bar with its plugin's name and
-  "Bathysphere plugin", at most 480 px wide and 40% of the viewport high (scrolling), and a section's modals and host
-  dialogs over the page. Pointer and touch input only.
+  inside a closed shadow root on a plain `div` it appends to the document element (a page cannot make it a custom
+  element of its own; it is appended again if the page removes it): one fixed box at each of the six positions, each
+  section under a bar with its plugin's name and "Bathysphere plugin", at most 480 px wide and 40% of the viewport high
+  (scrolling), and a section's modals over the page. Pointer and touch input only; no media, links or `setting` nodes.
+- The page's own scripts cannot read or change what is drawn, but they can hide or cover it, and they see keys typed
+  into a section's text fields. So a store page is display only: no host dialog is ever shown there (a plugin's
+  `ui.openUrl`, `ui.confirm` or `ui.details` goes to another renderer showing the plugin, else fails as with none), and
+  a press there is no user activation (§5.3).
 - Messages as §7.1: the page sends `hello {}`, then for its sections `surface.open` (`surface` `storePageSection`,
-  `ctx.appid` the page's app, a section of the latest `store.sections`; else `EPERM`), `surface.close`, `ui.event`,
-  `ui.setting`, `link.open` and `dialog.answer`; any other op is `EINVAL`. hostd pushes `store.sections {appid,
-  sections: [{plugin, pluginName, id, title, position}]}` after `hello` and whenever plugins or `layers.l3` change
-  (L3 off: none), and the sections' `surface.tree`, `modal.open`, `modal.closed`, `dialog.open` and `dialog.closed`.
-  A section's ctx is the app ctx `{appid, name, isShortcut, installed}` (§5.2). Its connection is a renderer of its own:
-  §6 trees as the web UI gets them, and an accepted openUrl sheet hands the URL to Steam as Home's does (§5.3).
+  `ctx.appid` the page's app, a section of the latest `store.sections`; else `EPERM`), `surface.close` and `ui.event`;
+  any other op is `EINVAL`. hostd pushes `store.sections {appid, sections: [{plugin, pluginName, id, title,
+  position}]}` after `hello` and whenever plugins or `layers.l3` change (L3 off: none), and the sections'
+  `surface.tree`, `modal.open` and `modal.closed`. A section's ctx is the app ctx `{appid, name, isShortcut,
+  installed}` (§5.2); its connection gets §6 trees as the web UI does.
 
 ## 8. hostd API (HTTP + WebSocket)
 

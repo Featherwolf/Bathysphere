@@ -918,8 +918,13 @@ impl Inner {
             LinkKind::SteamUi => None,
             LinkKind::StorePage => {
                 let tree = session.call_with_timeout("Page.getFrameTree", json!({}), t).await;
-                let frame = tree.map_err(|e| cdp_err("getFrameTree", &e))?;
-                let frame = frame.pointer("/frameTree/frame/id").and_then(Value::as_str).map(str::to_owned);
+                let tree = tree.map_err(|e| cdp_err("getFrameTree", &e))?;
+                // The app of the document the world is made in, not of the listing a moment ago.
+                let url = tree.pointer("/frameTree/frame/url").and_then(Value::as_str).unwrap_or_default();
+                if shimproto::store_app_id(url) != appid {
+                    return Err(internal("the store page moved"));
+                }
+                let frame = tree.pointer("/frameTree/frame/id").and_then(Value::as_str).map(str::to_owned);
                 let frame = frame.ok_or_else(|| internal("the store page has no main frame"))?;
                 let w = json!({"frameId": frame, "worldName": shimproto::STORE_WORLD, "grantUniversalAccess": false});
                 let w = session.call_with_timeout("Page.createIsolatedWorld", w, t).await;

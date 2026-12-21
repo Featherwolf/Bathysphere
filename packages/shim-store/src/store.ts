@@ -5,9 +5,10 @@
 // this world sees.
 //
 // Store page → host (one JSON object per binding call): `{nonce, id?, op, p}` with op `hello {}` (answered), and for
-// each section `surface.open`, `surface.close`, `ui.event`, `ui.setting`, `link.open`, `dialog.answer`.
+// each section `surface.open`, `surface.close`, `ui.event`.
 // Host → store page: responses `{id, ok, v|e}` and pushes `{ev, p}`: `store.sections {appid, sections}`, and the
-// sections' `surface.tree`, `modal.open`, `modal.closed`, `dialog.open`, `dialog.closed`.
+// sections' `surface.tree`, `modal.open`, `modal.closed`. The page's own scripts can cover or hide what is drawn, so
+// hostd sends no dialog here and takes no press here as a user activation; links are off.
 import { createRenderer, RENDERER_CSS, type Renderer, type RendererEvent } from "@bathysphere/renderer";
 
 type Position = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
@@ -56,7 +57,8 @@ class Store {
   private seq = 0;
   private readonly pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
   private readonly views = new Map<string, View>();
-  private readonly host = document.createElement("bathysphere-store");
+  // A plain element: a page cannot make it a custom element of its own and so reach the closed shadow root.
+  private readonly host = document.createElement("div");
   private readonly boxes = new Map<Position, HTMLElement>();
   private readonly watch: MutationObserver;
   private stopped = false;
@@ -77,11 +79,11 @@ class Store {
       this.boxes.set(p, box);
     }
     document.documentElement.append(this.host);
-    // The page may rebuild its document element's children; put the host back.
+    // The page may remove the host or replace its document element; put the host back.
     this.watch = new MutationObserver(() => {
-      if (!this.stopped && !this.host.isConnected) document.documentElement.append(this.host);
+      if (!this.stopped && !this.host.isConnected) document.documentElement?.append(this.host);
     });
-    this.watch.observe(document.documentElement, { childList: true });
+    this.watch.observe(document, { childList: true, subtree: true });
     void this.call("hello", {});
   }
 
@@ -109,11 +111,14 @@ class Store {
     else waiting.reject(new Error(String((msg["e"] as Obj | undefined)?.["message"] ?? "refused")));
   }
 
+  /** Stop for good: hostd ends the injection (its instances close with the connection). */
   stop(): void {
     this.stopped = true;
     this.watch.disconnect();
-    for (const v of this.views.values()) v.close();
+    for (const v of this.views.values()) v.close(false);
     this.views.clear();
+    for (const w of this.pending.values()) w.reject(new Error("stopped"));
+    this.pending.clear();
     this.host.remove();
   }
 
@@ -143,14 +148,13 @@ class Store {
 
 }
 
-/** One section: like the web UI's surface host (§8.2), without media, copy or settings lookups. */
+/** One section: like the web UI's surface host (§8.2), without media, links, dialogs or settings. */
 class View {
   private inst: number | null = null;
   private renderer: Renderer | null = null;
   private readonly el = document.createElement("div");
   private readonly body = document.createElement("div");
   private readonly modals = new Set<string>();
-  private readonly dialogs = new Set<string>();
   private closed = false;
 
   constructor(
@@ -189,14 +193,14 @@ class View {
       input: { keyboard: false, gamepad: false, pointer: true },
       pluginName: this.s.pluginName,
       media: () => null,
-      linksEnabled: true,
+      linksEnabled: false,
     });
     this.renderer.render(r["tree"] as never);
   }
 
-  close(): void {
+  close(tell = true): void {
     this.closed = true;
-    if (this.inst !== null) {
+    if (tell && this.inst !== null) {
       const { plugin, id } = this.s;
       void this.store.call("surface.close", { plugin, surface: "storePageSection", id, inst: this.inst }).catch(() => undefined);
     }
@@ -222,18 +226,6 @@ class View {
       case "modal.closed":
         if (this.modals.delete(p["modalId"] as string)) r.closeModal(p["modalId"] as string);
         return;
-      case "dialog.open": {
-        if (p["kind"] === "hardware" || typeof p["dialogId"] !== "string") return;
-        this.dialogs.add(p["dialogId"]);
-        const d: Obj = { dialogId: p["dialogId"], kind: p["kind"], title: p["title"], pluginName: p["pluginName"] };
-        for (const k of ["body", "lines", "ok", "cancel", "destructive", "url", "domain", "confirm"]) if (p[k] !== undefined) d[k] = p[k];
-        if (typeof p["over"] === "string" && this.modals.has(p["over"])) d["over"] = p["over"];
-        r.openDialog(d as never);
-        return;
-      }
-      case "dialog.closed":
-        if (this.dialogs.delete(p["dialogId"] as string)) r.closeDialog(p["dialogId"] as string);
-        return;
     }
   }
 
@@ -247,13 +239,6 @@ class View {
     switch (e.kind) {
       case "ui.event":
         return send("ui.event", { ...this.head(e.modalId), handler: e.handler, ...(e.value !== undefined ? { value: e.value } : {}) });
-      case "ui.setting":
-        return send("ui.setting", { ...this.head(e.modalId), key: e.key, value: e.value });
-      case "link.open":
-        return send("link.open", { ...this.head(e.modalId), href: e.href });
-      case "dialog.answer":
-        this.dialogs.delete(e.dialogId);
-        return send("dialog.answer", { dialogId: e.dialogId, value: e.value });
       case "modal.close":
         this.modals.delete(e.modalId);
         return send("surface.close", this.head(e.modalId));
