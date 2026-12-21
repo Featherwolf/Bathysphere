@@ -743,6 +743,41 @@ describe("layers, dialogs, modals", () => {
     assert.deepEqual(r.events, [{ kind: "dialog.answer", dialogId: "u1", value: true }]);
   });
 
+  test("a tall dialog's body and lines are readable stops of at most 600 characters: the D-pad reaches all of them from its buttons", () => {
+    const r = make(panel({ type: "button", label: "x", onClick: "h:1" }));
+    const body = "word ".repeat(819).trim();
+    const lines = Array.from({ length: 32 }, (_, i) => `Line ${i + 1}: ${"x".repeat(190)}`);
+    r.openDialog({ dialogId: "t1", kind: "details", title: "About", body, lines });
+    assert.equal(r.test.focused()!.label, "Close");
+    const stops = all(r, (e) => e.classList.contains("bs-sheet-text"));
+    assert.ok(stops.length > 1);
+    for (const s of stops) assert.ok(s.textContent!.length <= 600, `${s.textContent!.length} chars`);
+    const text = stops.map((s) => s.textContent).join("");
+    assert.equal(text.split("word").length - 1, 819);
+    for (const l of lines) assert.ok(text.includes(l), l);
+    // up from Close walks every stop to the first; they are readable: A answers nothing
+    for (let i = 0; i < stops.length; i++) r.test.press("up");
+    assert.deepEqual([r.test.focused()!.id, r.test.focused()!.readable], ["dialog/text:0", true]);
+    r.test.press("a");
+    assert.deepEqual(r.events, []);
+  });
+
+  test("a dialog body's line breaks: a stop is cut at one, never starts or ends with one; the openUrl address and QR code are stops", () => {
+    const r = make(panel({ type: "button", label: "x", onClick: "h:1" }));
+    const body = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}. ${"text ".repeat(18)}`).join("\n\n");
+    r.openDialog({ dialogId: "t2", kind: "details", title: "About", body });
+    const stops = all(r, (e) => e.classList.contains("bs-sheet-text"));
+    assert.ok(stops.length > 1);
+    for (const s of stops) assert.match(s.textContent!, /^Paragraph \d+\.[^]*[^\n]$/);
+    r.test.press("a");
+    r.openDialog({ dialogId: "u2", kind: "openUrl", title: "Open link?", url: "https://example.com/a", domain: "example.com" });
+    assert.equal(r.test.focused()!.label, "Close");
+    r.test.press("up");
+    assert.equal(r.test.focused()!.id, "dialog/qr");
+    r.test.press("up");
+    assert.deepEqual([r.test.focused()!.id, r.test.focused()!.readable], ["dialog/url", true]);
+  });
+
   test("modal: its events carry modalId; B closes it and sends modal.close; dialogs over it close with it", () => {
     const r = make(panel({ type: "button", label: "Open", onClick: "h:1" }));
     r.openModal("m:1", panel({ type: "button", label: "Inside", onClick: "h:5" }, { type: "toggle", label: "T", value: false, onChange: "h:6" }), "Plug");

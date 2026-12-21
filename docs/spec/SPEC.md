@@ -1606,15 +1606,17 @@ Per method:
   slices, and fails with `EQUOTA` once it has written 256 KiB or visited 20,000 values.
 - `ui.refresh`: the surface instance must be open (else `EINVAL`).
 - Host dialogs: a plugin has at most one modal and at most one dialog open at a time. Dialogs are `ui.confirm`,
-  `ui.details`, the `details` dialog (§6.2), the `ui.openUrl` sheet and the rich-text link picker (§6.4). A
-  dialog may open over that plugin's modal; it then appears on the modal's renderer. A second modal or a second
-  dialog → `EBUSY`. They need an open surface of the plugin and appear on the renderer connection that most
-  recently sent a `ui.event`, command or `surface.open` for that plugin and still shows one of its surfaces
-  (else `EINVAL`); a modal stays on the connection it opened on. The host draws them with the plugin's name and
-  icon; they never cover a consent prompt. A dialog is answered only over the connection that received its
-  `dialog.open` push; `dialogId` is 128 random bits written as 32 lowercase hex; an answer from any other
-  connection → `EPERM`. Limits: `title` 1–80 chars, `body` 1 B–4 KiB, `lines` ≤ 32 strings of ≤ 200 chars,
-  `ok` and `cancel` 1–32 chars (`cancel` defaults to the host's "Cancel").
+  `ui.details`, the `details` dialog (§6.2), the `ui.openUrl` sheet and the rich-text link picker (§6.4). A dialog
+  may open over that plugin's modal; it then appears on the modal's renderer. A second modal or a second dialog →
+  `EBUSY`. They need an open surface of the plugin and appear on the renderer connection that most recently sent a
+  `ui.event`, command or `surface.open` for that plugin and still shows one of its surfaces (else `EINVAL`); a modal
+  stays on the connection it opened on. The host draws them with the plugin's name and icon; they never cover a
+  consent prompt. A dialog is answered only over the connection that received its `dialog.open` push; `dialogId` is
+  128 random bits written as 32 lowercase hex; an answer from any other connection → `EPERM`. Limits: `title` 1–80
+  chars, `body` 1 B–4 KiB, `lines` ≤ 32 strings of ≤ 200 chars, `ok` and `cancel` 1–32 chars (`cancel` defaults to
+  the host's "Cancel"). Their `body` and `lines` are readable stops of at most 600 characters, cut as richText's are
+  (§6.4) and at line breaks first, and an `openUrl` sheet's address and QR code are readable stops too, so the D-pad
+  reaches all of a tall one.
 - `ui.confirm`: resolves `true` for OK and `false` for Cancel, B, or the surface closing. `destructive: true`
   draws OK as danger and puts the initial focus on Cancel. After a dismissal (above), `EPERM`.
 - `ui.details`: resolves `{}` when the user closes it. After a dismissal (above), `EPERM`.
@@ -2756,12 +2758,13 @@ they leave out.
     (§6.2). A surface's element tree is in a Steam `Focusable` container (B that the tree leaves unused goes to the
     point: back to the Quick Access list, or to Steam), which takes Steam's focus over from a focused placeholder; a
     host dialog of the instance (an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn over it by the §6 renderer
-    (a Quick Access tab's in Steam's main window, §7.3), and Steam's focus moves into it and stays there (the D-pad
-    does not leave it) until it is answered or closed; one over an element-tree modal is a sheet, a Steam modal of
-    its own on top of it in the main window (as a Quick Access tab's is, §7.3), so nothing of the plugin's covers
-    it, while the modal stays as it is under it; one already open when a modal opens moves into a sheet on top of
-    it, which opens before the dialog leaves where it was. While a host dialog of the instance is open, its element
-    trees' handlers and links send nothing. `ui.ref`'s `focus` focuses its node's own focus stop, else its first.
+    (a Quick Access tab's in Steam's main window, §7.3), and Steam's focus moves into it, on the dialog's first
+    focus (§5.3), and stays there (the D-pad does not leave it) until it is answered or closed; one over an
+    element-tree modal is a sheet, a Steam modal of its own on top of it in the main window (as a Quick Access tab's
+    is, §7.3), so nothing of the plugin's covers it, while the modal stays as it is under it; one already open when
+    a modal opens moves into a sheet on top of it, which opens before the dialog leaves where it was. While a host
+    dialog of the instance is open, its element trees' handlers and links send nothing. `ui.ref`'s `focus` focuses
+    its node's own focus stop, else its first.
 13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
     adversarial review. Since an element-look plugin can look like Steam where no host bar is
     drawn (a game-page section), catalogue review checks it for imitations of Steam's or Bathysphere's own UI.
