@@ -537,6 +537,23 @@ test("the host-written Button is a focus stop A presses; an uncontrolled TextFie
   assert.deepEqual(pageErrors, []);
 });
 
+test("a node with ref whose element is made again (a new tag, the same key) reports its box once, not with every later tree", async () => {
+  const t = (tag: string) => (): Node => tree({ key: "plain", tag, ref: true, children: [{ key: "pt", text: "plain" }] }, buttons("First"));
+  await start(t("div"));
+  await section();
+  await host.until(() => host.ops("ui.layout").some((m) => (m.p["boxes"] as Record<string, unknown>)["plain"]), "the box");
+  // React makes the element again: its ref is called with null, then with the new element
+  await host.push("surface.tree", { ...at, tree: t("section")(), rev: 9 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('${SCOPE} section')`), "the new element");
+  await host.push("surface.tree", { ...at, tree: t("section")(), rev: 10 });
+  await sleep(400);
+  const from = host.ops("ui.layout").length;
+  await host.push("surface.tree", { ...at, tree: t("section")(), rev: 11 });
+  await sleep(400);
+  assert.deepEqual(host.ops("ui.layout").slice(from).flatMap((m) => Object.keys(m.p["boxes"] as object)), []);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("a view that switches targets in one render (element, §6, element) counts the new target's mount", async () => {
   await start(() => tree(buttons("First", "Second")));
   await section();
