@@ -310,18 +310,27 @@ pub fn build(ctx: &HostCtx, config: BrokerConfig) -> BrokerParts {
     }
 }
 
-/// Per-plugin locks (one critical section per plugin's storage, secrets or files).
-#[derive(Debug, Default)]
-pub(crate) struct KeyedLocks {
-    locks: Mutex<HashMap<PluginId, Arc<Mutex<()>>>>,
+/// Per-plugin state, made on first use.
+#[derive(Debug)]
+pub(crate) struct Keyed<T> {
+    map: Mutex<HashMap<PluginId, Arc<T>>>,
 }
 
-impl KeyedLocks {
-    /// The lock of `plugin` (lock it inside the blocking task that does the work).
-    pub(crate) fn get(&self, plugin: &PluginId) -> Arc<Mutex<()>> {
-        self.locks.lock().unwrap_or_else(|p| p.into_inner()).entry(plugin.clone()).or_default().clone()
+impl<T> Default for Keyed<T> {
+    fn default() -> Self {
+        Keyed { map: Mutex::default() }
     }
 }
+
+impl<T: Default> Keyed<T> {
+    /// The state of `plugin` (for a lock: lock it inside the blocking task that does the work).
+    pub(crate) fn get(&self, plugin: &PluginId) -> Arc<T> {
+        self.map.lock().unwrap_or_else(|p| p.into_inner()).entry(plugin.clone()).or_default().clone()
+    }
+}
+
+/// Per-plugin locks (one critical section per plugin's storage, secrets or files).
+pub(crate) type KeyedLocks = Keyed<Mutex<()>>;
 
 /// Lock a per-plugin lock, surviving poisoning (a panicking writer leaves files consistent:
 /// every write is atomic).
@@ -337,6 +346,7 @@ pub(crate) struct Shared {
     pub(crate) storage_locks: KeyedLocks,
     pub(crate) secrets_locks: KeyedLocks,
     pub(crate) files_locks: KeyedLocks,
+    pub(crate) files_saving: Keyed<fs::Saving>,
     pub(crate) secrets_key: secrets::KeyCache,
     pub(crate) egress: net::Egress,
     pub(crate) host_copy_at: Mutex<Option<tokio::time::Instant>>,
@@ -361,6 +371,7 @@ impl Shared {
             storage_locks: KeyedLocks::default(),
             secrets_locks: KeyedLocks::default(),
             files_locks: KeyedLocks::default(),
+            files_saving: Keyed::default(),
             secrets_key: secrets::KeyCache::default(),
             host_copy_at: Mutex::new(None),
             actions: Mutex::default(),

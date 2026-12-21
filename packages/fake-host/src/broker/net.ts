@@ -3,7 +3,7 @@
  * `net.fetch` (§5.4) against a mock table or a local server. The host rules are hostd's: https
  * only, the host must be one of the manifest's `network` hosts (ASCII case-insensitive, no
  * subdomains; a `when` host only while its toggle is on) or a non-group `media` host, port 443
- * only, no redirects followed, dropped and host-set headers, 5 MiB decoded body limit, the inline
+ * only, no redirects followed, dropped and host-set headers, 5 MiB decoded body limit (50 MiB with `saveTo`), the inline
  * rule (else `saveTo`), `ETIMEDOUT`, `ENET`, and at most 8 in flight (the broker's limiter).
  */
 import { request as httpRequest } from "node:http";
@@ -178,7 +178,7 @@ function forward(server: string, req: NetRequest, host: string, timeoutMs: numbe
         let size = 0;
         res.on("data", (c: Buffer) => {
           size += c.length;
-          if (size > max * 4) {
+          if (size > max * 2) {
             r.destroy(new BrokerError("EQUOTA", `the response body is over ${max >> 20} MiB`));
             return;
           }

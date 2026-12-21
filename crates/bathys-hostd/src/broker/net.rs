@@ -357,25 +357,19 @@ impl Egress {
             .filter(|(n, _)| n == "content-encoding")
             .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
             .collect();
-        let mut decoder = decode::Decoder::new(&codings, req.max_body);
         let mut body_len = 0u64;
-        {
-            let mut counted = |c: &[u8]| -> RpcResult<()> {
-                body_len += c.len() as u64;
-                sink(c)
-            };
-            let mut raw = |c: &[u8]| decoder.write(c, &mut counted);
-            reader
-                .read_body(framing, req.max_body.saturating_mul(2), &mut raw)
-                .await
-                .map_err(|e| map_http(e, req.max_body))?;
-        }
         let mut counted = |c: &[u8]| -> RpcResult<()> {
             body_len += c.len() as u64;
             sink(c)
         };
-        decoder.finish(&mut counted)?;
+        let mut decoder = decode::Decoder::new(&codings, req.max_body, &mut counted);
+        reader
+            .read_body(framing, req.max_body.saturating_mul(2), &mut |c: &[u8]| decoder.write(c))
+            .await
+            .map_err(|e| map_http(e, req.max_body))?;
+        decoder.finish()?;
         let decoded = decoder.decodes;
+        drop(decoder);
         let headers = head
             .headers
             .into_iter()
