@@ -194,8 +194,9 @@ test("refs: no focus or scroll while a host dialog of the instance is open; no f
   await host.push("ref", { ...at, key: "Second", op: "scrollIntoView" });
   await sleep(200);
   assert.equal(await host.fake("focused()"), dialog);
+  // A on its first focus, OK (§5.3)
   await host.fake(`press("A")`);
-  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:1", value: false });
+  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:1", value: true });
   assert.equal(events("h:5").length, 0);
   assert.deepEqual(pageErrors, []);
 });
@@ -971,8 +972,8 @@ test("a Quick Access tab's host dialog opens in Steam's main window, also after 
   assert.ok((await h.value<number>(`document.querySelector(".fake-modal-layer .bs-sheet").getBoundingClientRect().height`)) > 120);
   await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
   await h.fake(`press("A")`);
-  // (focus starts on Close)
-  assert.equal(await answer("d:1"), false);
+  // (focus starts on the confirm's OK, §5.3)
+  assert.equal(await answer("d:1"), true);
   await h.until(async () => !(await h.value<boolean>(`!!document.querySelector(".fake-modal-layer")`)), "the sheet closed");
   assert.equal(tabCloses(), 0);
   // Quick Access stays closed: the instance closes 3 s later

@@ -407,11 +407,25 @@ test("a host dialog of an element-tree instance (openUrl's sheet) shows over it,
   await host.push("dialog.open", { dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
   await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Open?")`), "the dialog");
   await page.screenshot({ path: join(SHOTS, "elements-dialog.png") });
-  // Steam's focus moved into it, on Close
+  // Steam's focus moved into it, on its first focus: the confirm's OK (§5.3), not its text above
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-slot", "Steam's focus in it");
+  assert.equal(await host.value<string>(`document.querySelector(".bs-layer .bs-focused")?.textContent`), "Open");
   await host.fake(`press("A")`);
-  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:1", value: false });
+  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:1", value: true });
   await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".bs-layer")`)), "the dialog closed");
   assert.equal(await host.value<boolean>(`!!document.querySelector('${SCOPE}')`), true);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a destructive host dialog of an element-tree instance starts on Cancel in Steam (§5.3)", async () => {
+  await start();
+  await section0();
+  await host.push("dialog.open", { dialogId: "d:2", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Delete?", body: "Gone for good.", ok: "Delete", destructive: true });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Delete?")`), "the dialog");
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-slot", "Steam's focus in it");
+  assert.equal(await host.value<string>(`document.querySelector(".bs-layer .bs-focused")?.textContent`), "Cancel");
+  await host.fake(`press("A")`);
+  assert.deepEqual((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p, { dialogId: "d:2", value: false });
   assert.deepEqual(pageErrors, []);
 });
 

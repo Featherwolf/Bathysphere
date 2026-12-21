@@ -216,7 +216,8 @@ export class RendererBridge {
       const already = this.steamFocused;
       this.steamFocused = true;
       this.el.setAttribute(FOCUSED_ATTR, "");
-      if (already && this.renderer.test.focusedId() !== null) return;
+      // a host dialog or popup keeps the focus it opened with (its first stops may be text, where A does nothing)
+      if (this.renderer.test.focusedId() !== null && (already || this.layered)) return void (already || this.centre());
       const fromBelow = !!prev && isAfter(prev, this.el);
       this.focusEdge(fromBelow);
       this.centre();

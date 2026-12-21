@@ -9,8 +9,9 @@ import { FocusEngine, type FocusHost, type Rect, type StopSpec } from "./focus.j
 import { checkDeliveredTree, type GateError } from "./gate.js";
 import { iconSvg } from "./icons.js";
 import { Input, type InputSink } from "./input.js";
-import type { DeliveredNode, Details, PanelNode } from "./nodes.js";
+import type { Block, DeliveredNode, Details, Inline, PanelNode } from "./nodes.js";
 import { qrSvg } from "./qr.js";
+import { groupBlocks } from "./richtext.js";
 import { codeBanners } from "./shell.js";
 import { fill } from "./text.js";
 import type {
@@ -583,20 +584,30 @@ export class Core implements CoreApi, FocusHost, InputSink {
   openDetails(details: Details, ctx: Ctx): void {
     const { layerEl, sheet } = this.sheet("dialog", details.title, ctx.modalId ? undefined : this.opts.pluginName);
     const layer = this.layer("dialog", sheet, layerEl, () => this.removeLayer(layer), this.strings.close);
-    this.dialogBody(sheet, details.body, details.lines);
+    this.dialogBody(layer, sheet, details.body, details.lines);
     const row = h(this.doc, "div", { class: "bs-sheet-buttons", "data-bs-flow": "row" });
     sheet.appendChild(row);
     const close = this.button(layer, row, "dialog/close", this.strings.close, () => this.removeLayer(layer), "primary");
     this.pushLayer(layer, close);
   }
 
-  private dialogBody(sheet: Element, body: string | undefined, lines: string[] | undefined): void {
+  /** A dialog's body and lines, in readable stops of at most 600 chars cut as richText's are: the D-pad reaches all of a tall one. */
+  private dialogBody(layer: Layer, sheet: Element, body: string | undefined, lines: string[] | undefined): void {
     const doc = this.doc;
-    if (body) {
-      const p = h(doc, "p", { class: "bs-sheet-body" }, body);
-      sheet.appendChild(p);
-    }
-    if (lines?.length) sheet.appendChild(h(doc, "ul", { class: "bs-sheet-lines" }, ...lines.map((l) => h(doc, "li", null, l))));
+    // line breaks are `br`s, which the cut prefers; a stop never starts or ends with one
+    const text = (b: Block): string => (b.t === "p" ? b.inl.map((x) => (x.t === "text" ? x.s : x.t === "br" ? "\n" : "")).join("").replace(/^\n+|\n+$/g, "") : "");
+    const blocks: Block[] = [];
+    if (body) blocks.push({ t: "p", inl: body.split("\n").flatMap((s, i): Inline[] => (i ? [{ t: "br" }, { t: "text", s }] : [{ t: "text", s }])) });
+    if (lines?.length) blocks.push({ t: "ul", items: lines.map((l) => [{ t: "p", inl: [{ t: "text", s: l }] }]) });
+    groupBlocks(blocks, 600).forEach((g, i) => {
+      const stop = h(doc, "div", { class: "bs-sheet-text" });
+      for (const b of g) {
+        if (b.t === "p") stop.appendChild(h(doc, "p", { class: "bs-sheet-body" }, text(b)));
+        else if (b.t === "ul") stop.appendChild(h(doc, "ul", { class: "bs-sheet-lines" }, ...b.items.map((it) => h(doc, "li", null, it.map(text).join("")))));
+      }
+      sheet.appendChild(stop);
+      layer.cleanup.push(this.focus.register(stop, { id: `dialog/text:${i}`, type: "dialog-text", readable: true }));
+    });
   }
 
   openSelect(title: string, options: PopupOption[], value: string, choose: (value: string) => void, returnTo: Element): void {
@@ -895,12 +906,14 @@ export class Core implements CoreApi, FocusHost, InputSink {
       sheet.appendChild(urlEl);
       const qr = qrSvg(doc, url, fill(this.strings.qrCode, { url }));
       if (qr) sheet.appendChild(qr);
+      // the address and its QR code are readable stops too: the D-pad brings them into view in a tall sheet
+      for (const [el, id] of [[urlEl, "dialog/url"], [qr, "dialog/qr"]] as const) if (el) layer.cleanup.push(this.focus.register(el, { id, type: "dialog-text", readable: true }));
       if (d.confirm) {
         sheet.appendChild(h(doc, "p", { class: "bs-warning" }, this.strings.openUrlWarning));
         // The confirm ignores input for its first second (§5.3).
         layer.inputUntil = Date.now() + 1000;
       }
-      this.dialogBody(sheet, d.body, d.lines);
+      this.dialogBody(layer, sheet, d.body, d.lines);
       const row = h(doc, "div", { class: "bs-sheet-buttons", "data-bs-flow": "row" });
       sheet.appendChild(row);
       const close = this.button(layer, row, "dialog/close", this.strings.close, () => answer(false), "secondary");
@@ -909,7 +922,7 @@ export class Core implements CoreApi, FocusHost, InputSink {
       this.pushLayer(layer, close);
       return;
     }
-    this.dialogBody(sheet, d.body, d.lines);
+    this.dialogBody(layer, sheet, d.body, d.lines);
     const row = h(doc, "div", { class: "bs-sheet-buttons", "data-bs-flow": "row" });
     sheet.appendChild(row);
     let initial: Element;
