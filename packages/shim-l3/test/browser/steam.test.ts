@@ -183,6 +183,24 @@ test("a page rebuild: the same host goes back within the grace, still mounted, n
   assert.equal((await host.until(() => host.lastHealth("gamePage"), "health"))["ok"], true);
 });
 
+test("a host dialog over a §6 game-page section covers the screen, not only the section", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")?.textContent.includes("Section notes for 570")`), "the tree");
+  // Steam's Chromium gives a size container layout containment, which keeps a fixed layer inside it
+  await host.value(`(() => { const s = document.createElement("style"); s.textContent = ".bs-root { contain: layout; }"; document.head.append(s); return 1; })()`);
+  await host.push("dialog.open", { dialogId: "d:4", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Delete shader cache?", body: "Notes will delete the shader cache of 1 game.", lines: ["Portal 2: 2.5 MB"], ok: "Delete", destructive: true });
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage] .bs-sheet")`), "the dialog");
+  const box = await host.value<{ layer: number; screen: number; fits: boolean }>(`(() => {
+    const s = document.querySelector(".bs-sheet");
+    return { layer: document.querySelector(".bs-layer").getBoundingClientRect().height, screen: innerHeight, fits: s.scrollHeight <= s.clientHeight + 1 };
+  })()`);
+  assert.ok(box.layer === box.screen && box.fits, JSON.stringify(box));
+  assert.deepEqual(pageErrors, []);
+});
+
 test("leaving the game page closes the surface", async () => {
   const inst = host.ops("surface.open").length;
   await host.fake(`navigate("/routes/library/home")`);
