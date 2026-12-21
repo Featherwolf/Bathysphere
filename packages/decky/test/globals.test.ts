@@ -188,8 +188,9 @@ test("the global Date takes the runtime's offsets, init's and each zone line's a
   delete bridge.utcOffsets;
 });
 
-test("without steam.apps.read there is no appStore, for plugins that test for it", () => {
+test("without steam.apps.read there is no appStore or collectionStore, for plugins that test for them", () => {
   assert.equal(g.appStore, undefined);
+  assert.equal(g.collectionStore, undefined);
 });
 
 test("self is globalThis; LocalizationManager has Steam's name of the language and no texts; MutationObserver never reports", () => {

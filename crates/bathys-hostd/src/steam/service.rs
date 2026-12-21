@@ -480,6 +480,31 @@ impl Svc {
         Ok(ctx)
     }
 
+    /// `steam.apps.library` (§5.3): a page of the user's games as Steam's client holds them, after `after`.
+    async fn library(&self, after: Option<AppId>, home: &HomeIds) -> RpcResult<b::LibraryPage> {
+        if !self.l2_healthy() {
+            return Err(rpc_err(
+                ErrorCode::Enotsup,
+                "the library is read in Steam, which Bathysphere cannot reach now",
+            ));
+        }
+        let Some(from) = after.map_or(Some(1), |a| a.0.checked_add(1)) else { return Ok(b::LibraryPage::default()) };
+        let req = ShimRequest::Internal { op: InternalOp::LibraryRead, appid: AppId(from), text: None };
+        let v = self.link.request(req, self.cfg.timing.internal_timeout).await?;
+        let bad = |e: String| rpc_err(ErrorCode::Einternal, format!("Steam's library: {e}"));
+        let mut page: b::LibraryPage = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
+        b::Validate::validate(&page).map_err(|e| bad(e.message))?;
+        // A next page only after a full one, from its last game: no answer can make a reader go round.
+        let full = page.games.len() == b::LIBRARY_PAGE_GAMES;
+        if page.games.first().is_some_and(|g| g.appid.0 < from)
+            || page.next != page.games.last().map(|g| g.appid).filter(|_| full)
+        {
+            return Err(bad("a page other than the one asked for".into()));
+        }
+        page.games.retain(|g| !home.is_home(g.appid.0) && !bathys_steam::shortcuts::is_shortcut_appid(g.appid.0));
+        Ok(page)
+    }
+
     /// May the plugin set artwork for `appid` (§5.3)? A game installed here or, for one that may see the library, any
     /// Steam knows; else `ENOENT`, also for Home.
     async fn known(&self, plugin: &crate::types::PluginCtx, appid: AppId) -> RpcResult<()> {
@@ -1399,6 +1424,16 @@ impl Svc {
                 let lp = b::parse_params::<methods::SteamAppsList>(p)?;
                 let shortcuts = plugin.has(Permission::SteamShortcutsRead);
                 to_value(&apps::list(&self.steam, lp.installed_only.unwrap_or(false), shortcuts, &home).await?)
+            }
+            "steam.apps.library" => {
+                let lp = b::parse_params::<methods::SteamAppsLibrary>(p)?;
+                // Its consent words name what it reads; those of an earlier revision did not (§5.3).
+                if self.ctx.state().read(|d| d.file.consent_words.get(&plugin.id).copied())
+                    < Some(bathys_proto::CONSENT_WORDS)
+                {
+                    return Err(rpc_err(ErrorCode::Eperm, "the plugin's consent did not name what the library read gives: an update or reinstall asks again"));
+                }
+                to_value(&self.library(lp.after, &home).await?)
             }
             "steam.apps.details" => {
                 let ap = b::parse_params::<methods::SteamAppsDetails>(p)?;

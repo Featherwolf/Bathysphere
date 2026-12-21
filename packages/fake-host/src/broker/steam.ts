@@ -118,6 +118,18 @@ export const steamMethods: Record<string, MethodImpl> = {
         return e;
       });
   },
+  "steam.apps.library": (p, ctx) => {
+    requireL2(ctx, "the library");
+    const games = [...ctx.state.apps.values()].filter((a) => !a.isShortcut && a.appid > ((p.after as number | undefined) ?? 0)).sort((a, b) => a.appid - b.appid);
+    const page = games.slice(0, 500).map((a) => {
+      const l = a.library ?? {};
+      const e: Record<string, unknown> = { appid: a.appid, name: a.name, installed: a.installed, tags: l.tags ?? [], deck: l.deck ?? 0, vrOnly: !!l.vrOnly, shared: !!l.shared, hidden: !!l.hidden };
+      for (const [k, v] of Object.entries({ reviewPct: l.reviewPct, added: l.added, lastPlayed: a.lastPlayed, playtimeMinutes: a.playtimeMinutes, cover: l.cover })) if (v !== undefined) e[k] = v;
+      return e;
+    });
+    const tagNames = Object.fromEntries(page.flatMap((g) => g.tags as number[]).filter((t) => ctx.state.tagNames[t] !== undefined).map((t) => [String(t), ctx.state.tagNames[t]!]));
+    return { games: page, tagNames, ...(games.length > 500 && { next: page[499]!.appid }) };
+  },
   "steam.apps.details": (p, ctx) => {
     const a = app(ctx, p.appid as number);
     const d: Record<string, unknown> = { appid: a.appid, name: a.name, installed: a.installed, isShortcut: a.isShortcut };

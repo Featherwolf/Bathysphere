@@ -55,6 +55,7 @@ import type {
   LaunchOptions,
   LaunchOptionsChange,
   LeasedKnob,
+  LibraryPage,
   PerformanceProfileInfo,
   PluginInfo,
   PowerConflict,
@@ -752,7 +753,7 @@ export const host = {
   },
 
   steam: {
-    /** Permission `steam.apps.read` (list/details/current), `steam.apps.launch` (launch). */
+    /** Permission `steam.apps.read` (list/library/details/current), `steam.apps.launch` (launch). */
     apps: {
       /** Sorted by appid. Non-Steam shortcuts appear only with `steam.shortcuts.read`. */
       list: async (options: { installedOnly?: boolean } = {}): Promise<AppSummary[]> => {
@@ -760,6 +761,12 @@ export const host = {
         if (options.installedOnly !== undefined) params.installedOnly = requireBool("steam.apps.list", "installedOnly", options.installedOnly);
         return call<AppSummary[]>("steam.apps.list", params);
       },
+      /**
+       * The user's games as Steam's client holds them, with their store tags, 500 a page by appid: pass `next` as
+       * `after` for the next page. Read in Steam (L2): `ENOTSUP` when Bathysphere cannot reach it.
+       */
+      library: async (after?: number): Promise<LibraryPage> =>
+        call<LibraryPage>("steam.apps.library", after === undefined ? {} : { after: requireAppid("steam.apps.library", after) }),
       /** `shortcut` is present only for shortcuts and only with `steam.shortcuts.read`. Unknown appid → `ENOENT`. */
       details: async (appid: number): Promise<AppDetails> =>
         call<AppDetails>("steam.apps.details", { appid: requireAppid("steam.apps.details", appid) }),

@@ -78,6 +78,12 @@
       "body": "{\"ok\":true}",
       "bodyEncoding": "utf8"
     },
+    "steam.apps.library": {
+      "games": [
+        {"appid": 413150, "name": "Stardew Valley", "installed": false, "tags": [597, 3964], "reviewPct": 98, "deck": 3, "vrOnly": false, "shared": false, "hidden": false, "added": 1600000000, "playtimeMinutes": 90, "cover": "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_600x900.jpg"}
+      ],
+      "tagNames": {"597": "Casual", "3964": "Pixel Graphics"}
+    },
     "steam.apps.list": [
       {
         "appid": 570,

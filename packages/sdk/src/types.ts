@@ -405,6 +405,40 @@ export interface AppSummary {
   playtimeMinutes?: number;
 }
 
+/** A game of the user's library as Steam's client holds it (§5.3 `steam.apps.library`). */
+export interface LibraryGame {
+  appid: number;
+  name: string;
+  installed: boolean;
+  /** Store tag ids, strongest first. */
+  tags: number[];
+  /** Percent of positive reviews, when the store has a score. */
+  reviewPct?: number;
+  /** Steam Deck rating: 0 unknown, 1 unsupported, 2 playable, 3 verified. */
+  deck: number;
+  vrOnly: boolean;
+  /** Shared through Steam Family, not the user's own. */
+  shared: boolean;
+  /** In the user's hidden collection. */
+  hidden: boolean;
+  /** When the user got it, Unix seconds. */
+  added?: number;
+  /** Unix seconds. */
+  lastPlayed?: number;
+  playtimeMinutes?: number;
+  /** The portrait cover on Steam's image server. */
+  cover?: string;
+}
+
+/** One page of `steam.apps.library`. */
+export interface LibraryPage {
+  games: LibraryGame[];
+  /** Tag names in Steam's language, by tag id. */
+  tagNames: Record<string, string>;
+  /** Pass as `after` for the next page; absent on the last. */
+  next?: number;
+}
+
 /** The effective compatibility tool of an app (§5.3 `steam.apps.details`). */
 export interface CompatTool {
   /** The tool's internal name, e.g. `proton_9`. */

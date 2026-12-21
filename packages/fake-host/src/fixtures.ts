@@ -77,6 +77,8 @@ export interface AppFixture {
   files?: { install?: Record<string, FileFixture>; prefix?: Record<string, FileFixture> };
   /** `steam.gamefiles.fileVersion` answers per path (else the host parses the PE file). */
   fileVersions?: Record<string, { fileVersion: string; productVersion: string } | null>;
+  /** What Steam's client holds of a game (`steam.apps.library`); every other field as the host's defaults. */
+  library?: { tags?: number[]; reviewPct?: number; deck?: number; vrOnly?: boolean; shared?: boolean; hidden?: boolean; added?: number; cover?: string };
 }
 
 export interface SteamFixtures {
@@ -88,6 +90,8 @@ export interface SteamFixtures {
   /** Apps running now (`steam.apps.running`). Defaults to `[current]`. */
   running?: number[];
   user?: { steamid: string; persona: string } | null;
+  /** Store tag names by id, in Steam's language (`steam.apps.library`). */
+  tagNames?: Record<string, string>;
   /** Whether the Steam client runs (`session.env.read {source: "steam"}`). Default true. */
   clientRunning?: boolean;
   /** The plugin-callable allowlist (§7.2). Default: empty (every `steam.call` is `EPERM`). */

@@ -344,6 +344,7 @@ const SPECS: Record<string, MethodParams> = {
     },
   ),
   "steam.apps.list": M({ installedOnly: opt(bool) }),
+  "steam.apps.library": M({ after: opt(appid) }),
   "steam.apps.details": M({ appid }),
   "steam.apps.current": EMPTY,
   "steam.apps.launch": M({ appid }),

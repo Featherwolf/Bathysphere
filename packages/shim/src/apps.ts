@@ -8,7 +8,7 @@
 // appids. hostd removes Home's shortcut (§8.3) and dedupes against its own running set.
 import type { Adapter } from "./adapter";
 import { ShimError } from "./errors";
-import { isBag, items, member, num } from "./probe";
+import { invoke, isBag, items, member, num, path } from "./probe";
 import type { Registry } from "./registry";
 import { toAppId } from "./wire";
 
@@ -40,6 +40,64 @@ export function appName(adapter: Adapter, appid: number): { name: string } {
   const name = member(get.call(store, appid), "display_name");
   return { name: typeof name === "string" ? name.slice(0, 256) : "" };
 }
+
+const GAME = 1;
+const PAGE = 500;
+const ids = (v: unknown, cap: number) => new Set(items(v, cap).map((a) => toAppId(isBag(a) ? member(a, "appid") : a)));
+const secs = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
+const text = (v: unknown, max: number) => (typeof v === "string" ? [...v.replace(/[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, "")].slice(0, max).join("") : "");
+/** A cover hostd takes (bathys_proto `is_steam_cover`): https, a host of Steam's image server, printable ASCII. */
+const COVER = /^https:\/\/[a-z0-9.-]+\.steamstatic\.com\/[\x21-\x7e]{1,480}$/;
+
+/**
+ * `library.read`: the signed-in user's games from app id `from` on, as Steam's client holds them (SPEC §5.3
+ * `steam.apps.library`), at most 500, with the names of their tags.
+ */
+export function libraryRead(adapter: Adapter, from: number): Record<string, unknown> {
+  const store = adapter.store("appStore");
+  const all = items(member(store, "allApps"), 100_000).filter((a) => member(a, "app_type") === GAME);
+  if (!isBag(store) || all.length === 0) throw new ShimError("ENOTSUP", "Steam has not loaded the library");
+  const byId = new Map<number, unknown>();
+  for (const a of all) {
+    const id = toAppId(member(a, "appid"));
+    if (id !== null && id >= from) byId.set(id, a);
+  }
+  const order = [...byId.keys()].sort((a, b) => a - b);
+  const hidden = ids(path(invoke(adapter.store("collectionStore"), "GetCollection", "hidden"), "allApps"), 100_000);
+  const tagNames: Record<string, string> = {};
+  const games = order.slice(0, PAGE).map((appid) => {
+    const a = byId.get(appid);
+    const tags = items(member(a, "store_tag"), 32).filter((t): t is number => Number.isInteger(t) && (t as number) >= 0 && (t as number) < 2 ** 32);
+    for (const t of tags) tagNames[t] ??= text(invoke(store, "GetLocalizationForStoreTag", t), 64);
+    // Steam leaves the percentage 0 for a game with no score.
+    const review = num(member(a, "review_score_with_bombs")) ? num(member(a, "review_percentage_with_bombs")) : undefined;
+    const deck = num(member(a, "steam_deck_compat_category"));
+    const cover = [invoke(store, "GetVerticalCapsuleURLForApp", a)].flat().find((u) => typeof u === "string" && u.length <= 512 && COVER.test(u));
+    return {
+      appid,
+      name: text(member(a, "display_name"), 256),
+      installed: path(a, "local_per_client_data", "installed") === true || member(a, "installed") === true,
+      tags,
+      ...(review !== undefined && review >= 0 && review <= 100 && { reviewPct: Math.round(review) }),
+      deck: deck !== undefined && [0, 1, 2, 3].includes(deck) ? deck : 0,
+      vrOnly: member(a, "vr_only") === true,
+      shared: invoke(a, "BIsBorrowed") === true,
+      hidden: hidden.has(appid),
+      ...opt("added", secs(member(a, "rt_purchased_time"))),
+      ...opt("lastPlayed", secs(member(a, "rt_last_time_played"))),
+      ...opt("playtimeMinutes", secs(member(a, "minutes_playtime_forever"))),
+      ...opt("cover", cover),
+    };
+  });
+  for (const [k, v] of Object.entries(tagNames)) if (v === "") delete tagNames[k];
+  return {
+    games,
+    tagNames,
+    ...(order.length > PAGE && { next: order[PAGE - 1] }),
+  };
+}
+
+const opt = (k: string, v: unknown) => (v === undefined ? {} : { [k]: v });
 
 /**
  * `app.artworkChanged`: Steam looks at an app's custom images again when its logo position is written, so the app's is

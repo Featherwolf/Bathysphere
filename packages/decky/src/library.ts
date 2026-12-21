@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 /**
- * Steam's library as plugins read it (SPEC §5.6), for a manifest with `steam.apps.read`: `appStore` over a copy of
- * `steam.apps.list`, read before the plugin's modules run and again when a surface opens, and the app details of
- * `steam.apps.details`. Both have the fields named here, as the host knows them; Steam's others are undefined.
+ * Steam's library as plugins read it (SPEC §5.6), for a manifest with `steam.apps.read`: `appStore` and
+ * `collectionStore` over a copy of `steam.apps.list` and `steam.apps.library`, read before the plugin's modules run and
+ * again when a surface opens, and the app details of `steam.apps.details`. They have the fields named here, as the
+ * host knows them; Steam's others are undefined.
  */
 import { bg, bridge, broker, opt } from "./renderer.js";
 
 type App = { appid: number; name: string; installed: boolean; isShortcut?: boolean; sizeOnDisk?: number; lastPlayed?: number; playtimeMinutes?: number };
+type Game = App & { tags: number[]; reviewPct?: number; deck: number; vrOnly: boolean; shared: boolean; hidden: boolean; added?: number; cover?: string };
 const apps = new Map<number, object>();
+const hidden = new Set<number>();
+let tagNames: Record<string, string> = {};
 const asked = new Set<number>();
 /** An app's overview; for one the library does not list, Steam's name is asked for the next look. */
 const byAppID = (appid: number) => {
@@ -25,6 +29,13 @@ const appStore = {
   get allApps() {
     return [...apps.values()];
   },
+  GetLocalizationForStoreTag: (tag: number) => tagNames[tag],
+  GetVerticalCapsuleURLForApp: (app: { cover?: string }) => app?.cover,
+};
+const hiddenApps = { id: "hidden", get allApps() { return [...hidden].flatMap((id) => apps.get(id) ?? []); }, get apps() { return new Set(hidden); } };
+const collectionStore = {
+  GetCollection: (id: string) => (id === "hidden" ? hiddenApps : undefined),
+  BIsHidden: (appid: number) => hidden.has(Number(appid)),
 };
 
 /** Adds an app or updates its overview, which stays the same object, as Steam's does. */
@@ -37,6 +48,7 @@ export function know({ appid, name, installed, isShortcut = appid >= 2 ** 31, ..
     ...opt("size_on_disk", a.sizeOnDisk !== undefined && `${a.sizeOnDisk}`),
     ...opt("rt_last_time_played", a.lastPlayed),
     ...opt("minutes_playtime_forever", a.playtimeMinutes),
+    local_per_client_data: { installed },
     BIsShortcut: () => isShortcut,
     BIsModOrShortcut: () => isShortcut,
   };
@@ -48,12 +60,42 @@ let readAt = 0;
 export async function loadLibrary() {
   if (!bridge().manifest.permissions?.includes("steam.apps.read") || Date.now() - readAt < 60_000) return;
   readAt = Date.now();
-  (globalThis as any).appStore = appStore;
+  Object.assign(globalThis, { appStore, collectionStore });
   const list = (await broker("steam.apps.list", {})) as App[];
   const now = new Set(list.map((a) => a.appid));
   // A non-Steam game is always installed; the list leaves them out without steam.shortcuts.read.
-  for (const [appid, o] of apps) if (!now.has(appid) && appid < 2 ** 31) Object.assign(o, { installed: false });
+  for (const [appid, o] of apps) if (!now.has(appid) && appid < 2 ** 31) Object.assign(o, { installed: false, local_per_client_data: { installed: false } });
   list.forEach(know);
+  // The rest of the library only Steam's client holds: without it, the games installed or played here.
+  const games: Game[] = [];
+  const names: Record<string, string> = {};
+  try {
+    // At most 100 pages (50,000 games), each after the last.
+    for (let after: number | undefined, n = 0; n < 100; n++) {
+      const page = (await broker("steam.apps.library", after === undefined ? {} : { after })) as { games: Game[]; tagNames: Record<string, string>; next?: number };
+      games.push(...page.games);
+      Object.assign(names, page.tagNames);
+      if (page.next === undefined || page.next <= (after ?? 0)) break;
+      after = page.next;
+    }
+  } catch {
+    return;
+  }
+  tagNames = names;
+  hidden.clear();
+  for (const g of games) {
+    know(g);
+    if (g.hidden) hidden.add(g.appid);
+    Object.assign(apps.get(g.appid)!, {
+      store_tag: g.tags,
+      steam_deck_compat_category: g.deck,
+      vr_only: g.vrOnly,
+      BIsBorrowed: () => g.shared,
+      ...opt("review_percentage_with_bombs", g.reviewPct),
+      ...opt("rt_purchased_time", g.added),
+      ...opt("cover", g.cover),
+    });
+  }
 }
 
 /** `SteamClient.Apps.RegisterForAppDetails`: one callback with the details as they are now, none for an app the host does not know. */

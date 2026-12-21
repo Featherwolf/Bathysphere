@@ -371,6 +371,70 @@ async fn the_name_of_a_game_never_installed_here_is_steams() {
     h.shutdown().await;
 }
 
+/// `steam.apps.library`: Steam's own pages, checked, without shortcuts or Home; refused without the shim.
+#[tokio::test]
+async fn the_library_is_steams_pages_checked() {
+    let link = FakeShimLink::connected();
+    let game = |appid: u32| json!({"appid": appid, "name": "G", "installed": false, "tags": [19], "deck": 3, "vrOnly": false, "shared": false, "hidden": false});
+    link.respond(move |r| match r {
+        ShimRequest::Internal { op: InternalOp::LibraryRead, appid: AppId(1), .. } => {
+            Ok(json!({"games": (0..500).map(|i| game(570 + i)).collect::<Vec<_>>(), "tagNames": {"19": "Action"}, "next": 1069}))
+        }
+        ShimRequest::Internal { op: InternalOp::LibraryRead, appid: AppId(7), .. } => {
+            Ok(json!({"games": [], "tagNames": {}, "next": 7}))
+        }
+        ShimRequest::Internal { op: InternalOp::LibraryRead, appid: AppId(1070), .. } => {
+            Ok(json!({"games": [game(2000), game(2_147_483_649)], "tagNames": {}}))
+        }
+        ShimRequest::Internal { op: InternalOp::LibraryRead, appid: AppId(9), .. } => {
+            Ok(json!({"games": [{"appid": 620, "name": "G", "installed": false, "tags": [], "deck": 7, "vrOnly": false, "shared": false, "hidden": false}], "tagNames": {}}))
+        }
+        _ => Err(RpcError::new(ErrorCode::Etimedout, "no answer")),
+    });
+    let m = manifest(json!({"permissions": ["steam.apps.read"]}));
+    let c = call_ctx(&m, &[Permission::SteamAppsRead]);
+    let off = HarnessBuilder::new().fake_steam().start().await;
+    off.ctx().state().update(|d| Ok(d.file.consent_words.insert(c.plugin.id.clone(), 1))).unwrap();
+    assert_eq!(
+        code(call(&off, &c, "steam.apps.library", json!({})).await),
+        ErrorCode::Enotsup,
+        "only Steam has the library"
+    );
+    off.shutdown().await;
+    let link2 = link.clone();
+    let h = HarnessBuilder::new().fake_steam().configure(move |c| c.steam.link_override = Some(link2)).start().await;
+    h.ctx().set_setting("layers.l2", &json!(true)).unwrap();
+    let ctx = h.ctx().clone();
+    wait_for("L2 ok", || ctx.layer_health().l2.state == LayerState::Ok).await;
+    let e = call(&h, &c, "steam.apps.library", json!({})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Eperm, "consent of earlier words did not name it: {e:?}");
+    ctx.state().update(|d| Ok(d.file.consented_api.insert(c.plugin.id.clone(), "1.2.0".into()))).unwrap();
+    assert_eq!(
+        code(call(&h, &c, "steam.apps.library", json!({})).await),
+        ErrorCode::Eperm,
+        "a 1.2.0 host that showed the old words"
+    );
+    ctx.state().update(|d| Ok(d.file.consent_words.insert(c.plugin.id.clone(), 1))).unwrap();
+    let page = call(&h, &c, "steam.apps.library", json!({})).await.unwrap();
+    assert_eq!((page["games"][0]["appid"].clone(), page["tagNames"].clone()), (json!(570), json!({"19": "Action"})));
+    assert_eq!(page["next"], 1069);
+    let last = call(&h, &c, "steam.apps.library", json!({"after": page["next"]})).await.unwrap();
+    assert_eq!(last["games"].as_array().unwrap().len(), 1, "no shortcut: {last}");
+    assert_eq!((last["games"][0]["appid"].clone(), last.get("next")), (json!(2000), None));
+    let e = call(&h, &c, "steam.apps.library", json!({"after": 6})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Einternal, "a next page after one that is not full would go round: {e:?}");
+    assert_eq!(
+        call(&h, &c, "steam.apps.library", json!({"after": 4_294_967_295u32})).await.unwrap(),
+        json!({"games": [], "tagNames": {}})
+    );
+    let e = call(&h, &c, "steam.apps.library", json!({"after": 8})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Einternal, "a Deck rating out of range is refused: {e:?}");
+    let none = call_ctx(&m, &[]);
+    assert_eq!(code(call(&h, &none, "steam.apps.library", json!({})).await), ErrorCode::Eperm);
+    assert_eq!(code(call(&h, &c, "steam.apps.library", json!({"after": 0})).await), ErrorCode::Einval);
+    h.shutdown().await;
+}
+
 /// Artwork of a game never installed here: for a plugin that may see the library, when Steam knows the game. Undoing
 /// needs only the plugin's own record, and Steam is told when there was something to undo.
 #[tokio::test]

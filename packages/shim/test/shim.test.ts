@@ -303,6 +303,44 @@ test("shim.internal app.name: Steam's name of an app, installed or not", async (
   for (const p of [{}, { appid: 0 }, { appid: 620, text: "x" }]) assert.equal(errCode(await r.ask("shim.internal", { id: 2, op: "app.name", ...p })), "EINVAL", JSON.stringify(p));
 });
 
+test("shim.internal library.read: the games from an app id on, 500 a page, with their tags' names and covers", async () => {
+  const r = rig();
+  const a = (id: number) => r.fake.apps.get(id) as unknown as Record<string, unknown>;
+  Object.assign(a(413150), {
+    store_tag: [597, 3964, -1, 1.5], review_score_with_bombs: 8, review_percentage_with_bombs: 97.6, steam_deck_compat_category: 3, rt_purchased_time: 1600000000,
+    BIsBorrowed: () => true,
+  });
+  Object.assign(a(620), { display_name: "Portal\u0007 \u202e2", steam_deck_compat_category: 9, vr_only: true, review_score_with_bombs: 8, review_percentage_with_bombs: 140 });
+  Object.assign(a(570), { review_score_with_bombs: 0, review_percentage_with_bombs: 0 });
+  Object.assign(r.fake.stores.appStore as object, {
+    GetLocalizationForStoreTag: (t: number) => ({ 597: "Casual", 3964: "Pixel Graphics" })[t],
+    GetVerticalCapsuleURLForApp: (o: { appid: number }) =>
+      o.appid === 413150 ? ["https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_600x900.jpg"] : o.appid === 570 ? "https://cdn.steamstatic.com/a\u0001.jpg" : "https://evil.example/x.jpg",
+  });
+  (r.root as Record<string, unknown>).collectionStore = { GetCollection: (id: string) => (id === "hidden" ? { allApps: [{ appid: 570 }] } : undefined) };
+  const read = async (appid: number) => (await r.ask("shim.internal", { id: 1, op: "library.read", appid })).v as { games: Record<string, unknown>[]; tagNames: object; next?: number };
+  const all = await read(1);
+  assert.deepEqual(all.games.map((g) => g.appid), [570, 620, 413150], "games only, by app id: no shortcut");
+  assert.deepEqual(all.games[2], {
+    appid: 413150, name: "Stardew Valley", installed: true, tags: [597, 3964], reviewPct: 98, deck: 3, vrOnly: false, shared: true, hidden: false,
+    added: 1600000000, playtimeMinutes: 90, cover: "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_600x900.jpg",
+  });
+  assert.deepEqual(all.games[1], { appid: 620, name: "Portal 2", installed: false, tags: [], deck: 0, vrOnly: true, shared: false, hidden: false, playtimeMinutes: 90 }, "out-of-range values left out");
+  assert.equal(all.games[0]!.hidden, true);
+  assert.deepEqual([all.games[0]!.reviewPct, all.games[0]!.cover], [undefined, undefined], "no score: no percentage; a cover hostd would refuse is left out");
+  assert.deepEqual(all.tagNames, { 597: "Casual", 3964: "Pixel Graphics" });
+  assert.equal(all.next, undefined);
+  assert.deepEqual((await read(621)).games.map((g) => g.appid), [413150]);
+  for (let id = 1; id <= 600; id++) r.fake.apps.set(1_000_000 + id, { appid: 1_000_000 + id, display_name: `G${id}`, app_type: 1 });
+  const first = await read(1);
+  assert.equal(first.games.length, 500);
+  assert.equal(first.next, first.games[499]!.appid);
+  assert.equal((await read(first.next! + 1)).games.length, 103);
+  for (const p of [{}, { appid: 0 }, { appid: 1, text: "x" }]) assert.equal(errCode(await r.ask("shim.internal", { id: 2, op: "library.read", ...p })), "EINVAL", JSON.stringify(p));
+  r.fake.apps.clear();
+  assert.equal(errCode(await r.ask("shim.internal", { id: 3, op: "library.read", appid: 1 })), "ENOTSUP", "before Steam has the library");
+});
+
 test("shim.internal has only the launch-option ops and app.name: the old extension reads are refused and read nothing", async () => {
   const r = rig();
   r.fake.notifyLifetime(570, 1, true);

@@ -145,7 +145,7 @@ A plugin can use only what its manifest lists and the user agreed to at install.
 | `NavigateToExternalWeb`, `window.open` | `ui.openUrl` |
 | `SteamClient` methods | `steam.shim` and the method's own permission; a write also a `steamWrites` entry |
 | `SetCustomArtworkForApp`, `ClearCustomArtworkForApp` | `steam.artwork`; for the first also `files.plugin`, and `steam.apps.read` for games not installed |
-| `appStore`, `RegisterForAppDetails` | `steam.apps.read`, and `steam.shortcuts.read` for non-Steam games |
+| `appStore`, `collectionStore` (the hidden collection), `RegisterForAppDetails` | `steam.apps.read`, and `steam.shortcuts.read` for non-Steam games; games not installed here and their store tags, review scores and Deck ratings while Steam runs |
 | files under your plugin's folder | `files.plugin` |
 
 Some actions need a press: the user pressing one of your controls in the last 2 seconds. Opening a page or a link,

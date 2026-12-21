@@ -356,3 +356,46 @@ fn results() {
     res_ok("systemd.user.units", json!([{"unit": "steam-launcher.service", "load": "loaded", "active": "active", "file": ""}]));
     res_ok("steam.call", json!({"anything": [1, null]}));
 }
+
+#[test]
+fn library_covers_are_steams_image_server_only() {
+    for ok in [
+        "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/library_600x900.jpg",
+        "https://steamcdn-a.akamaihd.net/x.jpg",
+    ] {
+        assert!(is_steam_cover(ok), "{ok}");
+    }
+    for bad in [
+        "http://shared.akamai.steamstatic.com/x.jpg",
+        "https://evil.example/x.steamstatic.com/x.jpg",
+        "https://x@evil.example/.steamstatic.com",
+        "https://evil.example\\.steamstatic.com/x",
+        "https://cdn.steamstatic.com:444/x",
+        "https://steamstatic.com.evil.example/x",
+        "https://cdn.steamstatic.com/a b",
+        "https://cdn.steamstatic.com/\u{7}",
+        "https://xn--stam-6qa.steamstatic.com.evil/x",
+    ] {
+        assert!(!is_steam_cover(bad), "{bad}");
+    }
+    assert!(!is_steam_cover(&format!("https://cdn.steamstatic.com/{}", "a".repeat(500))));
+    let game = |name: &str| LibraryGame {
+        appid: AppId(1),
+        name: name.into(),
+        installed: false,
+        tags: vec![],
+        review_pct: None,
+        deck: 0,
+        vr_only: false,
+        shared: false,
+        hidden: false,
+        added: None,
+        last_played: None,
+        playtime_minutes: None,
+        cover: None,
+    };
+    assert!(LibraryPage { games: vec![game("Portal 2")], ..Default::default() }.validate().is_ok());
+    for name in ["a\u{202E}b", "a\u{200B}b", "a\u{2067}b"] {
+        assert!(LibraryPage { games: vec![game(name)], ..Default::default() }.validate().is_err(), "{name:?}");
+    }
+}

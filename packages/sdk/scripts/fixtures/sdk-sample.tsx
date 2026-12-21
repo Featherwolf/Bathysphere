@@ -580,6 +580,8 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   await host.net.fetch("https://cdn.example.com/big.bin", { saveTo: "downloads/big.bin" });
   await host.steam.apps.list();
   await host.steam.apps.list({ installedOnly: true });
+  await host.steam.apps.library();
+  await host.steam.apps.library(1);
   await host.steam.apps.details(570);
   await host.steam.apps.current();
   await host.steam.apps.launch(570);
@@ -669,7 +671,7 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
   await host.steam.call("Apps.GetResolutionOverrideForApp", 570);
   await host.steam.call("System.GetSystemInfo");
   await host.steam.unregister(1);
-  await host.steam.store.get("appStore", "allApps.length");
+  await host.steam.store.get("appStore", "m_mapApps.size");
   await host.ui.refresh(parent);
   await host.ui.confirm({ title: "Delete all notes?", body: "This cannot be undone.", lines: ["2 notes"], ok: "Delete", cancel: "Keep", destructive: true });
   await host.ui.confirm({ title: "Continue?", body: "Plain confirm.", ok: "OK" });

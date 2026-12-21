@@ -3223,6 +3223,10 @@ pub struct StateFile {
     /// which gets no Steam writes or registrations, §7.2).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub consented_api: BTreeMap<PluginId, String>,
+    /// The revision of the consent words that asked each plugin's last consent ([`crate::CONSENT_WORDS`]; absent for
+    /// one before revision 1, §4.1).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub consent_words: BTreeMap<PluginId, u32>,
     /// Remembered `ui.openUrl` approvals: plugin → hosts (§5.3).
     pub open_url_approvals: BTreeMap<PluginId, Vec<String>>,
     /// Home's shortcut appid (§8.3).
