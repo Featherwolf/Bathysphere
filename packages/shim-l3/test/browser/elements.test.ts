@@ -909,7 +909,7 @@ test("a Menu modal: Steam's context menu, the host bar first; an item's press is
   assert.deepEqual(pageErrors, []);
 });
 
-test("a MenuItem outside Steam's context menu is Steam's DialogButton; with a host dialog open a Menu modal is Steam's modal, which draws the dialog", async () => {
+test("a MenuItem outside Steam's context menu is Steam's DialogButton; with a host dialog open a Menu modal is Steam's modal, and the dialog a sheet on top of it", async () => {
   await start(testPack("webpack"), () => {
     const s = section();
     s.children.push({ key: "stray", tag: "MenuItem", props: { onSelected: "h:50" }, children: [{ key: "strayt", text: "Stray item" }] });
@@ -925,8 +925,11 @@ test("a MenuItem outside Steam's context menu is Steam's DialogButton; with a ho
   await host.push("dialog.open", { dialogId: "d:2", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Open?", body: "example.com", ok: "Open", cancel: "Close" });
   await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")?.textContent.includes("Open?")`), "the dialog");
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:8", tree: menu(), rev: 9 });
-  await host.until(() => host.value<boolean>(`!!document.querySelector(".fake-modal-dialog")?.textContent.includes("Open?")`), "the dialog in Steam's modal");
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-sheet")?.textContent.includes("Open?")`), "the dialog in a sheet");
   assert.equal(await host.value<boolean>(`!!document.querySelector(".fakeContextMenu")`), false);
-  assert.equal(await host.value<boolean>(`!!document.querySelector(".fake-modal-dialog")?.textContent.includes("Date")`), true);
+  assert.equal(await host.value<boolean>(`[...document.querySelectorAll(".fake-modal-layer")].some((l) => !l.querySelector(".bathysphere-l3-sheet") && l.textContent.includes("Date"))`), true);
+  assert.equal(await host.value<boolean>(`[...document.querySelectorAll(".fake-modal-layer")].at(-1).contains(document.querySelector(".bs-layer"))`), true);
+  assert.equal(await host.value<number>(`document.querySelectorAll(".bs-layer").length`), 1);
+  assert.equal(await host.fake("focused()"), "bathysphere-l3-sheet");
   assert.deepEqual(pageErrors, []);
 });

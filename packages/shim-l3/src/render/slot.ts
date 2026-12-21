@@ -65,7 +65,6 @@ export interface SlotKit {
   SlotFocus: unknown;
   SurfaceView: unknown;
   Boundary: unknown;
-  dialogIn(surface: SurfaceInstance, modalId: string): El | null;
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
   openSheet(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null;
 }
@@ -205,8 +204,8 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
         { className: props.className ?? "bathysphere-l3-slot", "flow-children": "column", ref: node, ...(onBack ? { onCancelButton: () => (onBack(), true) } : {}) },
         R.h(kit.View, { t: surface.target }),
       ),
-      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it (or in its modal)
-      surface.bridge.layered && !surface.dialogInModal() ? R.h(SlotFocus, { bridge: surface.bridge, onNode: focusSoon }) : null,
+      // a host dialog (openUrl, confirm, details) of an element-tree instance: the renderer's, over it
+      surface.bridge.layered ? R.h(SlotFocus, { bridge: surface.bridge, onNode: focusSoon }) : null,
     );
   }
 
@@ -252,12 +251,6 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     }
   }
 
-  /** The instance's host dialog in its element-tree modal `modalId`, first after the bar (§6.8 rule 12). */
-  function dialogIn(surface: SurfaceInstance, modalId: string): El | null {
-    if (!surface.bridge.layered || surface.dialogIn !== modalId) return null;
-    return R.h(SlotFocus, { key: "layer", bridge: surface.bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon });
-  }
-
   /** A host dialog drawn by `bridge` in a Steam modal in `win`; Steam's own close of it is `cancel`. Its closer, or null. */
   function openSheet(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null {
     const { ModalRoot, showModal } = C;
@@ -282,5 +275,5 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     };
   }
 
-  return { SlotFocus, SurfaceView, Boundary, openTextEntry, dialogIn, openSheet };
+  return { SlotFocus, SurfaceView, Boundary, openTextEntry, openSheet };
 }
