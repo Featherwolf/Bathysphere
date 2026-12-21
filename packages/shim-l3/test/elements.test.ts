@@ -162,6 +162,33 @@ test("a key's ref callback is forgotten when its node goes; a window that went k
   untrackMoves();
 });
 
+test("a node made again keeps one ref callback once React has swapped them, and goes clean when removed right after", () => {
+  class El {}
+  const doc = { defaultView: { Element: El }, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as Document;
+  const inner = (t: Target) => t as unknown as { refs: Map<string, unknown>; els: Map<string, unknown> };
+  const [e1, e2] = [new El(), new El()];
+  // made again: React calls the render's callback with null for the old element, then with the new one
+  const t = new Target("p", doc, false, () => null, () => undefined);
+  const f = t.refOf("k");
+  f(e1);
+  f(null);
+  f(e2);
+  // the next render makes the key a callback again; React calls the old one with null, the new one with the element
+  const g = t.refOf("k");
+  f(null);
+  g(e2);
+  assert.deepEqual([inner(t).refs.get("k") === g, inner(t).els.get("k") === e2, t.refOf("k") === g], [true, true, true]);
+  // removed in the render right after it was made again: nothing of it stays
+  const u = new Target("p", doc, false, () => null, () => undefined);
+  const h = u.refOf("k");
+  h(e1);
+  h(null);
+  h(e2);
+  h(null);
+  assert.deepEqual([inner(u).els.size, inner(u).refs.size], [0, 0]);
+  untrackMoves();
+});
+
 test("the paint budget's kinds of drop are the ones ui.paint takes (schemas/shim-protocol.schema.json)", () => {
   type Rule = { if: { properties: { op: { const: string } } }; then: { properties: { p: { properties: { drops: { items: { properties: { kind: { enum: string[] } } } } } } } } };
   const schema = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../schemas/shim-protocol.schema.json"), "utf8")) as { $defs: { message: { allOf: Rule[] } } };

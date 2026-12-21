@@ -446,7 +446,8 @@ export class Target {
           this.els.set(key, el);
           this.sent.delete(key);
           this.ro?.observe(el);
-        } else if (el === null) {
+        } else if (el === null && (this.refs.get(key) ?? f) === f) {
+          // (not when another callback is the key's: React calls a replaced one with null after the new one is made)
           this.els.delete(key);
           this.sent.delete(key);
           this.refs.delete(key);
