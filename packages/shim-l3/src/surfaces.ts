@@ -6,7 +6,9 @@
 // `copy.done {plugin}` for a host Copy (clipboard.ts), and the pushes for them: `surface.tree`,
 // `modal.open`/`modal.closed`, `dialog.open`/`dialog.closed`.
 // Modals and host dialogs are drawn by the surface's renderer as its own layers (over the slot or
-// tab they belong to). Plugin instructions (`plugin.instructions`) are fetched once per plugin.
+// tab they belong to), except a Quick Access tab's host dialog: a renderer of its own draws it in a
+// Steam modal in the main window, as Quick Access may hide or close under it. Plugin instructions
+// (`plugin.instructions`) are fetched once per plugin.
 // (Phase D) An element tree (§6.8) is drawn by the element kit instead, a `Target` per instance and
 // per modal (render/elements.ts), with the `rev` of each tree; its modals open through Steam's
 // modal manager in the main window; hostd's `styles` and `ref` pushes reach them.
@@ -61,6 +63,8 @@ export interface SurfaceDeps {
   mainWindow?(): Window | null;
   /** The instance's host dialog drawn in its element-tree modal `modalId`, when it is there. */
   dialogLayer?(s: SurfaceInstance, modalId: string): unknown;
+  /** A Steam modal in `win` with `bridge`'s host dialog; `cancel` is Steam's own close of it. Its closer, or null. */
+  sheet?(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null;
 }
 
 /** One surface instance (a game-page section for one app, a Quick Access tab, or a route page). */
@@ -71,7 +75,8 @@ export class SurfaceInstance {
   private state: "idle" | "opening" | "open" | "closed" = "idle";
   paused = false;
   readonly modals = new Set<string>();
-  readonly dialogs = new Set<string>();
+  /** Its open host dialogs (hostd opens one at a time, §5.3). */
+  readonly dialogs = new Map<string, HostDialog>();
   lastActive = 0;
   /** The element tree's target while the newest tree is one (§6.8). */
   target: Target | null = null;
@@ -79,10 +84,17 @@ export class SurfaceInstance {
   readonly elementModals = new Map<string, { t: Target; close: (() => void) | null }>();
   /** The element-tree modal a host dialog of the instance is drawn in (on top, the modal's own parts hidden). */
   dialogIn: string | null = null;
-  /** Kept open, its view hidden, while Quick Access is hidden for its element-tree modals. */
+  /**
+   * A Quick Access tab's host dialog, not over one of its element-tree modals: drawn by a renderer of its own in a Steam
+   * modal in the main window, as Quick Access may hide or close under it (§7.3).
+   */
+  sheet: { d: HostDialog; bridge: RendererBridge; close: (() => void) | null } | null = null;
+  /** Kept open, its view hidden, while Quick Access is hidden or its sheet is open (§7.3). */
   away = false;
-  /** The last element-tree modal closed. */
-  onModalsClosed: (() => void) | null = null;
+  /** Holds on it while Quick Access is hidden (§7.3), each released by its timer. */
+  holds = 0;
+  /** Its last element-tree modal or its sheet closed. */
+  onLayersClosed: (() => void) | null = null;
   private readonly subs = new Set<() => void>();
 
   constructor(
@@ -93,22 +105,119 @@ export class SurfaceInstance {
     readonly doc: Document,
     private readonly onPause: (why: string) => void,
   ) {
-    const deps = set.deps;
-    this.bridge = new RendererBridge(doc, {
-      pluginName: mount.pluginName,
-      media: (ref) => deps.media.resolve(mount.plugin, ref),
+    // while its sheet is open, nothing the view says reaches hostd
+    this.bridge = this.newBridge(doc, (e) => void (this.sheet || this.event(e)), () => this.pause("the renderer failed"));
+    this.bridge.show(placeholderTree(mount.title), true);
+  }
+
+  private newBridge(doc: Document, onEvent: (e: RendererEvent) => void, onError: () => void): RendererBridge {
+    const { deps } = this.set;
+    const plugin = this.mount.plugin;
+    return new RendererBridge(doc, {
+      pluginName: this.mount.pluginName,
+      media: (ref) => deps.media.resolve(plugin, ref),
       canPlayVideo: (url) => deps.media.canPlayVideo(url),
-      instructions: (id) => set.instruction(mount.plugin, id),
-      onEvent: (e) => this.event(e),
+      instructions: (id) => this.set.instruction(plugin, id),
+      onEvent,
       ...(deps.textEntry ? { textEntry: deps.textEntry } : {}),
       tokens: deps.tokens(),
-      onError: () => this.pause("the renderer failed"),
+      onError,
     });
-    this.bridge.show(placeholderTree(mount.title), true);
+  }
+
+  /** Is a host dialog of the instance open? */
+  get hasDialog(): boolean {
+    return this.dialogs.size > 0;
+  }
+
+  openDialog(d: HostDialog): void {
+    this.dialogs.set(d.dialogId, d);
+    this.place(d);
+  }
+
+  /**
+   * Draw open host dialog `d`: in the element-tree modal it is over, on top (§6.8 rule 12); a Quick Access tab's in its
+   * sheet, as Quick Access may hide or close under it (§7.3); else over the instance's view.
+   */
+  private place(d: HostDialog): void {
+    this.dialogIn = d.over && this.elementModals.has(d.over) ? d.over : null;
+    if (!this.dialogIn && this.surface === "quickAccessTab" && this.openSheet(d)) return this.notify();
+    closeLayersIn(this.doc.defaultView);
+    this.bridge.openDialog(d);
+    this.notify();
+  }
+
+  /** `d` in a Steam modal in the main window, drawn by a renderer of its own; false when there is none to be had. */
+  private openSheet(d: HostDialog): boolean {
+    const win = this.set.deps.mainWindow?.();
+    const open = this.set.deps.sheet;
+    if (!win || !open || this.sheet) return false;
+    closeLayersIn(win);
+    // its renderer failing, and Steam's own close of it (Escape, a tap outside, taking it down), answer the dialog as its
+    // Cancel while it is still the instance's sheet; the instance goes on
+    let sheet: SurfaceInstance["sheet"] = null;
+    const end = (): void => void (sheet && this.sheet === sheet && this.cancel(d.dialogId));
+    const bridge = this.newBridge(win.document, (e) => this.event(e), end);
+    sheet = { d, bridge, close: null };
+    this.sheet = sheet;
+    bridge.setTree({ type: "panel", children: [] }, true);
+    const { over: _over, ...own } = d;
+    bridge.openDialog(own);
+    if (this.sheet !== sheet) return true;
+    sheet.close = open(win, bridge, end);
+    if (sheet.close) {
+      // the view hides at once (Steam's focus stays in the sheet), not at the point's next look
+      this.setAway(true);
+      return true;
+    }
+    this.sheet = null;
+    bridge.destroy();
+    return false;
+  }
+
+  private dropSheet(): void {
+    const s = this.sheet;
+    if (!s) return;
+    this.sheet = null;
+    s.close?.();
+    s.bridge.destroy();
+    if (!this.elementModals.size) this.onLayersClosed?.();
+  }
+
+  /** A Quick Access tab's dialog drawn in an element-tree modal that went: into its sheet, as a new one would be. */
+  private replace(): void {
+    this.dialogIn = null;
+    if (this.surface !== "quickAccessTab") return this.notify();
+    for (const d of this.dialogs.values()) {
+      this.bridge.closeDialog(d.dialogId);
+      const { over: _over, ...own } = d;
+      this.place(own);
+    }
+  }
+
+  /** Answer open host dialog `id` as its Cancel (`null` for details) while the instance is open, and close it. */
+  private cancel(id: string): void {
+    const d = this.dialogs.get(id);
+    if (!d) return;
+    if (this.state === "open") void this.set.deps.host.request("dialog.answer", { dialogId: id, value: d.kind === "details" ? null : false }).catch((e) => this.set.deps.log.add(`dialog.answer failed: ${String(get(e, "code") ?? e)}`));
+    this.closeDialog(id);
+  }
+
+  /** Host dialog `id` closed (answered, or by hostd). */
+  closeDialog(id: string): void {
+    this.dialogs.delete(id);
+    this.bridge.closeDialog(id);
+    if (this.sheet?.d.dialogId === id) this.dropSheet();
+    this.notify();
   }
 
   get open(): boolean {
     return this.state === "open" || this.state === "opening";
+  }
+
+  /** Open, with its `inst` from hostd: what it says reaches hostd. */
+  get ready(): boolean {
+    return this.state === "open" && !this.paused;
   }
 
   /** `surface.open`; the placeholder stays until the tree arrives. */
@@ -141,6 +250,8 @@ export class SurfaceInstance {
 
   /** `surface.close` (and the renderer is torn down). */
   close(): void {
+    // its host dialogs end with it, as their Cancel, so hostd and the plugin are not left waiting
+    for (const id of [...this.dialogs.keys()]) this.cancel(id);
     const was = this.state;
     this.state = "closed";
     if (was === "open" && this.inst !== null) {
@@ -156,6 +267,7 @@ export class SurfaceInstance {
   /** The error boundary tripped or the renderer failed: pause only this surface. */
   pause(why: string): void {
     if (this.paused) return;
+    for (const id of [...this.dialogs.keys()]) this.cancel(id);
     this.paused = true;
     this.target?.closeLayer(false);
     try {
@@ -191,8 +303,8 @@ export class SurfaceInstance {
   }
 
   newTarget(doc: Document, mainOnly: boolean, send: Target["send"], modalId?: string): Target {
-    const hidden = (): boolean => (modalId === undefined ? this.away : this.bridge.layered && this.dialogIn === modalId);
-    const t = new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.bridge.layered, hidden);
+    const hidden = (): boolean => (modalId === undefined ? this.away : this.hasDialog && this.dialogIn === modalId);
+    const t = new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.hasDialog, hidden);
     const icon = this.mount.icon;
     t.bar = { name: this.mount.pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
     return t;
@@ -250,13 +362,27 @@ export class SurfaceInstance {
     // a host layer open in the window closes first: none is ever over a modal (§6.8 rule 10)
     closeLayersIn(win);
     this.elementModals.set(modalId, entry);
-    // a host dialog already open stays on top: it moves into the newest modal (hostd opens none over one, §5.3)
-    if (this.bridge.layered) this.dialogIn = modalId;
-    entry.close = el.kit.openModal(win, t, bar, dismiss, () => this.set.deps.dialogLayer?.(this, modalId) ?? null);
+    // a host dialog already open stays on top: it moves into the newest modal (hostd opens none over one, §5.3); from a
+    // sheet, which closes once the modal is open, so that Steam never sees the plugin without a modal
+    const moving = this.sheet;
+    if (moving) {
+      const { over: _over, ...own } = moving.d;
+      this.bridge.openDialog(own);
+    }
+    if (this.dialogs.size) this.dialogIn = modalId;
+    try {
+      entry.close = el.kit.openModal(win, t, bar, dismiss, () => this.set.deps.dialogLayer?.(this, modalId) ?? null);
+    } catch {
+      entry.close = null;
+    }
     if (!entry.close) {
       this.elementModals.delete(modalId);
+      if (moving) this.bridge.closeDialog(moving.d.dialogId);
+      if (this.dialogIn === modalId) this.dialogIn = null;
+      this.notify();
       return false;
     }
+    if (moving) this.dropSheet();
     this.notify();
     return true;
   }
@@ -265,11 +391,11 @@ export class SurfaceInstance {
     const m = this.elementModals.get(modalId);
     if (!m) return;
     this.elementModals.delete(modalId);
+    // a host dialog drawn in it goes back over the instance, or into a Quick Access tab's sheet, which opens first
+    if (this.dialogIn === modalId) this.replace();
     m.t.close();
     m.close?.();
-    // a host dialog drawn in it goes back over the instance
-    if (this.dialogIn === modalId) this.notify();
-    if (!this.elementModals.size) this.onModalsClosed?.();
+    if (!this.elementModals.size && !this.sheet) this.onLayersClosed?.();
   }
 
   /** Media or instructions arrived: draw again. */
@@ -297,9 +423,8 @@ export class SurfaceInstance {
         this.send("link.open", { href: e.href }, e.modalId);
         break;
       case "dialog.answer":
-        this.dialogs.delete(e.dialogId);
         fire("dialog.answer", { dialogId: e.dialogId, value: e.value });
-        this.notify();
+        this.closeDialog(e.dialogId);
         break;
       case "modal.close":
         this.modals.delete(e.modalId);
@@ -334,7 +459,7 @@ export class Surfaces {
   constructor(readonly deps: SurfaceDeps) {
     const h = deps.host;
     // no host layer opens over a host dialog or an element-tree modal of any instance in its document
-    Target.blockedIn = (doc) => [...this.all].some((s) => s.doc === doc && (s.bridge.layered || s.elementModals.size > 0));
+    Target.blockedIn = (doc) => [...this.all].some((s) => (s.doc === doc && (s.bridge.layered || s.elementModals.size > 0)) || s.sheet?.bridge.el.ownerDocument === doc);
     h.on("surface.tree", (p) => {
       const { plugin, surface, id, inst, tree, rev } = p as Record<string, unknown>;
       if (surface === "modal") {
@@ -390,7 +515,7 @@ export class Surfaces {
     h.on("dialog.open", (p) => {
       const d = p as unknown as HostDialog & { plugin?: unknown };
       if (typeof d.dialogId !== "string") return;
-      const mine = [...this.all].filter((s) => s.mount.plugin === d.plugin && s.open && !s.paused);
+      const mine = [...this.all].filter((s) => s.mount.plugin === d.plugin && s.ready);
       const target =
         (d.over ? mine.find((s) => s.modals.has(d.over!)) : undefined) ?? mine.find((s) => s.bridge.focused) ?? mine.sort((a, b) => b.lastActive - a.lastActive)[0];
       // Nothing to draw it on: answered as its Cancel (§8.2), so hostd finishes it and the plugin's clock runs again.
@@ -400,22 +525,13 @@ export class Surfaces {
       }
       // a host layer of the plugin, or in the dialog's window, closes first: none is ever over a host dialog (§6.8 rule 10)
       closeLayersOf(String(d.plugin));
-      closeLayersIn(target.doc.defaultView);
-      target.dialogs.add(d.dialogId);
-      // over an element-tree modal: drawn in it, on top (§6.8 rule 12)
-      target.dialogIn = d.over && target.elementModals.has(d.over) ? d.over : null;
       const { plugin: _p, ...dialog } = d as unknown as Record<string, unknown>;
-      target.bridge.openDialog(dialog as unknown as HostDialog);
-      target.notify();
+      target.openDialog(dialog as unknown as HostDialog);
     });
     h.on("dialog.closed", (p) => {
       const id = (p as Record<string, unknown>)["dialogId"];
       for (const s of this.all) {
-        if (typeof id === "string" && s.dialogs.has(id)) {
-          s.dialogs.delete(id);
-          s.bridge.closeDialog(id);
-          s.notify();
-        }
+        if (typeof id === "string" && s.dialogs.has(id)) s.closeDialog(id);
       }
     });
   }

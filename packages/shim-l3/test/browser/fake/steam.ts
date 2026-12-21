@@ -137,11 +137,13 @@ const modules: Record<string, Factory> = {
       const root = C.createRoot(layer);
       const hid = state.qamVisible;
       const close = (): void => {
+        openModals.delete(close);
         root.unmount();
         layer.remove();
         // Steam shows the Quick Access it hid again after the modal closes
         if (hid && state.qamBack) setTimeout(() => fake.qam(true), 100);
       };
+      openModals.add(close);
       root.render(R.cloneElement(el, { closeModal: close } as Record<string, unknown>));
       // Steam hides Quick Access when a modal or a menu opens
       if (state.qamVisible) fake.qam(false);
@@ -789,7 +791,13 @@ function App(): React.ReactElement {
   );
 }
 
+/** How to take down each open modal, as Steam's modal manager can (navigation, a reset), without its callbacks. */
+const openModals = new Set<() => void>();
 const fake = {
+  /** Take every open modal down. */
+  dropModals(): void {
+    for (const close of [...openModals]) close();
+  },
   navigate(path: string): void {
     history.pushState({}, "", path);
     hist.depth++;

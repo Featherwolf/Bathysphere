@@ -15,6 +15,8 @@
 //   element kit's mount in a Steam Focusable container (its Focusables join Steam's focus tree under
 //   it; B that the tree leaves unused goes to `onBack`), with SlotFocus over it while a host dialog
 //   of the instance is open.
+// - Sheet: a Quick Access tab's host dialog, SlotFocus of its own renderer in a Steam modal (ModalRoot
+//   through showModal) in the main window (§7.3).
 import { GAMEPAD } from "../constants";
 import { focusFirstStop } from "../focusutil";
 import type { SurfaceInstance } from "../surfaces";
@@ -65,6 +67,7 @@ export interface SlotKit {
   Boundary: unknown;
   dialogIn(surface: SurfaceInstance, modalId: string): El | null;
   openTextEntry(win: Window, field: TextFieldInfo, done: (v: string | null) => void, strings?: { ok: string; cancel: string }): boolean;
+  openSheet(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null;
 }
 
 /** The error boundary, a class component of Steam's React: on an error it draws nothing and calls `onError`. */
@@ -102,7 +105,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
   const useLayoutEffect = R.hook<(f: () => unknown, d: unknown[]) => void>("useLayoutEffect");
   const useRef = R.hook<(i: unknown) => { current: unknown }>("useRef");
 
-  function SlotFocus(props: { bridge: RendererBridge; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string }): El {
+  function SlotFocus(props: { bridge: RendererBridge; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string; hidden?: boolean }): El {
     const { bridge } = props;
     const holder = useRef(null);
     const [legend, setLegend] = useState(() => bridge.legend()) as [Record<string, string | undefined>, (v: unknown) => void];
@@ -169,6 +172,8 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
         onOptionsActionDescription: legend.y,
         fnScrollIntoViewHandler: () => bridge.centre(),
         fnCanTakeFocus: () => bridge.canTakeFocus(),
+        // an instance kept away (§7.3): not drawn, and no focus stop
+        ...(props.hidden ? { style: { display: "none" }, focusable: false } : {}),
       },
       R.h("div", { ref: holder, className: "bathysphere-l3-holder" }),
     );
@@ -183,7 +188,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     const kit = elements();
     if (!surface.target || !kit) {
       handOver.current = null;
-      return R.h(SlotFocus, { ...props, bridge: surface.bridge });
+      return R.h(SlotFocus, { ...props, bridge: surface.bridge, hidden: surface.away });
     }
     handOver.current ??= surface.bridge.focused;
     const node = (el: Element | null): void => {
@@ -253,5 +258,29 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
     return R.h(SlotFocus, { key: "layer", bridge: surface.bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon });
   }
 
-  return { SlotFocus, SurfaceView, Boundary, openTextEntry, dialogIn };
+  /** A host dialog drawn by `bridge` in a Steam modal in `win`; Steam's own close of it is `cancel`. Its closer, or null. */
+  function openSheet(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null {
+    const { ModalRoot, showModal } = C;
+    if (!ModalRoot || typeof showModal !== "function") return null;
+    let close: unknown = null;
+    function Sheet(props: { closeModal?: unknown }): El {
+      close = props.closeModal;
+      // Steam taking it down any other way (navigation, a reset of its modals) is its close too; ours comes first
+      useLayoutEffect(() => cancel, []);
+      return R.h(Boundary, { onError: cancel }, R.h(ModalRoot, { onCancel: cancel, closeModal: cancel }, R.h(SlotFocus, { bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon })));
+    }
+    let handle: unknown;
+    try {
+      handle = Reflect.apply(showModal as (...a: unknown[]) => unknown, null, [R.h(Sheet, {}), win]);
+    } catch {
+      return null;
+    }
+    return () => {
+      const c = get(handle, "Close");
+      if (typeof c === "function") Reflect.apply(c, handle, []);
+      else if (typeof close === "function") (close as () => void)();
+    };
+  }
+
+  return { SlotFocus, SurfaceView, Boundary, openTextEntry, dialogIn, openSheet };
 }
