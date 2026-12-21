@@ -73,43 +73,10 @@ test("Navigation: NavigateToExternalWeb is ui.openUrl, Navigate, NavigateBack an
   assert.deepEqual(host.calls, [
     { method: "ui.openUrl", params: { url: "https://example.com/" } },
     { method: "ui.navigate", params: { path: "/library/app/570" } },
+    { method: "ui.navigate", params: { closeSideMenus: true } },
     { method: "ui.navigate", params: { path: "/decky-test/page" } },
     { method: "ui.navigate", params: { back: true } },
-    { method: "ui.navigate", params: { closeSideMenus: true } },
   ]);
-});
-
-test("CloseSideMenus waits for an openUrl sheet asked for in the same moment, which Quick Access would take along", async () => {
-  let answer!: (v: unknown) => void;
-  host.answers["ui.openUrl"] = () => new Promise((done) => (answer = done));
-  host.answers["ui.navigate"] = () => ({});
-  const flush = () => new Promise((done) => setImmediate(done));
-  // SteamGridDB's social buttons, and its reverse
-  for (const first of ["CloseSideMenus", "NavigateToExternalWeb"]) {
-    host.reset();
-    if (first === "CloseSideMenus") decky.Navigation.CloseSideMenus!();
-    decky.Navigation.NavigateToExternalWeb!("https://www.steamgriddb.com/");
-    if (first !== "CloseSideMenus") decky.Navigation.CloseSideMenus!();
-    await flush();
-    assert.deepEqual(host.calls.map((c) => c.method), ["ui.openUrl"]);
-    answer({ opened: false });
-    await flush();
-    assert.deepEqual(host.calls.map((c) => c.params), [{ url: "https://www.steamgriddb.com/" }, { closeSideMenus: true }]);
-  }
-  // a second press refused at once (EBUSY: the first sheet is open) waits for the first sheet too
-  host.reset();
-  decky.Navigation.CloseSideMenus!();
-  decky.Navigation.NavigateToExternalWeb!("https://www.steamgriddb.com/");
-  await flush();
-  host.answers["ui.openUrl"] = () => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" }));
-  decky.Navigation.CloseSideMenus!();
-  decky.Navigation.NavigateToExternalWeb!("https://www.steamgriddb.com/");
-  await flush();
-  assert.deepEqual(host.calls.map((c) => c.method), ["ui.openUrl", "ui.openUrl"]);
-  answer({ opened: true });
-  await flush();
-  assert.deepEqual(host.calls.map((c) => c.method), ["ui.openUrl", "ui.openUrl", "ui.navigate", "ui.navigate"]);
-  host.answers["ui.openUrl"] = () => ({ opened: true });
 });
 
 test("Router's data reads as no game running", () => {

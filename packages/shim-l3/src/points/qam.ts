@@ -612,17 +612,19 @@ export class QamPoint {
           s?.close();
           const fresh = this.d.surfaces.create(t.mount, "quickAccessTab", {}, doc, (why) => this.d.log.add(`tab ${t.key} paused: ${why}`));
           t.surface = fresh;
-          // Steam shows Quick Access again about 100 ms after the last modal closes: the hidden instance waits a second for it
-          fresh.onModalsClosed = () => this.d.clock.setTimeout(() => {
-            if (!fresh.elementModals.size) (fresh.away = false), this.later();
-          }, 1000);
+          // Steam shows Quick Access again about 100 ms after the last modal closes (the panel resumes then), and a press in
+          // the modal may still lead to a host dialog: the hidden instance waits 3 s
+          fresh.onLayersClosed = () => {
+            this.hold(fresh);
+            this.later();
+          };
           this.stats.opens++;
           void fresh.start();
           this.notify();
         }
-        t.surface?.setAway(false);
-      } else if (s && !st.visible && (s.elementModals.size || s.away)) {
-        // Steam hides Quick Access for a modal or menu of the panel (drawn in its main window): the instance stays for it
+        // while its sheet is open the view stays hidden: Steam's focus stays in the sheet
+        t.surface?.setAway(t.surface.sheet !== null);
+      } else if (s && !st.visible && this.keeps(s)) {
         s.setAway(true);
       } else if (s) {
         if (s.open) this.stats.closes++;
@@ -633,6 +635,27 @@ export class QamPoint {
     }
   }
   private lastSeen: { visible: boolean; active: unknown } | null = null;
+
+  /**
+   * Quick Access is hidden: Steam hides it for a modal or menu of the panel or its sheet (drawn in its main window), or
+   * it closed. The instance stays, its view hidden, while it has such a modal or its sheet, and for 3 s after Quick
+   * Access hides or the last of them closes: a host dialog that a press in it leads to (in the 2 s a press counts for,
+   * §5.3, with a second for the messages between) still finds it, as Decky plugins close Quick Access before they
+   * open a link.
+   */
+  private keeps(s: SurfaceInstance): boolean {
+    if (!s.away) this.hold(s);
+    return s.elementModals.size > 0 || s.sheet !== null || s.holds > 0;
+  }
+
+  /** Keep the hidden instance at least 3 s more, and look again then. */
+  private hold(s: SurfaceInstance): void {
+    s.holds++;
+    this.d.clock.setTimeout(() => {
+      s.holds--;
+      this.later();
+    }, 3000);
+  }
 
   /** Did the wrapper ever find the tabs host (self-test after the menu's first render)? */
   get tabsHostSeen(): boolean {

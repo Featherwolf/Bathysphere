@@ -119,6 +119,7 @@ export class L3 {
       elements: () => this.elements,
       mainWindow: () => mainWindows(this.env.root)[0] ?? null,
       dialogLayer: (s, id) => this.kit?.dialogIn(s, id) ?? null,
+      sheet: (win, bridge, cancel) => this.kit?.openSheet(win, bridge, cancel) ?? null,
     });
     host.on("l3.mounts", (p) => this.onMounts(p));
     host.on("route.open", (p) => this.route?.open(p));

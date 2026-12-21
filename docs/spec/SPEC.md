@@ -1983,12 +1983,7 @@ texts arrive,
     their pages, CSS Loader and Audio Loader among them). `Navigation.CloseSideMenus()` → `ui.navigate
     {closeSideMenus: true}`: Steam's side menus close once per user activation of the plugin, within 2 s of it,
     before or after a `Navigate` that uses it up; without one, while the route point is paused, or where the plugin was last used on L1, it
-    does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). The stand-in
-    sends it only once every `NavigateToExternalWeb` called before it or in the same task (before its first
-    microtask runs) has been answered or refused: the openUrl sheet is drawn where the plugin was used, in Quick
-    Access, which closes with the side menus and would take the sheet along (SteamGridDB's social buttons call
-    `CloseSideMenus()` and then `NavigateToExternalWeb(url)`); the time the sheet is open does not count in the 2 s
-    (§5.3). `Router` is
+    does nothing (57 corpus plugins call it, most as they open a page, 18 only after other actions). `Router` is
     `Navigation`, whose other methods do nothing; its `RunningApps` is `[]`, and `MainRunningApp` and `WindowStore`
     are undefined (no game running);
   - a path matches a route's `path`, or a pattern of the list below, when it has as many `/`-separated segments, each
@@ -2761,9 +2756,10 @@ they leave out.
     (§6.2). A surface's element tree is in a Steam `Focusable` container (B that the tree leaves unused goes to the
     point: back to the Quick Access list, or to Steam), which takes Steam's focus over from a focused placeholder;
     a host dialog of the instance (an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn over it by the §6
-    renderer, and Steam's focus moves into it and stays there (the D-pad does not leave it) until it is answered or
-    closed; one over an element-tree modal is drawn in that modal, first after its bar, with the modal's own parts
-    hidden, so nothing of the plugin's covers it (one already open moves into a modal that opens). While a host dialog
+    renderer (a Quick Access tab's in Steam's main window, §7.3), and Steam's focus moves into it and stays there
+    (the D-pad does not leave it) until it is answered or closed; one over an element-tree modal is drawn in that
+    modal, first after its bar, with the modal's own parts hidden, so nothing of the plugin's covers it (one already
+    open moves into a modal that opens). While a host dialog
     of the instance is open, its element trees' handlers and links send nothing. `ui.ref`'s `focus` focuses its node's
     own focus stop, else its
     first.
@@ -3346,12 +3342,27 @@ decided separately (§7.2).
   name, in the renderer's own root, the same tree as on L1, and moves focus into it; B that the tree leaves
   unused goes back to the list, with focus on that plugin. Its text fields are Steam's TextField so the on-screen
   keyboard works. A plugin's tab is open while Steam's Quick Access menu is shown with the Bathysphere tab selected
-  and that plugin chosen: shim-l3 sends `surface.close` when the menu hides, another tab is selected or B goes back
-  to the list, and `surface.open` when the tab is shown again with the plugin still chosen. Steam hides the menu
-  when one of the tab's element-tree modals or menus opens (they are drawn in its main window, §6.8 rule 1): the
-  tab's instance then stays open, its view hidden and taking no focus, until the menu is shown again (with the
-  plugin still chosen, the panel resumes as it was; with another tab or plugin chosen, the instance closes) or a
-  second passes after its last such modal closes with the menu still hidden. The point's self-test is as before.
+  and that plugin chosen: shim-l3 sends `surface.close` when the menu hides (after the waits below), another tab is
+  selected or B goes back to the list, and `surface.open` when the tab is shown again with the plugin still chosen.
+  A host dialog of the tab (§5.3: an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn outside the menu, which
+  can hide or close under it (Decky plugins close Steam's side menus and then open a link,
+  `Navigation.CloseSideMenus(); Navigation.NavigateToExternalWeb(url)`, SteamGridDB's social buttons among them): in
+  the tab's element-tree modal it is over, else as a sheet, a §6 renderer of its own drawing it whole as the content
+  of a Steam modal in the main window (`renderer.modalRoot` through `renderer.showModal`, as the TextField is; only
+  without them is it drawn in the menu). A sheet moves into an element-tree modal of the tab that opens, and a
+  dialog in such a modal back into a sheet when the modal closes. Steam's own close of a sheet (B, Escape, a tap
+  outside) answers the dialog as its Cancel, and so does Steam taking the sheet down any other way. From when a
+  sheet opens until it closes the tab's view is hidden, takes no focus and no press in it reaches the plugin, even
+  with the menu shown. When a dialog moves between a sheet and an element-tree modal, the one it moves to opens
+  before the other closes, so the plugin has a Steam modal open throughout. Steam hides the menu when one of the
+  tab's element-tree modals or menus (drawn in its main window, §6.8 rule 1) or a sheet opens, and the menu may also
+  close (by the user, or `sideMenus.close`). While it is hidden the tab's instance stays open, its view hidden and
+  taking no focus, as long as such a modal, menu or sheet is open, and for 3 s after the menu hid or the last of
+  them closed, so that a dialog which a press in the tab or its modal leads to still finds it (a press counts for 2
+  s, §5.3; the third second covers the messages between; Steam shows the menu again about 100 ms after a modal
+  closes). It closes once none of these holds; when the menu is shown again first, with the plugin still chosen, the
+  panel resumes as it was, and with another tab or plugin chosen the instance closes. The point's self-test is as
+  before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this
@@ -3362,7 +3373,8 @@ decided separately (§7.2).
   clipboard works in SharedJSContext; until then shim-l3 draws `code` without it. Plugin names and icons on
   dialogs, modals and tabs come from `pluginName` and `media.get`. A `dialog.open` for a plugin with no open,
   unpaused surface on that connection is answered at once as its Cancel (`false`, `null` for details), so hostd
-  finishes it and the plugin's activation clock runs again.
+  finishes it and the plugin's activation clock runs again; a surface instance that closes or pauses with a host
+  dialog open answers it so too, before its `surface.close`.
 - Element trees (Phase D, §6.8, §6.9): shim-l3 draws them in the same slots, tab and pages, each mount as §6.8 rule
   10 says, a modal through Steam's modal manager (`renderer.showModal`) and a `Menu` through Steam's context menu,
   each content and each slot a mount of its own, and every modal, menu and layer under a host bar naming the plugin.

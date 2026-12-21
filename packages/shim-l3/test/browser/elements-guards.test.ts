@@ -865,7 +865,7 @@ test("a Quick Access tab's modal and menu stay open when Steam hides Quick Acces
   assert.equal(tabCloses(), 0);
   assert.equal(h.ops("surface.open").length, 1);
   assert.equal(await h.value<boolean>(`${frame}.querySelector('${SCOPE}')?.checkVisibility() ?? false`), true);
-  // a modal after which Quick Access stays hidden: the instance closes a second later
+  // a modal after which Quick Access stays hidden: the instance closes a second after it (and 3 s after Quick Access hid)
   await h.fake(`set({ qamBack: false })`);
   await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:4", tree: claim(), rev: 3 });
   await h.until(() => shown(".fake-modal-dialog"), "the second modal");
@@ -895,6 +895,184 @@ test("a Quick Access tab's modal and menu stay open when Steam hides Quick Acces
   await h.fake(`qam(true, "notifications")`);
   await h.until(() => tabCloses() === 2, "the tab's instance closed");
   await h.until(async () => !(await shown(".fake-context-menu-layer")), "the menu closed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a Quick Access tab's host dialog opens in Steam's main window, also after the plugin closed Quick Access; the hidden instance waits 3 s for one", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: tree(buttons("First")), rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  const tabCloses = (): number => h.ops("surface.close").filter((m) => m.p["surface"] === "quickAccessTab").length;
+  const sheet = (): Promise<boolean> => h.value<boolean>(`!!document.querySelector(".fake-modal-layer .bs-layer") && !${frame}.querySelector(".bs-layer")`);
+  const answer = async (id: string): Promise<unknown> => (await h.until(() => h.ops("dialog.answer").find((m) => m.p["dialogId"] === id)?.p, `the answer to ${id}`))["value"];
+  const panel = (): Promise<boolean> => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(panel, "the panel's element tree");
+  // Steam's dialog has a transform (a fixed layer in it is held to its box)
+  await h.value(`(document.head.appendChild(Object.assign(document.createElement("style"), { textContent: ".fake-modal-dialog { transform: translateZ(0) }" })), true)`);
+  // Decky's link: CloseSideMenus, then NavigateToExternalWeb; the sheet comes once Quick Access has closed
+  await h.push("sideMenus.close", {});
+  await h.until(async () => !(await h.fake<boolean>("qamShown()")), "Quick Access closed");
+  await sleep(300);
+  await h.push("dialog.open", openUrl());
+  await h.until(sheet, "the sheet in Steam's main window");
+  // drawn whole: its title, address and buttons, not squeezed into the modal's box
+  assert.ok((await h.value<number>(`document.querySelector(".fake-modal-layer .bs-sheet").getBoundingClientRect().height`)) > 120);
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
+  await h.fake(`press("A")`);
+  // (focus starts on Close)
+  assert.equal(await answer("d:1"), false);
+  await h.until(async () => !(await h.value<boolean>(`!!document.querySelector(".fake-modal-layer")`)), "the sheet closed");
+  assert.equal(tabCloses(), 0);
+  // Quick Access stays closed: the instance closes 3 s later
+  await h.until(() => tabCloses() === 1, "the instance closed");
+  // with Quick Access shown: Steam hides it for the sheet and shows it again after, and the panel resumes
+  await h.fake(`set({ qamBack: true })`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.ops("surface.open").length === 2, "the panel again");
+  await h.until(panel, "its element tree");
+  await h.push("dialog.open", { ...openUrl(), dialogId: "d:2" });
+  await h.until(sheet, "the second sheet");
+  assert.equal(await h.fake("qamShown()"), false);
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
+  await h.fake(`press("B")`);
+  assert.equal(await answer("d:2"), false);
+  await h.until(() => h.fake("qamShown()"), "Quick Access again");
+  await sleep(1200);
+  assert.equal(tabCloses(), 1);
+  assert.equal(h.ops("surface.open").length, 2);
+  // hidden with nothing open, the instance stays 3 s
+  await h.fake(`qam(false)`);
+  await sleep(1500);
+  assert.equal(tabCloses(), 1);
+  await h.until(() => tabCloses() === 2, "the instance closed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a Quick Access tab's sheet moves into an element-tree modal that opens, on top, and back into a sheet when that modal closes", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: tree(buttons("First")), rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector('${SCOPE}')`), "the panel");
+  /** Where the dialog is: how many Steam modals, whether the one it is in holds the plugin's modal, whether it is hit at its centre. */
+  const where = (): Promise<Record<string, unknown>> =>
+    h.value<Record<string, unknown>>(`(() => {
+      const layer = document.querySelector(".bs-layer");
+      const r = layer?.getBoundingClientRect();
+      const hit = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { modals: document.querySelectorAll(".fake-modal-layer").length, withPlugin: !!layer?.closest(".fake-modal-layer")?.querySelector("${SCOPE.replace(/"/g, '\\"')}"), hit: !!hit?.closest(".bs-layer"), inQam: !!${frame}.querySelector(".bs-layer") };
+    })()`);
+  await h.push("dialog.open", openUrl());
+  await h.until(async () => (await where())["hit"] === true, "the sheet");
+  assert.deepEqual(await where(), { modals: 1, withPlugin: false, hit: true, inQam: false });
+  const q = { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 8 };
+  await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await h.until(async () => (await where())["withPlugin"] === true, "the dialog in the modal");
+  assert.deepEqual(await where(), { modals: 1, withPlugin: true, hit: true, inQam: false });
+  await h.push("modal.closed", { plugin: PLUGIN, modalId: "m:1" });
+  await h.until(async () => (await where())["withPlugin"] === false, "the dialog back in a sheet");
+  assert.deepEqual(await where(), { modals: 1, withPlugin: false, hit: true, inQam: false });
+  assert.deepEqual(h.ops("dialog.answer"), []);
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
+  await h.fake(`press("B")`);
+  assert.deepEqual(await h.until(() => h.ops("dialog.answer")[0]?.p, "the answer"), { dialogId: "d:1", value: false });
+  await h.until(async () => (await where())["modals"] === 0, "closed");
+  // Quick Access still hidden: the instance waits 3 s after the last of them closed, for a dialog a press in it leads to
+  await sleep(2000);
+  assert.equal(h.ops("surface.close").length, 0);
+  await h.until(() => h.ops("surface.close").length === 1, "the instance closed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a Quick Access tab's sheet: its panel (a §6 tree) sends nothing while it is open; a tap outside, hostd's close, Steam taking it down and the instance's close each end it", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript("window.__qamInFrame = true");
+  const errors: string[] = [];
+  const o = await openFakeSteam(ctx, "/routes/library/home", errors);
+  const h = o.host;
+  h.answers.set("surface.open", () => ({ inst: 8, tree: { type: "panel", children: [{ type: "button", key: "b1", label: "Go", onClick: "h:1" }] }, rev: 1 }));
+  await h.injectShim();
+  await h.until(() => h.ops("hello").length > 0, "hello");
+  assert.match(await h.injectL3({ clstamp: CLSTAMP, bundler: "webpack", pack: testPack("webpack") }), /started/);
+  await h.push("l3.mounts", MOUNTS);
+  await h.until(() => h.lastHealth("elements"), "elements health");
+  const frame = `document.getElementById("qam-frame").contentDocument`;
+  const sheet = (): Promise<boolean> => h.value<boolean>(`!!document.querySelector(".fake-modal-layer .bs-layer")`);
+  const answers = (): unknown[] => h.ops("dialog.answer").map((m) => m.p);
+  const go = (): Promise<unknown> => h.value(`[...${frame}.querySelectorAll(".bs-btn")].find((b) => b.textContent.trim() === "Go")?.click()`);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`!!${frame}.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await h.fake(`press("A")`);
+  await h.until(() => h.value<boolean>(`${frame}.body.innerText.includes("Go")`), "the panel");
+  await go();
+  await h.until(() => h.ops("ui.event").length === 1, "a press in the panel");
+  await h.push("dialog.open", openUrl());
+  await h.until(sheet, "the sheet");
+  // Quick Access shown again while the sheet is open: the panel stays hidden, and a press in it reaches nothing
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await sleep(300);
+  assert.equal(await h.value<boolean>(`[...${frame}.querySelectorAll(".bs-btn")].some((b) => b.textContent.trim() === "Go" && b.checkVisibility())`), false);
+  await go();
+  await sleep(300);
+  assert.equal(h.ops("ui.event").length, 1);
+  assert.equal(await sheet(), true);
+  // a tap outside it: its Cancel
+  await h.value(`document.querySelector(".fake-modal-layer .fake-modal-position").click()`);
+  await h.until(async () => !(await sheet()), "closed by the tap");
+  assert.deepEqual(answers(), [{ dialogId: "d:1", value: false }]);
+  await h.until(() => h.value<boolean>(`[...${frame}.querySelectorAll(".bs-btn")].some((b) => b.textContent.trim() === "Go" && b.checkVisibility())`), "the panel again");
+  await go();
+  await h.until(() => h.ops("ui.event").length === 2, "the panel's press again");
+  // hostd closes it: no answer
+  await h.push("dialog.open", { ...openUrl(), dialogId: "d:2" });
+  await h.until(sheet, "the second sheet");
+  await h.push("dialog.closed", { dialogId: "d:2" });
+  await h.until(async () => !(await sheet()), "closed by hostd");
+  // Steam takes it down without its callbacks (a reset of its modals): its Cancel, and the same panel resumes
+  await h.push("dialog.open", { ...openUrl(), dialogId: "d:4" });
+  await h.until(sheet, "the fourth sheet");
+  await h.fake("dropModals()");
+  await h.until(() => h.ops("dialog.answer").find((m) => m.p["dialogId"] === "d:4"), "its answer");
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.value<boolean>(`[...${frame}.querySelectorAll(".bs-btn")].some((b) => b.textContent.trim() === "Go" && b.checkVisibility())`), "the panel after the reset");
+  assert.equal(h.ops("surface.open").length, 1);
+  // the instance closes (Quick Access shown with another tab): the dialog is answered as its Cancel first
+  await h.push("dialog.open", { ...openUrl(), dialogId: "d:3", kind: "details" });
+  await h.until(sheet, "the third sheet");
+  await h.fake(`qam(true, "notifications")`);
+  await h.until(() => h.ops("surface.close").length === 1, "the tab's instance closed");
+  await h.until(async () => !(await sheet()), "closed with it");
+  assert.deepEqual(answers(), [{ dialogId: "d:1", value: false }, { dialogId: "d:4", value: false }, { dialogId: "d:3", value: null }]);
+  assert.ok(Number(h.ops("dialog.answer").at(-1)!.id) < Number(h.ops("surface.close").at(-1)!.id));
   assert.deepEqual(errors, []);
   await ctx.close();
 });
