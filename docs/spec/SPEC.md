@@ -1703,8 +1703,8 @@ Per method:
   apply; a decoded body's result drops `content-encoding` and `content-length`) and `User-Agent:
   Bathysphere/<hostVersion> (<plugin id>)`, with the Bathysphere release version (0.1.0 for the first release),
   not the host API version. No cookie jar.
-- Request body ≤ 768 KiB in encoded form (the §5.2 inline rule); response body ≤ 5 MiB after decoding (else
-  `EQUOTA`, nothing returned or saved); timeout ≤ 30 s (default 15 s) → `ETIMEDOUT`; DNS, connect or TLS failure
+- Request body ≤ 768 KiB in encoded form (the §5.2 inline rule); response body ≤ 5 MiB after decoding, ≤ 50 MiB with
+  `saveTo` (else `EQUOTA`, nothing returned or saved); timeout ≤ 30 s (default 15 s) → `ETIMEDOUT`; DNS, connect or TLS failure
   → `ENET`; at most 8 fetches in flight per plugin (`ERATE`).
 - The body is returned inline only when its encoded form is ≤ 768 KiB (§5.2); a larger one → `EQUOTA` unless
   `saveTo` is given. `saveTo` (needs `files.plugin`; else `EPERM`, and nothing is sent): a path under the
@@ -1822,7 +1822,7 @@ sandbox. The backend gets Decky Loader's interfaces from stand-ins.
   `aiohttp` stand-in; every redirect hop is checked again, and a plugin's own TLS settings are ignored. A client's
   missing or longer timeout becomes 30 s. Each request asks for `saveTo` a new file under `files/fetched/`, which the
   bridge reads at `/app/files`, deletes (`fs.delete`, again after `ERATE`) and hands back to the plugin unchanged, so
-  a body over the inline rule works too, within §5.4's 5 MiB and the 50 MiB of `files/`; small bodies take the same
+  a body over the inline rule works too, within §5.4's 50 MiB for a saved body and the 50 MiB of `files/`; small bodies take the same
   way, since `saveTo` always saves. hostd empties `files/fetched/` before a backend starts, so a body saved for one
   that stopped meanwhile does not stay. Without `files.plugin`, `net.fetch` refuses `saveTo` before it sends anything
   (`EPERM`), the bridge sends the request again without it, and from the first such request that is not refused as

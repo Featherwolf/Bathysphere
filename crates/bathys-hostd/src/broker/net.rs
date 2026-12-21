@@ -19,7 +19,7 @@
 //!    the host's `User-Agent: Bathysphere/<version> (<plugin id>)`, `Accept-Encoding: gzip, br`,
 //!    `Content-Length` and `Connection: close`; no cookie jar;
 //! 6. no redirect is followed: a 3xx is returned to the plugin with its `location`;
-//! 7. the body is decoded (gzip, br) before the 5 MiB limit applies, streamed through the cap
+//! 7. the body is decoded (gzip, br) before the limit applies (5 MiB, 50 MiB with `saveTo`), streamed through the cap
 //!    (`EQUOTA`, nothing returned or saved); everything within the timeout (default 15 s, at
 //!    most 30 s, `ETIMEDOUT`); DNS, connect, TLS and protocol failures are `ENET`;
 //! 8. inline when the encoded body (UTF-8 text, else base64) is ≤ 768 KiB (`EQUOTA`
@@ -357,25 +357,19 @@ impl Egress {
             .filter(|(n, _)| n == "content-encoding")
             .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
             .collect();
-        let mut decoder = decode::Decoder::new(&codings, req.max_body);
         let mut body_len = 0u64;
-        {
-            let mut counted = |c: &[u8]| -> RpcResult<()> {
-                body_len += c.len() as u64;
-                sink(c)
-            };
-            let mut raw = |c: &[u8]| decoder.write(c, &mut counted);
-            reader
-                .read_body(framing, req.max_body.saturating_mul(2), &mut raw)
-                .await
-                .map_err(|e| map_http(e, req.max_body))?;
-        }
         let mut counted = |c: &[u8]| -> RpcResult<()> {
             body_len += c.len() as u64;
             sink(c)
         };
-        decoder.finish(&mut counted)?;
+        let mut decoder = decode::Decoder::new(&codings, req.max_body, &mut counted);
+        reader
+            .read_body(framing, req.max_body.saturating_mul(2), &mut |c: &[u8]| decoder.write(c))
+            .await
+            .map_err(|e| map_http(e, req.max_body))?;
+        decoder.finish()?;
         let decoded = decoder.decodes;
+        drop(decoder);
         let headers = head
             .headers
             .into_iter()
@@ -456,7 +450,8 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
         body: &body,
         user_agent: &ua,
         deadline: Instant::now() + timeout,
-        max_body: limits::FETCH_RESPONSE_MAX_BYTES as u64,
+        max_body: if p.save_to.is_some() { limits::FETCH_SAVED_MAX_BYTES } else { limits::FETCH_RESPONSE_MAX_BYTES }
+            as u64,
     };
     let result = match &p.save_to {
         Some(rel) => {

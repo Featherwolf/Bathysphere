@@ -139,7 +139,7 @@ export async function getJson(url: string, headers?: Record<string, string>, cre
 /**
  * A JSON reply that can be larger than the 768 KiB a reply carries inline (SPEC §5.2): asked
  * inline first, and after EQUOTA once more saved to a file and read back in ranges (up to hostd's
- * 5 MiB, past which EQUOTA stands).
+ * 50 MiB for a saved body, past which EQUOTA stands).
  */
 export async function getLargeJson(url: string): Promise<unknown> {
   try {

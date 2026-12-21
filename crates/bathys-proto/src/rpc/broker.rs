@@ -62,6 +62,8 @@ pub mod limits {
     pub const FETCH_REQUEST_MAX_BYTES: usize = super::MAX_INLINE_PAYLOAD_BYTES;
     /// `net.fetch` response body ≤ 5 MiB after decoding.
     pub const FETCH_RESPONSE_MAX_BYTES: usize = 5 * 1024 * 1024;
+    /// `net.fetch` with `saveTo`: the saved body ≤ 50 MiB after decoding (the `files/` quota).
+    pub const FETCH_SAVED_MAX_BYTES: usize = 50 * 1024 * 1024;
     /// `net.fetch` default timeout.
     pub const FETCH_DEFAULT_TIMEOUT_MS: u32 = 15_000;
     /// `net.fetch` maximum timeout.

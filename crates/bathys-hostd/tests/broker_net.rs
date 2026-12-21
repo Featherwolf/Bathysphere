@@ -371,6 +371,7 @@ async fn size_limits_apply_after_decoding() {
     let pki = pki();
     let big = vec![b'a'; 5 * 1024 * 1024 + 1];
     let bomb = gzip(&vec![0u8; 6 * 1024 * 1024]);
+    let big_bomb = gzip(&vec![0u8; 50 * 1024 * 1024 + 1]);
     let small_gz = gzip(b"compressed hello");
     let inline_max = vec![b'b'; 768 * 1024 + 1];
     let srv = serve(
@@ -386,6 +387,14 @@ async fn size_limits_apply_after_decoding() {
                     format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n", bomb.len())
                         .into_bytes(),
                     bomb.clone(),
+                ]
+                .concat(),
+            ),
+            "/big-bomb" => reply(
+                [
+                    format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n", big_bomb.len())
+                        .into_bytes(),
+                    big_bomb.clone(),
                 ]
                 .concat(),
             ),
@@ -438,16 +447,19 @@ async fn size_limits_apply_after_decoding() {
         .await
         .unwrap();
     assert_eq!(part, json!("b"));
-    // A body over 5 MiB is not saved either, and no temp file is left behind.
+    // A saved body may pass 5 MiB, up to 50 MiB: over it, nothing is saved and no temp file is left behind.
+    let v = e.fetch(json!({"url": "https://api.example.com/big", "saveTo": "dl/big.bin"})).await.unwrap();
+    assert_eq!(v["saved"], json!({"path": "dl/big.bin", "size": 5 * 1024 * 1024 + 1}));
     assert_eq!(
-        code(e.fetch(json!({"url": "https://api.example.com/big", "saveTo": "dl/big.bin"})).await),
+        code(e.fetch(json!({"url": "https://api.example.com/big-bomb", "saveTo": "dl/bomb.bin"})).await),
         ErrorCode::Equota
     );
-    let names: Vec<String> = std::fs::read_dir(files.join("dl"))
+    let mut names: Vec<String> = std::fs::read_dir(files.join("dl"))
         .unwrap()
         .map(|d| d.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, vec!["inline.bin"]);
+    names.sort();
+    assert_eq!(names, vec!["big.bin", "inline.bin"]);
     // saveTo needs files.plugin; a directory target is refused.
     let r = e
         .ctx

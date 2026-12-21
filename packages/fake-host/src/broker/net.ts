@@ -3,7 +3,7 @@
  * `net.fetch` (§5.4) against a mock table or a local server. The host rules are hostd's: https
  * only, the host must be one of the manifest's `network` hosts (ASCII case-insensitive, no
  * subdomains; a `when` host only while its toggle is on) or a non-group `media` host, port 443
- * only, no redirects followed, dropped and host-set headers, 5 MiB decoded body limit, the inline
+ * only, no redirects followed, dropped and host-set headers, 5 MiB decoded body limit (50 MiB with `saveTo`), the inline
  * rule (else `saveTo`), `ETIMEDOUT`, `ENET`, and at most 8 in flight (the broker's limiter).
  */
 import { request as httpRequest } from "node:http";
@@ -22,6 +22,8 @@ import { HOST_RELEASE_VERSION } from "../version.js";
 
 const DROPPED = new Set(["host", "connection", "cookie", "accept-encoding", "content-length", "transfer-encoding", "te", "upgrade", "keep-alive", "user-agent"]);
 const RESPONSE_MAX = 5 * 1024 * 1024;
+/** With `saveTo`: the saved body (the files/ quota). */
+const SAVED_MAX = 50 * 1024 * 1024;
 const FILES_QUOTA = 50 * 1024 * 1024;
 const MEDIA_GROUPS = PROTO_TABLES.mediaGroups as Record<string, readonly string[]>;
 
@@ -156,7 +158,7 @@ function fromFixture(r: NetResponse): RawResponse {
   return { status: r.status ?? 200, headers, body };
 }
 
-function forward(server: string, req: NetRequest, host: string, timeoutMs: number): Promise<RawResponse> {
+function forward(server: string, req: NetRequest, host: string, timeoutMs: number, max: number): Promise<RawResponse> {
   const target = new URL(server);
   const u = new URL(req.url);
   const send = target.protocol === "https:" ? httpsRequest : httpRequest;
@@ -176,8 +178,8 @@ function forward(server: string, req: NetRequest, host: string, timeoutMs: numbe
         let size = 0;
         res.on("data", (c: Buffer) => {
           size += c.length;
-          if (size > RESPONSE_MAX * 4) {
-            r.destroy(new BrokerError("EQUOTA", "the response body is over 5 MiB"));
+          if (size > max * 2) {
+            r.destroy(new BrokerError("EQUOTA", `the response body is over ${max >> 20} MiB`));
             return;
           }
           chunks.push(c);
@@ -196,18 +198,18 @@ function forward(server: string, req: NetRequest, host: string, timeoutMs: numbe
   });
 }
 
-function decodeBody(raw: RawResponse): RawResponse {
+function decodeBody(raw: RawResponse, max: number): RawResponse {
   const enc = Object.entries(raw.headers).find(([k]) => k.toLowerCase() === "content-encoding")?.[1];
   const e = (Array.isArray(enc) ? enc.join(",") : (enc ?? "")).trim().toLowerCase();
   if (e === "" || e === "identity") return raw;
   let body: Buffer;
   try {
-    if (e === "gzip" || e === "x-gzip") body = gunzipSync(raw.body, { maxOutputLength: RESPONSE_MAX + 1 });
-    else if (e === "br") body = brotliDecompressSync(raw.body, { maxOutputLength: RESPONSE_MAX + 1 });
-    else if (e === "deflate") body = inflateSync(raw.body, { maxOutputLength: RESPONSE_MAX + 1 });
+    if (e === "gzip" || e === "x-gzip") body = gunzipSync(raw.body, { maxOutputLength: max + 1 });
+    else if (e === "br") body = brotliDecompressSync(raw.body, { maxOutputLength: max + 1 });
+    else if (e === "deflate") body = inflateSync(raw.body, { maxOutputLength: max + 1 });
     else return raw;
   } catch (err) {
-    if ((err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw new BrokerError("EQUOTA", "the response body is over 5 MiB");
+    if ((err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw new BrokerError("EQUOTA", `the response body is over ${max >> 20} MiB`);
     throw new BrokerError("ENET", `could not decode the ${e} response body`);
   }
   const headers = Object.fromEntries(Object.entries(raw.headers).filter(([k]) => !["content-encoding", "content-length"].includes(k.toLowerCase())));
@@ -247,6 +249,7 @@ export const netMethods: Record<string, MethodImpl> = {
     headers["accept-encoding"] = "gzip, br";
     if (body.length > 0 || ["POST", "PUT", "PATCH"].includes(method)) headers["content-length"] = String(body.length);
     const req: NetRequest = { url, method, headers, body };
+    const max = p.saveTo === undefined ? RESPONSE_MAX : SAVED_MAX;
     const record: (typeof ctx.state.fetches)[number] = { url, method, headers: { ...headers } };
     ctx.state.fetches.push(record);
     try {
@@ -266,12 +269,12 @@ export const netMethods: Record<string, MethodImpl> = {
         const timeout = new Promise<never>((_, reject) => ctx.host.clock.set(timeoutMs, () => reject(new BrokerError("ETIMEDOUT", `no response within ${timeoutMs} ms`))));
         raw = await Promise.race([work, timeout]);
       } else if (ctx.state.net.server) {
-        raw = await forward(ctx.state.net.server, req, host, timeoutMs);
+        raw = await forward(ctx.state.net.server, req, host, timeoutMs, max);
       } else {
         return ctx.fail("ENET", `the fake host has no route for ${method} ${url} (fixtures.net.routes)`);
       }
-      raw = decodeBody(raw);
-      if (raw.body.length > RESPONSE_MAX) ctx.fail("EQUOTA", "the response body is over 5 MiB");
+      raw = decodeBody(raw, max);
+      if (raw.body.length > max) ctx.fail("EQUOTA", `the response body is over ${max >> 20} MiB`);
       record.status = raw.status;
       const out: Record<string, unknown> = { status: raw.status, headers: resultHeaders(raw.headers) };
       if (p.saveTo !== undefined) {

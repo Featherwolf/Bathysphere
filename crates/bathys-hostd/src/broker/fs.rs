@@ -21,6 +21,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -176,7 +177,7 @@ fn write(sh: &Shared, id: &PluginId, path: &str, bytes: &[u8], append: bool) -> 
     let root = files_root(sh, id)?;
     // Quota and entry checks come before anything is created: a refused write leaves files/
     // as it was (missing parent directories included).
-    let tree = check_room(root.as_fd(), path)?;
+    let tree = check_room(root.as_fd(), path, sh.files_saving.get(id).live.load(Ordering::SeqCst) == 0)?;
     let (parent, name) = confine::parent_of(root.as_fd(), path, true).map_err(|e| map_io(e, Op::Write))?;
     let existing = match confine::stat_at(parent.as_fd(), &name).map_err(|e| map_io(e, Op::Write))? {
         None => 0,
@@ -206,8 +207,10 @@ fn write(sh: &Shared, id: &PluginId, path: &str, bytes: &[u8], append: bool) -> 
 }
 
 /// A fresh hidden temp name in a plugin directory.
+const TEMP_PREFIX: &str = ".bathys-tmp-";
+
 fn temp_name() -> std::io::Result<String> {
-    Ok(format!(".bathys-tmp-{}", util::random::try_hex(8)?))
+    Ok(format!("{TEMP_PREFIX}{}", util::random::try_hex(8)?))
 }
 
 /// Create a temp file in `dir` (0600, exclusive, never through a symlink).
@@ -238,7 +241,7 @@ fn replace_atomic(dir: BorrowedFd<'_>, name: &str, bytes: &[u8]) -> std::io::Res
 
 /// Total bytes of the regular files under `root` (temp files excluded).
 pub(crate) fn usage(root: BorrowedFd<'_>) -> RpcResult<u64> {
-    Ok(tree_usage(root)?.bytes)
+    Ok(tree_usage(root, false)?.bytes)
 }
 
 /// What `files/` holds: regular-file bytes (the quota) and directory entries (the entry limit).
@@ -250,18 +253,19 @@ pub(crate) struct TreeUsage {
     pub entries: usize,
 }
 
-/// Walk `files/` once ([`MAX_ENTRIES`] at most, else `EQUOTA`).
-pub(crate) fn tree_usage(root: BorrowedFd<'_>) -> RpcResult<TreeUsage> {
+/// Walk `files/` once ([`MAX_ENTRIES`] at most, else `EQUOTA`). With `sweep` (under the files
+/// lock, no `saveTo` download in flight), temp files a stopped host left behind are removed.
+pub(crate) fn tree_usage(root: BorrowedFd<'_>, sweep: bool) -> RpcResult<TreeUsage> {
     let mut total = 0u64;
     let mut visited = 0usize;
-    walk(root, 0, &mut total, &mut visited)?;
+    walk(root, 0, sweep, &mut total, &mut visited)?;
     Ok(TreeUsage { bytes: total, entries: visited })
 }
 
 /// Before a write to `rel` creates anything: the tree's usage, refusing (`EQUOTA`) when the
 /// directories and the file the write would create take `files/` past [`MAX_ENTRIES`].
-pub(crate) fn check_room(root: BorrowedFd<'_>, rel: &str) -> RpcResult<TreeUsage> {
-    let tree = tree_usage(root)?;
+pub(crate) fn check_room(root: BorrowedFd<'_>, rel: &str, sweep: bool) -> RpcResult<TreeUsage> {
+    let tree = tree_usage(root, sweep)?;
     let missing = confine::missing_parents(root, rel).map_err(|e| map_io(e, Op::Write))?;
     // The file itself may be new too.
     if tree.entries.saturating_add(missing).saturating_add(1) > MAX_ENTRIES {
@@ -270,7 +274,7 @@ pub(crate) fn check_room(root: BorrowedFd<'_>, rel: &str) -> RpcResult<TreeUsage
     Ok(tree)
 }
 
-fn walk(dir: BorrowedFd<'_>, depth: usize, total: &mut u64, visited: &mut usize) -> RpcResult<()> {
+fn walk(dir: BorrowedFd<'_>, depth: usize, sweep: bool, total: &mut u64, visited: &mut usize) -> RpcResult<()> {
     if depth > MAX_DEPTH {
         return Err(rpc_err(ErrorCode::Equota, "files/ is nested too deeply"));
     }
@@ -279,6 +283,9 @@ fn walk(dir: BorrowedFd<'_>, depth: usize, total: &mut u64, visited: &mut usize)
         let ent = ent.map_err(|e| map_io(e.into(), Op::Read))?;
         let Ok(name) = ent.file_name().to_str() else { continue };
         if !bathys_proto::rules::is_package_path(name) {
+            if sweep && name.starts_with(TEMP_PREFIX) {
+                let _ = rustix::fs::unlinkat(dir, name, AtFlags::empty());
+            }
             continue;
         }
         *visited += 1;
@@ -291,7 +298,7 @@ fn walk(dir: BorrowedFd<'_>, depth: usize, total: &mut u64, visited: &mut usize)
             Kind::Dir => {
                 let sub = rustix::fs::openat(dir, name, confine::dir_flags(), Mode::empty())
                     .map_err(|e| map_io(e.into(), Op::Read))?;
-                walk(sub.as_fd(), depth + 1, total, visited)?;
+                walk(sub.as_fd(), depth + 1, sweep, total, visited)?;
             }
             Kind::Symlink | Kind::Other => {}
         }
@@ -375,8 +382,16 @@ fn stat(sh: &Shared, id: &PluginId, path: &str) -> RpcResult<FsStat> {
     }
 }
 
+/// A plugin's `saveTo` downloads in flight: how many, and the bytes their temp files hold.
+#[derive(Debug, Default)]
+pub(crate) struct Saving {
+    live: AtomicUsize,
+    bytes: AtomicU64,
+}
+
 /// A `net.fetch` `saveTo` target being written: a temp file next to the target that becomes
 /// the target only on [`SaveFile::commit`]; dropped uncommitted, the temp file is removed.
+/// While they stream, a plugin's downloads together stay within the room its quota had left.
 #[derive(Debug)]
 pub(crate) struct SaveFile {
     parent: OwnedFd,
@@ -385,6 +400,8 @@ pub(crate) struct SaveFile {
     file: Option<File>,
     written: u64,
     committed: bool,
+    saving: Arc<Saving>,
+    room: u64,
 }
 
 impl SaveFile {
@@ -393,22 +410,29 @@ impl SaveFile {
     pub(crate) fn prepare(sh: &Shared, id: &PluginId, rel: &str) -> RpcResult<SaveFile> {
         let root = files_root(sh, id)?;
         // The same entry limit as fs.write, checked under the files lock before a directory is
-        // made (the byte quota is checked when the download commits).
+        // made (the byte quota is checked again when the download commits).
         let l = sh.files_locks.get(id);
         let _g = lock(&l);
-        check_room(root.as_fd(), rel)?;
+        let saving = sh.files_saving.get(id);
+        let tree = check_room(root.as_fd(), rel, saving.live.load(Ordering::SeqCst) == 0)?;
         let (parent, name) = confine::parent_of(root.as_fd(), rel, true).map_err(|e| map_io(e, Op::Write))?;
-        check_target(parent.as_fd(), &name)?;
+        let existing = check_target(parent.as_fd(), &name)?;
         let (tmp, file) = create_temp(parent.as_fd()).map_err(|e| map_io(e, Op::Write))?;
-        Ok(SaveFile { parent, name, tmp, file: Some(file), written: 0, committed: false })
+        saving.live.fetch_add(1, Ordering::SeqCst);
+        let room = FILES_QUOTA_BYTES.saturating_sub(tree.bytes.saturating_sub(existing));
+        Ok(SaveFile { parent, name, tmp, file: Some(file), written: 0, committed: false, saving, room })
     }
 
     /// Append body bytes.
     pub(crate) fn write(&mut self, chunk: &[u8]) -> RpcResult<()> {
         let f = self.file.as_mut().ok_or_else(|| internal("the saveTo file is closed"))?;
-        f.write_all(chunk).map_err(|e| map_io(e, Op::Write))?;
-        self.written += chunk.len() as u64;
-        Ok(())
+        let n = chunk.len() as u64;
+        if self.saving.bytes.fetch_add(n, Ordering::SeqCst) + n > self.room {
+            self.saving.bytes.fetch_sub(n, Ordering::SeqCst);
+            return Err(rpc_err(ErrorCode::Equota, "files/ is at most 50 MiB per plugin; nothing was saved"));
+        }
+        self.written += n;
+        f.write_all(chunk).map_err(|e| map_io(e, Op::Write))
     }
 
     /// Make the temp file the target, if the plugin's quota allows it (`EQUOTA`, nothing saved).
@@ -453,6 +477,8 @@ impl Drop for SaveFile {
             self.file.take();
             let _ = rustix::fs::unlinkat(self.parent.as_fd(), self.tmp.as_str(), AtFlags::empty());
         }
+        self.saving.bytes.fetch_sub(self.written, Ordering::SeqCst);
+        self.saving.live.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -611,6 +637,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn downloads_in_flight_share_the_quota_and_leftover_temp_files_go() {
+        let env = Env::new();
+        let c = env.call_ctx(M, &[Permission::FilesPlugin]);
+        let sh = Shared::new(env.ctx.clone(), crate::broker::BrokerConfig::fake(env.ctx.paths()));
+        let (id, files) = (&c.plugin.id, env.ctx.paths().plugin_files_dir(&c.plugin.id));
+        call(&env, &c, "fs.write", json!({"path": "seed", "data": ""})).await.unwrap();
+        std::fs::write(files.join(".bathys-tmp-0123456789abcdef"), b"left by a host that stopped").unwrap();
+        std::fs::File::create(files.join("big")).unwrap().set_len(49 * 1024 * 1024).unwrap();
+        let mut a = SaveFile::prepare(&sh, id, "a").unwrap();
+        assert!(!files.join(".bathys-tmp-0123456789abcdef").exists(), "swept with no download in flight");
+        let mut b = SaveFile::prepare(&sh, id, "b").unwrap();
+        write(&sh, id, "w", b"x", false).unwrap();
+        assert!(files.join(&a.tmp).exists() && files.join(&b.tmp).exists(), "no sweep while downloads are in flight");
+        let part = vec![0u8; 600 * 1024];
+        a.write(&part).unwrap();
+        // Each fits the 1 MiB left on its own; together they do not, so the second stops while streaming.
+        assert_eq!(b.write(&part).unwrap_err().code, ErrorCode::Equota);
+        assert_eq!(sh.files_saving.get(id).bytes.load(Ordering::SeqCst), 600 * 1024, "a refused chunk is not counted");
+        drop((a, b));
+        let mut d = SaveFile::prepare(&sh, id, "d").unwrap();
+        d.write(&part).unwrap();
+        assert_eq!(d.commit(&sh, id).unwrap(), 600 * 1024);
+        let names: Vec<_> = std::fs::read_dir(&files).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 4, "seed, big, w and d: no temp file is left: {names:?}");
+    }
+
+    #[tokio::test]
     async fn reads_obey_the_inline_rule() {
         let env = Env::new();
         let c = env.call_ctx(M, &[Permission::FilesPlugin]);
@@ -690,7 +743,7 @@ mod tests {
         // A write that fits (one new directory and one file) still works, and is the last one.
         call(&env, &c, "fs.write", json!({"path": "one/x.txt", "data": "x"})).await.unwrap();
         let root = confine::open_dir(&files).unwrap();
-        assert_eq!(tree_usage(root.as_fd()).unwrap().entries, MAX_ENTRIES);
+        assert_eq!(tree_usage(root.as_fd(), false).unwrap().entries, MAX_ENTRIES);
         let e = call(&env, &c, "fs.write", json!({"path": "two.txt", "data": "x"})).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Equota);
         // Deleting makes room again.

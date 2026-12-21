@@ -126,7 +126,7 @@ plugin data.
   rule, exported as `isPublicIp`). The §5.4 rules run
   first: manifest `network` hosts and their toggles, media hosts, dropped request headers, the
   host's `User-Agent` and `Accept-Encoding`, decoded bodies, lowercase joined response headers
-  without `set-cookie`, the 5 MiB limit, inline vs `saveTo`.
+  without `set-cookie`, the 5 MiB limit (50 MiB with `saveTo`), inline vs `saveTo`.
 - `steam`: `apps` (library, launch options, game files, file versions), `current`, `gamePage`,
   `running`, `user`, `clientRunning`, `callable` (the §7.2 allowlist), `contract` (L2 arities),
   `calls` (answers for `steam.call`), `stores` (`steam.store.get`).
