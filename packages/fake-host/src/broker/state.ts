@@ -128,6 +128,12 @@ export class BrokerState {
   steamStorage: Record<"shaderCache" | "compatData", { appid: number; bytes: number }[]> = { shaderCache: [], compatData: [] };
   /** `steam.movies.set`: movie → its path. */
   readonly movies = new Map<string, string>();
+  /** `system.bluetooth.*`: the adapter and the paired devices. */
+  bluetooth: {
+    available: boolean;
+    powered: boolean;
+    devices: { address: string; name: string; icon: string; connected: boolean; battery?: number }[];
+  } = { available: true, powered: true, devices: [{ address: "A0:AB:51:00:00:01", name: "Wireless Controller", icon: "input-gaming", connected: false, battery: 80 }] };
   /** Steam launches the plugin asked for. */
   readonly launched: number[] = [];
   look: string | null = null;

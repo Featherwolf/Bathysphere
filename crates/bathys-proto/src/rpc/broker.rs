@@ -1297,6 +1297,69 @@ pub struct MovieResetParams {
 
 impl Validate for MovieResetParams {}
 
+/// A paired Bluetooth device (`system.bluetooth.get`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BluetoothDevice {
+    /// `AA:BB:CC:DD:EE:FF`, upper case.
+    pub address: String,
+    /// The name BlueZ shows (its alias).
+    pub name: String,
+    /// BlueZ's freedesktop icon name (`input-gaming`, `audio-headset`, ...), `""` when it has none.
+    pub icon: String,
+    /// Connected now.
+    pub connected: bool,
+    /// Battery percent, when the device reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
+}
+
+/// `system.bluetooth.get` result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BluetoothState {
+    /// BlueZ runs and has an adapter.
+    pub available: bool,
+    /// The adapter is on.
+    pub powered: bool,
+    /// The paired devices.
+    pub devices: Vec<BluetoothDevice>,
+}
+
+/// `system.bluetooth.set` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BluetoothSetParams {
+    /// Turn the adapter on or off.
+    pub powered: bool,
+}
+
+impl Validate for BluetoothSetParams {}
+
+/// `system.bluetooth.connect` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BluetoothConnectParams {
+    /// A paired device's address, `AA:BB:CC:DD:EE:FF` (either case).
+    pub address: String,
+    /// Connect, or disconnect.
+    pub connected: bool,
+}
+
+/// Is `a` a Bluetooth address, `AA:BB:CC:DD:EE:FF` in either case?
+pub fn is_bluetooth_address(a: &str) -> bool {
+    a.len() == 17 && a.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+impl Validate for BluetoothConnectParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        if !is_bluetooth_address(&self.address) {
+            return Err(RpcError::invalid("`address`: a Bluetooth address, AA:BB:CC:DD:EE:FF"));
+        }
+        Ok(())
+    }
+}
+
 /// `steam.artwork.reset` params.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2357,6 +2420,12 @@ pub mod methods {
     SystemProfilesSet = "system.profiles.set": ProfilesSetParams => Empty;
     /// `system.profiles.clear {}` (Phase H)
     SystemProfilesClear = "system.profiles.clear": Empty => Empty;
+    /// `system.bluetooth.get {} -> {available, powered, devices}`
+    SystemBluetoothGet = "system.bluetooth.get": Empty => BluetoothState;
+    /// `system.bluetooth.set {powered}`
+    SystemBluetoothSet = "system.bluetooth.set": BluetoothSetParams => Empty;
+    /// `system.bluetooth.connect {address, connected}`
+    SystemBluetoothConnect = "system.bluetooth.connect": BluetoothConnectParams => Empty;
     /// `display.look.set {id}`
     DisplayLookSet = "display.look.set": LookSetParams => Empty;
     /// `display.look.clear {}`

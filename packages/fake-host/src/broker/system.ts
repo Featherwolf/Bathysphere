@@ -430,6 +430,22 @@ export const systemMethods: Record<string, MethodImpl> = {
     return {};
   },
   "system.power.conflicts": (_p, ctx) => structuredClone(ctx.state.device.conflicts),
+  "system.bluetooth.get": (_p, ctx) => structuredClone(ctx.state.bluetooth),
+  "system.bluetooth.set": (p, ctx) => {
+    const bt = ctx.state.bluetooth;
+    if (!bt.available) return ctx.fail("ENOTSUP", "no Bluetooth adapter");
+    bt.powered = p.powered as boolean;
+    if (!bt.powered) for (const d of bt.devices) d.connected = false;
+    return {};
+  },
+  "system.bluetooth.connect": (p, ctx) => {
+    const bt = ctx.state.bluetooth;
+    const d = bt.devices.find((x) => x.address.toLowerCase() === (p.address as string).toLowerCase());
+    if (!d) return ctx.fail("EINVAL", `${String(p.address)} is not a paired device`);
+    if (p.connected && !bt.powered) return ctx.fail("EBUSY", "Bluetooth is off");
+    d.connected = p.connected as boolean;
+    return {};
+  },
 
   "display.look.set": (p, ctx) => {
     const look = (ctx.host.manifest.contributes?.looks ?? []).find((l) => l.id === p.id);

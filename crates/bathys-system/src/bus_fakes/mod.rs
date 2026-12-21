@@ -12,9 +12,11 @@
 //! | [`hw1`] | `io.github.featherwolf.Bathysphere.Hw1` (+ the four remote names) | [`crate::hw1::FakeHw1`], callers = sender unique names |
 //! | [`ppd`] | `org.freedesktop.UPower.PowerProfiles` | its own hold table (power-profiles-daemon's rules) |
 //! | [`logind`] | `org.freedesktop.login1` | [`logind::LogindState`] |
+//! | [`bluez`] | `org.bluez` | [`bluez::BluezState`] |
 //!
 //! None of them authorizes anything by uid; tests flip the fakes' switches instead.
 
+pub mod bluez;
 pub mod hw1;
 pub mod logind;
 pub mod ppd;

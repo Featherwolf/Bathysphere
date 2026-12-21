@@ -285,6 +285,16 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **What Bathysphere still prevents:** Bathysphere saves your own videos first, so they can be restored, and changes nothing else of Steam's.
 
+<a id="system.bluetooth"></a>
+
+## Turn Bluetooth on or off and connect your paired devices
+
+**What it allows:** Lets the plugin see your paired Bluetooth devices with their names and battery levels, turn Bluetooth on or off, and connect or disconnect a paired device.
+
+**Why a plugin might need it:** For example, to connect a controller or headphones from Quick Access.
+
+**What Bathysphere still prevents:** It cannot pair new devices, look for devices nearby, or forget, rename or trust a device.
+
 <a id="steam.shim"></a>
 
 ## Use some of Steam's own functions

@@ -218,7 +218,8 @@ var PERMISSION_BASE_LAYER = {
   "system.profiles": "l0",
   "fs.system.read": "l0",
   "steam.storage": "l0",
-  "steam.movies": "l0"
+  "steam.movies": "l0",
+  "system.bluetooth": "l0"
 };
 function nonEmpty(v) {
   return Array.isArray(v) && v.length > 0;
@@ -3368,6 +3369,18 @@ var host = {
       set: profilesSet,
       /** Removes the rules and releases every knob they held. */
       clear: async () => callVoid("system.profiles.clear")
+    },
+    /** Permission `system.bluetooth`: the paired devices and the adapter's power, through BlueZ. */
+    bluetooth: {
+      /** Whether there is an adapter and it is on, and the paired devices. */
+      get: async () => call("system.bluetooth.get"),
+      /** Turns the adapter on or off. */
+      setPowered: async (powered) => callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
+      /** Connects or disconnects the paired device at `address` (`AA:BB:CC:DD:EE:FF`). */
+      setConnected: async (address, connected) => callVoid("system.bluetooth.connect", {
+        address: requireString("system.bluetooth.connect", "address", address),
+        connected: requireBool("system.bluetooth.connect", "connected", connected)
+      })
     },
     /** Permission `system.performance`. */
     power: {

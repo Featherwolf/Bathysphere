@@ -61,6 +61,8 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["system.chargeBehaviour.get", "system.battery"], ["system.chargeBehaviour.set", "system.battery"],
   ["system.fan.get", "system.fan"], ["system.fan.set", "system.fan"],
   ["system.profiles.get", "system.profiles"], ["system.profiles.set", "system.profiles"], ["system.profiles.clear", "system.profiles"],
+  ["system.bluetooth.get", "system.bluetooth"], ["system.bluetooth.set", "system.bluetooth"],
+  ["system.bluetooth.connect", "system.bluetooth"],
   ["display.look.set", "display.looks"], ["display.look.clear", "display.looks"],
   ["session.env.read", "session.env.read"],
   ["systemd.user.units", "systemd.user.read"],
@@ -115,6 +117,7 @@ export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2"; la
   // host API 1.2.0
   { name: "steam.storage", layer: "L0", layerText: "L0" },
   { name: "steam.movies", layer: "L0", layerText: "L0" },
+  { name: "system.bluetooth", layer: "L0", layerText: "L0" },
 ];
 
 /** Permission -> broker methods it allows (§3.3 / §5.3). `steam.shortcuts.read` has none of its own. */
@@ -157,7 +160,7 @@ export const SENSITIVE_PERMISSIONS = new Set([
   "secrets", "steam.user.read", "steam.apps.launch", "steam.artwork", "system.performance", "system.battery",
   "steam.shim", "network", "clipboard.write",
   "system.power.advanced", "system.fan", "system.profiles", "steam.apps.launchOptions", "steam.shortcuts.read",
-  "steam.gamefiles.read", "fs.home.read", "fs.system.read", "session.env.read", "ui.openUrl", "steam.storage", "steam.movies",
+  "steam.gamefiles.read", "fs.home.read", "fs.system.read", "session.env.read", "ui.openUrl", "steam.storage", "steam.movies", "system.bluetooth",
 ]);
 
 /** Every broker method name (§5.3) -> permission ("" = always allowed). */
@@ -212,6 +215,7 @@ export const SOURCE_METHODS: Readonly<Record<string, SourceKind>> = {
   "storage.keys": "storage",
   "system.info": "system.info",
   "system.hardware.get": "system",
+  "system.bluetooth.get": "system",
   "system.sensors.read": "system",
   "system.tdp.get": "system",
   "system.gpu.get": "system",
@@ -249,7 +253,7 @@ export const SOURCE_METHODS: Readonly<Record<string, SourceKind>> = {
  * for data from a server (remote control after approval).
  */
 export const PRIVILEGED_SINKS = new Set([
-  ...SYSTEM_SET_METHODS, "system.profiles.clear", "system.hardware.release",
+  ...SYSTEM_SET_METHODS, "system.profiles.clear", "system.hardware.release", "system.bluetooth.set", "system.bluetooth.connect",
   "steam.apps.launch", "steam.apps.launchOptions.set", "steam.artwork.set", "display.look.set", "clipboard.write",
   "toasts.show", "steam.call", "ui.openUrl", "ui.confirm", "ui.details", "ui.modal.open", "fs.write",
 ]);

@@ -397,6 +397,16 @@
     },
     "system.profiles.set": {},
     "system.profiles.clear": {},
+    "system.bluetooth.get": {
+      "available": true,
+      "powered": true,
+      "devices": [
+        {"address": "A0:AB:51:00:00:01", "name": "Wireless Controller", "icon": "input-gaming", "connected": true, "battery": 80},
+        {"address": "10:94:97:00:00:02", "name": "Headphones", "icon": "audio-headset", "connected": false}
+      ]
+    },
+    "system.bluetooth.set": {},
+    "system.bluetooth.connect": {},
     "display.look.set": {},
     "display.look.clear": {},
     "session.env.read": {

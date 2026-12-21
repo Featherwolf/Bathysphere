@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 
 use bathys_proto::hardware::{ChangeReason, Knob};
 use bathys_proto::rpc::broker::{
-    self as pb, ActiveRule, Boost, HardwareReleaseParams, LookSetParams, Profiles, ProfilesSetParams, ReadBack,
-    RuleSet, SensorsParams, Tdp,
+    self as pb, ActiveRule, BluetoothConnectParams, BluetoothSetParams, Boost, HardwareReleaseParams, LookSetParams,
+    Profiles, ProfilesSetParams, ReadBack, RuleSet, SensorsParams, Tdp,
 };
 use bathys_system::hw1::{BoostSet, CpuLimitsSet};
 use bathys_system::hw_bounds::DeviceBounds;
@@ -300,6 +300,18 @@ impl Core {
             }
             "system.profiles.clear" => {
                 self.profiles_clear(&plugin.id).await?;
+                Ok(json!({}))
+            }
+            "system.bluetooth.get" => to_json(&self.be().bluetooth.state().await.rpc()?),
+            "system.bluetooth.set" => {
+                self.no_writes_in_safe_mode()?;
+                self.be().bluetooth.set_powered(de::<BluetoothSetParams>(p)?.powered).await.rpc()?;
+                Ok(json!({}))
+            }
+            "system.bluetooth.connect" => {
+                self.no_writes_in_safe_mode()?;
+                let p: BluetoothConnectParams = de(p)?;
+                self.be().bluetooth.set_connected(&p.address, p.connected).await.rpc()?;
                 Ok(json!({}))
             }
             "display.look.set" => {

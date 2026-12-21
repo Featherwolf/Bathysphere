@@ -536,7 +536,8 @@
           "system.profiles",
           "fs.system.read",
           "steam.storage",
-          "steam.movies"
+          "steam.movies",
+          "system.bluetooth"
         ]
       },
       "uniqueItems": true

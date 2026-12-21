@@ -492,6 +492,11 @@ const SPECS: Record<string, MethodParams> = {
     },
   ),
   "system.profiles.clear": EMPTY,
+  "system.bluetooth.get": EMPTY,
+  "system.bluetooth.set": M({ powered: bool }),
+  "system.bluetooth.connect": M({ address: str, connected: bool }, (p) => {
+    if (!/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(p.address as string)) fail("`address`: a Bluetooth address, AA:BB:CC:DD:EE:FF");
+  }),
   "display.look.set": M({ id: str }),
   "display.look.clear": EMPTY,
   "session.env.read": M({ source: oneOf(["session", "steam"]) }),

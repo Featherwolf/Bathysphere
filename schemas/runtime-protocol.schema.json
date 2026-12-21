@@ -411,6 +411,9 @@
             "system.profiles.get",
             "system.profiles.set",
             "system.profiles.clear",
+            "system.bluetooth.get",
+            "system.bluetooth.set",
+            "system.bluetooth.connect",
             "display.look.set",
             "display.look.clear",
             "session.env.read",
@@ -3281,6 +3284,111 @@
           "if": {
             "properties": {
               "m": {
+                "const": "system.bluetooth.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.bluetooth.set"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "powered": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "powered"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "system.bluetooth.connect"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "address": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "connected": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "address",
+                      "connected"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
                 "const": "display.look.set"
               }
             }
@@ -5648,6 +5756,45 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
+        },
+        "system.bluetooth.get": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "system.bluetooth.set": {
+          "type": "object",
+          "properties": {
+            "powered": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "powered"
+          ]
+        },
+        "system.bluetooth.connect": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "connected": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "address",
+            "connected"
+          ]
         },
         "display.look.set": {
           "type": "object",

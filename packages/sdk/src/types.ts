@@ -41,7 +41,8 @@ export type Permission =
   | "system.profiles"
   | "fs.system.read"
   | "steam.storage"
-  | "steam.movies";
+  | "steam.movies"
+  | "system.bluetooth";
 
 export const PERMISSIONS: readonly Permission[] = [
   "storage",
@@ -73,6 +74,7 @@ export const PERMISSIONS: readonly Permission[] = [
   "fs.system.read",
   "steam.storage",
   "steam.movies",
+  "system.bluetooth",
 ];
 
 export interface PanelContribution {
@@ -444,6 +446,25 @@ export type StorageKind = "shaderCache" | "compatData";
 export interface AppStorage {
   appid: number;
   bytes: number;
+}
+
+/** A paired Bluetooth device (`host.system.bluetooth.get`). */
+export interface BluetoothDevice {
+  /** `AA:BB:CC:DD:EE:FF`. */
+  address: string;
+  name: string;
+  /** BlueZ's icon name (`input-gaming`, `audio-headset`, ...), `""` when it has none. */
+  icon: string;
+  connected: boolean;
+  /** Battery percent, when the device reports one. */
+  battery?: number;
+}
+
+/** `host.system.bluetooth.get`: `available` is false without BlueZ or an adapter. */
+export interface BluetoothState {
+  available: boolean;
+  powered: boolean;
+  devices: BluetoothDevice[];
 }
 
 /** Steam's animations `host.steam.movies` changes. */

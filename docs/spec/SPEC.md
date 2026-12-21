@@ -506,7 +506,7 @@ wasm build, with a high `manifest.proto-unavailable` finding):
 ### 3.3 Permissions (v1)
 
 Names are stable across v1.x; v1.1 adds the twelve rows from `steam.apps.launchOptions` on (`system.sensors` among
-them; the last four in Phase H, §11), host API 1.2.0 the last two (`steam.storage`, `steam.movies`), and v1.1 extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
+them; the last four in Phase H, §11), host API 1.2.0 the last three (`steam.storage`, `steam.movies`, `system.bluetooth`), and v1.1 extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
 `system.sensors`.
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
@@ -541,6 +541,7 @@ them; the last four in Phase H, §11), host API 1.2.0 the last two (`steam.stora
 | `fs.system.read` | `fs.system.read/stat` | L0 | manifest systemRead paths only; world-readable regular files ≤ 512 KiB; no symlinks |
 | `steam.storage` | `steam.storage.usage/clear` | L0 (`steamapps/shadercache` and `compatdata` of every library) | sizes per app; a clear needs a user action and a host confirm naming the games and sizes, with a warning about saves for compatibility data; never a running game's (§5.3) |
 | `steam.movies` | `steam.movies.set/reset` | L0 (`config/uioverrides/movies`) | webm ≤ 50 MiB from the package, `files/` or the Decky backend's `runtime` dir, not re-encoded; the user's own movie saved first, `reset` restores it (§5.3) |
+| `system.bluetooth` | `system.bluetooth.get/set/connect` | L0 (BlueZ) | paired devices only; never pairs, scans, trusts, blocks, removes or renames a device (§5.3, §11.2) |
 
 `steam.shortcuts.read` only widens other methods' results (shortcuts in `steam.apps.list`, the `shortcut` field
 of `steam.apps.details`), and `system.power.advanced` also adds `packageW` to `system.sensors.read`;
@@ -825,6 +826,7 @@ while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are th
 | `steam.artwork` | Change artwork in your Steam library |
 | `steam.storage` | Clear Steam's shader cache and game data, which you confirm |
 | `steam.movies` | Change Steam's startup and suspend animations |
+| `system.bluetooth` | Turn Bluetooth on or off and connect your paired devices |
 | `steam.shim` | Use some of Steam's own functions |
 | `steam.apps.launchOptions` | Read all your games' launch options (may hold passwords) |
 | `launch.vars` | Set these launch options: {vars} |
@@ -1292,6 +1294,8 @@ system.chargeLimit.get {} -> {percent, min, max} ; system.chargeLimit.set {perce
 system.chargeBehaviour.get {} -> {value, available:[string]} ; system.chargeBehaviour.set {value} -> {}
 system.fan.get {} -> {mode, modes:[string], reverted?} ; system.fan.set {mode} -> {}
 system.profiles.get {} -> {rules, active:{rule:string|null, failed:[{knob, code, message}]}} ; system.profiles.set {rules} -> {} ; system.profiles.clear {} -> {}
+system.bluetooth.get {} -> {available, powered, devices:[{address, name, icon, connected, battery?}]}
+system.bluetooth.set {powered} -> {} ; system.bluetooth.connect {address, connected} -> {}
 display.look.set {id} -> {} ; display.look.clear {} -> {}
 session.env.read {source:"session"|"steam"} -> {NAME: value}
 systemd.user.units {} -> [{unit, load, active, file}]
@@ -1531,6 +1535,15 @@ Per method:
   stopped fan included); `manual` is never in `modes`, `system.fan.set {mode: "manual"}` is `EINVAL`, and the
   host's Take control never writes it. `reverted` is `temperature`, `sensor`, `sleep`, `disconnect` or `stop`
   after a provider revert.
+- `system.bluetooth.*` (BlueZ, §11.2): `get` lists the paired devices of every adapter (`available` false when BlueZ
+  does not run or has no adapter); `powered` is the state of the adapter that holds a paired device, else of the lowest
+  path. `name` is the device's alias, `icon` BlueZ's icon name (`""` when it has none), `battery` BlueZ's `Battery1`
+  percentage, else the `capacity` of the kernel power supply whose name holds the address (a DualSense's
+  `ps-controller-battery-<address>`), absent when neither. `set` turns that adapter on or off. `connect` connects or
+  disconnects a paired device (`address` `AA:BB:CC:DD:EE:FF` in either case, else `EINVAL`; not paired → `EINVAL`;
+  already in that state → `{}`; the adapter off → `EBUSY` "Bluetooth is off", BlueZ's other refusals `EBUSY` with its
+  message, no answer within 30 s → `ETIMEDOUT`). `get` 4 calls per second, `set` and `connect` 2 together; in safe
+  mode `set` and `connect` are `EPERM`.
 - `system.profiles.set`: `rules` has 0–64 entries `{id, when:{app?, power?, batteryBelow?}, set}`; `id`
   `^[a-z0-9][a-z0-9-]{0,47}$`, unique; `app` an appid; `power` `"ac"` or `"battery"`; `batteryBelow` 5..50; no
   two rules share a `when`; a rule whose `set.cpuLimits` has `minPerfPct` must have `when.power` `"ac"` (else
@@ -4088,6 +4101,9 @@ never routed to a provider. hostd's calls:
   `Profiles`, `PerformanceDegraded` and `ActiveProfileHolds`; `HoldProfile(s profile, s reason, s application_id) → u`
   and `ReleaseProfile(u)`. Holds end when hostd's bus name vanishes. hostd never sets `ActiveProfile` for a plugin.
 - logind, system bus: `PrepareForSleep`, `seat0.ActiveSession` and `User.Display` (reads, for health and triggers).
+- BlueZ, system bus, `org.bluez`: `ObjectManager.GetManagedObjects` at `/`, `Adapter1.Powered` (read and set) and
+  `Device1.Connect` and `Disconnect` of paired devices (§5.3 `system.bluetooth.*`); never pairing, discovery,
+  `Trusted`, `Blocked`, `RemoveDevice` or an agent.
 - the Hw1 provider: §11.5.
 
 hostd calls no other hardware or privileged interface: never steamos-manager's system-bus API, `Storage1`,
@@ -4482,8 +4498,8 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
   alone, and a never-offered list.
 
 ## Changes in v1.2 (Phase D)
-Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); the permissions `steam.storage` and
-`steam.movies` (§3.3, §5.3); manifest `backend`, `programs`, `actions`, `steamWrites`,
+Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); the permissions `steam.storage`,
+`steam.movies` and `system.bluetooth` (§3.3, §5.3, §11.2); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions`, `steamWrites`, `routes` and `upstream` in the catalog
