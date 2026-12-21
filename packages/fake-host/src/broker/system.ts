@@ -433,6 +433,7 @@ export const systemMethods: Record<string, MethodImpl> = {
   "system.bluetooth.get": (_p, ctx) => structuredClone(ctx.state.bluetooth),
   "system.bluetooth.set": (p, ctx) => {
     const bt = ctx.state.bluetooth;
+    if (!ctx.host.anySurfaceOpen()) return ctx.fail("EPERM", "Bluetooth changes need an open surface of the plugin");
     if (!bt.available) return ctx.fail("ENOTSUP", "no Bluetooth adapter");
     bt.powered = p.powered as boolean;
     if (!bt.powered) for (const d of bt.devices) d.connected = false;
@@ -440,6 +441,8 @@ export const systemMethods: Record<string, MethodImpl> = {
   },
   "system.bluetooth.connect": (p, ctx) => {
     const bt = ctx.state.bluetooth;
+    if (!ctx.host.anySurfaceOpen()) return ctx.fail("EPERM", "Bluetooth changes need an open surface of the plugin");
+    if (!bt.available) return ctx.fail("ENOTSUP", "no Bluetooth adapter");
     const d = bt.devices.find((x) => x.address.toLowerCase() === (p.address as string).toLowerCase());
     if (!d) return ctx.fail("EINVAL", `${String(p.address)} is not a paired device`);
     if (p.connected && !bt.powered) return ctx.fail("EBUSY", "Bluetooth is off");

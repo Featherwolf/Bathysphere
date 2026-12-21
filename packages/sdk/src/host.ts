@@ -1009,7 +1009,7 @@ export const host = {
       /** Removes the rules and releases every knob they held. */
       clear: async (): Promise<void> => callVoid("system.profiles.clear"),
     },
-    /** Permission `system.bluetooth`: the paired devices and the adapter's power, through BlueZ. */
+    /** Permission `system.bluetooth`: the paired devices and the adapter's power, through BlueZ. Changes need an open surface. */
     bluetooth: {
       /** Whether there is an adapter and it is on, and the paired devices. */
       get: async (): Promise<BluetoothState> => call<BluetoothState>("system.bluetooth.get"),

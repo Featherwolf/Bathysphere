@@ -541,7 +541,7 @@ them; the last four in Phase H, §11), host API 1.2.0 the last three (`steam.sto
 | `fs.system.read` | `fs.system.read/stat` | L0 | manifest systemRead paths only; world-readable regular files ≤ 512 KiB; no symlinks |
 | `steam.storage` | `steam.storage.usage/clear` | L0 (`steamapps/shadercache` and `compatdata` of every library) | sizes per app; a clear needs a user action and a host confirm naming the games and sizes, with a warning about saves for compatibility data; never a running game's (§5.3) |
 | `steam.movies` | `steam.movies.set/reset` | L0 (`config/uioverrides/movies`) | webm ≤ 50 MiB from the package, `files/` or the Decky backend's `runtime` dir, not re-encoded; the user's own movie saved first, `reset` restores it (§5.3) |
-| `system.bluetooth` | `system.bluetooth.get/set/connect` | L0 (BlueZ) | paired devices only; never pairs, scans, trusts, blocks, removes or renames a device (§5.3, §11.2) |
+| `system.bluetooth` | `system.bluetooth.get/set/connect` | L0 (BlueZ) | paired devices only; set and connect need an open surface; never pairs, scans, trusts, blocks, removes or renames a device (§5.3, §11.2) |
 
 `steam.shortcuts.read` only widens other methods' results (shortcuts in `steam.apps.list`, the `shortcut` field
 of `steam.apps.details`), and `system.power.advanced` also adds `packageW` to `system.sensors.read`;
@@ -1542,8 +1542,10 @@ Per method:
   `ps-controller-battery-<address>`), absent when neither. `set` turns that adapter on or off. `connect` connects or
   disconnects a paired device (`address` `AA:BB:CC:DD:EE:FF` in either case, else `EINVAL`; not paired → `EINVAL`;
   already in that state → `{}`; the adapter off → `EBUSY` "Bluetooth is off", BlueZ's other refusals `EBUSY` with its
-  message, no answer within 30 s → `ETIMEDOUT`). `get` 4 calls per second, `set` and `connect` 2 together; in safe
-  mode `set` and `connect` are `EPERM`.
+  message, no answer within 30 s → `ETIMEDOUT`); a device on another adapter connects only while that adapter is on.
+  `set` and `connect` need an open surface of the plugin and are `EPERM` in safe mode. BlueZ not running, no adapter or
+  BlueZ refusing hostd → `ENOTSUP` (`get`: `available` false); BlueZ's list not within 5 s → `ETIMEDOUT`. `get` 4 calls
+  per second and 1 in flight, `set` and `connect` 2 per second and 1 in flight together.
 - `system.profiles.set`: `rules` has 0–64 entries `{id, when:{app?, power?, batteryBelow?}, set}`; `id`
   `^[a-z0-9][a-z0-9-]{0,47}$`, unique; `app` an appid; `power` `"ac"` or `"battery"`; `batteryBelow` 5..50; no
   two rules share a `when`; a rule whose `set.cpuLimits` has `minPerfPct` must have `when.power` `"ac"` (else

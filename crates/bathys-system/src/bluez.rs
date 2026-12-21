@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bathys_proto::rpc::broker::{BluetoothDevice, BluetoothState};
+use bathys_proto::rpc::broker::{is_bluetooth_address, BluetoothDevice, BluetoothState};
 use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
@@ -29,6 +29,8 @@ pub const DEVICE: &str = "org.bluez.Device1";
 pub const BATTERY: &str = "org.bluez.Battery1";
 /// The longest a connect or disconnect may take (BlueZ pages a device for up to about 20 s).
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest BlueZ may take to list its objects.
+const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Bluetooth for `system.bluetooth.*`.
 #[async_trait]
@@ -114,6 +116,9 @@ impl Tree {
             .filter_map(|o| {
                 let d = o.device.as_ref()?;
                 let address = prop::<String>(d, "Address")?.to_ascii_uppercase();
+                if !is_bluetooth_address(&address) {
+                    return None;
+                }
                 let battery = o
                     .battery
                     .as_ref()
@@ -184,7 +189,10 @@ impl Bluez {
             .path("/")?
             .build()
             .await?;
-        let objects = match om.get_managed_objects().await {
+        let listed = tokio::time::timeout(LIST_TIMEOUT, om.get_managed_objects()).await;
+        let objects = match listed
+            .map_err(|_| Error::Timeout("BlueZ did not list its devices within 5 s".into()))?
+        {
             Ok(o) => o,
             Err(e) => {
                 let e = map_error(e.into());
@@ -261,11 +269,13 @@ fn map_error(e: zbus::Error) -> Error {
 #[async_trait]
 impl BluetoothControl for Bluez {
     async fn state(&self) -> Result<BluetoothState> {
-        Ok(self
-            .tree()
-            .await?
-            .map(|t| t.state(&self.fs_root))
-            .unwrap_or_default())
+        let (Some(tree), root) = (self.tree().await?, self.fs_root.clone()) else {
+            return Ok(BluetoothState::default());
+        };
+        // Kernel batteries are files: read them off the async runtime.
+        tokio::task::spawn_blocking(move || tree.state(&root))
+            .await
+            .map_err(|e| Error::DBus(e.to_string()))
     }
 
     async fn set_powered(&self, on: bool) -> Result<()> {
@@ -447,6 +457,7 @@ mod tests {
             adapter("/org/bluez/hci1", true),
             device("/org/bluez/hci0/dev_X", "00:00:00:00:00:09", false),
             device("/org/bluez/hci1/dev_A", "aa:bb:cc:dd:ee:ff", true),
+            device("/org/bluez/hci1/dev_B", "", true),
         ]);
         assert_eq!(t.adapter.as_ref().unwrap().0, "/org/bluez/hci1");
         let root = tempfile::tempdir().unwrap();

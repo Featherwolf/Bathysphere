@@ -1156,6 +1156,10 @@ async fn bluetooth_lists_paired_devices_turns_on_and_off_and_connects() {
         json!({"address": "A0:AB:51:00:00:01", "name": "Wireless Controller", "icon": "input-gaming", "connected": false, "battery": 80})
     );
     assert!(s["devices"][1].get("battery").is_none(), "no battery: no key");
+    let closed = r.call(&p, "system.bluetooth.set", json!({"powered": false})).await;
+    assert_eq!(code(closed), ErrorCode::Eperm, "writes need an open surface");
+    assert!(bt.lock().powered);
+    r.sup.open(&p.id, true);
     r.call(&p, "system.bluetooth.connect", json!({"address": "a0:ab:51:00:00:01", "connected": true})).await.unwrap();
     assert!(bt.lock().devices[0].connected);
     let bad = r.call(&p, "system.bluetooth.connect", json!({"address": "a0:ab:51:00:00", "connected": true})).await;
@@ -1174,6 +1178,7 @@ async fn bluetooth_reads_but_never_writes_in_safe_mode() {
     let bt = FakeBluetooth::new();
     let r = Rig::new(Opts { bluetooth: bt.clone(), safe: true, ..Opts::default() }).await;
     let p = r.install("io.example.hw.bt", &["system.bluetooth"], json!({"api": "^1.2"})).await;
+    r.sup.open(&p.id, true);
     r.call(&p, "system.bluetooth.get", json!({})).await.unwrap();
     assert_eq!(code(r.call(&p, "system.bluetooth.set", json!({"powered": false})).await), ErrorCode::Eperm);
     let c = r.call(&p, "system.bluetooth.connect", json!({"address": "A0:AB:51:00:00:01", "connected": true})).await;

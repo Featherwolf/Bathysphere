@@ -39,6 +39,8 @@ export const IN_FLIGHT_LIMITS: ReadonlyArray<{ methods: readonly string[]; max: 
   { methods: SYSTEM_SET_METHODS, max: 1 },
   { methods: ["steam.gamefiles.find"], max: 1 },
   { methods: ["steam.storage.usage", "steam.storage.clear"], max: 1 },
+  { methods: ["system.bluetooth.get"], max: 1 },
+  { methods: ["system.bluetooth.set", "system.bluetooth.connect"], max: 1 },
 ];
 
 /** Methods that consume a user activation, and the window it must fall in (§5.3). */

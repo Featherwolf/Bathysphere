@@ -304,12 +304,12 @@ impl Core {
             }
             "system.bluetooth.get" => to_json(&self.be().bluetooth.state().await.rpc()?),
             "system.bluetooth.set" => {
-                self.no_writes_in_safe_mode()?;
+                self.bluetooth_write(plugin)?;
                 self.be().bluetooth.set_powered(de::<BluetoothSetParams>(p)?.powered).await.rpc()?;
                 Ok(json!({}))
             }
             "system.bluetooth.connect" => {
-                self.no_writes_in_safe_mode()?;
+                self.bluetooth_write(plugin)?;
                 let p: BluetoothConnectParams = de(p)?;
                 self.be().bluetooth.set_connected(&p.address, p.connected).await.rpc()?;
                 Ok(json!({}))
@@ -652,6 +652,15 @@ impl Core {
             )),
             None => Ok(()),
         }
+    }
+
+    /// Bluetooth's writes, as a set's first checks: none in safe mode, and only with an open surface of the plugin.
+    fn bluetooth_write(&self, plugin: &PluginCtx) -> RpcResult<()> {
+        self.no_writes_in_safe_mode()?;
+        if !self.ctx.svc().supervisor.has_open_surface(&plugin.id) {
+            return Err(rpc_err(ErrorCode::Eperm, "Bluetooth changes need an open surface of the plugin"));
+        }
+        Ok(())
     }
 
     /// A plugin's set (§5.3; module docs for the order of checks).

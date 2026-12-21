@@ -97,3 +97,20 @@ async fn paired_devices_power_and_connections() {
         Some(&false)
     );
 }
+
+#[tokio::test]
+async fn a_bluez_that_never_lists_its_devices_times_out() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let daemon = bus.connect().await;
+    bus_fakes::bluez::serve_hung(&daemon).await.unwrap();
+    let client = Bluez::with_connection(bus.connect().await, "/nonexistent");
+    let started = std::time::Instant::now();
+    assert_eq!(client.state().await.unwrap_err().code(), "ETIMEDOUT");
+    assert_eq!(
+        client.set_powered(false).await.unwrap_err().code(),
+        "ETIMEDOUT"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+}

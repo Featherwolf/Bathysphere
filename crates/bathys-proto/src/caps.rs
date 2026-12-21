@@ -350,6 +350,8 @@ pub const IN_FLIGHT_LIMITS: &[InFlightLimit] = &[
     InFlightLimit { methods: SYSTEM_SET_METHODS, max: 1 },
     InFlightLimit { methods: &["steam.gamefiles.find"], max: 1 },
     InFlightLimit { methods: &["steam.storage.usage", "steam.storage.clear"], max: 1 },
+    InFlightLimit { methods: &["system.bluetooth.get"], max: 1 },
+    InFlightLimit { methods: &["system.bluetooth.set", "system.bluetooth.connect"], max: 1 },
 ];
 
 /// The rate limits that apply to `method`.

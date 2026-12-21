@@ -166,3 +166,19 @@ pub async fn serve(conn: &Connection) -> zbus::Result<FakeBluez> {
     conn.request_name(BUS_NAME).await?;
     Ok(st)
 }
+
+struct Hung;
+
+#[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
+impl Hung {
+    async fn get_managed_objects(&self) -> zbus::fdo::ManagedObjects {
+        std::future::pending().await
+    }
+}
+
+/// Serve a BlueZ on `conn`'s bus that never answers `GetManagedObjects`.
+pub async fn serve_hung(conn: &Connection) -> zbus::Result<()> {
+    conn.object_server().at("/", Hung).await?;
+    conn.request_name(BUS_NAME).await?;
+    Ok(())
+}
