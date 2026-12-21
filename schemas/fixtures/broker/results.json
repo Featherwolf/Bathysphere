@@ -403,6 +403,8 @@
     },
     "system.profiles.set": {},
     "system.profiles.clear": {},
+    "steam.home.suggest": {},
+    "steam.home.clear": {},
     "system.bluetooth.get": {
       "available": true,
       "powered": true,

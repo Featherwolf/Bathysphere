@@ -26,7 +26,7 @@ import { get, isObject, Log } from "./util";
 export interface Mount {
   plugin: string;
   pluginName: string;
-  point: "gamePage" | "quickAccessTab" | "contextMenu" | "route";
+  point: "gamePage" | "quickAccessTab" | "contextMenu" | "route" | "homeSuggestion";
   id: string;
   title: string;
   icon?: string;
@@ -42,7 +42,7 @@ export function parseMounts(p: unknown): Mount[] | null {
     if (!isObject(m)) return null;
     const { plugin, pluginName, point, id, title, icon } = m as Record<string, unknown>;
     if (typeof plugin !== "string" || typeof pluginName !== "string" || typeof id !== "string" || typeof title !== "string") return null;
-    if (point !== "gamePage" && point !== "quickAccessTab" && point !== "contextMenu" && point !== "route") return null;
+    if (point !== "gamePage" && point !== "quickAccessTab" && point !== "contextMenu" && point !== "route" && point !== "homeSuggestion") return null;
     if (icon !== undefined && typeof icon !== "string") return null;
     if (Object.keys(m).some((k) => !["plugin", "pluginName", "point", "id", "title", "icon"].includes(k))) return null;
     out.push(icon === undefined ? { plugin, pluginName, point, id, title } : { plugin, pluginName, point, id, title, icon });

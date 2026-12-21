@@ -26,6 +26,7 @@ export const RATE_LIMITS: readonly RateLimit[] = [
   { methods: ["steam.apps.launch"], shared: false, max: 1, perMs: 30_000 },
   { methods: ["steam.storage.usage"], shared: false, max: 2, perMs: 1000 },
   { methods: ["steam.movies.set"], shared: false, max: 3, perMs: 1000 },
+  { methods: ["steam.home.suggest", "steam.home.clear"], shared: false, max: 10, perMs: 60_000 },
   { methods: ["system.bluetooth.get"], shared: false, max: 4, perMs: 1000 },
   { methods: ["system.bluetooth.set", "system.bluetooth.connect"], shared: false, max: 2, perMs: 1000 },
   { methods: ["toasts.show"], shared: false, max: 1, perMs: 1000 },

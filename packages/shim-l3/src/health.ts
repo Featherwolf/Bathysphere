@@ -7,8 +7,8 @@
 import type { Host } from "./host";
 import { clip } from "./util";
 
-export type HealthPoint = "resolver" | "gamePage" | "quickAccessTab" | "contextMenu" | "media" | "route" | "elements";
-export const HEALTH_POINTS: readonly HealthPoint[] = ["resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route", "elements"];
+export type HealthPoint = "resolver" | "gamePage" | "quickAccessTab" | "contextMenu" | "media" | "route" | "elements" | "homeSuggestion";
+export const HEALTH_POINTS: readonly HealthPoint[] = ["resolver", "gamePage", "quickAccessTab", "contextMenu", "media", "route", "elements", "homeSuggestion"];
 
 export interface PointState {
   ok: boolean;

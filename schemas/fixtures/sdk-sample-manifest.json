@@ -98,6 +98,7 @@
     "steam.storage",
     "steam.movies",
     "system.bluetooth",
+    "steam.home",
     "system.info",
     "system.performance",
     "system.battery",

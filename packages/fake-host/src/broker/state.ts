@@ -100,6 +100,8 @@ export class BrokerState {
   user: { steamid: string; persona: string } | null;
   clientRunning: boolean;
   tagNames: Record<string, string>;
+  /** The home suggestion (`steam.home.suggest`): the game and its line. */
+  homeSuggestion: { appid: number; text: string } | null = null;
   callable: PluginCallable;
   contract: Record<string, number>;
   steamCalls: Record<string, unknown>;

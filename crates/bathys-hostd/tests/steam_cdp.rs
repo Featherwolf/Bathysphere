@@ -593,7 +593,7 @@ async fn l3_host(
     std::fs::write(root.join("steamui/changelist.txt"), "11272995\n").unwrap();
     let m = harness::manifest(
         "io.example.steam.l3",
-        json!({"api": "^1.2", "contributes": {"gamePageSections": [{"id": "notes", "title": "Notes"}],
+        json!({"api": "^1.2", "permissions": ["steam.home"], "contributes": {"gamePageSections": [{"id": "notes", "title": "Notes"}],
             "quickAccessTabs": [{"id": "tab", "title": "Tab"}], "routes": [{"id": "page", "title": "Page", "path": "/page"}]}}),
     );
     let js = r#"globalThis.__bathys.onInvoke(async (m) => (m === "render" ? { type: "panel", children: [] } : {}));"#;
@@ -667,6 +667,50 @@ async fn l3_pack_shim_l3_health_and_mounts_body() {
     points.sort_unstable();
     assert_eq!(points, [("gamePage", "notes"), ("quickAccessTab", "tab"), ("route", "page")], "{last:?}");
     assert!(last.iter().all(|m| m["plugin"] == "io.example.steam.l3" && m["pluginName"] == "Test Plugin"));
+
+    // A home suggestion is one more mount of its plugin while it is set (§5.3 `steam.home`); the last one set wins.
+    let home = call_ctx(
+        &harness::manifest("io.example.steam.l3", json!({"api": "^1.2", "permissions": ["steam.home"]})).to_string(),
+        &[Permission::SteamHome],
+    );
+    let broker = ctx.svc().broker.clone();
+    let suggested = || async {
+        let last = mounts(&page).await.last().unwrap().as_array().unwrap().clone();
+        last.iter()
+            .filter(|m| m["point"] == "homeSuggestion")
+            .map(|m| (m["id"].clone(), m["title"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let until = |want: Vec<(Value, Value)>| async move {
+        for _ in 0..200 {
+            if suggested().await == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(suggested().await, want);
+    };
+    broker
+        .call(&home, "steam.home.suggest", &json!({"appid": 620, "text": "Because you played Dota 2"}))
+        .await
+        .unwrap();
+    until(vec![(json!("620"), json!("Because you played Dota 2"))]).await;
+    let e = broker.call(&home, "steam.home.suggest", &json!({"appid": 999_999, "text": "x"})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Enoent, "not a game of this library: {e:?}");
+    for text in ["", "  ", "a\nb", "a\u{202E}b", "a\u{2028}b", "a\u{061C}b"] {
+        let e = broker.call(&home, "steam.home.suggest", &json!({"appid": 620, "text": text})).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Einval, "{text:?}");
+    }
+    // Another plugin's clear leaves it; the plugin's own removes it.
+    let other = call_ctx(
+        &harness::manifest("io.example.other", json!({"api": "^1.2", "permissions": ["steam.home"]})).to_string(),
+        &[Permission::SteamHome],
+    );
+    broker.call(&other, "steam.home.clear", &json!({})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(suggested().await, vec![(json!("620"), json!("Because you played Dota 2"))]);
+    broker.call(&home, "steam.home.clear", &json!({})).await.unwrap();
+    until(vec![]).await;
 
     // Used last in Steam with its route mounted, the plugin's page opens there (§5.6); with the route point paused,
     // in Home or the overlay, and none is open.

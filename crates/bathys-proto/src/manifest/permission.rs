@@ -115,6 +115,9 @@ permissions! {
     /// `system.bluetooth`: `system.bluetooth.get/set/connect` (BlueZ: the paired devices, the adapter's power,
     /// connecting a paired device).
     SystemBluetooth = "system.bluetooth", L0, "Turn Bluetooth on or off and connect your paired devices";
+    /// `steam.home`: `steam.home.suggest/clear` (one game of the library first on Steam's home screen, drawn by the
+    /// L3 `homeSuggestion` point).
+    SteamHome = "steam.home", L3, "Suggest a game on Steam's home screen";
 }
 
 impl Permission {
@@ -124,7 +127,7 @@ impl Permission {
         Permission::ALL.iter().copied().find(|p| p.as_str() == name)
     }
 
-    /// Permissions added after v1.0: v1.1's twelve and host API 1.2.0's three (the last rows of §3.3).
+    /// Permissions added after v1.0: v1.1's twelve and host API 1.2.0's four (the last rows of §3.3).
     pub fn is_v1_1(self) -> bool {
         Permission::ALL.iter().position(|p| *p == self).is_some_and(|i| i >= 15)
     }
@@ -177,7 +180,7 @@ mod tests {
         for n in NOT_IN_V1_1 {
             assert_eq!(Permission::from_name(n), None, "{n}");
         }
-        assert_eq!(Permission::ALL.iter().filter(|p| p.is_v1_1()).count(), 15, "v1.1's twelve and host API 1.2.0's three");
+        assert_eq!(Permission::ALL.iter().filter(|p| p.is_v1_1()).count(), 16, "v1.1's twelve and host API 1.2.0's four");
     }
 
     /// §3.3's table is the source of truth: the permission rows in order, and each row's base
@@ -213,6 +216,5 @@ mod tests {
             assert!(flat.contains(&format!("\"{}\"", p.description())), "{p}");
         }
         assert!(Permission::ALL.iter().all(|p| !p.description().is_empty()));
-        assert!(Permission::ALL.iter().all(|p| p.layer() != Layer::L3));
     }
 }

@@ -208,7 +208,7 @@ pub fn no_pack_reason(bundler: Bundler, clstamp: &str) -> String {
 }
 
 /// The §7.1 order of the points (health lists them in it).
-pub const POINT_ORDER: [L3Point; 7] = [
+pub const POINT_ORDER: [L3Point; 8] = [
     L3Point::Resolver,
     L3Point::GamePage,
     L3Point::QuickAccessTab,
@@ -216,6 +216,7 @@ pub const POINT_ORDER: [L3Point; 7] = [
     L3Point::Media,
     L3Point::Route,
     L3Point::Elements,
+    L3Point::HomeSuggestion,
 ];
 
 /// The mount point of a surface kind (panels are L1 only).
@@ -234,7 +235,13 @@ pub fn paused_points(points: &HashMap<L3Point, PointHealth>) -> HashSet<MountPoi
     let failed = |p: L3Point| points.get(&p).is_some_and(|h| !h.ok);
     let mut out = HashSet::new();
     if failed(L3Point::Resolver) {
-        out.extend([MountPoint::GamePage, MountPoint::QuickAccessTab, MountPoint::ContextMenu, MountPoint::Route]);
+        out.extend([
+            MountPoint::GamePage,
+            MountPoint::QuickAccessTab,
+            MountPoint::ContextMenu,
+            MountPoint::Route,
+            MountPoint::HomeSuggestion,
+        ]);
     }
     if failed(L3Point::GamePage) {
         out.insert(MountPoint::GamePage);
@@ -247,6 +254,9 @@ pub fn paused_points(points: &HashMap<L3Point, PointHealth>) -> HashSet<MountPoi
     }
     if failed(L3Point::Route) {
         out.insert(MountPoint::Route);
+    }
+    if failed(L3Point::HomeSuggestion) {
+        out.insert(MountPoint::HomeSuggestion);
     }
     out
 }
@@ -303,6 +313,7 @@ pub fn points_state(points: &HashMap<L3Point, PointHealth>) -> Option<(bool, Opt
             L3Point::Media => "media",
             L3Point::Route => "pages",
             L3Point::Elements => "element look",
+            L3Point::HomeSuggestion => "home suggestion",
         })
         .collect();
     if failed.is_empty() {
@@ -499,7 +510,11 @@ mod tests {
         );
         assert_eq!(points_state(&points), Some((true, Some("paused on this Steam build: Quick Access tab".into()))));
         points.insert(L3Point::Resolver, PointHealth { point: L3Point::Resolver, ok: false, reason: None });
-        assert_eq!(paused_points(&points).len(), 4, "a failed resolver pauses every point, routes included");
+        assert_eq!(
+            paused_points(&points).len(),
+            5,
+            "a failed resolver pauses every point, routes and the home suggestion included"
+        );
         assert!(!points_state(&points).unwrap().0);
     }
 }

@@ -14,6 +14,7 @@ import { Host, isPort } from "./host";
 import { blobApi, Media } from "./media";
 import { choosePack, type Era } from "./pack";
 import { ContextMenuPoint } from "./points/contextmenu";
+import { HomePoint } from "./points/home";
 import { GamePagePoint } from "./points/gamepage";
 import { QamPoint } from "./points/qam";
 import { RoutePoint } from "./points/route";
@@ -85,6 +86,7 @@ export class L3 {
   gamePage: GamePagePoint | null = null;
   qam: QamPoint | null = null;
   menu: ContextMenuPoint | null = null;
+  home: HomePoint | null = null;
   route: RoutePoint | null = null;
   /** The element look (§6.8, §6.9), while the `elements` point is up. */
   elements: { kit: ElementKit; E: Elements } | null = null;
@@ -207,6 +209,8 @@ export class L3 {
     }
     this.menu = new ContextMenuPoint({ ...common, host: this.host });
     this.menu.start();
+    this.home = new HomePoint(common);
+    this.home.start();
     if (this.mountsSeen) this.onMounts(this.mountsSeen);
   }
 
@@ -274,6 +278,7 @@ export class L3 {
     this.qam?.setMounts(mounts);
     this.menu?.setMounts(mounts);
     this.route?.setMounts(mounts);
+    this.home?.setMounts(mounts);
   }
 
   stop(): void {
@@ -283,6 +288,7 @@ export class L3 {
     this.qam?.stop();
     this.menu?.stop();
     this.route?.stop();
+    this.home?.stop();
     this.surfaces.closeAll();
     this.elements?.E.styles.clear();
     untrackMoves();

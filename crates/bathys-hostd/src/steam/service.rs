@@ -115,6 +115,8 @@ struct State {
     /// hostd restarts, whatever injection comes.
     look_off: BTreeMap<PluginId, u32>,
     regs: registrations::Registrations,
+    /// The home suggestion (`steam.home.suggest`): the plugin, the game and its line; the last one set wins.
+    home_pick: Option<(PluginId, AppId, String)>,
 }
 
 /// The Steam service.
@@ -295,6 +297,7 @@ impl SteamSvc {
                 l3: L3State::default(),
                 look_off: BTreeMap::new(),
                 regs: registrations::Registrations::default(),
+                home_pick: None,
             }),
             ctx,
             cfg,
@@ -863,9 +866,23 @@ impl Svc {
         let paused = l3::paused_points(&lock(&self.st).l3.points);
         let reg = self.ctx.svc().registry.clone();
         let mut points = Vec::new();
+        let pick = lock(&self.st).home_pick.clone();
         for r in reg.list() {
             if r.enabled && r.revoked.is_none() && reg.runnable(&r.ctx.id).is_ok() {
                 points.extend(l3::plugin_mounts(&r.ctx.manifest, &paused));
+                if let Some((_, appid, text)) = pick.as_ref().filter(|(p, ..)| {
+                    *p == r.ctx.id && r.ctx.has(Permission::SteamHome) && !paused.contains(&MountPoint::HomeSuggestion)
+                }) {
+                    let (plugin, plugin_name) = (r.ctx.id.clone(), r.ctx.manifest.name.clone());
+                    points.push(L3Mount {
+                        plugin,
+                        plugin_name,
+                        point: MountPoint::HomeSuggestion,
+                        id: appid.to_string(),
+                        title: text.clone(),
+                        icon: None,
+                    });
+                }
             }
         }
         self.push_mounts(points);
@@ -1434,6 +1451,34 @@ impl Svc {
                     return Err(rpc_err(ErrorCode::Eperm, "the plugin's consent did not name what the library read gives: an update or reinstall asks again"));
                 }
                 to_value(&self.library(lp.after, &home).await?)
+            }
+            "steam.home.suggest" => {
+                let hp = b::parse_params::<methods::SteamHomeSuggest>(p)?;
+                // A game of the library, which Steam can draw: never a non-Steam game or Home (§5.3).
+                // Without steam.apps.read, only installed games: the answer must not tell the rest of the library.
+                let ctx = self.app_ctx(hp.appid).await?;
+                let known = ctx.installed || (plugin.has(Permission::SteamAppsRead) && !ctx.name.is_empty());
+                if ctx.is_shortcut || !known {
+                    return Err(rpc_err(ErrorCode::Enoent, format!("app {} is not a game of this library", hp.appid)));
+                }
+                lock(&self.st).home_pick = Some((plugin.id.clone(), hp.appid, hp.text));
+                self.recompute_mounts();
+                to_value(&b::Empty {})
+            }
+            "steam.home.clear" => {
+                b::parse_params::<methods::SteamHomeClear>(p)?;
+                let mine = {
+                    let mut st = lock(&self.st);
+                    let mine = st.home_pick.as_ref().is_some_and(|(p, ..)| *p == plugin.id);
+                    if mine {
+                        st.home_pick = None;
+                    }
+                    mine
+                };
+                if mine {
+                    self.recompute_mounts();
+                }
+                to_value(&b::Empty {})
             }
             "steam.apps.details" => {
                 let ap = b::parse_params::<methods::SteamAppsDetails>(p)?;

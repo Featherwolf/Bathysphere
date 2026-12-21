@@ -665,6 +665,27 @@ const modules: Record<string, Factory> = {
     }
     d(exports, { A4: () => TopLevelSwitch, router: () => RouterContext });
   },
+  // Steam's home screen: the recent-games section (a memo, as MobX observers are) draws the row, a function
+  // component that hands its games to the carousel, which draws a card per game and under it the label fnGetLabel
+  // gives (it throws for the label "throw", to stand for a carousel that cannot take ours)
+  "50002": (m, exports, n) => {
+    const R = n("17000") as unknown as typeof React;
+    const F = (n("20001") as Record<string, unknown>)["M"] as React.FC<Record<string, unknown>>;
+    type Label = { label: React.ReactNode; strLabelText: string };
+    function Carousel(props: { games: number[]; fnGetLabel?: (appid: number, i: number, last: string) => Label }): React.ReactElement {
+      return R.createElement(F, { "flow-children": "row", "data-label": "recent" }, props.games.map((appid, i) => {
+        const l = props.fnGetLabel?.(appid, i, "");
+        if (l?.strLabelText === "throw") throw new Error("the carousel failed");
+        return R.createElement("div", { key: appid, "data-card": appid }, R.createElement(F, { focusable: true }, `game ${appid}`), l?.label ?? null);
+      }));
+    }
+    const Row = (e: { autoFocus?: boolean; onItemFocus?: unknown; games: number[]; showFeaturedItem?: boolean }): React.ReactElement =>
+      R.createElement(Carousel, { "aria-label": "#LibraryHome_RecentGames", name: "#LibraryHome_RecentGames", games: e.games, autoFocus: e.autoFocus, onItemFocus: e.onItemFocus, overscan: e.games.length, showFeaturedItem: e.showFeaturedItem } as never);
+    const Section = R.memo(function RecentGames(p: { games: number[] }) {
+      return R.createElement("div", { className: "home-recent" }, R.createElement(Row, { games: p.games, autoFocus: false, onItemFocus: () => undefined, showFeaturedItem: true }));
+    });
+    d(exports, { home: () => Section });
+  },
 };
 
 // a webpack 5 runtime: __webpack_require__ with .m and .c, and the JSONP chunk array
@@ -762,7 +783,8 @@ function App(): React.ReactElement {
     { className: "page-scroll", key: `page:${state.gen}` },
     React.createElement(AppOverview, { overview: { appid: state.overviewAppid ?? appid }, anchorMode: state.anchorMode, noAnchorProp: state.noAnchorProp }),
   );
-  const home = React.createElement(F, { "flow-children": "column", className: "home", "data-label": "home" }, React.createElement(F, { focusable: true, "data-label": "home-item" }, "Home"));
+  const Recent = req("50002")["home"] as React.FC<{ games: number[] }>;
+  const home = React.createElement(F, { "flow-children": "column", className: "home", "data-label": "home" }, React.createElement(F, { focusable: true, "data-label": "home-item" }, "Home"), React.createElement(Recent, { games: [570, 620] }));
   const main = React.createElement(
     F,
     { "flow-children": "column", className: "AppDetailsMain", "data-label": "main" },

@@ -219,7 +219,8 @@ var PERMISSION_BASE_LAYER = {
   "fs.system.read": "l0",
   "steam.storage": "l0",
   "steam.movies": "l0",
-  "system.bluetooth": "l0"
+  "system.bluetooth": "l0",
+  "steam.home": "l3"
 };
 function nonEmpty(v) {
   return Array.isArray(v) && v.length > 0;
@@ -3136,6 +3137,13 @@ var host = {
     }
   },
   steam: {
+    /** Permission `steam.home`: one game of the library first on Steam's home screen (drawn while L3 runs). */
+    home: {
+      /** Makes `appid` the home suggestion, with `text` (1 to 80 characters) as its line; the last one set wins. */
+      suggest: async (appid, text) => callVoid("steam.home.suggest", { appid: requireAppid("steam.home.suggest", appid), text: requireString("steam.home.suggest", "text", text) }),
+      /** Removes this plugin's suggestion. */
+      clear: async () => callVoid("steam.home.clear")
+    },
     /** Permission `steam.apps.read` (list/library/details/current), `steam.apps.launch` (launch). */
     apps: {
       /** Sorted by appid. Non-Steam shortcuts appear only with `steam.shortcuts.read`. */
@@ -3786,6 +3794,7 @@ var MANIFEST = {
     "steam.storage",
     "steam.movies",
     "system.bluetooth",
+    "steam.home",
     "system.info",
     "system.performance",
     "system.battery",
@@ -4254,6 +4263,8 @@ async function exerciseHost(parent) {
     }
   ]);
   await host.system.profiles.clear();
+  await host.steam.home.suggest(570, "Because you played Portal 2");
+  await host.steam.home.clear();
   await host.system.bluetooth.get();
   await host.system.bluetooth.set(true);
   await host.system.bluetooth.connect("A0:AB:51:00:00:01", true);

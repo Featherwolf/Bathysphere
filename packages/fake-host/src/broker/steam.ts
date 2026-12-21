@@ -130,6 +130,16 @@ export const steamMethods: Record<string, MethodImpl> = {
     const tagNames = Object.fromEntries(page.flatMap((g) => g.tags as number[]).filter((t) => ctx.state.tagNames[t] !== undefined).map((t) => [String(t), ctx.state.tagNames[t]!]));
     return { games: page, tagNames, ...(games.length > 500 && { next: page[499]!.appid }) };
   },
+  "steam.home.suggest": (p, ctx) => {
+    const a = app(ctx, p.appid as number);
+    if (a.isShortcut) return ctx.fail("ENOENT", `app ${a.appid} is not a game of this library`);
+    ctx.state.homeSuggestion = { appid: a.appid, text: p.text as string };
+    return {};
+  },
+  "steam.home.clear": (_p, ctx) => {
+    ctx.state.homeSuggestion = null;
+    return {};
+  },
   "steam.apps.details": (p, ctx) => {
     const a = app(ctx, p.appid as number);
     const d: Record<string, unknown> = { appid: a.appid, name: a.name, installed: a.installed, isShortcut: a.isShortcut };

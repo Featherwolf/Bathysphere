@@ -119,6 +119,7 @@ export const MANIFEST: Manifest = {
     "steam.storage",
     "steam.movies",
     "system.bluetooth",
+    "steam.home",
     "system.info",
     "system.performance",
     "system.battery",
@@ -659,6 +660,8 @@ export async function exerciseHost(parent: SurfaceRef): Promise<void> {
     },
   ]);
   await host.system.profiles.clear();
+  await host.steam.home.suggest(570, "Because you played Portal 2");
+  await host.steam.home.clear();
   await host.system.bluetooth.get();
   await host.system.bluetooth.set(true);
   await host.system.bluetooth.connect("A0:AB:51:00:00:01", true);

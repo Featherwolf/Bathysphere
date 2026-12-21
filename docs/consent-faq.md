@@ -295,6 +295,16 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 **What Bathysphere still prevents:** It cannot pair new devices, look for devices nearby, or forget, rename or trust a device.
 
+<a id="steam.home"></a>
+
+## Suggest a game on Steam's home screen
+
+**What it allows:** Lets the plugin put one game of your library first in the recent games on Steam's home screen, with a short line under it that says why.
+
+**Why a plugin might need it:** For example, a game you own but have not played, like one you play now.
+
+**What Bathysphere still prevents:** Steam draws the game as it draws the others, with its own buttons; the plugin can't add games you don't own or change anything else on the home screen.
+
 <a id="steam.shim"></a>
 
 ## Use some of Steam's own functions
