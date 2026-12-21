@@ -796,9 +796,11 @@ pub fn is_steam_cover(u: &str) -> bool {
         && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
-/// A character a name of Steam's may not hold: a control, or one that reorders or hides text.
+/// A character a name or line may not hold: a control, a line or paragraph separator, or one that reorders or hides
+/// text (the format characters a name could use against its reader).
 fn hides(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    c.is_control()
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 impl Validate for LibraryPage {
@@ -824,6 +826,26 @@ impl Validate for LibraryPage {
             .any(|(k, v)| k.parse::<u32>().map_or(true, |n| n.to_string() != *k) || v.chars().count() > 64 || v.chars().any(hides))
         {
             return bad("a tag name");
+        }
+        Ok(())
+    }
+}
+
+/// `steam.home.suggest` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeSuggestParams {
+    /// A game of the user's library.
+    pub appid: AppId,
+    /// The line under it: 1 to 80 characters, one line.
+    pub text: String,
+}
+
+impl Validate for HomeSuggestParams {
+    fn validate(&self) -> Result<(), RpcError> {
+        let n = self.text.chars().count();
+        if n == 0 || n > 80 || self.text.chars().any(hides) || self.text.trim().is_empty() {
+            return Err(RpcError::invalid("`text`: 1 to 80 characters on one line, not only spaces"));
         }
         Ok(())
     }
@@ -2455,6 +2477,10 @@ pub mod methods {
     SteamMoviesSet = "steam.movies.set": MovieSetParams => Empty;
     /// `steam.movies.reset {movie}`
     SteamMoviesReset = "steam.movies.reset": MovieResetParams => Empty;
+    /// `steam.home.suggest {appid, text}`
+    SteamHomeSuggest = "steam.home.suggest": HomeSuggestParams => Empty;
+    /// `steam.home.clear {}`
+    SteamHomeClear = "steam.home.clear": Empty => Empty;
     /// `system.info {} -> {..}`
     SystemInfo = "system.info": Empty => super::SystemInfo;
     /// `system.hardware.get {} -> {provider, knobs}` (Phase H)

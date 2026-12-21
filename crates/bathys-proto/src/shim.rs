@@ -742,6 +742,8 @@ pub enum MountPoint {
     ContextMenu,
     /// A full page in Steam's main window (Phase D, `contributes.routes`).
     Route,
+    /// The game first on Steam's home screen (`steam.home.suggest`: `id` its appid, `title` its line).
+    HomeSuggestion,
 }
 
 /// One entry of an `l3.mounts` push.

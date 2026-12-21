@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Featherwolf/bathysphere/main/packages/shim-l3/anchors/schema.json",
   "schema": "bathysphere.l3-anchors/1",
   "id": "steamui-webpack",
-  "version": 8,
+  "version": 9,
   "appliesTo": {
     "bundler": "webpack"
   },
@@ -139,6 +139,13 @@
         "classes.mainMenuAppRunningClasses",
         "classes.libraryAssetImageClasses",
         "classes.achievementClasses"
+      ]
+    },
+    "homeSuggestion": {
+      "description": "The game a plugin suggests (steam.home.suggest) first in the recent games on Steam's home screen, with its line as the card's label. Steam draws the card. Falls back to nothing: the row stays Steam's.",
+      "lookups": [
+        "core.react",
+        "home.recentGames"
       ]
     }
   },
@@ -1397,6 +1404,29 @@
         "props": [
           "navigator",
           "instance"
+        ],
+        "types": [
+          "function"
+        ]
+      }
+    },
+    {
+      "id": "home.recentGames",
+      "description": "The recent-games row of Steam's home screen (a function component that hands its games to Steam's carousel), met live in the main window when home shows: the wrapped component above it, the section that draws it, is wrapped so the row gets the home suggestion first. Found by the row's name and its showFeaturedItem prop.",
+      "kind": "component",
+      "eras": [
+        "webpack",
+        "vite"
+      ],
+      "cardinality": "one",
+      "reach": "live",
+      "find": {
+        "strings": [
+          "#LibraryHome_RecentGames"
+        ],
+        "props": [
+          "showFeaturedItem",
+          "overscan"
         ],
         "types": [
           "function"

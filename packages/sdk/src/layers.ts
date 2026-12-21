@@ -38,6 +38,7 @@ export const PERMISSION_BASE_LAYER: Readonly<Record<Permission, LayerName>> = {
   "steam.storage": "l0",
   "steam.movies": "l0",
   "system.bluetooth": "l0",
+  "steam.home": "l3",
 };
 
 /** The store label (§3.4): `"outsideSteam"` (L0/L1), `"stableApi"` (L2), `"mayPause"` (L3). */

@@ -578,7 +578,8 @@
           "fs.system.read",
           "steam.storage",
           "steam.movies",
-          "system.bluetooth"
+          "system.bluetooth",
+          "steam.home"
         ]
       },
       "uniqueItems": true

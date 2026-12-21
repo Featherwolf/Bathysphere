@@ -102,7 +102,8 @@
               "fs.system.read",
               "steam.storage",
               "steam.movies",
-              "system.bluetooth"
+              "system.bluetooth",
+              "steam.home"
             ]
           }
         },
@@ -391,7 +392,8 @@
               "fs.system.read",
               "steam.storage",
               "steam.movies",
-              "system.bluetooth"
+              "system.bluetooth",
+              "steam.home"
             ]
           }
         },

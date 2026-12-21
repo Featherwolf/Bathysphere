@@ -41,6 +41,7 @@ export const METHODS: readonly (readonly [string, string | null])[] = [
   ["steam.artwork.set", "steam.artwork"], ["steam.artwork.reset", "steam.artwork"],
   ["steam.storage.usage", "steam.storage"], ["steam.storage.clear", "steam.storage"],
   ["steam.movies.set", "steam.movies"], ["steam.movies.reset", "steam.movies"],
+  ["steam.home.suggest", "steam.home"], ["steam.home.clear", "steam.home"],
   ["system.info", "system.info"], ["system.hardware.get", "system.info"],
   ["system.hardware.release", null],
   ["system.sensors.read", "system.sensors"],
@@ -84,7 +85,7 @@ export const ALWAYS_ALLOWED_MESSAGES = ["log", "timer.set", "timer.clear"] as co
  * The §3.3 permissions in table order (= bathys-proto `Permission::ALL`) with their base layer (the
  * first layer of the Layer cell) and the Layer cell as the report shows it.
  */
-export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2"; layerText: string }[] = [
+export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2" | "L3"; layerText: string }[] = [
   { name: "storage", layer: "L1", layerText: "L1" },
   { name: "secrets", layer: "L1", layerText: "L1" },
   { name: "files.plugin", layer: "L1", layerText: "L1" },
@@ -118,6 +119,7 @@ export const PERMISSIONS: readonly { name: string; layer: "L0" | "L1" | "L2"; la
   { name: "steam.storage", layer: "L0", layerText: "L0" },
   { name: "steam.movies", layer: "L0", layerText: "L0" },
   { name: "system.bluetooth", layer: "L0", layerText: "L0" },
+  { name: "steam.home", layer: "L3", layerText: "L3 (the `homeSuggestion` point, §7.3)" },
 ];
 
 /** Permission -> broker methods it allows (§3.3 / §5.3). `steam.shortcuts.read` has none of its own. */
@@ -254,7 +256,7 @@ export const SOURCE_METHODS: Readonly<Record<string, SourceKind>> = {
  * for data from a server (remote control after approval).
  */
 export const PRIVILEGED_SINKS = new Set([
-  ...SYSTEM_SET_METHODS, "system.profiles.clear", "system.hardware.release", "system.bluetooth.set", "system.bluetooth.connect",
+  ...SYSTEM_SET_METHODS, "system.profiles.clear", "system.hardware.release", "system.bluetooth.set", "system.bluetooth.connect", "steam.home.suggest",
   "steam.apps.launch", "steam.apps.launchOptions.set", "steam.artwork.set", "display.look.set", "clipboard.write",
   "toasts.show", "steam.call", "ui.openUrl", "ui.confirm", "ui.details", "ui.modal.open", "fs.write",
 ]);

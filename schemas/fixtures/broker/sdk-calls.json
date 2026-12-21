@@ -706,6 +706,17 @@
       "p": {}
     },
     {
+      "m": "steam.home.suggest",
+      "p": {
+        "appid": 570,
+        "text": "Because you played Portal 2"
+      }
+    },
+    {
+      "m": "steam.home.clear",
+      "p": {}
+    },
+    {
       "m": "system.bluetooth.get",
       "p": {}
     },

@@ -1140,6 +1140,8 @@ pub enum L3Point {
     Route,
     /// Element trees and plugin CSS (Phase D, §6.8, §6.9): its failure pauses nothing.
     Elements,
+    /// The game first on Steam's home screen (`steam.home`).
+    HomeSuggestion,
 }
 
 /// One point's status.

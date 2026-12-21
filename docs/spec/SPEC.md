@@ -509,7 +509,7 @@ wasm build, with a high `manifest.proto-unavailable` finding):
 ### 3.3 Permissions (v1)
 
 Names are stable across v1.x; v1.1 adds the twelve rows from `steam.apps.launchOptions` on (`system.sensors` among
-them; the last four in Phase H, §11), host API 1.2.0 the last three (`steam.storage`, `steam.movies`, `system.bluetooth`), and v1.1 extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
+them; the last four in Phase H, §11), host API 1.2.0 the last four (`steam.storage`, `steam.movies`, `system.bluetooth`, `steam.home`), and v1.1 extends `system.info`, `system.performance` and `system.battery`; Phase H adds `packageW` to
 `system.sensors`.
 
 | Permission | Methods it allows (§5.3) | Layer | Notes |
@@ -545,6 +545,7 @@ them; the last four in Phase H, §11), host API 1.2.0 the last three (`steam.sto
 | `steam.storage` | `steam.storage.usage/clear` | L0 (`steamapps/shadercache` and `compatdata` of every library) | sizes per app; a clear needs a user action and a host confirm naming the games and sizes, with a warning about saves for compatibility data; never a running game's (§5.3) |
 | `steam.movies` | `steam.movies.set/reset` | L0 (`config/uioverrides/movies`) | webm ≤ 50 MiB from the package, `files/` or the Decky backend's `runtime` dir, not re-encoded; the user's own movie saved first, `reset` restores it (§5.3) |
 | `system.bluetooth` | `system.bluetooth.get/set/connect` | L0 (BlueZ) | paired devices only; set and connect need an open surface; never pairs, scans, trusts, blocks, removes or renames a device (§5.3, §11.2) |
+| `steam.home` | `steam.home.suggest/clear` | L3 (the `homeSuggestion` point, §7.3) | one game of the library, the last one set wins; a line of at most 80 characters |
 
 `steam.shortcuts.read` only widens other methods' results (shortcuts in `steam.apps.list`, the `shortcut` field
 of `steam.apps.details`), and `system.power.advanced` also adds `packageW` to `system.sensors.read`;
@@ -830,6 +831,7 @@ while plugged in (50, §5.3 `system.cpuLimits.set`). Draft lines (`{…}` are th
 | `steam.storage` | Clear Steam's shader cache and game data, which you confirm |
 | `steam.movies` | Change Steam's startup and suspend animations |
 | `system.bluetooth` | Turn Bluetooth on or off and connect your paired devices |
+| `steam.home` | Suggest a game on Steam's home screen |
 | `steam.shim` | Use some of Steam's own functions |
 | `steam.apps.launchOptions` | Read all your games' launch options (may hold passwords) |
 | `launch.vars` | Set these launch options: {vars} |
@@ -1277,6 +1279,7 @@ steam.artwork.set {appid, kind:"grid"|"hero"|"logo"|"icon"|"wide", path} -> {} ;
 steam.storage.usage {kind:"shaderCache"|"compatData"} -> {apps:[{appid, bytes}]}
 steam.storage.clear {kind, appids:[appid]} -> {appids, bytes}
 steam.movies.set {movie:"boot"|"suspend"|"throbber", path} -> {} ; steam.movies.reset {movie} -> {}
+steam.home.suggest {appid, text} -> {} ; steam.home.clear {} -> {}
 system.info {} -> {vendor, product, board, os:{id, name, version}, kernel, bootId, battery:{percent, charging, ac}|null, steamos:bool}
 system.hardware.get {} -> {provider:{name, version, device, api, state}|null, knobs:[{knob, backend, available, owner, lease?, overridden, lastReadBack?, reason?}]}
 system.hardware.release {knobs?:[string]} -> {}
@@ -1564,6 +1567,14 @@ Per method:
   `set` and `connect` need an open surface of the plugin and are `EPERM` in safe mode. BlueZ not running, no adapter or
   BlueZ refusing hostd → `ENOTSUP` (`get`: `available` false); BlueZ's list not within 5 s → `ETIMEDOUT`. `get` 4 calls
   per second and 1 in flight, `set` and `connect` 2 per second and 1 in flight together.
+- `steam.home.*`: `suggest` makes `appid` the home suggestion, with `text` (1 to 80 characters, not only spaces, no
+  control, format, line or paragraph separator characters, else `EINVAL`) as its line, replacing any other plugin's:
+  a game installed here or, for a plugin that also holds `steam.apps.read`, one Steam names (L2), never a non-Steam
+  game or Home (else `ENOENT`), so without `steam.apps.read` the answer says nothing of the rest of the library.
+  `clear` removes the plugin's own suggestion and changes nothing else. The suggestion is the `homeSuggestion` mount
+  of `l3.mounts` (§7.1: `id` the appid, `title` the line) while the plugin is enabled, runnable and granted
+  `steam.home` and the point is not paused, so it shows only while L3 runs; it is the host's until hostd restarts.
+  Both together 10 a minute.
 - `system.profiles.set`: `rules` has 0–64 entries `{id, when:{app?, power?, batteryBelow?}, set}`; `id`
   `^[a-z0-9][a-z0-9-]{0,47}$`, unique; `app` an appid; `power` `"ac"` or `"battery"`; `batteryBelow` 5..50; no
   two rules share a `when`; a rule whose `set.cpuLimits` has `minPerfPct` must have `when.power` `"ac"` (else
@@ -3270,8 +3281,8 @@ decided separately (§7.2).
 
 - `shim-l3.js` is injected separately, only while `layers.l3` is on and an anchor pack applies to the running
   build.
-  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries and
-  (Phase D) routes. Each
+  It adds the Quick Access tab, the game-page section (both in goal 1), library context-menu entries,
+  (Phase D) routes and the home suggestion. Each
   point self-tests, reports `l3.health {point, ok, reason}`, and mounts only after its self-test passes; a
   failing point unmounts itself, its surfaces fall back to L1, and the host shows "paused on this Steam build".
   Theme tokens are not an L3 point in v1.1 (§3.2), and they colour only §6 trees. A plugin's own CSS styles only its
@@ -3326,6 +3337,18 @@ decided separately (§7.2).
   Play, by 3 s after the slot was (re)mounted (Steam fades a page in under the one it leaves; a failure names
   the element hit); more than 3 failed reattaches in 30 s pauses the point; an error boundary trip pauses only that
   plugin's sub-slot.
+- Home suggestion (`steam.home`, §5.3): the `homeSuggestion` mount's game first in the recent-games row of Steam's
+  home screen, with its line as that card's label, under the card in Steam's blue. The row is the live component
+  lookup `home.recentGames`, met in the main window while its path is `/library/home`; the wrapped component above it
+  (a memo or MobX observer object whose `type` is a function) is wrapped so that each of its draws hands the row it
+  returns to the host's component, which puts the game first in the row's `games` and gives Steam's carousel an
+  `fnGetLabel` for it (after the running game and its separator, when the row starts with them). Steam draws the card
+  itself (its art, Play or Install). The wrapped component is the first such object within 8 fibers above the row,
+  and the section on screen draws with the wrapper too; a later suggestion draws the row again at once. An error while
+  the host's part draws, or 3 draws of the wrapped component without the row, show Steam's row as Steam made it and
+  pause the point, which puts the original component back only where the host's wrapper is still in place (another
+  loader's later one stays); the next injection unwraps the host's own. Home without the row is looked at at most 20
+  times an injection.
 - Routes (Phase D): a `contributes.routes` entry is a full page in Steam's main window at
   `/bathysphere/<plugin id>/<id>`, which the plugin opens with `Navigation.Navigate(<path>)` (§5.6). On
   `route.open {plugin, id}` shim-l3 pushes that path on react-router's history, found in the contexts above Steam's

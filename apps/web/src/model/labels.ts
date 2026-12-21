@@ -82,6 +82,7 @@ export const PERMISSION_WORDS: Readonly<Record<string, string>> = {
   "steam.storage": "Clear Steam's shader cache and game data, which you confirm",
   "steam.movies": "Change Steam's startup and suspend animations",
   "system.bluetooth": "Turn Bluetooth on or off and connect your paired devices",
+  "steam.home": "Suggest a game on Steam's home screen",
 };
 
 export function permissionWords(p: string): string {

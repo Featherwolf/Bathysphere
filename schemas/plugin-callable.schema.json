@@ -76,7 +76,8 @@
               "fs.system.read",
               "steam.storage",
               "steam.movies",
-              "system.bluetooth"
+              "system.bluetooth",
+              "steam.home"
             ]
           },
           "kind": {
@@ -242,7 +243,8 @@
                 "fs.system.read",
                 "steam.storage",
                 "steam.movies",
-                "system.bluetooth"
+                "system.bluetooth",
+                "steam.home"
               ]
             },
             "kind": {

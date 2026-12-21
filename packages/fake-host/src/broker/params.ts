@@ -493,6 +493,11 @@ const SPECS: Record<string, MethodParams> = {
     },
   ),
   "system.profiles.clear": EMPTY,
+  "steam.home.suggest": M({ appid, text: str }, (p) => {
+    const t = p.text as string;
+    if (![...t].length || [...t].length > 80 || !t.trim() || /[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u.test(t)) fail("`text`: 1 to 80 characters on one line, not only spaces");
+  }),
+  "steam.home.clear": EMPTY,
   "system.bluetooth.get": EMPTY,
   "system.bluetooth.set": M({ powered: bool }),
   "system.bluetooth.connect": M({ address: str, connected: bool }, (p) => {

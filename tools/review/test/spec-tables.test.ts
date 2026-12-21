@@ -78,15 +78,15 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
     assert.deepEqual(Object.keys(PROFILE_RULE_KNOBS).sort(), ["boost", "chargeBehaviour", "cpuLimits", "energy", "epp", "fan", "gpuRange", "socBalance"]);
   });
 
-  it("permissions: the 30 names in §3.3 order and their base layers", () => {
+  it("permissions: the 31 names in §3.3 order and their base layers", () => {
     assert.deepEqual(PERMISSIONS.map((p) => [p.name, p.layer]), tables().permissions.map((p) => [p.name, p.layer.toUpperCase()]));
-    assert.equal(KNOWN_PERMISSIONS.length, 30);
+    assert.equal(KNOWN_PERMISSIONS.length, 31);
     assert.deepEqual(NOT_IN_V1_1, tables().notInV1_1);
     for (const p of NOT_IN_V1_1) assert.ok(!KNOWN_PERMISSIONS.includes(p), p);
     assert.deepEqual(HARDWARE_CONSENT_PERMISSIONS, tables().hardwareConsentPermissions);
   });
 
-  it("broker methods: all 93 in §5.3 order with their permission", () => {
+  it("broker methods: all 95 in §5.3 order with their permission", () => {
     assert.deepEqual(ALL_METHODS.map((m) => [m, METHOD_PERMISSION.get(m) || null]), tables().methods.map((m) => [m.name, m.permission]));
     // The always-allowed row of §3.3; ui.openUrl needs its own permission.
     assert.deepEqual(ALWAYS_ALLOWED_METHODS, [
@@ -185,9 +185,11 @@ describe("tables equal the bathys-proto sources", () => {
   });
 
   it("manifest/permission.rs base layers agree with the Layer cells of §3.3", { skip: skipUnless(path.join(PROTO, "manifest", "permission.rs")) }, () => {
-    // steam.user.read is plain L0 in v1.1 (loginusers.vdf); the L2 permissions are steam.shim and steam.apps.launchOptions.
+    // steam.user.read is plain L0 in v1.1 (loginusers.vdf); the L2 permissions are steam.shim and steam.apps.launchOptions,
+    // the L3 one steam.home (host API 1.2.0).
     assert.equal(PERMISSION_BASE_LAYER["steam.user.read"], "L0");
     assert.deepEqual(PERMISSIONS.filter((p) => p.layer === "L2").map((p) => p.name), ["steam.shim", "steam.apps.launchOptions"]);
+    assert.deepEqual(PERMISSIONS.filter((p) => p.layer === "L3").map((p) => p.name), ["steam.home"]);
   });
 });
 

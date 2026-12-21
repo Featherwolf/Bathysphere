@@ -167,6 +167,10 @@ export const PROTO_TABLES = {
     [
       "system.bluetooth",
       "l0"
+    ],
+    [
+      "steam.home",
+      "l3"
     ]
   ],
   "methods": [
@@ -333,6 +337,14 @@ export const PROTO_TABLES = {
     [
       "steam.movies.reset",
       "steam.movies"
+    ],
+    [
+      "steam.home.suggest",
+      "steam.home"
+    ],
+    [
+      "steam.home.clear",
+      "steam.home"
     ],
     [
       "system.info",

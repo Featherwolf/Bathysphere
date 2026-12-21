@@ -42,7 +42,8 @@ export type Permission =
   | "fs.system.read"
   | "steam.storage"
   | "steam.movies"
-  | "system.bluetooth";
+  | "system.bluetooth"
+  | "steam.home";
 
 export const PERMISSIONS: readonly Permission[] = [
   "storage",
@@ -75,6 +76,7 @@ export const PERMISSIONS: readonly Permission[] = [
   "steam.storage",
   "steam.movies",
   "system.bluetooth",
+  "steam.home",
 ];
 
 export interface PanelContribution {

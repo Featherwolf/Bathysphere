@@ -63,7 +63,7 @@ test("the resolver resolves the pack on the webpack registry and every point rep
   await start();
   const res = await host.until(() => host.lastHealth("resolver"), "resolver health");
   assert.equal(res["ok"], true, JSON.stringify(res));
-  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media", "route"]) {
+  for (const p of ["gamePage", "quickAccessTab", "contextMenu", "media", "route", "homeSuggestion"]) {
     const h = p === "quickAccessTab" ? await qamHealth() : await host.until(() => host.lastHealth(p), `${p} health`);
     assert.equal(h["ok"], true, `${p}: ${JSON.stringify(h)}`);
   }
@@ -572,6 +572,45 @@ test("library context menu: without the component that opens it, our entry is th
   await host.fake("set({ menuFor: 570 })");
   await host.until(ours, "our entry");
   assert.deepEqual(pageErrors, []);
+});
+
+test("home suggestion: the game first in Steam's recent games with its line; changes draw at once; off, Steam's row", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("homeSuggestion"), "home health");
+  const cards = () => host.value<number[]>(`[...document.querySelectorAll("[data-card]")].map((c) => Number(c.getAttribute("data-card")))`);
+  const label = () => host.value<string | null>(`document.querySelector('[data-card] [data-bathysphere="home-suggestion"]')?.textContent ?? null`);
+  const suggest = (id: string, title: string) => host.push("l3.mounts", { points: [...MOUNTS.points, { plugin: PLUGIN, pluginName: "Notes", point: "homeSuggestion", id, title }] });
+  await suggest("413150", "Because you played Portal 2");
+  // the wrap applies from the section's next draw
+  await page.waitForTimeout(400);
+  await host.fake("set({})");
+  await host.until(async () => (await cards())[0] === 413150, "the game first");
+  assert.deepEqual(await cards(), [413150, 570, 620]);
+  assert.equal(await label(), "Because you played Portal 2");
+  assert.equal(await host.value<string | null>(`document.querySelector('[data-card="570"] [data-bathysphere]')?.textContent ?? null`), null, "only its card has the line");
+  // another game: drawn again without Steam drawing the section
+  await suggest("620", "Owned since March 2021, never played");
+  await host.until(async () => (await cards()).join() === "620,570", "the new one first, once");
+  assert.equal(await label(), "Owned since March 2021, never played");
+  // none: Steam's row
+  await host.push("l3.mounts", MOUNTS);
+  await host.until(async () => (await cards()).join() === "570,620", "Steam's order");
+  assert.equal(await label(), null);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("home suggestion: a row that fails with ours shows Steam's and pauses the point, which puts Steam's component back", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("homeSuggestion"), "home health");
+  await host.push("l3.mounts", { points: [...MOUNTS.points, { plugin: PLUGIN, pluginName: "Notes", point: "homeSuggestion", id: "413150", title: "throw" }] });
+  await page.waitForTimeout(400);
+  await host.fake("set({})");
+  const h = await host.until(() => (host.lastHealth("homeSuggestion")?.["ok"] === false ? host.lastHealth("homeSuggestion") : undefined), "paused");
+  assert.match(String(h["reason"]), /failed/);
+  await host.fake("set({})");
+  await host.until(async () => (await host.value<string>(`[...document.querySelectorAll("[data-card]")].map((c) => c.getAttribute("data-card")).join()`)) === "570,620", "Steam's row");
 });
 
 test("shim-l3 installs once per injection: a second load is inert (one tab, one slot)", async () => {

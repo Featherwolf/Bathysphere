@@ -374,6 +374,8 @@
             "steam.storage.clear",
             "steam.movies.set",
             "steam.movies.reset",
+            "steam.home.suggest",
+            "steam.home.clear",
             "system.info",
             "system.hardware.get",
             "system.hardware.release",
@@ -2091,6 +2093,75 @@
                     "required": [
                       "movie"
                     ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.home.suggest"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "appid": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "text": {
+                        "not": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "appid",
+                      "text"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.home.clear"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
                   },
                   {
                     "not": {
@@ -5426,6 +5497,31 @@
           "required": [
             "movie"
           ]
+        },
+        "steam.home.suggest": {
+          "type": "object",
+          "properties": {
+            "appid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "text": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "appid",
+            "text"
+          ]
+        },
+        "steam.home.clear": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
         },
         "system.info": {
           "type": "object",
