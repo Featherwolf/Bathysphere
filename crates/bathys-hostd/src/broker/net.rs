@@ -19,7 +19,7 @@
 //!    the host's `User-Agent: Bathysphere/<version> (<plugin id>)`, `Accept-Encoding: gzip, br`,
 //!    `Content-Length` and `Connection: close`; no cookie jar;
 //! 6. no redirect is followed: a 3xx is returned to the plugin with its `location`;
-//! 7. the body is decoded (gzip, br) before the 5 MiB limit applies, streamed through the cap
+//! 7. the body is decoded (gzip, br) before the limit applies (5 MiB, 50 MiB with `saveTo`), streamed through the cap
 //!    (`EQUOTA`, nothing returned or saved); everything within the timeout (default 15 s, at
 //!    most 30 s, `ETIMEDOUT`); DNS, connect, TLS and protocol failures are `ENET`;
 //! 8. inline when the encoded body (UTF-8 text, else base64) is ≤ 768 KiB (`EQUOTA`
@@ -456,7 +456,8 @@ pub(super) async fn handle(sh: &Arc<Shared>, call: &CallCtx, method: &str, p: Va
         body: &body,
         user_agent: &ua,
         deadline: Instant::now() + timeout,
-        max_body: limits::FETCH_RESPONSE_MAX_BYTES as u64,
+        max_body: if p.save_to.is_some() { limits::FETCH_SAVED_MAX_BYTES } else { limits::FETCH_RESPONSE_MAX_BYTES }
+            as u64,
     };
     let result = match &p.save_to {
         Some(rel) => {

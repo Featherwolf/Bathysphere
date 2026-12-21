@@ -139,6 +139,8 @@ describe("net.fetch", () => {
           res.writeHead(200).end(Buffer.alloc(800 * 1024, 0x41));
         } else if (req.url === "/huge") {
           res.writeHead(200).end(Buffer.alloc(5 * 1024 * 1024 + 1, 0x41));
+        } else if (req.url === "/bomb") {
+          res.writeHead(200, { "content-encoding": "gzip" }).end(gzipSync(Buffer.alloc(50 * 1024 * 1024 + 1)));
         } else if (req.url === "/binary") {
           res.writeHead(200).end(Buffer.from([0xff, 0x00, 0x80]));
         } else {
@@ -206,7 +208,10 @@ describe("net.fetch", () => {
       assert.equal(await code(h, "net.fetch", { url: "https://api.example.com/big" }), "EQUOTA", "over the 768 KiB inline rule");
       const saved = await call(h, "net.fetch", { url: "https://api.example.com/big", saveTo: "dl/big.bin" });
       assert.deepEqual(saved.ok && saved.v.saved, { path: "dl/big.bin", size: 800 * 1024 });
-      assert.equal(await code(h, "net.fetch", { url: "https://api.example.com/huge", saveTo: "dl/huge.bin" }), "EQUOTA", "over 5 MiB decoded");
+      assert.equal(await code(h, "net.fetch", { url: "https://api.example.com/huge" }), "EQUOTA", "over 5 MiB decoded");
+      const huge = await call(h, "net.fetch", { url: "https://api.example.com/huge", saveTo: "dl/huge.bin" });
+      assert.deepEqual(huge.ok && huge.v.saved, { path: "dl/huge.bin", size: 5 * 1024 * 1024 + 1 }, "a saved body may pass 5 MiB");
+      assert.equal(await code(h, "net.fetch", { url: "https://api.example.com/bomb", saveTo: "dl/bomb.bin" }), "EQUOTA", "over 50 MiB decoded");
     }));
 
   test("mock table: unmatched → ENET, fixture errors, private DNS, timeouts on the host clock, 8 in flight", () =>

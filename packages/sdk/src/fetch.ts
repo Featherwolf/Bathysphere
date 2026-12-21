@@ -5,8 +5,8 @@
  * Differences from WHATWG fetch, all imposed by the host: https only, hosts from the manifest's
  * `network` list only (a `when` host only while its toggle is on), port 443 only, methods GET, HEAD,
  * POST, PUT, PATCH and DELETE, no redirects followed (3xx is returned; read `Location` yourself), no
- * cookies, request body ≤ 768 KiB encoded, response ≤ 5 MiB (bodies over 768 KiB encoded need
- * `saveTo`), timeout ≤ 30 s (default 15 s), at most 8 fetches in flight.
+ * cookies, request body ≤ 768 KiB encoded, response ≤ 5 MiB, or 50 MiB with `saveTo` (bodies over 768 KiB encoded
+ * need `saveTo`), timeout ≤ 30 s (default 15 s), at most 8 fetches in flight.
  */
 import { decodeBase64, encodeBase64, isBinary, toBytes, utf8Decode, utf8Encode } from "./encoding.js";
 import { HostError } from "./errors.js";
