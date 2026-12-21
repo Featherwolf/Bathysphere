@@ -812,7 +812,7 @@ export interface ElementKit {
   /** The element view of a surface instance (its mount). */
   View: unknown;
   /** Open an element-tree modal through Steam's modal manager in `win`; returns its close. */
-  openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer?: () => unknown): (() => void) | null;
+  openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null;
 }
 
 export function elementKit(R: SteamReact, E: Elements): ElementKit {
@@ -1331,11 +1331,11 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
    * given the host's closing (B, a tap outside, Escape, Cancel: `dismiss`, at once through hostd)
    * and never the plugin's `onEscKeypress`, `bCancelDisabled` or `bDisableBackgroundDismiss`; a
    * ConfirmModal's `closeModal` does nothing, as the stand-ins close it after its OK or middle
-   * button's handler. The host bar comes first (a ConfirmModal's before its title), then a host
-   * dialog drawn in it (`layer`), then the plugin's parts, each capped so Steam's dialog never
-   * scrolls the bar away; button texts stay on one line.
+   * button's handler. The host bar comes first (a ConfirmModal's before its title), then the
+   * plugin's parts, each capped so Steam's dialog never scrolls the bar away; button texts stay
+   * on one line. A host dialog over it is a sheet of its own on top (surfaces.ts).
    */
-  function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void; layer: () => unknown }): El {
+  function ModalView(p: { t: Target; bar: { name: string; icon: () => string | null }; dismiss: () => void }): El {
     const { t, dismiss } = p;
     const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
     useEffect(() => t.subscribe(() => force((n) => n + 1)), [t]);
@@ -1343,17 +1343,15 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     useLayoutEffect(() => void (t.layer && !t.layerDrawn && t.closeLayer(false)));
     const { els, root } = draw(t, true);
     const bar = h(Bar, { key: "bar", ...p.bar });
-    const layer = (p.layer() ?? null) as El;
     const C = root?.name === "ConfirmModal" ? steam("ConfirmModal") : undefined;
     const mount = h(Mount, { key: "mount", t, cap: C && typeof C !== "string" ? CAPS.content : CAPS.root }, ...els);
     const { key: _key, ref: _ref, className: _c, modalClassName: _m, ...own } = root?.props ?? {};
-    if (!C || typeof C === "string") return h(steam("ModalRoot"), { ...(root?.name === "ModalRoot" ? own : {}), onCancel: dismiss, closeModal: dismiss }, bar, layer, mount);
-    const hide = t.hidden();
-    const cap = (x: unknown, max: string): El => (x === undefined || x === null || hide ? undefined : h("div", { className: "bathysphere-l3-cap", style: { maxHeight: max, overflowY: "auto" } }, x as El));
+    if (!C || typeof C === "string") return h(steam("ModalRoot"), { ...(root?.name === "ModalRoot" ? own : {}), onCancel: dismiss, closeModal: dismiss }, bar, mount);
+    const cap = (x: unknown, max: string): El => (x === undefined || x === null ? undefined : h("div", { className: "bathysphere-l3-cap", style: { maxHeight: max, overflowY: "auto" } }, x as El));
     const texts = Object.fromEntries(["strOKButtonText", "strCancelButtonText", "strMiddleButtonText"].filter((k) => own[k] !== undefined).map((k) => [k, line(own[k])]));
     return h(
       C,
-      { ...own, ...texts, strTitle: h(R.Fragment, null, bar, layer, cap(own["strTitle"], CAPS.title)), strDescription: cap(own["strDescription"], CAPS.description), onCancel: dismiss, closeModal: () => undefined },
+      { ...own, ...texts, strTitle: h(R.Fragment, null, bar, cap(own["strTitle"], CAPS.title)), strDescription: cap(own["strDescription"], CAPS.description), onCancel: dismiss, closeModal: () => undefined },
       mount,
     );
   }
@@ -1395,9 +1393,10 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     };
   }
 
-  function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void, layer: () => unknown = () => null): (() => void) | null {
+  function openModal(win: Window, t: Target, bar: { name: string; icon: () => string | null }, dismiss: () => void): (() => void) | null {
     const top = t.tree.find((n) => n.text === undefined && MODALS.has(n.tag ?? ""));
-    // a host dialog of the instance open: Steam's modal, which draws it (`layer`), not its context menu
+    // a host dialog of the instance open: Steam's modal, with the dialog's sheet on top, not its context menu, which would
+    // close as the sheet takes Steam's focus
     if (top?.tag === "Menu" && !t.layered()) return openMenu(win, t, bar, dismiss);
     const show = E.showModal;
     if (typeof show !== "function" || !steam("ModalRoot")) return null;
@@ -1405,7 +1404,7 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
     function Opened(p: { closeModal?: unknown }): El {
       close = p.closeModal;
       // an error in it closes it at once through hostd, as B does
-      return h(Boundary, { onError: dismiss }, h(ModalView, { t, bar, dismiss, layer }));
+      return h(Boundary, { onError: dismiss }, h(ModalView, { t, bar, dismiss }));
     }
     const handle = Reflect.apply(show as (...a: unknown[]) => unknown, null, [h(Opened, {}), win]);
     return () => {

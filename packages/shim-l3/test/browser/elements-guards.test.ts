@@ -605,53 +605,55 @@ const claim = (): Node => ({
   type: "elements",
   children: [{ key: "cm", tag: "ConfirmModal", props: { strDescription: "Press RIGHT, then A", strOKButtonText: "Claim", onOK: "h:20" }, children: [{ key: "ts", slot: "strTitle", children: [{ key: "tt", text: "Claim your reward" }] }, { key: "p", tag: "p", children: [{ key: "pt", text: "modal body" }] }] }],
 });
-/** Is the host dialog drawn on top (the point at its centre hits it), and none of the plugin's mounts in the modal shown? */
+/** Where the host dialog is: in a sheet, the last of Steam's modals, hit at its centre, drawn whole; and how many of the plugin's mounts in the modals are shown. */
 const onTop = (): Promise<Record<string, unknown>> =>
   host.value<Record<string, unknown>>(`(() => {
     const layer = document.querySelector(".bs-layer");
     const r = layer?.getBoundingClientRect();
     const hit = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     const shown = [...document.querySelectorAll(".fake-modal-dialog [data-bathysphere-l3-mount]")].filter((m) => m.getBoundingClientRect().height > 0).length;
-    return { inModal: !!layer?.closest(".fake-modal-dialog"), hit: !!hit?.closest(".bs-layer"), shown };
+    return { sheet: !!layer?.closest(".bathysphere-l3-sheet"), last: [...document.querySelectorAll(".fake-modal-layer")].at(-1)?.contains(layer) ?? false, hit: !!hit?.closest(".bs-layer"), whole: (layer?.querySelector(".bs-sheet")?.getBoundingClientRect().height ?? 0) > 120, shown };
   })()`);
 
-test("a host dialog over an element-tree modal is drawn in it, on top, and keeps Steam's focus; the plugin's modal gets no presses", async () => {
+test("a host dialog over an element-tree modal is a sheet on top of it, drawn whole, with Steam's focus; the plugin's modal stays as it is under it and gets no presses", async () => {
   await start();
   await section();
+  // Steam's dialog has a transform (a fixed layer in it is held to its box)
+  await host.value(`(document.head.appendChild(Object.assign(document.createElement("style"), { textContent: ".fake-modal-dialog { transform: translateZ(0) }" })), true)`);
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
   await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
   await host.push("dialog.open", openUrl("m:1"));
-  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in the dialog");
-  assert.deepEqual(await onTop(), { inModal: true, hit: true, shown: 0 });
-  await page.screenshot({ path: join(SHOTS, "elements-dialog-in-modal.png") });
-  // the D-pad stays in it; the plugin's own OK button is under it, and a press that reached it would send nothing
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in the dialog");
+  assert.deepEqual(await onTop(), { sheet: true, last: true, hit: true, whole: true, shown: 2 });
+  await page.screenshot({ path: join(SHOTS, "elements-dialog-over-modal.png") });
+  // the D-pad stays in it
   for (const b of ["DOWN", "LEFT", "UP", "DOWN", "LEFT"]) await host.fake(`press(${JSON.stringify(b)})`);
-  assert.equal(await host.fake("focused()"), "bathysphere-l3-modal-dialog");
-  const covered = await host.value<boolean>(`(() => { const b = document.querySelector(".fake-modal-dialog .DialogButton.Primary").getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest(".bs-layer, .bs-sheet"); })()`);
-  assert.equal(covered, true);
-  await host.fake(`focusLabel("primary:[object Object]")`);
+  assert.equal(await host.fake("focused()"), "bathysphere-l3-sheet");
+  // a press that reaches the plugin's own OK under it sends nothing
+  assert.equal(await host.fake(`focusLabel("primary:[object Object]")`), true);
   await host.fake(`press("A")`);
   await sleep(200);
   assert.deepEqual(host.ops("ui.event"), []);
-  // A answers the dialog (whichever of its buttons the D-pad left focused), and only the dialog
-  await page.focus(".bathysphere-l3-modal-dialog");
+  // A answers the dialog, and only the dialog; the modal is as it was
+  await page.focus(".bathysphere-l3-sheet");
   await host.fake(`press("A")`);
   assert.equal((await host.until(() => host.ops("dialog.answer")[0], "dialog.answer")).p["dialogId"], "d:1");
   assert.deepEqual(host.ops("ui.event"), []);
-  await host.push("dialog.closed", { dialogId: "d:1" });
-  await host.until(async () => (await onTop())["shown"] === 2, "the modal's own parts again (its title and content)");
+  await host.until(async () => !(await host.value<boolean>(`!!document.querySelector(".bathysphere-l3-sheet")`)), "the sheet closed");
+  assert.equal((await onTop())["shown"], 2);
   assert.deepEqual(pageErrors, []);
 });
 
-test("an element-tree modal that opens over a host dialog takes it in, on top", async () => {
+test("an element-tree modal that opens over a host dialog: the dialog moves into a sheet on top of it", async () => {
   await start();
   await section();
   await host.push("dialog.open", openUrl());
   await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-layer")`), "the dialog");
   await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:9", tree: claim(), rev: 3 });
-  await host.until(async () => (await onTop())["inModal"] === true, "the dialog in the modal");
-  assert.deepEqual(await onTop(), { inModal: true, hit: true, shown: 0 });
-  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in it");
+  await host.until(async () => (await onTop())["sheet"] === true, "the dialog in a sheet");
+  assert.deepEqual(await onTop(), { sheet: true, last: true, hit: true, whole: true, shown: 2 });
+  assert.equal(await host.value<number>(`document.querySelectorAll(".bs-layer").length`), 1);
+  await host.until(async () => (await host.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
   await host.fake(`press("A")`);
   await host.until(() => host.ops("dialog.answer")[0], "dialog.answer");
   assert.deepEqual(host.ops("ui.event"), []);
@@ -812,8 +814,8 @@ test("a Quick Access tab's host dialog drawn in a modal of the main window has t
   await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
   await h.until(() => h.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal in the main window");
   await h.push("dialog.open", openUrl("m:1"));
-  await h.until(() => h.value<boolean>(`!!document.querySelector(".fake-modal-dialog .bs-layer")`), "the dialog in the modal");
-  assert.deepEqual(await h.value<string[]>(`(() => { const l = getComputedStyle(document.querySelector(".fake-modal-dialog .bs-layer")); return [l.position, l.display]; })()`), ["fixed", "flex"]);
+  await h.until(() => h.value<boolean>(`!!document.querySelector(".fake-modal-dialog .bs-layer")`), "the dialog's sheet");
+  assert.deepEqual(await h.value<string[]>(`(() => { const l = getComputedStyle(document.querySelector(".fake-modal-dialog .bs-layer")); return [l.position, l.display]; })()`), ["static", "flex"]); // the renderer's flex, in the sheet's flow
   // a renderer made in the main window afterwards (a game page section's) installs no second copy of its sheet
   const sheets = await h.value<number>("document.adoptedStyleSheets.length");
   await h.fake(`navigate("/routes/library/app/570")`);
@@ -963,7 +965,7 @@ test("a Quick Access tab's host dialog opens in Steam's main window, also after 
   await ctx.close();
 });
 
-test("a Quick Access tab's sheet moves into an element-tree modal that opens, on top, and back into a sheet when that modal closes", async () => {
+test("a Quick Access tab's sheet stays on top of an element-tree modal that opens, and is still there when that modal closes", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await ctx.addInitScript("window.__qamInFrame = true");
   const errors: string[] = [];
@@ -994,10 +996,11 @@ test("a Quick Access tab's sheet moves into an element-tree modal that opens, on
   assert.deepEqual(await where(), { modals: 1, withPlugin: false, hit: true, inQam: false });
   const q = { plugin: PLUGIN, surface: "quickAccessTab", id: "qam", inst: 8 };
   await h.push("modal.open", { ...q, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
-  await h.until(async () => (await where())["withPlugin"] === true, "the dialog in the modal");
-  assert.deepEqual(await where(), { modals: 1, withPlugin: true, hit: true, inQam: false });
+  await h.until(async () => (await where())["modals"] === 2, "the modal under the sheet");
+  assert.deepEqual(await where(), { modals: 2, withPlugin: false, hit: true, inQam: false });
+  assert.equal(await h.value<boolean>(`[...document.querySelectorAll(".fake-modal-layer")].at(-1).contains(document.querySelector(".bs-layer"))`), true);
   await h.push("modal.closed", { plugin: PLUGIN, modalId: "m:1" });
-  await h.until(async () => (await where())["withPlugin"] === false, "the dialog back in a sheet");
+  await h.until(async () => (await where())["modals"] === 1, "the modal closed");
   assert.deepEqual(await where(), { modals: 1, withPlugin: false, hit: true, inQam: false });
   assert.deepEqual(h.ops("dialog.answer"), []);
   await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");

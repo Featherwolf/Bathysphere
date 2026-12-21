@@ -61,8 +61,6 @@ export interface SurfaceDeps {
   elements?(): { kit: ElementKit; E: Elements } | null;
   /** Steam's main window, where element-tree modals open. */
   mainWindow?(): Window | null;
-  /** The instance's host dialog drawn in its element-tree modal `modalId`, when it is there. */
-  dialogLayer?(s: SurfaceInstance, modalId: string): unknown;
   /** A Steam modal in `win` with `bridge`'s host dialog; `cancel` is Steam's own close of it. Its closer, or null. */
   sheet?(win: Window, bridge: RendererBridge, cancel: () => void): (() => void) | null;
 }
@@ -82,11 +80,9 @@ export class SurfaceInstance {
   target: Target | null = null;
   /** Element-tree modals: their targets and how to close them. */
   readonly elementModals = new Map<string, { t: Target; close: (() => void) | null }>();
-  /** The element-tree modal a host dialog of the instance is drawn in (on top, the modal's own parts hidden). */
-  dialogIn: string | null = null;
   /**
-   * A Quick Access tab's host dialog, not over one of its element-tree modals: drawn by a renderer of its own in a Steam
-   * modal in the main window, as Quick Access may hide or close under it (§7.3).
+   * A host dialog drawn by a renderer of its own in a Steam modal in the main window: one over an element-tree modal, on
+   * top of it (§6.8 rule 12), and a Quick Access tab's, as Quick Access may hide or close under it (§7.3).
    */
   sheet: { d: HostDialog; bridge: RendererBridge; close: (() => void) | null } | null = null;
   /** Kept open, its view hidden, while Quick Access is hidden or its sheet is open (§7.3). */
@@ -136,12 +132,12 @@ export class SurfaceInstance {
   }
 
   /**
-   * Draw open host dialog `d`: in the element-tree modal it is over, on top (§6.8 rule 12); a Quick Access tab's in its
-   * sheet, as Quick Access may hide or close under it (§7.3); else over the instance's view.
+   * Draw open host dialog `d`: as a sheet over the element-tree modal it is over (§6.8 rule 12), and a Quick Access
+   * tab's always, as Quick Access may hide or close under it (§7.3); else over the instance's view.
    */
   private place(d: HostDialog): void {
-    this.dialogIn = d.over && this.elementModals.has(d.over) ? d.over : null;
-    if (!this.dialogIn && this.surface === "quickAccessTab" && this.openSheet(d)) return this.notify();
+    const over = d.over !== undefined && this.elementModals.has(d.over);
+    if ((over || this.surface === "quickAccessTab") && this.openSheet(d)) return this.notify();
     closeLayersIn(this.doc.defaultView);
     this.bridge.openDialog(d);
     this.notify();
@@ -166,8 +162,8 @@ export class SurfaceInstance {
     if (this.sheet !== sheet) return true;
     sheet.close = open(win, bridge, end);
     if (sheet.close) {
-      // the view hides at once (Steam's focus stays in the sheet), not at the point's next look
-      this.setAway(true);
+      // a Quick Access tab's view hides at once (Steam's focus stays in the sheet), not at the point's next look
+      if (this.surface === "quickAccessTab") this.setAway(true);
       return true;
     }
     this.sheet = null;
@@ -184,15 +180,17 @@ export class SurfaceInstance {
     if (!this.elementModals.size) this.onLayersClosed?.();
   }
 
-  /** A Quick Access tab's dialog drawn in an element-tree modal that went: into its sheet, as a new one would be. */
-  private replace(): void {
-    this.dialogIn = null;
-    if (this.surface !== "quickAccessTab") return this.notify();
-    for (const d of this.dialogs.values()) {
-      this.bridge.closeDialog(d.dialogId);
-      const { over: _over, ...own } = d;
-      this.place(own);
+  /** Open dialog `d` as a sheet on top of everything of the instance, then close where it was drawn before. */
+  private restack(d: HostDialog): void {
+    const old = this.sheet;
+    this.sheet = null;
+    if (!this.openSheet(d)) {
+      this.sheet = old;
+      return;
     }
+    this.bridge.closeDialog(d.dialogId);
+    old?.close?.();
+    old?.bridge.destroy();
   }
 
   /** Answer open host dialog `id` as its Cancel (`null` for details) while the instance is open, and close it. */
@@ -303,7 +301,7 @@ export class SurfaceInstance {
   }
 
   newTarget(doc: Document, mainOnly: boolean, send: Target["send"], modalId?: string): Target {
-    const hidden = (): boolean => (modalId === undefined ? this.away : this.hasDialog && this.dialogIn === modalId);
+    const hidden = (): boolean => modalId === undefined && this.away;
     const t = new Target(this.mount.plugin, doc, mainOnly, (ref) => this.set.deps.media.resolve(this.mount.plugin, ref), send, () => this.hasDialog, hidden);
     const icon = this.mount.icon;
     t.bar = { name: this.mount.pluginName, icon: () => (icon ? this.set.deps.media.resolve(this.mount.plugin, icon) : null) };
@@ -316,11 +314,6 @@ export class SurfaceInstance {
     this.away = v;
     this.bridge.setVisible(!v);
     this.notify();
-  }
-
-  /** Is the host dialog drawn in an open element-tree modal (else over the instance's own view)? */
-  dialogInModal(): boolean {
-    return this.dialogIn !== null && this.elementModals.has(this.dialogIn);
   }
 
   /** The surface view follows a switch between the bridge and an element tree. */
@@ -362,27 +355,18 @@ export class SurfaceInstance {
     // a host layer open in the window closes first: none is ever over a modal (§6.8 rule 10)
     closeLayersIn(win);
     this.elementModals.set(modalId, entry);
-    // a host dialog already open stays on top: it moves into the newest modal (hostd opens none over one, §5.3); from a
-    // sheet, which closes once the modal is open, so that Steam never sees the plugin without a modal
-    const moving = this.sheet;
-    if (moving) {
-      const { over: _over, ...own } = moving.d;
-      this.bridge.openDialog(own);
-    }
-    if (this.dialogs.size) this.dialogIn = modalId;
     try {
-      entry.close = el.kit.openModal(win, t, bar, dismiss, () => this.set.deps.dialogLayer?.(this, modalId) ?? null);
+      entry.close = el.kit.openModal(win, t, bar, dismiss);
     } catch {
       entry.close = null;
     }
     if (!entry.close) {
       this.elementModals.delete(modalId);
-      if (moving) this.bridge.closeDialog(moving.d.dialogId);
-      if (this.dialogIn === modalId) this.dialogIn = null;
-      this.notify();
       return false;
     }
-    if (moving) this.dropSheet();
+    // a host dialog already open stays on top (hostd opens no modal over one, §5.3): a sheet over the new modal, which
+    // opens before the one it replaces closes
+    for (const d of [...this.dialogs.values()]) this.restack(d);
     this.notify();
     return true;
   }
@@ -391,8 +375,6 @@ export class SurfaceInstance {
     const m = this.elementModals.get(modalId);
     if (!m) return;
     this.elementModals.delete(modalId);
-    // a host dialog drawn in it goes back over the instance, or into a Quick Access tab's sheet, which opens first
-    if (this.dialogIn === modalId) this.replace();
     m.t.close();
     m.close?.();
     if (!this.elementModals.size && !this.sheet) this.onLayersClosed?.();

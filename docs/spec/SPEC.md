@@ -2754,15 +2754,14 @@ they leave out.
     as a `ModalRoot`'s or `ConfirmModal`'s `onEscKeypress` or `onCancel` runs when the host closes the modal (§5.6).
     What the user types in an `input`, `textarea` or `TextField` stays while it has focus, as in a text setting
     (§6.2). A surface's element tree is in a Steam `Focusable` container (B that the tree leaves unused goes to the
-    point: back to the Quick Access list, or to Steam), which takes Steam's focus over from a focused placeholder;
-    a host dialog of the instance (an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn over it by the §6
-    renderer (a Quick Access tab's in Steam's main window, §7.3), and Steam's focus moves into it and stays there
-    (the D-pad does not leave it) until it is answered or closed; one over an element-tree modal is drawn in that
-    modal, first after its bar, with the modal's own parts hidden, so nothing of the plugin's covers it (one already
-    open moves into a modal that opens). While a host dialog
-    of the instance is open, its element trees' handlers and links send nothing. `ui.ref`'s `focus` focuses its node's
-    own focus stop, else its
-    first.
+    point: back to the Quick Access list, or to Steam), which takes Steam's focus over from a focused placeholder; a
+    host dialog of the instance (an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn over it by the §6 renderer
+    (a Quick Access tab's in Steam's main window, §7.3), and Steam's focus moves into it and stays there (the D-pad
+    does not leave it) until it is answered or closed; one over an element-tree modal is a sheet, a Steam modal of
+    its own on top of it in the main window (as a Quick Access tab's is, §7.3), so nothing of the plugin's covers
+    it, while the modal stays as it is under it; one already open when a modal opens moves into a sheet on top of
+    it, which opens before the dialog leaves where it was. While a host dialog of the instance is open, its element
+    trees' handlers and links send nothing. `ui.ref`'s `focus` focuses its node's own focus stop, else its first.
 13. **Guarantees.** hostd's element and CSS checks, `element-components.json` and shim-l3's mounts and layer get an
     adversarial review. Since an element-look plugin can look like Steam where no host bar is
     drawn (a game-page section), catalogue review checks it for imitations of Steam's or Bathysphere's own UI.
@@ -3346,23 +3345,20 @@ decided separately (§7.2).
   selected or B goes back to the list, and `surface.open` when the tab is shown again with the plugin still chosen.
   A host dialog of the tab (§5.3: an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn outside the menu, which
   can hide or close under it (Decky plugins close Steam's side menus and then open a link,
-  `Navigation.CloseSideMenus(); Navigation.NavigateToExternalWeb(url)`, SteamGridDB's social buttons among them): in
-  the tab's element-tree modal it is over, else as a sheet, a §6 renderer of its own drawing it whole as the content
-  of a Steam modal in the main window (`renderer.modalRoot` through `renderer.showModal`, as the TextField is; only
-  without them is it drawn in the menu). A sheet moves into an element-tree modal of the tab that opens, and a
-  dialog in such a modal back into a sheet when the modal closes. Steam's own close of a sheet (B, Escape, a tap
-  outside) answers the dialog as its Cancel, and so does Steam taking the sheet down any other way. From when a
-  sheet opens until it closes the tab's view is hidden, takes no focus and no press in it reaches the plugin, even
-  with the menu shown. When a dialog moves between a sheet and an element-tree modal, the one it moves to opens
-  before the other closes, so the plugin has a Steam modal open throughout. Steam hides the menu when one of the
-  tab's element-tree modals or menus (drawn in its main window, §6.8 rule 1) or a sheet opens, and the menu may also
-  close (by the user, or `sideMenus.close`). While it is hidden the tab's instance stays open, its view hidden and
-  taking no focus, as long as such a modal, menu or sheet is open, and for 3 s after the menu hid or the last of
-  them closed, so that a dialog which a press in the tab or its modal leads to still finds it (a press counts for 2
-  s, §5.3; the third second covers the messages between; Steam shows the menu again about 100 ms after a modal
-  closes). It closes once none of these holds; when the menu is shown again first, with the plugin still chosen, the
-  panel resumes as it was, and with another tab or plugin chosen the instance closes. The point's self-test is as
-  before.
+  `Navigation.CloseSideMenus(); Navigation.NavigateToExternalWeb(url)`, SteamGridDB's social buttons among them): as
+  a sheet, a §6 renderer of its own drawing it whole as the content of a Steam modal in the main window
+  (`renderer.modalRoot` through `renderer.showModal`, as the TextField is; only without them is it drawn in the
+  menu). A sheet stays on top of an element-tree modal of the tab that opens (§6.8 rule 12). Steam's own close of a
+  sheet (B, Escape, a tap outside) answers the dialog as its Cancel, and so does Steam taking the sheet down any
+  other way. From when a sheet opens until it closes the tab's view is hidden, takes no focus and no press in it
+  reaches the plugin, even with the menu shown. Steam hides the menu when one of the tab's element-tree modals or
+  menus (drawn in its main window, §6.8 rule 1) or a sheet opens, and the menu may also close (by the user, or
+  `sideMenus.close`). While it is hidden the tab's instance stays open, its view hidden and taking no focus, as long
+  as such a modal, menu or sheet is open, and for 3 s after the menu hid or the last of them closed, so that a
+  dialog which a press in the tab or its modal leads to still finds it (a press counts for 2 s, §5.3; the third
+  second covers the messages between; Steam shows the menu again about 100 ms after a modal closes). It closes once
+  none of these holds; when the menu is shown again first, with the plugin still chosen, the panel resumes as it
+  was, and with another tab or plugin chosen the instance closes. The point's self-test is as before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this
