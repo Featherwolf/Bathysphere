@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import ts from "typescript";
 import { sourceFiles } from "@bathysphere/plugin-cli";
-import { UNSUPPORTED } from "../../../packages/decky/src/unsupported";
+import { FINDS_NOTHING, UNSUPPORTED } from "../../../packages/decky/src/unsupported";
 
 export interface Finding {
   what: string;
@@ -16,7 +16,11 @@ export interface Finding {
 
 const DECKY = new Set(["@decky/ui", "@decky/api", "decky-frontend-lib", "react-dom"]);
 const ENOTSUP = "throws ENOTSUP";
-const STANDINS = new Set<string>(UNSUPPORTED);
+/** The stand-ins' exports that do not work: those that throw and the searches of Steam that find nothing. */
+const STANDINS = new Map<string, string>([
+  ...UNSUPPORTED.map((n) => [n, ENOTSUP] as const),
+  ...FINDS_NOTHING.map((n) => [n, "finds nothing: Steam's modules are not in the sandbox"] as const),
+]);
 /** Globals the sandbox leaves out or makes throw. */
 const GLOBALS = new Map(Object.entries({ Intl: ENOTSUP, Audio: ENOTSUP, XMLHttpRequest: ENOTSUP, getComputedStyle: ENOTSUP, WebSocket: "not in the sandbox", appDetailsStore: "not in the sandbox", collectionStore: "not in the sandbox" }));
 /** What the stand-ins' `appStore` has (packages/decky/src/library.ts). */
@@ -49,7 +53,7 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
       if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && DECKY.has(n.moduleSpecifier.text)) {
         const b = n.importClause?.namedBindings;
         if (b && ts.isNamespaceImport(b)) spaces.add(b.name.text);
-        else if (b) for (const s of b.elements) if (STANDINS.has((s.propertyName ?? s.name).text)) add((s.propertyName ?? s.name).text, ENOTSUP, s);
+        else if (b) for (const s of b.elements) if (STANDINS.has((s.propertyName ?? s.name).text)) add((s.propertyName ?? s.name).text, STANDINS.get((s.propertyName ?? s.name).text)!, s);
       } else if (ts.isIdentifier(n) && GLOBALS.has(n.text) && (called || (p && ts.isPropertyAccessExpression(p) && p.expression === n))) {
         add(n.text, GLOBALS.get(n.text)!, n);
       } else if (ts.isPropertyAccessExpression(n)) {
@@ -60,7 +64,7 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
         }
         const steam = ts.isPropertyAccessExpression(n.expression) && /(?:^|\.)SteamClient$/.test(n.expression.expression.getText(sf)) ? `${n.expression.name.text}.${name}` : undefined;
         if (ts.isIdentifier(n.expression) && /^(?:window|globalThis)$/.test(n.expression.text) && GLOBALS.has(name)) add(name, GLOBALS.get(name)!, n);
-        else if (ts.isIdentifier(n.expression) && spaces.has(n.expression.text) && STANDINS.has(name)) add(name, ENOTSUP, n);
+        else if (ts.isIdentifier(n.expression) && spaces.has(n.expression.text) && STANDINS.has(name)) add(name, STANDINS.get(name)!, n);
         else if (called && METHODS.has(name)) add(name, METHODS.get(name)!, n);
         else if (called && name === "click" && !(p as ts.CallExpression).arguments.length) add("click()", `${ENOTSUP} on a ref`, n);
         else if (name === "innerHTML" && p && ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken) add("innerHTML =", `${ENOTSUP} but on a style element`, n);

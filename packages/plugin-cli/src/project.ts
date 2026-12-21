@@ -187,8 +187,8 @@ function walk(root: string, sub: string, out: PackageSource[], diags: Diagnostic
 /**
  * The files that come from the project as they are (not built): `manifest.json`, `assets/**`,
  * `i18n/*.json` and the docs, and with a `backend` (a Decky fork's Python backend, SPEC §3.1) its
- * `plugin.json` and `package.json`, the `.py` files beside the manifest and `py_modules/**`, with a warning for each
- * other folder (not packed yet, §5.6). Content checks (asset types, i18n JSON) are in
+ * `plugin.json` and `package.json`, the `.py` files beside the manifest, `py_modules/**` and what `defaults/` holds, at the
+ * package root as Decky's build puts it, with a warning for each other folder (not packed, §5.6). Content checks (asset types, i18n JSON) are in
  * {@link checkStaticFiles}.
  */
 export function collectStaticFiles(project: Project, backend = false): { files: PackageSource[]; diagnostics: Diagnostic[] } {
@@ -204,8 +204,8 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
       if (s.isFile() && checkName(name, diags)) files.push({ path: name, abs: join(project.root, name), size: s.size });
     }
     walk(project.root, "py_modules", files, diags);
-    // §5.6: nothing else of the backend's is packed yet, so a folder it reads would be missing when it runs.
-    const built = new Set(["src", "node_modules", "assets", "i18n", "py_modules", relative(project.root, project.outDir)]);
+    // §5.6: nothing else of the backend's is packed, so a folder it reads would be missing when it runs.
+    const built = new Set(["src", "node_modules", "assets", "i18n", "py_modules", "defaults", relative(project.root, project.outDir)]);
     for (const name of readdirSync(project.root).sort()) {
       if (name.startsWith(".") || built.has(name) || !lstatSync(join(project.root, name)).isDirectory()) continue;
       diags.push({ severity: "warning", code: "package.backend-folder-left-out", file: name, message: `${name}/ is not packed: with a backend, build copies only plugin.json, package.json, the .py files beside the manifest and py_modules/ (SPEC §5.6), so a backend that reads ${name}/ fails when it runs` });
@@ -235,6 +235,17 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
   }
   if (!existsSync(join(project.root, "README.md"))) {
     diags.push({ severity: "warning", code: "package.readme-missing", file: "README.md", message: "no README.md; the catalog requires one (SPEC §3.1)" });
+  }
+  if (backend) {
+    // Decky's build copies what defaults/ holds to the plugin's root (§5.6), where the backend reads it.
+    const defaults: PackageSource[] = [];
+    walk(project.root, "defaults", defaults, diags);
+    for (const f of defaults) {
+      const path = f.path.slice("defaults/".length);
+      if (files.some((x) => x.path === path)) {
+        diags.push({ severity: "error", code: "package.bad-path", file: f.path, message: `${f.path} would be packed as ${path}, which the package already holds` });
+      } else files.push({ ...f, path });
+    }
   }
   return { files, diagnostics: diags };
 }

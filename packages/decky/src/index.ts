@@ -7,7 +7,7 @@
 import { cloneElement, createContext, createElement, forwardRef, isValidElement, useContext, useSyncExternalStore } from "react";
 import { appDetails } from "./library.js";
 import { bg, bridge, broker, components, Elements, inSlot, mount, opt, text, unmount, unsupported, update, type Inst, type Root } from "./renderer.js";
-import { UNSUPPORTED } from "./unsupported.js";
+import { FINDS_NOTHING, UNSUPPORTED } from "./unsupported.js";
 
 const noop = () => {};
 
@@ -83,11 +83,39 @@ export const {
 /** Not provided yet (§5.6): calling one throws ENOTSUP. */
 export const {
   afterPatch, beforePatch, callOriginal, classMap, createModuleMapping, createPortal, createReactTreePatcher,
-  fakeRenderComponent, findClass, findClassModule, findInReactTree, findInTree, findModule, findModuleByExport,
-  findModuleChild, findModuleDetailsByExport, findModuleExport, findSP, getFocusNavController,
-  getGamepadNavigationTrees, getReactRoot, openFilePicker, removeHookStubs, replacePatch,
-  wrapReactType,
+  fakeRenderComponent, getFocusNavController, getGamepadNavigationTrees, getReactRoot, openFilePicker,
+  removeHookStubs, replacePatch, wrapReactType,
 } = Object.fromEntries(UNSUPPORTED.map((n) => [n, unsupported(n)])) as Record<(typeof UNSUPPORTED)[number], (...args: unknown[]) => never>;
+
+/** Steam's modules and window are not in the sandbox (§5.6): a search of them finds nothing. */
+export const {
+  findClass, findClassModule, findModule, findModuleByExport, findModuleChild, findModuleDetailsByExport,
+  findModuleExport, findSP, findVar,
+} = Object.fromEntries(FINDS_NOTHING.map((n) => [n, () => undefined])) as Record<(typeof FINDS_NOTHING)[number], (...args: unknown[]) => undefined>;
+
+/**
+ * The first object in `tree`, depth first, that `filter` accepts (§5.6): `tree` itself, then the values of the keys
+ * `opts.walkable` names (every key by default) but those in `opts.ignore`; each object is visited once.
+ */
+export function findInTree(tree: unknown, filter: (node: any) => boolean, opts: { walkable?: string[] | null; ignore?: string[] } = {}): any {
+  const seen = new Set<object>();
+  const visit = (node: unknown): unknown => {
+    if (node === null || typeof node !== "object" || seen.has(node)) return undefined;
+    seen.add(node);
+    if (filter(node)) return node;
+    for (const key of opts.walkable ?? Object.keys(node)) {
+      if (opts.ignore?.includes(key)) continue;
+      const found = visit((node as Record<string, unknown>)[key]);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return visit(tree);
+}
+
+/** {@link findInTree} through a React element's or fiber's `props`, `children`, `child` and `sibling`. */
+export const findInReactTree = (node: unknown, filter: (node: any) => boolean): any =>
+  findInTree(node, filter, { walkable: ["props", "children", "child", "sibling"] });
 
 type Modal = { id?: string; closed?: boolean; root?: Root; el?: unknown; close(): Promise<unknown>; cancel(): void };
 /** Set by the loader: the surface instance the user last used (a modal's parent, with its format), the modal, the Quick Access tab. */

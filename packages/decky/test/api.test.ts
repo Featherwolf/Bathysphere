@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { createElement } from "react";
 import * as decky from "../src/index.js";
-import { UNSUPPORTED } from "../src/unsupported.js";
+import { FINDS_NOTHING, UNSUPPORTED } from "../src/unsupported.js";
 import { mount } from "../src/renderer.js";
 import { host } from "./helpers.js";
 
@@ -115,6 +115,20 @@ test("helpers work as their names say; exports not provided yet throw ENOTSUP", 
   assert.ok(Date.now() - t0 >= 15);
   for (const f of [...UNSUPPORTED.map((n) => decky[n]), decky.serverAPI.executeInTab]) assert.throws(() => f!(), enotsup);
   assert.equal(mount(createElement(decky.Tabs), () => {}).children[0]!.type, "Tabs", "a component the map does not know is a host type of its own name");
+});
+
+test("searches of Steam's modules find nothing; findInTree and findInReactTree search what they are given", () => {
+  // Called as plugins do while they load (SteamGridDB, TabMaster): no throw, nothing found.
+  for (const n of FINDS_NOTHING) assert.equal(decky[n]!(() => true), undefined, n);
+  const tree = { a: { b: [{ id: 1 }, { id: 2, deep: { id: 3 } }] }, skip: { id: 4 } };
+  assert.deepEqual(decky.findInTree(tree, (n) => n.id === 2), { id: 2, deep: { id: 3 } });
+  assert.equal(decky.findInTree(tree, (n) => n.id === 4, { ignore: ["skip"] }), undefined);
+  assert.equal(decky.findInTree(tree, (n) => n.id === 4, { walkable: ["a"] }), undefined);
+  const loop: Record<string, unknown> = { id: 0 };
+  loop["self"] = loop;
+  assert.equal(decky.findInTree(loop, (n) => n.id === 9), undefined, "a cycle ends");
+  const el = createElement("div", null, createElement("span", { key: "x", title: "found" }));
+  assert.equal(decky.findInReactTree(el, (n) => n.title === "found")?.title, "found");
 });
 
 test("DialogButton.render({}).type is the plain button; IconsModule's icons draw nothing", () => {

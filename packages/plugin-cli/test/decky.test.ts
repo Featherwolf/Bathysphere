@@ -101,7 +101,7 @@ async function start(dir: string, { unavailable = [], ...opts }: { clock?: Manua
   return FakeHost.start({ pluginDir: join(dir, "dist"), mode: "vm", ...opts });
 }
 
-test("a fork's backend is packed: its plugin.json, package.json, the .py files beside the manifest and py_modules/; another folder is left out, with a warning", () => {
+test("a fork's backend is packed: its plugin.json, package.json, the .py files beside the manifest, py_modules/ and what defaults/ holds; another folder is left out, with a warning", () => {
   const p = project(
     {
       "plugin.json": JSON.stringify({ name: "Backed" }),
@@ -111,6 +111,8 @@ test("a fork's backend is packed: its plugin.json, package.json, the .py files b
       "helpers.py": "X = 1\n",
       "py_modules/dep/__init__.py": "",
       "defaults/settings.json": "{}",
+      "defaults/bin/data.txt": "x",
+      "extra/notes.txt": "x",
       "src/index.tsx": 'import { definePlugin } from "@decky/api";\nexport default definePlugin(() => ({ title: "Backed", content: null, icon: null }));\n',
     },
     manifest({ api: "^1.2", backend: "main.py", contributes: { quickAccessTabs: [{ id: "main", title: "Backed" }] } }),
@@ -119,15 +121,16 @@ test("a fork's backend is packed: its plugin.json, package.json, the .py files b
     const r = cli(["build", "--decky", "--json"], p.dir);
     assert.equal(r.code, 0, r.stdout + r.stderr);
     for (const f of ["main.py", "helpers.py", "plugin.json", "package.json", "py_modules/dep/__init__.py"]) assert.ok(existsSync(join(p.dir, "dist", f)), f);
-    assert.ok(!existsSync(join(p.dir, "dist", "defaults")), "SPEC §5.6: a backend's other files are not packed yet");
+    for (const f of ["settings.json", "bin/data.txt"]) assert.ok(existsSync(join(p.dir, "dist", f)), `defaults/${f} at the package root`);
+    assert.ok(!existsSync(join(p.dir, "dist", "defaults")) && !existsSync(join(p.dir, "dist", "extra")));
     const diagnostics = JSON.parse(r.stdout).diagnostics as { code: string; file?: string }[];
-    assert.deepEqual(diagnostics.filter((d) => d.code === "package.backend-folder-left-out").map((d) => d.file), ["defaults"]);
+    assert.deepEqual(diagnostics.filter((d) => d.code === "package.backend-folder-left-out").map((d) => d.file), ["extra"]);
     // pack takes that dist/ as it is, and pack --decky builds the fork and packs it in one go.
     for (const args of [["pack", "--no-build"], ["pack", "--decky"]]) {
       const pk = cli([...args, "--json"], p.dir, { BATHYS_REVIEW_CLI: "off" });
       assert.equal(pk.code, 0, pk.stdout + pk.stderr);
       const files = (JSON.parse(pk.stdout).files as string[]).filter((f) => !f.endsWith("/"));
-      assert.deepEqual(files, ["LICENSE", "README.md", "helpers.py", "main.js", "main.py", "manifest.json", "package.json", "plugin.json", "py_modules/dep/__init__.py"], args.join(" "));
+      assert.deepEqual(files, ["LICENSE", "README.md", "bin/data.txt", "helpers.py", "main.js", "main.py", "manifest.json", "package.json", "plugin.json", "py_modules/dep/__init__.py", "settings.json"], args.join(" "));
     }
     // But no compiled file, a C extension included: pack refuses it as build does (SPEC §5.6).
     writeFileSync(join(p.dir, "dist/py_modules/dep/_speedups.cpython-314-x86_64-linux-gnu.so"), "\x7fELF");
