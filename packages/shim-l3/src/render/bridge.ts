@@ -130,6 +130,8 @@ export class RendererBridge {
       // its tabindex away, the browser blurred it to <body> and the slot lost Steam's focus.)
       domFocus: false,
       theme: { mode: "dark", tokens: opts.tokens ?? {} },
+      // hostd hands an opened page to Steam (§5.3)
+      strings: { openUrl: "Open in Steam browser" },
     });
     const MO = (doc.defaultView as (Window & typeof globalThis) | null)?.MutationObserver;
     if (MO) {

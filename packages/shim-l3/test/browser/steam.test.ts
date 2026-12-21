@@ -201,6 +201,18 @@ test("a host dialog over a §6 game-page section covers the screen, not only the
   assert.deepEqual(pageErrors, []);
 });
 
+test("an openUrl sheet in Steam offers to open the page in Steam's browser, where hostd opens it", async () => {
+  await freshPage();
+  await start();
+  await host.until(() => host.lastHealth("gamePage"), "gamePage health");
+  await host.fake(`navigate("/routes/library/app/570")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector("[data-bathysphere-l3-gamepage]")?.textContent.includes("Section notes for 570")`), "the tree");
+  await host.push("dialog.open", { dialogId: "d:5", plugin: PLUGIN, pluginName: "Notes", kind: "openUrl", title: "Open link", url: "https://example.com/notes", domain: "example.com" });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-sheet")`), "the sheet");
+  assert.deepEqual(await host.value<string[]>(`[...document.querySelectorAll(".bs-sheet .bs-btn")].map((b) => b.textContent.trim())`), ["Close", "Open in Steam browser"]);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("leaving the game page closes the surface", async () => {
   const inst = host.ops("surface.open").length;
   await host.fake(`navigate("/routes/library/home")`);

@@ -135,7 +135,8 @@ export interface Strings {
   runsCode: string;
   runYourself: string;
   neverRuns: string;
-  openInNewTab: string;
+  /** The openUrl sheet's open button: where the host opens the page (§5.3). */
+  openUrl: string;
   openUrlWarning: string;
   /** The accessible name of a URL's QR code (`{url}`). */
   qrCode: string;
