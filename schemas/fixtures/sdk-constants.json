@@ -30,6 +30,7 @@
   "surfaces": [
     "panel",
     "gamePageSection",
+    "storePageSection",
     "quickAccessTab",
     "route"
   ],

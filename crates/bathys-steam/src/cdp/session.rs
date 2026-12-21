@@ -45,11 +45,13 @@ pub struct EvaluateOptions {
     pub user_gesture: bool,
     /// Our timeout for the reply (the script itself is not interrupted); `None` = session default.
     pub timeout: Option<Duration>,
+    /// `contextId`: the execution context to evaluate in; `None` = the page's main world.
+    pub context_id: Option<i64>,
 }
 
 impl Default for EvaluateOptions {
     fn default() -> Self {
-        Self { await_promise: false, return_by_value: true, user_gesture: true, timeout: None }
+        Self { await_promise: false, return_by_value: true, user_gesture: true, timeout: None, context_id: None }
     }
 }
 
@@ -314,12 +316,15 @@ impl CdpSession {
     /// `Runtime.evaluate`, returning the raw [`RemoteObject`]. A thrown exception (or rejected
     /// promise with `await_promise`) is [`CdpError::Exception`].
     pub async fn evaluate_raw(&self, expression: &str, opts: &EvaluateOptions) -> Result<RemoteObject, CdpError> {
-        let params = json!({
+        let mut params = json!({
             "expression": expression,
             "awaitPromise": opts.await_promise,
             "returnByValue": opts.return_by_value,
             "userGesture": opts.user_gesture,
         });
+        if let Some(c) = opts.context_id {
+            params["contextId"] = json!(c);
+        }
         let res =
             self.call_with_timeout("Runtime.evaluate", params, opts.timeout.unwrap_or(self.inner.timeout)).await?;
         if let Some(details) = res.get("exceptionDetails") {

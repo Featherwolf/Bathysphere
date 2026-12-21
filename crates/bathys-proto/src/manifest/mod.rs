@@ -377,7 +377,7 @@ impl Manifest {
     /// Layers this manifest declares (§3.3): the base layer of each requested permission
     /// ([`Permission::layer`]) ∪ the layers its contributions imply (`panels`, `commands`,
     /// `settings`, `instructions` → L1; `looks` → L0; `quickAccessTabs`, `gamePageSections`,
-    /// `libraryContextMenu`, `routes` → L3), plus L2 when `events` lists `gamePage.opened` and
+    /// `storePageSections`, `libraryContextMenu`, `routes` → L3), plus L2 when `events` lists `gamePage.opened` and
     /// whenever L3 is declared (shim-l3 needs the shim).
     ///
     /// hostd refuses any call or contribution whose layer is not in this set.
@@ -441,6 +441,12 @@ impl Manifest {
         out.extend(c.panels.iter().map(|p| SurfaceDecl { kind: SurfaceKind::Panel, id: &p.id, title: &p.title, icon: p.icon.as_deref() }));
         out.extend(c.game_page_sections.iter().map(|p| SurfaceDecl {
             kind: SurfaceKind::GamePageSection,
+            id: &p.id,
+            title: &p.title,
+            icon: None,
+        }));
+        out.extend(c.store_page_sections.iter().map(|p| SurfaceDecl {
+            kind: SurfaceKind::StorePageSection,
             id: &p.id,
             title: &p.title,
             icon: None,
@@ -1001,6 +1007,9 @@ pub struct Contributes {
     /// Sections on Steam's game page (L3; also shown on the plugin's L1 page).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub game_page_sections: Vec<GamePageSectionDef>,
+    /// Sections on a game's page in Steam's store (Phase D, L3).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub store_page_sections: Vec<StorePageSectionDef>,
     /// Tabs in Steam's Quick Access menu (L3; also shown on the plugin's L1 page).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quick_access_tabs: Vec<QuickAccessTabDef>,
@@ -1040,6 +1049,7 @@ impl Contributes {
         match kind {
             ContributionKind::Panels => Box::new(self.panels.iter().map(|x| x.id.as_str())),
             ContributionKind::GamePageSections => Box::new(self.game_page_sections.iter().map(|x| x.id.as_str())),
+            ContributionKind::StorePageSections => Box::new(self.store_page_sections.iter().map(|x| x.id.as_str())),
             ContributionKind::QuickAccessTabs => Box::new(self.quick_access_tabs.iter().map(|x| x.id.as_str())),
             ContributionKind::LibraryContextMenu => Box::new(self.library_context_menu.iter().map(|x| x.id.as_str())),
             ContributionKind::Commands => Box::new(self.commands.iter().map(|x| x.id.as_str())),
@@ -1071,6 +1081,37 @@ pub struct GamePageSectionDef {
     pub id: String,
     /// Title.
     pub title: String,
+}
+
+/// `contributes.storePageSections[]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorePageSectionDef {
+    /// Contribution id.
+    pub id: String,
+    /// Title.
+    pub title: String,
+    /// Where on the store page the host draws it (default `bottomCenter`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<StorePosition>,
+}
+
+/// The six places a store-page section can sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorePosition {
+    /// Top left.
+    TopLeft,
+    /// Top centre.
+    TopCenter,
+    /// Top right.
+    TopRight,
+    /// Bottom left.
+    BottomLeft,
+    /// Bottom centre (the default).
+    BottomCenter,
+    /// Bottom right.
+    BottomRight,
 }
 
 /// `contributes.quickAccessTabs[]`.
@@ -1186,6 +1227,8 @@ pub enum ContributionKind {
     Panels,
     /// `gamePageSections`
     GamePageSections,
+    /// `storePageSections` (Phase D)
+    StorePageSections,
     /// `quickAccessTabs`
     QuickAccessTabs,
     /// `libraryContextMenu`
@@ -1202,9 +1245,10 @@ pub enum ContributionKind {
 
 impl ContributionKind {
     /// All list kinds in manifest order.
-    pub const ALL: [ContributionKind; 8] = [
+    pub const ALL: [ContributionKind; 9] = [
         ContributionKind::Panels,
         ContributionKind::GamePageSections,
+        ContributionKind::StorePageSections,
         ContributionKind::QuickAccessTabs,
         ContributionKind::LibraryContextMenu,
         ContributionKind::Commands,
@@ -1218,6 +1262,7 @@ impl ContributionKind {
         match self {
             ContributionKind::Panels => "panels",
             ContributionKind::GamePageSections => "gamePageSections",
+            ContributionKind::StorePageSections => "storePageSections",
             ContributionKind::QuickAccessTabs => "quickAccessTabs",
             ContributionKind::LibraryContextMenu => "libraryContextMenu",
             ContributionKind::Commands => "commands",
@@ -1239,6 +1284,7 @@ impl ContributionKind {
             ContributionKind::Looks => Layer::L0,
             ContributionKind::QuickAccessTabs
             | ContributionKind::GamePageSections
+            | ContributionKind::StorePageSections
             | ContributionKind::LibraryContextMenu
             | ContributionKind::Routes => Layer::L3,
         }
@@ -1262,6 +1308,8 @@ pub enum SurfaceKind {
     Panel,
     /// `gamePageSection`: a section on a game's page; `ctx` carries the app.
     GamePageSection,
+    /// `storePageSection` (Phase D): a section on a game's store page; `ctx` carries the app.
+    StorePageSection,
     /// `quickAccessTab`: a Quick Access tab.
     QuickAccessTab,
     /// `route` (Phase D): a full page in Steam (§7.3).
@@ -1270,13 +1318,15 @@ pub enum SurfaceKind {
 
 impl SurfaceKind {
     /// All declared surface kinds.
-    pub const ALL: [SurfaceKind; 4] = [SurfaceKind::Panel, SurfaceKind::GamePageSection, SurfaceKind::QuickAccessTab, SurfaceKind::Route];
+    pub const ALL: [SurfaceKind; 5] =
+        [SurfaceKind::Panel, SurfaceKind::GamePageSection, SurfaceKind::StorePageSection, SurfaceKind::QuickAccessTab, SurfaceKind::Route];
 
     /// Wire name.
     pub const fn as_str(self) -> &'static str {
         match self {
             SurfaceKind::Panel => "panel",
             SurfaceKind::GamePageSection => "gamePageSection",
+            SurfaceKind::StorePageSection => "storePageSection",
             SurfaceKind::QuickAccessTab => "quickAccessTab",
             SurfaceKind::Route => "route",
         }
@@ -1292,6 +1342,7 @@ impl SurfaceKind {
         match self {
             SurfaceKind::Panel => ContributionKind::Panels,
             SurfaceKind::GamePageSection => ContributionKind::GamePageSections,
+            SurfaceKind::StorePageSection => ContributionKind::StorePageSections,
             SurfaceKind::QuickAccessTab => ContributionKind::QuickAccessTabs,
             SurfaceKind::Route => ContributionKind::Routes,
         }
@@ -1306,7 +1357,7 @@ impl SurfaceKind {
     /// Is `ctx` the app ctx `{appid, name, isShortcut, installed}` for this surface (§5.2)? The
     /// others get `{appid?}`.
     pub const fn has_app_ctx(self) -> bool {
-        matches!(self, SurfaceKind::GamePageSection)
+        matches!(self, SurfaceKind::GamePageSection | SurfaceKind::StorePageSection)
     }
 }
 
@@ -1325,6 +1376,8 @@ pub enum Surface {
     Panel,
     /// `gamePageSection`
     GamePageSection,
+    /// `storePageSection` (Phase D)
+    StorePageSection,
     /// `quickAccessTab`
     QuickAccessTab,
     /// `route` (Phase D)
@@ -1335,13 +1388,15 @@ pub enum Surface {
 
 impl Surface {
     /// All surfaces in §5.2 order.
-    pub const ALL: [Surface; 5] = [Surface::Panel, Surface::GamePageSection, Surface::QuickAccessTab, Surface::Route, Surface::Modal];
+    pub const ALL: [Surface; 6] =
+        [Surface::Panel, Surface::GamePageSection, Surface::StorePageSection, Surface::QuickAccessTab, Surface::Route, Surface::Modal];
 
     /// Wire name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Surface::Panel => "panel",
             Surface::GamePageSection => "gamePageSection",
+            Surface::StorePageSection => "storePageSection",
             Surface::QuickAccessTab => "quickAccessTab",
             Surface::Route => "route",
             Surface::Modal => "modal",
@@ -1358,6 +1413,7 @@ impl Surface {
         match self {
             Surface::Panel => Some(SurfaceKind::Panel),
             Surface::GamePageSection => Some(SurfaceKind::GamePageSection),
+            Surface::StorePageSection => Some(SurfaceKind::StorePageSection),
             Surface::QuickAccessTab => Some(SurfaceKind::QuickAccessTab),
             Surface::Route => Some(SurfaceKind::Route),
             Surface::Modal => None,
@@ -1375,6 +1431,7 @@ impl From<SurfaceKind> for Surface {
         match k {
             SurfaceKind::Panel => Surface::Panel,
             SurfaceKind::GamePageSection => Surface::GamePageSection,
+            SurfaceKind::StorePageSection => Surface::StorePageSection,
             SurfaceKind::QuickAccessTab => Surface::QuickAccessTab,
             SurfaceKind::Route => Surface::Route,
         }

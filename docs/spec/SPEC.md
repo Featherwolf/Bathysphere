@@ -487,6 +487,9 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     segment and a first segment that is neither a parameter (`:name`) nor `bathysphere` (§5.6 says which opens when a
     route's path is also a Steam page's). A `:name` segment matches one non-empty segment of the path
     `ui.navigate` is given, and its value reaches the page as the route ctx's `params` (§5.2).
+  - `contributes.storePageSections`: at most 8 `{"id", "title", "position"?}`, sections on a game's page in Steam's
+    store (§7.4); `position` is `topLeft`, `topCenter`, `topRight`, `bottomLeft`, `bottomCenter` (the default) or
+    `bottomRight`. Like `routes`, it needs an `api` range without host API 1.1.0.
   - `look`: `"bathysphere"`, §6 trees everywhere, or `"elements"`, element trees and the plugin's
     CSS inside Steam (§6.8, §6.9) and §6 trees elsewhere; default `"elements"` with `upstream` (a Decky fork), else
     `"bathysphere"`. It is not a consent field.
@@ -556,7 +559,7 @@ kernel arguments, boot loaders and firmware settings (§11.9).
 
 Layers a plugin declares = the base layer of each requested permission (the first layer in its Layer
 cell) ∪ the layers its contributions imply: `panels`, `commands`, `settings`, `instructions` → L1; `looks`
-→ L0; `quickAccessTabs`, `gamePageSections`, `libraryContextMenu` (and Phase D `routes`) → L3. Phase D adds
+→ L0; `quickAccessTabs`, `gamePageSections`, `libraryContextMenu` (and Phase D `routes`, `storePageSections`) → L3. Phase D adds
 no permission of its own (a §7.2 entry may): `backend.call` and `actions.run` need none (a `backend` or a
 declared action is the grant), and a backend reaches only what the permissions above, `programs` and `actions`
 grant, plus its own Decky dirs (§5.5). The declared
@@ -1149,7 +1152,7 @@ Invoke methods (host → plugin): `activate {settings}`, `deactivate {}`, `rende
 payload}`, `command {id, ctx}`, `menu {id, ctx}`, `settings.changed {key, value, settings}`, (Phase D)
 `backend.event {event, args}` (§5.5), `steam.callback {method, handle, args}` (§7.2), `layout {surface, id, inst,
 view, boxes, layer}` (§6.8).
-`surface` is one of `panel | gamePageSection | quickAccessTab | route | modal`; `render` is never sent for `modal`
+`surface` is one of `panel | gamePageSection | storePageSection | quickAccessTab | route | modal`; `render` is never sent for `modal`
 (a modal's tree comes with `ui.modal.open` and later `tree` messages), and `surface.closed {surface:
 "modal", id: <modalId>}` tells the plugin a modal closed. A `route` (Phase D, §7.3) instance's `id` is its
 `contributes.routes` id.
@@ -2037,6 +2040,8 @@ texts arrive,
   - `useQuickAccessVisible()` → whether the plugin's Quick Access tab is open;
   - `definePlugin`'s `content`, under its `titleView` when that holds a component (§6.8 rule 14), is the plugin's Quick Access tab (`contributes.quickAccessTabs` `main`), listed in
     the Bathysphere tab (§7.3) and also drawn on L1 (§3.4);
+  - `definePlugin`'s `storePageSections` maps `contributes.storePageSections` ids to components the same way, drawn on
+    the game's store page (§7.4); a fork's store-page content goes there, never into the store's own page;
   - `definePlugin`'s `gamePageSections` (named as the SDK's, §6) maps `contributes.gamePageSections` ids to
     components, each drawn in its section with the section's ctx (`{appid, name, isShortcut, installed}`, §5.2) as
     props: Steam's page in its sub-slot (§7.3) and the game's page on L1. This is where a fork's game-page content
@@ -3099,7 +3104,8 @@ decided separately (§7.2).
   `route.open {plugin, id}` (§5.6: open that mounted route in Steam's main window, §7.3), `route.close {plugin, id}`
   (§5.6: go back from that page if Steam's main window shows it), `sideMenus.close {}` (§5.6: close Steam's side
   menus, §7.3), `styles {plugin, sheets}` (§6.9) and `ref {plugin, surface, id, inst?, key, op, args?, noActivation?}`
-  (§5.3 `ui.ref`; `noActivation: true` on a `focus` that came without a user activation).
+  (§5.3 `ui.ref`; `noActivation: true` on a `focus` that came without a user activation), and to `shim-store.js` only
+  `store.sections {appid, sections}` (§7.4).
 - Loading shim-l3: once per injection, in its own task, once L3 is on and the shim's `hello` names the build
   hostd read. hostd evaluates `shim-l3.js` (`returnByValue: false`) to its start function and calls
   `start(this.l3port(), boot)` on the shim's handler (`Runtime.callFunctionOn`, `returnByValue: true`), with
@@ -3415,6 +3421,34 @@ decided separately (§7.2).
   nothing, as nothing of the build pauses it; health names it `element look` once its self-test failed, and its pause
   pauses no other point. The shipped packs hold the point since rule 15's paint budget exists (its frame backstop
   only reports until it is tuned on a device), and a developer pack's counts as a shipped one's.
+
+### 7.4 Store-page sections (L3, Phase D)
+
+A game's page in Steam's store is Valve's website (`https://store.steampowered.com/app/<appid>/…`) in a page of its
+own, signed in as the user; Steam's own UI cannot draw over it. While `layers.l3` is on, hostd draws the
+`storePageSections` of enabled plugins inside that page, as §6 trees only (no element trees, no plugin CSS, no plugin
+code), where the page's own scripts can neither read nor change them:
+- Target: a CDP target of `type` `page` whose URL has the origin exactly `https://store.steampowered.com` and the path
+  `/app/<appid>`, then nothing, `/`, `?` or `#` (`appid` 1 to 10 digits, not 0); exactly one such target, else none.
+  The app is the one in the target's URL, never one the page names. A target that now shows another app, or none, ends
+  the injection; the next check injects again.
+- Injection, on the same checked DevTools listener as §7.1: `Page.getFrameTree`, `Page.createIsolatedWorld {frameId:
+  <main frame>, worldName: "bathysphere", grantUniversalAccess: false}`, `Runtime.addBinding {name,
+  executionContextName: "bathysphere"}` (a new binding name and nonce each time) and `Runtime.evaluate` of
+  `shim-store.js` in that world's context, which evaluates to its handler `{receive(m), stop()}`. Only that world
+  has the binding; binding calls from any other context are dropped as in §7.1.
+- `shim-store.js` (`packages/shim-store`, shipped in `share/bathysphere/shim/`) draws with `@bathysphere/renderer`
+  inside a closed shadow root on one element it appends to the document element (and appends again if the page
+  removes it): one fixed box at each of the six positions, each section under a bar with its plugin's name and
+  "Bathysphere plugin", at most 480 px wide and 40% of the viewport high (scrolling), and a section's modals and host
+  dialogs over the page. Pointer and touch input only.
+- Messages as §7.1: the page sends `hello {}`, then for its sections `surface.open` (`surface` `storePageSection`,
+  `ctx.appid` the page's app, a section of the latest `store.sections`; else `EPERM`), `surface.close`, `ui.event`,
+  `ui.setting`, `link.open` and `dialog.answer`; any other op is `EINVAL`. hostd pushes `store.sections {appid,
+  sections: [{plugin, pluginName, id, title, position}]}` after `hello` and whenever plugins or `layers.l3` change
+  (L3 off: none), and the sections' `surface.tree`, `modal.open`, `modal.closed`, `dialog.open` and `dialog.closed`.
+  A section's ctx is the app ctx `{appid, name, isShortcut, installed}` (§5.2). Its connection is a renderer of its own:
+  §6 trees as the web UI gets them, and an accepted openUrl sheet hands the URL to Steam as Home's does (§5.3).
 
 ## 8. hostd API (HTTP + WebSocket)
 
@@ -4513,7 +4547,8 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
 
 ## Changes in v1.2 (Phase D)
 Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); the permissions `steam.storage`,
-`steam.movies` and `system.bluetooth` (§3.3, §5.3, §11.2); manifest `backend`, `programs`, `actions`, `steamWrites`,
+`steam.movies` and `system.bluetooth` (§3.3, §5.3, §11.2); store-page sections (`contributes.storePageSections`, §3.2,
+§7.4); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions`, `steamWrites`, `routes` and `upstream` in the catalog

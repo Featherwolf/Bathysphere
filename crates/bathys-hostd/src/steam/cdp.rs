@@ -59,7 +59,7 @@ use tokio::time::Instant;
 use bathys_proto::api::{CdpBind, CdpHealth, Push};
 use bathys_proto::rpc::{ErrorCode, RpcError};
 use bathys_proto::shim::{
-    self as shimproto, decode_binding_payload, host_message_limit, op_names, push_names, select_target, CdpTarget,
+    self as shimproto, decode_binding_payload, host_message_limit, op_names, push_names, select_target_by, CdpTarget,
     HelloParams, HelloResult, ShimContract, ShimResultParams, DROP_LIMIT, DROP_WINDOW_MS, RECEIVE_FUNCTION,
 };
 use bathys_steam::cdp::{CdpEndpoint, CdpEvent, CdpSession, EvaluateOptions};
@@ -215,16 +215,37 @@ impl Outbox {
 /// The largest bundle hostd evaluates.
 const MAX_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Which page a link injects into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkKind {
+    /// `shim.js` in Steam's `SharedJSContext` (§7.1), while L2 is on.
+    #[default]
+    SteamUi,
+    /// `shim-store.js` in an isolated world of a game's store page (§7.4), while L3 is on.
+    StorePage,
+}
+
+impl LinkKind {
+    fn matches(self) -> fn(&CdpTarget) -> bool {
+        match self {
+            LinkKind::SteamUi => shimproto::is_shared_js_context,
+            LinkKind::StorePage => shimproto::is_store_app_page,
+        }
+    }
+}
+
 /// Link settings.
 #[derive(Debug, Clone)]
 pub struct CdpLinkConfig {
+    /// The page it injects into.
+    pub kind: LinkKind,
     /// DevTools host (`127.0.0.1`).
     pub host: String,
     /// DevTools port (§4: 8080; 0 disables the link).
     pub port: u16,
     /// Listener ownership rules.
     pub listener: ListenerPolicy,
-    /// `shim.js`.
+    /// The bundle: `shim.js`, or `shim-store.js` for [`LinkKind::StorePage`].
     pub shim_js: PathBuf,
     /// Poll interval (§4: 2 s).
     pub poll: Duration,
@@ -261,6 +282,8 @@ pub struct InjectionInfo {
     pub n: u64,
     /// The renderer connection registered for it.
     pub conn: ConnId,
+    /// [`LinkKind::StorePage`]: the app of the store page, from the target's URL.
+    pub appid: Option<u32>,
 }
 
 /// What the link tells the service.
@@ -270,8 +293,8 @@ pub trait LinkEvents: Send + Sync {
     /// already checked with `bathys_proto::shim::normalize_op_params`). The value or error is
     /// sent back when the request had an id.
     async fn on_request(&self, inj: InjectionInfo, op: &str, p: Value) -> RpcResult<Value>;
-    /// The shim said `hello` in this injection.
-    async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams);
+    /// The shim said `hello` in this injection (`None`: a store page's `hello`, which has no params).
+    async fn on_hello(&self, inj: InjectionInfo, hello: Option<HelloParams>);
     /// The injection is gone (`counted`: towards the crash breaker, see the module documentation).
     async fn on_lost(&self, inj: InjectionInfo, counted: bool, reason: LostReason);
     /// The answer `v` to the `surface.open` request `p` could not be sent (§7.1): shim-l3 never learns the instance, so
@@ -315,8 +338,9 @@ struct Injection {
     nonce: String,
     handler: String,
     context: Option<i64>,
-    hello: Option<HelloParams>,
+    hello: Option<Option<HelloParams>>,
     conn: ConnId,
+    appid: Option<u32>,
     injected_at: Instant,
     /// How long Steam's main process had run at the injection (`None`: not found).
     steam_age: Option<Duration>,
@@ -328,7 +352,7 @@ struct Injection {
 
 impl Injection {
     fn info(&self) -> InjectionInfo {
-        InjectionInfo { n: self.n, conn: self.conn }
+        InjectionInfo { n: self.n, conn: self.conn, appid: self.appid }
     }
 }
 
@@ -496,7 +520,7 @@ impl CdpLink {
 
     /// The `hello` of the current injection.
     pub fn hello(&self) -> Option<HelloParams> {
-        lock(&self.inner.state).inj.as_ref().and_then(|i| i.hello.clone())
+        lock(&self.inner.state).inj.as_ref().and_then(|i| i.hello.clone().flatten())
     }
 
     fn ready_session(&self, n: u64) -> RpcResult<(CdpSession, String)> {
@@ -517,6 +541,7 @@ impl CdpLink {
             return_by_value: false,
             user_gesture: false,
             timeout: Some(timeout),
+            context_id: None,
         };
         let start = session.evaluate_raw(l3, &opts).await.map_err(|e| cdp_err("shim-l3", &e))?;
         let Some(start_id) = start.object_id.filter(|_| start.object_type == "function") else {
@@ -688,7 +713,11 @@ impl Inner {
     }
 
     fn enabled(&self) -> bool {
-        self.cfg.port != 0 && self.ctx.layer_switched_on(Layer::L2)
+        let layer = match self.cfg.kind {
+            LinkKind::SteamUi => Layer::L2,
+            LinkKind::StorePage => Layer::L3,
+        };
+        self.cfg.port != 0 && self.ctx.layer_switched_on(layer)
     }
 
     async fn check(this: &Arc<Inner>) {
@@ -770,7 +799,7 @@ impl Inner {
                 web_socket_debugger_url: t.web_socket_debugger_url,
             })
             .collect();
-        let target = match select_target(&targets) {
+        let target = match select_target_by(&targets, this.cfg.kind.matches()) {
             Ok(t) => t.clone(),
             Err(shimproto::TargetError::NotUnique { matches }) => {
                 Inner::teardown(this, LostReason::Reload).await;
@@ -778,8 +807,8 @@ impl Inner {
                 return;
             }
         };
-        // The Origin probe, once per listener.
-        let probe = {
+        // The Origin probe, once per listener (the Steam UI link makes it).
+        let probe = this.cfg.kind == LinkKind::SteamUi && {
             let st = lock(&this.state);
             st.origin_checked.as_ref() != Some(&rep.inodes)
         };
@@ -802,12 +831,14 @@ impl Inner {
         // An existing injection: same target, alive?
         let current = {
             let st = lock(&this.state);
-            st.inj
-                .as_ref()
-                .map(|i| (i.target_id.clone(), i.session.clone(), i.handler.clone(), i.hello.is_some(), i.injected_at))
+            st.inj.as_ref().map(|i| {
+                (i.target_id.clone(), i.session.clone(), i.handler.clone(), i.hello.is_some(), i.injected_at, i.appid)
+            })
         };
-        if let Some((tid, session, handler, said_hello, at)) = current {
-            if tid != target.id || session.is_closed() {
+        if let Some((tid, session, handler, said_hello, at, appid)) = current {
+            // A store page that now shows another app is a new injection.
+            let moved = this.cfg.kind == LinkKind::StorePage && appid != shimproto::store_app_id(&target.url);
+            if tid != target.id || session.is_closed() || moved {
                 Inner::teardown(this, LostReason::Reload).await;
             } else {
                 let probe = session
@@ -840,10 +871,12 @@ impl Inner {
     }
 
     async fn inject(this: &Arc<Inner>, target: &CdpTarget) -> RpcResult<()> {
-        // Check the target again right before injecting (§7.1).
-        if !shimproto::is_shared_js_context(target) {
+        // Check the target again right before injecting (§7.1, §7.4).
+        let kind = this.cfg.kind;
+        if !kind.matches()(target) {
             return Err(internal("the target no longer matches"));
         }
+        let appid = (kind == LinkKind::StorePage).then(|| shimproto::store_app_id(&target.url)).flatten();
         let ws = target.web_socket_debugger_url.clone().ok_or_else(|| internal("the target has no debugger URL"))?;
         if !debugger_url_ok(&ws, &this.cfg.host, this.cfg.port, &target.id) {
             return Err(internal("the target's debugger URL is not on the checked DevTools listener"));
@@ -880,10 +913,25 @@ impl Inner {
         if let Some(prev) = prev {
             let _ = session.call_with_timeout("Runtime.removeBinding", json!({ "name": prev }), t).await;
         }
-        session
-            .call_with_timeout("Runtime.addBinding", json!({ "name": binding }), t)
-            .await
-            .map_err(|e| cdp_err("addBinding", &e))?;
+        // A store page: an isolated world the page's own scripts cannot reach, and the binding only there (§7.4).
+        let world = match kind {
+            LinkKind::SteamUi => None,
+            LinkKind::StorePage => {
+                let tree = session.call_with_timeout("Page.getFrameTree", json!({}), t).await;
+                let frame = tree.map_err(|e| cdp_err("getFrameTree", &e))?;
+                let frame = frame.pointer("/frameTree/frame/id").and_then(Value::as_str).map(str::to_owned);
+                let frame = frame.ok_or_else(|| internal("the store page has no main frame"))?;
+                let w = json!({"frameId": frame, "worldName": shimproto::STORE_WORLD, "grantUniversalAccess": false});
+                let w = session.call_with_timeout("Page.createIsolatedWorld", w, t).await;
+                let w = w.map_err(|e| cdp_err("createIsolatedWorld", &e))?;
+                Some(w.get("executionContextId").and_then(Value::as_i64).ok_or_else(|| internal("no isolated world"))?)
+            }
+        };
+        let add = match world {
+            None => json!({ "name": binding }),
+            Some(_) => json!({ "name": binding, "executionContextName": shimproto::STORE_WORLD }),
+        };
+        session.call_with_timeout("Runtime.addBinding", add, t).await.map_err(|e| cdp_err("addBinding", &e))?;
         let n = {
             let mut st = lock(&this.state);
             st.injections += 1;
@@ -905,8 +953,13 @@ impl Inner {
                 }
             }
         });
-        let opts =
-            EvaluateOptions { await_promise: false, return_by_value: false, user_gesture: false, timeout: Some(t) };
+        let opts = EvaluateOptions {
+            await_promise: false,
+            return_by_value: false,
+            user_gesture: false,
+            timeout: Some(t),
+            context_id: world,
+        };
         let obj = match session.evaluate_raw(&source, &opts).await {
             Ok(o) => o,
             Err(e) => {
@@ -922,7 +975,11 @@ impl Inner {
         };
         let out = Arc::new(Outbox::default());
         let sink = Arc::new(ShimSink { inner: Arc::downgrade(this), n });
-        let conn = this.ctx.clients().register(Endpoint::Shim { injection: n }, None, sink);
+        let endpoint = match kind {
+            LinkKind::SteamUi => Endpoint::Shim { injection: n },
+            LinkKind::StorePage => Endpoint::StorePage { injection: n },
+        };
+        let conn = this.ctx.clients().register(endpoint, None, sink);
         let writer =
             tokio::spawn(Inner::writer(Arc::downgrade(this), session.clone(), handler.clone(), out.clone(), t));
         let reader = {
@@ -947,9 +1004,10 @@ impl Inner {
                 binding,
                 nonce,
                 handler,
-                context: None,
+                context: world,
                 hello: None,
                 conn,
+                appid,
                 injected_at: Instant::now(),
                 steam_age,
                 out,
@@ -958,7 +1016,7 @@ impl Inner {
                 paused: HashSet::new(),
             });
         }
-        tracing::info!(injection = n, "shim injected into SharedJSContext");
+        tracing::info!(injection = n, kind = ?kind, "shim injected");
         this.set_status(LinkStatus::WaitingHello);
         Ok(())
     }
@@ -1019,7 +1077,7 @@ impl Inner {
         let context = ev.params.get("executionContextId").and_then(Value::as_i64).unwrap_or(-1);
         enum Next {
             Nothing,
-            Hello(InjectionInfo, Option<u64>, RpcResult<HelloParams>),
+            Hello(InjectionInfo, Option<u64>, RpcResult<Option<HelloParams>>),
             Request(InjectionInfo, Option<u64>, String, Value),
             Refuse(Option<u64>, RpcError),
         }
@@ -1064,9 +1122,18 @@ impl Inner {
                     if inj.hello.is_some() {
                         Next::Refuse(msg.id, RpcError::invalid("hello was already said in this injection"))
                     } else {
-                        let r = shimproto::normalize_op_params(op_names::HELLO, &msg.p).and_then(|v| {
-                            serde_json::from_value::<HelloParams>(v).map_err(|e| RpcError::invalid(e.to_string()))
-                        });
+                        // A store page's hello has no params (§7.4).
+                        let r = match this.cfg.kind {
+                            LinkKind::StorePage if msg.p == json!({}) => Ok(None),
+                            LinkKind::StorePage => Err(RpcError::invalid("a store page's hello has no params")),
+                            LinkKind::SteamUi => {
+                                shimproto::normalize_op_params(op_names::HELLO, &msg.p).and_then(|v| {
+                                    serde_json::from_value::<HelloParams>(v)
+                                        .map(Some)
+                                        .map_err(|e| RpcError::invalid(e.to_string()))
+                                })
+                            }
+                        };
                         if let Ok(h) = &r {
                             inj.hello = Some(h.clone());
                         }
@@ -1420,7 +1487,7 @@ mod tests {
         async fn on_request(&self, _: InjectionInfo, _: &str, _: Value) -> RpcResult<Value> {
             Ok(Value::Null)
         }
-        async fn on_hello(&self, _: InjectionInfo, _: HelloParams) {}
+        async fn on_hello(&self, _: InjectionInfo, _: Option<HelloParams>) {}
         async fn on_lost(&self, _: InjectionInfo, _: bool, _: LostReason) {}
         fn on_status(&self) {}
         async fn on_unanswered(&self, _: InjectionInfo, p: Value, v: Value) {
@@ -1565,7 +1632,7 @@ mod tests {
     #[tokio::test]
     async fn an_open_that_cannot_be_answered_is_closed() {
         let told = Told::default();
-        let info = InjectionInfo { n: 1, conn: ConnId(7) };
+        let info = InjectionInfo { n: 1, conn: ConnId(7), appid: None };
         let p = json!({"plugin": "io.example.p", "surface": "route", "id": "page", "ctx": {}});
         answer(None, &told, info, Some(3), op_names::SURFACE_OPEN, Some(p.clone()), Ok(json!({"inst": 4, "tree": {}})))
             .await;

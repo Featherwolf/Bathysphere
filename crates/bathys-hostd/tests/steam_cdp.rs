@@ -2179,3 +2179,79 @@ async fn a_connection_whose_far_end_the_checked_owner_does_not_hold_is_closed_un
     assert_eq!(bindings, 0, "no binding was added");
     tokio::time::timeout(Duration::from_secs(20), h.shutdown()).await.expect("the host shuts down");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn store_page_sections_are_drawn_in_an_isolated_world() {
+    tokio::time::timeout(TEST_TIME, store_page_sections_are_drawn_in_an_isolated_world_body())
+        .await
+        .expect("the test finishes");
+}
+
+/// The real shim-store.js on a store page (§7.4): hostd injects it in an isolated world of the page whose URL is a
+/// game's store page, tells it the sections of enabled plugins, and opens each for the app of the page's URL; the
+/// page's own scripts see neither the binding nor the section. Another app's page is a new injection.
+async fn store_page_sections_are_drawn_in_an_isolated_world_body() {
+    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/shim-store/dist/shim-store.js");
+    if !bundle.is_file() {
+        eprintln!("SKIP: packages/shim-store is not built (dist/shim-store.js)");
+        return;
+    }
+    let pages = double_pages();
+    for app in ["620/Portal_2/", "400/"] {
+        let html = format!(
+            "<!doctype html><html><head><title>App {app} on Steam</title></head><body><p>store</p></body></html>"
+        );
+        pages.lock().unwrap().insert(format!("/app/{app}"), ("text/html; charset=utf-8", html.into_bytes()));
+    }
+    let site = serve(pages).await;
+    let Some(chrome) = chromium(site).await else { return };
+    let (dir, shim, _) = l3_doubles();
+    let h = host_with(chrome.port, shim, move |c| {
+        let native = bathys_hostd::launcher::NativeLauncher::new(harness::runtime_bin(), &c.paths);
+        c.supervisor.launcher = Arc::new(native.expect("native launcher"));
+        c.steam.shim_store_js = bundle;
+    })
+    .await;
+    let m = harness::manifest(
+        "io.example.steam.store",
+        json!({"api": "^1.2", "contributes": {"storePageSections": [{"id": "times", "title": "Times", "position": "bottomRight"}]}}),
+    );
+    let js = r#"globalThis.__bathys.onInvoke(async (m, p) => {
+  if (m !== "render") return {};
+  globalThis.__bathys.log("info", "RENDER " + JSON.stringify({ surface: p.surface, appid: p.ctx.appid }));
+  return { type: "panel", children: [{ type: "text", text: "Times" }] };
+});"#;
+    let id = h.install_dir(&h.write_plugin("store", &m, js, &[])).await;
+    let ctx = h.ctx().clone();
+    ctx.set_setting("layers.l2", &json!(true)).unwrap();
+    ctx.set_setting("layers.l3", &json!(true)).unwrap();
+    let url = "https://store.steampowered.com/app/620/Portal_2/";
+    open_tab(chrome.port, url).await;
+    let page = step("attach", Driver::attach_url(chrome.port, url)).await;
+    step("host", page.until("document.querySelector('bathysphere-store') !== null", "the store host element")).await;
+    let r: Value = serde_json::from_str(&logged(&h, &id, "RENDER ").await).unwrap();
+    assert_eq!(r, json!({"surface": "storePageSection", "appid": 620}));
+    let seen = step(
+        "page",
+        page.eval("({ bindings: Object.keys(window).filter((k) => /^b[0-9a-f]{32}$/.test(k)).length, shadow: document.querySelector('bathysphere-store').shadowRoot, text: document.documentElement.innerText.includes('Times') })"),
+    )
+    .await;
+    assert_eq!(seen, json!({"bindings": 0, "shadow": null, "text": false}), "the page sees only the host element");
+
+    // Another app's store page: a new injection, the section opened for that app.
+    step("navigate", page.eval("location.href = 'https://store.steampowered.com/app/400/', true")).await;
+    let mut c = h.connect(bathys_hostd::types::ClientKind::Cli).await;
+    let mut again = false;
+    for _ in 0..200 {
+        let v = c.request("plugin.logs", json!({"id": id, "lines": 500})).await.unwrap();
+        again =
+            v.as_array().unwrap().iter().any(|e| e["msg"] == r#"RENDER {"surface":"storePageSection","appid":400}"#);
+        if again {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(again, "the section was opened for app 400");
+    drop(dir);
+    h.shutdown().await;
+}

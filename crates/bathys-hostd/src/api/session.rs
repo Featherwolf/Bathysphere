@@ -53,7 +53,9 @@ impl ClientSink for WsSink {
 /// is a paired device or unpaired.
 pub fn initial_class(endpoint: &Endpoint) -> ClientClass {
     match endpoint {
-        Endpoint::Unix { .. } | Endpoint::Loopback | Endpoint::Shim { .. } => ClientClass::Local,
+        Endpoint::Unix { .. } | Endpoint::Loopback | Endpoint::Shim { .. } | Endpoint::StorePage { .. } => {
+            ClientClass::Local
+        }
         Endpoint::Lan { device_id: Some(_) } => ClientClass::Remote,
         Endpoint::Lan { device_id: None } => ClientClass::Unpaired,
     }

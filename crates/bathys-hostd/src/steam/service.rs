@@ -41,11 +41,12 @@ use crate::ctx::HostCtx;
 use crate::events::{Event, HostUiSource, Received};
 use crate::steam::apps::{self, HomeIds, Known};
 use crate::steam::cdp::{
-    CdpLink, CdpLinkConfig, InjectionInfo, L3Start, LinkEvents, LinkStatus, LostReason, PackTaken,
+    CdpLink, CdpLinkConfig, InjectionInfo, L3Start, LinkEvents, LinkKind, LinkStatus, LostReason, PackTaken,
 };
 use crate::steam::context::{Change, Source, Tracker};
 use crate::steam::files::{self, FindQuery, RangeRead, ReadRule};
 use crate::steam::shim::{ShimLink, ShimRequest};
+use crate::steam::store::StorePage;
 use crate::steam::{
     artwork, callable, flag, l3, launchopts, registrations, restart, session, SteamConfig, SteamHealthReport,
     SteamService,
@@ -133,6 +134,8 @@ struct Svc {
     steam: Steam,
     link: Arc<dyn ShimLink>,
     cdp: Option<CdpLink>,
+    /// The store-page point (§7.4).
+    store: Option<StorePage>,
     st: Mutex<State>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One launch-options write at a time.
@@ -249,22 +252,23 @@ impl SteamSvc {
     /// A service over `ctx`.
     pub fn new(ctx: HostCtx, cfg: SteamConfig) -> SteamSvc {
         let steam = Steam::new(cfg.l0.clone());
-        let cdp = cfg.link_override.is_none().then(|| {
-            CdpLink::new(
-                ctx.clone(),
-                CdpLinkConfig {
-                    host: cfg.cdp_host.clone(),
-                    port: cfg.cdp_port,
-                    listener: cfg.listener.clone(),
-                    shim_js: cfg.shim_js.clone(),
-                    poll: cfg.timing.cdp_poll,
-                    request_timeout: cfg.timing.internal_timeout,
-                    hello_timeout: cfg.timing.hello_timeout,
-                    early: cfg.timing.breaker_early,
-                    steam_age: cfg.timing.breaker_steam_uptime,
-                    steam: steam.clone(),
-                },
-            )
+        let link_cfg = CdpLinkConfig {
+            kind: LinkKind::SteamUi,
+            host: cfg.cdp_host.clone(),
+            port: cfg.cdp_port,
+            listener: cfg.listener.clone(),
+            shim_js: cfg.shim_js.clone(),
+            poll: cfg.timing.cdp_poll,
+            request_timeout: cfg.timing.internal_timeout,
+            hello_timeout: cfg.timing.hello_timeout,
+            early: cfg.timing.breaker_early,
+            steam_age: cfg.timing.breaker_steam_uptime,
+            steam: steam.clone(),
+        };
+        let cdp = cfg.link_override.is_none().then(|| CdpLink::new(ctx.clone(), link_cfg.clone()));
+        let store = cfg.link_override.is_none().then(|| {
+            let store_cfg = CdpLinkConfig { kind: LinkKind::StorePage, shim_js: cfg.shim_store_js.clone(), ..link_cfg };
+            StorePage::new(ctx.clone(), store_cfg)
         });
         let link: Arc<dyn ShimLink> = match (&cfg.link_override, &cdp) {
             (Some(l), _) => l.clone(),
@@ -297,6 +301,7 @@ impl SteamSvc {
             steam,
             link,
             cdp,
+            store,
             tasks: Mutex::new(Vec::new()),
             lo_lock: tokio::sync::Mutex::new(()),
             media_groups: load_media_groups(&ctx_paths),
@@ -1645,8 +1650,12 @@ impl Svc {
             }
             // A loaded shim-l3 keeps its pack until the next injection; one that found no pack
             // looks again (developer packs count while developerMode is on).
-            Event::SettingChanged { key } if key == "layers.l3" || key == "developerMode" => self.refresh_l3().await,
+            Event::SettingChanged { key } if key == "layers.l3" || key == "developerMode" => {
+                self.store.as_ref().inspect(|s| s.refresh());
+                self.refresh_l3().await
+            }
             Event::PluginsChanged | Event::PluginStateChanged { .. } | Event::PluginDeactivated { .. } => {
+                self.store.as_ref().inspect(|s| s.refresh());
                 self.recompute_mounts()
             }
             _ => {}
@@ -1669,7 +1678,8 @@ impl LinkEvents for Svc {
         self.shim_op(inj, op, p).await
     }
 
-    async fn on_hello(&self, inj: InjectionInfo, hello: HelloParams) {
+    async fn on_hello(&self, inj: InjectionInfo, hello: Option<HelloParams>) {
+        let Some(hello) = hello else { return };
         let scan = self.scan().await;
         let (changes, before) = {
             let mut st = lock(&self.st);
@@ -1805,6 +1815,9 @@ impl Component for SteamSvc {
             c.start();
             c.check_now();
         }
+        if let Some(s) = &svc.store {
+            s.start();
+        }
         Ok(())
     }
 
@@ -1817,6 +1830,9 @@ impl Component for SteamSvc {
         }
         if let Some(c) = &svc.cdp {
             c.stop().await;
+        }
+        if let Some(s) = &svc.store {
+            s.stop().await;
         }
     }
 }

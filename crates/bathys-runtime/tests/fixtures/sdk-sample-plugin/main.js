@@ -235,14 +235,15 @@ function declaredLayers(manifest) {
   const c = isRecord(manifest.contributes) ? manifest.contributes : {};
   if (nonEmpty(c.panels) || nonEmpty(c.commands) || nonEmpty(manifest.settings) || nonEmpty(c.instructions)) out.l1 = true;
   if (nonEmpty(c.looks)) out.l0 = true;
-  if (nonEmpty(c.quickAccessTabs) || nonEmpty(c.gamePageSections) || nonEmpty(c.libraryContextMenu) || nonEmpty(c.routes)) out.l3 = true;
+  const inSteam = [c.quickAccessTabs, c.gamePageSections, c.storePageSections, c.libraryContextMenu, c.routes];
+  if (inSteam.some(nonEmpty)) out.l3 = true;
   if (Array.isArray(manifest.events) && manifest.events.includes("gamePage.opened")) out.l2 = true;
   if (out.l3) out.l2 = true;
   return out;
 }
 
 // packages/sdk/dist/types.js
-var SURFACE_KINDS = ["panel", "gamePageSection", "quickAccessTab", "route"];
+var SURFACE_KINDS = ["panel", "gamePageSection", "storePageSection", "quickAccessTab", "route"];
 var EVENT_NAMES = [
   "app.started",
   "app.stopped",
@@ -1687,6 +1688,7 @@ function serializeTree(root, nextId = () => ++fallbackCounter, context) {
 var DEF_KEY = {
   panel: "panels",
   gamePageSection: "gamePageSections",
+  storePageSection: "storePageSections",
   quickAccessTab: "quickAccessTabs",
   route: "routes"
 };
@@ -1723,7 +1725,7 @@ function validateDefinition(def) {
       throw new TypeError(`definePlugin(): "${name}" must be a function`);
     }
   }
-  for (const group of ["panels", "gamePageSections", "quickAccessTabs", "routes", "commands", "menus"]) {
+  for (const group of ["panels", "gamePageSections", "storePageSections", "quickAccessTabs", "routes", "commands", "menus"]) {
     const map = def[group];
     if (map === void 0) continue;
     if (!isRecord(map)) throw new TypeError(`definePlugin(): "${group}" must be an object of functions by id`);
@@ -1743,6 +1745,7 @@ function checkAgainstManifest(def, manifest, warn) {
   const pairs = [
     ["panels", "panels"],
     ["gamePageSections", "gamePageSections"],
+    ["storePageSections", "storePageSections"],
     ["quickAccessTabs", "quickAccessTabs"],
     ["routes", "routes"],
     ["commands", "commands"],

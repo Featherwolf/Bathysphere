@@ -32,8 +32,10 @@ pub type Pages = Arc<Mutex<HashMap<String, (&'static str, Vec<u8>)>>>;
 /// Serve `pages` (path → content type, body) over TLS on 127.0.0.1; returns the port.
 pub async fn serve(pages: Pages) -> u16 {
     let key = rcgen::KeyPair::generate().unwrap();
-    let params =
-        rcgen::CertificateParams::new(vec!["steamloopback.host".to_owned(), "decoy.example.test".to_owned()]).unwrap();
+    let params = rcgen::CertificateParams::new(
+        ["steamloopback.host", "decoy.example.test", "store.steampowered.com"].map(String::from).to_vec(),
+    )
+    .unwrap();
     let cert = params.self_signed(&key).unwrap();
     let der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
     let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -157,7 +159,7 @@ pub async fn chromium(site_port: u16) -> Option<Chromium> {
         ])
         .arg(format!("--user-data-dir={}", profile.path().display()))
         .arg(format!(
-            "--host-resolver-rules=MAP steamloopback.host 127.0.0.1:{site_port}, MAP decoy.example.test 127.0.0.1:{site_port}"
+            "--host-resolver-rules=MAP steamloopback.host 127.0.0.1:{site_port}, MAP decoy.example.test 127.0.0.1:{site_port}, MAP store.steampowered.com 127.0.0.1:{site_port}"
         ))
         .arg(STEAM_URL)
         .stdin(Stdio::null())
@@ -239,6 +241,20 @@ impl Driver {
     pub async fn attach(port: u16, url: &str) -> Driver {
         let ws = page_target(port, url).await;
         Driver { s: CdpSession::connect(&ws).await.expect("driver session") }
+    }
+
+    /// Attach to the page whose URL is `url`, whatever its title.
+    pub async fn attach_url(port: u16, url: &str) -> Driver {
+        for _ in 0..200 {
+            let ts = list_targets(&CdpEndpoint::localhost(port), Duration::from_secs(2)).await.unwrap_or_default();
+            if let Some(ws) =
+                ts.into_iter().find(|t| t.target_type == "page" && t.url == url).and_then(|t| t.web_socket_debugger_url)
+            {
+                return Driver { s: CdpSession::connect(&ws).await.expect("driver session") };
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no page at {url}");
     }
 
     pub async fn eval(&self, expr: &str) -> Value {

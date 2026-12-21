@@ -1025,9 +1025,8 @@ impl Core {
         let meta = self.conn_meta(conn).ok_or_else(|| rpc_err(ErrorCode::Einval, "connection is gone"))?;
         let steam = self.ctx.svc().steam.clone();
         let (ctx, appid) = match p.surface {
-            SurfaceKind::GamePageSection => {
-                let appid =
-                    p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a game-page section needs `ctx.appid`"))?;
+            SurfaceKind::GamePageSection | SurfaceKind::StorePageSection => {
+                let appid = p.ctx.appid.ok_or_else(|| rpc_err(ErrorCode::Einval, "a section needs `ctx.appid`"))?;
                 (RenderCtx::App(steam.app_ctx(appid).await?), Some(appid))
             }
             SurfaceKind::Route => {

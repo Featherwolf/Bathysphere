@@ -96,9 +96,37 @@ pub enum TargetError {
     },
 }
 
+/// The origin of Steam's store pages (§7.4).
+pub const STORE_ORIGIN: &str = "https://store.steampowered.com";
+
+/// The name of the isolated world hostd draws in on a store page (§7.4).
+pub const STORE_WORLD: &str = "bathysphere";
+
+/// The app of a store page URL (§7.4): origin exactly [`STORE_ORIGIN`], path `/app/<appid>` and then nothing, `/`, `?`
+/// or `#`; `appid` 1 to 10 digits, not 0.
+pub fn store_app_id(url: &str) -> Option<u32> {
+    let rest = url.strip_prefix(STORE_ORIGIN)?.strip_prefix("/app/")?;
+    let digits = &rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())];
+    let tail = &rest[digits.len()..];
+    if digits.is_empty() || digits.len() > 10 || !(tail.is_empty() || tail.starts_with(['/', '?', '#'])) {
+        return None;
+    }
+    digits.parse().ok().filter(|a| *a != 0)
+}
+
+/// Is this a game's store page (§7.4): type `page` and a [`store_app_id`] URL?
+pub fn is_store_app_page(t: &CdpTarget) -> bool {
+    t.kind == TARGET_TYPE && store_app_id(&t.url).is_some()
+}
+
 /// The one target to inject into, or `NotUnique` (health: `cdp: no unique SharedJSContext target`).
 pub fn select_target(targets: &[CdpTarget]) -> Result<&CdpTarget, TargetError> {
-    let mut it = targets.iter().filter(|t| is_shared_js_context(t));
+    select_target_by(targets, is_shared_js_context)
+}
+
+/// The one target that `matches`, or `NotUnique`.
+pub fn select_target_by(targets: &[CdpTarget], matches: fn(&CdpTarget) -> bool) -> Result<&CdpTarget, TargetError> {
+    let mut it = targets.iter().filter(|t| matches(t));
     match (it.next(), it.next()) {
         (Some(t), None) => Ok(t),
         (None, _) => Err(TargetError::NotUnique { matches: 0 }),
@@ -191,6 +219,8 @@ pub mod push_names {
     pub const SURFACE_TREE: &str = "surface.tree";
     /// `l3.mounts {points}`
     pub const L3_MOUNTS: &str = "l3.mounts";
+    /// `store.sections {appid, sections}` (§7.4, to `shim-store.js`)
+    pub const STORE_SECTIONS: &str = "store.sections";
     /// `dialog.open` (§8.2 shape)
     pub const DIALOG_OPEN: &str = "dialog.open";
     /// `dialog.closed` (§8.2 shape)
@@ -218,6 +248,7 @@ pub mod push_names {
         SHIM_UNREGISTER,
         SURFACE_TREE,
         L3_MOUNTS,
+        STORE_SECTIONS,
         DIALOG_OPEN,
         DIALOG_CLOSED,
         MODAL_OPEN,
@@ -751,6 +782,32 @@ pub fn host_message_limit(name: &str) -> usize {
     }
 }
 
+/// One section `shim-store.js` draws (§7.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoreSection {
+    /// Plugin id.
+    pub plugin: PluginId,
+    /// Its name, for the bar the host draws above the section.
+    pub plugin_name: String,
+    /// Contribution id.
+    pub id: String,
+    /// Title.
+    pub title: String,
+    /// Where on the page.
+    pub position: crate::manifest::StorePosition,
+}
+
+/// `store.sections` push: the sections to draw on the store page of `appid`, in place of any before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoreSections {
+    /// The page's app (from the target's URL).
+    pub appid: u32,
+    /// The sections.
+    pub sections: Vec<StoreSection>,
+}
+
 /// Decode a host → shim push payload by name (strict).
 pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
     fn de<T: serde::de::DeserializeOwned>(p: &Value) -> Result<(), String> {
@@ -758,6 +815,7 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
     }
     match ev {
         push_names::SHIM_CALL => de::<ShimCall>(p),
+        push_names::STORE_SECTIONS => de::<StoreSections>(p),
         push_names::SHIM_STORE => de::<ShimStore>(p),
         push_names::SHIM_REGISTER => de::<ShimRegister>(p),
         push_names::SHIM_UNREGISTER => de::<ShimUnregister>(p),
@@ -806,6 +864,36 @@ mod tests {
         let decoy = target("page", "SharedJSContext", "https://evil.example/");
         assert_eq!(select_target(&[decoy.clone(), good.clone()]).unwrap(), &good);
         assert_eq!(select_target(&[good.clone(), good.clone(), decoy]), Err(TargetError::NotUnique { matches: 2 }));
+    }
+
+    #[test]
+    fn store_app_pages_need_the_exact_origin_and_an_app_path() {
+        for (url, id) in [
+            ("https://store.steampowered.com/app/620/Portal_2/", Some(620)),
+            ("https://store.steampowered.com/app/620", Some(620)),
+            ("https://store.steampowered.com/app/620?snr=1", Some(620)),
+            ("https://store.steampowered.com/app/620#x", Some(620)),
+            ("https://store.steampowered.com/app/0/", None),
+            ("https://store.steampowered.com/app/620x/", None),
+            ("https://store.steampowered.com/app/12345678901/", None),
+            ("https://store.steampowered.com/agecheck/app/620/", None),
+            ("https://store.steampowered.com.evil.example/app/620/", None),
+            ("https://store.steampowered.com:444/app/620/", None),
+            ("http://store.steampowered.com/app/620/", None),
+            ("https://store.steampowered.com/", None),
+        ] {
+            assert_eq!(store_app_id(url), id, "{url}");
+        }
+        let page = |url: &str| CdpTarget {
+            id: "1".into(),
+            kind: "page".into(),
+            title: "t".into(),
+            url: url.into(),
+            web_socket_debugger_url: None,
+        };
+        assert!(is_store_app_page(&page("https://store.steampowered.com/app/620/Portal_2/")));
+        let worker = CdpTarget { kind: "service_worker".into(), ..page("https://store.steampowered.com/app/620/") };
+        assert!(!is_store_app_page(&worker));
         assert_eq!(origin_of("https://a.example:1/x?y"), Some("https://a.example:1"));
         assert_eq!(origin_of("nope"), None);
     }

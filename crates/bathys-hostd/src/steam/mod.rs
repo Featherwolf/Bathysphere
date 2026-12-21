@@ -57,6 +57,7 @@ pub mod service;
 pub mod session;
 pub mod shim;
 pub mod storage;
+pub mod store;
 pub mod texts;
 
 use std::path::PathBuf;
@@ -169,6 +170,8 @@ pub struct SteamConfig {
     pub shim_js: PathBuf,
     /// `shim-l3.js`.
     pub shim_l3_js: PathBuf,
+    /// `shim-store.js` (§7.4).
+    pub shim_store_js: PathBuf,
     /// Shipped L3 anchor packs (`$prefix/share/bathysphere/l3/`).
     pub l3_packs_dir: PathBuf,
     /// Developer L3 anchor packs (`data/l3/`, only while `developerMode` is on).
@@ -250,6 +253,7 @@ impl SteamConfig {
             },
             shim_js: paths.shim_js(),
             shim_l3_js: paths.shim_l3_js(),
+            shim_store_js: paths.shim_store_js(),
             l3_packs_dir: paths.l3_packs_dir(),
             developer_l3_dir: paths.developer_l3_dir(),
             callable: compiled_callable(),
@@ -284,6 +288,7 @@ impl SteamConfig {
             },
             shim_js: paths.shim_js(),
             shim_l3_js: paths.shim_l3_js(),
+            shim_store_js: paths.shim_store_js(),
             l3_packs_dir: paths.l3_packs_dir(),
             developer_l3_dir: paths.developer_l3_dir(),
             callable: compiled_callable(),

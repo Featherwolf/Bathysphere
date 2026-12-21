@@ -1,0 +1,7 @@
+@bathysphere/shim-store
+Copyright (c) 2026 Featherwolf. Licensed under GPL-2.0-or-later (see LICENSE).
+
+The bundle dist/shim-store.js also contains @bathysphere/renderer (MIT, Copyright (c) 2026
+Featherwolf; packages/renderer/LICENSE and packages/renderer/NOTICE, which carries its own
+EnhancedGV notice for the DASH player, the video ladder and the gallery model) and
+@bathysphere/sdk's tree validator (MIT, Copyright (c) 2026 The Bathysphere contributors).

@@ -158,10 +158,11 @@ interface ModalState {
   errorCard: ErrorCard | undefined;
 }
 
-type Surface = "panel" | "gamePageSection" | "quickAccessTab" | "route";
+type Surface = "panel" | "gamePageSection" | "storePageSection" | "quickAccessTab" | "route";
 const SURFACE_CONTRIB: Record<Surface, keyof NonNullable<Manifest["contributes"]>> = {
   panel: "panels",
   gamePageSection: "gamePageSections",
+  storePageSection: "storePageSections",
   quickAccessTab: "quickAccessTabs",
   route: "routes",
 };
@@ -798,13 +799,14 @@ export class FakeHost {
     if (!list.some((c) => c.id === id)) throw new FakeHostError(`the manifest contributes no ${surface} ${JSON.stringify(id)}`);
     let c: Record<string, unknown>;
     let fixed = ctx !== undefined || surface === "route";
-    if (surface === "gamePageSection") {
+    const section = surface === "gamePageSection" || surface === "storePageSection";
+    if (section) {
       const appid = (ctx?.appid as number | undefined) ?? this.state.gamePage ?? this.state.current;
-      if (typeof appid !== "number") throw new FakeHostError("a game-page section needs ctx.appid (or fixtures.steam.gamePage)");
+      if (typeof appid !== "number") throw new FakeHostError(`a ${surface} needs ctx.appid (or fixtures.steam.gamePage)`);
       c = ctx && "name" in ctx ? { ...ctx } : this.appCtx(appid);
       fixed = true;
     } else c = ctx ? { ...ctx } : surface === "route" ? { params: {} } : this.focusCtx();
-    const key = surface === "gamePageSection" ? `${surface}\u0000${id}\u0000${String(c.appid)}` : `${surface}\u0000${id}`;
+    const key = section ? `${surface}\u0000${id}\u0000${String(c.appid)}` : `${surface}\u0000${id}`;
     let i = this.instances.get(key);
     if (!i || !i.open) {
       i = { key, surface, id, inst: ++this.instSeq, ctx: c, fixedCtx: fixed, open: true, tree: undefined, previous: undefined, errorCard: undefined, touched: 0, ...(format && { format }) };

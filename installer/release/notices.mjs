@@ -61,6 +61,7 @@ const NPM_BUNDLES = [
   { shipped: "share/bathysphere/web/app/app.css", entry: "apps/web/src/styles/app.css", platform: "browser" },
   { shipped: "share/bathysphere/shim/shim.js", entry: "packages/shim/src/entry.ts", platform: "browser" },
   { shipped: "share/bathysphere/shim/shim-l3.js", entry: "packages/shim-l3/src/entry.ts", platform: "browser", loader: { ".css": "text" } },
+  { shipped: "share/bathysphere/shim/shim-store.js", entry: "packages/shim-store/src/entry.ts", platform: "browser", loader: { ".css": "text" } },
 ];
 // Workspace packages whose dist/ files are themselves bundles: their inputs are analysed in turn.
 const RENDERER = { platform: "neutral", mainFields: ["module", "main"], conditions: ["import", "default"], loader: { ".css": "text" } };

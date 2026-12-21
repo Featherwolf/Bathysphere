@@ -92,7 +92,7 @@ const SETTING_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
 const CATEGORY_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** Fields each contribution kind may have (bathys-proto rejects others). */
 export const CONTRIB_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  panels: ["id", "title", "icon"], gamePageSections: ["id", "title"], quickAccessTabs: ["id", "title", "icon"],
+  panels: ["id", "title", "icon"], gamePageSections: ["id", "title"], storePageSections: ["id", "title", "position"], quickAccessTabs: ["id", "title", "icon"],
   libraryContextMenu: ["id", "label"], commands: ["id", "title"], looks: ["id", "title", "lut"], instructions: ["id", "title", "admin", "steps"],
   routes: ["id", "title", "path"],
 };

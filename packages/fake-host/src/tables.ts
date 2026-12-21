@@ -21,6 +21,7 @@ export const PROTO_TABLES = {
   "surfaces": [
     "panel",
     "gamePageSection",
+    "storePageSection",
     "quickAccessTab",
     "route",
     "modal"
@@ -28,6 +29,7 @@ export const PROTO_TABLES = {
   "surfaceKinds": [
     "panel",
     "gamePageSection",
+    "storePageSection",
     "quickAccessTab",
     "route"
   ],
