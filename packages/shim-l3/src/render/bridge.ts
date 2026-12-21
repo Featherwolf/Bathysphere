@@ -60,6 +60,9 @@ const OVERRIDES = `
 [${SLOT_ATTR}]:not([${FOCUSED_ATTR}]) .bs-stop.bs-focused { outline: none !important; box-shadow: none !important; }
 [${SLOT_ATTR}]:not([${FOCUSED_ATTR}]) .bs-read.bs-focused { background: transparent; }
 .bathysphere-l3-slot:focus, .bathysphere-l3-qam:focus { outline: none; }
+/* a host dialog's or popup's layer covers the screen: the renderer's root, a size container, would keep it to the
+   tree's own height (in Steam's Chromium a size container contains its fixed descendants) */
+[${SLOT_ATTR}] .bs-root:has(> .bs-layer) { position: fixed; inset: 0; }
 /* a page's element tree is as tall as the page or its content, so a percentage height in it has something to fill */
 .bathysphere-l3-route-body, .bathysphere-l3-route-body > .bathysphere-l3-slot, .bathysphere-l3-route-body > .bathysphere-l3-slot > div { display: grid; grid-template: 1fr / minmax(0, 1fr); }
 /* (a host dialog's slot lies over the tree's, in no row of its own) */

@@ -545,6 +545,30 @@ test("Quick Access: an element tree in the panel, B it leaves unused goes back t
   assert.deepEqual(pageErrors, []);
 });
 
+test("Quick Access: a host dialog over the panel covers the screen, not only the part the tree fills", async () => {
+  await start();
+  await host.until(() => host.lastHealth("elements"), "elements health");
+  await host.until(async () => (await host.fake("qam(true)"), host.lastHealth("quickAccessTab")), "qam health");
+  await host.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-qam-list")`), "the list");
+  await host.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
+  await host.fake(`press("A")`);
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.qam-panel ${SCOPE}')?.textContent.includes("Pinned")`), "the panel's element tree");
+  // Steam's Chromium gives a size container layout containment, which keeps a fixed layer inside it
+  await host.value(`(() => { const s = document.createElement("style"); s.textContent = ".bs-root { contain: layout; }"; document.head.append(s); return 1; })()`);
+  await host.push("dialog.open", { dialogId: "d:3", plugin: PLUGIN, pluginName: "Notes", kind: "confirm", title: "Delete shader cache?", body: "Notes will delete the shader cache of 1 game.", lines: ["Portal 2: 2.5 MB"], ok: "Delete", destructive: true });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bs-sheet")`), "the dialog");
+  const box = await host.value<{ layer: number; screen: number; fits: boolean }>(`(() => {
+    const s = document.querySelector(".bs-sheet");
+    return { layer: document.querySelector(".bs-layer").getBoundingClientRect().height, screen: innerHeight, fits: s.scrollHeight <= s.clientHeight + 1 };
+  })()`);
+  assert.ok(box.layer === box.screen && box.fits, JSON.stringify(box));
+  await page.screenshot({ path: join(SHOTS, "elements-qam-dialog.png") });
+  await host.fake(`press("A")`);
+  await host.until(() => host.ops("dialog.answer").find((m) => m.p["dialogId"] === "d:3"), "dialog.answer");
+  assert.deepEqual(pageErrors, []);
+});
+
 const confirm = (): Tree => ({
   type: "elements",
   children: [
