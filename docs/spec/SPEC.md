@@ -3358,9 +3358,10 @@ decided separately (§7.2).
   dialog which a press in the tab or its modal leads to still finds it (a press counts for 2 s, §5.3; the third
   second covers the messages between; Steam shows the menu again about 100 ms after a modal closes). It closes once
   none of these holds; when the menu is shown again first, with the plugin still chosen, the panel resumes as it
-  was, and with another tab or plugin chosen the instance closes. Shown again after it was away, where Steam left
-  its focus outside the panel (it gives the focus of a stack of modals back to the menu's tabs), the panel gets back
-  the element Steam's focus last had in it, or its first focus stop once that is gone. The point's self-test is as
+  was, and with another tab or plugin chosen the instance closes. Shown again after it was away while a sheet was
+  open (a plain close and reopen of the menu is left to Steam, as its own tabs are), where Steam left its focus
+  outside the panel (it gives the focus of a stack of modals back to the menu's tabs), the panel gets back the
+  element Steam's focus last had in it, or its first focus stop once that is gone. The point's self-test is as
   before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers

@@ -1061,6 +1061,15 @@ test("Quick Access shown again after a sheet over the tab's modal: the panel get
   await h.push("modal.closed", { plugin: PLUGIN, modalId: "m:2" });
   await h.until(() => h.fake("qamShown()"), "Quick Access once more");
   await h.until(async () => (await focusedInQam()) === "Third", "the first stop has the focus");
+  // Quick Access closed and opened again with no dialog between: left to Steam, as its own tabs are
+  await h.fake(`qam(false)`);
+  await h.value(`(${frame}.activeElement?.blur(), true)`);
+  await sleep(300);
+  await h.fake(`qam(true, ${JSON.stringify(QAM_KEY)})`);
+  await h.until(() => h.fake("qamShown()"), "Quick Access reopened");
+  await sleep(500);
+  assert.notEqual(await focusedInQam(), "Third");
+  assert.equal(h.ops("surface.open").length, 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

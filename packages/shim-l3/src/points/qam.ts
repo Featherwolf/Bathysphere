@@ -629,7 +629,9 @@ export class QamPoint {
         // while its sheet is open the view stays hidden: Steam's focus stays in the sheet
         const was = t.surface?.away;
         t.surface?.setAway(t.surface.sheet !== null);
-        if (was && t.surface && !t.surface.away) this.giveFocusBack();
+        // only after a sheet: an ordinary close and reopen starts where Steam's own tabs do
+        if (was && t.surface && !t.surface.away && t.surface.hadSheet) this.giveFocusBack();
+        if (t.surface && !t.surface.away) t.surface.hadSheet = false;
       } else if (s && !st.visible && this.keeps(s)) {
         s.setAway(true);
       } else if (s) {
@@ -654,7 +656,7 @@ export class QamPoint {
   }
 
   /**
-   * The panel is shown again after it was away: where Steam left its focus outside the panel (it gives a stack of modals'
+   * The panel is shown again after it was away for a sheet: where Steam left its focus outside the panel (it gives a stack of modals'
    * focus back to the menu's tabs), the panel gets back the element it had, or its first stop once that is gone (Steam's
    * focus follows DOM focus).
    */

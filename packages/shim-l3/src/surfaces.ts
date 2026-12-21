@@ -89,6 +89,8 @@ export class SurfaceInstance {
   away = false;
   /** Holds on it while Quick Access is hidden (§7.3), each released by its timer. */
   holds = 0;
+  /** A sheet was open since the view was last shown (the Quick Access point gives its focus back after one). */
+  hadSheet = false;
   /** Its last element-tree modal or its sheet closed. */
   onLayersClosed: (() => void) | null = null;
   private readonly subs = new Set<() => void>();
@@ -162,6 +164,7 @@ export class SurfaceInstance {
     if (this.sheet !== sheet) return true;
     sheet.close = open(win, bridge, end);
     if (sheet.close) {
+      this.hadSheet = true;
       // a Quick Access tab's view hides at once (Steam's focus stays in the sheet), not at the point's next look
       if (this.surface === "quickAccessTab") this.setAway(true);
       return true;
