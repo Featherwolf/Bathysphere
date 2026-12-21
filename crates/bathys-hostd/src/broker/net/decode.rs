@@ -21,6 +21,9 @@ struct Capped<'s> {
     total: u64,
     cap: u64,
     err: Option<RpcError>,
+    /// Set with the first error and never cleared: nothing reaches the sink after it (a decoder's
+    /// `Drop` flushes).
+    failed: bool,
 }
 
 impl Capped<'_> {
@@ -44,13 +47,14 @@ impl Capped<'_> {
 
 impl Write for Capped<'_> {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        if self.err.is_some() {
+        if self.failed {
             return Err(std::io::Error::other("the decoded body was refused"));
         }
         match self.push(data) {
             Ok(()) => Ok(data.len()),
             Err(e) => {
                 self.err = Some(e);
+                self.failed = true;
                 Err(std::io::Error::other("the decoded body was refused"))
             }
         }
@@ -94,7 +98,7 @@ impl<'s> Decoder<'s> {
             .map(|t| t.trim().to_ascii_lowercase())
             .filter(|t| !t.is_empty() && t != "identity")
             .collect();
-        let out = Capped { sink, total: 0, cap, err: None };
+        let out = Capped { sink, total: 0, cap, err: None, failed: false };
         let stage = match list.as_slice() {
             [one] if one == "gzip" || one == "x-gzip" => Stage::Gzip(Box::new(flate2::write::MultiGzDecoder::new(out))),
             [one] if one == "br" => {

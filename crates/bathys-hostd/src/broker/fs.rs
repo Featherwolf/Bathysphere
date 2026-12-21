@@ -427,10 +427,11 @@ impl SaveFile {
     pub(crate) fn write(&mut self, chunk: &[u8]) -> RpcResult<()> {
         let f = self.file.as_mut().ok_or_else(|| internal("the saveTo file is closed"))?;
         let n = chunk.len() as u64;
-        self.written += n;
         if self.saving.bytes.fetch_add(n, Ordering::SeqCst) + n > self.room {
+            self.saving.bytes.fetch_sub(n, Ordering::SeqCst);
             return Err(rpc_err(ErrorCode::Equota, "files/ is at most 50 MiB per plugin; nothing was saved"));
         }
+        self.written += n;
         f.write_all(chunk).map_err(|e| map_io(e, Op::Write))
     }
 
@@ -647,16 +648,19 @@ mod tests {
         let mut a = SaveFile::prepare(&sh, id, "a").unwrap();
         assert!(!files.join(".bathys-tmp-0123456789abcdef").exists(), "swept with no download in flight");
         let mut b = SaveFile::prepare(&sh, id, "b").unwrap();
+        write(&sh, id, "w", b"x", false).unwrap();
+        assert!(files.join(&a.tmp).exists() && files.join(&b.tmp).exists(), "no sweep while downloads are in flight");
         let part = vec![0u8; 600 * 1024];
         a.write(&part).unwrap();
         // Each fits the 1 MiB left on its own; together they do not, so the second stops while streaming.
         assert_eq!(b.write(&part).unwrap_err().code, ErrorCode::Equota);
+        assert_eq!(sh.files_saving.get(id).bytes.load(Ordering::SeqCst), 600 * 1024, "a refused chunk is not counted");
         drop((a, b));
         let mut d = SaveFile::prepare(&sh, id, "d").unwrap();
         d.write(&part).unwrap();
         assert_eq!(d.commit(&sh, id).unwrap(), 600 * 1024);
         let names: Vec<_> = std::fs::read_dir(&files).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(names.len(), 3, "seed, big and d: no temp file is left: {names:?}");
+        assert_eq!(names.len(), 4, "seed, big, w and d: no temp file is left: {names:?}");
     }
 
     #[tokio::test]
