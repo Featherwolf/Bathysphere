@@ -20,6 +20,7 @@ import type { Elements } from "./elements";
 import { RendererBridge } from "./render/bridge";
 import { closeLayersIn, closeLayersOf, Target, type ElementKit } from "./render/elements";
 import { pausedTree, placeholderTree, type TextFieldInfo } from "./render/preprocess";
+import { Notices } from "./react";
 import { get, isObject, Log } from "./util";
 
 export interface Mount {
@@ -93,7 +94,7 @@ export class SurfaceInstance {
   hadSheet = false;
   /** Its last element-tree modal or its sheet closed. */
   onLayersClosed: (() => void) | null = null;
-  private readonly subs = new Set<() => void>();
+  readonly notices = new Notices();
 
   constructor(
     private readonly set: Surfaces,
@@ -320,13 +321,8 @@ export class SurfaceInstance {
   }
 
   /** The surface view follows a switch between the bridge and an element tree. */
-  subscribe(f: () => void): () => void {
-    this.subs.add(f);
-    return () => this.subs.delete(f);
-  }
-
   notify(): void {
-    for (const f of [...this.subs]) f();
+    this.notices.notify();
     for (const m of this.elementModals.values()) m.t.notify();
   }
 

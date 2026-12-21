@@ -27,7 +27,7 @@ import { ancestors, TAG, walk, type Fiber } from "../fiber";
 import { focusFirstStop } from "../focusutil";
 import type { Health } from "../health";
 import type { Media } from "../media";
-import type { SteamReact, El } from "../react";
+import { Notices, useNotices, type SteamReact, type El } from "../react";
 import { installOverrides } from "../render/bridge";
 import type { SlotKit } from "../render/slot";
 import { liveType, type Resolution } from "../resolver";
@@ -365,10 +365,10 @@ export class QamPoint {
     this.notify();
   }
 
-  private readonly subs = new Set<() => void>();
+  private readonly notices = new Notices();
 
   private notify(): void {
-    for (const f of this.subs) safely(f);
+    this.notices.notify();
   }
 
   /** A plugin's media arrived: draw the list's icons again. */
@@ -397,12 +397,7 @@ export class QamPoint {
    */
   private readonly titleComponent = (): El => {
     const { R } = this.d;
-    const [, force] = R.hook<(i: unknown) => [unknown, (f: (n: number) => number) => void]>("useState")(0);
-    R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect")(() => {
-      const f = (): void => force((n) => n + 1);
-      this.subs.add(f);
-      return () => this.subs.delete(f);
-    }, []);
+    useNotices(R, this.notices);
     const steam = get(this.d.res.value("classes.quickAccessMenuClasses"), "Title");
     // the host style (and the fallback where the pack has no class map) in the menu's document, panel or not
     const heading = { className: `bathysphere-l3-qam-heading${typeof steam === "string" ? ` ${steam}` : ""}`, ref: (el: Element | null) => el && installOverrides(el.ownerDocument) };
@@ -425,16 +420,10 @@ export class QamPoint {
    */
   private readonly panelComponent = (): El => {
     const { R, kit } = this.d;
-    const useState = R.hook<(i: unknown) => [unknown, (f: (n: number) => number) => void]>("useState");
     const useEffect = R.hook<(f: () => unknown, d?: unknown[]) => void>("useEffect");
-    const [, force] = useState(0);
-    useEffect(() => {
-      const f = (): void => force((n) => n + 1);
-      this.subs.add(f);
-      // the panel is on screen: make sure the chosen panel's surface is open (after this commit)
-      this.d.clock.setTimeout(() => this.flush(), 0);
-      return () => this.subs.delete(f);
-    }, []);
+    useNotices(R, this.notices);
+    // the panel is on screen: make sure the chosen panel's surface is open (after this commit)
+    useEffect(() => void this.d.clock.setTimeout(() => this.flush(), 0), []);
     useEffect(() => {
       // back from a plugin's panel: focus its entry in the list (Steam's focus follows DOM focus)
       const at = !this.chosen && this.refocus ? [...this.tabs.keys()].indexOf(this.refocus) : -1;

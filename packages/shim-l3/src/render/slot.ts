@@ -21,7 +21,7 @@ import { GAMEPAD } from "../constants";
 import { focusFirstStop } from "../focusutil";
 import type { SurfaceInstance } from "../surfaces";
 import type { ElementKit } from "./elements";
-import type { SteamReact, El } from "../react";
+import { useNotices, type SteamReact, type El } from "../react";
 import { get, isBag } from "../util";
 import type { TextFieldInfo } from "./preprocess";
 import type { Dir, RendererBridge } from "./bridge";
@@ -180,8 +180,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
 
   function SurfaceView(props: { surface: SurfaceInstance; onNode?: (el: Element | null) => void; onBack?: () => void; className?: string }): El {
     const { surface, onBack } = props;
-    const [, force] = useState(0) as [number, (f: (n: number) => number) => void];
-    useLayoutEffect(() => surface.subscribe(() => force((n) => n + 1)), [surface]);
+    useNotices(R, surface.notices);
     // the placeholder has Steam's focus when the element tree replaces it: focus moves into the tree
     const handOver = useRef(null) as { current: boolean | null };
     const kit = elements();
