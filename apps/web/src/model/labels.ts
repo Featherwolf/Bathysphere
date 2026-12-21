@@ -79,6 +79,8 @@ export const PERMISSION_WORDS: Readonly<Record<string, string>> = {
   "system.profiles":
     "Can change boost, energy mode, CPU limits, SoC balance, GPU range, fan and charging pause automatically when a game starts or stops, the charger is plugged or unplugged, the battery falls below a level, or the device wakes",
   "fs.system.read": "Read the system files it lists",
+  "steam.storage": "Clear Steam's shader cache and game data, which you confirm",
+  "steam.movies": "Change Steam's startup and suspend animations",
 };
 
 export function permissionWords(p: string): string {
