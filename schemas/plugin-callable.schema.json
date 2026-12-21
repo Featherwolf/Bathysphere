@@ -73,7 +73,10 @@
               "system.power.advanced",
               "system.fan",
               "system.profiles",
-              "fs.system.read"
+              "fs.system.read",
+              "steam.storage",
+              "steam.movies",
+              "system.bluetooth"
             ]
           },
           "kind": {
@@ -236,7 +239,10 @@
                 "system.power.advanced",
                 "system.fan",
                 "system.profiles",
-                "fs.system.read"
+                "fs.system.read",
+                "steam.storage",
+                "steam.movies",
+                "system.bluetooth"
               ]
             },
             "kind": {

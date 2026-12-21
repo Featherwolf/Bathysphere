@@ -13,6 +13,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use tokio::sync::broadcast;
 
+use bathys_system::bluez::{AbsentBluetooth, BluetoothControl, Bluez};
 use bathys_system::error::{Error, Result};
 use bathys_system::hw1::{
     BoostSet, BoostState, ChargeBehaviourState, CpuLimitsSet, CpuLimitsState, EppState, FakeHw1, GpuRangeState,
@@ -281,6 +282,8 @@ pub struct Backends {
     pub hw1: Arc<dyn Hw1Control>,
     /// gamescope looks.
     pub looks: LookBackend,
+    /// BlueZ (system bus).
+    pub bluetooth: Arc<dyn BluetoothControl>,
     /// logind (system bus).
     pub logind: Option<Logind>,
     /// The session bus.
@@ -311,6 +314,7 @@ impl Backends {
             energy: Arc::new(AbsentEnergy),
             hw1: Arc::new(AbsentHw1),
             looks: LookBackend::Gamescope(SessionPaths::default()),
+            bluetooth: Arc::new(AbsentBluetooth),
             logind: None,
             session: None,
             system: None,
@@ -325,7 +329,7 @@ impl Backends {
     /// `XDG_RUNTIME_DIR` and the session's environment file).
     pub async fn connect(cfg: &HardwareConfig, revocations: &Revocations, gamescope: SessionPaths) -> Backends {
         match &cfg.backends {
-            HardwareBackends::Fake { steamos, energy, hw1, looks, sleep } => Backends {
+            HardwareBackends::Fake { steamos, energy, hw1, looks, sleep, bluetooth } => Backends {
                 som: Arc::new(steamos.clone()),
                 energy: Arc::new(energy.clone()),
                 hw1: match hw1 {
@@ -333,6 +337,7 @@ impl Backends {
                     None => Arc::new(AbsentHw1),
                 },
                 looks: LookBackend::Fixed(Arc::new(looks.clone())),
+                bluetooth: Arc::new(bluetooth.clone()),
                 logind: None,
                 session: None,
                 system: None,
@@ -397,11 +402,16 @@ impl Backends {
                 (Arc::new(AbsentEnergy), Arc::new(AbsentHw1), None, None)
             }
         };
+        let bluetooth: Arc<dyn BluetoothControl> = match &system {
+            Some(sys) => Arc::new(Bluez::with_connection(sys.clone(), cfg.fs_root.clone())),
+            None => Arc::new(AbsentBluetooth),
+        };
         Backends {
             som,
             energy,
             hw1,
             looks,
+            bluetooth,
             logind,
             session,
             system,

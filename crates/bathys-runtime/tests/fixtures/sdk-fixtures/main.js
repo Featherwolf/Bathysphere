@@ -218,7 +218,8 @@ var PERMISSION_BASE_LAYER = {
   "system.profiles": "l0",
   "fs.system.read": "l0",
   "steam.storage": "l0",
-  "steam.movies": "l0"
+  "steam.movies": "l0",
+  "system.bluetooth": "l0"
 };
 function nonEmpty(v) {
   return Array.isArray(v) && v.length > 0;
@@ -3369,6 +3370,18 @@ var host = {
       /** Removes the rules and releases every knob they held. */
       clear: async () => callVoid("system.profiles.clear")
     },
+    /** Permission `system.bluetooth`: the paired devices and the adapter's power, through BlueZ. Changes need an open surface. */
+    bluetooth: {
+      /** Whether there is an adapter and it is on, and the paired devices. */
+      get: async () => call("system.bluetooth.get"),
+      /** Turns the adapter on or off. */
+      set: async (powered) => callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
+      /** Connects or disconnects the paired device at `address` (`AA:BB:CC:DD:EE:FF`). */
+      connect: async (address, connected) => callVoid("system.bluetooth.connect", {
+        address: requireString("system.bluetooth.connect", "address", address),
+        connected: requireBool("system.bluetooth.connect", "connected", connected)
+      })
+    },
     /** Permission `system.performance`. */
     power: {
       /** Other power managers on this device that would fight power limits or change CPU policy. */
@@ -3764,6 +3777,7 @@ var MANIFEST = {
     "steam.artwork",
     "steam.storage",
     "steam.movies",
+    "system.bluetooth",
     "system.info",
     "system.performance",
     "system.battery",
@@ -4230,6 +4244,9 @@ async function exerciseHost(parent) {
     }
   ]);
   await host.system.profiles.clear();
+  await host.system.bluetooth.get();
+  await host.system.bluetooth.set(true);
+  await host.system.bluetooth.connect("A0:AB:51:00:00:01", true);
   await host.display.look.set("warm");
   await host.display.look.clear();
   await host.session.env.read("session");

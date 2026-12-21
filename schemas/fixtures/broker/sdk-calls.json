@@ -696,6 +696,23 @@
       "p": {}
     },
     {
+      "m": "system.bluetooth.get",
+      "p": {}
+    },
+    {
+      "m": "system.bluetooth.set",
+      "p": {
+        "powered": true
+      }
+    },
+    {
+      "m": "system.bluetooth.connect",
+      "p": {
+        "address": "A0:AB:51:00:00:01",
+        "connected": true
+      }
+    },
+    {
       "m": "display.look.set",
       "p": {
         "id": "warm"

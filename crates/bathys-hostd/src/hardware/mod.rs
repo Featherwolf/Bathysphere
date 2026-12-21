@@ -79,6 +79,7 @@ use bathys_proto::api::{HardwareHealth, HardwareStateResult};
 use bathys_proto::consent::ConsentLine;
 use bathys_proto::hardware::Knob;
 use bathys_proto::paths::Paths;
+use bathys_system::bluez::FakeBluetooth;
 use bathys_system::gamescope::looks::FakeLooks;
 use bathys_system::hw1::FakeHw1;
 use bathys_system::power_profiles::FakePowerProfiles;
@@ -109,6 +110,8 @@ pub enum HardwareBackends {
         looks: FakeLooks,
         /// logind's `PrepareForSleep` (the test sends [`bathys_system::logind::SleepEvent`]s).
         sleep: FakeSleep,
+        /// BlueZ.
+        bluetooth: FakeBluetooth,
     },
     /// Real clients on explicit D-Bus addresses (private buses running `bus_fakes`).
     Buses {
@@ -192,6 +195,7 @@ impl HardwareConfig {
                 hw1: None,
                 looks: FakeLooks::new(),
                 sleep: FakeSleep::new(),
+                bluetooth: FakeBluetooth::new(),
             },
             fs_root: root.join("sys-root"),
             home: Some(root.join("home")),

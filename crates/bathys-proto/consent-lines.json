@@ -198,6 +198,13 @@
       "prevents": "Bathysphere saves your own videos first, so they can be restored, and changes nothing else of Steam's."
     },
     {
+      "id": "system.bluetooth",
+      "line": "Turn Bluetooth on or off and connect your paired devices",
+      "allows": "Lets the plugin see your paired Bluetooth devices with their names and battery levels, turn Bluetooth on or off, and connect or disconnect a paired device.",
+      "why": "For example, to connect a controller or headphones from Quick Access.",
+      "prevents": "It cannot pair new devices, look for devices nearby, or forget, rename or trust a device."
+    },
+    {
       "id": "steam.shim",
       "line": "Use some of Steam's own functions",
       "allows": "Lets the plugin get information from Steam, through Steam functions Bathysphere has reviewed one by one.",

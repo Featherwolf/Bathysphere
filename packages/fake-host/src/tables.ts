@@ -161,6 +161,10 @@ export const PROTO_TABLES = {
     [
       "steam.movies",
       "l0"
+    ],
+    [
+      "system.bluetooth",
+      "l0"
     ]
   ],
   "methods": [
@@ -475,6 +479,18 @@ export const PROTO_TABLES = {
     [
       "system.profiles.clear",
       "system.profiles"
+    ],
+    [
+      "system.bluetooth.get",
+      "system.bluetooth"
+    ],
+    [
+      "system.bluetooth.set",
+      "system.bluetooth"
+    ],
+    [
+      "system.bluetooth.connect",
+      "system.bluetooth"
     ],
     [
       "display.look.set",

@@ -121,6 +121,9 @@ pub const METHODS: &[MethodSpec] = &[
     m("system.profiles.get", Some(P::SystemProfiles)),
     m("system.profiles.set", Some(P::SystemProfiles)),
     m("system.profiles.clear", Some(P::SystemProfiles)),
+    m("system.bluetooth.get", Some(P::SystemBluetooth)),
+    m("system.bluetooth.set", Some(P::SystemBluetooth)),
+    m("system.bluetooth.connect", Some(P::SystemBluetooth)),
     m("display.look.set", Some(P::DisplayLooks)),
     m("display.look.clear", Some(P::DisplayLooks)),
     m("session.env.read", Some(P::SessionEnvRead)),
@@ -330,6 +333,8 @@ pub const RATE_LIMITS: &[RateLimit] = &[
     rate(&["steam.apps.launch"], false, 1, 30_000),
     rate(&["steam.storage.usage"], false, 2, 1000),
     rate(&["steam.movies.set"], false, 3, 1000),
+    rate(&["system.bluetooth.get"], false, 4, 1000),
+    rate(&["system.bluetooth.set", "system.bluetooth.connect"], false, 2, 1000),
     rate(&["toasts.show"], false, 1, 1000),
     rate(&["toasts.show"], false, 10, 60_000),
     RateLimit { methods: &["ui.refresh"], shared: false, max: 4, per_ms: 1000, per_instance: true },
@@ -345,6 +350,8 @@ pub const IN_FLIGHT_LIMITS: &[InFlightLimit] = &[
     InFlightLimit { methods: SYSTEM_SET_METHODS, max: 1 },
     InFlightLimit { methods: &["steam.gamefiles.find"], max: 1 },
     InFlightLimit { methods: &["steam.storage.usage", "steam.storage.clear"], max: 1 },
+    InFlightLimit { methods: &["system.bluetooth.get"], max: 1 },
+    InFlightLimit { methods: &["system.bluetooth.set", "system.bluetooth.connect"], max: 1 },
 ];
 
 /// The rate limits that apply to `method`.

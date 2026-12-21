@@ -24,6 +24,7 @@ import type {
   AppStorage,
   AppSummary,
   ArtworkKind,
+  BluetoothState,
   BoostInfo,
   BoostSettings,
   ChargeBehaviourInfo,
@@ -1007,6 +1008,20 @@ export const host = {
       set: profilesSet,
       /** Removes the rules and releases every knob they held. */
       clear: async (): Promise<void> => callVoid("system.profiles.clear"),
+    },
+    /** Permission `system.bluetooth`: the paired devices and the adapter's power, through BlueZ. Changes need an open surface. */
+    bluetooth: {
+      /** Whether there is an adapter and it is on, and the paired devices. */
+      get: async (): Promise<BluetoothState> => call<BluetoothState>("system.bluetooth.get"),
+      /** Turns the adapter on or off. */
+      set: async (powered: boolean): Promise<void> =>
+        callVoid("system.bluetooth.set", { powered: requireBool("system.bluetooth.set", "powered", powered) }),
+      /** Connects or disconnects the paired device at `address` (`AA:BB:CC:DD:EE:FF`). */
+      connect: async (address: string, connected: boolean): Promise<void> =>
+        callVoid("system.bluetooth.connect", {
+          address: requireString("system.bluetooth.connect", "address", address),
+          connected: requireBool("system.bluetooth.connect", "connected", connected),
+        }),
     },
     /** Permission `system.performance`. */
     power: {

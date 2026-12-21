@@ -97,6 +97,7 @@
     "steam.artwork",
     "steam.storage",
     "steam.movies",
+    "system.bluetooth",
     "system.info",
     "system.performance",
     "system.battery",

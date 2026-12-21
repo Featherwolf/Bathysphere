@@ -48,6 +48,7 @@
 
 #![warn(missing_docs)]
 
+pub mod bluez;
 pub mod bus_fakes;
 mod dbus_util;
 pub mod error;

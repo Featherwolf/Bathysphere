@@ -43,6 +43,10 @@ Access panel, a page, a game-page section and a Python backend.
   `steam.storage`; one call with every app you clear: the user confirms them in one dialog). For Steam's boot and
   suspend animations, `"steam.movies.set"` with a webm under your `DECKY_PLUGIN_RUNTIME_DIR` as `decky/runtime/<path>`
   (permission `steam.movies`), instead of a link in `~/.steam/root/config/uioverrides/movies`.
+- Your backend can't reach the system D-Bus. For Bluetooth, call `bathysphere.call("system.bluetooth.get", {})` (the
+  adapter and the paired devices: `address`, `name`, `icon`, `connected`, `battery`), `"system.bluetooth.set"`
+  `{"powered": …}` and `"system.bluetooth.connect"` `{"address": …, "connected": …}` (permission `system.bluetooth`),
+  instead of BlueZ's `org.bluez` objects. Pairing and scanning are not offered.
 - An entry you added to a game's library menu goes in `libraryContextMenu: [{ "id": "art", "label": "Change artwork" }]`
   under `contributes`, and its function in `libraryContextMenu: { art: ({ appid }) => Navigation.Navigate(…) }` in what
   your `definePlugin` callback returns. It gets a section's props.

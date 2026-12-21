@@ -18,6 +18,7 @@ use bathys_proto::api::{
 use bathys_proto::hardware::{ChangeReason, Knob};
 use bathys_proto::rpc::broker::Opened;
 use bathys_proto::rpc::HostEvent;
+use bathys_system::bluez::FakeBluetooth;
 use bathys_system::gamescope::looks::{identity_cube, FakeLooks};
 use bathys_system::hw1::FakeHw1;
 use bathys_system::logind::SleepEvent;
@@ -175,6 +176,7 @@ struct Opts {
     som: FakeHardware,
     ppd: FakePowerProfiles,
     hw1: Option<FakeHw1>,
+    bluetooth: FakeBluetooth,
     safe: bool,
     game_mode: bool,
     dir: Option<tempfile::TempDir>,
@@ -186,6 +188,7 @@ impl Default for Opts {
             som: FakeHardware::steam_deck(),
             ppd: FakePowerProfiles::new(),
             hw1: None,
+            bluetooth: FakeBluetooth::new(),
             safe: false,
             game_mode: false,
             dir: None,
@@ -263,6 +266,7 @@ impl Rig {
                 hw1: o.hw1.clone(),
                 looks: looks.clone(),
                 sleep: sleep.clone(),
+                bluetooth: o.bluetooth.clone(),
             },
             fs_root: root,
             home: Some(dir.path().join("home")),
@@ -1138,4 +1142,46 @@ async fn lease_theft_and_hostile_values_are_refused() {
     );
     assert_eq!(hw1.writes().len(), before, "nothing reached the provider");
     r.stop().await;
+}
+
+#[tokio::test]
+async fn bluetooth_lists_paired_devices_turns_on_and_off_and_connects() {
+    let bt = FakeBluetooth::new();
+    let r = Rig::new(Opts { bluetooth: bt.clone(), ..Opts::default() }).await;
+    let p = r.install("io.example.hw.bt", &["system.bluetooth"], json!({"api": "^1.2"})).await;
+    let s = r.call(&p, "system.bluetooth.get", json!({})).await.unwrap();
+    assert_eq!((s["available"].clone(), s["powered"].clone()), (json!(true), json!(true)));
+    assert_eq!(
+        s["devices"][0],
+        json!({"address": "A0:AB:51:00:00:01", "name": "Wireless Controller", "icon": "input-gaming", "connected": false, "battery": 80})
+    );
+    assert!(s["devices"][1].get("battery").is_none(), "no battery: no key");
+    let closed = r.call(&p, "system.bluetooth.set", json!({"powered": false})).await;
+    assert_eq!(code(closed), ErrorCode::Eperm, "writes need an open surface");
+    assert!(bt.lock().powered);
+    r.sup.open(&p.id, true);
+    r.call(&p, "system.bluetooth.connect", json!({"address": "a0:ab:51:00:00:01", "connected": true})).await.unwrap();
+    assert!(bt.lock().devices[0].connected);
+    let bad = r.call(&p, "system.bluetooth.connect", json!({"address": "a0:ab:51:00:00", "connected": true})).await;
+    assert_eq!(code(bad), ErrorCode::Einval);
+    let unknown =
+        r.call(&p, "system.bluetooth.connect", json!({"address": "00:00:00:00:00:00", "connected": true})).await;
+    assert_eq!(code(unknown), ErrorCode::Einval);
+    r.call(&p, "system.bluetooth.set", json!({"powered": false})).await.unwrap();
+    assert!(!bt.lock().powered && !bt.lock().devices[0].connected);
+    let off = r.call(&p, "system.bluetooth.connect", json!({"address": "10:94:97:00:00:02", "connected": true})).await;
+    assert_eq!(code(off), ErrorCode::Ebusy);
+}
+
+#[tokio::test]
+async fn bluetooth_reads_but_never_writes_in_safe_mode() {
+    let bt = FakeBluetooth::new();
+    let r = Rig::new(Opts { bluetooth: bt.clone(), safe: true, ..Opts::default() }).await;
+    let p = r.install("io.example.hw.bt", &["system.bluetooth"], json!({"api": "^1.2"})).await;
+    r.sup.open(&p.id, true);
+    r.call(&p, "system.bluetooth.get", json!({})).await.unwrap();
+    assert_eq!(code(r.call(&p, "system.bluetooth.set", json!({"powered": false})).await), ErrorCode::Eperm);
+    let c = r.call(&p, "system.bluetooth.connect", json!({"address": "A0:AB:51:00:00:01", "connected": true})).await;
+    assert_eq!(code(c), ErrorCode::Eperm);
+    assert!(bt.lock().powered && !bt.lock().devices[0].connected);
 }
