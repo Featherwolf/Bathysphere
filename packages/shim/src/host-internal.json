@@ -32,7 +32,13 @@
       "m_runningAppIDs": { "use": "as MainRunningAppID, when the getter is missing" }
     },
     "appStore": {
-      "GetAppOverviewByAppID": { "use": "shim.internal app.name: display_name of a game that was never installed on this device, for the ctx of its page and menu" }
+      "GetAppOverviewByAppID": { "use": "shim.internal app.name: display_name of a game that was never installed on this device, for the ctx of its page and menu" },
+      "allApps": { "use": "shim.internal library.read (steam.apps.library): the games (app_type 1) and, of each, appid, display_name, local_per_client_data.installed, store_tag, review_percentage_with_bombs, steam_deck_compat_category, vr_only, BIsBorrowed, rt_purchased_time, rt_last_time_played and minutes_playtime_forever" },
+      "GetLocalizationForStoreTag": { "use": "shim.internal library.read: the names of the games' tags" },
+      "GetVerticalCapsuleURLForApp": { "use": "shim.internal library.read: a game's portrait cover on Steam's image server" }
+    },
+    "collectionStore": {
+      "GetCollection": { "use": "shim.internal library.read: the apps of the hidden collection (GetCollection(\"hidden\").allApps)" }
     }
   },
   "globals": {

@@ -140,14 +140,16 @@ pub const HOST_INTERNAL_METHODS: [&str; 7] = [
 /// The §7.2 host-internal store reads, as `(store, members)`: Steam's main window through
 /// `g_PopupManager` (`GetPopups`, `GetName`, and that window's `location` and `navigation`, the
 /// route watch for `gamePage.opened`/`gamePage.closed`), and the running app from `SteamUIStore`
-/// (`MainRunningAppID`, or `m_runningAppIDs` where the getter is missing), and an app's name from
-/// `appStore` (`GetAppOverviewByAppID`). Plugins cannot name
+/// (`MainRunningAppID`, or `m_runningAppIDs` where the getter is missing), an app's name from
+/// `appStore` (`GetAppOverviewByAppID`), and the library of `steam.apps.library` from `appStore` (`allApps`,
+/// `GetLocalizationForStoreTag`, `GetVerticalCapsuleURLForApp`) and `collectionStore` (`GetCollection`). Plugins cannot name
 /// them: `g_PopupManager` is not a §7 store at all, and the `SteamUIStore` members are refused
 /// ([`member_never`]).
 pub const HOST_INTERNAL_STORES: &[(&str, &[&str])] = &[
     ("g_PopupManager", &["GetPopups", "GetName", "window.location", "window.navigation"]),
     ("SteamUIStore", &["MainRunningAppID", "m_runningAppIDs"]),
-    ("appStore", &["GetAppOverviewByAppID"]),
+    ("appStore", &["GetAppOverviewByAppID", "allApps", "GetLocalizationForStoreTag", "GetVerticalCapsuleURLForApp"]),
+    ("collectionStore", &["GetCollection"]),
 ];
 
 /// The §7 SharedJSContext globals the shim reads for hostd: `CLSTAMP` (read only; `hello.steamBuild`,
@@ -993,7 +995,7 @@ mod tests {
         bad["stores"]["friendStore"] =
             json!({"m_strAccountName": read("x", "steam.user.read"), "a.__proto__": read("x", "steam.apps.read")});
         bad["stores"]["windowStore"] = json!({});
-        bad["stores"]["appStore"]["allApps"] = write.clone();
+        bad["stores"]["appStore"]["m_setApps"] = write.clone();
         // The never-list holds for writes and registrations: writes in `User.*`, launch options,
         // shortcuts, `URL.ExecuteSteamURL`, never words, input registrations.
         for m in [
@@ -1060,7 +1062,7 @@ mod tests {
         assert_eq!(at("stores.friendStore.m_strAccountName"), 1);
         assert_eq!(at("stores.friendStore.a.__proto__"), 1);
         assert_eq!(at("stores.windowStore"), 2);
-        assert_eq!(at("stores.appStore.allApps"), 1, "a store member is a read");
+        assert_eq!(at("stores.appStore.m_setApps"), 1, "a store member is a read");
         for m in [
             "User.StartRestart",
             "Apps.SetAppLaunchOptions",

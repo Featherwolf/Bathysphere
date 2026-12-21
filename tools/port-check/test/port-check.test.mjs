@@ -63,11 +63,11 @@ test("appStore without its permission, and what of Steam's stores is not there",
   const dir = fork((s) => `${s}\nexport const f = () => [window.appStore.allApps, (window as any).appStore?.GetIconURLForApp(1), collectionStore.x, SteamClient.Apps.RegisterForAppDetails(1, f)];\n`);
   const names = async () => lines((await check(dir)).sections.Unsupported).filter((l) => /Store|AppDetails/.test(l)).map((l) => l.replace(/ \(.*?\)/, ""));
   const none = "appStore: not there without permission steam.apps.read";
-  assert.deepEqual(await names(), [none, none, "collectionStore: not in the sandbox"]);
+  assert.deepEqual(await names(), [none, none, "collectionStore: not there without permission steam.apps.read"]);
   const file = join(dir, "manifest.json");
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(file, JSON.stringify({ ...manifest, permissions: [...(manifest.permissions ?? []), "steam.apps.read"] }));
-  assert.deepEqual(await names(), ["appStore.GetIconURLForApp: not in the stand-in's appStore", "collectionStore: not in the sandbox"]);
+  assert.deepEqual(await names(), ["appStore.GetIconURLForApp: not in the stand-in's appStore", "collectionStore.x: not in the stand-in's collectionStore"]);
 });
 
 test("one stylesheet over 256 KiB: ui.styles is refused whole, as hostd refuses it", async () => {

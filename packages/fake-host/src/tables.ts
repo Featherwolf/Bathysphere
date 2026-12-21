@@ -263,6 +263,10 @@ export const PROTO_TABLES = {
       "steam.apps.read"
     ],
     [
+      "steam.apps.library",
+      "steam.apps.read"
+    ],
+    [
       "steam.apps.details",
       "steam.apps.read"
     ],

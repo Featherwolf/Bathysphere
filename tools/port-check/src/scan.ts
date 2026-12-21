@@ -22,9 +22,12 @@ const STANDINS = new Map<string, string>([
   ...FINDS_NOTHING.map((n) => [n, "finds nothing: Steam's modules are not in the sandbox"] as const),
 ]);
 /** Globals the sandbox leaves out or makes throw. */
-const GLOBALS = new Map(Object.entries({ Intl: ENOTSUP, Audio: ENOTSUP, XMLHttpRequest: ENOTSUP, getComputedStyle: ENOTSUP, WebSocket: "not in the sandbox", appDetailsStore: "not in the sandbox", collectionStore: "not in the sandbox" }));
-/** What the stand-ins' `appStore` has (packages/decky/src/library.ts). */
-const APP_STORE = new Set(["GetAppOverviewByAppID", "GetAppOverviewByGameID", "allApps"]);
+const GLOBALS = new Map(Object.entries({ Intl: ENOTSUP, Audio: ENOTSUP, XMLHttpRequest: ENOTSUP, getComputedStyle: ENOTSUP, WebSocket: "not in the sandbox", appDetailsStore: "not in the sandbox" }));
+/** What the stand-ins' `appStore` and `collectionStore` have (packages/decky/src/library.ts). */
+const STORES = new Map(Object.entries({
+  appStore: new Set(["GetAppOverviewByAppID", "GetAppOverviewByGameID", "allApps", "GetLocalizationForStoreTag", "GetVerticalCapsuleURLForApp"]),
+  collectionStore: new Set(["GetCollection", "BIsHidden"]),
+}));
 /** Methods (called) that throw: the stand-ins' and those of refs. */
 const METHODS = new Map(Object.entries({
   addGlobalComponent: ENOTSUP,
@@ -58,9 +61,10 @@ export function scan(root: string, callable: Record<string, { kind: string }>, w
         add(n.text, GLOBALS.get(n.text)!, n);
       } else if (ts.isPropertyAccessExpression(n)) {
         const name = n.name.text;
-        if (/(?:^|\.)appStore$/.test(n.expression.getText(sf))) {
-          if (!permissions.includes("steam.apps.read")) add("appStore", "not there without permission steam.apps.read", n);
-          else if (!APP_STORE.has(name)) add(`appStore.${name}`, "not in the stand-in's appStore", n);
+        const store = /(?:^|\.)(appStore|collectionStore)$/.exec(n.expression.getText(sf))?.[1];
+        if (store) {
+          if (!permissions.includes("steam.apps.read")) add(store, "not there without permission steam.apps.read", n);
+          else if (!STORES.get(store)!.has(name)) add(`${store}.${name}`, `not in the stand-in's ${store}`, n);
         }
         const steam = ts.isPropertyAccessExpression(n.expression) && /(?:^|\.)SteamClient$/.test(n.expression.expression.getText(sf)) ? `${n.expression.name.text}.${name}` : undefined;
         if (ts.isIdentifier(n.expression) && /^(?:window|globalThis)$/.test(n.expression.text) && GLOBALS.has(name)) add(name, GLOBALS.get(name)!, n);

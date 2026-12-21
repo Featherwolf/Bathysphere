@@ -99,6 +99,7 @@ export class BrokerState {
   running: number[];
   user: { steamid: string; persona: string } | null;
   clientRunning: boolean;
+  tagNames: Record<string, string>;
   callable: PluginCallable;
   contract: Record<string, number>;
   steamCalls: Record<string, unknown>;
@@ -179,6 +180,7 @@ export class BrokerState {
     this.running = s.running ?? (this.current !== null ? [this.current] : []);
     this.user = s.user === undefined ? { steamid: "76561197960287930", persona: "alice" } : s.user;
     this.clientRunning = s.clientRunning ?? true;
+    this.tagNames = s.tagNames ?? {};
     this.callable = s.callable ?? { methods: {}, stores: {} };
     this.contract = s.contract ?? {};
     this.steamCalls = s.calls ?? {};

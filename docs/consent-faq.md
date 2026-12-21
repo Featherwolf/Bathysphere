@@ -229,7 +229,7 @@ Every line Bathysphere shows when it asks you to allow something, and what it me
 
 ## See your Steam library and the game you play
 
-**What it allows:** Lets the plugin see your Steam games, which are installed, your play time, and the game running now.
+**What it allows:** Lets the plugin see your Steam games, also those you hid and those Steam Family shares with you, which are installed, when you got each, your play time, and the game running now.
 
 **Why a plugin might need it:** For example, to show tips or settings for the game you are playing.
 

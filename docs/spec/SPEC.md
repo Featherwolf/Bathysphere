@@ -162,7 +162,7 @@ Rules for all code:
 | installed plugins | `data/plugins/<id>/<version>/` (extracted, read-only after install); `data/plugins/<id>/current` -> symlink to the active version dir; `data/plugins/<id>/previous` -> symlink to the rollback target (§4); `data/plugins/<id>/.version-<version>.json` per installed version (where it came from and the `.bpk`'s SHA-256). Every other name in `data/plugins/<id>/` starts with a dot (records, staging dirs), so none can be a version directory's name |
 | plugin storage | `data/plugin-data/<id>/` (`storage.json`, `secrets.bin`, `files/`; a backend's `decky/settings`, `decky/runtime` and `decky/logs`, §5.5) |
 | root helper | `/var/lib/bathysphere-helper/` (root, 0700: `bathys-helper` (0700), `approvals.json`, `runs.log` and `runs.log.1`), `/run/bathysphere-helper.sock` (`$BATHYS_HOME/run/helper.sock` with `BATHYS_HOME`), `/run/bathysphere-helper/` (root, 0700: the runs' output, made by systemd while the helper runs), `/etc/systemd/system/bathysphere-helper.socket` (enabled: systemd links it into `sockets.target.wants/`) and `.service`, `/etc/pam.d/bathysphere-helper` (§12); written only by `install-helper.sh` and removed by `uninstall-helper.sh` (§9.4) |
-| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `consentedApi` (the host API version that asked each plugin's last accepted consent, Phase D, §7.2; left out when empty), `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
+| state | `$XDG_STATE_HOME/bathysphere/` (`state.json`: `enabled`, `granted`, `consented`, `consentedApi` (the host API version that asked each plugin's last accepted consent, Phase D, §7.2; left out when empty), `consentWords` (the revision of the consent words, §4.1, that asked it: `bathys_proto::CONSENT_WORDS`; left out when empty), `openUrlApprovals`, `homeAppid`, `settings` (host settings), `pluginSettings` (`{<plugin>: {<key>: value}}`, only values the user changed), `hardwareConfirms` (`{<plugin>: {version, knobs: [knob]}}`, §4), `suspended` (plugins suspended after 5 crashes, §4, or with a backend over its quota, §5.5) `shimCallsSuspended` (plugins whose `steam.call`/`steam.store.get` the crash breaker suspended, §4) and `pendingForgets` (plugins whose root-action approvals the helper has not forgotten yet, §12); the last five are left out when empty; a key outside these refuses the file; `hardware.json`: each plugin's hardware rules (§11.8); `remote-devices.json` (0600): paired devices, each token as its SHA-256 only (§8.5); `tuf/`; `logs/`: hostd's log and one per plugin, each ≤ 1 MiB with one rotation, §5.2; `runs.json` and `safe-mode`, §4; `remote-cert.pem` and `remote-key.pem`, 0600, §8.5) |
 | secrets key | `state/secrets.key` (0600, 32 random bytes) |
 | install manifest | `$XDG_STATE_HOME/bathysphere/install-manifest.json` (0600): every path the installer creates, recorded before the path is created, plus what hostd and `bathys home add|remove` record (§9.4); uninstall and verify-clean read it. Forms: a JSON array of entries (what a new file gets), an object whose `entries` member is that array (other members are kept), or one JSON object per line (also a single object alone; a writer writes each entry compactly on a line of its own). Empty text is an empty array. Entries: `{"dir": p}` (a folder, removed only with `rmdir`), `{"file": p}` or `{"path": p}` (a file or symbolic link), and `{"shortcut": <appid>}` (the Home shortcut, removed with `bathys home remove`). A `file` or `path` entry may carry `removeIf`: `"empty-steam-shortcuts"` (a `shortcuts.vdf` Bathysphere created, removed only while it holds no shortcuts) or `"unchanged"` with `sha256` (a file whose content Bathysphere wrote, removed only while its SHA-256 is still that one). A file with any other `removeIf` is never removed, and an object with none of these keys is kept and never acted on. A writer keeps the form it finds, never records a path twice, and replaces the file atomically (temporary file, fsync, rename), never through a symbolic link; no writer changes a file it cannot read in one of these forms. Uninstall and verify-clean refuse one they cannot decode exactly (invalid UTF-8, duplicate keys, a path, `removeIf` or `sha256` that is not a string). hostd and the CLI hold an exclusive `flock` on `state/install-manifest.lock` around each read-modify-rename (waiting until one holder has kept it 10 s: the writer that takes it sets the lock file's mtime, and a waiter counts from the last change); `install.sh` and `uninstall.sh` take no lock, so they write the manifest only while hostd is stopped |
 | media cache | `$XDG_CACHE_HOME/bathysphere/media/<id>/` (default `~/.cache/…`): re-encoded images, at most 100 MiB per plugin, least recently used evicted first, deleted on uninstall |
@@ -520,7 +520,7 @@ them; the last four in Phase H, §11), host API 1.2.0 the last three (`steam.sto
 | `files.plugin` | `fs.read/write/list/delete/stat` | L1 | under the plugin's files dir only; 50 MiB quota, net.fetch saveTo files included |
 | `notifications` | `toasts.show` | L1 | rate-limited 1/s, 10/min |
 | `network` | `net.fetch` | L1 | https only; hosts in manifest `network` and non-group `media` entries only, §5.4, §6.4; ≤ 8 in flight |
-| `steam.apps.read` | `steam.apps.list/details/current` | L0 (files; the running app from L2 game-session notifications when healthy) | Home's shortcut is never an app (§8.3) |
+| `steam.apps.read` | `steam.apps.list/library/details/current` | L0 (files; the running app from L2 game-session notifications when healthy; `library` L2 only) | Home's shortcut is never an app (§8.3); `library` only after consent asked by a 1.2.0 host |
 | `steam.apps.launch` | `steam.apps.launch` | L0 (`steam://rungameid/`) | user-initiated only; 1 per 30 s; never non-Steam shortcuts (§5.3) |
 | `steam.user.read` | `steam.user.current` | L0 (loginusers.vdf) | persona name + SteamID64 |
 | `steam.artwork` | `steam.artwork.set/reset` | L0 (userdata grid folder) | png/jpg ≤ 10 MiB from the package or `files/`, re-encoded to PNG by the media worker; only for kinds grid, hero, logo, icon, wide |
@@ -1261,6 +1261,7 @@ fs.system.read {path, maxBytes?, encoding?} -> string ; fs.system.stat {path} ->
 toasts.show {title, body?, durationMs?} -> {}
 net.fetch {url, method?, headers?, body?, bodyEncoding?:"utf8"|"base64", timeoutMs?, saveTo?} -> {status, headers, body, bodyEncoding, saved?}
 steam.apps.list {installedOnly?:bool} -> [{appid, name, installed, sizeOnDisk?, lastPlayed?, playtimeMinutes?}]
+steam.apps.library {after?:appid} -> {games:[{appid, name, installed, tags, reviewPct?, deck, vrOnly, shared, hidden, added?, lastPlayed?, playtimeMinutes?, cover?}], tagNames, next?}
 steam.apps.details {appid} -> {appid, name, installed, isShortcut, installDir?, sizeOnDisk?, buildId?, lastUpdated?, compatTool?:{name, perGame}, shortcut?}
 steam.apps.current {} -> {appid, name}|null
 steam.apps.launch {appid} -> {}
@@ -1356,7 +1357,7 @@ Rules that apply to every method:
 - Per-method limits, per plugin, beyond the broker's 50/s (`ERATE`; "in flight" counts calls not yet answered):
   `steam.call` and `steam.store.get` together 10/s and 2 in flight; `net.fetch` 8 in flight; each `system.*.set`
   method 2/s, and 1 `system.*.set` call in flight; `system.chargeLimit.set` and `system.chargeBehaviour.set` 1
-  per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `system.sensors.read` 2/s;
+  per 10 s; `system.profiles.set` 1/s; `steam.gamefiles.find` 1/s and 1 in flight; `steam.apps.library` 30/min and 1 in flight; `system.sensors.read` 2/s;
   `steam.apps.launch` 1 per 30 s; `toasts.show` 1/s and 10/min; `ui.refresh` 4/s per surface instance;
   `ui.modal.open`, `ui.confirm` and `ui.details` 2/s each; (Phase D)
   `ui.styles` 2/s and `ui.ref` 20/s per surface instance. The
@@ -1400,6 +1401,20 @@ Per method:
 - `steam.apps.list`: sorted by `appid`; `sizeOnDisk` bytes, `lastPlayed` Unix seconds, `playtimeMinutes` integer;
   `installedOnly` (default false) keeps only installed apps. Non-Steam shortcuts appear (with `installed: true`)
   only when `steam.shortcuts.read` is granted. Home's shortcut never appears.
+- `steam.apps.library`: the signed-in user's games as Steam's client holds them, owned or shared, installed or not,
+  from L2 (`shim.internal` `library.read`, §7.2; `ENOTSUP` without it or before Steam has loaded the library):
+  500 a page in `appid` order, after `after`; `next` is the `after` of the next page and absent on the last. Never
+  non-Steam games or Home. `tags` Steam's store tag ids, strongest first, at most 32; `reviewPct` 0 to 100; `deck`
+  Steam's Deck rating (0 unknown, 1 unsupported, 2 playable, 3 verified); `shared` a game lent through Steam Family;
+  `hidden` in the user's hidden collection; `added` when the user got it, `lastPlayed`, Unix seconds; `cover` the
+  portrait cover's `https` URL on Steam's image server; `tagNames` the names, in Steam's
+  language, of the tags of the page's games, by tag id. hostd refuses a page from the shim that breaks any of these
+  (`EINTERNAL`), also one whose names hold control, bidirectional or zero-width characters (the shim removes them), and
+  a `next` but after a full page from its last game, so no answer makes a reader go round; `after` 4294967295 is an
+  empty page. A user with no games gets `ENOTSUP`. `cover` is on `*.steamstatic.com` or `steamcdn-a.akamaihd.net`,
+  printable ASCII, at most 512 bytes. Its consent words (§4.1) name hidden and Family games and when each was got,
+  which those before consent-words revision 1 did not: a plugin whose last consent was asked with earlier words (no
+  `consentWords`, §2) gets `EPERM` until an update or reinstall asks again. 30 a minute and 1 in flight.
 - `steam.apps.details`: `isShortcut` (always; true for non-Steam shortcuts), `installDir` (the directory name,
   not a path), `buildId` integer, `lastUpdated` Unix seconds, `compatTool` `{name, perGame}` (the effective
   compatibility tool's internal name, from Steam's per-app mapping with `perGame: true` or from the default
@@ -2071,14 +2086,20 @@ texts arrive,
     `steam.artwork.reset`, with Steam's types 0 to 4 as `grid`, `hero`, `logo`, `wide` and `icon`, one call
     after another; both need `steam.artwork`, the first `files.plugin` too, and neither `steam.shim`. The second undoes
     the plugin's own change only;
-    `appStore` is there for a manifest with `steam.apps.read` only, since a defined one breaks plugins that test for it.
-    Plugins read it while they render, so it is a copy of `steam.apps.list`, read before the plugin's modules run and
-    again when a surface opens, at most once a minute: the games installed on this device, with non-Steam ones under
-    `steam.shortcuts.read`, and the game of a game-page section (of one never installed here, the name is Steam's, or empty when Steam gives none). A read that takes more
-    than 2 s at the start goes on after it. It has `GetAppOverviewByAppID`,
-    `GetAppOverviewByGameID` and `allApps`. An overview is one object per app, with `appid`, `display_name`, `app_type` (1, or
-    1073741824 for a non-Steam game; the host does not know Steam's others), `installed`, `BIsShortcut()`,
-    `BIsModOrShortcut()` and, when known, `size_on_disk`, `rt_last_time_played` and `minutes_playtime_forever`.
+    `appStore` and `collectionStore` are there for a manifest with `steam.apps.read` only, since defined ones break
+    plugins that test for them. Plugins read them while they render, so they are a copy of `steam.apps.list` and
+    `steam.apps.library`, read before the plugin's modules run and again when a surface opens, at most once a minute:
+    the games installed on this device, with non-Steam ones under `steam.shortcuts.read`, the rest of the library
+    when `steam.apps.library` answers (else what it gave last), and the game of a game-page section (of one never
+    installed here, the name is Steam's, or empty when Steam gives none). A read that takes more
+    than 2 s at the start goes on after it. `appStore` has `GetAppOverviewByAppID`,
+    `GetAppOverviewByGameID`, `allApps`, `GetLocalizationForStoreTag(tag)` and `GetVerticalCapsuleURLForApp(overview)`
+    (the cover); `collectionStore` has `GetCollection("hidden")` (`{id, allApps, apps}`; other collections undefined)
+    and `BIsHidden(appid)` (the collection's `apps` a set of app ids, as Steam's). An overview is one object per app, with `appid`, `display_name`, `app_type` (1, or
+    1073741824 for a non-Steam game; the host does not know Steam's others), `installed`,
+    `local_per_client_data.installed`, `BIsShortcut()`, `BIsModOrShortcut()` and, when known, `size_on_disk`,
+    `rt_last_time_played`, `minutes_playtime_forever` and, from `steam.apps.library`, `store_tag`,
+    `review_percentage_with_bombs`, `steam_deck_compat_category`, `vr_only`, `rt_purchased_time` and `BIsBorrowed()`.
     `SteamClient.Apps.RegisterForAppDetails(appid, callback)` calls back once, from `steam.apps.details`, with `unAppID`,
     `strDisplayName`, `iInstallFolder` (0, or -1 for a game not installed or not Steam's), `strCompatToolName` and a non-Steam
     game's `strShortcut…` fields; never for an app the host does not know. Steam's other fields are undefined in both.
@@ -3099,7 +3120,10 @@ decided separately (§7.2).
   with the media worker's re-encoded copy.
 - Host pushes: `shim.call {id, method, args}`, `shim.store {id, store, path}`, `shim.internal {id, op, appid,
   text?}` (§7.2 host-internal list: `launchOptions.get {appid} -> {text}`, from the first app-details callback,
-  unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, `app.name {appid} -> {name}`, `""` for an app Steam does not know, and
+  unregistered after it or after 2 s, `launchOptions.set {appid, text} -> {}`, `app.name {appid} -> {name}`, `""` for an app Steam does not know,
+  `library.read {appid} -> {games, tagNames, next?}`, the `steam.apps.library` page of the games from `appid` on, read
+  from `appStore`'s `allApps` (`app_type` 1; `reviewPct` only when `review_score_with_bombs` is not 0), its tag names
+  and covers, and `collectionStore`'s hidden collection, and
   `app.artworkChanged {appid, text?} -> {}`, after which Steam loads the app's custom images again; any other `op` → `EINVAL`),
   (Phase D) `shim.register {id, handle, method, args} -> {}` and `shim.unregister {id, handle} -> {}` (§7.2),
   `surface.tree`, `l3.mounts {points: [{plugin, pluginName, point, id, title, icon?}]}` (`point` `gamePage`,
@@ -4555,8 +4579,8 @@ Host API 1.1.0. What plugin authors and API clients see (the sections hold the r
 
 ## Changes in v1.2 (Phase D)
 Host API 1.2.0 (Conventions): the consent catalogue and its FAQ (§4.1); the permissions `steam.storage`,
-`steam.movies` and `system.bluetooth` (§3.3, §5.3, §11.2); store-page sections (`contributes.storePageSections`, §3.2,
-§7.4); manifest `backend`, `programs`, `actions`, `steamWrites`,
+`steam.movies` and `system.bluetooth` (§3.3, §5.3, §11.2); `steam.apps.library` (§5.3); store-page sections
+(`contributes.storePageSections`, §3.2, §7.4); manifest `backend`, `programs`, `actions`, `steamWrites`,
 `upstream` and `contributes.routes` (§3.2); Python backends (§5.1 native mode, §5.5) and Decky frontends (§5.6);
 reviewed Steam writes and registrations (§7.2, with the first reviewed one), routes and one Bathysphere Quick Access
 tab (§7.3); the fork's `backend`, `programs`, `actions`, `steamWrites`, `routes` and `upstream` in the catalog

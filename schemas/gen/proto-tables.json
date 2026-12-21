@@ -238,7 +238,7 @@
       "why": "For example, warmer colors at night or a mode for color blindness."
     },
     {
-      "allows": "Lets the plugin see your Steam games, which are installed, your play time, and the game running now.",
+      "allows": "Lets the plugin see your Steam games, also those you hid and those Steam Family shares with you, which are installed, when you got each, your play time, and the game running now.",
       "id": "steam.apps.read",
       "line": "See your Steam library and the game you play",
       "prevents": "It can't change your library, and it sees your non-Steam games' programs and options only if you allow that separately.",
@@ -1143,6 +1143,10 @@
     },
     {
       "name": "steam.apps.list",
+      "permission": "steam.apps.read"
+    },
+    {
+      "name": "steam.apps.library",
       "permission": "steam.apps.read"
     },
     {

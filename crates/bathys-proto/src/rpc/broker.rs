@@ -722,6 +722,113 @@ pub struct AppSummary {
     pub playtime_minutes: Option<u64>,
 }
 
+/// `steam.apps.library` params.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryParams {
+    /// The page after this app id (the first page without it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AppId>,
+}
+
+impl Validate for LibraryParams {}
+
+/// Most games in one `steam.apps.library` page.
+pub const LIBRARY_PAGE_GAMES: usize = 500;
+
+/// One game of the signed-in user's library as Steam's client holds it (`steam.apps.library`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LibraryGame {
+    /// App id.
+    pub appid: AppId,
+    /// Steam's name.
+    pub name: String,
+    /// Installed on this device.
+    pub installed: bool,
+    /// Store tag ids, strongest first (at most 32).
+    pub tags: Vec<u32>,
+    /// Percent of positive reviews, when the store has a score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_pct: Option<u8>,
+    /// Steam Deck rating: 0 unknown, 1 unsupported, 2 playable, 3 verified.
+    pub deck: u8,
+    /// Needs a VR headset.
+    pub vr_only: bool,
+    /// Shared with the user through Steam Family, not their own.
+    pub shared: bool,
+    /// In the user's hidden collection.
+    pub hidden: bool,
+    /// When the user got it, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    /// Last played, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<u64>,
+    /// Total playtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playtime_minutes: Option<u64>,
+    /// The portrait cover on Steam's image server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+}
+
+/// One `steam.apps.library` page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LibraryPage {
+    /// Games by app id, at most [`LIBRARY_PAGE_GAMES`].
+    pub games: Vec<LibraryGame>,
+    /// The name of each tag of these games in Steam's language, by tag id.
+    pub tag_names: BTreeMap<String, String>,
+    /// Pass as `after` for the next page; absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<AppId>,
+}
+
+/// Is `u` a portrait cover on Steam's image server?
+pub fn is_steam_cover(u: &str) -> bool {
+    let Some(rest) = u.strip_prefix("https://") else { return false };
+    let host = rest.split('/').next().unwrap_or_default();
+    u.len() <= 512
+        && !u.bytes().any(|b| b.is_ascii_control() || b == b' ')
+        && (host.ends_with(".steamstatic.com") || host == "steamcdn-a.akamaihd.net")
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+/// A character a name of Steam's may not hold: a control, or one that reorders or hides text.
+fn hides(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+impl Validate for LibraryPage {
+    fn validate(&self) -> Result<(), RpcError> {
+        let bad = |m: &str| Err(RpcError::invalid(format!("library page: {m}")));
+        if self.games.len() > LIBRARY_PAGE_GAMES || self.tag_names.len() > 4096 {
+            return bad("too many games or tags");
+        }
+        if self.games.windows(2).any(|w| w[0].appid >= w[1].appid) {
+            return bad("games not in app id order");
+        }
+        for g in &self.games {
+            if g.name.chars().count() > 256 || g.name.chars().any(hides) || g.tags.len() > 32 {
+                return bad("a name or tag list too long");
+            }
+            if g.deck > 3 || g.review_pct.is_some_and(|p| p > 100) || g.cover.as_deref().is_some_and(|c| !is_steam_cover(c)) {
+                return bad("a rating, score or cover out of range");
+            }
+        }
+        if self
+            .tag_names
+            .iter()
+            .any(|(k, v)| k.parse::<u32>().map_or(true, |n| n.to_string() != *k) || v.chars().count() > 64 || v.chars().any(hides))
+        {
+            return bad("a tag name");
+        }
+        Ok(())
+    }
+}
+
 /// `{appid}` params (`steam.apps.details`, `steam.apps.launch`, `steam.apps.launchOptions.get`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2312,6 +2419,8 @@ pub mod methods {
     NetFetch = "net.fetch": FetchParams => FetchResponse;
     /// `steam.apps.list {installedOnly?} -> [..]`
     SteamAppsList = "steam.apps.list": AppsListParams => Vec<AppSummary>;
+    /// `steam.apps.library {after?} -> {games, tagNames, next?}`
+    SteamAppsLibrary = "steam.apps.library": LibraryParams => LibraryPage;
     /// `steam.apps.details {appid} -> {..}`
     SteamAppsDetails = "steam.apps.details": AppIdParams => AppDetails;
     /// `steam.apps.current {} -> {appid, name}|null`

@@ -258,6 +258,16 @@
       }
     },
     {
+      "m": "steam.apps.library",
+      "p": {}
+    },
+    {
+      "m": "steam.apps.library",
+      "p": {
+        "after": 1
+      }
+    },
+    {
       "m": "steam.apps.details",
       "p": {
         "appid": 570
@@ -770,7 +780,7 @@
       "m": "steam.store.get",
       "p": {
         "store": "appStore",
-        "path": "allApps.length"
+        "path": "m_mapApps.size"
       }
     },
     {

@@ -57,7 +57,7 @@ permissions! {
     Notifications = "notifications", L1, "Show notifications";
     /// `network`: `net.fetch` to the manifest's `network` hosts and non-group `media` hosts only (§5.4).
     Network = "network", L1, "Connect to the servers it lists";
-    /// `steam.apps.read`: `steam.apps.list/details/current`.
+    /// `steam.apps.read`: `steam.apps.list/library/details/current`.
     SteamAppsRead = "steam.apps.read", L0, "See your Steam library and the running game";
     /// `steam.apps.launch`: `steam.apps.launch` (user-initiated only).
     SteamAppsLaunch = "steam.apps.launch", L0, "Launch games when you press its buttons";

@@ -706,6 +706,9 @@ pub enum InternalOp {
     /// Read an app's name (`appStore.GetAppOverviewByAppID`, `display_name`).
     #[serde(rename = "app.name")]
     AppName,
+    /// Read the signed-in user's games from `appid` on (`steam.apps.library`: `appStore`, `collectionStore`).
+    #[serde(rename = "library.read")]
+    LibraryRead,
     /// Custom artwork of the app changed on disk: Steam looks at it again when the app's logo position is written as it
     /// is, `text` or none (`Apps.SetCustomLogoPositionForApp`, `Apps.ClearCustomLogoPositionForApp`).
     #[serde(rename = "app.artworkChanged")]
@@ -823,7 +826,7 @@ pub fn check_host_push(ev: &str, p: &Value) -> Result<(), String> {
             let i: ShimInternal = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
             match (i.op, &i.text) {
                 (InternalOp::LaunchOptionsSet, None) => Err("`launchOptions.set` needs `text`".into()),
-                (InternalOp::LaunchOptionsGet | InternalOp::AppName, Some(_)) => {
+                (InternalOp::LaunchOptionsGet | InternalOp::AppName | InternalOp::LibraryRead, Some(_)) => {
                     Err("only `launchOptions.set` and `app.artworkChanged` take `text`".into())
                 }
                 _ => Ok(()),

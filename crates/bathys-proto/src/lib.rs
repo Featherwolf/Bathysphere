@@ -62,6 +62,11 @@ pub const HOST_API_VERSION: semver::Version = semver::Version::new(1, 2, 0);
 /// [`HOST_API_VERSION`] as a string, as sent in `init.api` (§5.2) and `hello` results (§8.2).
 pub const HOST_API_VERSION_STR: &str = "1.2.0";
 
+/// The revision of the consent words (§4.1) this host shows. A plugin's data that a later revision's words name
+/// first needs consent asked by a host of that revision: 1 names, under `steam.apps.read`, hidden and Family games
+/// and when each was got (`steam.apps.library`).
+pub const CONSENT_WORDS: u32 = 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;

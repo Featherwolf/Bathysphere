@@ -356,6 +356,7 @@
             "toasts.show",
             "net.fetch",
             "steam.apps.list",
+            "steam.apps.library",
             "steam.apps.details",
             "steam.apps.current",
             "steam.apps.launch",
@@ -1323,6 +1324,39 @@
                     "properties": {
                       "installedOnly": {
                         "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "m": {
+                "const": "steam.apps.library"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "p": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "not": {
+                          "type": "null"
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -5021,6 +5055,17 @@
           "properties": {
             "installedOnly": {
               "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "steam.apps.library": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "not": {
+                "type": "null"
+              }
             }
           },
           "additionalProperties": false

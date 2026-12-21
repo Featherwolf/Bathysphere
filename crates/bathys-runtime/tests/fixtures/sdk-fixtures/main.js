@@ -3136,7 +3136,7 @@ var host = {
     }
   },
   steam: {
-    /** Permission `steam.apps.read` (list/details/current), `steam.apps.launch` (launch). */
+    /** Permission `steam.apps.read` (list/library/details/current), `steam.apps.launch` (launch). */
     apps: {
       /** Sorted by appid. Non-Steam shortcuts appear only with `steam.shortcuts.read`. */
       list: async (options = {}) => {
@@ -3144,6 +3144,11 @@ var host = {
         if (options.installedOnly !== void 0) params.installedOnly = requireBool("steam.apps.list", "installedOnly", options.installedOnly);
         return call("steam.apps.list", params);
       },
+      /**
+       * The user's games as Steam's client holds them, with their store tags, 500 a page by appid: pass `next` as
+       * `after` for the next page. Read in Steam (L2): `ENOTSUP` when Bathysphere cannot reach it.
+       */
+      library: async (after) => call("steam.apps.library", after === void 0 ? {} : { after: requireAppid("steam.apps.library", after) }),
       /** `shortcut` is present only for shortcuts and only with `steam.shortcuts.read`. Unknown appid → `ENOENT`. */
       details: async (appid) => call("steam.apps.details", { appid: requireAppid("steam.apps.details", appid) }),
       /** The running game, or `null`. Never Bathysphere Home. */
@@ -4170,6 +4175,8 @@ async function exerciseHost(parent) {
   await host.net.fetch("https://cdn.example.com/big.bin", { saveTo: "downloads/big.bin" });
   await host.steam.apps.list();
   await host.steam.apps.list({ installedOnly: true });
+  await host.steam.apps.library();
+  await host.steam.apps.library(1);
   await host.steam.apps.details(570);
   await host.steam.apps.current();
   await host.steam.apps.launch(570);
@@ -4259,7 +4266,7 @@ async function exerciseHost(parent) {
   await host.steam.call("Apps.GetResolutionOverrideForApp", 570);
   await host.steam.call("System.GetSystemInfo");
   await host.steam.unregister(1);
-  await host.steam.store.get("appStore", "allApps.length");
+  await host.steam.store.get("appStore", "m_mapApps.size");
   await host.ui.refresh(parent);
   await host.ui.confirm({ title: "Delete all notes?", body: "This cannot be undone.", lines: ["2 notes"], ok: "Delete", cancel: "Keep", destructive: true });
   await host.ui.confirm({ title: "Continue?", body: "Plain confirm.", ok: "OK" });

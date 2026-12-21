@@ -53,6 +53,7 @@ struct Saved {
     granted: Option<Vec<Permission>>,
     consented: Option<String>,
     consented_api: Option<String>,
+    consent_words: Option<u32>,
     approvals: Option<Vec<String>>,
 }
 
@@ -63,6 +64,7 @@ impl Saved {
             granted: d.file.granted.get(id).cloned(),
             consented: d.file.consented.get(id).cloned(),
             consented_api: d.file.consented_api.get(id).cloned(),
+            consent_words: d.file.consent_words.get(id).copied(),
             approvals: d.file.open_url_approvals.get(id).cloned(),
         }
     }
@@ -72,6 +74,7 @@ impl Saved {
         put(&mut d.file.granted, id, self.granted);
         put(&mut d.file.consented, id, self.consented);
         put(&mut d.file.consented_api, id, self.consented_api);
+        put(&mut d.file.consent_words, id, self.consent_words);
         put(&mut d.file.open_url_approvals, id, self.approvals);
     }
 }
@@ -442,6 +445,7 @@ impl RegistryCore {
             // §7.2: a consent this host asked; one given before 1.2.0 gets no Steam writes or registrations.
             if sw.grant_all {
                 d.file.consented_api.insert(id.clone(), bathys_proto::HOST_API_VERSION_STR.to_owned());
+                d.file.consent_words.insert(id.clone(), bathys_proto::CONSENT_WORDS);
             }
             if sw.new_install {
                 d.set_enabled(id, true);

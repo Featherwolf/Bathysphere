@@ -86,7 +86,7 @@ describe("SPEC tables equal bathys-proto's (schemas/gen/proto-tables.json)", { s
     assert.deepEqual(HARDWARE_CONSENT_PERMISSIONS, tables().hardwareConsentPermissions);
   });
 
-  it("broker methods: all 92 in §5.3 order with their permission", () => {
+  it("broker methods: all 93 in §5.3 order with their permission", () => {
     assert.deepEqual(ALL_METHODS.map((m) => [m, METHOD_PERMISSION.get(m) || null]), tables().methods.map((m) => [m.name, m.permission]));
     // The always-allowed row of §3.3; ui.openUrl needs its own permission.
     assert.deepEqual(ALWAYS_ALLOWED_METHODS, [
