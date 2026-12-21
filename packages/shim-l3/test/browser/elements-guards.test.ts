@@ -921,13 +921,17 @@ test("a Quick Access tab's host dialog opens in Steam's main window, also after 
   await h.fake(`focusLabel(${JSON.stringify(QAM_ENTRY)})`);
   await h.fake(`press("A")`);
   await h.until(panel, "the panel's element tree");
+  // Steam's dialog has a transform (a fixed layer in it is held to its box)
+  await h.value(`(document.head.appendChild(Object.assign(document.createElement("style"), { textContent: ".fake-modal-dialog { transform: translateZ(0) }" })), true)`);
   // Decky's link: CloseSideMenus, then NavigateToExternalWeb; the sheet comes once Quick Access has closed
   await h.push("sideMenus.close", {});
   await h.until(async () => !(await h.fake<boolean>("qamShown()")), "Quick Access closed");
   await sleep(300);
   await h.push("dialog.open", openUrl());
   await h.until(sheet, "the sheet in Steam's main window");
-  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in it");
+  // drawn whole: its title, address and buttons, not squeezed into the modal's box
+  assert.ok((await h.value<number>(`document.querySelector(".fake-modal-layer .bs-sheet").getBoundingClientRect().height`)) > 120);
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
   await h.fake(`press("A")`);
   // (focus starts on Close)
   assert.equal(await answer("d:1"), false);
@@ -943,7 +947,7 @@ test("a Quick Access tab's host dialog opens in Steam's main window, also after 
   await h.push("dialog.open", { ...openUrl(), dialogId: "d:2" });
   await h.until(sheet, "the second sheet");
   assert.equal(await h.fake("qamShown()"), false);
-  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in it");
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
   await h.fake(`press("B")`);
   assert.equal(await answer("d:2"), false);
   await h.until(() => h.fake("qamShown()"), "Quick Access again");
@@ -996,7 +1000,7 @@ test("a Quick Access tab's sheet moves into an element-tree modal that opens, on
   await h.until(async () => (await where())["withPlugin"] === false, "the dialog back in a sheet");
   assert.deepEqual(await where(), { modals: 1, withPlugin: false, hit: true, inQam: false });
   assert.deepEqual(h.ops("dialog.answer"), []);
-  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-modal-dialog", "Steam's focus in it");
+  await h.until(async () => (await h.fake("focused()")) === "bathysphere-l3-sheet", "Steam's focus in it");
   await h.fake(`press("B")`);
   assert.deepEqual(await h.until(() => h.ops("dialog.answer")[0]?.p, "the answer"), { dialogId: "d:1", value: false });
   await h.until(async () => (await where())["modals"] === 0, "closed");

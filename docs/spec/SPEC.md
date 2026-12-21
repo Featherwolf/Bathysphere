@@ -3347,21 +3347,22 @@ decided separately (§7.2).
   A host dialog of the tab (§5.3: an `openUrl` sheet, `ui.confirm`, `ui.details`) is drawn outside the menu, which
   can hide or close under it (Decky plugins close Steam's side menus and then open a link,
   `Navigation.CloseSideMenus(); Navigation.NavigateToExternalWeb(url)`, SteamGridDB's social buttons among them): in
-  the tab's element-tree modal it is over, else as a sheet, a §6 renderer of its own in a Steam modal in the main
-  window (`renderer.modalRoot` through `renderer.showModal`, as the TextField is; only without them is it drawn in
-  the menu). A sheet moves into an element-tree modal of the tab that opens, and a dialog in such a modal back into
-  a sheet when the modal closes. Steam's own close of a sheet (B, Escape, a tap outside) answers the dialog as its
-  Cancel, and so does Steam taking the sheet down any other way. From when a sheet opens until it closes the tab's
-  view is hidden, takes no focus and no press in it reaches the plugin, even with the menu shown. When a dialog
-  moves between a sheet and an element-tree modal, the one it moves to opens before the other closes, so the plugin
-  has a Steam modal open throughout. Steam hides the menu when one of the tab's element-tree modals or menus (drawn
-  in its main window, §6.8 rule 1) or a sheet opens, and the menu may also close (by the user, or
-  `sideMenus.close`). While it is hidden the tab's instance stays open, its view hidden and taking no focus, as long
-  as such a modal, menu or sheet is open, and for 3 s after the menu hid or the last of them closed, so that a
-  dialog which a press in the tab or its modal leads to still finds it (a press counts for 2 s, §5.3; the third
-  second covers the messages between; Steam shows the menu again about 100 ms after a modal closes). It closes once
-  none of these holds; when the menu is shown again first, with the plugin still chosen, the panel resumes as it
-  was, and with another tab or plugin chosen the instance closes. The point's self-test is as before.
+  the tab's element-tree modal it is over, else as a sheet, a §6 renderer of its own drawing it whole as the content
+  of a Steam modal in the main window (`renderer.modalRoot` through `renderer.showModal`, as the TextField is; only
+  without them is it drawn in the menu). A sheet moves into an element-tree modal of the tab that opens, and a
+  dialog in such a modal back into a sheet when the modal closes. Steam's own close of a sheet (B, Escape, a tap
+  outside) answers the dialog as its Cancel, and so does Steam taking the sheet down any other way. From when a
+  sheet opens until it closes the tab's view is hidden, takes no focus and no press in it reaches the plugin, even
+  with the menu shown. When a dialog moves between a sheet and an element-tree modal, the one it moves to opens
+  before the other closes, so the plugin has a Steam modal open throughout. Steam hides the menu when one of the
+  tab's element-tree modals or menus (drawn in its main window, §6.8 rule 1) or a sheet opens, and the menu may also
+  close (by the user, or `sideMenus.close`). While it is hidden the tab's instance stays open, its view hidden and
+  taking no focus, as long as such a modal, menu or sheet is open, and for 3 s after the menu hid or the last of
+  them closed, so that a dialog which a press in the tab or its modal leads to still finds it (a press counts for 2
+  s, §5.3; the third second covers the messages between; Steam shows the menu again about 100 ms after a modal
+  closes). It closes once none of these holds; when the menu is shown again first, with the plugin still chosen, the
+  panel resumes as it was, and with another tab or plugin chosen the instance closes. The point's self-test is as
+  before.
 - The L3 renderer draws §6 nodes with Steam's components, host-owned galleries and video included (§6.4),
   gives every stop a centring scroll handler, and maps `actions` and `actionLabel` to Steam's button handlers
   and legends. A `textField` with `secret: true` is not drawn on L3: the renderer draws the host line "Enter this

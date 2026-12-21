@@ -267,7 +267,7 @@ export function slotKit(R: SteamReact, C: SteamComponents, elements: () => Eleme
       close = props.closeModal;
       // Steam taking it down any other way (navigation, a reset of its modals) is its close too; ours comes first
       useLayoutEffect(() => cancel, []);
-      return R.h(Boundary, { onError: cancel }, R.h(ModalRoot, { onCancel: cancel, closeModal: cancel }, R.h(SlotFocus, { bridge, className: "bathysphere-l3-modal-dialog", onNode: focusSoon })));
+      return R.h(Boundary, { onError: cancel }, R.h(ModalRoot, { onCancel: cancel, closeModal: cancel }, R.h(SlotFocus, { bridge, className: "bathysphere-l3-sheet", onNode: focusSoon })));
     }
     let handle: unknown;
     try {
