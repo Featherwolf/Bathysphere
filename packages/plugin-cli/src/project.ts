@@ -208,7 +208,7 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
     const built = new Set(["src", "node_modules", "assets", "i18n", "py_modules", "defaults", relative(project.root, project.outDir)]);
     for (const name of readdirSync(project.root).sort()) {
       if (name.startsWith(".") || built.has(name) || !lstatSync(join(project.root, name)).isDirectory()) continue;
-      diags.push({ severity: "warning", code: "package.backend-folder-left-out", file: name, message: `${name}/ is not packed: with a backend, build copies only plugin.json, package.json, the .py files beside the manifest and py_modules/ (SPEC §5.6), so a backend that reads ${name}/ fails when it runs` });
+      diags.push({ severity: "warning", code: "package.backend-folder-left-out", file: name, message: `${name}/ is not packed: with a backend, build copies only plugin.json, package.json, the .py files beside the manifest, py_modules/ and what defaults/ holds (SPEC §5.6), so a backend that reads ${name}/ fails when it runs` });
     }
   }
   const i18n = join(project.root, "i18n");
@@ -229,7 +229,7 @@ export function collectStaticFiles(project: Project, backend = false): { files: 
     }
     files.push({ path: doc, abs: p, size: s.size });
   }
-  if (!existsSync(join(project.root, "LICENSE"))) {
+  if (!existsSync(join(project.root, "LICENSE")) && !(backend && existsSync(join(project.root, "defaults", "LICENSE")))) {
     const alt = ["LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"].find((n) => existsSync(join(project.root, n)));
     diags.push({ severity: "warning", code: "package.license-missing", file: "LICENSE", message: `no LICENSE file; the catalog requires one (SPEC §3.1)${alt ? ` (rename ${alt} to LICENSE: only that name is packed)` : ""}` });
   }

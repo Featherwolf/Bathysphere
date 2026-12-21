@@ -127,8 +127,12 @@ test("searches of Steam's modules find nothing; findInTree and findInReactTree s
   const loop: Record<string, unknown> = { id: 0 };
   loop["self"] = loop;
   assert.equal(decky.findInTree(loop, (n) => n.id === 9), undefined, "a cycle ends");
-  const el = createElement("div", null, createElement("span", { key: "x", title: "found" }));
-  assert.equal(decky.findInReactTree(el, (n) => n.title === "found")?.title, "found");
+  const el = createElement("div", null, createElement("span", { title: "first" }), createElement("span", { title: "found" }));
+  assert.equal(decky.findInReactTree(el, (n) => n.title === "found")?.title, "found", "in an array of children");
+  // A fiber's sibling chain as long as a big list: the search keeps its own stack.
+  let chain: Record<string, unknown> = { id: "last" };
+  for (let i = 0; i < 100_000; i++) chain = { sibling: chain };
+  assert.equal(decky.findInReactTree(chain, (n) => n.id === "last")?.id, "last");
 });
 
 test("DialogButton.render({}).type is the plain button; IconsModule's icons draw nothing", () => {
