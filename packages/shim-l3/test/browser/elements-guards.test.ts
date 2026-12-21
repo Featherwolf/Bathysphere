@@ -644,6 +644,25 @@ test("a host dialog over an element-tree modal is a sheet on top of it, drawn wh
   assert.deepEqual(pageErrors, []);
 });
 
+test("a tall host dialog in a sheet scrolls in itself: the sheet stays within the screen and Steam's dialog does not scroll", async () => {
+  await start();
+  await section();
+  await host.push("modal.open", { ...at, pluginName: "Notes", modalId: "m:1", tree: claim(), rev: 3 });
+  await host.until(() => host.value<boolean>(`!!document.querySelector('.fake-modal-dialog ${SCOPE}')`), "the modal");
+  // the most §5.3 lets a details dialog hold: a 4 KiB body and 32 lines
+  const lines = Array.from({ length: 32 }, (_, i) => `Line ${i + 1}: ${"detail ".repeat(30)}`.slice(0, 200));
+  await host.push("dialog.open", { dialogId: "d:1", plugin: PLUGIN, pluginName: "Notes", kind: "details", over: "m:1", title: "About", body: "word ".repeat(819), lines });
+  await host.until(() => host.value<boolean>(`!!document.querySelector(".bathysphere-l3-sheet .bs-sheet")`), "the sheet");
+  const box = await host.value<Record<string, unknown>>(`(() => {
+    const s = document.querySelector(".bathysphere-l3-sheet .bs-sheet");
+    const d = s.closest(".fake-modal-dialog");
+    const r = s.getBoundingClientRect();
+    return { scrolls: s.scrollHeight > s.clientHeight + 1, dialogScrolls: d.scrollHeight > d.clientHeight + 1, inView: r.top >= 0 && r.bottom <= innerHeight };
+  })()`);
+  assert.deepEqual(box, { scrolls: true, dialogScrolls: false, inView: true });
+  assert.deepEqual(pageErrors, []);
+});
+
 test("an element-tree modal that opens over a host dialog: the dialog moves into a sheet on top of it", async () => {
   await start();
   await section();
