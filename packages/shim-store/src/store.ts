@@ -27,8 +27,8 @@ type Obj = Record<string, unknown>;
 
 const POSITIONS: readonly Position[] = ["topLeft", "topCenter", "topRight", "bottomLeft", "bottomCenter", "bottomRight"];
 
-// Fixed boxes at six places; no transform and no clipping while a section shows a modal or a dialog, which the
-// renderer draws as a fixed layer that has to cover the page.
+// Fixed boxes at six places; no transform and no clipping while a section shows a modal, which the renderer draws as
+// a fixed layer that has to cover the page. Input is pointer and touch only: no controller legend, no focus on open.
 const CSS = `:host{all:initial}
 .pos{position:fixed;z-index:2147483646;display:flex;flex-direction:column;gap:8px;width:max-content;
 max-width:min(480px,calc(100vw - 32px));max-height:40vh;overflow:auto}
@@ -41,6 +41,7 @@ max-width:min(480px,calc(100vw - 32px));max-height:40vh;overflow:auto}
 font:14px Arial,Helvetica,sans-serif}
 .bar{padding:3px 8px;background:#0e141b;color:#8f98a0;font-size:11px}
 .body .bs-root:has(> .bs-layer){position:fixed;inset:0}
+.body .bs-legend{display:none}
 ${RENDERER_CSS}`;
 
 /** Start one instance; inert when the binding is not there (an unreplaced placeholder, or page code took it). */
@@ -190,6 +191,7 @@ class View {
       onEvent: (e) => this.onEvent(e),
       theme: "dark",
       styles: "none",
+      autoFocus: false,
       input: { keyboard: false, gamepad: false, pointer: true },
       pluginName: this.s.pluginName,
       media: () => null,

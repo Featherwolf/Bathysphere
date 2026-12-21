@@ -77,6 +77,7 @@ test("a section is drawn where the page cannot reach it, and its events reach ho
   await page.waitForTimeout(100);
   assert.match(await allText(), /Hello store/);
   assert.match(await allText(), /Example · Bathysphere plugin/);
+  assert.equal(await page.evaluate(`document.activeElement === document.body`), true, "nothing is focused on open");
   const seen = await page.evaluate(`(() => {
     const h = document.documentElement.lastElementChild;
     return { binding: typeof window["${BINDING}"], host: !!h, shadow: h ? h.shadowRoot : "none", text: document.documentElement.innerText.includes("Hello store"), grabbed: typeof window.__grabbed };
