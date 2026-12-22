@@ -75,6 +75,13 @@ impl StorePage {
     pub fn refresh(&self) {
         self.inner.push_sections();
     }
+
+    /// A plugin's checked stylesheets (§6.9), to the store page while one of its sections is drawn there.
+    pub fn push_styles(&self, plugin: &PluginId, sheets: &[String]) {
+        if self.inner.st().sections.iter().any(|s| &s.plugin == plugin) {
+            self.inner.push_styles(plugin, sheets.to_vec());
+        }
+    }
 }
 
 impl Inner {
@@ -108,7 +115,24 @@ impl Inner {
         let Some(appid) = self.st().inj.and_then(|i| i.appid) else { return };
         let sections = self.sections();
         self.st().sections.clone_from(&sections);
-        let _ = ShimLink::push(&self.link, &Push::new(push_names::STORE_SECTIONS, &StoreSections { appid, sections }));
+        let _ = ShimLink::push(
+            &self.link,
+            &Push::new(push_names::STORE_SECTIONS, &StoreSections { appid, sections: sections.clone() }),
+        );
+        // The stylesheets the plugins with sections here have set already (a running plugin sets them once).
+        let mut plugins: Vec<&PluginId> = sections.iter().map(|s| &s.plugin).collect();
+        plugins.dedup();
+        for p in plugins {
+            let sheets = self.ctx.svc().supervisor.styles(p);
+            if !sheets.is_empty() {
+                self.push_styles(p, sheets);
+            }
+        }
+    }
+
+    fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        let p = bathys_proto::shim::StylesPush { plugin: plugin.clone(), sheets };
+        let _ = ShimLink::push(&self.link, &Push::new(push_names::STYLES, &p));
     }
 
     fn drawn(&self, plugin: &PluginId, id: &str) -> bool {

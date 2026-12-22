@@ -109,6 +109,57 @@ test("a section is drawn where the page cannot reach it, and its events reach ho
   assert.doesNotMatch(await allText(), /Updated/);
 });
 
+test("an element-look section: its elements and checked CSS, scoped to it; nothing that runs, loads or links", async () => {
+  await page.evaluate(`document.body.insertAdjacentHTML("beforeend", "<p id=outside class=tier-gold>page text</p>")`);
+  await tell({ ev: "store.sections", p: { appid: 620, sections: [{ plugin: "io.example.css", pluginName: "Badges", id: "badge", title: "Badge", position: "bottomLeft" }] } });
+  const open = await next("surface.open");
+  const tree = {
+    type: "elements",
+    children: [
+      { key: "b", tag: "div", props: { class: "tier-gold", style: { fontWeight: "700", backgroundImage: 'url("asset:bg.png")' } }, children: [{ key: "t", text: "Gold tier" }] },
+      { key: "s", tag: "script", children: [{ key: "x", text: "window.__pwned = 1" }] },
+      { key: "i", tag: "img", props: { src: "https://x.example/a.png" } },
+      { key: "a", tag: "a", props: { href: "https://evil.example/", onClick: "h:1", onclick: "window.__pwned = 2" }, children: [{ key: "at", text: "A link" }] },
+      { key: "c", tag: "Focusable", children: [{ key: "ct", text: "In a component" }] },
+      { key: "f", tag: "div", props: { style: { position: "fixed", inset: "0", background: "red" } }, children: [{ key: "ft", text: "Cover all" }] },
+      { key: "p", tag: "div", props: { class: "pos bs-layer", "data-pos": "topLeft", "data-bs-plugin": "other" }, children: [{ key: "pt", text: "Fake box" }] },
+      { key: "m", tag: "sCRIPT", children: [{ key: "mx", text: "window.__pwned = 3" }] },
+      { key: "n", tag: "x-widget", children: [{ key: "nx", text: "Widgetzz" }] },
+    ],
+  };
+  await tell({ id: open.id, ok: true, v: { inst: 4, tree } });
+  await tell({ ev: "styles", p: { plugin: "io.example.css", sheets: ['@scope ([data-bs-plugin="io.example.css"]) { :scope .tier-gold { color: rgb(207, 181, 59); background: url("asset:x.png") } }'] } });
+  await page.waitForTimeout(100);
+  assert.match(await allText(), /Gold tier.*A link.*In a component/);
+  await send("DOM.getDocument", { depth: -1, pierce: true });
+  const search = async (q: string) => (await send<{ resultCount: number }>("DOM.performSearch", { query: q, includeUserAgentShadowDOM: true })).resultCount;
+  assert.deepEqual([await search("x.example"), await search("evil.example"), await search("__pwned")], [0, 0, 0], "no script, image or link");
+  assert.equal(await page.evaluate(`window.__pwned ?? null`), null);
+  const found = await send<{ searchId: string }>("DOM.performSearch", { query: "Gold tier", includeUserAgentShadowDOM: true });
+  const [textId] = (await send<{ nodeIds: number[] }>("DOM.getSearchResults", { searchId: found.searchId, fromIndex: 0, toIndex: 1 })).nodeIds;
+  const { object } = await send<{ object: { objectId: string } }>("DOM.resolveNode", { nodeId: textId });
+  const read = await send<{ result: { value: string[] } }>("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function(){ const s = getComputedStyle(this.parentElement); return [s.color, s.fontWeight, s.backgroundImage]; }",
+    returnByValue: true,
+  });
+  assert.deepEqual(read.result.value, ["rgb(207, 181, 59)", "700", 'url("about:invalid")'], "its CSS and inline style; host media loads nothing");
+  assert.notEqual(await page.evaluate(`getComputedStyle(document.getElementById("outside")).color`), "rgb(207, 181, 59)", "the page's own element is not styled");
+  // Confined: a fixed element stays in the section's box, and the store's own classes do not reach the plugin's elements.
+  const on = async (text: string, f: string) => {
+    const hit = await send<{ searchId: string }>("DOM.performSearch", { query: text, includeUserAgentShadowDOM: true });
+    const [id] = (await send<{ nodeIds: number[] }>("DOM.getSearchResults", { searchId: hit.searchId, fromIndex: 0, toIndex: 1 })).nodeIds;
+    const { object } = await send<{ object: { objectId: string } }>("DOM.resolveNode", { nodeId: id });
+    return (await send<{ result: { value: unknown } }>("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: f, returnByValue: true })).result.value;
+  };
+  const cover = (await on("Cover all", "function(){ const r = this.parentElement.getBoundingClientRect(); return [r.width, r.height]; }")) as number[];
+  assert.ok(cover[0]! <= 480 && cover[1]! < 400, `the fixed element stays in the section: ${cover}`);
+  assert.deepEqual(await on("Fake box", "function(){ const e = this.parentElement; return [getComputedStyle(e).position, e.hasAttribute('data-bs-plugin')]; }"), ["static", false]);
+  assert.equal(await search("Widgetzz"), 0, "no custom element");
+  await tell({ ev: "store.sections", p: { appid: 620, sections: [] } });
+  await next("surface.close");
+});
+
 test("a page that defines custom elements or removes the host cannot reach the sections", async () => {
   await page.evaluate(`document.documentElement.lastElementChild.remove()`);
   await page.waitForTimeout(50);

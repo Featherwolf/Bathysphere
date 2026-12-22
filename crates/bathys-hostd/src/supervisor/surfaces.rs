@@ -108,6 +108,13 @@ pub struct ConnMeta {
     pub store_page: bool,
 }
 
+impl ConnMeta {
+    /// Does it draw element trees (shim-l3, a store page, §6.8, §7.4) where an instance has them?
+    pub fn elements(self) -> bool {
+        self.class == Class::Shim || self.store_page
+    }
+}
+
 /// The newest and previous tree delivered to one connection.
 #[derive(Debug, Clone, Default)]
 pub struct View {
@@ -643,11 +650,12 @@ impl Core {
                 return true;
             }
             let mut pushes = Vec::new();
-            let conns: Vec<ConnId> = sh.conns.iter().filter(|(_, m)| m.class == class).map(|(c, _)| *c).collect();
+            let conns: Vec<(ConnId, ConnMeta)> =
+                sh.conns.iter().filter(|(_, m)| m.class == class).map(|(c, m)| (*c, *m)).collect();
             let rev = sh.elements.map(|_| d.rev);
-            for conn in conns {
+            for (conn, meta) in conns {
                 let before = sh.show(conn, pending.seq, &d);
-                let tree = d.tree_for(class == Class::Shim).clone();
+                let tree = d.tree_for(meta.elements()).clone();
                 pushes.push((conn, Self::tree_push(plugin, target, kind, &id, tree, rev), before));
             }
             // A setting it shows changed while it was converted: it is delivered again.
@@ -772,7 +780,7 @@ impl Core {
             for i in slot.instances.values() {
                 let t = Target::Inst(i.inst);
                 for (conn, meta) in &i.shown.conns {
-                    let tree = d.tree_for(meta.class == Class::Shim).clone();
+                    let tree = d.tree_for(meta.elements()).clone();
                     let rev = i.shown.elements.map(|_| d.rev);
                     pushes.push((*conn, Self::tree_push(plugin, &t, Some(i.kind), &i.id, tree, rev)));
                 }
@@ -1042,11 +1050,12 @@ impl Core {
             _ => (RenderCtx::Focus(steam.focus_ctx()), None),
         };
         let shim = meta.class == Class::Shim;
-        // §5.2, §6.8: shim-l3's instances of a plugin with the element look, while its `elements` point is healthy and
-        // the frame backstop has not turned its look off (rule 15).
-        let elements =
-            (shim && pctx.manifest.look() == Look::Elements && steam.elements_ok() && !steam.look_off(&p.plugin))
-                .then(|| Doc::of(p.surface));
+        // §5.2, §6.8: shim-l3's instances of a plugin with the element look, while its `elements` point is healthy, and
+        // its store-page sections (§7.4), drawn display only; not once the frame backstop turned its look off (rule 15).
+        let elements = (pctx.manifest.look() == Look::Elements
+            && !steam.look_off(&p.plugin)
+            && ((shim && steam.elements_ok()) || meta.store_page))
+            .then(|| Doc::of(p.surface));
         let key = SurfaceKey {
             plugin: p.plugin.clone(),
             surface: p.surface,
@@ -1129,7 +1138,9 @@ impl Core {
                     }
                     self.send_pushes(pushes);
                     let rev = elements.map(|_| d.rev);
-                    return self.opened(conn, p, SurfaceOpenResult { inst, tree: d.tree_for(shim).clone(), rev }).await;
+                    return self
+                        .opened(conn, p, SurfaceOpenResult { inst, tree: d.tree_for(meta.elements()).clone(), rev })
+                        .await;
                 }
                 Step::Wait(mut rx) => {
                     while rx.borrow_and_update().is_none() {
@@ -1152,7 +1163,7 @@ impl Core {
                             let pending = Arc::new(self.plugin_tree(seq, tree, &run));
                             let d = self.first_tree(&p.plugin, &Target::Inst(inst), conn, pending).await?;
                             let rev = elements.map(|_| d.rev);
-                            let r = SurfaceOpenResult { inst, tree: d.tree_for(shim).clone(), rev };
+                            let r = SurfaceOpenResult { inst, tree: d.tree_for(meta.elements()).clone(), rev };
                             return self.opened(conn, p, r).await;
                         }
                         Err(fail) => {
@@ -1188,15 +1199,17 @@ impl Core {
         Err(rpc_err(ErrorCode::Ebusy, "the surface could not be opened; try again"))
     }
 
-    /// The answer to an open: an element-tree instance (`r.rev`) that opened after shim-l3's `elements` point stopped
-    /// being healthy is closed again, as the point's loss closes the others (§5.2), and the open is `EBUSY`.
+    /// The answer to an open: an element-tree instance (`r.rev`) of shim-l3's that opened after its `elements` point
+    /// stopped being healthy is closed again, as the point's loss closes the others (§5.2), and the open is `EBUSY`. A
+    /// store page draws element trees without that point (§7.4).
     async fn opened(
         self: &Arc<Self>,
         conn: ConnId,
         p: &SurfaceOpenParams,
         r: SurfaceOpenResult,
     ) -> RpcResult<SurfaceOpenResult> {
-        if r.rev.is_none() || self.ctx.svc().steam.elements_ok() {
+        let store_page = self.conn_meta(conn).is_some_and(|m| m.store_page);
+        if r.rev.is_none() || store_page || self.ctx.svc().steam.elements_ok() {
             return Ok(r);
         }
         let close = SurfaceCloseParams {
@@ -1266,6 +1279,10 @@ impl Core {
             let slot = st.slots.get_mut(&p.plugin).ok_or_else(not_open)?;
             let target = bound_target(slot, conn, p.surface, &p.id, p.inst).ok_or_else(not_open)?;
             let sh = shown(slot, &target).ok_or_else(not_open)?;
+            // §7.4: an element-look store-page section is display only: none of its handlers is pressed there.
+            if sh.elements == Some(Doc::Store) {
+                return Err(rpc_err(ErrorCode::Einval, "a store-page section with the element look takes no events"));
+            }
             let (info, may_press) = sh.handler(conn, p.handler.0, p.rev).ok_or_else(|| {
                 rpc_err(ErrorCode::Einval, "that handler is not in a tree delivered for this surface")
             })?;
@@ -1564,6 +1581,10 @@ impl Core {
             {
                 return Err(not_parent());
             }
+            // §7.4: an element-look store-page section is display only.
+            if i.shown.elements == Some(Doc::Store) {
+                return Err(rpc_err(ErrorCode::Einval, "a store-page section with the element look opens no modal"));
+            }
             if slot.modal.is_some() {
                 return Err(rpc_err(ErrorCode::Ebusy, "the plugin already has a modal open"));
             }
@@ -1609,7 +1630,7 @@ impl Core {
             surface: kind,
             id: parent_id,
             inst,
-            tree: d.tree_for(meta.class == Class::Shim).clone(),
+            tree: d.tree_for(meta.elements()).clone(),
             rev: elements.then_some(d.rev),
         };
         // §7.1: over the plugin's share of shim-l3's queue (Steam busy), no modal opens.
