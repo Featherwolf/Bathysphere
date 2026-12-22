@@ -926,6 +926,9 @@ impl Svc {
     /// `styles {plugin, sheets}` (§6.9) to shim-l3, for a plugin of the latest `l3.mounts`, while the `elements` point
     /// is healthy.
     fn push_styles(&self, plugin: &PluginId, sheets: Vec<String>) {
+        if let Some(store) = &self.store {
+            store.push_styles(plugin, &sheets);
+        }
         if self.plugin_mounted(plugin) && lock(&self.st).l3.elements_ok() {
             let p = bathys_proto::shim::StylesPush { plugin: plugin.clone(), sheets };
             self.link.push(&bathys_proto::api::Push::new(push_names::STYLES, &p));

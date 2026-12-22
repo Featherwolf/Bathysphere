@@ -6,10 +6,12 @@
 //
 // Store page → host (one JSON object per binding call): `{nonce, id?, op, p}` with op `hello {}` (answered), and for
 // each section `surface.open`, `surface.close`, `ui.event`.
-// Host → store page: responses `{id, ok, v|e}` and pushes `{ev, p}`: `store.sections {appid, sections}`, and the
-// sections' `surface.tree`, `modal.open`, `modal.closed`. The page's own scripts can cover or hide what is drawn, so
+// Host → store page: responses `{id, ok, v|e}` and pushes `{ev, p}`: `store.sections {appid, sections}`, the
+// sections' `surface.tree`, `modal.open`, `modal.closed`, and `styles {plugin, sheets}`: the checked CSS of a plugin
+// with the element look, scoped to its sections (§6.9), whose element trees are drawn display only (./elements.ts). The page's own scripts can cover or hide what is drawn, so
 // hostd sends no dialog here and takes no press here as a user activation; links are off.
 import { createRenderer, RENDERER_CSS, type Renderer, type RendererEvent } from "@bathysphere/renderer";
+import { Mount, noMedia } from "./elements";
 
 type Position = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
 export interface Section {
@@ -61,6 +63,8 @@ class Store {
   // A plain element: a page cannot make it a custom element of its own and so reach the closed shadow root.
   private readonly host = document.createElement("div");
   private readonly boxes = new Map<Position, HTMLElement>();
+  /** Each plugin's checked stylesheets, which its element-look sections draw with (./elements.ts). */
+  readonly sheets = new Map<string, string>();
   private readonly watch: MutationObserver;
   private stopped = false;
 
@@ -126,6 +130,11 @@ class Store {
   private push(ev: string, p: Obj): void {
     if (ev === "store.sections") return this.setSections(p["appid"] as number, (p["sections"] ?? []) as Section[]);
     const plugin = p["plugin"];
+    if (ev === "styles" && typeof plugin === "string" && Array.isArray(p["sheets"])) {
+      this.sheets.set(plugin, noMedia(p["sheets"].filter((s): s is string => typeof s === "string").join("\n")));
+      for (const v of this.views.values()) if (v.s.plugin === plugin) v.restyle();
+      return;
+    }
     for (const v of this.views.values()) if (v.s.plugin === plugin) v.push(ev, p);
   }
 
@@ -187,6 +196,7 @@ class View {
       return;
     }
     this.inst = r["inst"] as number;
+    if ((r["tree"] as Obj | undefined)?.["type"] === "elements") return this.drawTree(r["tree"] as Obj);
     this.renderer = createRenderer(this.body, {
       onEvent: (e) => this.onEvent(e),
       theme: "dark",
@@ -211,10 +221,22 @@ class View {
     this.el.remove();
   }
 
+  private mount: Mount | null = null;
+  /** An element tree, drawn again whole (display only, with no state of its own to keep), in a mount of its own. */
+  private drawTree(tree: Obj): void {
+    this.mount ??= new Mount(this.body, this.s.plugin);
+    this.mount.draw(tree["children"] as never, this.store.sheets.get(this.s.plugin) ?? "");
+  }
+
+  restyle(): void {
+    this.mount?.style(this.store.sheets.get(this.s.plugin) ?? "");
+  }
+
   push(ev: string, p: Obj): void {
+    const mine = p["surface"] === "storePageSection" && p["id"] === this.s.id && p["inst"] === this.inst;
+    if (ev === "surface.tree" && mine && (p["tree"] as Obj | undefined)?.["type"] === "elements") return this.drawTree(p["tree"] as Obj);
     const r = this.renderer;
     if (!r) return;
-    const mine = p["surface"] === "storePageSection" && p["id"] === this.s.id && p["inst"] === this.inst;
     switch (ev) {
       case "surface.tree":
         if (p["surface"] === "modal" && this.modals.has(p["id"] as string)) r.updateModal(p["id"] as string, p["tree"] as never);

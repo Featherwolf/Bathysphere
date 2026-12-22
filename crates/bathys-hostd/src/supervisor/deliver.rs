@@ -84,9 +84,9 @@ pub struct Delivered {
 }
 
 impl Delivered {
-    /// The tree for a renderer (`shim`: shim-l3).
-    pub fn tree_for(&self, shim: bool) -> &Value {
-        match (&self.shim, shim) {
+    /// The tree for a renderer (`elements`: one that draws element trees, shim-l3 or a store page).
+    pub fn tree_for(&self, elements: bool) -> &Value {
+        match (&self.shim, elements) {
             (Some(s), true) => s,
             _ => &self.tree,
         }

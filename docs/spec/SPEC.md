@@ -491,7 +491,7 @@ wasm build, with a high `manifest.proto-unavailable` finding):
     store (§7.4); `position` is `topLeft`, `topCenter`, `topRight`, `bottomLeft`, `bottomCenter` (the default) or
     `bottomRight`. Like `routes`, it needs an `api` range without host API 1.1.0.
   - `look`: `"bathysphere"`, §6 trees everywhere, or `"elements"`, element trees and the plugin's
-    CSS inside Steam (§6.8, §6.9) and §6 trees elsewhere; default `"elements"` with `upstream` (a Decky fork), else
+    CSS inside Steam (§6.8, §6.9) and in its store-page sections (§7.4), and §6 trees elsewhere; default `"elements"` with `upstream` (a Decky fork), else
     `"bathysphere"`. It is not a consent field.
   ```
   "backend": "main.py",
@@ -1676,7 +1676,8 @@ Per method:
 - `ui.styles`: replaces the plugin's document stylesheets (§6.9) with at most 64 `sheets` of at most 256 KiB each, within
   §6.9's limits (else `EQUOTA`, and the set stays as it was), at most 2 calls per second (`ERATE`); only a plugin with
   the element look (manifest `look`, §3.2) may call it (else `EPERM`). hostd checks them, skipping a sheet whose text it
-  has checked already in the set, and pushes the result to shim-l3 when it changed (§6.9 rule 5). The set belongs to
+  has checked already in the set, and pushes the result to shim-l3, and to a store page that draws a section of the
+  plugin (§7.4), when it changed (§6.9 rule 5). The set belongs to
   the sandbox run that set it: it is empty again when the run ends, and a call of a run that ended, still waiting for
   its check or not, is `EPERM` and sets nothing.
 - `ui.ref`: an action on a node of an element tree (§6.8 rule 11). `surface`/`id`/`inst` name an open `elements`
@@ -2541,7 +2542,7 @@ they leave out.
    handler, a declaration, a CSS rule), unlike an unknown §6 prop, which is an error (Conventions), so a tree stays
    drawable when one part of it is refused; the checks report the first of each kind with where it was (control and non-ASCII characters written `\u{…}`, cut to 80 bytes), and hostd
    logs the first of each kind per sandbox run in the plugin's log. An `id` may repeat (an icon drawn twice). The
-   plugin's trees shown in one document (Steam's main window, the Quick Access menu's) share their ids, and a reference
+   plugin's trees shown in one document (Steam's main window, the Quick Access menu's, a store page's, §7.4) share their ids, and a reference
    names the first element with its id there, wherever it is reached from (hostd puts a Quick Access tab's tree in
    the Quick Access menu's, and game-page sections', route pages' and modals', the Quick Access tab's too, in Steam's
    main window, where shim-l3 draws their slots only; a Quick Access tab's tree with a slot it counts in both, as
@@ -3482,8 +3483,9 @@ decided separately (§7.2).
 
 A game's page in Steam's store is Valve's website (`https://store.steampowered.com/app/<appid>/…`) in a page of its
 own, signed in as the user; Steam's own UI cannot draw over it. While `layers.l3` is on, hostd draws the
-`storePageSections` of enabled plugins inside that page, as §6 trees only (no element trees, no plugin CSS, no plugin
-code), where the page's own scripts can neither read nor change them:
+`storePageSections` of enabled plugins inside that page, as §6 trees or, for a plugin with the element look, its
+element trees and checked CSS drawn display only (no plugin code), where the page's own scripts can neither read nor
+change them:
 - Target: a CDP target of `type` `page` whose URL has the origin exactly `https://store.steampowered.com` and the path
   `/app/<appid>`, then nothing, `/`, `?` or `#` (`appid` 1 to 10 digits, not 0); exactly one such target, else none.
   The app is the one in the URL of the main frame hostd injects into, read again right before the injection (the page can
@@ -3499,6 +3501,18 @@ code), where the page's own scripts can neither read nor change them:
   element of its own; it is appended again if the page removes it): one fixed box at each of the six positions, each
   section under a bar with its plugin's name and "Bathysphere plugin", at most 480 px wide and 40% of the viewport high
   (scrolling), and a section's modals over the page. Pointer and touch input only; no media, links or `setting` nodes.
+  An element-look plugin's section (§6.8) is drawn display only, again whole with each tree, in a closed shadow root
+  of its own on a host confined as §6.8 rule 10 confines a mount (`contain: layout paint`, `isolation: isolate`,
+  `!important`), so nothing it draws, `position: fixed` included, leaves its box and neither the store's nor the
+  renderer's CSS reaches it. There, under an inner element with `data-bs-plugin="<plugin id>"`: its elements,
+  attributes, inline styles, class names as written and `style` elements, and its checked stylesheets (§6.9,
+  `@scope`d to `[data-bs-plugin]`); Steam's components as a `div` around their children. Never, whatever the case of
+  its letters, a handler, `ref`, link, custom element, `img`, `video`, `audio`, form control, SVG animation or `use`, a
+  `src`, `href`, `poster` or `data-bs-` attribute, a rich text's `doc`, nor what §6.8 never draws; a string naming
+  host media (`asset:`, `data-sha256:`) in its CSS or inline styles becomes `about:invalid`. hostd refuses a modal
+  (`ui.modal.open`), a `ui.event` and a `ui.ref` of such a section (`EINVAL`). It is not measured by §6.8 rule 15's
+  paint budget, which its confinement makes unneeded, but a plugin whose look the frame backstop turned off gets §6
+  trees there too.
 - The page's own scripts cannot read or change what is drawn, but they can hide or cover it, and they see keys typed
   into a section's text fields. So a store page is display only: no host dialog is ever shown there (a plugin's
   `ui.openUrl`, `ui.confirm` or `ui.details` goes to another renderer showing the plugin, else fails as with none), and
@@ -3507,8 +3521,10 @@ code), where the page's own scripts can neither read nor change them:
   `ctx.appid` the page's app, a section of the latest `store.sections`; else `EPERM`), `surface.close` and `ui.event`;
   any other op is `EINVAL`. hostd pushes `store.sections {appid, sections: [{plugin, pluginName, id, title,
   position}]}` after `hello` and whenever plugins or `layers.l3` change (L3 off: none), and the sections'
-  `surface.tree`, `modal.open` and `modal.closed`. A section's ctx is the app ctx `{appid, name, isShortcut,
-  installed}` (§5.2); its connection gets §6 trees as the web UI does.
+  `surface.tree`, `modal.open` and `modal.closed`, and `styles {plugin, sheets}` of a plugin with a section there, when
+  the sections are pushed and whenever its `ui.styles` set changes. A section's ctx is the app ctx `{appid, name,
+  isShortcut, installed}` (§5.2); its connection gets an element-look plugin's element trees (`format: "elements"`,
+  §5.2; counted as the store page's own document, §6.8 rule 3) and every other plugin's §6 trees, as the web UI does.
 
 ## 8. hostd API (HTTP + WebSocket)
 

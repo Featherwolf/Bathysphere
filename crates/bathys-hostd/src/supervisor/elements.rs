@@ -61,15 +61,17 @@ pub enum Doc {
     QuickAccess,
     /// Either: a Quick Access tab's tree with a slot, which Steam may draw in its main window (a dropdown's menu).
     Both,
+    /// A game's store page: its sections (§7.4), drawn display only.
+    Store,
 }
 
 impl Doc {
     /// The document an instance of `kind` is drawn in.
     pub fn of(kind: SurfaceKind) -> Doc {
-        if kind == SurfaceKind::QuickAccessTab {
-            Doc::QuickAccess
-        } else {
-            Doc::Main
+        match kind {
+            SurfaceKind::QuickAccessTab => Doc::QuickAccess,
+            SurfaceKind::StorePageSection => Doc::Store,
+            _ => Doc::Main,
         }
     }
 
@@ -79,6 +81,7 @@ impl Doc {
             Doc::Both => &[Doc::Main, Doc::QuickAccess],
             Doc::Main => &[Doc::Main],
             Doc::QuickAccess => &[Doc::QuickAccess],
+            Doc::Store => &[Doc::Store],
         }
     }
 }
@@ -480,7 +483,12 @@ impl Core {
                 .filter(|i| Some(i.kind) == p.surface.kind() && i.id == p.id && i.opening.is_none())
                 .map(|i| Target::Inst(i.inst))
         };
-        let sh = target.as_ref().and_then(|t| shown(slot, t)).filter(|sh| sh.elements.is_some()).ok_or_else(no)?;
+        // §7.4: an element-look store-page section's elements are never a ref's.
+        let sh = target
+            .as_ref()
+            .and_then(|t| shown(slot, t))
+            .filter(|sh| sh.elements.is_some_and(|d| d != Doc::Store))
+            .ok_or_else(no)?;
         sh.views
             .iter()
             .find_map(|(conn, v)| {

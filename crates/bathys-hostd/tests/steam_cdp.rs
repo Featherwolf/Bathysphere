@@ -2275,6 +2275,26 @@ b.onInvoke(async (m, p) => {
   return { type: "panel", children: [{ type: "text", text: "Times" }, { type: "button", label: "HowLong", onClick: "h:1" }] };
 });"#;
     let id = h.install_dir(&h.write_plugin("store", &m, js, &[])).await;
+    // A plugin with the element look: its section is an element tree, and its checked CSS styles it there (§6.9, §7.4).
+    let badge = harness::manifest(
+        "io.example.steam.badge",
+        json!({"api": "^1.2", "look": "elements",
+               "contributes": {"storePageSections": [{"id": "tier", "title": "Tier", "position": "bottomLeft"}]}}),
+    );
+    let badge_js = r#"const b = globalThis.__bathys;
+b.onInvoke(async (m, p) => {
+  if (m !== "render") return {};
+  b.log("info", "FORMAT " + p.format);
+  // Display only: no modal and no ref there (§7.4).
+  setTimeout(() => {
+    const at = { surface: p.surface, id: p.id, inst: p.inst };
+    b.call("ui.modal.open", { ...at, tree: { type: "elements", children: [] } }).then(() => b.log("info", "MODAL ok"), (e) => b.log("info", "MODAL " + e.code));
+    b.call("ui.ref", { ...at, key: "t", op: "focus" }).then(() => b.log("info", "REF ok"), (e) => b.log("info", "REF " + e.code));
+  }, 300);
+  await b.call("ui.styles", { sheets: [".tier-gold { color: rgb(207, 181, 59) }"] }).then(() => b.log("info", "STYLES ok"), (e) => b.log("info", "STYLES " + e.code + " " + e.message));
+  return { type: "elements", children: [{ key: "t", tag: "div", ref: true, props: { class: "tier-gold" }, children: [{ key: "x", text: "Gold tier" }] }] };
+});"#;
+    let badge_id = h.install_dir(&h.write_plugin("badge", &badge, badge_js, &[])).await;
     let ctx = h.ctx().clone();
     ctx.set_setting("layers.l2", &json!(true)).unwrap();
     ctx.set_setting("layers.l3", &json!(true)).unwrap();
@@ -2291,6 +2311,16 @@ b.onInvoke(async (m, p) => {
     )
     .await;
     assert_eq!(seen, json!({"bindings": 0, "shadow": null, "text": false}), "the page sees only the host element");
+    assert_eq!(logged(&h, &badge_id, "FORMAT ").await, "elements");
+    assert_eq!(logged(&h, &badge_id, "STYLES ").await, "ok");
+
+    assert_eq!(
+        step("badge", style_of(&page, "Gold tier")).await,
+        "rgb(207, 181, 59)",
+        "its checked CSS styles its section"
+    );
+    assert_eq!(logged(&h, &badge_id, "MODAL ").await, "EINVAL", "a store-page section opens no modal");
+    assert_eq!(logged(&h, &badge_id, "REF ").await, "EINVAL", "nor holds a ref");
 
     // A real press on the section's button is no user activation there, and no sheet is shown there.
     step("press", press_text(&page, "HowLong")).await;
@@ -2313,6 +2343,38 @@ b.onInvoke(async (m, p) => {
     assert!(again, "the section was opened for app 400");
     drop(dir);
     h.shutdown().await;
+}
+
+/// The computed colour of the element showing `text`, closed shadow roots included.
+async fn style_of(page: &Driver, text: &str) -> String {
+    let mut last = String::from("not found");
+    let t = Duration::from_secs(5);
+    let call = |m: &'static str, p: Value| page.s.call_with_timeout(m, p, t);
+    for _ in 0..100 {
+        call("DOM.getDocument", json!({"depth": -1, "pierce": true})).await.unwrap();
+        let found = call("DOM.performSearch", json!({"query": text, "includeUserAgentShadowDOM": true})).await.unwrap();
+        if found["resultCount"].as_u64().unwrap_or(0) > 0 {
+            let ids =
+                call("DOM.getSearchResults", json!({"searchId": found["searchId"], "fromIndex": 0, "toIndex": 1}))
+                    .await
+                    .unwrap();
+            let obj = call("DOM.resolveNode", json!({"nodeId": ids["nodeIds"][0]})).await.unwrap();
+            let f = "function(){ return getComputedStyle(this.parentElement).color; }";
+            let r = call(
+                "Runtime.callFunctionOn",
+                json!({"objectId": obj["object"]["objectId"], "functionDeclaration": f, "returnByValue": true}),
+            )
+            .await
+            .unwrap();
+            let color = r["result"]["value"].as_str().unwrap_or_default().to_owned();
+            if color == "rgb(207, 181, 59)" {
+                return color;
+            }
+            last = color;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    last
 }
 
 /// Press the element showing `text` with real mouse input, closed shadow roots included (DevTools sees into them).
