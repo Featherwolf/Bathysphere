@@ -105,7 +105,7 @@ export class HomePoint {
       this.observer = null;
       return;
     }
-    if (!/\/library\/home/.test(String(get(get(doc.defaultView, "location"), "pathname") ?? ""))) return;
+    if (!String(get(get(doc.defaultView, "location"), "pathname") ?? "").includes("/library/home")) return;
     this.pending = true;
     this.d.clock.setTimeout(() => {
       this.pending = false;
