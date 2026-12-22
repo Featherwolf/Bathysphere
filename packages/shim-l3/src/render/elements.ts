@@ -37,9 +37,18 @@ import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
 import { Notices, useNotices, type El, type SteamReact } from "../react";
 import { get, isBag, isObject } from "../util";
-import { groupBlocks, linksOf, type Block, type Inline } from "@bathysphere/renderer";
+import { groupBlocks, linksOf, playDashInto, type Block, type DashHandle, type Inline } from "@bathysphere/renderer";
 import { HOST_LINE_SECRET } from "./preprocess";
 import { budget } from "./budget";
+
+/** Is `u` a DASH manifest on `@steam-media` (a `.mpd` path)? */
+const isManifest = (u: unknown): u is string => {
+  try {
+    return typeof u === "string" && isSteamMedia(u) && /\.mpd$/i.test(new URL(u).pathname);
+  } catch {
+    return false;
+  }
+};
 import { errorBoundary } from "./slot";
 
 export interface Node {
@@ -963,6 +972,32 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       return portal;
     }
 
+    /** A `video` that plays a DASH manifest with the renderer's player, stopped when it goes or its manifest changes. */
+    let dashType: unknown = null;
+    const dashVideo = () =>
+      (dashType ??= function BathysphereDashVideo({ v, url, children }: { v: Record<string, unknown>; url: string; children?: unknown }) {
+        const box = R.hook<(i: null) => { current: HTMLVideoElement | null }>("useRef")(null);
+        const outer = v["ref"];
+        const ref = R.hook<(f: (el: HTMLVideoElement | null) => void, d: unknown[]) => (el: HTMLVideoElement | null) => void>("useCallback")(
+          (el) => {
+            box.current = el;
+            if (typeof outer === "function") outer(el);
+          },
+          [outer],
+        );
+        R.hook<(f: () => () => void, d: unknown[]) => void>("useEffect")(() => {
+          const el = box.current;
+          let handle: DashHandle | null = null;
+          let gone = false;
+          if (el) void playDashInto(el, url).then((x) => (gone ? x.stop() : (handle = x)), () => undefined);
+          return () => {
+            gone = true;
+            handle?.stop();
+          };
+        }, [url]);
+        return h("video", { ...v, ref }, children as El);
+      });
+
     function drawNode(n: Node, cx: Cx): El {
       if (n.text !== undefined) return n.text;
       const tag = n.tag ?? "div";
@@ -983,6 +1018,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       if (tag === "img") props["src"] = media(p["src"]);
       if (tag === "video") props["poster"] = media(p["poster"]);
       if (tag === "video" || tag === "source") props["src"] = typeof p["src"] === "string" && isSteamMedia(p["src"]) ? p["src"] : undefined;
+      // A DASH manifest (Steam's newest trailers have only that): the host's player plays it (§6.4 video rules).
+      if (tag === "video" && isManifest(props["src"])) {
+        const url = props["src"];
+        delete props["src"];
+        return h(dashVideo(), { key: n.key, v: props, url }, ...kids(n.children, cx));
+      }
       if (tag === "a") {
         delete props["href"];
         const click = props["onClick"] as ((e: unknown) => void) | undefined;

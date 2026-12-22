@@ -267,6 +267,27 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
   assert.deepEqual(pageErrors, []);
 });
 
+test("a video whose src is a DASH manifest on @steam-media plays through the renderer's player; another host plays nothing", async () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../renderer/test/media/dash");
+  const served: string[] = [];
+  await context.route((u) => u.pathname.startsWith("/store_trailers/"), (r) => {
+    const name = new URL(r.request().url()).pathname.split("/").pop()!;
+    served.push(name);
+    return r.fulfill({ body: readFileSync(join(dir, name)), headers: { "content-type": name.endsWith(".mpd") ? "application/dash+xml" : "video/mp4" } });
+  });
+  await start();
+  await section0();
+  const mpd = (host: string) => ({ tag: "video", props: { src: `https://${host}/store_trailers/1/trailer.mpd`, muted: "", poster: "asset:poster.png" } });
+  await host.push("surface.tree", { ...at, tree: { type: "elements", children: [{ key: "d1", ...mpd("video.akamai.steamstatic.com") }, { key: "d2", ...mpd("video.example.com") }] }, rev: 9 });
+  const srcs = () => host.value<(string | null)[]>(`[...document.querySelectorAll('${SCOPE} video')].map((v) => v.getAttribute("src"))`);
+  await host.until(async () => (await srcs())[0]?.startsWith("blob:"), "the manifest attached through MediaSource");
+  assert.equal((await srcs())[1], null, "a manifest on another host is not fetched");
+  assert.ok(served.includes("trailer.mpd") && served.some((n) => n.startsWith("init-")), served.join());
+  await host.push("surface.tree", { ...at, tree: { type: "elements", children: [] }, rev: 10 });
+  await host.until(async () => (await srcs()).length === 0, "the video gone");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("presses and values: ui.event with the tree's rev, the innermost element only, links through link.open", async () => {
   await start();
   await section0();
