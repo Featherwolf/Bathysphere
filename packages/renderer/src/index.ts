@@ -33,3 +33,4 @@ export { REPEAT_DELAY_MS, REPEAT_INTERVAL_MS } from "./input.js";
 export function createRenderer(container: Element, options: RendererOptions): Renderer {
   return new Core(container, options).handle();
 }
+export { playDashInto, type DashHandle } from "./dash.js";

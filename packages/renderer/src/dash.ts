@@ -132,7 +132,8 @@ export function segmentUrl(r: Rep, template: string, manifestUrl: URL, num?: num
   return u.toString();
 }
 
-export async function playDashInto(video: HTMLVideoElement, mpdUrl: string, fetchImpl?: typeof fetch): Promise<DashHandle> {
+/** Plays `mpdUrl` into `video`. Once `signal` aborts, nothing more is fetched and `video`'s source is never set. */
+export async function playDashInto(video: HTMLVideoElement, mpdUrl: string, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<DashHandle> {
   // Use the video's own realm for MSE (a cross-realm MediaSource/object URL would not attach).
   const win = (video.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
   const MS: typeof MediaSource | undefined = (win as unknown as { MediaSource?: typeof MediaSource }).MediaSource;
@@ -142,6 +143,8 @@ export async function playDashInto(video: HTMLVideoElement, mpdUrl: string, fetc
   if (manifestUrl.protocol !== "https:") throw new DashError("manifests are https only");
 
   const abort = new AbortController();
+  if (signal?.aborted) throw new DashError("stopped");
+  signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const init: RequestInit = { signal: abort.signal, credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" };
   const res = await doFetch(manifestUrl.toString(), init);
   if (!res.ok) throw new DashError(`manifest HTTP ${res.status}`);
@@ -176,6 +179,7 @@ export async function playDashInto(video: HTMLVideoElement, mpdUrl: string, fetc
     }
   }
 
+  if (abort.signal.aborted) throw new DashError("stopped");
   const ms = new MS();
   const objectUrl = win.URL.createObjectURL(ms);
   video.src = objectUrl;
@@ -193,6 +197,7 @@ export async function playDashInto(video: HTMLVideoElement, mpdUrl: string, fetc
       /* ignore */
     }
   };
+  abort.signal.addEventListener("abort", cleanup, { once: true });
 
   const appendTrack = async (r: Rep, type: string): Promise<void> => {
     const sb = ms.addSourceBuffer(type);

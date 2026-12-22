@@ -37,10 +37,14 @@ import { focusFirstStop } from "../focusutil";
 import { isSteamMedia } from "../media";
 import { Notices, useNotices, type El, type SteamReact } from "../react";
 import { get, isBag, isObject } from "../util";
-import { groupBlocks, linksOf, type Block, type Inline } from "@bathysphere/renderer";
+import { groupBlocks, linksOf, playDashInto, type Block, type DashHandle, type Inline } from "@bathysphere/renderer";
 import { HOST_LINE_SECRET } from "./preprocess";
 import { budget } from "./budget";
+
 import { errorBoundary } from "./slot";
+
+/** Is `u`, a checked `@steam-media` URL, a DASH manifest (a `.mpd` path)? */
+const isManifest = (u: unknown): u is string => typeof u === "string" && /\.mpd$/i.test(new URL(u).pathname);
 
 export interface Node {
   key: string;
@@ -963,6 +967,52 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       return portal;
     }
 
+    /** A `video` that plays a DASH manifest with the renderer's player, stopped when it goes or its manifest changes. */
+    let dashType: unknown = null;
+    const dashVideo = () =>
+      (dashType ??= function BathysphereDashVideo({ v, url, children }: { v: Record<string, unknown>; url: string; children?: unknown }) {
+        const box = R.hook<(i: null) => { current: HTMLVideoElement | null }>("useRef")(null);
+        const outer = v["ref"];
+        const ref = R.hook<(f: (el: HTMLVideoElement | null) => void, d: unknown[]) => (el: HTMLVideoElement | null) => void>("useCallback")(
+          (el) => {
+            box.current = el;
+            if (typeof outer === "function") outer(el);
+          },
+          [outer],
+        );
+        // Started once at least half of it shows, paused while less does (§6.4); a failure leaves the poster.
+        R.hook<(f: () => (() => void) | undefined, d: unknown[]) => void>("useEffect")(() => {
+          const el = box.current;
+          const IO = (el?.ownerDocument.defaultView as (Window & typeof globalThis) | null)?.IntersectionObserver;
+          if (!el || !IO) return undefined;
+          const stop = new AbortController();
+          const fail = () => {
+            if (stop.signal.aborted) return;
+            el.removeAttribute("src");
+            el.load();
+          };
+          let started = false;
+          let resume = false;
+          const seen = new IO(([e]) => {
+            if ((e?.intersectionRatio ?? 0) < 0.5) {
+              resume = started && !el.paused;
+              el.pause();
+            } else if (!started) {
+              started = true;
+              void playDashInto(el, url, undefined, stop.signal).then((h: DashHandle) => stop.signal.addEventListener("abort", () => h.stop()), fail);
+            } else if (resume) void el.play().catch(() => undefined);
+          }, { threshold: [0, 0.5] });
+          seen.observe(el);
+          el.addEventListener("bs-dash-error", fail);
+          return () => {
+            stop.abort();
+            seen.disconnect();
+            el.removeEventListener("bs-dash-error", fail);
+          };
+        }, [url]);
+        return h("video", { ...v, ref }, children as El);
+      });
+
     function drawNode(n: Node, cx: Cx): El {
       if (n.text !== undefined) return n.text;
       const tag = n.tag ?? "div";
@@ -983,6 +1033,12 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
       if (tag === "img") props["src"] = media(p["src"]);
       if (tag === "video") props["poster"] = media(p["poster"]);
       if (tag === "video" || tag === "source") props["src"] = typeof p["src"] === "string" && isSteamMedia(p["src"]) ? p["src"] : undefined;
+      // A DASH manifest (Steam's newest trailers have only that): the host's player plays it (§6.4 video rules).
+      if (tag === "video" && isManifest(props["src"])) {
+        const url = props["src"];
+        delete props["src"];
+        return h(dashVideo(), { key: n.key, v: props, url }, ...kids(n.children, cx));
+      }
       if (tag === "a") {
         delete props["href"];
         const click = props["onClick"] as ((e: unknown) => void) | undefined;
