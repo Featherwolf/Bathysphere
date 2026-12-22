@@ -288,6 +288,29 @@ test("a video whose src is a DASH manifest on @steam-media plays through the ren
   assert.deepEqual(pageErrors, []);
 });
 
+test("a DASH video whose manifest changes while the first still loads plays the second, and the first never takes it over", async () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../renderer/test/media/dash");
+  await context.route((u) => u.pathname.startsWith("/slow_trailers/") || u.pathname.startsWith("/store_trailers/"), async (r) => {
+    const path = new URL(r.request().url()).pathname;
+    const name = path.split("/").pop()!;
+    if (path.startsWith("/slow_trailers/") && name.endsWith(".mpd")) await new Promise((go) => setTimeout(go, 1500));
+    return r.fulfill({ body: readFileSync(join(dir, name)), headers: { "content-type": name.endsWith(".mpd") ? "application/dash+xml" : "video/mp4" } });
+  });
+  await start();
+  await section0();
+  const tree = (path: string, rev: number) => ({ ...at, rev, tree: { type: "elements", children: [{ key: "d", tag: "video", props: { src: `https://video.akamai.steamstatic.com/${path}/1/trailer.mpd`, muted: "" } }] } });
+  await host.push("surface.tree", tree("slow_trailers", 9));
+  await page.waitForTimeout(300);
+  await host.push("surface.tree", tree("store_trailers", 10));
+  const state = () => host.value<{ src: string | null; ready: number }>(`(() => { const v = document.querySelector('${SCOPE} video'); return { src: v?.getAttribute("src") ?? null, ready: v?.readyState ?? -1 }; })()`);
+  await host.until(async () => (await state()).ready >= 1, "the second manifest's video has its metadata");
+  const first = await state();
+  await page.waitForTimeout(2000);
+  assert.deepEqual(await state().then((x) => x.src), first.src, "the slow first manifest, answered later, changed nothing");
+  assert.ok((await state()).ready >= 1);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("presses and values: ui.event with the tree's rev, the innermost element only, links through link.open", async () => {
   await start();
   await section0();

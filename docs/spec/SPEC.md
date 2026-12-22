@@ -2574,8 +2574,9 @@ they leave out.
      `#id` in SVG, `#id` selectors in its CSS), so none names one of Steam's.
    - URLs: `img` `src` follows `image.src` (§6.2, §6.4); `video` `src` and `poster` and a `source` `src` in it follow
      §6.4's video rules, and a `video` `src` whose path ends in `.mpd` is a DASH manifest that shim-l3 plays with the
-     renderer's player under §6.4's DASH rules (a plugin's own MediaSource player, which the sandbox cannot run, gives
-     its manifest there: EnhancedGV's newest trailers have no other form); an `a` `href` is kept only as an `https://` URL `ui.openUrl` takes and never set on Steam's
+     renderer's player under §6.4's DASH limits, started once at least half of the video shows and paused while less
+     does; a manifest that fails leaves the poster. A plugin's own MediaSource player, which the sandbox cannot run,
+     gives its manifest there (EnhancedGV's newest trailers have no other form). An `a` `href` is kept only as an `https://` URL `ui.openUrl` takes and never set on Steam's
      element: activating the link sends `link.open` (§8.2), which runs the `ui.openUrl` flow as a richText link
      does. Every other URL attribute (`srcset`, `action`, `formaction`, `srcdoc`, `background`, `ping`, …) is dropped.
    - An `input` of type `file` or `image` is dropped; hostd delivers one of type `password`, like a `TextField` with

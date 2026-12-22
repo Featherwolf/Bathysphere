@@ -41,15 +41,10 @@ import { groupBlocks, linksOf, playDashInto, type Block, type DashHandle, type I
 import { HOST_LINE_SECRET } from "./preprocess";
 import { budget } from "./budget";
 
-/** Is `u` a DASH manifest on `@steam-media` (a `.mpd` path)? */
-const isManifest = (u: unknown): u is string => {
-  try {
-    return typeof u === "string" && isSteamMedia(u) && /\.mpd$/i.test(new URL(u).pathname);
-  } catch {
-    return false;
-  }
-};
 import { errorBoundary } from "./slot";
+
+/** Is `u`, a checked `@steam-media` URL, a DASH manifest (a `.mpd` path)? */
+const isManifest = (u: unknown): u is string => typeof u === "string" && /\.mpd$/i.test(new URL(u).pathname);
 
 export interface Node {
   key: string;
@@ -985,14 +980,34 @@ export function elementKit(R: SteamReact, E: Elements): ElementKit {
           },
           [outer],
         );
-        R.hook<(f: () => () => void, d: unknown[]) => void>("useEffect")(() => {
+        // Started once at least half of it shows, paused while less does (§6.4); a failure leaves the poster.
+        R.hook<(f: () => (() => void) | undefined, d: unknown[]) => void>("useEffect")(() => {
           const el = box.current;
-          let handle: DashHandle | null = null;
-          let gone = false;
-          if (el) void playDashInto(el, url).then((x) => (gone ? x.stop() : (handle = x)), () => undefined);
+          const IO = (el?.ownerDocument.defaultView as (Window & typeof globalThis) | null)?.IntersectionObserver;
+          if (!el || !IO) return undefined;
+          const stop = new AbortController();
+          const fail = () => {
+            if (stop.signal.aborted) return;
+            el.removeAttribute("src");
+            el.load();
+          };
+          let started = false;
+          let resume = false;
+          const seen = new IO(([e]) => {
+            if ((e?.intersectionRatio ?? 0) < 0.5) {
+              resume = started && !el.paused;
+              el.pause();
+            } else if (!started) {
+              started = true;
+              void playDashInto(el, url, undefined, stop.signal).then((h: DashHandle) => stop.signal.addEventListener("abort", () => h.stop()), fail);
+            } else if (resume) void el.play().catch(() => undefined);
+          }, { threshold: [0, 0.5] });
+          seen.observe(el);
+          el.addEventListener("bs-dash-error", fail);
           return () => {
-            gone = true;
-            handle?.stop();
+            stop.abort();
+            seen.disconnect();
+            el.removeEventListener("bs-dash-error", fail);
           };
         }, [url]);
         return h("video", { ...v, ref }, children as El);
