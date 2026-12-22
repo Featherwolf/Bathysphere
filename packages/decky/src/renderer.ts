@@ -568,6 +568,12 @@ class Rec {
   set id(v) {
     this.setAttribute("id", v);
   }
+  get src() {
+    return this.getAttribute("src") ?? "";
+  }
+  get href() {
+    return this.getAttribute("href") ?? "";
+  }
   get className() {
     return this.getAttribute("class") ?? "";
   }
@@ -865,6 +871,66 @@ export class EventTarget {
 /** `document.head` and `document.body`, which take style elements: the plugin's document stylesheets (§6.9). */
 const HEAD: Inst = { type: "head", props: {}, key: null, id: -1, root: undefined!, children: [], ids: {} };
 const BODY: Inst = { ...HEAD, type: "body", id: -2, children: [] };
+const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+const RAW = new Set(["script", "style", "textarea", "title"]);
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+const decode = (s: string) =>
+  s.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    const n = e[0] === "#" ? parseInt(e.slice(e[1] === "x" || e[1] === "X" ? 2 : 1), e[1] === "x" || e[1] === "X" ? 16 : 10) : NaN;
+    return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ENTITIES[e.toLowerCase()] ?? m;
+  });
+
+/**
+ * `DOMParser` (§5.6): HTML read into detached elements that are searched and read as element trees are; no script runs
+ * and nothing loads. `html`, `head` and `body` are the document's own, and an element closes at its end tag or its
+ * parent's.
+ */
+export class DOMParser {
+  parseFromString(source: unknown, _type?: string) {
+    const [html, head, body] = ["html", "head", "body"].map((t) => created(t));
+    html!.appendChild(head!);
+    html!.appendChild(body!);
+    let open: Rec[] = [body!];
+    const src = `${source ?? ""}`;
+    const tag = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<\/([a-z][\w:-]*)[^>]*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</giy;
+    for (let m: RegExpExecArray | null; (m = tag.exec(src)); ) {
+      const [all, end, name, rest] = m;
+      if (end) {
+        const at = open.map((e) => e.tagName.toLowerCase()).lastIndexOf(end.toLowerCase());
+        if (at > 0) open = open.slice(0, at);
+      } else if (name) {
+        const t = name.toLowerCase();
+        if (t === "html") continue;
+        if (t === "head" || t === "body") {
+          open = [t === "head" ? head! : body!];
+          continue;
+        }
+        const el = created(t);
+        for (const a of (rest ?? "").matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) el.setAttribute(a[1]!, decode(a[2] ?? a[3] ?? a[4] ?? ""));
+        open.at(-1)!.appendChild(el);
+        if (RAW.has(t)) {
+          const close = src.toLowerCase().indexOf(`</${t}`, tag.lastIndex);
+          const text = src.slice(tag.lastIndex, close < 0 ? src.length : close);
+          if (text) el.appendChild(created("#text", t === "script" || t === "style" ? text : decode(text)));
+          tag.lastIndex = close < 0 ? src.length : src.indexOf(">", close) + 1 || src.length;
+        } else if (!VOID.has(t) && !/\/\s*$/.test(rest ?? "")) open.push(el);
+      } else if (all[0] !== "<" || all === "<") open.at(-1)!.appendChild(created("#text", decode(all)));
+    }
+    return {
+      documentElement: html,
+      head,
+      body,
+      get title() {
+        return html!.querySelector("title")?.textContent ?? "";
+      },
+      querySelector: (s: string) => html!.querySelector(s),
+      querySelectorAll: (s: string) => html!.querySelectorAll(s),
+      getElementById: (id: string) => html!.querySelectorAll("*").find((e: Rec) => e.getAttribute("id") === `${id}`) ?? null,
+      getElementsByTagName: (t: string) => html!.querySelectorAll(t),
+    };
+  }
+}
+
 /** The element-tree roots, which `document` searches. */
 export const elementRoots = new Set<Root>();
 const created = (type: string, text?: string) => rec(instance(type, {}, undefined!, { key: null }, text));
