@@ -4,7 +4,8 @@
  * and `self` (`globalThis`, an EventTarget like a browser's, whose `innerWidth`, `innerHeight` and `resize` follow `layout`),
  * `SP_REACT`, `SP_REACTDOM`, `DFL`, the renderer's `document` (§6.8 rule 11), minimal `Event`,
  * `EventTarget` and `CustomEvent`, `localStorage` on `storage.*` (read before the plugin's modules run,
- * written through), `fetch` on `net.fetch`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
+ * written through), `fetch` on `net.fetch` (which honours an `AbortSignal`), `AbortController`, `AbortSignal`, `DOMException`,
+ * the renderer's `DOMParser`, `SteamClient` on `steam.call`, `open` on `Navigation` (a web page through
  * `NavigateToExternalWeb`, anything else, such as a `steam://` URL, through `Navigate`), `navigator`'s `language` and
  * `languages` (the init `locale`), `requestAnimationFrame` and `cancelAnimationFrame` on timers, `Date` in the device's
  * time zone, the observers, `appStore` (src/library.ts), `LocalizationManager` with Steam's language and its texts (src/texts.ts), `Intl` and the `toLocale…String` methods of dates and numbers (src/intl.ts), and `Audio`, `XMLHttpRequest`
@@ -15,7 +16,7 @@ import * as DFL from "./index.js";
 import { dateMethods, intl, numberString } from "./intl.js";
 import { loadLibrary } from "./library.js";
 import { texts } from "./texts.js";
-import { bg, bridge, broker, document, EventTarget, IntersectionObserver, MutationObserver, ResizeObserver, unsupported } from "./renderer.js";
+import { bg, bridge, broker, document, DOMParser, EventTarget, IntersectionObserver, MutationObserver, ResizeObserver, unsupported } from "./renderer.js";
 
 class Event {
   defaultPrevented = false;
@@ -35,6 +36,75 @@ class CustomEvent extends Event {
     super(type);
     this.detail = init.detail ?? null;
   }
+}
+
+/** The runtime's, when it has one: the one abort reasons are made of and `instanceof` tests. */
+const DOMException: new (message?: string, name?: string) => Error =
+  (globalThis as any).DOMException ??
+  class DOMException extends Error {
+    constructor(message = "", override readonly name = "Error") {
+      super(message);
+    }
+    get code() {
+      return { AbortError: 20, TimeoutError: 23 }[this.name] ?? 0;
+    }
+  };
+
+/** `AbortSignal` and `AbortController`, as in a browser; `fetch` gives up on its request once its `signal` aborts. */
+class AbortSignal extends EventTarget {
+  aborted = false;
+  reason: unknown = undefined;
+  onabort: ((e: Event) => unknown) | null = null;
+  throwIfAborted() {
+    if (this.aborted) throw this.reason;
+  }
+  static abort(reason?: unknown) {
+    const c = new AbortController();
+    c.abort(reason);
+    return c.signal;
+  }
+  static timeout(ms: number) {
+    const c = new AbortController();
+    setTimeout(() => c.abort(new DOMException("signal timed out", "TimeoutError")), ms);
+    return c.signal;
+  }
+  static any(signals: Iterable<AbortSignal>) {
+    const all = [...signals];
+    const done = all.find((s) => s.aborted);
+    if (done) return AbortSignal.abort(done.reason);
+    const c = new AbortController();
+    const stop = (e: { target?: unknown }) => {
+      for (const s of all) s.removeEventListener("abort", stop);
+      c.abort((e.target as AbortSignal).reason);
+    };
+    for (const s of all) s.addEventListener("abort", stop);
+    return c.signal;
+  }
+}
+
+class AbortController {
+  readonly signal = new AbortSignal();
+  abort(reason: unknown = new DOMException("signal is aborted without reason", "AbortError")) {
+    const s = this.signal;
+    if (s.aborted) return;
+    Object.assign(s, { aborted: true, reason });
+    const e = new Event("abort");
+    e.target = s;
+    s.onabort?.call(s, e);
+    s.dispatchEvent(e);
+  }
+}
+
+/** Decky's `fetchNoCors`, which knows no `signal`: an aborted one rejects with its reason, and the answer is left. */
+function fetch(url: unknown, init: Record<string, any> = {}) {
+  const { signal, ...rest } = init ?? {};
+  if (!(signal instanceof AbortSignal)) return DFL.fetchNoCors(url, rest);
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((ok, no) => {
+    const stop = () => no(signal.reason);
+    signal.addEventListener("abort", stop);
+    DFL.fetchNoCors(url, rest).then(ok, no).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 const items = new Map<string, string>();
@@ -157,7 +227,11 @@ Object.assign(g, {
   CustomEvent,
   EventTarget,
   localStorage,
-  fetch: DFL.fetchNoCors,
+  fetch,
+  AbortController,
+  AbortSignal,
+  DOMException,
+  DOMParser,
   SteamClient: DFL.SteamClient,
   open: (url: unknown) => void DFL.Navigation[/^https?:/i.test(`${url}`) ? "NavigateToExternalWeb" : "Navigate"](url),
   navigator: { language: b.locale, languages: [b.locale] },

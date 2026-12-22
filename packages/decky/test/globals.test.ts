@@ -79,6 +79,70 @@ test("fetch is net.fetch; SteamClient is steam.call; Audio, XMLHttpRequest and w
   assert.throws(() => new g.XMLHttpRequest(), enotsup);
 });
 
+test("AbortController: a fetch whose signal aborts rejects with its reason; one aborted before asks nothing", async () => {
+  const g = globalThis as any;
+  let answer!: (v: unknown) => void;
+  host.answers["net.fetch"] = () => new Promise((ok) => (answer = ok));
+  host.reset();
+  const c = new g.AbortController();
+  const heard: string[] = [];
+  c.signal.onabort = (e: { type: string }) => heard.push(`on${e.type}`);
+  c.signal.addEventListener("abort", () => heard.push("listener"));
+  const p = g.fetch("https://example.com/a", { signal: c.signal });
+  c.abort();
+  c.abort();
+  await assert.rejects(p, (e: any) => e.name === "AbortError");
+  assert.deepEqual([c.signal.aborted, heard], [true, ["onabort", "listener"]], "once");
+  answer({ status: 200, headers: {}, body: "late", bodyEncoding: "utf8" });
+  assert.deepEqual(host.calls.map((x) => [x.method, Object.keys(x.params).includes("signal")]), [["net.fetch", false]], "the signal is not sent");
+  host.reset();
+  await assert.rejects(g.fetch("https://example.com/b", { signal: g.AbortSignal.abort("why") }), (e: unknown) => e === "why");
+  assert.deepEqual(host.calls, []);
+  host.answers["net.fetch"] = () => ({ status: 200, headers: {}, body: "ok", bodyEncoding: "utf8" });
+  assert.equal(await (await g.fetch("https://example.com/c", { signal: new g.AbortController().signal })).text(), "ok");
+  assert.throws(() => g.AbortSignal.abort(new g.DOMException("x", "AbortError")).throwIfAborted(), (e: any) => e.name === "AbortError");
+  const any = g.AbortSignal.any([new g.AbortController().signal, c.signal]);
+  assert.equal(any.aborted, true);
+  const [a, b] = [new g.AbortController(), new g.AbortController()];
+  const both = g.AbortSignal.any([a.signal, b.signal]);
+  let target: unknown;
+  both.onabort = (e: { target: unknown }) => (target = e.target);
+  b.abort("b");
+  assert.deepEqual([both.reason, target === both], ["b", true], "onabort's event names its signal");
+  assert.ok(g.AbortSignal.abort().reason instanceof g.DOMException, "the reason is the global DOMException");
+  assert.equal(g.AbortSignal.abort().reason.name, "AbortError");
+});
+
+test("DOMParser: HTML read into elements that are searched as element trees are; scripts are text, nothing runs", () => {
+  const g = globalThis as any;
+  const doc = new g.DOMParser().parseFromString(
+    `<!DOCTYPE html><html><head><title>A &amp; B</title><script src="/_next/static/abc/_buildManifest.js"></script></head>
+     <body><div id="main" class="x y"><p>One<br>two &lt;3 &#x2764;</p><img src=a.png alt='Cover'><script>if (a < b) run("</p>")</script></div>
+     <a href="/game/1">Game</a><ul><li>1<li>2</ul></body></html>`,
+    "text/html",
+  );
+  assert.equal(doc.title, "A & B");
+  assert.deepEqual([...doc.querySelectorAll("script")].map((s: any) => s.src), ["/_next/static/abc/_buildManifest.js", ""]);
+  assert.equal(doc.head.querySelectorAll("script").length, 1);
+  assert.equal(doc.getElementById("main").querySelector("p").textContent, "Onetwo <3 \u2764");
+  assert.equal(doc.querySelector("div.y > img").getAttribute("alt"), "Cover");
+  assert.match(doc.querySelectorAll("script")[1].textContent, /run\("<\/p>"\)/, "a script's text stays as written");
+  assert.equal(doc.querySelector("a[href]").href, "/game/1");
+  assert.equal(doc.body.querySelectorAll("li").length, 2);
+  assert.equal(new g.DOMParser().parseFromString("plain < text", "text/html").body.textContent, "plain < text");
+  const tr = new g.DOMParser().parseFromString("<p>\u0130\u0130\u0130</p><script>x()</script><b>&#0;&#xD800;&#x110000;</b>", "text/html");
+  assert.equal(tr.querySelector("script").textContent, "x()", "text before it that grows in lower case moves nothing");
+  assert.equal(tr.querySelector("b").textContent, "\ufffd\ufffd\ufffd");
+  const broken = "<a".repeat(20000);
+  const t0 = Date.now();
+  new g.DOMParser().parseFromString(broken, "text/html");
+  assert.ok(Date.now() - t0 < 1000, "a tag never closed is read once");
+  const el = (globalThis as any).document.createElement("a");
+  el.href = "/x";
+  el.src = "/y";
+  assert.deepEqual([el.getAttribute("href"), el.getAttribute("src")], ["/x", "/y"]);
+});
+
 test("dates and numbers are written in the init locale or the one asked for, in the device's time zone", () => {
   const n = 2850382.5;
   assert.equal(n.toLocaleString(), "2.850.382,5", "the init locale is pt-BR");

@@ -1911,7 +1911,11 @@ SDK plugin's bundle. A globals module sets `window` and `self` (= `globalThis`),
 `document` (§6.8 rule 11), minimal `Event`, `EventTarget` and `CustomEvent`, `localStorage` (each item the `storage`
 key of its name, holding its
 string; read before the plugin's modules run when the manifest requests `storage`, and written through), `fetch` (on
-`net.fetch`), `SteamClient`, `open` (an `http:` or `https:` URL through `Navigation.NavigateToExternalWeb`, anything
+`net.fetch`; with an aborted `signal` it rejects with the signal's reason and leaves the answer), `AbortController`,
+`AbortSignal` (`abort`, `timeout`, `any`) and `DOMException` (the runtime's when it has one), `DOMParser`
+(`parseFromString` reads HTML into detached elements searched and read as element trees are, with the document's
+`head`, `body`, `title`, `querySelector(All)`, `getElementById` and `getElementsByTagName`; no script runs, nothing
+loads, and `src` and `href` are the attributes as written; HLTB for Deck and SteamGridDB use these), `SteamClient`, `open` (an `http:` or `https:` URL through `Navigation.NavigateToExternalWeb`, anything
 else through `Navigation.Navigate`, so a `steam://` URL of the reviewed list below opens its page), `navigator` with
 `language` and `languages` (the init `locale`, §5.2; 11 corpus plugins read them, EnhancedGV for its store
 language), `requestAnimationFrame` and `cancelAnimationFrame` (a frame is a 16 ms timer: the sandbox draws none; 16
