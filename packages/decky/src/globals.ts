@@ -38,11 +38,17 @@ class CustomEvent extends Event {
   }
 }
 
-class DOMException extends Error {
-  constructor(message = "", override readonly name = "Error") {
-    super(message);
-  }
-}
+/** The runtime's, when it has one: the one abort reasons are made of and `instanceof` tests. */
+const DOMException: new (message?: string, name?: string) => Error =
+  (globalThis as any).DOMException ??
+  class DOMException extends Error {
+    constructor(message = "", override readonly name = "Error") {
+      super(message);
+    }
+    get code() {
+      return { AbortError: 20, TimeoutError: 23 }[this.name] ?? 0;
+    }
+  };
 
 /** `AbortSignal` and `AbortController`, as in a browser; `fetch` gives up on its request once its `signal` aborts. */
 class AbortSignal extends EventTarget {
@@ -63,11 +69,15 @@ class AbortSignal extends EventTarget {
     return c.signal;
   }
   static any(signals: Iterable<AbortSignal>) {
+    const all = [...signals];
+    const done = all.find((s) => s.aborted);
+    if (done) return AbortSignal.abort(done.reason);
     const c = new AbortController();
-    for (const s of signals) {
-      if (s.aborted) return AbortSignal.abort(s.reason);
-      s.addEventListener("abort", () => c.abort(s.reason));
-    }
+    const stop = (e: { target?: unknown }) => {
+      for (const s of all) s.removeEventListener("abort", stop);
+      c.abort((e.target as AbortSignal).reason);
+    };
+    for (const s of all) s.addEventListener("abort", stop);
     return c.signal;
   }
 }
@@ -79,6 +89,7 @@ class AbortController {
     if (s.aborted) return;
     Object.assign(s, { aborted: true, reason });
     const e = new Event("abort");
+    e.target = s;
     s.onabort?.call(s, e);
     s.dispatchEvent(e);
   }
@@ -219,7 +230,7 @@ Object.assign(g, {
   fetch,
   AbortController,
   AbortSignal,
-  DOMException: g.DOMException ?? DOMException,
+  DOMException,
   DOMParser,
   SteamClient: DFL.SteamClient,
   open: (url: unknown) => void DFL.Navigation[/^https?:/i.test(`${url}`) ? "NavigateToExternalWeb" : "Navigate"](url),

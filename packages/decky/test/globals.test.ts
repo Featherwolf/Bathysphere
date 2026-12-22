@@ -103,6 +103,14 @@ test("AbortController: a fetch whose signal aborts rejects with its reason; one 
   assert.throws(() => g.AbortSignal.abort(new g.DOMException("x", "AbortError")).throwIfAborted(), (e: any) => e.name === "AbortError");
   const any = g.AbortSignal.any([new g.AbortController().signal, c.signal]);
   assert.equal(any.aborted, true);
+  const [a, b] = [new g.AbortController(), new g.AbortController()];
+  const both = g.AbortSignal.any([a.signal, b.signal]);
+  let target: unknown;
+  both.onabort = (e: { target: unknown }) => (target = e.target);
+  b.abort("b");
+  assert.deepEqual([both.reason, target === both], ["b", true], "onabort's event names its signal");
+  assert.ok(g.AbortSignal.abort().reason instanceof g.DOMException, "the reason is the global DOMException");
+  assert.equal(g.AbortSignal.abort().reason.name, "AbortError");
 });
 
 test("DOMParser: HTML read into elements that are searched as element trees are; scripts are text, nothing runs", () => {
@@ -122,6 +130,17 @@ test("DOMParser: HTML read into elements that are searched as element trees are;
   assert.equal(doc.querySelector("a[href]").href, "/game/1");
   assert.equal(doc.body.querySelectorAll("li").length, 2);
   assert.equal(new g.DOMParser().parseFromString("plain < text", "text/html").body.textContent, "plain < text");
+  const tr = new g.DOMParser().parseFromString("<p>\u0130\u0130\u0130</p><script>x()</script><b>&#0;&#xD800;&#x110000;</b>", "text/html");
+  assert.equal(tr.querySelector("script").textContent, "x()", "text before it that grows in lower case moves nothing");
+  assert.equal(tr.querySelector("b").textContent, "\ufffd\ufffd\ufffd");
+  const broken = "<a".repeat(20000);
+  const t0 = Date.now();
+  new g.DOMParser().parseFromString(broken, "text/html");
+  assert.ok(Date.now() - t0 < 1000, "a tag never closed is read once");
+  const el = (globalThis as any).document.createElement("a");
+  el.href = "/x";
+  el.src = "/y";
+  assert.deepEqual([el.getAttribute("href"), el.getAttribute("src")], ["/x", "/y"]);
 });
 
 test("dates and numbers are written in the init locale or the one asked for, in the device's time zone", () => {

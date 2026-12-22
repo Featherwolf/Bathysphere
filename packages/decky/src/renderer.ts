@@ -571,8 +571,14 @@ class Rec {
   get src() {
     return this.getAttribute("src") ?? "";
   }
+  set src(v) {
+    this.setAttribute("src", v);
+  }
   get href() {
     return this.getAttribute("href") ?? "";
+  }
+  set href(v) {
+    this.setAttribute("href", v);
   }
   get className() {
     return this.getAttribute("class") ?? "";
@@ -874,10 +880,12 @@ const BODY: Inst = { ...HEAD, type: "body", id: -2, children: [] };
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 const RAW = new Set(["script", "style", "textarea", "title"]);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+/** Entities decoded as HTML does: a number that is no character (0, a surrogate, above U+10FFFF) is U+FFFD. */
 const decode = (s: string) =>
-  s.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    const n = e[0] === "#" ? parseInt(e.slice(e[1] === "x" || e[1] === "X" ? 2 : 1), e[1] === "x" || e[1] === "X" ? 16 : 10) : NaN;
-    return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ENTITIES[e.toLowerCase()] ?? m;
+  s.replace(/&(#x[\da-f]{1,8}|#\d{1,10}|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+    const n = /x/i.test(e[1]!) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd";
   });
 
 /**
@@ -892,7 +900,8 @@ export class DOMParser {
     html!.appendChild(body!);
     let open: Rec[] = [body!];
     const src = `${source ?? ""}`;
-    const tag = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<\/([a-z][\w:-]*)[^>]*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</giy;
+    // No part of a tag runs over a `<`: a tag never closed costs one scan, not one at each `<` after it.
+    const tag = /<!--[\s\S]*?(?:-->|$)|<![^<>]*>|<\/([a-z][\w:-]*)[^<>]*>|<([a-z][\w:-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>|[^<]+|</giy;
     for (let m: RegExpExecArray | null; (m = tag.exec(src)); ) {
       const [all, end, name, rest] = m;
       if (end) {
@@ -906,10 +915,14 @@ export class DOMParser {
           continue;
         }
         const el = created(t);
-        for (const a of (rest ?? "").matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) el.setAttribute(a[1]!, decode(a[2] ?? a[3] ?? a[4] ?? ""));
+        const attrs: Record<string, string> = {};
+        for (const a of (rest ?? "").matchAll(/([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) attrs[a[1]!.toLowerCase()] ??= decode(a[2] ?? a[3] ?? a[4] ?? "");
+        el.i.dom = { attrs };
         open.at(-1)!.appendChild(el);
         if (RAW.has(t)) {
-          const close = src.toLowerCase().indexOf(`</${t}`, tag.lastIndex);
+          const end = new RegExp(`</${t}`, "gi");
+          end.lastIndex = tag.lastIndex;
+          const close = end.exec(src)?.index ?? -1;
           const text = src.slice(tag.lastIndex, close < 0 ? src.length : close);
           if (text) el.appendChild(created("#text", t === "script" || t === "style" ? text : decode(text)));
           tag.lastIndex = close < 0 ? src.length : src.indexOf(">", close) + 1 || src.length;
@@ -925,7 +938,10 @@ export class DOMParser {
       },
       querySelector: (s: string) => html!.querySelector(s),
       querySelectorAll: (s: string) => html!.querySelectorAll(s),
-      getElementById: (id: string) => html!.querySelectorAll("*").find((e: Rec) => e.getAttribute("id") === `${id}`) ?? null,
+      getElementById: (id: string) => {
+        const i = below(html!.i).find((n) => attr(n, "id") === `${id}`);
+        return i ? rec(i) : null;
+      },
       getElementsByTagName: (t: string) => html!.querySelectorAll(t),
     };
   }
