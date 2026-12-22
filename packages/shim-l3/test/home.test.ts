@@ -18,3 +18,10 @@ test("a row is known by its games, focus callback and featured flag, with no nam
   assert.equal(isRow({ games: [], onItemFocus: () => {}, showFeaturedItem: true, name: "x" }), false, "the carousel itself");
   assert.equal(isRow({ games: [], onItemFocus: () => {} }), false);
 });
+
+test("the bundle holds no /home/ path, which the release check refuses (a build path would leak through it)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const src = readFileSync(join(process.cwd(), "dist", "shim-l3.js"), "utf8");
+  assert.equal(src.includes("/home/"), false);
+});
