@@ -268,7 +268,7 @@ test("a section's element tree: mounts, CSS, attributes, components, slots, rich
 });
 
 test("a video whose src is a DASH manifest on @steam-media plays through the renderer's player; another host plays nothing", async () => {
-  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../renderer/test/media/dash");
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../renderer/test/media/dash");
   const served: string[] = [];
   await context.route((u) => u.pathname.startsWith("/store_trailers/"), (r) => {
     const name = new URL(r.request().url()).pathname.split("/").pop()!;
